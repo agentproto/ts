@@ -38,6 +38,9 @@ an absolute path. Omit to use the `cwd` field or the active workspace.
 Absolute path to spawn the agent in. Wins over `workspaceSlug` when both are
 set — except for a `sandbox` spawn that also names a `workspaceSlug` (below).
 
+**With `resumeSessionId`**, an omitted `cwd` means the folder of the session being
+resumed, ahead of `workspaceSlug`; see `resumeSessionId` for the exceptions.
+
 **With `sandbox` + `workspaceSlug`** the workspace's remote is ALWAYS cloned into
 the box (checkout under the box home, `wt/<slug>` work branch, git credential
 helper + `GIT_TOKEN`/`GH_TOKEN`, delivery/checkpoints), whether or not `cwd` is
@@ -384,8 +387,10 @@ name only the shared profiles.
 
 `auth.profile` / `auth.profileRef` are deprecated aliases of
 `access.profileRef` (see [`auth`](#auth)); naming two different profiles at
-once is refused with `access_profile_conflict`. When this block names no
-profile and the spawn therefore bills through the harness default preset,
+once is refused with `access_profile_conflict`. An unknown key here is
+reported in `warnings`; a block with only unknown keys (`access: {profile}`)
+is refused with the same code, because no account was named. When this block
+names no profile and the spawn therefore bills through the harness default preset,
 the spawn result carries a warning saying which preset and profile applied.
 
 ## inference
@@ -446,6 +451,22 @@ warning to the spawn result; use `access.profileRef` instead. If
 refused with `access_profile_conflict` rather than silently billing one of
 them. Any other unknown `auth` key is ignored with a warning — the block
 carries credential settings only.
+
+What `auth` asks for is applied or refused, never replaced by another account:
+
+- `mode` plus the matching secret (`subscription` + `token`, or `api-key` +
+  `apiKey`), without `source`, outranks the profile of a default preset.
+- Any other `token`, `apiKey` or `source` is refused with
+  `access_profile_conflict` when a profile pays for the spawn, whether the
+  profile comes from `access.profileRef` or from a preset. `source` is a
+  credential source such as `claude-code-oauth`, not a profile id.
+- `mode` alone must match the profile that pays, or the spawn is refused with
+  the same code.
+- `provider`, `credentialEnv`, `extraEnv` and `isolateDataHome` have no effect
+  next to a profile and are reported in `warnings`.
+
+A child session does not inherit its parent's profile: name it in
+`access.profileRef`.
 
 ## mcpServers
 
@@ -1606,3 +1627,24 @@ crossed a device pairing. Do not set it from a tool call.
 
 DAEMON-INTERNAL. Reattach to a prior adapter conversation instead of starting
 blank. Not for tool callers; the restart/resume paths set it.
+
+The folder is chosen in this order: an explicit `cwd` (or one set by a session
+preset), then the folder of the resumed session, then the usual fallback
+(`workspaceSlug`, the parent's folder, the active workspace). When the resumed
+session's folder is gone or cannot be read, the call fails with
+`resume_cwd_missing`, naming the session and the folder: restore it, or pass
+`cwd`.
+
+The resumed session's folder is not used, and the usual fallback applies, when:
+
+- the target is a `sandbox` (a `device:<fp>` included), or the resumed session ran
+  in a sandbox;
+- `cloud` is combined with `workspaceSlug`: the slug selects the remote to clone;
+- the id matches no session on this daemon, or names a session of another adapter
+  or one with no recorded conversation (nothing is resumed then).
+
+A worktree is never cut from a folder the caller did not name: with `worktree`, or
+under the `worktrees.isolation: "always"` policy, a root resume with neither `cwd`
+nor `workspaceSlug` fails with `worktree_requires_explicit_repo`. Pass `cwd` to
+choose the repo. With `workspaceSlug` alone, the worktree is cut from the resumed
+session's folder.

@@ -40,12 +40,13 @@ function capFor(settings, id) {
  * @param {object} [settings] contents of settings.json
  * @returns {{ guard: string, never_file: string[], families: Array<{
  *   id: string, name: string, enabled: boolean, rank: number, action: string,
- *   label_name: string | null, query: string | null, cap: number }> }}
+ *   label_name: string | null, label_id: string | null, guard_applied: boolean, query: string | null, cap: number }> }}
  */
 export function composeRules(rules, settings = {}) {
   if (!isRecord(rules)) fail("rules must be an object")
   const guardTerms = textList(rules.guard?.terms, "guard.terms")
   const neverFile = textList(rules.never_file, "never_file")
+  const neverFileTerms = neverFile.map(negate).join(" ")
   const guard = [...guardTerms, ...neverFile.map(negate)].join(" ")
   if (guard === "") fail("refusing to compose queries without a guard")
 
@@ -70,12 +71,20 @@ export function composeRules(rules, settings = {}) {
     families: ranked.map((id, rank) => {
       const f = byId.get(id)
       const enabled = f.enabled !== false
+      if (f.guard !== undefined && typeof f.guard !== "boolean") fail(`guard of '${id}' must be true or false`)
+      if (f.label_id !== undefined && f.label_id !== null && !isText(f.label_id)) {
+        fail(`label_id of '${id}' must be a non-empty string or null`)
+      }
+      const guarded = f.guard !== false
       let query = null
       if (enabled) {
         if (!isText(f.query)) fail(`family '${id}' has no query`)
         const senders = textList(f.added_senders, `added_senders of '${id}'`)
         const base = senders.length > 0 ? `(${f.query.trim()}) OR from:(${senders.join(" OR ")})` : f.query.trim()
-        query = `(${base}) ${guard}`
+        // `guard: false` drops only the guard terms: the never-file exclusions
+        // always apply, so mail on that list is never filed.
+        const suffix = guarded ? guard : neverFileTerms
+        query = suffix === "" ? base : `(${base}) ${suffix}`
       }
       return {
         id,
@@ -84,6 +93,8 @@ export function composeRules(rules, settings = {}) {
         rank,
         action: isText(f.action) ? f.action : "label",
         label_name: isText(f.label_name) ? f.label_name : null,
+        label_id: isText(f.label_id) ? f.label_id.trim() : null,
+        guard_applied: enabled && guarded,
         query,
         cap: capFor(settings, id),
       }

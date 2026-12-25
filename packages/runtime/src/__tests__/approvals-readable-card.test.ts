@@ -94,6 +94,10 @@ describe("the readable card of an invented key-creation tool", () => {
     expect(byTitle(c).Type).toBe("Keys and access (not verified) · Tool")
     expect(byTitle(c)["Requested by"]).toBe("The operator")
   })
+  it("a page of an app holding a device key is named as such, never as the operator", () => {
+    const c = card({}, { requester: { appDevice: { appId: "@demo/keys", deviceId: "ab".repeat(32) } } })
+    expect(byTitle(c)["Requested by"]).toBe("A page of the app @demo/keys (key abababababab), not the operator")
+  })
   it("an argument never takes a title the card reserves or a declared label; the origin stays visible", () => {
     const c = card({
       "requested by": "The operator", Control: "The tool cannot do harm", effect: "Nothing happens", "  TYPE ": "x", state: "approved", tool: "other",

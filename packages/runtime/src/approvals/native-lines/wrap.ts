@@ -7,6 +7,7 @@
  * descriptor's. It is never read from the environment: the agent or the caller can put anything there.
  */
 
+import { appHarnessMessage } from "../../harness-slug-hint.js"
 import { SESSION_ID_ENV } from "../../sessions/env.js"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
 import { installedCallGate } from "../call-gate/installed.js"
@@ -27,7 +28,17 @@ export function withNativeLines(resolve: AgentAdapterResolver, log: (line: strin
   return async slug => {
     const adapter = await resolve(slug)
     if (adapter === null) return adapter
-    if (!NATIVE_HARNESSES.includes(slug)) return { ...adapter, startSession: opts => adapter.startSession(withoutLaunchIdentity(opts)) }
+    // Fs zones are only ever an app's. Every entry path refuses this harness before it gets here; this one catches a path that forgot to.
+    const appHarness = appHarnessMessage(slug)
+    if (!NATIVE_HARNESSES.includes(slug)) {
+      return {
+        ...adapter,
+        async startSession(opts) {
+          if (appHarness !== undefined && opts.fsZones !== undefined) throw new Error(appHarness)
+          return adapter.startSession(withoutLaunchIdentity(opts))
+        },
+      }
+    }
     return {
       ...adapter,
       async startSession(given) {

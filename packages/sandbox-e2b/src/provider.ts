@@ -41,7 +41,7 @@ import type {
   SandboxSpec,
   SandboxUsageWindow,
 } from "@agentproto/sandbox"
-import { SandboxBoxGoneError, scrubCommandFromMessage } from "@agentproto/sandbox"
+import { SandboxBootCancelledError, SandboxBoxGoneError, scrubCommandFromMessage } from "@agentproto/sandbox"
 import {
   DEFAULT_SIZE,
   DEFAULT_TEMPLATE,
@@ -502,8 +502,8 @@ export function resolveUpdateCli(
  * stale) baked CLI and start it, then re-probe. Shared by `boot` (a fresh
  * template's autostart may not have fired yet) and `connect` (a resumed box
  * may wake with a dead daemon process — see PR3 risk "stale daemon on
- * reconnect"). Throws (after killing the sandbox) if the daemon never comes
- * up.
+ * reconnect"). Throws if the daemon never comes up; the caller decides what
+ * happens to the box.
  */
 /** The command {@link enableSwap} runs: idempotent (no-op when any swap is
  *  already active) and never failing. */
@@ -787,9 +787,9 @@ async function ensureDaemonHealthy(
   )
   const outcome = await probeHealthOrExit(healthUrl, serve, daemonReadyTimeoutMs, pollIntervalMs)
   if (!outcome.healthy) {
-    // Deliberately do NOT kill the box here — `boot`/`connect` own that
-    // cleanup so EVERY failure path (a throwing npm install, a failing setup
-    // hook, or this one) reclaims the VM through a single place and can never
+    // Deliberately do NOT kill the box here — `boot` owns that cleanup (and
+    // `connect` keeps the box) so EVERY failure path (a throwing npm install, a
+    // failing setup hook, or this one) goes through a single place and can never
     // leak a running, session-less box (observed live 2026-09-05: the daemon
     // gave up but the box kept running with no session record).
     const detail = boxDaemonOutput(serve)
@@ -1071,6 +1071,18 @@ function clampInterval(
   return end > start ? { fromMs: start, toMs: end } : null
 }
 
+/** Settle like `work`, or reject as soon as `signal` aborts, so a cancelled
+ *  boot reclaims its box without waiting out the current phase. */
+function orBootCancelled<T>(work: () => Promise<T>, signal: AbortSignal | undefined, sandboxId: string): Promise<T> {
+  if (!signal) return work()
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(new SandboxBootCancelledError("sandbox boot cancelled", sandboxId))
+    if (signal.aborted) return onAbort()
+    signal.addEventListener("abort", onAbort, { once: true })
+    work().then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort))
+  })
+}
+
 /** `e2bSandboxProvider.boot`/`.connect` — see module docs. */
 export const e2bSandboxProvider: SandboxProvider = {
   async boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
@@ -1081,6 +1093,7 @@ export const e2bSandboxProvider: SandboxProvider = {
 
     const onTimeout = resolveOnTimeout(config)
     const metadata = buildSandboxMetadata(config)
+    if (opts.signal?.aborted) throw new SandboxBootCancelledError()
     const sandbox = await Sandbox.create(template, {
       apiKey: process.env.E2B_API_KEY,
       envs: opts.env,
@@ -1099,26 +1112,28 @@ export const e2bSandboxProvider: SandboxProvider = {
     // (observed live 2026-09-05, six leaked boxes). This single catch is the
     // only owner of that cleanup — `ensureDaemonHealthy` never kills.
     try {
-      const host = sandbox.getHost(port)
-      if (config.uploads) await uploadFiles(sandbox, config.uploads)
-      await enableSwap(sandbox, config.swapMb ?? DEFAULT_SWAP_MB)
-      // Size Node builds to this box and ship it BOTH ways: a profile.d file
-      // (covers every login-shell command run from here on, bash tool
-      // included) and the env handed to `ensureDaemonHealthy` below, which
-      // lands on the npm install, the setup hooks and — load-bearing for the
-      // agent — the daemon start, so the daemon and every adapter it spawns
-      // inherit it.
-      const buildEnv = await resolveBuildEnv(sandbox, config)
-      if (buildEnv !== null) await writeBuildEnvProfile(sandbox, buildEnv)
-      const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
-      await ensureDaemonHealthy(sandbox, host, port, workspace, config, env, resolveUpdateCli(config, template))
-      return toBootedSandbox(
-        sandbox,
-        host,
-        undefined,
-        spec.extraPorts,
-        config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
-      )
+      return await orBootCancelled(async () => {
+        const host = sandbox.getHost(port)
+        if (config.uploads) await uploadFiles(sandbox, config.uploads)
+        await enableSwap(sandbox, config.swapMb ?? DEFAULT_SWAP_MB)
+        // Size Node builds to this box and ship it BOTH ways: a profile.d file
+        // (covers every login-shell command run from here on, bash tool
+        // included) and the env handed to `ensureDaemonHealthy` below, which
+        // lands on the npm install, the setup hooks and — load-bearing for the
+        // agent — the daemon start, so the daemon and every adapter it spawns
+        // inherit it.
+        const buildEnv = await resolveBuildEnv(sandbox, config)
+        if (buildEnv !== null) await writeBuildEnvProfile(sandbox, buildEnv)
+        const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
+        await ensureDaemonHealthy(sandbox, host, port, workspace, config, env, resolveUpdateCli(config, template))
+        return toBootedSandbox(
+          sandbox,
+          host,
+          undefined,
+          spec.extraPorts,
+          config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
+        )
+      }, opts.signal, sandbox.sandboxId)
     } catch (err) {
       await sandbox.kill().catch(() => undefined)
       throw err
@@ -1133,6 +1148,7 @@ export const e2bSandboxProvider: SandboxProvider = {
     const port = config.port ?? DEFAULT_PORT
     const workspace = config.workspace ?? DEFAULT_WORKSPACE
 
+    const wasPaused = await isPaused(sandboxId)
     let sandbox
     try {
       sandbox = await Sandbox.connect(sandboxId, { apiKey: process.env.E2B_API_KEY })
@@ -1144,15 +1160,15 @@ export const e2bSandboxProvider: SandboxProvider = {
       if (err instanceof SandboxNotFoundError) throw new SandboxBoxGoneError(sandboxId, err)
       throw err
     }
-    // A resumed box keeps its ORIGINAL lifetime deadline — re-arm it so the
-    // reconnected session isn't reaped mid-turn (same 5-minute-default trap as
-    // `boot`, see DEFAULT_SANDBOX_TIMEOUT_MS). `config.connectTimeoutMs` can
-    // give reconnects a shorter runway; it falls back to the boot lifetime.
-    await sandbox.setTimeout(resolveConnectTimeoutMs(config))
 
-    // Same never-leak contract as `boot`: a reconnect whose daemon won't come
-    // back healthy must reclaim the box rather than leave it running orphaned.
+    // Unlike `boot`, this call did not create the box, and it may hold work
+    // nobody has recovered yet: a failure here NEVER destroys it.
     try {
+      // A resumed box keeps its ORIGINAL lifetime deadline — re-arm it so the
+      // reconnected session isn't reaped mid-turn (same 5-minute-default trap as
+      // `boot`, see DEFAULT_SANDBOX_TIMEOUT_MS). `config.connectTimeoutMs` can
+      // give reconnects a shorter runway; it falls back to the boot lifetime.
+      await sandbox.setTimeout(resolveConnectTimeoutMs(config))
       const host = sandbox.getHost(port)
       // Not re-run on connect: the profile.d file (and the swap file) written
       // at boot survive on the resumed box — same contract as `enableSwap`.
@@ -1164,8 +1180,7 @@ export const e2bSandboxProvider: SandboxProvider = {
       await ensureDaemonHealthy(sandbox, host, port, workspace, config, env, resolveUpdateCli(config, template))
       return finishConnect(sandbox, host, opts, spec)
     } catch (err) {
-      await sandbox.kill().catch(() => undefined)
-      throw err
+      throw await failedConnectError(sandbox, sandboxId, wasPaused, resolveConnectTimeoutMs(config), err)
     }
   },
 
@@ -1202,6 +1217,17 @@ export const e2bSandboxProvider: SandboxProvider = {
       await Sandbox.kill(sandboxId, { apiKey: process.env.E2B_API_KEY })
     } catch (err) {
       if (err instanceof SandboxNotFoundError) return
+      throw err
+    }
+  },
+
+  /** Pause through the control plane, without `connect()`: no daemon has to
+   *  be healthy and a paused box is not woken. Already paused is success. */
+  async pause(sandboxId: string): Promise<void> {
+    try {
+      await Sandbox.pause(sandboxId, { apiKey: process.env.E2B_API_KEY, keepMemory: true })
+    } catch (err) {
+      if (err instanceof SandboxNotFoundError) throw new SandboxBoxGoneError(sandboxId, err)
       throw err
     }
   },
@@ -1315,6 +1341,44 @@ function finishConnect(
     token,
     spec.extraPorts,
     resolveConnectTimeoutMs(readE2bConfig(spec)),
+  )
+}
+
+/** Whether the box is paused right now. Best-effort: unknown reads as "no", so
+ *  a failed connect only pauses a box it knows it woke up. */
+async function isPaused(sandboxId: string): Promise<boolean> {
+  try {
+    return (await Sandbox.getInfo(sandboxId, { apiKey: process.env.E2B_API_KEY })).state === "paused"
+  } catch {
+    return false
+  }
+}
+
+/** The error of a `connect()` that failed after reaching the box. The box is
+ *  kept: paused again when this connect woke it up, otherwise left running
+ *  (another session may be using it) until its lifetime ends. */
+async function failedConnectError(
+  sandbox: Sandbox,
+  sandboxId: string,
+  wasPaused: boolean,
+  lifetimeMs: number,
+  err: unknown,
+): Promise<Error> {
+  if (err instanceof SandboxNotFoundError) return new SandboxBoxGoneError(sandboxId, err)
+  const pausedAgain =
+    wasPaused &&
+    (await sandbox.pause({ keepMemory: true }).then(
+      () => true,
+      () => false,
+    ))
+  const state = pausedAgain
+    ? "it was paused again, as it was before this connect"
+    : `it may keep running for up to ${Math.ceil(lifetimeMs / 60_000)} min, then its own timeout action ` +
+      "applies (pause, unless it was created with onTimeout: kill)"
+  return new Error(
+    `${err instanceof Error ? err.message : String(err)}\n` +
+      `Sandbox "${sandboxId}" was not destroyed and still exists: ${state}.`,
+    { cause: err },
   )
 }
 

@@ -23,6 +23,7 @@ import { workflowTarget } from "../../permissions/target-id.js"
 import { ledgerActorOf } from "../../approvals/delegated.js"
 import type { AppStateEventInput } from "../../apps/state.js"
 import type { SessionEventBus } from "../../sessions/event-bus.js"
+import { cancelExecutingRun, type CancellableRun } from "./cancel-run.js"
 
 /** One parked approval step of a live run. */
 export interface PendingApproval {
@@ -36,7 +37,7 @@ export interface PendingApproval {
 }
 
 export interface ApproveHookDeps {
-  state: { run: WorkflowRun; pendingApprovals?: Map<string, PendingApproval> }
+  state: CancellableRun & { pendingApprovals?: Map<string, PendingApproval> }
   signal: AbortSignal
   sessionEvents: SessionEventBus
   persist?: () => void
@@ -130,7 +131,11 @@ export function createApproveHook(deps: ApproveHookDeps): (req: ApprovalRequest)
         requestedAt,
         ts: requestedAt,
       })
-      if (req.timeoutMs !== undefined) timer = setTimeout(() => finish({ approved: false, who: "timeout" }, "timeout"), req.timeoutMs)
+      const expire = (): void => {
+        finish({ approved: false, who: "timeout" }, "timeout")
+        if (req.onTimeout === "cancel" && !signal.aborted) cancelExecutingRun(state, persist)
+      }
+      if (req.timeoutMs !== undefined) timer = setTimeout(expire, req.timeoutMs)
       signal.addEventListener("abort", onAbort, { once: true })
       // What the rules say is read after the step is parked (the step is visible and answerable by its owner meanwhile). A delegate is
       // told to retry until the reading ends, and an error never approves: the request is then for the owner alone.

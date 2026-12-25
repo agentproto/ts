@@ -6,6 +6,7 @@ import { ToolError } from "@agentproto/tool"
 import { provisionWorktreeTool } from "../../tools/provision-worktree.tool.js"
 import { runSetupCommand } from "../../setup-command.js"
 import { execGit } from "../../exec.js"
+import { addWorktree } from "../../add-worktree.js"
 import { expandGlob } from "../../glob.js"
 import { loadConfigFromBase, normalizeHook } from "../../config.js"
 import { loadLocalWorktreeConfig, resolveLocalWriteFiles } from "../../local-config.js"
@@ -48,7 +49,23 @@ export const provisionWorktreeBuiltin = implementTool(
     const branch = input.branch ?? `wt/${input.slug}`
     const cwd = input.dir ? resolve(input.dir) : resolve(input.repoRoot, "..", "_worktrees", input.slug)
 
-    await execGit(input.repoRoot, ["worktree", "add", "-b", branch, cwd, base])
+    const ctx = currentProvisionContext()
+    const signal = ctx?.signal
+    const report = (progress: ProvisionProgress): void => {
+      try {
+        ctx?.onProgress?.(progress)
+      } catch {
+        // An observer must never break provisioning.
+      }
+    }
+
+    try {
+      await addWorktree(input.repoRoot, { branch, path: cwd, base }, signal)
+    } catch (error) {
+      // Cancelled before the worktree existed: the observer still gets its final event.
+      if (error instanceof ProvisionCancelledError) report({ kind: "done", outcome: "cancelled" })
+      throw error
+    }
 
     // PLAN.md §1.5: the creation marker, written once, right after the
     // worktree exists. Lives in the worktree's own private gitdir, so it
@@ -126,15 +143,6 @@ export const provisionWorktreeBuiltin = implementTool(
     // spawns cannot run a dozen package-manager installs against one store at
     // once. The cheap prep above stays outside the slot. A run with nothing
     // heavy to do never queues.
-    const ctx = currentProvisionContext()
-    const signal = ctx?.signal
-    const report = (progress: ProvisionProgress): void => {
-      try {
-        ctx?.onProgress?.(progress)
-      } catch {
-        // An observer must never break provisioning.
-      }
-    }
 
     const shallowWarning = await shallowSourceWarning(input.repoRoot)
     if (shallowWarning) {

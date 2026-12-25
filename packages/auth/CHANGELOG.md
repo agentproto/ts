@@ -1,5 +1,29 @@
 # @agentproto/auth
 
+## 2.3.0
+
+### Minor Changes
+
+- 0a15f7c: New command `agentproto app secret set|rm|list <appId> [<NAME>]`: store, remove and list the secrets an installed app declares under `requires.secrets`, on macOS, Windows and Linux. The value comes from a hidden prompt, a pipe or `--from-file`, is never printed, and never replaces a stored one without `--replace`. On macOS and Windows, a credential written to the key store no longer appears in the process list or in an error message; on macOS, one longer than about 4,000 characters is still passed as an argument, and a write that the Keychain did not keep is now an error. A stored value with accents or other non-ASCII characters now reads back unchanged on both systems.
+
+  A Hermes key followed by a comment on the same line is now read without the comment. For a Hermes key, `planCredentialImport` returns `copy` next to `link` again, deprecated and with the same content, so callers written before the link keep working.
+
+- 8c234b5: Discovering, importing and reading an API key from the Hermes config now looks where Hermes keeps it: `config.yaml` in `$HERMES_HOME` when that variable is set (a leading `~` and variables are expanded, as Hermes does), and in `%LOCALAPPDATA%\hermes` on Windows. Before, only `~/.hermes/config.yaml` was read. `@agentproto/auth` exports `hermesHomeDir`.
+
+  `agentproto auth profile import … --replace-copy` can now be run again when the old copy could not be removed: the error says that the profile is already linked, `agentproto doctor` keeps listing it, and the next run finishes. A credential that the key store refuses to delete is now an error; before, the failure was silent. `auth profile rm` then keeps the profile, so it can be run again.
+
+  For a Hermes key, `planCredentialImport` returns `copy` next to `link`, deprecated and with the same content, so callers written before the link keep working.
+
+- 209fea0: Importing an API key from the Hermes config no longer copies it. The profile links to the key, which is read from `~/.hermes/config.yaml` each time it is used. A profile imported earlier keeps working and keeps its copy until you run `agentproto auth profile import hermes-config <endpoint> --id <id> --replace-copy`, which links it and removes the copy; `agentproto doctor` lists those profiles. The bootstrap script's `--uninstall --purge-data` now also deletes the data when an earlier `--uninstall` had kept it. For a Hermes key, `planCredentialImport` now returns `link` instead of `copy`.
+
+## 2.2.2
+
+### Patch Changes
+
+- a5387e7: Remove the Gemini CLI harness (`gemini`, and the generic `gemini-cli` ACP entry), deprecated in favour of `antigravity`. Starting, restarting, resuming, scheduling or installing either slug now fails with a message that names `antigravity`; nothing is switched silently, and sessions recorded on `gemini` still list and read. Also gone: importing, discovering and re-logging in to a Gemini CLI login, and `corpus distill --engine gemini`. Gemini models, the `google` provider key and the Gemini voice and batch clients are unchanged. `antigravity` signs in with a Google account and takes no API key, so no first-party harness bills the `google` key by default any more.
+
+  `@agentproto/corpus-cli` takes a minor: it is still 0.x, where a minor carries breaking changes.
+
 ## 2.2.1
 
 ### Patch Changes

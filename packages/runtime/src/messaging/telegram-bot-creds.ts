@@ -53,10 +53,72 @@ function credentialIdentity(value: string): { fingerprint: string; last4?: strin
 
 export interface RegisterTelegramBotToolsOptions {
   telegramCreds: TelegramBotCredsStore
+  /** Upper bound for the `getMe` call made by `telegram_bot_token_status` with `verify: true`. Default 10 000 ms. */
+  verifyTimeoutMs?: number
+}
+
+export type TelegramTokenVerificationReason =
+  | "token_rejected"
+  | "telegram_error"
+  | "timeout"
+  | "network_error"
+  | "telegram_token_not_configured"
+
+export type TelegramTokenVerification =
+  | { verified: true; bot: { id: number; username?: string; name?: string } }
+  | { verified: false; reason: TelegramTokenVerificationReason; telegram_error?: string; http_status?: number }
+
+/**
+ * Ask Telegram who owns `token` (`getMe`). The request URL carries the token,
+ * so nothing from a thrown error is ever copied into the result: a failure is
+ * reduced to a fixed reason code.
+ */
+async function verifyTelegramToken(token: string, timeoutMs: number): Promise<TelegramTokenVerification> {
+  let res: Response
+  try {
+    res = await fetch(`https://api.telegram.org/bot${token}/getMe`, { signal: AbortSignal.timeout(timeoutMs) })
+  } catch (err) {
+    const name = err instanceof Error ? err.name : ""
+    return { verified: false, reason: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network_error" }
+  }
+  type GetMeBody = {
+    ok?: unknown
+    description?: unknown
+    result?: { id?: unknown; username?: unknown; first_name?: unknown }
+  }
+  let body: GetMeBody
+  try {
+    body = (await res.json()) as GetMeBody
+  } catch (err) {
+    // The timeout signal stays attached to the body stream: an abort while
+    // reading is a timeout, any other unreadable body is a Telegram error.
+    const name = err instanceof Error ? err.name : ""
+    if (name === "TimeoutError" || name === "AbortError") return { verified: false, reason: "timeout" }
+    body = {}
+  }
+  if (!res.ok || body.ok !== true || typeof body.result?.id !== "number") {
+    const description = typeof body.description === "string" ? body.description.split(token).join("[redacted]") : undefined
+    return {
+      verified: false,
+      reason: res.status === 401 ? "token_rejected" : "telegram_error",
+      http_status: res.status,
+      ...(description ? { telegram_error: description } : {}),
+    }
+  }
+  const r = body.result
+  return {
+    verified: true,
+    bot: {
+      id: r.id as number,
+      ...(typeof r.username === "string" ? { username: r.username } : {}),
+      ...(typeof r.first_name === "string" ? { name: r.first_name } : {}),
+    },
+  }
 }
 
 export function registerTelegramBotTools(server: McpServer, opts: RegisterTelegramBotToolsOptions): void {
   const { telegramCreds } = opts
+  const verifyTimeoutMs = opts.verifyTimeoutMs ?? 10_000
 
   server.tool(
     "telegram_bot_token_set",
@@ -102,22 +164,38 @@ export function registerTelegramBotTools(server: McpServer, opts: RegisterTelegr
     "telegram_bot_token_status",
     "Check whether a Telegram bot token is stored. Never returns the token; " +
       "only non-secret metadata (fingerprint, last4) so you can confirm which " +
-      "secret is loaded.",
+      "secret is loaded. With verify: true it also asks Telegram (getMe) and " +
+      "returns verified plus the bot's id, username and name, or the reason " +
+      "for the refusal.",
     {
       alias: z
         .string()
         .optional()
         .describe('Bot alias; default "default".'),
+      verify: z
+        .boolean()
+        .optional()
+        .describe("Ask Telegram whether the stored token is accepted and which bot it belongs to. Default false."),
     },
-    async ({ alias }) => {
+    async ({ alias, verify }) => {
       const botAlias = alias ?? "default"
       const creds = await telegramCreds.read(botAlias)
       if (!creds || !creds.token) {
         return {
-          content: [{ type: "text", text: JSON.stringify({ alias: botAlias, configured: false }) }],
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                verify
+                  ? { alias: botAlias, configured: false, verified: false, reason: "telegram_token_not_configured" }
+                  : { alias: botAlias, configured: false },
+              ),
+            },
+          ],
         }
       }
       const identity = credentialIdentity(creds.token)
+      const verification = verify ? await verifyTelegramToken(creds.token, verifyTimeoutMs) : undefined
       return {
         content: [
           {
@@ -128,6 +206,7 @@ export function registerTelegramBotTools(server: McpServer, opts: RegisterTelegr
                 configured: true,
                 fingerprint: identity.fingerprint,
                 ...(identity.last4 ? { last4: identity.last4 } : {}),
+                ...(verification ?? {}),
               },
               null,
               2,

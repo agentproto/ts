@@ -2,10 +2,14 @@ import type { IncomingMessage } from "node:http"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createCronScheduler } from "../../../automation/cron-scheduler.js"
 import { withHiddenOutput } from "../../../automation/cron-redact.js"
+import { declaredFailureHostOf, setOperatorChannelProbe } from "../../../automation/declared-failure.js"
+import { createWebhookNotifier } from "../../../webhook-notifier.js"
 import { createRoutineRegistrar, type RoutineRegistrar } from "../../../automation/routine-registrar.js"
 import { isolationInputOf } from "../../../http/edge.js"
 import { currentRunApp } from "../../../orchestration/run-launchers-context.js"
@@ -14,24 +18,27 @@ import { createSessionsRegistry } from "../../../sessions/sessions.js"
 import { routineJobGuards } from "../../../workflows/routine-job-app.js"
 import { appDoorRefusal, installIsolation, installRoutines, isolatedAppRefusal, runWithReach } from "../reach.js"
 import { readIsolationSetting } from "../settings.js"
+import { handleCron } from "../../../http/routes/cron.js"
+import { runWithProof } from "../../../operator-proof/context.js"
+import type { CallerProof } from "../../../operator-proof/caller.js"
 
 const RULES = "@acme/rules-desk"
 const OTHER = "@acme/other-desk"
 const registry = { getApp: (id: string) => ([RULES, OTHER].includes(id) ? {} : undefined) }
 const dirs: string[] = []
 let restore: (() => void) | undefined
-afterEach(() => { control.readable = true; control.enabled = true; restore?.(); restore = undefined; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+afterEach(() => { control.agent = false; control.observe = undefined; setOperatorChannelProbe(undefined); control.readable = true; control.enabled = true; restore?.(); restore = undefined; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
 const routineFile = (dir: string, name: string): string => {
   const d = join(dir, ".agentproto", "routines", name)
   mkdirSync(d, { recursive: true })
   const file = join(d, "ROUTINE.md")
-  writeFileSync(file, `---\nschema: routine/v1\nid: ${name}\ndescription: t\nschedule:\n  kind: cron\n  cron: "0 4 * * *"\ntarget:\n  tool: app_data_list\n---\n`)
+  writeFileSync(file, `---\nschema: routine/v1\nid: ${name}\ndescription: t\nschedule:\n  kind: cron\n  cron: "0 4 * * *"\ntarget:\n${control.agent ? "  agent:\n    harness: claude-code\n    prompt: work" : "  tool: app_data_list"}\n---\n`)
   return file
 }
 
 /** The real scheduler, registrar and wiring of `workflows/subsystem.ts`, with a tool that records who it acts for. */
-const control = { fail: false, readable: true, enabled: true }
+const control = { fail: false, readable: true, enabled: true, agent: false, observe: undefined as import("../../../automation/cron-scheduler.js").CronTurnObserver | undefined }
 async function rig(isolated: unknown[] = [RULES], reconcile = true) {
   restore = installIsolation(isolationInputOf(registry, { setting: readIsolationSetting({ isolated }) }))
   const dir = mkdtempSync(join(tmpdir(), "routine-jobs-"))
@@ -39,16 +46,23 @@ async function rig(isolated: unknown[] = [RULES], reconcile = true) {
   const seen: Array<{ tool: string; inputs: unknown; app: string | undefined; refused: boolean }> = []
   const sessionEvents = createSessionEventBus()
   let registrar: RoutineRegistrar | undefined
-  const record = async (tool: string, inputs: unknown) => { seen.push({ tool, inputs, app: currentRunApp(), refused: isolatedAppRefusal(RULES) !== undefined }); return { ...(control.fail ? { isError: true } : {}), content: [{ type: "text", text: "SECRET-OF-APP" }] } }
+  const sessions = createSessionsRegistry({ sessionEvents, persistPath: join(dir, "sessions.json") })
+  const record = async (tool: string, inputs: unknown) => {
+    if (tool === "agent_start" && control.agent) {
+      const d = sessions.spawnAgent({ workspaceSlug: "w", cwd: dir, adapterSlug: "mock", depth: 0, agentSession: { sessionId: "acp", async *send() { return }, async cancel() {}, async close() {} } } as never)
+      return { content: [{ type: "text", text: JSON.stringify({ id: d.id }) }] }
+    }
+    seen.push({ tool, inputs, app: currentRunApp(), refused: isolatedAppRefusal(RULES) !== undefined }); return { ...(control.fail ? { isError: true } : {}), content: [{ type: "text", text: "SECRET-OF-APP" }] } }
   const guards = routineJobGuards(() => registrar, id => inner.get(id))
   const events: Array<Record<string, unknown>> = []
   sessionEvents.onAny(ev => { if (ev.type.startsWith("cron:")) events.push(ev as never) })
   const inner = createCronScheduler({
-    sessionEvents: guards.announceOn(sessionEvents), registry: createSessionsRegistry({ sessionEvents, persistPath: join(dir, "sessions.json") }),
+    sessionEvents: guards.announceOn(sessionEvents), registry: sessions,
     daemonMcpUrl: "http://127.0.0.1:1/mcp", workspace: dir, persist: false,
     resolveSandboxProvider: (async () => { throw new Error("none") }) as never, getAuthProfile: (() => undefined) as never,
     dispatchTool: record,
     runForJob: guards.runForJob,
+    ...(control.observe ? { observeTurn: control.observe } : {}),
   } as never)
   const scheduler = withHiddenOutput(inner, guards.hidden)
   const file = routineFile(dir, "nightly")
@@ -56,13 +70,16 @@ async function rig(isolated: unknown[] = [RULES], reconcile = true) {
   registrar = createRoutineRegistrar({ workspace: dir, cronScheduler: scheduler, dispatchTool: record, appRoutines: () => { if (!control.readable) throw new Error("apps not readable"); return [src(RULES)] }, appRoutineEnabled: () => control.enabled })
   const reg = registrar
   const restoreIso = restore
-  const restoreRoutines = installRoutines({ appsOfRoutine: r => reg.appsOfRoutine(r), appsOfJob: j => reg.appsOfJob(j), routineOfJob: j => reg.routineOfJob(j), settled: () => reg.settled() })
+  const restoreRoutines = installRoutines({ appsOfRoutine: r => reg.appsOfRoutine(r), appsOfJob: j => reg.appsOfJob(j), routineOfJob: j => reg.routineOfJob(j), settled: () => reg.settled(), jobOf: id => inner.get(id) })
   restore = () => { restoreRoutines(); restoreIso?.() }
   if (reconcile) await registrar.reconcile()
   const job = scheduler.list().find(j => j.label === `routine:${RULES}/nightly`)!
-  return { scheduler, inner, events, registrar, job, seen, src, dir, file }
+  return { scheduler, inner, events, registrar, job, seen, src, dir, file, sessions, guards }
 }
-const page = { headers: { origin: "http://evil.example" }, socket: { localPort: 4711 } } as unknown as IncomingMessage
+const noOrigin = { headers: {}, socket: { localPort: 4711 } } as unknown as IncomingMessage
+const operatorProof: CallerProof = { kind: "operator" }
+const asOperator = <T,>(fn: () => T): T => runWithReach(noOrigin, () => runWithProof({ current: () => operatorProof }, fn))
+const page = { headers: { origin: "http://other.example" }, socket: { localPort: 4711 } } as unknown as IncomingMessage
 
 describe("a routine an app declares fires with no request, and acts for that app only while the job is the registrar's own", () => {
   it("an intact job reaches the isolated app, and a request-made fire of it does not", async () => {
@@ -215,6 +232,76 @@ describe("what a job that acted for an isolated app returned is not read back by
   })
 })
 
+describe("a failure declared by a session of such a job goes no further than the job's error does", () => {
+  /** The routine's target is an agent; its session declares a failure after the run was recorded. */
+  async function declaredLate(maxFailures?: number) {
+    control.agent = true
+    setOperatorChannelProbe(() => true)
+    const r = await rig()
+    if (maxFailures) await r.scheduler.update(r.job.id, { maxConsecutiveFailures: maxFailures } as never)
+    await r.scheduler.run(r.job.id)
+    const sid = r.inner.runs({ jobId: r.job.id }).runs[0]!.sessionId!
+    const declared = await declaredFailureHostOf(r.sessions)!.declare(sid, "SECRET-OF-APP is down")
+    return { ...r, sid, declared }
+  }
+  const text = (v: unknown): string => JSON.stringify(v)
+
+  it("the scheduler keeps the text; cron_get, cron_list and cron_runs leave it out for a page", async () => {
+    const { scheduler, inner, job, declared } = await declaredLate()
+    try {
+      expect(declared).toMatchObject({ delivered: "operator" })
+      expect(text([inner.get(job.id), inner.runs({ jobId: job.id })]), "the scheduler itself keeps the record").toMatch(/SECRET-OF-APP/)
+      for (const v of runWithReach(page, () => [scheduler.get(job.id), scheduler.list(), scheduler.runs({ jobId: job.id }), scheduler.runs({})])) expect(text(v)).not.toMatch(/SECRET-OF-APP/)
+    } finally { scheduler.shutdown() }
+  })
+
+  it("a run already recorded as a failure keeps the declared text off a page too (`declaredFailure`)", async () => {
+    control.agent = true
+    control.observe = async () => ({ outcome: "timeout", durationMs: 1 }) // the run is already a failure
+    setOperatorChannelProbe(() => true)
+    const { scheduler, inner, job, sessions } = await rig()
+    try {
+      await scheduler.run(job.id)
+      const run = inner.runs({ jobId: job.id }).runs[0]!
+      expect(run).toMatchObject({ ok: false, outcome: "timeout" })
+      await declaredFailureHostOf(sessions)!.declare(run.sessionId!, "SECRET-OF-APP is down")
+      expect(inner.runs({ jobId: job.id }).runs[0]).toMatchObject({ declaredFailure: "SECRET-OF-APP is down", outcome: "timeout" })
+      for (const v of runWithReach(page, () => [scheduler.runs({ jobId: job.id }), scheduler.runs({})])) expect(text(v)).not.toMatch(/SECRET-OF-APP/)
+    } finally { scheduler.shutdown() }
+  })
+
+  it("the announced events and the operator webhook carry the fixed text, not the declared one", async () => {
+    const { scheduler, events, job } = await declaredLate()
+    const original = global.fetch
+    const bodies: unknown[] = []
+    global.fetch = vi.fn(async (_u, init) => { bodies.push(JSON.parse(String((init as { body: string }).body))); return { ok: true } as Response }) as unknown as typeof fetch
+    try {
+      const mine = events.filter(e => e.jobId === job.id)
+      const declaredEvent = mine.find(e => e.type === "cron:failed" && e.declared === true)
+      expect(declaredEvent, "the operator is told once").toMatchObject({ error: "output kept with the app" })
+      expect(text(mine)).not.toMatch(/SECRET-OF-APP/)
+      const notifier = createWebhookNotifier({ globalUrl: "http://example.invalid/hook" })
+      for (const e of mine) notifier.onSessionEvent(e as never)
+      await new Promise(r => setTimeout(r, 0))
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).toMatchObject({ event: "cron:failed", error: "output kept with the app" })
+      expect(text(bodies)).not.toMatch(/SECRET-OF-APP/)
+    } finally { global.fetch = original; scheduler.shutdown() }
+  })
+
+  it("an auto-pause, which daemon_health lists, names no declared text; the job is a job whose notices drop the text", async () => {
+    const { inner, scheduler, job, guards } = await declaredLate(1)
+    try {
+      const paused = inner.get(job.id)!
+      expect(paused.active).toBe(false)
+      expect(text({ id: paused.id, label: paused.label, pausedReason: paused.pausedReason })).not.toMatch(/SECRET-OF-APP/)
+      expect(guards.kept(job.id), "a notice to its owner or creator leaves the text out").toBe(true)
+      const plain = await scheduler.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} } })
+      expect(guards.kept(plain.id)).toBe(false)
+    } finally { scheduler.shutdown() }
+  })
+})
+
 describe("what is announced about such a job, and the window before the registrar's first pass", () => {
   it("the outcome is announced and the text is not; a job of an app that is not isolated, and a plain job, are announced as they are", async () => {
     const { scheduler, events, job } = await rig()
@@ -260,6 +347,46 @@ describe("what is announced about such a job, and the window before the registra
       expect(JSON.stringify(events.filter(e => e.jobId === routine.id))).not.toMatch(/SECRET-OF-APP/)
       expect(JSON.stringify(events.filter(e => e.jobId === plain.id))).toMatch(/SECRET-OF-APP/)
     } finally { scheduler.shutdown() }
+  })
+  it("after the first pass, a system job that is no longer labelled as a routine has an owner nobody knows: its output is read by a proven operator with no Origin and by no one else, and an operator's job is left alone", async () => {
+    const { scheduler, inner } = await rig()
+    try {
+      const lost = await inner.create({ label: "renamed-by-hand", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "system" } })
+      const plain = await inner.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "operator" } })
+      await inner.run(lost.id); await inner.run(plain.id)
+      const read = (id: string) => JSON.stringify([scheduler.get(id), scheduler.runs({ jobId: id })])
+      const asRequest = <T,>(r: IncomingMessage, proof: CallerProof, fn: () => T): T => runWithReach(r, () => runWithProof({ current: () => proof }, fn))
+      const operator: CallerProof = { kind: "operator" }
+      const anonymous: CallerProof = { kind: "anonymous" }
+      expect(asRequest(noOrigin, operator, () => read(lost.id))).toMatch(/SECRET-OF-APP/)
+      expect(asRequest(page, operator, () => read(lost.id))).not.toMatch(/SECRET-OF-APP/)
+      expect(asRequest(noOrigin, anonymous, () => read(lost.id))).not.toMatch(/SECRET-OF-APP/)
+      expect(runWithReach(page, () => read(lost.id))).not.toMatch(/SECRET-OF-APP/)
+      expect(asRequest(page, operator, () => read(plain.id))).toMatch(/SECRET-OF-APP/)
+    } finally { scheduler.shutdown() }
+  })
+  it("a change to such a job is refused to a page by the tool and by PATCH and DELETE /cron/:id, and it stays as it was; an operator's job is changed", async () => {
+    const { scheduler, inner } = await rig()
+    const server = createServer((req, res) => {
+      const path = new URL(req.url ?? "/", "http://x").pathname
+      void runWithReach(req, () => runWithProof({ current: () => operatorProof }, () => handleCron(req, res, path, scheduler))).then(handled => { if (!handled) { res.writeHead(404); res.end() } })
+    })
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      const lost = await inner.create({ label: "renamed-by-hand", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "system" } })
+      const plain = await inner.create({ label: "plain", schedule: "0 0 1 1 *", action: { kind: "tool", tool: "app_data_list", inputs: {} }, createdBy: { kind: "operator" } })
+      for (const tool of ["cron_update", "cron_delete"]) {
+        expect(runWithReach(page, () => appDoorRefusal(tool, { jobId: lost.id })), tool).toBeDefined()
+        expect(runWithReach(page, () => appDoorRefusal(tool, { jobId: plain.id })), tool).toBeUndefined()
+        expect(asOperator(() => appDoorRefusal(tool, { jobId: lost.id })), tool).toBeUndefined()
+      }
+      const call = (method: string, id: string, origin?: string) => fetch(`${base}/cron/${id}`, { method, headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, ...(method === "PATCH" ? { body: JSON.stringify({ label: `routine:${RULES}/nightly` }) } : {}) })
+      expect((await call("PATCH", lost.id, "http://other.example")).status).toBe(403)
+      expect((await call("DELETE", lost.id, "http://other.example")).status).toBe(403)
+      expect(inner.get(lost.id)?.label).toBe("renamed-by-hand")
+      expect((await call("PATCH", plain.id, "http://other.example")).status).not.toBe(403)
+    } finally { scheduler.shutdown(); await new Promise<void>(resolve => server.close(() => resolve())) }
   })
   it("with no app isolated, the window holds nothing back", async () => {
     const { scheduler, inner } = await rig([], false)

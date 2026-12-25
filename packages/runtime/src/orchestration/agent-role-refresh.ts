@@ -54,11 +54,13 @@ function hashText(text: string): string {
  * are fixed at spawn and never reported as `toolsChanged`.
  */
 export function fingerprintAgentRole(
-  defaults: Pick<AgentManifestSpawnDefaults, "instructions" | "systemPrompt" | "tools">,
+  defaults: Pick<AgentManifestSpawnDefaults, "instructions" | "systemPrompt" | "tools" | "nativeTools">,
 ): AgentRoleFingerprint {
   const roleText = defaults.systemPrompt ?? defaults.instructions ?? ""
-  const toolsText = [...(defaults.tools ?? [])].sort().join(",")
-  return { roleHash: hashText(roleText), toolsHash: hashText(toolsText) }
+  // No list (the default gateway) keeps the text it always had; a declared empty list is another state (no daemon tool), so it gets its own marker.
+  const toolsText = defaults.tools?.length === 0 ? "\u0000none" : [...(defaults.tools ?? [])].sort().join(",")
+  const nativeText = defaults.nativeTools === undefined ? "" : `\u0000native:${defaults.nativeTools}`
+  return { roleHash: hashText(roleText), toolsHash: hashText(toolsText + nativeText) }
 }
 
 export interface AgentRoleRefreshInput {

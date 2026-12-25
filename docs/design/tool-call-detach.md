@@ -584,7 +584,7 @@ part.
 
 | Call | Today | Slice |
 |---|---|---|
-| `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. |
+| `review_run` (waits by default), `cron_run` (waits by default), `app_call`, `task_update` with a verify gate | Block until the run settles. No notice to the caller, or a notice that does not wake. | Not in slice 1 (see section 7); opt in per tool with `tools.detach`. Outside the wrapper `cron_run` answers after 45 s with `running: true`, and the run goes on. |
 | `agent_start` with `wait: true` | Blocks for the child's whole first turn. Nothing tells the caller when it ends. | 3, **done**: a run table entry (`auto`, only for a call with `wait: true` and a non-empty `prompt`), as a plain job. See below. |
 | `conversation_run` / `jury_run` with `wait: true` | Block for a whole run. Nothing tells the caller when it ends. | 3, **done**: one run table entry each (`auto`, only for a call with `wait: true`), as plain jobs. See below. |
 | `device_prompt` with `wait: true`, `app_run` with a `sequence` | Block for a whole remote turn or a whole sequence. Nothing tells the caller when it ends. | 3, **done**: one run table entry each (`auto`, only for a call that waits), as plain jobs. See below. |

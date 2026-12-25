@@ -3,7 +3,7 @@
 The daemon's root `/mcp` endpoint is dual-era. A request whose `MCP-Protocol-Version` header (and `_meta`) says
 `2026-07-28` is served by the stateless modern core; everything else keeps the `2025-11-25` transport. Both eras
 build the same per-request tool server, so the tool catalog, its filters (`?denyTools=`, `?allowTools=`,
-`?deferred=1`, `?profile=`, `?surface=`) and the caller identity are the same on both. The normative text is
+`?deferred=1`, `?profile=`, `?surface=`) and the caller identity are the same on both. `?allowTools=` present but empty admits no tool (absent: no allowlist); the authoring tools and `self_inspect` obey `?allowTools=` and `?denyTools=` like every other tool. With `?deferred=1` the listing, `tool_search` and `tool_call` follow the same lists: an empty list offers nothing, and a list that names a tool deferred loading hides keeps `tool_search` and `tool_call`, which then reach the listed tools only. The normative text is
 [AIP-77](https://github.com/agentproto/agentproto/blob/main/specs/aip-77.mdx) (gateway, Skills binding, human
 input over MRTR) and [AIP-78](https://github.com/agentproto/agentproto/blob/main/specs/aip-78.mdx) (one session turn
 as an MCP task). What is checked against a live server, method by method, is in

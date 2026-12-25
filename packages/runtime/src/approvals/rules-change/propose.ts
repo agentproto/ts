@@ -13,12 +13,12 @@ import { z } from "zod"
 import { jsonTolerant } from "../../json-tolerant.js"
 import type { ApprovalsEngine } from "../engine.js"
 import { newOperationId } from "../request-intake/operation-id.js"
-import { hashRulesBlock, readRulesSeal } from "../rules/seal.js"
+import { readRulesSeal } from "../rules/seal.js"
 import { parseRulesBlock } from "../rules/parse.js"
 import { ApprovalError } from "../types.js"
-import { describeDiff, diffRules } from "./diff.js"
+import { configPathOf, copyHashOf, readConfigCopy, sealedHash, type RulesChangePayload } from "./apply.js"
+import { openingOf, rulesChangeRequest } from "./request.js"
 import { RULES_CHANGE_KIND } from "./kind.js"
-import { NO_SEAL, configPathOf, copyHashOf, readConfigCopy, sealedHash, type RulesChangePayload } from "./apply.js"
 import { mintRulesChangeMark } from "./mark.js"
 
 export interface RulesProposeOptions {
@@ -67,36 +67,21 @@ export function registerRulesProposeTool(server: McpServer, opts: RulesProposeOp
       const copy = readConfigCopy(configPathOf(opts))
       if (copy.state === "unreadable") return text({ error: "config_unreadable", message: `the configuration cannot be read (${copy.reason}): nothing can be proposed until it can` })
       const seal = readRulesSeal(dir)
-      const diff = diffRules(seal.kind === "ok" ? seal.seal.block : undefined, input.rules)
-      // The yes replaces the unsealed copy in the configuration too: what it holds and the proposal drops or loosens is shown.
-      const lostDiff = copy.state === "block" && hashRulesBlock(copy.block) !== (seal.kind === "ok" ? seal.seal.hash : "") ? diffRules(copy.block, input.rules) : undefined
-      const lostFromCopy = lostDiff === undefined ? [] : [...lostDiff.loosens, ...lostDiff.other]
-      const summary = describeDiff(diff) + (lostFromCopy.length === 0 ? "" : `\nDisappears from the unsealed rules in the configuration (a yes replaces them):\n${lostFromCopy.map(l => `  ${l}`).join("\n")}`)
-      const payload: RulesChangePayload = { block: input.rules, hash: hashRulesBlock(input.rules), baseHash, copyHash: copyHashOf(copy), proposedBy: operator }
+      const built = rulesChangeRequest({
+        block: input.rules, sealedBlock: seal.kind === "ok" ? seal.seal.block : undefined, baseHash, copy, copyHash: copyHashOf(copy), proposedBy: operator,
+        ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      })
       try {
         const { record } = engine.openRequest(
           {
-            kind: RULES_CHANGE_KIND,
-            title: `Change the approval rules (${diff.loosens.length} loosen, ${diff.tightens.length} tighten, ${diff.other.length} other)`,
-            // `full`: only a surface that shows all of it can take a yes. The short card sends the owner to the page.
-            preview: {
-              full: true,
-              summary: "Open the approval page to read the whole change before you answer: this card shows only a part.",
-              changes: { ...diff, lostFromUnsealedCopy: lostFromCopy },
-              text: summary,
-              block: input.rules,
-              replaces: baseHash === NO_SEAL ? "no sealed rules" : `sealed rules ${baseHash.slice(0, 12)}`,
-              // The agent's own words, said to be so: nothing in them is checked.
-              ...(input.reason !== undefined ? { agentText: { writtenBy: "the proposing agent, not checked", text: input.reason } } : {}),
-            },
-            payload,
+            ...openingOf(built),
             facts: { source: { type: "host", id: "approval_rules_propose", verified: true }, category: "authority", control: "host" },
             intake: { operationId: newOperationId(), personal: true },
             ruleChangeMark: mintRulesChangeMark(),
           },
           { sessionId: callerSessionId },
         )
-        return text({ id: record.id, status: record.status, changes: { ...diff, lostFromUnsealedCopy: lostFromCopy } })
+        return text({ id: record.id, status: record.status, changes: built.changes })
       } catch (err) {
         if (err instanceof ApprovalError) return text({ error: err.code, message: err.message })
         return text({ error: err instanceof Error ? err.message : String(err) })

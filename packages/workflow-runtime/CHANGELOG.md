@@ -1,5 +1,43 @@
 # @agentproto/workflow-runtime
 
+## 0.25.0
+
+### Minor Changes
+
+- dba8709: An agent card can now say that its agent has none of the coding agent's built-in tools, only the daemon tools it lists: `metadata.agentproto.nativeTools: none`, next to a `tools` list. The daemon starts Claude Code, Codex and OpenCode that way and refuses any harness, or any harness version, that cannot do it (`native_tools_unenforceable`). The setting stays with the session on a restart, a resume, a continuation and a handoff.
+- d5d564c: A workflow `tool` step can be marked `optional: true` for a tool another app may provide. `app_install` no longer refuses a workflow whose only reference to a missing tool is from optional steps: it adds a warning naming the tool and the workflow, and still refuses when any required step cites the tool. When the step starts, the daemon checks that the tool is registered at that moment; if it is not, the step succeeds with `{ "unavailable": true, "tool": "<id>" }`, is not cached, and the workflow continues. Only absence is tolerated: a tool error, a refused session or approval, a timeout or a daemon that is not ready fails the step. `optional` must be a boolean on a `tool` step.
+- 57c159d: A WORKFLOW.md `approval` step now follows its `on_approve`, `on_reject` and `on_timeout` fields (AIP-15); they were ignored without a warning. `on_approve` and `on_reject` take `next: <later step>` or `next: $end`, which ends the workflow and skips the remaining steps. `on_timeout` takes `cancel`, `continue` or a later step. A value that is not supported is refused when the workflow is loaded, so a workflow that carried one and ran before may now need a fix. An approval step without any of these fields behaves as before: after a rejection or a timeout, the run goes on with the next step.
+
+  A run cancelled while its last step is a tolerant `map` (`onError: collect`) now stays cancelled; it used to end as a success.
+
+### Patch Changes
+
+- Updated dependencies [d5d564c]
+- Updated dependencies [c87d68b]
+  - @agentproto/workflow@0.9.0
+  - @agentproto/tool@0.9.3
+  - @agentproto/corpus@1.0.10
+  - @agentproto/driver@0.6.1
+
+## 0.24.0
+
+### Minor Changes
+
+- 957b861: A workflow can declare the card of an approval step in `metadata.agentproto.approvalCards.<step>` (the shape of a tool's `agentproto.approvalCard`, plus `args` for the values, written like `prompt`). `workflow-runtime` renders the values with the run's bindings and hands them to the host as `ApprovalStep.card` and `ApprovalRequest.card` (with `omitted` counting the values it did not hand over), and `CompileWorkflowOptions.onWarn` receives one line when a declaration names a step that is not an approval step. The daemon adds the declared lines to the request's card without replacing its own: every declared line carries the prefix "From the workflow: ", a value is printed as text and never interpreted, token-shaped text is hidden, nothing is cut or left out without saying so, a reference that does not resolve shows "value not available", and one keyed fingerprint of the whole card (values taken whole) is pinned in the request's payload. The fingerprint is an opaque, process-local value that ties the request to its card; nothing verifies it, and it cannot be checked again after a daemon restart. A workflow with no declaration opens the same request as before.
+- 933276c: A workflow `approval` step opens a request in the approvals engine next to the parked run: the same answer can come from the request or from `workflow_escalation_resolve`, the first one wins, and a restart closes the request (`host-restart`). Two approval steps parked at once keep separate entries (answered by `approvalId`), and `ApprovalRequest` now names the workflow that contains the step, so a sub-workflow step is no longer attributed to its parent.
+
+  Breaking type change: `workflowId` is now a required field of `ApprovalRequest` (`@agentproto/workflow-runtime`): code that builds an `ApprovalRequest` by hand must set it. Code that only receives one is unaffected.
+
+### Patch Changes
+
+- 19245c8: Workflow templates are rendered in a single pass: a value inserted into a prompt is no longer re-expanded as template text.
+
+  Sections of the same name now nest by balancing their open and close tags. As a side effect, a false outer section drops its whole block, where it used to leave the text after the inner close and a stray `{{/name}}`.
+
+- 0de520a: Workflow input and JSON Schema validation now compiles each distinct schema once. The shared Ajv instance was keyed on the schema object, and Ajv keeps every schema it compiles. Each `validateWorkflowInput` call (which normalizes `inputs` into a new object) and each re-read WORKFLOW.md compiled again and grew the instance for good: about 3 500 compiled schemas an hour in a long-running daemon. Validators are now keyed on the schema's JSON text, and past `MAX_COMPILED_SCHEMAS` (512) distinct schemas the Ajv instance is replaced.
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 0.23.2
 
 ### Patch Changes

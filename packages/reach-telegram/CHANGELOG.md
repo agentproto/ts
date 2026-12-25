@@ -1,5 +1,18 @@
 # @agentproto/reach-telegram
 
+## 0.3.3
+
+### Patch Changes
+
+- 50cdba7: Device grants get their three routes, on the own origin of an app served on its own origin only: `POST /apps/<id>/device-grant/request`, `exchange` and `revoke`. The edge lets them through with POST and that origin's `Origin` only, and refuses them on the usual host; an app not served on its own origin gets `device_grant_app_not_isolated`. A request opens one approval of a new reserved kind, `app_device_grant`, that only the daemon's routes can open (an in-memory mark, like `rules_change`) and only the owner in person can answer: no rule, delegate, timer or session answers it. Its requester is a new kind, `{ appDevice: { appId, deviceId } }`: the page that asked, never the operator or a session, and it opens no other kind. The operator cannot consume or withdraw such a request (not even with its override), an operator's call never finds its yes, and its no binds no one else; the approval card names it as a page of the app, not the operator. Its card shows the app, the short key fingerprint and the 12-hour duration in the preview's `summary` and `sections`, the format every approval surface reads, with no other key; the page's label is cleaned, bounded and shown in a section titled as not verified. One request open per app, at most one a minute. The grant is written only on the owner's yes, once. `exchange` checks the grant before the signature and its nonce, and returns a short in-memory token (at most 15 minutes, never past the grant). A request that carries the `x-agentproto-app-device` header and is not a valid device caller of the app it is addressed to is refused with 403 `device_token_refused`, in one place, for every route and `/mcp`. Requests, creations, exchanges, refusals and revocations are logged with public ids and the short fingerprint only. The standalone bridge never tries an operator session on an app's own host. The request lives 5 minutes and is kept apart on disk (an `apd_` id under `.ephemeral/`, a folder no loader reads, pruned after a day): a restart closes it, it is never reused, and a daemon that predates this kind never loads it. Every reading that tells the operator apart from other requesters (the approval card, the readable card, the requester checks, the wake target, the audit actor) now goes through one exhaustive switch (`approvals/requester.ts`), so none of them infers the operator from a missing session id; the readings that only look for a session are left as they are. The approval panel names a device requester as a page of the app, not the operator, and offers no Approve button for a requester it does not recognise, for a request that names no requester, or for one whose content is withheld; the phone card does the same in its footer. A valid device token is refused for now, with 403 `device_token_not_supported_here`, on the routes that act (`tool-call`, `link-auth`, `external-blob`), and nothing is called. After a no or an unanswered request, the app waits 15 minutes before asking again, with any key, doubled each time, up to 12 hours; a yes starts the count afresh. What the daemon keeps in memory for a request or a grant is dropped once it ends (a decision, an expiry, a withdrawal, a revocation, the end of the grant), at the next call or within a minute.
+
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [c15c118]
+  - @agentproto/reach@0.4.0
+
 ## 0.3.1
 
 ### Patch Changes

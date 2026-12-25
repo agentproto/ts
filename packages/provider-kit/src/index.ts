@@ -15,6 +15,8 @@ export type {
   AdapterEntry,
   AdapterHandle,
   SetupLedgerRecord,
+  SetupLedgerStep,
+  SetupStepStatus,
   AdapterResolver,
   AdapterLister,
 } from "./types.js"

@@ -15,11 +15,11 @@ describe("mail-triage app", () => {
   it("loads through loadAppHandle with its identity and data plane", async () => {
     const app = await loadAppHandle(APP_DIR)
     expect(app.id).toBe("@agentproto/mail-triage")
-    expect(app.version).toBe("0.3.0")
+    expect(app.version).toBe("0.4.0")
     const data = app.data as { seed?: string; dictionary?: string } | undefined
     expect(data?.seed).toBe(".agentproto/seed")
     expect(data?.dictionary).toBe(".agentproto/DATA.md")
-    expect(app.agents.map(a => a.agent.id)).toEqual(["@agentproto/triager"])
+    expect(app.agents.map(a => a.agent.id)).toEqual(["@agentproto/assistant", "@agentproto/triager", "@agentproto/reply-writer"])
   })
 
   it("bundles the rules and run tools with cli drivers that pass the data dir", async () => {
@@ -29,9 +29,11 @@ describe("mail-triage app", () => {
       "mailtriage.run.list",
       "mailtriage.run.open",
       "mailtriage.run.record",
+      "mailtriage.run.undo.record",
+      "mailtriage.settings.set",
     ])
     expect(tools.every(t => t.approval === "auto")).toBe(true)
-    expect(drivers.map(d => d.kind)).toEqual(["cli", "cli"])
+    expect(drivers.map(d => d.kind)).toEqual(["cli", "cli", "cli"])
   })
 
   it("exposes every bundled tool under its MCP name", async () => {
@@ -42,6 +44,8 @@ describe("mail-triage app", () => {
       "mailtriage_run_list",
       "mailtriage_run_open",
       "mailtriage_run_record",
+      "mailtriage_run_undo_record",
+      "mailtriage_settings_set",
     ])
   })
 
@@ -51,6 +55,6 @@ describe("mail-triage app", () => {
     const entry = exposes.tools.find(t => t.id === "mailtriage.rules.get")!
     const name = exposedToolName(exposes.prefix, entry)
     expect(name).toBe("mailtriage_rules_get")
-    expect(app.agents[0]!.agent.tools).toEqual([name])
+    expect(app.agents.find(a => a.agent.id === "@agentproto/triager")!.agent.tools).toEqual([name])
   })
 })

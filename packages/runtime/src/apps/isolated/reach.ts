@@ -9,24 +9,29 @@
  * Rule, for an app that is served on its own origin:
  *  1. a browser `Origin` is present: only the app's own origin passes, whatever the proof (a page never speaks for an operator or a
  *     session);
- *  2. no `Origin`: a proven operator or a proven session passes (an app token, a claim, a scope or a device does not);
+ *  2. no `Origin`: a proven operator or a proven session passes (an app token, a claim, a scope or a device does not). A session
+ *     that belongs to an app, itself or through a session that launched it, passes for that app only. The app's own agent also passes
+ *     for what the app's `requires.apps` named when it was installed, and for nothing else of the other app (`granted`): the tools,
+ *     judged where they are registered, and the workflows, which `app_call` checks;
  *  3. no request at all (an internal call): only the app itself, as the owner of the run the call belongs to;
+ *     the session of an app that came through its own access (`apps/door`) passes for that app only;
  *  4. a step of a run never inherits the request that started it.
  * One refusal, with one stable code.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { IncomingMessage } from "node:http"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { readFile } from "node:fs/promises"
 import { join as joinPath, resolve as resolvePath } from "node:path"
 
-import { appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, settingIdsOf, sameFolder, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
+import { agentAppIn, isKnownIn, appsOfWorkflowIn, appsOfDirIn, appOfRunIn, canonicalOf, isRequiredPanel, isolatedIdsOf, settingIdsOf, sameFolder, isolationInvalid, isolatedTargetOf, ownOrigin, type IsolationInput } from "../../http/edge.js"
 import { appUiToolId } from "../ui-apps.js"
 import { expandAppDataPlanPath } from "../data-plan.js"
 import { appMarkerFileExists, readAppDataMarkerAt } from "../data-markers.js"
 import { alsoOutsideProof, currentCallerProof } from "../../operator-proof/context.js"
 import { currentRunApp, inRunStep } from "../../orchestration/run-launchers-context.js"
+import { appChainOf, type AppChain } from "../session-refusals/lookup.js"
 
 interface Reach {
   /** The browser `Origin` of the request, when it carried one. */
@@ -54,6 +59,8 @@ let installed: IsolationInput | undefined
  * panel does not count: it cannot be installed and has no data, routine or workflow, so it gives no reason to close on doubt.
  */
 export const anyIsolated = (): boolean => settingIdsOf(installed).length > 0 || isolationInvalid(installed)
+/** Whether two ids name the same app. */
+export const sameApp = (a: string, b: string): boolean => canonicalOf(installed, a) === canonicalOf(installed, b)
 /** Whether this app is served on its own origin under the setting the daemon booted with. */
 export const isIsolatedApp = (appId: string): boolean => isolatedTargetOf(installed, appId) !== undefined
 /** The daemon's reading of `apps.isolated`, set once at boot. Returns a function that puts back what was there. */
@@ -68,8 +75,31 @@ export const APP_ISOLATED_CODE = "app_isolated"
 export interface DoorRefusal { code: typeof APP_ISOLATED_CODE; message: string }
 const refusal = (): DoorRefusal => ({ code: APP_ISOLATED_CODE, message: "this app is served on its own address; open it there" })
 
-/** Undefined when `appId` may be reached from here, the refusal when it may not. `always` refuses even a proven operator (`app_tunnel`). */
-export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repair?: boolean } = {}): DoorRefusal | undefined {
+/** The apps behind the proven session that makes this call; undefined for a session of no app and for any other caller. */
+function appsBehindCaller(): AppChain | undefined {
+  const proof = currentCallerProof()
+  if (proof?.kind !== "session") return undefined
+  const chain = appChainOf(proof.sessionId)
+  return chain.apps.length > 0 || chain.doubtful ? chain : undefined
+}
+/** True when this call is made by the session of an app and an app is isolated: what it does not reach is then not told from what does not exist. */
+export const isAppSessionCall = (): boolean => anyIsolated() && appsBehindCaller() !== undefined
+/** The session's own app, when every session behind the call is that app's: the only one `requires.apps` speaks for. */
+const appThatDeclares = (c: AppChain): string | undefined => (c.own !== undefined && !c.doubtful && c.apps.every(a => sameApp(a, c.own!)) ? c.own : undefined)
+/** Its own app; for a session that names none, the one app of the sessions that launched it. */
+const ownAppOf = (c: AppChain): string | undefined => c.own ?? (c.apps.every(a => sameApp(a, c.apps[0]!)) ? c.apps[0] : undefined)
+
+/** The answer to the session of an app, the same whether the other app is isolated or not installed. */
+const appSessionRefused: DoorRefusal = {
+  code: APP_ISOLATED_CODE,
+  message: "a session of an app reaches that app. A tool or a workflow of another app opens to the app's own agent when the app's manifest names it in `requires.apps[].tools` or `requires.apps[].workflows` and the app is installed with it",
+}
+
+/**
+ * Undefined when `appId` may be reached from here, the refusal when it may not. `always` refuses even a proven operator (`app_tunnel`).
+ * `granted`: the session's own app declares what is called in its `requires.apps`; it says nothing for any other caller.
+ */
+export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repair?: boolean; granted?: boolean } = {}): DoorRefusal | undefined {
   const input = installed
   const target = isolatedTargetOf(input, appId)
   if (target === undefined) return undefined
@@ -83,8 +113,15 @@ export function isolatedAppRefusal(appId: string, opts: { always?: boolean; repa
   const reach = storage.getStore()
   if (reach === undefined) return refusal()
   if (reach.origin !== undefined) return reach.port !== undefined && reach.origin === ownOrigin(target.listed, reach.port) ? undefined : refusal()
-  const kind = currentCallerProof()?.kind
-  return kind === "operator" || kind === "session" ? undefined : refusal()
+  const proof = currentCallerProof()
+  if (proof?.kind === "app") return sameApp(proof.appId, appId) ? undefined : refusal()
+  if (proof?.kind === "session") {
+    const chain = appsBehindCaller()
+    if (chain === undefined) return undefined
+    const own = chain.doubtful ? undefined : ownAppOf(chain)
+    return own !== undefined && (sameApp(own, appId) || (opts.granted === true && appThatDeclares(chain) !== undefined)) ? undefined : appSessionRefused
+  }
+  return proof?.kind === "operator" ? undefined : refusal()
 }
 
 /**
@@ -109,7 +146,7 @@ export function installRefusal(appId: string, dir: string, installedDir: string 
 /** The `id` the manifest of `dir` declares, read from its frontmatter with the parser the loader uses and without loading anything (nothing is built or written to do it). */
 async function manifestIdOf(dir: string): Promise<string | undefined> {
   try {
-    const id = (matter(await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown }).id
+    const id = (readFrontMatter(await readFile(joinPath(dir, ".agentproto", "APP.md"), "utf8")).data as { id?: unknown }).id
     return typeof id === "string" && id !== "" ? id : undefined
   } catch { return undefined }
 }
@@ -142,11 +179,18 @@ const fromPurge = (a: Record<string, unknown>): string[] => {
 let runApp: ((runId: string) => string | undefined) | undefined
 /** How a workflow run names the app it belongs to; set once at boot by the daemon, which owns the runner. */
 export function installRunApps(fn: ((runId: string) => string | undefined) | undefined): () => void { const before = runApp; runApp = fn; return () => { if (runApp === fn) runApp = before } }
+/** The app a workflow run belongs to, as the daemon's runner names it; undefined for a run with none, or one it does not know (or no runner installed). */
+export const appOfWorkflowRun = (runId: string): string | undefined => runApp?.(runId)
+/** The refusal for something whose owner is not known: it stands for every app of the setting. Undefined when no app is isolated. */
+export function unknownOwnerRefusal(): DoorRefusal | undefined {
+  for (const id of everyIsolated()) { const r = isolatedAppRefusal(id); if (r) return r }
+  return undefined
+}
 const fromWorkflowRun = (a: Record<string, unknown>): string[] => { if (runApp === undefined) return everyIsolated(); const id = runApp(String(a.runId ?? "")); return id === undefined ? [] : [id] }
 // A run named for an app, or one a workflow file inside an app's folder starts, takes that app's authority: judged on every app it names.
 const fromWorkflowStart = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.workflowId === "string" ? appsOfWorkflowIn(installed, a.workflowId) : [])]
 const fromWorkflowFile = (a: Record<string, unknown>): string[] => [...appId(a), ...(typeof a.path === "string" ? appsOfDirIn(installed, a.path) : [])]
-export interface RoutineLookup { appsOfRoutine(ref: string): string[]; appsOfJob(jobId: string): string[]; routineOfJob(jobId: string): string | undefined; settled(): boolean }
+export interface RoutineLookup { appsOfRoutine(ref: string): string[]; appsOfJob(jobId: string): string[]; routineOfJob(jobId: string): string | undefined; settled(): boolean; /** The job as the scheduler holds it, for `jobOwnerUnknown`. */ jobOf(jobId: string): { createdBy?: { kind: string }; label?: string } | undefined }
 let routines: RoutineLookup | undefined
 /** How the daemon names the app a routine or a job was made for (the registrar's, never read from a name); returns a function that puts back what was there. */
 export function installRoutines(r: RoutineLookup | undefined): () => void { const before = routines; routines = r; return () => { if (routines === r) routines = before } }
@@ -155,18 +199,35 @@ export function installRoutines(r: RoutineLookup | undefined): () => void { cons
 // An id is also read for what it says: `<appId>/…` of an isolated app names that app. A source more only ever closes.
 const namedByRef = (ref: string): string[] => (isolationInvalid(installed) ? [""] : [...isolatedIdsOf(installed)].filter(id => ref.startsWith(`${id}/`)))
 /** Every app that may own a routine: what the registrar knows, and what the id itself says. */
-export const routineApps = (l: RoutineLookup, ref: string): string[] => [...new Set([...l.appsOfRoutine(ref), ...namedByRef(ref)])]
+export const routineApps = (l: Pick<RoutineLookup, "appsOfRoutine">, ref: string): string[] => [...new Set([...l.appsOfRoutine(ref), ...namedByRef(ref)])]
 /** The same for a job: its own record, and the routine its label names. */
-export const jobApps = (l: RoutineLookup, jobId: string): string[] => {
+export const jobApps = (l: Pick<RoutineLookup, "appsOfJob" | "routineOfJob">, jobId: string): string[] => {
   const ref = l.routineOfJob(jobId)
   return [...new Set([...l.appsOfJob(jobId), ...(ref !== undefined ? namedByRef(ref) : [])])]
 }
 // Not installed, or not settled: the owners are not known, and the doubt closes for every isolated app.
 const orEvery = (known: string[]): string[] => (routines === undefined || !routines.settled() ? [...new Set([...known, ...everyIsolated()])] : known)
 const fromRoutineRef = (a: Record<string, unknown>): string[] => { const ref = String(a.ref ?? ""); return orEvery(routines ? routineApps(routines, ref) : []) }
-const fromJobId = (a: Record<string, unknown>): string[] => { const id = String(a.jobId ?? ""); return orEvery(routines ? jobApps(routines, id) : []) }
+/**
+ * The one definition of "the job's owner is not known": no job record while the registrar has not finished its first pass; a job the system made whose label
+ * no longer reads `routine:` (renamed, so the registrar's link to its app is gone); a `routine:` job the registrar has not settled yet. The output read and the change are both judged on it.
+ */
+export const jobOwnerUnknown = (job: { createdBy?: { kind: string }; label?: string } | undefined, settled: boolean): boolean => {
+  if (job === undefined) return !settled
+  if (job.createdBy?.kind !== "system") return false
+  return job.label?.startsWith("routine:") ? !settled : true
+}
+const appsOfJobId = (id: string): string[] => {
+  const known = routines ? jobApps(routines, id) : []
+  return orEvery(routines !== undefined && known.length === 0 && jobOwnerUnknown(routines.jobOf(id), routines.settled()) ? [...known, ...everyIsolated()] : known)
+}
+// `id` is an alias of `jobId`: a call that gives both is judged on both.
+const fromJobId = (a: Record<string, unknown>): string[] => {
+  const ids = [a.jobId, a.id].filter(id => id !== undefined)
+  return [...new Set((ids.length > 0 ? ids : [""]).flatMap(id => appsOfJobId(String(id))))]
+}
 // "Every app": each one of the setting, or the closed setting itself when it cannot be read (a required panel is not an app to close on doubt).
-const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...settingIdsOf(installed)])
+export const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...settingIdsOf(installed)])
 const SCHEDULE = "schedules or reads a job; the job runs later with no request behind it, and a tool or an app it names is judged then"
 const READ = "lists or describes apps; the existence of an app is not a secret and nothing of its data is returned"
 
@@ -180,6 +241,7 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   app_external_list: { apps: appId }, app_external_read: { apps: appId },
   app_link_mint: { apps: appId },
   app_apply: { apps: appId }, app_unapply: { apps: appId, repair: true }, app_uninstall: { apps: appId, repair: true }, app_resync: { apps: appId },
+  app_setup_run: { apps: appId }, app_setup_status: { apps: appId },
   app_run: { apps: appId }, app_status: { apps: fromRun }, app_stop: { apps: fromRun, repair: true },
   app_state_get: { apps: appId }, app_state_list: { apps: appId }, app_state_append: { apps: appId },
   app_artifact_get: { apps: appId }, app_skill_get: { apps: appId },
@@ -235,8 +297,13 @@ export function appDoorRefusal(tool: string, args: unknown): DoorRefusal | undef
   const a = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {}
   const ids = door.apps(a)
   if (ids.length === 0 && door.unknownFromPage === true && storage.getStore()?.origin !== undefined && (settingIdsOf(installed).length > 0 || isolationInvalid(installed))) return refusal()
+  const chain = anyIsolated() ? appsBehindCaller() : undefined
+  // `app_call` by the app's own agent, in the name of its app: the call itself then refuses an app or a workflow that `requires.apps` does not name.
+  const declares = chain !== undefined && tool === "app_call" ? appThatDeclares(chain) : undefined
+  const granted = declares !== undefined && typeof a.callerAppId === "string" && sameApp(declares, a.callerAppId) && agentAppIn(installed, chain!.meta) === canonicalOf(installed, declares)
   for (const id of ids) {
-    const r = isolatedAppRefusal(id, { ...(door.always === true ? { always: true } : {}), ...(door.repair === true ? { repair: true } : {}) })
+    if (chain !== undefined && !granted && !isKnownIn(installed, id)) return appSessionRefused
+    const r = isolatedAppRefusal(id, { ...(granted ? { granted } : {}), ...(door.always === true ? { always: true } : {}), ...(door.repair === true ? { repair: true } : {}) })
     if (r) return r
   }
   return undefined

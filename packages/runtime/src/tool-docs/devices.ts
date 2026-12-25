@@ -167,6 +167,7 @@ export const devicesToolDoc = defineToolFamilyDoc({
         "`apps` is `\"*\"` or exact app ids that have a UI; control of the whole machine is never granted, and there is no tool to widen a device later: more access means a new offer.",
         "The link works once; `ttlMinutes` is 1 to 60 (default 10). `baseUrl` must be a bare https origin (loopback may be http) or come from `AGENTPROTO_PUBLIC_HTTP_ORIGIN`.",
         "`deliver` defaults to `telegram` when Telegram is set up, otherwise `return`.",
+        "Not available to a session of an app.",
       ],
       humanGate: {
         when: "always",

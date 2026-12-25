@@ -23,6 +23,7 @@ import { type SandboxMode } from "@agentproto/command-sandbox"
 import { adapterProviderField } from "../model-wire.js"
 import { trackWorktreeProvision } from "../host/process-stats.js"
 import { adapterConfigDirFor, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, PARENT_SESSION_ID_ENV, APP_ID_ENV, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, sandboxEcho, type AgentSessionLike, type CommandSandboxEcho, type SessionsRegistry, type SessionDescriptor, type RestartPolicy } from "../sessions/contract.js"
+import { isNativeToolsRefusal, nativeToolsStart } from "../tools/native-tools/enforce.js"
 import { CLOUD_SESSION_META_FILE_ENV, cloudMetaOf, cloudSessionMetaFilePath, encodeCloudSessionMeta, watchCloudSessionMeta, type CloudSessionMeta } from "@agentproto/cloud-agent"
 import { RESUME_CONNECTION_LOST_RE, RESUME_ID_REJECTED_RE } from "../lifecycle/resume-strategies.js"
 import { resolveTurnRetryPolicy, type TurnRetryInput } from "../lifecycle/turn-retry-policy.js"
@@ -35,12 +36,11 @@ import { boxLoginDeclFor, type SpawnDefaultsConfig, type DefaultsAdapterAuthConf
 import { type BundleValidationMode, type BundlesFile } from "../bundles.js"
 import { type ImportedMcpsConfig } from "../mcp/imports.js"
 import { type ImportedSkillsConfig } from "../skill-imports.js"
-import { profileAllowsModelId } from "../accounts/profile-model-allowlist.js"
-import { modelApplyMismatch, modelApplyWarning } from "../model-apply-mismatch.js"
+import { correctStartedModel, startedModelFields } from "./session-spawn/model-fallback.js"
 import { emitLaunchWarnings } from "./session-spawn/spawn-helpers.js"
 import { SANDBOX_BRANCH_PREFIX, type CheckpointRestoreSnapshot } from "../sandbox/workspace-remote.js"
 import { formatDeliveryNotice, resolveSandboxCheckpointConfig, type SandboxDeliveryRecord, type SandboxDeliveryTarget, type SandboxCheckpointConfig } from "../sandbox/delivery.js"
-import { getAuthProfile, type CostBudget } from "@agentproto/auth"
+import { type CostBudget } from "@agentproto/auth"
 import type { Posture, RouteSpec, ContextProfile, EffortLevel } from "../config/session-config.js"
 import { type ContextContinuityPolicy, type ContextSettings } from "../lifecycle/context-continuity.js"
 import { resolvePosture } from "../canonical-posture.js"
@@ -55,7 +55,6 @@ import { type WorkspaceRulesResolution } from "../workspace-rules.js"
 import { join } from "node:path"
 import { boundaryMeta, type AppBoundary } from "../apps/boundary.js"
 import { type DeviceProbeResult, type InferenceBindingRequest } from "../inference-binding.js"
-
 // Extracted modules, re-exported so existing importers keep working.
 export { validateAccessProfileEligibility, adapterNotResolvedRefusal, removedHarnessRefusal, resolveAccessProfileAuth } from "./session-spawn/profile-auth.js"
 export type { AccessProfileAuthResult, AccessProfileAuthError, AccessProfileEligibilityInput, AccessProfileEligibilityOk, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
@@ -64,12 +63,10 @@ export type { MountImportsContext } from "./session-spawn/mcp-mounts.js"
 export type { SandboxBootResult } from "./session-spawn/sandbox-boot.js"
 export { withSandboxAuthAutoPassthrough, isDeviceTransportError, DeviceSpawnUnreachableError, uploadBoxLoginCopy, resolveEffectiveCommandSandbox } from "./session-spawn/sandbox.js"
 export { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
-
 import { type SandboxLifecyclePolicy, type SandboxProviderChoice, type SandboxSpec } from "@agentproto/sandbox"
 import { buildPreflightRegistry } from "../sandbox/preflight.js"
 import { MAX_AGENT_START_TIMEOUT_MS, formatPlacementAttempts, placementInputSchema, placementRungProblem, resolveLadder, rungOverrides, rungProviderLabel, walkPlacementLadder, type PlacementInput, type SessionPlacement } from "../placement-ladder.js"
 import { isDeviceSandboxTarget } from "../sandbox/providers/device.js"
-
 import { recordSandboxOrigin } from "../sandbox/ledger.js"
 import { type SandboxAppServeSpec, type SessionAppServeInfo } from "../sandbox/app-serve.js"
 import { type SandboxProviderResolver } from "../sandbox/adapters.js"
@@ -83,6 +80,7 @@ import { commandGuardHookEnv, withSessionCommandGuardEnv } from "../command-guar
 import { loadFooterOwnerOrgs, loadFooterSkipRepos } from "../git/provenance-skip.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import { type ClerkHookConfig } from "@agentproto/clerk"
 import { revokeSessionTokens } from "../sessions/credentials.js"
+import { deliverSessionToken } from "../sessions/token-file/deliver.js"; import { SESSION_TOKEN_FILE_ENV } from "../sessions/token-file/shape.js"
 import type { NotifyParentEvent } from "../sessions/notify-parent.js"
 import { boxBlindEnv, openBlindBoxSecrets, type BlindBoxSecrets } from "../secrets/sandbox-relay/session.js"
 import { delegatedProfileRefsFor } from "./session-spawn/delegated-profiles.js"
@@ -417,6 +415,8 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho {
   }
   /** The declared tool allowlist a prior session recorded, kept on this one's record. Daemon-internal. */
   carriedAllowTools?: readonly string[]
+  /** `none`: without the harness's built-in tools, or refused; `harness`: with them, whatever the launching session has. Unset: as the launching session. Daemon-internal, never a caller's field. */
+  nativeTools?: "none" | "harness"
   /** AIP-46 operator binding: `operator:<slug>[@<owner>/<workspace>]` or
    *  `ws://operators/<slug>`. Validated for form here (the daemon has no
    *  operator resolver) and recorded on the descriptor in its compact form.
@@ -858,8 +858,8 @@ export type SpawnAgentSessionResult =
         | "no_cwd"
         | "app_boundary_cwd_outside"
         | "app_boundary_worktree"
-        | "app_boundary_sandbox"
-        | "app_boundary_unenforceable"
+        | "app_boundary_sandbox" | "app_session_posture"
+        | "app_boundary_unenforceable" | "app_harness_unsupported"
         | "secrets_not_enabled"
         | "secrets_unsupported_target"
         | "secrets_open_failed" | "secrets_spaces_unsupported" | "secrets_spaces_unresolved" | "secrets_env_template_unsupported" | "secrets_env_template_invalid" | "unknown_bundle"
@@ -913,7 +913,7 @@ export type SpawnAgentSessionResult =
         | "device_bridge_workspace_unknown"
         | "worktree_async_wait_conflict"
         | "turn_retry_rotate_invalid"
-        | "cloud_spawn_refused" | "resume_conversation_unavailable"
+        | "cloud_spawn_refused" | "resume_conversation_unavailable" | "resume_cwd_missing"
         | "no_agent_ref"
         | "agent_manifest_unresolved"
         | "agent_manifest_unreadable"
@@ -924,7 +924,7 @@ export type SpawnAgentSessionResult =
         | "auth_profile_denied"
         | "stdio_mount_denied"
         | "identity_unverified"
-        | "identity_mismatch"
+        | "identity_mismatch" | "native_tools_unenforceable" | "agent_native_tools_invalid"
       message: string
       details?: Record<string, unknown>
     }
@@ -1058,23 +1058,20 @@ async function spawnAgentSessionOnce(
     // Independent of cwd/the worktree — safe to resolve before either the
     // async or the synchronous provisioning branch below needs it.
     const resolvedMcpServers = await resolveMcpCredentialHeaders(ctx.mcpServers)
-    // SESSION IDENTITY TOKEN (ts#2165 step 5, shadow): two copies of the
-    // mounts from here on. The DESCRIPTOR copy is persisted and served by
-    // read surfaces (`session_list full`, `GET /sessions/...`,
-    // `session_capabilities`), so it never carries a session token, not even
-    // one a caller supplied. The ADAPTER copy gets a freshly minted token on
-    // the daemon self-mount and goes only to `startSession`. The mint is
-    // lazy: it runs right before `startSession`, so a spawn that is refused
-    // or fails while the worktree is provisioned never leaves a credential
-    // behind (one that fails AT `startSession` is revoked by the catches).
+    // SESSION IDENTITY TOKEN (ts#2165 step 5, shadow): two copies of the mounts from here on. The DESCRIPTOR
+    // copy is persisted and served by read surfaces, so it never carries a token, not even one a caller
+    // supplied. The ADAPTER copy gets a freshly minted token on the daemon self-mount, and the same token goes
+    // in an owner-only file whose path is in the child env (`deliverSessionToken`). The mint is lazy, right
+    // before `startSession`: a spawn refused earlier leaves no credential (a failure AT it is revoked by the catches).
     const descriptorMcpServers = stripSessionTokenHeaders(resolvedMcpServers)
-    const adapterMcpServersForStart = (): AcpMcpServer[] | undefined =>
-      withSessionToken(resolvedMcpServers, {
+    const adapterMcpServersForStart = (configDir: string, cwd: string) =>
+      deliverSessionToken(resolvedMcpServers, {
         mode: sessionTokenModeOf(configDefaults),
         adapter: ctx.input.adapter,
         sandbox: ctx.input.sandbox,
         daemonMcpUrl,
         sessionId: mintedSessionId,
+        configDir, cwd,
       })
     // The driver env for a LOCAL spawn, shared by the async-worktree branch
     // below and the synchronous one. Both must hand the child the same
@@ -1195,10 +1192,10 @@ async function spawnAgentSessionOnce(
     let sessionConfigDir = adapterConfigDirFor(mintedSessionId)
     const localStartOptions = async (startCwd: string, onActivity: () => void) => {
       const startConfigDir = (sessionConfigDir = resumeTarget?.configDir ?? sessionConfigDir)
-      const adapterMcpServers = adapterMcpServersForStart()
+      const { mcpServers: adapterMcpServers, env: tokenEnv } = adapterMcpServersForStart(startConfigDir, startCwd)
       return {
         cwd: startCwd,
-        launchIdentity: ctx.launchIdentity,
+        launchIdentity: ctx.launchIdentity, ...nativeToolsStart(ctx.input.adapter, resolved!, ctx.toolRestrictions),
         ...(resumeTarget ? { resumeSessionId: resumeTarget.adapterSessionId } : {}),
         // Persistent isolated-config dir, keyed by this session's id —
         // recorded on the descriptor so restart/lazy-resume can hand the
@@ -1211,7 +1208,7 @@ async function spawnAgentSessionOnce(
         ...(sessionSkills.length > 0 ? { sessionSkills } : {}),
         ...(ctx.input.mode ? { mode: ctx.input.mode } : {}),
         ...(launchConfig.options ? { options: launchConfig.options } : {}),
-        ...(launchConfig.wireModel ? { model: launchConfig.wireModel } : {}),
+        ...(launchConfig.wireModel ? { model: launchConfig.wireModel, ...(launchConfig.modelIsDefault ? { modelIsDefault: true } : {}) } : {}),
         ...(ctx.input.effort ? { effort: ctx.input.effort } : {}),
         ...(ctx.input.posture !== undefined ? { posture: ctx.input.posture } : {}),
         ...(ctx.input.contextProfile ? { contextProfile: ctx.input.contextProfile } : {}),
@@ -1224,14 +1221,14 @@ async function spawnAgentSessionOnce(
         // the async branch never carries one, but the zones still ride
         // through here so the two branches cannot diverge if that changes.
         ...(boundaryFsZones ? { fsZones: boundaryFsZones } : {}),
-        ...(boundaryIsolateContext ? { isolateHostContext: true } : {}),
+        ...(appBoundary ? { appSession: true } : {}), ...(boundaryIsolateContext ? { isolateHostContext: true } : {}),
         // Projected PreCompact hook (`defaults.nativeHooks`), local
         // claude-code only: this helper never serves a sandbox spawn, the
         // resolver still checks so the rule lives in one place.
         ...(preCompactCommand ? { preCompactCommand } : {}),
         // Per-label permission grants (`defaults.permissionGrants`).
         ...(permissionAllow ? { permissionAllow } : {}),
-        env: await localSpawnEnv(startConfigDir, startCwd),
+        env: { ...(await localSpawnEnv(startConfigDir, startCwd)), ...tokenEnv }, // the token file path last, like the identity vars
         // Exact-file AGENTS.md read grant — the driver derives the
         // AGENTPROTO_ADDITIONAL_READ_PATHS env var (and the confinement
         // extra read paths) from this option itself, so the option is the
@@ -1251,11 +1248,8 @@ async function spawnAgentSessionOnce(
         onActivity,
       }
     }
-    // Start the local driver with `localStartOptions`, shared by both branches
-    // for the same reason. `resumed` is true only when the adapter accepted the
-    // resume id. When it rejected it, or its transport died mid-load, retry once
-    // without it, with a warning (as `session_restart` does, restart-core.ts).
-    // Never retried without a resume id: that would loop the original error.
+    // Start the local driver with `localStartOptions`, shared by both branches. `resumed` only when the adapter took the resume id; when it
+    // rejected it or its transport died mid-load, retry once without it, with a warning (as restart-core.ts). Never retried without one.
     const startLocalAgentSession = async (
       startArgs: Awaited<ReturnType<typeof localStartOptions>>,
     ): Promise<{ agentSession: AgentSessionLike; resumed: boolean }> => {
@@ -1270,9 +1264,12 @@ async function spawnAgentSessionOnce(
           throw err
         }
         spawnWarnings.push(`agent_start: conversation "${startArgs.resumeSessionId}" could not be loaded (${msg.split("\n")[0]}): started blank, without its context`)
-        const { resumeSessionId: _dropped, ...freshStartArgs } = startArgs
+        const { resumeSessionId: _dropped, env: { [SESSION_TOKEN_FILE_ENV]: _oldFile, ...envNoFile }, ...freshStartArgs } = startArgs
+        const resumeDir = sessionConfigDir
         sessionConfigDir = adapterConfigDirFor(mintedSessionId)
-        const agentSession = await resolved!.startSession({ ...freshStartArgs, configDir: sessionConfigDir })
+        // The session now records a new dir: its token file goes there (a new mint; the failed start held the old token).
+        const again = sessionConfigDir === resumeDir ? undefined : adapterMcpServersForStart(sessionConfigDir, startArgs.cwd)
+        const agentSession = await resolved!.startSession({ ...freshStartArgs, env: again ? { ...envNoFile, ...again.env } : startArgs.env, ...(again?.mcpServers ? { mcpServers: again.mcpServers } : {}), configDir: sessionConfigDir })
         return { agentSession, resumed: false }
       }
     }
@@ -1556,6 +1553,14 @@ async function spawnAgentSessionOnce(
             await localStartOptions(finalCwd, () => registry.pulseActivity(pendingDesc.id)),
           )
           if (resumed) Object.assign(pendingDesc, resumedLineageFields())
+          // The record was made before the harness answered: correct the model it names.
+          const modelWarnings = await correctStartedModel(pendingDesc, {
+            session: agentSession,
+            modelIsDefault: launchConfig.modelIsDefault === true,
+            route: descriptorRoute,
+            accessProfileRef: accessProfileEcho?.profileRef,
+          })
+          if (modelWarnings.length > 0) registry.emitHarnessWarning(pendingDesc.id, modelWarnings, ctx.input.label)
           let asyncPrompt = ctx.effectivePrompt
           if (ctx.input.posture !== undefined) {
             const resolution = resolvePosture(ctx.input.posture, agentSession.availableModes ?? [])
@@ -1693,6 +1698,7 @@ async function spawnAgentSessionOnce(
     let agentSession: AgentSessionLike
     let commandPreview: string | undefined
     let readUsage: (() => Promise<import("../accounts/usage.js").UsageReadResult | null>) | undefined
+    let sandboxModel: string | undefined
     let sandboxId: string | undefined
     let sandboxProvider: string | undefined
     let sandboxEgressIp: { slot: string; publicIp: string } | undefined
@@ -1928,6 +1934,7 @@ async function spawnAgentSessionOnce(
       if (!ctx.authSpec) recordSandboxSpawnAuth(mintedSessionId, ctx.input.auth)
       commandPreview = booted.commandPreview
       sandboxId = booted.sandboxId
+      sandboxModel = booted.model
       sandboxProvider = booted.provider
       sandboxEgressIp = booted.egressIp
       sandboxProviderChoice = booted.choice
@@ -2014,36 +2021,14 @@ async function spawnAgentSessionOnce(
     }
 
     const defaultModel = resolved?.defaultModel
-    // A connect-time model-apply rejection means the live session is NOT on the
-    // requested model. Record it on the descriptor (plus a visible warning) and
-    // prefer whatever model the adapter actually reports, instead of letting
-    // the descriptor and every usage_snapshot keep claiming the request.
-    const mismatch = modelApplyMismatch({
-      ...(agentSession.modelApplyRejection ? { rejection: agentSession.modelApplyRejection } : {}),
-      ...(agentSession.availableConfigOptions
-        ? { availableConfigOptions: agentSession.availableConfigOptions }
-        : {}),
+    const { fields: modelFields, warnings: mismatchWarnings } = await startedModelFields({
+      session: agentSession,
+      sentModel: ctx.input.model || sandboxModel || defaultModel,
+      modelIsDefault: launchConfig.modelIsDefault === true,
+      route: descriptorRoute,
+      accessProfileRef: accessProfileEcho?.profileRef,
     })
-    const mismatchWarnings: string[] = mismatch ? [modelApplyWarning(mismatch)] : []
-    if (mismatch) spawnWarnings.push(...mismatchWarnings)
-    // The adapter-reported fallback can itself sit outside the attached
-    // profile's allow-list (the spawn gate validated the REQUESTED model). Do
-    // not silently bill past the contract: surface it as a warning.
-    if (mismatch?.reportedModel && accessProfileEcho) {
-      const profile = await getAuthProfile(accessProfileEcho.profileRef)
-      if (
-        profile &&
-        !profileAllowsModelId(profile, mismatch.reportedModel, {
-          ...(descriptorRoute?.gateway ? { route: descriptorRoute.gateway } : {}),
-        })
-      ) {
-        mismatchWarnings.push(
-          `[model] adapter is running "${mismatch.reportedModel}", which auth profile ` +
-            `"${profile.id}" does not allow; this session may bill outside the profile's curation.`,
-        )
-        spawnWarnings.push(mismatchWarnings.at(-1)!)
-      }
-    }
+    spawnWarnings.push(...mismatchWarnings)
     // The daemon-composed part of the initial prompt (role disposition +
     // lineage line + AGENTS.md + posture) sits AHEAD of the caller's own
     // `prompt`. Recover it now that `effectivePrompt` is final so it can be
@@ -2080,20 +2065,10 @@ async function spawnAgentSessionOnce(
       ...(resolved?.authDescriptor?.modelDerivedApiKey !== undefined
         ? { modelDerivedApiKey: resolved.authDescriptor.modelDerivedApiKey }
         : {}),
-      ...(mismatch
-        ? mismatch.reportedModel
-          ? { model: mismatch.reportedModel, activeModel: mismatch.reportedModel }
-          : {}
-        : ctx.input.model
-          ? { model: ctx.input.model }
-          : defaultModel
-            ? { model: defaultModel }
-            : {}),
-      ...(mismatch ? { modelApplyRejection: mismatch.rejection } : {}),
+      ...modelFields,
       ...(ctx.input.mode ? { mode: ctx.input.mode } : {}),
       ...(ctx.input.effort ? { effort: ctx.input.effort as EffortLevel } : {}),
       ...(ctx.input.posture !== undefined ? { posture: ctx.input.posture } : {}),
-      ...(descriptorRoute ? { route: descriptorRoute } : {}),
       ...(ctx.input.contextProfile ? { contextProfile: ctx.input.contextProfile } : {}),
       ...(accessProfileEcho ? { accessProfile: accessProfileEcho } : {}),
       ...(accessSlotOf(accessProfileEcho, accessSlotByProfile, ctx.input.accessSlot)),
@@ -2361,7 +2336,7 @@ async function spawnAgentSessionOnce(
     }
     return finish({
       ok: false,
-      code: err instanceof SecretSessionOpenError ? "secrets_open_failed" : "agent_spawn_failed",
+      code: err instanceof SecretSessionOpenError ? "secrets_open_failed" : isNativeToolsRefusal(err) ? err.code : "agent_spawn_failed",
       message: failureMessage,
     })
   } finally {

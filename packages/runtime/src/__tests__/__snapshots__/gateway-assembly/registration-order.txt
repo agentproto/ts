@@ -1,0 +1,133 @@
+registerSelfInspectTool: self_inspect
+registerCreateAgentTool: create_agent
+registerCreateToolTools: create_tool, created_tool_call, delete_tool
+registerFsTools: file_read, file_write, directory_list, file_info, directory_create, file_delete
+registerDaemonHealthTools: daemon_health
+registerToolHelpTool: tool_help
+registerJobTools > registerToolJobTools: tool_job_get, tool_job_list, tool_job_cancel
+registerAccountTools > registerQuotaStatusTool: quota_status
+registerAccountTools > registerModelCompleteTool: model_complete
+registerCatalogDiffTool: catalog_diff
+registerMemoryTools > registerBuiltinTool: memory_search, memory_list, memory_read, memory_write, memory_supersede, memory_archive, memory_dismiss
+registerCommandTools: command_execute, command_log_tail, pr_open, tool_calls_list
+registerApprovalTools: approval_request, approval_get, approval_wait, approval_consume, approval_cancel
+registerApprovalTools > registerRulesProposeTool: approval_rules_propose
+registerFollowupTools: followup_open, followup_list, followup_get, followup_close, followup_redate, followup_test_channel
+registerReachTools: reach_send
+registerRemoteTools: remote_enable, remote_disable, remote_status
+registerDeviceAccessTools: device_offer, device_pair_pending
+registerSessionTools > registerAgentTools: agent_start, agent_prompt, message_parent
+registerSessionTools > registerAgentTools > registerMessageTools: message_send, message_reply, inbox_list, inbox_ack, inbox_wait
+registerSessionTools > registerAgentTools > registerDesktopConversationAskTool: desktop_conversation_ask
+registerSessionTools > registerAgentTools > registerPermissionsTools: permissions_explain
+registerSessionTools > registerAgentTools: agent_output, agent_kill, agent_interrupt, agent_set_prompt_policy, agent_set_operator_label, agent_set_model, agent_set_effort, agent_set_posture
+registerSessionTools > registerAgentTools > registerBuiltinTool: agent_sessions_list, adapter_list, harness_list, adapter_models, harness_models
+registerSessionTools > registerAgentTools: harness_capabilities, adapter_install, harness_install
+registerSessionTools > registerAgentTools > registerBuiltinTool: catalog_models, catalog_provider_models, role_list
+registerSessionTools > registerLineageTools: session_adopt
+registerSessionTools > registerListingTools > registerBuiltinTool: session_list, session_search, session_recap, session_stats, sessions_report, host_load
+registerSessionTools > registerSessionStateTools: session_continue_interrupted, session_usage, session_screencast_frame, session_transcript, session_context_status
+registerSessionTools > registerTranscriptsTools: transcript_search, transcript_read, session_capabilities
+registerSessionTools > registerTranscriptsTools > registerPaginatedListTool > registerBuiltinTool: session_commands
+registerSessionTools > registerContinuationTools: session_checkpoint, session_continue_fresh, session_command_self, session_handoff, session_migrate, session_compact
+registerSessionTools > registerInventoryTools: usage_rollup
+registerSessionTools > registerInventoryTools > registerPaginatedListTool > registerBuiltinTool: terminal_sessions_list, command_list, mcp_discovered_list, mcp_imported_list
+registerSessionTools > registerInventoryTools: capabilities_inventory
+registerSessionTools > registerMcpSkillsTools: mcp_import, mcp_imported_remove
+registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > registerBuiltinTool: skill_imported_list
+registerSessionTools > registerMcpSkillsTools: skill_import, skill_imported_remove, skill_resync, mcp_imported_status
+registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > registerBuiltinTool: mcp_imported_tool_list
+registerSessionTools > registerMcpSkillsTools: mcp_imported_call
+registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > registerBuiltinTool: bundle_list
+registerSessionTools > registerMcpSkillsTools: bundle_create, bundle_update, bundle_delete
+registerSessionTools > registerTreeQueueTools: session_tree
+registerSessionTools > registerTreeQueueTools > registerPaginatedListTool > registerBuiltinTool: session_queue_list
+registerSessionTools > registerTreeQueueTools: session_queue_promote, session_queue_deliver, session_queue_drop, session_bg_task_tail
+registerSessionTools > registerWorktreeGcTools > registerPaginatedListTool > registerBuiltinTool: worktree_status
+registerSessionTools > registerWorktreeGcTools: worktree_gc, worktree_gc_status, branch_gc, branch_gc_status, sandbox_checkpoint_gc, sandbox_checkpoint_gc_status, sandbox_list, sandbox_gc, branch_gc_verdict, branch_gc_verdict_get, branch_gc_restore, branch_gc_review_worktree
+registerSessionTools > registerTerminalRestartTools: session_restart, session_archive
+registerSessionTools > registerStewardTools: session_gc, session_gc_status, session_wrapup_plan, session_wrapup_status, session_wrapup_apply, session_mark_completed, session_evidence, session_judge_jev, session_unarchive, session_flag_status
+registerSessionTools > registerLabelsPinningTools: session_labels, session_rename, session_set_keepalive, session_role_refresh, session_role_watch, session_set_pinned
+registerSessionTools > registerTerminalsTools: session_reorder_pinned, session_artifact_add, session_artifact_list, session_artifact_get, session_artifact_pin, terminal_start, terminal_input, terminal_output, terminal_kill
+registerBrainTools: workspace_brain_query, workspace_brain_status, workspace_brain_ingest
+registerAuthProfileTools > registerBuiltinTool: auth_profile_list
+registerAuthProfileTools: auth_profile_create, auth_profile_delete, auth_profile_set_enabled, auth_profile_set_models, auth_profile_update, auth_profile_refresh_models, auth_profile_import
+registerConfigTools: config_get, config_set
+registerConfigTools > registerToolModeTools: tool_modes_get, tool_modes_set
+registerConfigTools > registerApprovalRoutingTools: approval_routing_explain
+registerModelRolesTools: model_roles
+registerMaintainRunTools: maintain_run
+registerDecisionTools: decision_decide
+registerDecisionWorkflowTools: decision_collect_evidence, decision_stage_rules, decision_stage_classify, decision_stage_escalate, decision_select_review, decision_run_review, decision_validate_verdict
+registerHarnessPresetTools > registerBuiltinTool: harness_preset_list
+registerHarnessPresetTools: harness_preset_create, harness_preset_delete, harness_preset_set_default
+registerUserPresetTools: user_preset_list, user_preset_resolve, user_preset_save, user_preset_delete
+registerAccountHealthTools > registerBuiltinTool: account_health_list, account_health_clear
+registerAccountSlotTools > registerBuiltinTool: account_slots_list, account_slots_swap, account_slots_prefer
+registerModelListTools: model_list_list, model_list_save, model_list_delete, model_list_resolve
+registerCredentialDiscoveryTools: auth_discover_credentials
+registerBrowserTools: fetch_page, list_browsers, browser_navigate, browser_screenshot, browser_extract_text, browser_get_dom, browser_click, browser_fill, browser_select, browser_evaluate, browser_scroll, browser_press_key, browser_list_tabs, browser_screencast_start, browser_screencast_frame, browser_screencast_stop
+registerMcpAppHostTools: mcp_app_ui_index, mcp_app_ui_read, mcp_app_tool_call
+registerOrchestrationTools: session_events_poll
+registerOrchestrationTools > registerBuiltinTool: permissions_list
+registerOrchestrationTools > registerPermissionsRespondTool: permissions_respond
+registerOrchestrationTools: policy_attach, policy_status, policy_cancel, policy_ack
+registerOrchestrationTools > registerBuiltinTool: policy_list
+registerOrchestrationTools > registerTaskTools: task_create
+registerOrchestrationTools > registerTaskTools > registerBuiltinTool: task_list
+registerOrchestrationTools > registerTaskTools: task_claim, task_update
+registerOrchestrationTools > registerTaskTools > registerTaskStewardStatusTool: task_steward_status
+registerOrchestrationTools > registerBuiltinTool: activities_list
+registerOrchestrationTools: session_monitor, transmit_message, inbound_endpoint_create
+registerOrchestrationTools > registerBuiltinTool: inbound_endpoint_list
+registerOrchestrationTools: inbound_endpoint_delete
+registerOrchestrationTools > registerCronTools: cron_create
+registerOrchestrationTools > registerCronTools > registerBuiltinTool: cron_list, cron_get
+registerOrchestrationTools > registerCronTools: cron_update, cron_runs, cron_delete, cron_run
+registerOrchestrationTools > registerBuiltinTool: routine_list
+registerOrchestrationTools: routine_trigger, routine_set_enabled, routine_reconcile
+registerReviewTools: review_run, review_status, review_cancel, review_ledger, review_export, review_pr
+registerJuryTools: jury_run, jury_status, jury_cancel
+registerConversationTools: conversation_open, conversation_turn, conversation_close, conversation_run, conversation_status, conversation_cancel
+registerAppTools > registerAppInstallTool: app_install
+registerAppTools: app_resync, app_updates
+registerAppTools > registerBuiltinTool: app_list
+registerAppTools: app_run, app_status, app_stop, app_apply, app_unapply
+registerAppTools > registerBuiltinTool: app_list_applied
+registerAppTools > registerAppLinkMintTool: app_link_mint
+registerAppTools: app_tool_call, app_call, app_uninstall, app_catalog, app_artifact_get, app_skill_get
+registerAppDataTools: app_data_read, app_data_write
+registerAppDataTools > registerBuiltinTool: app_data_list
+registerAppDataTools: app_data_migrate, app_state_append, app_state_get, app_state_list
+registerAppDataRelocateTools: app_data_relocate, app_data_purge
+registerAppExternalTools > registerBuiltinTool: app_external_list
+registerAppExternalTools: app_external_read
+registerAppSetupTools: app_setup_status, app_setup_run
+registerTelegramBotTools: telegram_bot_token_set, telegram_bot_token_status, telegram_bot_set_webhook
+registerAppPullTools: app_session_tree, app_session_events
+packages/runtime/src/mcp/apps-adapter.ts: agentproto_sessions, agentproto_agents_overview, agentproto_bureau_sessions, agentproto_session_story, live_session, agentproto_session_chat, agentproto_work_board, agentproto_reviews, agentproto_store
+registerSummarizeSessionTool: summarize_session
+registerExportSessionTool: agent_export
+registerConversationReadTool: conversation_read
+registerConversationLocateTool: conversation_locate
+registerDesktopConversationListTool: desktop_conversation_list
+registerDesktopConversationReadTool: desktop_conversation_read
+registerDesktopConversationCreateTool: desktop_conversation_create
+registerConversationExportTool: conversation_export
+registerTunnelTools: tunnel_create
+registerTunnelTools > registerBuiltinTool: tunnel_list
+registerTunnelTools: tunnel_stop, tunnel_delete, tunnel_add_hostname, tunnel_remove_hostname, tunnel_revoke, tunnel_status
+registerAppTunnelTools: app_tunnel
+registerTunnelAdapterTools: list_tunnel_adapters, setup_tunnel_provider, tunnel_login
+registerVoiceBillingTools: list_voice_providers, setup_voice_provider
+registerVoiceBillingTools > registerVoiceTranscribeTool: voice_transcribe
+registerVoiceBillingTools: list_billing_providers, setup_billing_provider
+registerSentinelAdapterTools: list_sentinel_adapters, setup_sentinel_provider
+registerSentinelTools: sentinel_watch, sentinel_list, sentinel_routes, sentinel_unwatch, sentinel_poll_now
+registerSessionFollowTools: session_follow, session_unfollow, session_follows
+registerSandboxAdapterTools: list_sandbox_providers, setup_sandbox_provider
+registerSandboxAttachTool: sandbox_attach
+registerSandboxExecTool: sandbox_exec
+registerSandboxEgressHealthTool: sandbox_egress_health
+registerEvalReporterTools: list_eval_reporters, setup_eval_reporter
+registerPresetTools: list_provider_presets

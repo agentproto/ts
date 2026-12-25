@@ -20,8 +20,9 @@ import { join } from "node:path"
 import { CONFIG_FILE_PATH, saveConfig, type AgentprotoConfig } from "../../config/config.js"
 import { payloadSha256 } from "../canonical.js"
 import type { HumanProof } from "../rules/human-proof.js"
-import { hashRulesBlock, readRulesSeal, sealRules } from "../rules/seal.js"
+import { hashRulesBlock, readRulesSeal, sealRules, SealRefused } from "../rules/seal.js"
 import type { ApprovalRecord } from "../types.js"
+import { diffRules, describeDiff } from "./diff.js"
 import type { RulesChangeOutcome } from "./kind.js"
 
 export const RULES_APPLY_MARKER = "rules-apply.json"
@@ -40,15 +41,21 @@ export interface RulesChangePayload {
 
 export type ConfigCopy = { state: "none" } | { state: "block"; block: unknown } | { state: "unreadable"; reason: string }
 
+/** The `approvals.rules` block of a configuration already read and known to be an object. The one reading of the copy: applying a change and preparing one must agree on it. */
+export function configCopyOf(config: object): ConfigCopy {
+  const approvals: unknown = Object.hasOwn(config, "approvals") ? (config as { approvals?: unknown }).approvals : undefined
+  if (typeof approvals !== "object" || approvals === null || !Object.hasOwn(approvals, "rules")) return { state: "none" }
+  const block = (approvals as { rules?: unknown }).rules
+  return block === undefined ? { state: "none" } : { state: "block", block }
+}
+
 /** The `approvals.rules` block the configuration holds now, read strictly. */
 export function readConfigCopy(path: string): ConfigCopy {
   if (!existsSync(path)) return { state: "none" }
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"))
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { state: "unreadable", reason: "the configuration is not an object" }
-    const approvals = (parsed as { approvals?: unknown }).approvals
-    const block = typeof approvals === "object" && approvals !== null ? (approvals as { rules?: unknown }).rules : undefined
-    return block === undefined ? { state: "none" } : { state: "block", block }
+    return configCopyOf(parsed)
   } catch (err) {
     return { state: "unreadable", reason: err instanceof Error ? err.message : String(err) }
   }
@@ -121,9 +128,14 @@ async function apply(deps: RulesApplyDeps, record: ApprovalRecord, payload: unkn
   writeFileSync(tmp, JSON.stringify({ hash: p.hash, block: p.block, copyHash: p.copyHash }) + "\n", { encoding: "utf8", mode: 0o600 })
   renameSync(tmp, markerPath(deps.stateDir))
   try {
-    await sealRules(deps.stateDir, p.block, proof)
+    const before = readRulesSeal(deps.stateDir)
+    await sealRules(deps.stateDir, p.block, proof, undefined, {
+      diff: describeDiff(diffRules(before.kind === "ok" ? before.seal.block : undefined, p.block)),
+      requestId: record.id,
+    })
   } catch (err) {
     rmSync(markerPath(deps.stateDir), { force: true })
+    if (err instanceof SealRefused && err.code === "history_failed") return { applied: false, reason: "history_failed", message: err.message }
     return { applied: false, reason: "apply_failed", message: `the rules could not be sealed: ${err instanceof Error ? err.message : String(err)}` }
   }
   try {

@@ -16,7 +16,7 @@ import {
 import { loadConfig } from "@agentproto/runtime/config"
 import { readDaemonRegistry } from "@agentproto/runtime"
 import { agentprotoHome, agentprotoHomeFor } from "@agentproto/runtime/agentproto-home"
-import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credential"
+import { operatorCredentialHeaders, sessionTokenHeaders } from "@agentproto/runtime/operator-credential"
 
 /** config.json's documented default daemon port. Mirrors the
  *  `cfg.daemon?.port ?? 18790` fallback used across the CLI
@@ -317,7 +317,7 @@ export function isPidAlive(pid: number): boolean {
  * Pretty-print a "no daemon found" error. When stale runtime.json
  * files exist, list them with their dead pid + age.
  */
-export function printNoDaemonError(report: DaemonDiscoveryReport, verb: string): void {
+export function printNoDaemonError(report: DaemonDiscoveryReport, verb: string, write: (text: string) => void = text => void process.stderr.write(text)): void {
   const lines: string[] = [
     `${verb}: no daemon found.`,
     `  Start one with \`agentproto serve\` or set AGENTPROTO_DAEMON_URL.`,
@@ -337,7 +337,7 @@ export function printNoDaemonError(report: DaemonDiscoveryReport, verb: string):
       ...report.stale.map(s => `    rm ${s.path}`),
     )
   }
-  process.stderr.write(lines.join("\n") + "\n")
+  write(lines.join("\n") + "\n")
 }
 
 /** Cap for the raw HTTP error body when it doesn't parse as JSON with a
@@ -435,7 +435,7 @@ export function httpPostJson<T>(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload))
+    Object.assign(headers, loopbackOperatorHeaders(url, "POST", payload, headers))
     const req = lib.request(u, { method: "POST", headers, ...(opts?.signal ? { signal: opts.signal } : {}) }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -517,7 +517,7 @@ export function httpPatchRaw(
       "content-length": payload.byteLength.toString(),
     }
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url, "PATCH", payload))
+    Object.assign(headers, loopbackOperatorHeaders(url, "PATCH", payload, headers))
     const req = lib.request(u, { method: "PATCH", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -544,7 +544,7 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
     const lib = u.protocol === "https:" ? https : http
     const headers: Record<string, string> = {}
     if (token) headers.authorization = `Bearer ${token}`
-    Object.assign(headers, loopbackOperatorHeaders(url, "DELETE"))
+    Object.assign(headers, loopbackOperatorHeaders(url, "DELETE", undefined, headers))
     const req = lib.request(u, { method: "DELETE", headers }, res => {
       let raw = ""
       res.setEncoding("utf8")
@@ -571,10 +571,13 @@ export function httpDelete<T>(url: string, token?: string): Promise<T> {
  * The operator proof header for one call to the daemon on this machine: a
  * proof bound to this request, never the secret itself, read from the file at
  * call time. Nothing for a non-loopback URL, from inside a daemon-launched
- * session, or when the file cannot be read.
+ * session (which sends its session token instead, when it has one), or when
+ * the file cannot be read.
  */
-export function loopbackOperatorHeaders(url: string, method: string, body?: string | Uint8Array): Record<string, string> {
-  return operatorCredentialHeaders({ url, method, body })
+export function loopbackOperatorHeaders(url: string, method: string, body?: string | Uint8Array, headers?: unknown): Record<string, string> {
+  // Inside a session that has a token file the call carries the session token (never the operator proof: that
+  // client returns nothing from inside a session); anywhere else only the proof can apply.
+  return { ...operatorCredentialHeaders({ url, method, body }), ...sessionTokenHeaders({ url, headers }) }
 }
 
 /**
@@ -588,7 +591,8 @@ export function daemonFetch(url: string, init: RequestInit = {}): Promise<Respon
   // (stream, form data, blob) cannot be hashed here, so it goes out with no proof.
   const hashable = body === undefined || body === null || typeof body === "string" || ArrayBuffer.isView(body) || body instanceof ArrayBuffer
   const bytes = body instanceof ArrayBuffer ? new Uint8Array(body) : ArrayBuffer.isView(body) ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength) : undefined
-  const extra = hashable ? loopbackOperatorHeaders(url, init.method ?? "GET", typeof body === "string" ? body : bytes) : {}
+  // The session token does not depend on the body: it goes out with any body shape.
+  const extra = hashable ? loopbackOperatorHeaders(url, init.method ?? "GET", typeof body === "string" ? body : bytes, init.headers) : sessionTokenHeaders({ url, headers: init.headers })
   if (Object.keys(extra).length === 0) return fetch(url, init)
   const headers = new Headers(init.headers)
   for (const [k, v] of Object.entries(extra)) headers.set(k, v)

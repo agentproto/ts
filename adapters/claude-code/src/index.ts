@@ -291,6 +291,13 @@ export const claudeCode: AgentCliHandle = defineHarness({
     // The daemon therefore mounts itself eager here — see
     // `resolveSpawnDeferredTools` (packages/runtime/src/tools/deferred-tools.ts).
     nativeToolSearch: true,
+    // It can run without built-in tools. Proven on this exact version (the wrapper pins its Claude Code):
+    // changing the pin above means proving it again before changing it here.
+    nativeToolsOff: {
+      via: "claude-options",
+      provenOn: { "@agentclientprotocol/claude-agent-acp": "0.119.2" },
+      binaryEnv: ["CLAUDE_CODE_EXECUTABLE"],
+    },
     // AIP-72 section 9: the driver projects in-force memory into the
     // session's auto-memory dir (`<configDir>/memory`, pinned through
     // `autoMemoryDirectory`) and the daemon diffs it back as proposals.

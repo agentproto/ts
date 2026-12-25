@@ -6,6 +6,7 @@
  * string must never appear in any tool call's serialized result.
  */
 
+import type { IncomingMessage } from "node:http"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -23,6 +24,8 @@ import { registerApprovalCardDecideTool, registerApprovalCardListTool } from "..
 import { isolationInputOf } from "../http/edge.js"
 import { readIsolationSetting } from "../apps/isolated/settings.js"
 import { installIsolation, runWithReach } from "../apps/isolated/reach.js"
+import { runWithProof } from "../operator-proof/context.js"
+import type { CallerProof } from "../operator-proof/caller.js"
 import { approvalCardResourceUri, renderApprovalCardHtml } from "../approvals/card.js"
 
 let home: string
@@ -386,6 +389,32 @@ describe("Approvals MCP: a request of an app served on its own address", () => {
         expect(out.error, name).toBe("app_isolated")
       }
       expect(engine.get(rec.id)?.status).toBe("pending")
+    } finally { restore() }
+  })
+})
+
+describe("Approvals MCP: a decide ticket used for a request of an app served on its own address", () => {
+  const request = (headers: Record<string, string>): IncomingMessage => ({ headers, socket: { localPort: 4711 } }) as unknown as IncomingMessage
+  const operator: CallerProof = { kind: "operator" }
+  it("refuses a caller that does not reach the app, leaves the request pending and the ticket good for a caller that does", async () => {
+    const APP = "@acme/rules-desk"
+    const restore = installIsolation(isolationInputOf(
+      { getApp: () => ({}), getRun: () => undefined, listApps: () => [{ appId: APP, dir: "/apps/rules" }] },
+      { setting: readIsolationSetting({ isolated: [APP] }) },
+    ))
+    try {
+      client = await connectClient()
+      const rec = engine.request({ kind: "send", title: "Send", preview: {}, payload: { x: 1 }, appId: APP }, { sessionId: "s1" })
+      const { ticket } = engine.mintCardTicket(rec.id)
+      const decide = () => client.callTool({ name: "approval_card_decide", arguments: { approvalId: rec.id, decision: "approve", ticket } })
+      // The refusal is plain text (the tool's error wrapper), not JSON.
+      const refused = (await runWithReach(request({ origin: "http://other.example" }), decide)) as { isError?: boolean; content: Array<{ text?: string }> }
+      expect(refused.isError).toBe(true)
+      expect(refused.content[0]?.text ?? "").toContain("app_isolated")
+      expect(engine.get(rec.id)?.status).toBe("pending")
+      // The refusal comes from the reach and does not spend the ticket: the same ticket, used by a proven operator with no Origin, decides.
+      const decided = parse(await runWithReach(request({}), () => runWithProof({ current: () => operator }, decide)))
+      expect(decided.status).toBe("approved")
     } finally { restore() }
   })
 })

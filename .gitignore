@@ -31,9 +31,6 @@ packages/apps/src/work-board/panel.generated.ts
 packages/apps/src/review-panel/panel.generated.ts
 packages/apps/src/store/panel.generated.ts
 packages/apps/src/approvals/panel.generated.ts
-# Mail Triage's screen, built by scripts/build-mail-triage-ui.mjs into the folder app's ui.path.
-packages/apps/mail-triage/.agentproto/ui/index.html
-
 # Generated Claude Code hook — regenerated from the canonical parser source by prebuild hooks
 packages/runtime-profile-standard/files/.claude/hooks/user-prompt-submit.mjs
 
@@ -60,7 +57,7 @@ packages/catalog-sync/generated/
 # agentproto daemon runtime state (workspace-local, never commit)
 .agentproto/
 
-# Exception: the repo-maintenance, session-steward and model-catalog-watch
+# Exception: the repo-maintenance, session-steward, mail-triage and model-catalog-watch
 # apps' checked-in bundled-app source (APP.md + agents/ + workflows/) — a
 # hand-authored bundle, not daemon runtime state. `loadAppHandle`'s contract
 # hardcodes `<dir>/.agentproto/APP.md`, so this directory name can't be
@@ -69,8 +66,13 @@ packages/catalog-sync/generated/
 !packages/apps/repo-maintenance/.agentproto/**
 !packages/apps/session-steward/.agentproto/
 !packages/apps/session-steward/.agentproto/**
+!packages/apps/mail-triage/.agentproto/
+!packages/apps/mail-triage/.agentproto/**
 !packages/apps/model-catalog-watch/.agentproto/
 !packages/apps/model-catalog-watch/.agentproto/**
+# Mail Triage's built screen stays ignored inside its app bundle (re-declared
+# after the exception above, which would otherwise unignore it).
+packages/apps/mail-triage/.agentproto/ui/index.html
 
 # git worktrees for parallel agent WPs (orchestration-local, never commit).
 # Kept inside the repo root so the cowork sandbox can reach them; ignored here

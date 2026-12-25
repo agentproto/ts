@@ -18,7 +18,7 @@ export function withHiddenOutput(inner: CronScheduler, hidden: (jobId: string) =
     get: id => { const j = inner.get(id); return j === undefined ? undefined : job(j) },
     runs: input => {
       const page = inner.runs(input)
-      return { ...page, runs: page.runs.map(r => (hidden(r.jobId) ? { ...r, result: "", error: undefined, reason: undefined } : r)) }
+      return { ...page, runs: page.runs.map(r => (hidden(r.jobId) ? { ...r, result: "", error: undefined, reason: undefined, declaredFailure: undefined } : r)) }
     },
     run: async (id, opts) => {
       const handle = await inner.run(id, opts)

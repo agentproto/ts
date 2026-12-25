@@ -8,20 +8,43 @@ only loads what it names.
 npm i @agentproto/sdk zod
 ```
 
-```ts
+```js
 import { defineTool } from "@agentproto/sdk/tool"
+import { defineDriver, implementTool, runTool } from "@agentproto/sdk/driver"
 import { z } from "zod"
 
-export default defineTool({
+// 1. The contract (AIP-14): what the tool takes and returns. No body here.
+const echo = defineTool({
   id: "echo",
   description: "Returns its input verbatim.",
   inputSchema: z.object({ message: z.string() }),
   outputSchema: z.object({ echo: z.string() }),
-  mutates: [],
-  approval: "auto",
-  execute: async ({ input }) => ({ echo: input.message }),
 })
+
+// 2. The body lives on a driver (AIP-30) that implements the contract.
+const driver = defineDriver({
+  id: "echo-builtin",
+  name: "Echo",
+  description: "Runs the echo tool in-process.",
+  kind: "builtin",
+  implements: [{ tool: "echo", version: "1.0.0" }],
+  implementations: [
+    implementTool(echo, async ({ input }) => ({ echo: input.message })),
+  ],
+})
+
+// 3. Call it: input and output are validated against the contract.
+const result = await runTool({
+  tool: echo,
+  candidates: [driver],
+  input: { message: "hello" },
+})
+console.log(result) // { echo: "hello" }
 ```
+
+Save it as `echo.mjs` and run `node echo.mjs`. A tool declared with
+`defineTool` carries no `execute`: passing one throws, because bodies belong to
+driver manifests.
 
 Every subpath is ESM with bundled types; import only the subpath you need. It is
 the one library package agentproto publishes, next to `@agentproto/cli`, the

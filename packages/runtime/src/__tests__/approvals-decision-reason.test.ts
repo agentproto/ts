@@ -54,7 +54,7 @@ async function send(method: string, url: string, body: unknown, headers: Record<
 }
 
 const baseAuth: ApprovalsHttpAuth = { token: TOKEN, webOrigins: [ORIGIN], adapterSurfaces: [{ channel: "telegram", secret: SECRET }] }
-const link = (id: string) => ({ action: "decide", approvalId: id, auth: { appId: "app", telegramUserId: "42", claims: { approvalId: id } }, actorId: "42" }) as unknown as AppLinkApprovalRequest
+const link = (id: string) => ({ action: "decide", approvalId: id, auth: { appId: "@agentproto/session-chat", telegramUserId: "42", claims: { approvalId: id } }, actorId: "42" }) as unknown as AppLinkApprovalRequest
 
 const routes = {
   web_click: (id: string, body: unknown, stream?: Readable) => send("POST", `/approvals/${id}/decision`, body, { origin: ORIGIN, authorization: `Bearer ${TOKEN}` }, baseAuth, stream),

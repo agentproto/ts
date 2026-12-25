@@ -422,7 +422,7 @@ reattached later.
 | `--model <id>` | Adapter model option. |
 | `--base-url <url>` | Manifest `base_url` option (claude-code/claude-sdk) — injected as `ANTHROPIC_BASE_URL`. |
 | `--auth-token <token>` | Manifest `auth_token` option — injected as `ANTHROPIC_AUTH_TOKEN`. |
-| `--auth subscription\|api-key` | Deterministic billing-auth mode + inline credential for adapters that declare a subscription login (`authSubscription`) and/or an API-key provider in their manifest; any other adapter fails the spawn with `unsupported_auth_mode`. This is the *inline* billing selector; the first-class config axis is a **named auth profile** (`access.profileRef`) — see [Config axes](#config-axes-mcphttp). |
+| `--auth subscription\|api-key` | Deterministic billing-auth mode + inline credential for adapters that declare a subscription login (`authSubscription`) and/or an API-key provider in their manifest; any other adapter fails the spawn with `unsupported_auth_mode`. This is the *inline* billing selector; the first-class config axis is a **named auth profile** (`access.profileRef`) — see [Config axes](#config-axes-mcphttp). A mode that does not match the profile paying for the spawn (`--profile`, or a default preset) is refused with `access_profile_conflict`. |
 | `--options-json <json\|@file>` | Object form of manifest-declared AIP-45 options; merged with `--base-url`/`--auth-token`/`--auth`/`--model`/`--effort` (discrete flags win on collision). |
 | `--prompt <text>`, `-p` | Initial user turn. |
 | `--agent <id-or-path>` | Load an AIP-42 `AGENT.md` as this spawn's defaults (prompt/persona/model/skills/tools). An id resolves to `<cwd>/.agents/<id>/AGENT.md`; a value ending in `.md` or containing a `/` (but not an `@owner/…` id) is treated as an explicit `AGENT.md` path instead. HTTP twin: the `agent` body field on `POST /sessions/agent` (the MCP `agent_start` tool takes the same field); `agentId`/`agentPath` remain as legacy aliases. The CLI flag takes an id or a path only; a role name (`executor`, `supervisor`, a pack role) is passed through the `agent` body field of the HTTP route or the MCP tool. |
@@ -455,13 +455,15 @@ body. See [`concepts/roles.md`](../concepts/roles.md).
 Every process the daemon spawns on a session's behalf — an agent-CLI adapter
 (this verb), a `terminal -- <argv...>` PTY, or a `command_execute` /
 cron `kind:"command"` shell command — gets these identity env vars set into
-its own process environment. The first two are always present; the third is
-added only for agent-CLI children that resolved a `parentSessionId`:
+its own process environment. `AGENTPROTO_SESSION_ID` and `AGENTPROTO_WORKSPACE_SLUG`
+are always present; `AGENTPROTO_SESSION_TOKEN_FILE` and `AGENTPROTO_PARENT_SESSION_ID`
+only in the cases their rows name:
 
 | Var | Value |
 |---|---|
 | `AGENTPROTO_SESSION_ID` | The spawned session's own id (`sess_…`) — the same id `session_list`/`agent_sessions_list` show for it. |
 | `AGENTPROTO_WORKSPACE_SLUG` | The workspace slug the session resolved to (`"default"` when none). |
+| `AGENTPROTO_SESSION_TOKEN_FILE` | Path of an owner-only file holding the session's identity token, its id and the daemon port. Present on local (not sandboxed) claude-code and hermes sessions started by spawn, restart, lazy resume or continue-fresh, when `defaults.identity.sessionTokens` is not `"off"`. The CLI reads it to prove the session to the daemon; the token itself is never in the environment. |
 | `AGENTPROTO_PARENT_SESSION_ID` | The id of the session that spawned this one. Present only for nested agent-CLI children; lets a child report back via the `message_parent` MCP tool without a registry round-trip (see [Messages between sessions](#messages-between-sessions)). |
 
 A hook, script, or tool a session shells out to can read these to report

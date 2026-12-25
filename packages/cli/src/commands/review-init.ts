@@ -30,7 +30,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 
 export const HOOK_SCRIPT = "agentproto-review-pre-push"
 export const BLOCK_START = "# >>> agentproto review >>>"
@@ -178,7 +178,7 @@ export function defaultPackNamespace(ref: string): string {
  * decide idempotency, never written back wholesale.
  */
 export function addUsesEntry(source: string, entry: { pack: string; as: string }): { source: string; changed: boolean } {
-  const parsed = matter(source)
+  const parsed = readFrontMatter(source)
   const existingUses = Array.isArray(parsed.data["uses"]) ? (parsed.data["uses"] as Array<{ pack?: unknown }>) : []
   if (existingUses.some((u) => u && u.pack === entry.pack)) {
     return { source, changed: false }

@@ -269,10 +269,11 @@ describe("event routines end to end", () => {
     } finally {
       runner.stop()
       registry.shutdown()
+      await registry.settlePendingWrites() // before afterEach removes the transcripts
     }
   })
 
-  it("still returns an exited session from the real registry when completion fires", () => {
+  it("still returns an exited session from the real registry when completion fires", async () => {
     const bus = createSessionEventBus()
     const registry = createSessionsRegistry({
       persist: false,
@@ -296,5 +297,6 @@ describe("event routines end to end", () => {
     expect(seen).toHaveLength(1)
     expect(seen[0]).toEqual({ id: desc.id, kind: "agent-cli", status: "killed" })
     registry.shutdown()
+    await registry.settlePendingWrites() // before afterEach removes the transcripts
   })
 })

@@ -1,5 +1,62 @@
 # @agentproto/adapter-hermes
 
+## 0.7.1
+
+### Patch Changes
+
+- Updated dependencies [dba8709]
+- Updated dependencies [3287630]
+- Updated dependencies [e060aed]
+- Updated dependencies [f21f816]
+- Updated dependencies [053219d]
+- Updated dependencies [e47c53b]
+- Updated dependencies [cf7e855]
+- Updated dependencies [df8cc7a]
+  - @agentproto/harness@4.7.0
+  - @agentproto/provider-kit@0.9.0
+  - @agentproto/model-catalog@0.22.0
+
+## 0.7.0
+
+### Minor Changes
+
+- 76ee4ad: Commands run by a guarded hermes session go through the command guard again. Hermes takes its terminal PATH from a login shell, whose startup files put the real tools ahead of the guard's shims: the session's own `config.yaml` now adds a last `terminal.shell_init_files` entry that puts the shims back first, after the operator's list or the profiles hermes reads by default. The session's `gateway` settings are also written as a plain mapping when the operator's config has no `gateway` section, instead of a form hermes loads as a list. `@agentproto/harness` exports `GUARDED_SESSION_ENV`. Commands hermes runs in its background mode do not read that list and are not covered.
+- 80acbf9: Support Hermes Agent 1.x (0.13+ still works). Since 1.x one background gateway per `HERMES_HOME` runs every session with the env of the first client, so two sessions on `~/.hermes` could share a system prompt and an API key. Each hermes session now gets its own private `HERMES_HOME` (its adapter config dir), and its gateway stops with it, or 60 to 90 s later if agentproto died.
+
+  Logins, `SOUL.md`, memories, skills and installed plugins stay shared with `~/.hermes`. What changes: settings, cron jobs and plugins made from inside a session stay in that session, a session no longer connects to your messaging platforms, and `hermes sessions list` does not show it unless `HERMES_HOME` points at its home. The `lean` mode no longer passes `--ignore-user-config`, a measured no-op that 1.x refuses over ACP.
+
+  `session_restart` and a prompt after a daemon restart now bring back a hermes session's real conversation, not a summary. A session started before this version is not loaded natively any more: prompting or restarting it starts a fresh one with its transcript handed over, and `agent_start` with its id fails with a clear message. A restart that changes the system prompt now takes effect on 1.x, which otherwise keeps the first one.
+
+  `AgentCliStateHome` gains `isolate: "always"`, `shareReadOnly`, `disposable`, and the code-only hooks `prepare` and `release`.
+
+### Patch Changes
+
+- 388c74c: A Hermes session keeps `terminal.cwd: .` from the operator's config. The session's own copy turned the lone dot into `.nan`, so Hermes warned on every start that the directory does not exist.
+- 4a6d970: Hermes 1.x sessions no longer finish "an interrupted source update" at every start. Each private session home reached the installed tools through its own link, and Hermes fingerprints its shared install with that path, so every new session (and then the operator's own `hermes`) found the install outdated and ran the end of an update, over the network, before answering. The session now gets `HERMES_RUNTIME_DIR` pointing at the operator's real tool store.
+- Updated dependencies [237326c]
+- Updated dependencies [47e0dfa]
+- Updated dependencies [63da4cd]
+- Updated dependencies [a86d48d]
+- Updated dependencies [ee84c2d]
+- Updated dependencies [1ad37c6]
+- Updated dependencies [cb85f67]
+- Updated dependencies [956923a]
+- Updated dependencies [956923a]
+- Updated dependencies [f6f924a]
+- Updated dependencies [487d507]
+- Updated dependencies [20706e9]
+- Updated dependencies [76ee4ad]
+- Updated dependencies [80acbf9]
+- Updated dependencies [8c3fd6d]
+- Updated dependencies [35fed47]
+- Updated dependencies [0ed85a7]
+- Updated dependencies [d49e43b]
+- Updated dependencies [a5387e7]
+- Updated dependencies [aacd032]
+- Updated dependencies [e26a575]
+  - @agentproto/harness@4.6.0
+  - @agentproto/model-catalog@0.22.0
+
 ## 0.6.16
 
 ### Patch Changes

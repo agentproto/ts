@@ -35,6 +35,14 @@ describe("createAgentManifest", () => {
     expect(fm.model).toBe(DEFAULT_CREATED_AGENT_MODEL)
   })
 
+  it("writes no `tools` key: a key is a declaration, and `tools: []` would give the agent no daemon tool", async () => {
+    const workspace = await mktmp()
+    const created = await createAgentManifest({ workspace, id: "reviewer" })
+    const fm = matter(await readFile(created.path, "utf8")).data as Record<string, unknown>
+    expect(Object.hasOwn(fm, "tools")).toBe(false)
+    expect(fm.skills).toEqual([])
+  })
+
   it("strips an @owner/ prefix for the on-disk dir (matches spawn resolution)", async () => {
     const workspace = await mktmp()
     const created = await createAgentManifest({ workspace, id: "@acme/reviewer" })
@@ -123,5 +131,24 @@ describe("createAgentManifest grants (actions.granted)", () => {
     await expect(
       createAgentManifest({ workspace, id: "toolsmith", grants: ["create_tool"] }),
     ).rejects.toThrow(/no authenticated caller identity/)
+  })
+})
+
+describe("registerCreateAgentTool notification", () => {
+  it("notifies the card watcher of its workspace after writing a card", async () => {
+    const { registerCreateAgentTool } = await import("../create-agent-tool.js")
+    const { onAgentCreated } = await import("../routines/card-watch.js")
+    const workspace = await mktmp()
+    let handler: ((input: Record<string, unknown>) => Promise<{ isError?: boolean }>) | undefined
+    const server = { tool: (_n: string, _d: string, _s: unknown, h: typeof handler) => void (handler = h) }
+    registerCreateAgentTool(server as never, { workspace })
+    let calls = 0
+    const off = onAgentCreated(workspace, () => void calls++)
+    const result = await handler!({ id: "watched" })
+    expect(result.isError).toBeUndefined()
+    expect(calls).toBe(1)
+    await handler!({ id: "watched" }) // already exists: tool error, no notification
+    expect(calls).toBe(1)
+    off()
   })
 })

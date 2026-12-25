@@ -3,6 +3,7 @@
  * the sessions registry.
  * Moved verbatim out of `sessions.ts`, which re-exports it.
  */
+import type { PidIdentity } from "./pid-identity.js"
 import type { SessionToolRestrictions } from "../tools/session-restrictions/types.js"
 import type { AcpMcpServer } from "@agentproto/acp"
 import type { SessionConfigOption, SessionMode } from "@agentproto/acp/client"
@@ -174,13 +175,12 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  response, Claude desktop sandbox, wait loops) discover WHERE the
    *  transcript lives without guessing. */
   eventsPath?: string
-  /** Whether the underlying OS process is still alive. Computed via
-   *  `process.kill(pid, 0)` at read time (list()/get()) — cheap,
-   *  zero-overhead, standard POSIX check. Absent when `pid` is null
-   *  (no process to check). Never persisted — recomputed fresh on
-   *  every read since it's a live OS query, stale the instant it's
-   *  written to disk. */
+  /** Whether the underlying OS process is still alive: signal 0 on `pid`,
+   *  and `pidIdentity` does not prove the pid was reused. Computed at read
+   *  time (list()/get()), never persisted. Absent when `pid` is null. */
   processAlive?: boolean
+  /** Stamp of the process `pid` named at launch. Persisted; absent on older rows. */
+  pidIdentity?: PidIdentity
   /** Summed RSS in bytes of this session's process and all its OS-level
    *  descendants (`processTreeRss`, `process-memory.ts`). Ephemeral,
    *  never persisted — stamped only when a caller opts in (`session_list`'s

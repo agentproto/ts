@@ -1,5 +1,12 @@
 # @agentproto/agent-runtime
 
+## 1.0.4
+
+### Patch Changes
+
+- Updated dependencies [a5387e7]
+  - @agentproto/cli-exec@0.1.5
+
 ## 1.0.3
 
 ### Patch Changes

@@ -50,12 +50,15 @@
 import type { MemoryStore } from "@agentproto/memory"
 import { adapterProviderField, effectiveAdapterProvider } from "../model-wire.js"
 import { resolveContextContinuityPolicy, type ContextContinuityPolicy } from "./context-continuity.js"
-import { removedHarnessMessage } from "../harness-slug-hint.js"
+import { recordedAppHarnessMessage, removedHarnessMessage } from "../harness-slug-hint.js"
 import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection } from "../memory/digest.js"
 import { carryAgentIdentityMeta, stageSpawningCaller } from "../spawn/caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "../memory/stores.js"
 import { boundaryFromMeta, boundaryMeta, boundaryRestartOptions } from "../apps/boundary.js"
 import { adapterConfigDirFor, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, carrySessionPin, sandboxEcho, APP_AGENT_META_KEY, APP_DATA_DIR_ENV, APP_DATA_DIR_META_KEY, SessionRetiredError, type AgentSessionLike, type SessionDescriptor, type SessionsRegistry, type SessionAuthEcho, type SessionAccessProfileEcho } from "../sessions/contract.js"
+import { nativeToolsRefusal, nativeToolsStart } from "../tools/native-tools/enforce.js"
+import { nativeToolsRestartError, restartBlockerCode, RestartOverrideError, SessionRestartError, type SessionRestartAction, type SessionRestartErrorCode } from "./restart-errors.js"
+export * from "./restart-errors.js"
 import { announceNativeLines, launchIdentityOf } from "../approvals/native-lines/index.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
 import { isRetired } from "../automation/session-retirement.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
@@ -96,7 +99,6 @@ import {
   stampDaemonCallerSessionId,
   stripSessionTokenHeaders,
   uploadBoxLoginCopy,
-  withSessionToken,
 } from "../spawn/session-spawn.js"
 import {
   formatPlacementAttempts,
@@ -109,6 +111,7 @@ import { sessionTokenModeOf } from "../config/identity-defaults.js"
 import { preCompactCommandFor } from "../config/native-hooks-defaults.js"
 import { permissionAllowFor } from "../permissions/permission-grants.js"
 import { revokeSessionTokens } from "../sessions/credentials.js"
+import { deliverSessionToken } from "../sessions/token-file/deliver.js"
 import { mintRemoteParentForBox, revokeParentRelayGrant } from "../orchestration/parent-relay.js"
 import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 import { sandboxConfigForReattach } from "../sandbox/session-holder.js"
@@ -231,118 +234,6 @@ export type AccessProfileResolver = (
 ) => Promise<{ profile: AuthProfile; credential?: string; subaccount?: ResolvedProfileSubaccount } | undefined>
 
 /**
- * Why a restart failed — the machine-readable vocabulary every transport
- * (HTTP `POST /sessions/:id/restart`, the `session_restart` MCP verb, the
- * CLI) hands to clients so a UI can show a human sentence AND offer the
- * right next step instead of echoing a provider's raw string.
- *
- * `unsupported_strategy` is an addition beyond the sandbox vocabulary: the
- * pre-sandbox guard (`only agent-adapter sessions are resumable this way`)
- * needs a code of its own for the same reason the sandbox paths do.
- */
-export type SessionRestartErrorCode =
-  | "sandbox_gone"
-  | "sandbox_unreachable"
-  | "sandbox_provider_missing"
-  | "sandbox_box_start_failed"
-  | "no_workspace"
-  | "no_workspace_remote"
-  | "no_known_branch"
-  | "adapter_not_found"
-  | "unsupported_strategy"
-  | "retired"
-  | "override_invalid"
-  | "cloud_spawn_refused"
-
-/**
- * The optional "and here's what to do about it" hint a client turns into a
- * button. `spawn-on-branch`/`spawn-fresh` are the two recovery moves for a
- * dead box (re-clone the recorded `wt/` work branch, or start over from the
- * workspace's base branch); `fix-config` carries the literal remediation
- * (the command the user has to run before a restart can succeed at all).
- */
-export type SessionRestartAction =
-  | { kind: "spawn-on-branch"; branch: string }
-  | { kind: "spawn-fresh" }
-  | { kind: "fix-config"; detail: string }
-
-/**
- * The one-line human sentence behind each code. Sentences, not fragments:
- * several surfaces (session-chat, the CLI) show `reason` on its own, with
- * the technical `message` as the detail underneath. Overridable per throw
- * site when the generic sentence would be wrong for that specific failure.
- */
-export const SESSION_RESTART_REASONS: Record<SessionRestartErrorCode, string> = {
-  sandbox_gone:
-    "The box this session ran in is gone, so the session can't be resumed where it was.",
-  sandbox_unreachable:
-    "The box this session ran in isn't answering, so the session can't be resumed there right now.",
-  sandbox_provider_missing:
-    "This daemon can't reach the sandbox provider that ran this session.",
-  sandbox_box_start_failed:
-    "A replacement box couldn't be started for this session.",
-  no_workspace:
-    "This session isn't tied to a registered workspace, so a new box has nothing to clone.",
-  no_workspace_remote:
-    "This session's workspace has no git remote, so a new box has nothing to clone.",
-  no_known_branch:
-    "This session recorded no work branch, so a new box has nothing to check out.",
-  adapter_not_found: "The adapter this session used isn't installed on this host.",
-  unsupported_strategy:
-    "This session's restart strategy doesn't run through the agent adapter, so it can't be restarted this way.",
-  retired: "This session is retired and is never revived automatically.",
-  override_invalid: "That restart override isn't valid for this session.",
-  cloud_spawn_refused:
-    "This cloud session's workspace remote can't be used, so the session can't be restarted.",
-}
-
-/**
- * A restart failure with a machine-readable `code`, a short human `reason`
- * and — when there is one — an `action` hint a client can turn into a
- * button. `message` stays the technical detail (unchanged from the plain
- * `Error`s these replace), so logs, tests and `--json` output keep reading
- * exactly as before; `reason` is what a person is shown.
- *
- * `status` is the HTTP/MCP rejection status the transports preserve
- * (400 for a rejected override, 500 for everything else).
- */
-export class SessionRestartError extends Error {
-  readonly code: SessionRestartErrorCode
-  readonly reason: string
-  readonly action?: SessionRestartAction
-  readonly status: number
-  constructor(
-    code: SessionRestartErrorCode,
-    message: string,
-    opts: { reason?: string; action?: SessionRestartAction; status?: number } = {},
-  ) {
-    super(message)
-    this.name = "SessionRestartError"
-    this.code = code
-    this.reason = opts.reason ?? SESSION_RESTART_REASONS[code]
-    if (opts.action) this.action = opts.action
-    this.status = opts.status ?? 500
-  }
-}
-
-/**
- * Thrown when a restart override is invalid — an unknown access profile, or a
- * profile that isn't eligible for the resolved `(adapter, route)` endpoint
- * (SPEC risks Rx/Ry). Carries `status: 400` so the MCP/HTTP surfaces reject the
- * restart with a clear reason instead of ever spawning with the wrong wallet.
- *
- * A {@link SessionRestartError} (`code: "override_invalid"`) so every
- * transport reports it like any other restart failure; `instanceof
- * RestartOverrideError` callers are untouched.
- */
-export class RestartOverrideError extends SessionRestartError {
-  constructor(message: string) {
-    super("override_invalid", message, { status: 400 })
-    this.name = "RestartOverrideError"
-  }
-}
-
-/**
  * Env a cloud relay needs on (re)start: the meta-file path plus, for a
  * workspace with a declared remote, the clone source the original spawn gave
  * it. Shared by `session_restart` and the lazy in-place resume so the two
@@ -363,112 +254,6 @@ export async function cloudRelayEnv(input: {
         )
       : {}),
   }
-}
-
-/** Map a {@link spawnOnFreshBox} `blocker` string onto its code — the three
- *  why-texts #1910 can produce (no workspace, no remote, no known work
- *  branch). Order matters: a workspace blocker also mentions the missing
- *  branch, so the workspace cause wins over the branch one. */
-export function restartBlockerCode(blocker: string): SessionRestartErrorCode {
-  if (blocker.includes("not tied to a registered workspace")) return "no_workspace"
-  if (
-    blocker.includes("has no remote configured") ||
-    blocker.includes("no longer registered") ||
-    blocker.includes("has no git remote")
-  )
-    return "no_workspace_remote"
-  if (blocker.includes("no work branch")) return "no_known_branch"
-  return "sandbox_gone"
-}
-
-/**
- * The wire shape of a restart failure — `POST /sessions/:id/restart`'s body
- * and the `session_restart` MCP result both carry it. `error.code`/
- * `error.reason`/`error.action` are the typed part; `error.message` and the
- * top-level `message` are the technical detail, kept so every existing
- * reader (`formatHttpError` in the CLI, `describeError` in the VS Code
- * client, `--json` consumers) still finds what it looked for before.
- */
-export interface SessionRestartErrorPayload {
-  error: {
-    code: SessionRestartErrorCode
-    reason: string
-    message: string
-    action?: SessionRestartAction
-  }
-  message: string
-}
-
-/**
- * Build {@link SessionRestartErrorPayload} for a thrown restart error, or
- * `undefined` when the error carries no restart code (a plain `Error` from a
- * driver, say) — callers keep their existing `{error:"restart_failed",
- * message}` fallback for those, which is what "fall back to today's message
- * when no code" means on the client too.
- *
- * `SessionRetiredError` is mapped rather than subclassed: it already extends
- * `SessionNotAliveError` (whose `instanceof` callers must not move) and
- * already carries its own `code`, so only its payload spelling is derived
- * here.
- */
-export function sessionRestartErrorPayload(
-  err: unknown,
-): SessionRestartErrorPayload | undefined {
-  const message = err instanceof Error ? err.message : String(err)
-  if (err instanceof SessionRestartError) {
-    return {
-      error: {
-        code: err.code,
-        reason: err.reason,
-        message,
-        ...(err.action ? { action: err.action } : {}),
-      },
-      message,
-    }
-  }
-  if (err instanceof SessionRetiredError) {
-    return {
-      error: {
-        code: "retired",
-        reason: err.continuedTo
-          ? `This session was superseded by "${err.continuedTo}" — prompt that session instead.`
-          : SESSION_RESTART_REASONS.retired,
-        message,
-      },
-      message,
-    }
-  }
-  return undefined
-}
-
-/**
- * The body a transport sends when a restart failed: the typed payload for a
- * coded failure, today's `{error:"restart_failed", message}` for anything
- * else (an uncoded driver error must keep its current shape — no code, no
- * invented reason). Pass the caught `err` straight in; no branching needed.
- */
-export function sessionRestartErrorBody(
-  err: unknown,
-): SessionRestartErrorPayload | { error: "restart_failed"; message: string } {
-  return (
-    sessionRestartErrorPayload(err) ?? {
-      error: "restart_failed",
-      message: err instanceof Error ? err.message : String(err),
-    }
-  )
-}
-
-/**
- * HTTP status for a restart failure: the error's own (400 for a rejected
- * override, 500 for the rest), 409 for a retired/superseded row — the status
- * `retiredErrorWire` already uses for a refused prompt — else 500. Note
- * `SessionRetiredError.status` is the SESSION's status string, never an HTTP
- * code, so it is deliberately not read here.
- */
-export function sessionRestartErrorStatus(err: unknown): number {
-  if (err instanceof SessionRestartError) return err.status
-  if (err instanceof SessionRetiredError) return 409
-  return 500
 }
 
 /**
@@ -1119,6 +904,9 @@ async function restartAgentSessionOnce(
   prevRow: SessionDescriptor,
   opts: RestartAgentSessionOptions,
 ): Promise<RestartAgentSessionResult> {
+  // First: a refused restart leaves the recorded session as it was.
+  const appHarness = recordedAppHarnessMessage(prevRow.adapterSlug ?? "", prevRow.meta)
+  if (appHarness) throw new SessionRestartError("unsupported_strategy", `restartAgentSession: ${appHarness}`, { reason: appHarness, status: 400 })
   const prev = healRestartParent(registry, prevRow)
   // Sandbox gate — BEFORE any local strategy decision: a sandbox descriptor's
   // `cwd` is a path INSIDE the box (`/home/user`, …), so the local branches
@@ -1190,10 +978,7 @@ async function restartAgentSessionOnce(
 
   const adapterSlug = prev.adapterSlug
   if (!adapterSlug) {
-    throw new SessionRestartError(
-      "adapter_not_found",
-      "restartAgentSession: internal error — agent resume strategy without adapterSlug",
-    )
+    throw new SessionRestartError("adapter_not_found", "restartAgentSession: internal error — agent resume strategy without adapterSlug")
   }
 
   const removed = removedHarnessMessage(adapterSlug)
@@ -1202,6 +987,8 @@ async function restartAgentSessionOnce(
     const message = `restartAgentSession: ${removed ?? `adapter '${adapterSlug}' not found.`}`
     throw new SessionRestartError("adapter_not_found", message, removed ? { reason: removed } : {})
   }
+  const nativeRefusal = nativeToolsRefusal({ slug: adapterSlug, harness: resolved, restrictions: prev.toolRestrictions })
+  if (nativeRefusal) throw nativeToolsRestartError(nativeRefusal.message)
 
   let cwd = prev.cwd
   if (!cwd) console.warn(`[restartAgentSession] no cwd on prior descriptor ${prev.id} — falling back to daemon's cwd ${process.cwd()}`)
@@ -1490,7 +1277,7 @@ async function restartAgentSessionOnce(
     }
     // A session token is never carried forward (nor accepted from an
     // override): the descriptor copy stays token-free, and the adapter copy
-    // gets a FRESH token below (`withSessionToken`).
+    // gets a FRESH token below (`deliverSessionToken`).
     const stripped = stripSessionTokenHeaders(stripOwnCallerStamp(baseMcpServers, prev.id))
     return stampDaemonCallerSessionId(stripped, {
       daemonMcpUrl: opts.daemonMcpUrl,
@@ -1621,17 +1408,9 @@ async function restartAgentSessionOnce(
         }`,
       )
     }
-    // SESSION IDENTITY TOKEN (shadow): a fresh token for the restarted id,
-    // on the adapter's copy only; `restartMcpServers` (the descriptor copy)
-    // stays token-free. Mode read now: it applies to sessions spawned after
-    // a config change, restarts included.
+    // SESSION IDENTITY TOKEN (shadow): a fresh token for the restarted id, on the adapter's copy and in the
+    // token file only; `restartMcpServers` (the descriptor copy) stays token-free. Mode read now, so a config change applies.
     const restartDefaults = opts.loadDefaultsConfig ? await opts.loadDefaultsConfig() : (await loadConfig()).defaults
-    const adapterMcpServers = withSessionToken(restartMcpServers, {
-      mode: sessionTokenModeOf(restartDefaults),
-      adapter: adapterSlug,
-      daemonMcpUrl: opts.daemonMcpUrl,
-      sessionId: restartedSessionId,
-    })
     const restartPreCompactCommand = preCompactCommandFor(restartDefaults, { adapter: adapterSlug })
     const restartPermissionAllow = permissionAllowFor(restartDefaults, { adapter: adapterSlug, label: prev.label })
     // The adapter lists the gateway's tools while it starts, before the
@@ -1641,12 +1420,18 @@ async function restartAgentSessionOnce(
       ...(prev.exposedToolOptIn ? { exposedToolOptIn: prev.exposedToolOptIn } : {}),
       ...(prev.toolDenyGrants ? { toolDenyGrants: prev.toolDenyGrants } : {}), ...(prev.toolRestrictions ? { toolRestrictions: prev.toolRestrictions } : {}), ...(prev.inheritedToolDenyGrants ? { inheritedToolDenyGrants: prev.inheritedToolDenyGrants } : {}), ...(prev.parentSessionId ? { parentSessionId: prev.parentSessionId } : {}), ...(prev.launchedBySessionId ? { launchedBySessionId: prev.launchedBySessionId } : {}),
     })
-    const agentSession = await resolved.startSession({
+    const { mcpServers: adapterMcpServers, env: tokenEnv } = deliverSessionToken(restartMcpServers, {
+      mode: sessionTokenModeOf(restartDefaults), adapter: adapterSlug, daemonMcpUrl: opts.daemonMcpUrl,
+      sessionId: restartedSessionId, configDir: restartConfigDir, cwd,
+    })
+    // Any throw from here to the adapter start (its arguments included) revokes the token just delivered.
+    const agentSession = await (async () => resolved.startSession({
       cwd,
       ...boundaryStart,
       ...(resumeSessionId ? { resumeSessionId } : {}),
       configDir: restartConfigDir,
       launchIdentity: launchIdentityOf(prev),
+      ...nativeToolsStart(adapterSlug, resolved, prev.toolRestrictions),
       ...(launchConfig.wireModel ? { model: launchConfig.wireModel } : {}),
       ...(effEffort ? { effort: effEffort } : {}),
       ...(effPosture !== undefined ? { posture: effPosture } : {}),
@@ -1693,13 +1478,13 @@ async function restartAgentSessionOnce(
         ...(prev.meta?.[APP_DATA_DIR_META_KEY]
           ? { [APP_DATA_DIR_ENV]: prev.meta[APP_DATA_DIR_META_KEY] }
           : {}),
+        ...tokenEnv, // last, with the identity vars
       }),
       onActivity: () => {
         if (liveSessionId) registry.pulseActivity(liveSessionId)
       },
-    }).catch((err: unknown) => {
-      // The adapter never started (a rejected resume id is retried with a
-      // NEW id): drop the credential minted for this attempt's id.
+    }))().catch((err: unknown) => {
+      // The adapter never started (a rejected resume id is retried with a NEW id): drop this attempt's credential.
       revokeSessionTokens(restartedSessionId)
       unstageSpawningCaller()
       throw err

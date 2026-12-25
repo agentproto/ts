@@ -1,6 +1,6 @@
 /**
  * HTTP twins over the approvals engine — for non-MCP clients (a product
- * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`, `POST /approvals/rules/grant`,
+ * like Orchestrator's core): `POST /approvals`, `GET /approvals?status=`, `GET /approvals/inbox`, `GET /approvals/rules`, `GET /approvals/rules/preview`, `POST /approvals/rules/grant`, `GET|POST /approvals/rules/draft{,/send,/cancel}` (the panel's own host), `GET|POST /approvals/rules/request/:id{,/decision}` (the operator's command),
  * `GET /approvals/:id`, `GET /approvals/:id/wait`,
  * `POST /approvals/:id/consume`, `POST /approvals/:id/cancel`, plus the decide routes reachable over
  * HTTP: `web_click` (`POST /approvals/:id/decision`) and every configured
@@ -64,6 +64,7 @@ import { sendJsonWithEtag } from "../http/json-etag.js"
 
 import {
   appLinkApprovalRefusal,
+  currentApprovalPageApp,
   logAppLinkApprovalAccess,
   type AppLinkApprovalRequest,
 } from "../apps/link-gate.js"
@@ -83,6 +84,9 @@ import { answerBodyTooLarge, readApprovalBody } from "./bounded-body.js"
 import { invalidApprovalFilter, parseApprovalFilter } from "./filter.js"
 import { handleInbox, INBOX_PATH } from "./inbox/route.js"
 import type { RulesGrants } from "./rules-read/grants.js"
+import { handleRulesRequest } from "./rules-change/confirm-route.js"
+import { OPERATOR_TERMINAL_CHANNEL } from "./rules-change/engine-glue.js"
+import { handleRulesDraft, RULES_DRAFT_PATHS } from "./rules-draft/route.js"
 import type { InboxSources } from "./inbox/inbox.js"
 import { WEB_CLICK_CHANNEL } from "./registry.js"
 import { daemonOnlyFieldSupplied } from "./request-intake/caller-fields.js"
@@ -337,7 +341,7 @@ async function handleApprovalLink(
     logAppLinkApprovalAccess({ request: link, allowed: false, reason, ...(ip ? { ip } : {}) })
     json(res, 403, { error: "approval_link_forbidden" })
   }
-  const refusal = appLinkApprovalRefusal(link, auth.linkActorIds ?? [])
+  const refusal = appLinkApprovalRefusal(link, auth.linkActorIds ?? [], await currentApprovalPageApp())
   if (refusal) return deny(refusal)
   const actorId = link.actorId
 
@@ -490,6 +494,8 @@ async function handleApprovalsRoutes(
   }
 
   if (path === RULES_GRANT_PATH) return handleRulesGrantMint(req, res, auth.rulesGrants)
+  if (await handleRulesRequest(req, res, path, engine)) return true
+  if (RULES_DRAFT_PATHS.includes(path)) return handleRulesDraft(req, res, path, engine, auth.rulesGrants !== undefined ? { grants: auth.rulesGrants } : undefined)
   if (path === RULES_PATH || path === RULES_PREVIEW_PATH) return handleRulesRead(req, res, path, engine.homeDir, auth.rulesRead, auth.rulesGrants)
   // A request of an app served on its own origin leaves with its content withheld for a reader that may not reach the app (`isolated-view.ts`).
   const may: MayRead = appId => isolatedAppRefusal(appId) === undefined || webClickGate(req, auth) === undefined
@@ -634,6 +640,11 @@ async function handleApprovalsRoutes(
   if (adapterDecisionMatch && req.method === "POST") {
     const id = decodeURIComponent(adapterDecisionMatch[1] ?? "")
     const channel = decodeURIComponent(adapterDecisionMatch[2] ?? "")
+    // The terminal is answered by the operator's command only, with the mark that command alone builds: no shared secret opens it, whatever surface says it is that channel.
+    if (channel === OPERATOR_TERMINAL_CHANNEL) {
+      json(res, 403, { error: "forbidden_channel", message: "this channel is not an adapter's: it is answered by the operator's command" })
+      return true
+    }
     const surface = (auth.adapterSurfaces ?? []).find(s => s.channel === channel)
     const header = req.headers.authorization
     if (!surface?.secret || header !== `Bearer ${surface.secret}`) {

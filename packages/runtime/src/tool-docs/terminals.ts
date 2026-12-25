@@ -46,6 +46,7 @@ export const terminalsToolDoc = defineToolFamilyDoc({
         "`argv[0]` goes through the same allowlist as `command_execute` by default; the workspace's `terminalGate` can be `all` (no check) or `off` (terminals refused).",
         "A provider TUI can also receive `message_send`, typed into the PTY once the TUI is idle, which can collide with what a person is typing in an attached window.",
         "`cwd` wins over `workspaceSlug`; with neither, the active workspace is used.",
+        "Not available to a session of an app.",
       ],
     },
     terminal_input: {
@@ -66,6 +67,7 @@ export const terminalsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "A `\\n` inside `text` is a line break, not a submit: add `enter: true` to submit. A TUI with paste detection treats a text block ending in CR as pasted text.",
         "Name the target with `sessionId`, `idOrName` or `slug`.",
+        "Not available to a session of an app.",
       ],
     },
     terminal_output: {

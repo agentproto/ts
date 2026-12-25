@@ -1,5 +1,21 @@
 # @agentproto/adapter-mastra
 
+## 0.1.30
+
+### Patch Changes
+
+- Updated dependencies [c87d68b]
+  - @agentproto/tool@0.9.3
+  - @agentproto/driver@0.6.1
+
+## 0.1.29
+
+### Patch Changes
+
+- 01d9736: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [b3dc64e]
+  - @agentproto/driver@0.6.0
+
 ## 0.1.28
 
 ### Patch Changes

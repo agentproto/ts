@@ -17,6 +17,7 @@ import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
 import { crossAppCallRefusal, type CrossAppCall } from "./cross-app-call.js"
 
 export { crossAppCallRoute } from "./cross-app-call.js"
+export { handleSetupFieldRoute } from "./setup-field/route.js"
 
 /** An app served on its own origin, called with no `Origin`: only a proven operator may. */
 function refuseNoProof(res: ServerResponse): void {

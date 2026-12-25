@@ -114,7 +114,7 @@ const preview = () => ({ dossier: "dossier", attachments: allNames })
 const operator = { authorization: `Bearer ${BEARER}` }
 const link = (approvalId: string, tg: string = OWNER_TG) => ({
   ...FORWARDED,
-  authorization: `Bearer ${mintAppLinkSessionToken({ appId: APP_ID, claims: { approvalId, telegramUserId: tg }, ttlMs: 60_000, keyPath }).token}`,
+  authorization: `Bearer ${mintAppLinkSessionToken({ appId: "@agentproto/session-chat", claims: { approvalId, telegramUserId: tg }, ttlMs: 60_000, keyPath }).token}`,
 })
 const file = (base: string, id: string, name: string, headers: Record<string, string> = operator) =>
   fetch(`${base}/approvals/${id}/attachments/${encodeURIComponent(name)}`, { headers })

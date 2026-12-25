@@ -196,6 +196,10 @@ function fromGroups(head: string[], tail: string[], v4?: string): V6 | null {
     const mapped = bytes.slice(0, 10).every((x) => x === 0) && bytes[10] === 0xff && bytes[11] === 0xff
     return { bytes, mapped: mapped ? o : undefined }
   }
+  // The same address written in hexadecimal (`::ffff:a00:1`, the form a URL normalizes to).
+  if (bytes.slice(0, 10).every((x) => x === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return { bytes, mapped: [bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!] }
+  }
   return { bytes }
 }
 

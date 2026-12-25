@@ -172,6 +172,15 @@ export const opencode: AgentCliHandle = defineHarness({
     env: "XDG_DATA_HOME",
     disposable: ["opencode/snapshot", "opencode/tool-output", "opencode/log"],
   },
+  // opencode creates its cache, config and data directories at start, which an
+  // app's session cannot do in the closed home. It gets its own ones, without
+  // the user's settings or login. `auth-data` is where the usage reader and the
+  // transcript exporter already look; the state directory is `stateHome` below.
+  appSessionHome: {
+    dirs: { XDG_CACHE_HOME: "cache", XDG_CONFIG_HOME: "config", XDG_DATA_HOME: CREDENTIAL_DATA_SUBDIR },
+    unset: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB"],
+    disposable: ["cache"],
+  },
   // opencode keeps mutable runtime state (the lock/state store its MCP client
   // registers ACP-provided servers through, plus logs) in
   // `$XDG_STATE_HOME/opencode`. A confined spawn (workflow agent step under an
@@ -184,6 +193,8 @@ export const opencode: AgentCliHandle = defineHarness({
   // grants it too), so the mount survives. Unlike `credentialDataHome` this
   // applies to EVERY confined spawn, credential or not.
   stateHome: { env: "XDG_STATE_HOME", defaultDir: ".local/state" },
+  // `opencode acp` starts `opencode serve --port 0` and talks to it over 127.0.0.1.
+  needsLocalServer: true,
   // opencode reads its GLOBAL config at startup even when
   // `OPENCODE_CONFIG_CONTENT` carries the per-session overrides. A confined
   // spawn (workflow agent step under an app boundary) denies `$HOME`, so
@@ -348,6 +359,13 @@ export const opencode: AgentCliHandle = defineHarness({
     // `session_command_self` allow-list (see harness types). The daemon also
     // requires the command to be in the session's live `availableCommands`.
     selfCommands: ["compact"],
+    // It can run without built-in tools. Proven on this exact version: changing the pin above means
+    // proving it again before changing it here.
+    nativeToolsOff: {
+      via: "opencode-config",
+      provenOn: { "@opencode/cli": "2.6.7" },
+      binaryEnv: ["AGENTPROTO_OPENCODE_BIN"],
+    },
     streaming: true,
     tool_calls: true,
     sub_agents: false,
@@ -396,7 +414,7 @@ export const opencode: AgentCliHandle = defineHarness({
       description:
         "Keep opencode's first request near its own floor (~8k tokens): no auto-discovered " +
         "skills (`.claude/skills`, `.agents/skills`, `~/.claude/skills` — a repo with 100+ skills " +
-        "lists them all, ~20k tokens), no AGENTS.md / CLAUDE.md / project opencode.json pulled in " +
+        "lists them all, ~20k tokens), no AGENTS.md / CLAUDE.md pulled in " +
         "from the cwd and its parents (agentproto's own AGENTS.md pointer in the first prompt " +
         "already names the contract), and the user's global `agentproto` MCP bridge " +
         "(`mcp.agentproto` in ~/.config/opencode/opencode.jsonc — 280+ tool schemas, ~100k tokens " +

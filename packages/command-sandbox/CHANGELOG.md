@@ -1,5 +1,61 @@
 # @agentproto/command-sandbox
 
+## 0.6.0
+
+### Minor Changes
+
+- 3287630: A new setting, `apps.door` (off by default, applied when the daemon restarts), gives each session of an app an access to the daemon of its own.
+
+  - The session gets a fresh local address and a secret for each start. Both end with the session, its program or the daemon, and a restarted session gets new ones.
+  - Through it the session is offered a short list of tools, and only for its own app.
+  - The other network addresses of this machine are closed to the session and to the commands it runs. A session that cannot be closed this way (no sandbox for it, a harness that cannot do it such as OpenCode, which talks to a local server of its own, or a proxy or a model served on this machine, also when the daemon's own environment names it) does not start.
+  - `@agentproto/command-sandbox`: zones accept `localPorts`, the only ports of this machine a confined program may reach. It needs the macOS sandbox; elsewhere the call is refused unless the network is closed.
+  - With it on, the daemon does no pull request, workflow run or git status lookup for such a session.
+
+  With the setting off, nothing changes.
+
+### Patch Changes
+
+- 7243309: On macOS, a session of an app can no longer ask the system to open a file, a page or an application (`open`), nor send messages to other applications (AppleScript). An agent that needs the user to see a page gives its address instead. The checkpoint of such a session has no git status. Sessions that belong to no app are unchanged.
+- 09f76cb: A session of an app can no longer ask the daemon for what would act outside the app. The daemon judges each call from the session itself; sessions that belong to no app are unchanged.
+
+  - Refused: `config_set`; installing, updating or removing an app (`app_install`, `app_apply`, `app_resync`, `app_unapply`, `app_uninstall`, `app_data_purge`, `app_data_relocate`) or a harness; `mcp_import` and `skill_import`; what runs a command or starts an agent outside the app (`sandbox_exec`, `review_run`, `decision_run_review`, `decision_stage_escalate`, `policy_attach`, `policy_ack`, `llm_endpoint_start`, `inbound_watcher_start`, `terminal_start`, `terminal_input`, `created_tool_call`); `mcp_app_tool_call`; `session_migrate` and `session_continue_interrupted`; what opens the daemon to someone else (`remote_enable`, `tunnel_create`, `app_tunnel`, `pair_offer`, `pair_confirm`, `join_token_create`, `device_offer`, `app_link_mint`); `conversation_export` and `conversation_locate`; the `desktop_conversation_*` tools; the `*_driver` tools; and `maintain_run` (except for the maintenance app shipped with the daemon: a copy installed from another directory is refused too).
+  - `workflow_run_file` runs only the workflows the app declares in its manifest. A run started by a session of an app belongs to that app, and every tool that takes a `runId` (and `workflow_list`) only reaches that app's runs. A run of an app that is no longer installed cannot be retried.
+  - Cron jobs made by a session of an app cannot run a command, and the agents they start are held in the app's directories. They cannot start a workflow: such a job must be replaced by one that starts an agent. Such a session only sees, changes, fires or deletes its own app's jobs. This also applies to jobs that already exist. The app is recorded on the job, so it holds after the session's record is erased; a job made earlier by a session whose record is gone no longer runs and must be created again.
+  - `app_run` only runs the session's own app, and `app_status` and `app_stop` only reach that app's runs. `app_run`, `workflow_start` and `workflow_run_file` accept only a `cwd` the session can read, `workflow_start` only an `appRunId` of the app, and `workflow_publish` only a destination it can write.
+  - `agent_start`, called by the session or by one of its cron jobs, accepts only sessions of the app where it names one (`parentSessionId`, `succeeds`, `resumeSessionId`, `resumeFrom`, `attach`), by their id. An agent started by a cron job always has the app recorded on the job.
+  - The tools that run a conversation between agents (`conversation_open`, `conversation_run`, `conversation_turn`, `conversation_status`, `conversation_cancel`, `conversation_close`) only reach the ones sessions of the app started. One started before this version is reached by the user's own sessions only.
+  - `session_rename`, `session_set_pinned`, `session_unarchive`, `session_mark_completed`, `session_queue_promote`, `session_role_refresh`, `session_role_watch`, `session_artifact_add` and `session_artifact_pin` only change sessions of the app, named by their id.
+  - `fetch_page` reads public addresses only for these sessions, redirects included.
+  - The daemon's own directory is closed to these sessions wherever it is, also when it, or a directory in it, is a link to another disk. Only the programs and settings an agent needs to start are read there, and the session's own directories.
+  - A workflow run records the app of the session that started it (`RunLauncher.appBoundary`), so its tool steps stay judged for that app for as long as the run lives.
+
+  The page of an app still calls the tools its `ui.tools` lists.
+
+  The other session tools, `conversation_read` included, are not scoped by this change.
+
+  A workflow run started from a file belongs to the app that declares that file, also when two installed apps have a workflow of the same id: its agents are then held in that app's directories, and its default `cwd` is the app's.
+
+  An A2A task whose session ended without finishing a turn is now reported failed, not completed.
+
+  The address check of outgoing webhooks is stricter.
+
+## 0.5.0
+
+### Minor Changes
+
+- 956923a: `agent_start` takes `commandSandboxUnreadable`, a list of absolute (or `~/`) paths a confined session may neither read nor write.
+
+  By default a confined session can read `~/Library/Keychains` and `~/.config/gh` (the built-in toolchain reads that let a push use the machine's git and GitHub credentials). The new field closes any paths, those two included, as the last rule of the profile, so no default grant, `extraReadPaths` or `extraWritePaths` re-opens them. A path and its symlink target are both closed; a path that does not exist at launch is denied by path on macOS (a file created there later is denied too), while on Linux a missing path is simply not mounted over. Off by default.
+
+  It follows the same rules as `commandSandboxWrites`: a launch request only (no config-file twin the session could rewrite), refused rather than ignored with `commandSandbox: "off"`, with no effective mode, with `sandbox` or `cloud`, or for an adapter that cannot apply it, carried by `session_restart`, `session_continue_fresh` and lazy resume, and echoed as `commandSandboxUnreadable` on the session descriptor only when it was applied. `@agentproto/command-sandbox` also gains `SandboxPolicy.unreadable`, the same mechanism as `zones.unreadable` without zones.
+
+- 956923a: A confined process can no longer rewrite the sandbox config, and a launch can now limit its writes to the workspace.
+
+  Config protection, always on in `workspace` and `strict`: the Seatbelt profile ends with rules that deny modifying, creating, deleting, renaming, chmod-ing or hard-linking `<workspace>/.agentproto/command-sandbox.json`, and deleting or renaming `.agentproto`, the workspace directory and its parents. No `extraWritePaths` grant re-opens them, and the rest of the workspace (including other files in `.agentproto`) stays writable. A workspace whose `.agentproto` or `command-sandbox.json` is a symbolic link that leads nowhere is refused at launch (`SandboxConfigError`) rather than half-protected; with bubblewrap any such link is refused, since a mount cannot protect the link itself. This holds for `command_execute` and for the adapter-spawn confinement, since both read that file. On Linux (bubblewrap) the config directory is bound onto itself with the file read-only on top; for a workspace with no `.agentproto` yet, the launch first creates the empty directory and binds it read-only, so the config file cannot be created there either (the session cannot write other files in that `.agentproto`).
+
+  Write scope, off by default: `agent_start` takes `commandSandboxWrites: "workspace"`. On macOS, `commandSandbox: "workspace"` only closed `$HOME`, so a confined process could still write to another volume or a checkout elsewhere; with the scope, writes are limited to the workspace, the paths the daemon grants the adapter (toolchain caches, its isolated config dir) and the OS temp dirs. Reads are unchanged. Real paths are resolved for the workspace and every grant, so a cache that is a symlink to another volume still works, and a symlink the session creates afterwards does not open anything. The field is a launch request only, with no config-file twin the session could rewrite. It is refused (never ignored) with `commandSandbox: "off"`, with no effective mode, or with `sandbox` / `cloud`, and an unknown value is rejected. The daemon refuses an adapter that cannot apply it. It is echoed as `commandSandboxWrites` on the session descriptor, so a caller can tell it was applied (an older daemon leaves it absent), and it is carried across `session_restart`, `session_continue_fresh` and lazy resume.
+
 ## 0.4.2
 
 ### Patch Changes

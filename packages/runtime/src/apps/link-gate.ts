@@ -222,16 +222,47 @@ export function appLinkApprovalRequest(
   return result ?? undefined
 }
 
-export type AppLinkApprovalRefusal = "claim_mismatch" | "no_telegram_identity" | "not_allowlisted"
+/** The app whose page asks for an approval answer when none is configured: the built-in conversation app. */
+export const BUILTIN_APPROVAL_PAGE_APP = "@agentproto/session-chat"
+const APP_PAGE_PATH_RE = /^(?:\/d\/[^/]+)?\/apps\/(@[^/]+\/[^/]+|[^/@][^/]*)\/ui(?:\/|$)/
 
-/** Why a link may not touch this approval, or `undefined` when it may: its
+/** The app that serves the approval page: the one `approvals.uiBaseUrl` names (`/apps/<id>/ui`, or `/d/<route>/apps/<id>/ui`), else the built-in one (also when the setting is absent or unreadable). */
+export function approvalPageAppOf(uiBaseUrl: string | undefined): string {
+  try {
+    const id = uiBaseUrl === undefined ? undefined : APP_PAGE_PATH_RE.exec(decodeURIComponent(new URL(uiBaseUrl).pathname))?.[1]
+    if (id !== undefined && id !== "") return id
+  } catch { /* unreadable: the built-in app */ }
+  return BUILTIN_APPROVAL_PAGE_APP
+}
+
+let readUiBaseUrl: (() => Promise<string | undefined>) | undefined
+/** The app an approval link token must come from, read from the setting at each use (`approvals.uiBaseUrl` can change while the daemon runs). No reader, or a reader that fails: the built-in app alone. */
+export async function currentApprovalPageApp(): Promise<string> {
+  try {
+    return approvalPageAppOf(await readUiBaseUrl?.())
+  } catch {
+    return BUILTIN_APPROVAL_PAGE_APP
+  }
+}
+/** Sets how `approvals.uiBaseUrl` is read. Returns a function that puts back what was there. */
+export function installApprovalPageApp(read: () => Promise<string | undefined>): () => void {
+  const before = readUiBaseUrl
+  readUiBaseUrl = read
+  return () => { if (readUiBaseUrl === read) readUiBaseUrl = before }
+}
+
+export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegram_identity" | "not_allowlisted"
+
+/** Why a link may not touch this approval, or `undefined` when it may: its token comes from the approval page app, its
  *  `approvalId` claim names exactly the route's id, it carries a verified
  *  `telegramUserId`, and that id is in `approvals.humanTelegramIds` (an
  *  empty list refuses everyone). */
 export function appLinkApprovalRefusal(
   request: AppLinkApprovalRequest,
   humanTelegramIds: readonly string[],
+  pageApp: string,
 ): AppLinkApprovalRefusal | undefined {
+  if (!isSameApp(request.auth.appId, pageApp)) return "wrong_app"
   if (request.auth.claims.approvalId === undefined || request.auth.claims.approvalId !== request.approvalId) {
     return "claim_mismatch"
   }

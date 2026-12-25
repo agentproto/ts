@@ -2,16 +2,22 @@
 schema: app/v1
 id: '@agentproto/mail-triage'
 name: Mail Triage
-version: 0.3.0
+version: 0.4.0
 description: >-
   Files low-value mail by rule. The rules are data: families of mail, a
   guard that protects what must stay in the inbox, an order and a cap. One
   tool composes every query from that data, so what a screen shows is what
   an agent runs.
 agents:
+  - id: '@agentproto/assistant'
+    path: .agentproto/agents/assistant/AGENT.md
   - id: '@agentproto/triager'
     path: .agentproto/agents/triager/AGENT.md
-workflows: []
+  - id: '@agentproto/reply-writer'
+    path: .agentproto/agents/reply-writer/AGENT.md
+workflows:
+  - id: draft-reply
+    path: .agentproto/workflows/draft-reply/WORKFLOW.md
 exposes:
   prefix: mailtriage
   tools:
@@ -33,12 +39,24 @@ exposes:
       description: >-
         Completes a pass with its report, updates the index and the waiting
         list.
+    - id: mailtriage.run.undo.record
+      mcpName: run_undo_record
+      access: write
+      description: >-
+        Notes that a pass was undone in the mailbox, in the pass file and the
+        index; nothing is erased.
     - id: mailtriage.run.list
       mcpName: run_list
       access: read
       description: >-
         Lists passes with filters, plus the totals for the day, the week and
         the month and the health of the triage.
+    - id: mailtriage.settings.set
+      mcpName: settings_set
+      access: write
+      description: >-
+        Patches the app's settings (connection, mailbox, connections link,
+        default cap, stale-pass delay); unknown keys are refused.
 ui:
   path: .agentproto/ui/index.html
   title: Mail Triage
@@ -67,3 +85,6 @@ data:
 
 Files low-value mail by rule. See README.md for the principles the app
 follows and the level of agreement each write tool recommends.
+
+The first agent listed is the app's main agent: change requests from the
+screen go to it, and the screen lists it first.

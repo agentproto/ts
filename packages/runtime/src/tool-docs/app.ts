@@ -42,6 +42,11 @@ export const appToolDoc = defineToolFamilyDoc({
       command: "agentproto app pack /path/to/app --out code-team.agentapp",
       note: "Builds a `.agentapp` bundle that `app_install {file}` accepts. Also `app unpack`, `app init`, `app validate`, `app build`, `app dev` and `app serve`; no MCP tool.",
     },
+    {
+      verb: "app",
+      command: "agentproto app setup @example/code-team --yes --answer cloud-computer=none",
+      note: "Runs the app's `setup[]` steps (`app_setup_run`); `--dry-run` is `app_setup_status`'s evaluation. Exit 0 once the app is ready.",
+    },
   ],
   seeAlso: ["ap-apps", "app-data", "app-ui", "ap-import-mcp", "approvals"],
   tools: {
@@ -64,21 +69,21 @@ export const appToolDoc = defineToolFamilyDoc({
           outcome: "Downloads the bundle and verifies its digest before installing anything.",
         },
       ],
-      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing).",
+      returns: "`appId` for every other app tool, `dataDir`, and `unmetRequires` (reason `not-installed`, `version-mismatch` or `tool-not-exposed`; `optional: true` on an entry marked optional whose provider is installed but outside its version range or missing a tool: it grants nothing and blocks nothing). An app whose `requires.agentproto` is newer than this daemon is refused, here and at `app_resync` and `app_run`; nothing installed is changed or removed.",
       pitfalls: [
         "Give exactly one source (`dir`, `url` or `file`); any other combination is refused.",
         "`ref`, `subdir` and `sha` only apply to a git `url`; `sha256` only to a `.agentapp`. A `.agentapp` never runs a UI build, and a git app builds only with `allowBuild: true`.",
         "A `dir` inside a linked git worktree is refused for an app already installed from a live directory unless `repoint: true`, because the worktree disappears with its branch.",
         "Whatever level of the data plan produced it, a `dataDir` inside a forbidden location is refused with the violated rule named: inside the app's code dir (a reinstall replaces that tree), inside a git working tree, or inside a temporary directory. An install recorded in a forbidden location before the control is not broken: it keeps running, flagged `data-location-unsafe` in `registryProblems` until it is relocated. Data markers: a first install into a MARKED root records the root's id on the app and writes `.agentproto-app-data.json` into its data dir; a reinstall onto the same data dir keeps both. A reinstall onto a DIFFERENT data dir is a relocation: the stale root id is dropped and the new dir is first-initialized (a dir whose marker names this app under the new root is adopted, an empty one created, a foreign or non-empty markerless one refused with `APP_DATA_CONFLICT` and nothing installed). A data dir whose marker names a different root (or that holds files with no marker) is refused with `APP_DATA_CONFLICT`; an UNMARKED root only downgrades the install to an immediate `data-unavailable` registry issue naming `agentproto app data init-root` (the app runs, its data tools refuse with `APP_DATA_UNAVAILABLE` until the root is marked).",
-        "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed.",
+        "Every tool id used by a WORKFLOW.md step must be dispatchable by the daemon; missing ones are all reported at once and nothing is installed. A `ui.tools` entry that resolves to no tool (not a daemon tool, not one of the app's own tools, not a tool of a connected import) does not block the install: it comes back in `warnings` and in the daemon log, with a \"did you mean imported:<alias>/<tool>?\" when an import has a tool of that name. An entry that cannot be checked yet (an import not connected at install time) reads \"could not verify\" instead of unknown. Not available to a session of an app.",
       ],
       aip: [53],
     },
     app_resync: {
       effect: "write",
       examples: [{ label: "Re-check a remote install", args: { appId: APP_ID }, outcome: "`{changed:false}` when the source has not moved, `{changed:true, from, to}` after a reinstall (the data dir is kept)." }],
-      returns: "`changed`, and `from`/`to` pins after a reinstall.",
-      pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`."],
+      returns: "`changed`, and `from`/`to` pins after a reinstall, plus `warnings` from that install (e.g. a `ui.tools` entry that resolves to no tool).",
+      pitfalls: ["An app installed from a local `dir` has no source to follow and cannot be resynced; reinstall it with `app_install`.", "Not available to a session of an app."],
     },
     app_updates: {
       effect: "read",
@@ -94,7 +99,7 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Browse the catalogs", args: {}, outcome: "Returns entries merged with install status (`installed`, `installedVersion`, `hasUi`, `hasArtifact`, `hasSkill`) and catalog relations (`updateAvailable`, `replaces`); remote entries carry a `source` to pass to `app_install`." },
         { label: "Refetch remote sources", args: { refresh: true }, outcome: "Bypasses the 5-minute remote cache." },
       ],
-      returns: "Entries with `appId`, `source`, `catalogUrl` (pass it as `app_install.catalogUrl` so updates follow that catalog), `installed`, `installedVersion` for an installed catalog entry, `updateAvailable` when the catalog offers a newer version, and `replaces` when the entry supersedes an older app id. Builtin panels carry `builtin: true` and category `builtin`.",
+      returns: "Entries with `appId`, `source`, `catalogUrl` (pass it as `app_install.catalogUrl` so updates follow that catalog), `installed`, `installedVersion` for an installed catalog entry, `updateAvailable` when the catalog offers a newer version, and `replaces` when the entry supersedes an older app id, and `dependencies` (`id`, `version?`, `optional?`) when its app requires other apps. Builtin panels carry `builtin: true` and category `builtin`.",
       pitfalls: [
         "A failing catalog source shows up as a trailing `{ warnings }` block, not as an error, so an empty list can mean an unreachable source.",
         "Builtin fallback panels are hidden once their native app is installed: `@agentproto/store` after `@agentproto/app-store`, and `@agentproto/session-chat-widget` after `@agentproto/session-chat`.",
@@ -106,10 +111,37 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "List installed apps", args: {}, outcome: "Compact entries (`appId`, `name`, `version`, `dir`, `dataDir`, agent and workflow ids, latest 20 runs) with `runCount`." },
         { label: "Full records", args: { full: true, limit: 10 }, outcome: "Complete installed records including `ui`, artifact and skill details." },
       ],
-      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `configPending: true` (with `configFile`) flags an app whose declared `data.config` is still missing or untouched from its shipped example (it never blocks the app); `registryProblems` carries registry issues: an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there, an app whose data root lost its marker (or whose initialized data dir or its marker is gone) shows `data-unavailable` / `data-missing`.",
+      returns: "`appId` and `runs[].appRunId` for `app_status`; `dirMissing: true` flags an install whose directory is gone; `unmetRequires` shows dependencies that do not hold; `configPending: true` (with `configFile`) flags an app whose declared `data.config` is still missing or untouched from its shipped example (it never blocks the app); `setup: {state, pending}` appears for an app that declares `setup[]` steps (`ready` or `required`, with the ids of the unsatisfied required steps; `checks` counts the check steps not evaluated here, see `app_setup_status`); `registryProblems` carries registry issues: an install whose data dir sits in a forbidden location (under its code dir, in a git working tree, in a temp dir) shows a `data-location-unsafe` alert there, an app whose data root lost its marker (or whose initialized data dir or its marker is gone) shows `data-unavailable` / `data-missing`.",
       pitfalls: [
         "Only the latest 20 runs are listed per app; read an older run directly with `app_status {appRunId}`.",
         "An app whose `ui.hidden` is true is still listed here (with its tools, routines and data); it is only left out of the panel launcher.",
+      ],
+    },
+    app_setup_status: {
+      effect: "read",
+      examples: [
+        { label: "Where does setup stand", args: { appId: APP_ID }, outcome: "Per step `status` (`done`, `skipped`, `declined`, `not-applicable`, `pending`, `failed`), what a pending step `needs`, and `state: ready | required`. A secret step comes back `pending` with `needs: {type: \"protected\", url}`." },
+      ],
+      returns: "`{appId, state, steps[], pending[], errors[], answers}`. `answers` holds only non-secret values. A `check` step is evaluated live and is never recorded as done; a command check is not run here.",
+      pitfalls: [
+        "Nothing is recorded: it is the same evaluation as `app_setup_run {dryRun: true}` without answers.",
+        "An app that declares no `setup[]` answers `state: ready` with no steps.",
+      ],
+    },
+    app_setup_run: {
+      effect: "write",
+      examples: [
+        { label: "Finish setup headless", args: { appId: APP_ID, yes: true }, outcome: "Applies every default, then stops at the steps that need a human; they come back `pending` with their `needs`." },
+        { label: "Answer a choice", args: { appId: APP_ID, answers: { "cloud-computer": "none" } }, outcome: "Records the answer, then continues with the later steps." },
+        { label: "Re-run one step", args: { appId: APP_ID, only: ["cloud-computer"], force: true }, outcome: "Re-asks that step; steps whose `when` depends on it are marked pending." },
+      ],
+      returns: "Same shape as `app_setup_status`, after the pass. `errors[].code` is `setup_failed` (a step errored or a required `check` failed; the pass stops there), `setup_unsupported_step` (a `pairing`, `oauth`, `cmd` or vendor `x-*` step, or a secret `prompt` whose `persist.secret_slug` this host cannot store; the other steps still run) or `setup_consent_required` (a command needs `allowSetupCmd`).",
+      pitfalls: [
+        "A step that is already `done` under the same definition is not replayed; `force` ignores the ledger, `skip_if` and the probes, never `when`.",
+        "`yes` applies defaults only; it never grants `allowSetupCmd`, and an `external` step stays pending until `answers[<id>]` is `true`.",
+        "An unknown step id in `only`, `decline` or `answers`, or an unknown field, is refused.",
+        "A secret `prompt` (`type: secret`) is never answered through this tool: it comes back `pending` with `needs: {type: \"protected\", url}`, the path of a page the daemon serves (`GET /apps/<appId>/setup/steps/<stepId>`). The person types the value there; it goes straight to `persist.secret_slug` and never through a tool call, an answer, the ledger or a log. Passing it in `answers` refuses the whole call as bad input, before any step runs. The page is meant for the daemon's own origin: under bearer auth on a non-loopback request its form submit is refused. Afterwards the step is `done` with `persistedTo: secret:<slug>` and no value. This host stores only a Telegram bot token slot (`[<owner>/]telegram-bot-token`, alias = the slug with `/` replaced by `-`); `telegram_bot_token_status` with that alias answers `configured: true`.",
+        "`agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<value>] [--decline <id>] [--allow-setup-cmd]` runs the same engine.",
       ],
     },
     app_apply: {
@@ -119,13 +151,13 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "Install and apply in one call", args: { appId: APP_ID, scopeId: "team-primary", dir: "/path/to/app" }, outcome: "Installs from `dir` first when the app is not installed, then applies it to `team-primary`." },
       ],
       returns: "`agents` and `workflows` now active in the scope.",
-      pitfalls: ["Every app named in the app's `requires` must already be applied to the same scope, with a satisfying version, or the call fails."],
+      pitfalls: ["Every app named in the app's `requires` must already be applied to the same scope, with a satisfying version, or the call fails.", "Not available to a session of an app."],
     },
     app_unapply: {
       effect: "write",
       examples: [{ label: "Remove from a scope", args: { appId: APP_ID, scopeId: "team-primary" }, outcome: "Returns the removed mount. `scopeId` defaults to `root`." }],
       returns: "The removed `{scopeId, appId, appliedAt}`.",
-      pitfalls: ["Refused while another app applied in the same scope requires this one; unapply that one first."],
+      pitfalls: ["Refused while another app applied in the same scope requires this one; unapply that one first.", "Not available to a session of an app."],
     },
     app_list_applied: {
       effect: "read",
@@ -145,20 +177,25 @@ export const appToolDoc = defineToolFamilyDoc({
       returns: "`appRunId` for `app_status` and `app_stop`, and `sessions[]` with each `sessionId`; failed agents appear under `errors`.",
       pitfalls: [
         "`agents` is ignored when `sequence` is set; `wait` only matters for a sequence.",
-        "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice. Every spawned session also runs with the app's resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR` - the same path the `app_data_*` tools resolve against, so an agent's own scripts never guess or hard-code `<appDir>/data` (AIP-53 data plan).",
+        "Sessions run in the app's installed `dir` unless `cwd` is given. `harness` and `model`, when given, override every agent's own choice. An agent whose AGENT.md says `model: auto` with no `metadata.harness`, run without `harness`, `model` or `access`, runs on the first harness that starts here: your default harness presets, then Claude Code or Codex when signed in, then an API key alone. Its entry in `sessions[]` carries `harness` and `harnessReason`; when none starts, `errors` says what to connect. App sessions do not run on Hermes for now: named, it is refused; as a default preset, it is skipped for the next harness. Every spawned session also runs with the app's resolved data dir in its environment as `AGENTPROTO_APP_DATA_DIR` - the same path the `app_data_*` tools resolve against, so an agent's own scripts never guess or hard-code `<appDir>/data` (AIP-53 data plan).",
         "A sequential run polls each session for a bounded time (about 2 minutes); past that the run moves on, and `app_status` reconciles the real state later. A sequence that waits (the default) detaches by default, even on a host with no `tools` config: a session the daemon can wake, on a mount that exposes `tool_job_get`, gets a job id after about 15 s and one report with the normal result. To keep the blocking call pass `detach: \"never\"`, set `tools.detach` for `app_run`, or call from a client that is not a wakeable session (an external client stays synchronous). `tool_job_cancel` then spawns no further agent and leaves the session already running alone (`app_stop` or `agent_kill` ends it); the run is recorded as `cancelled`, and a `cancelled` sequence can still have a live session. Only a cancel of the job does this: a client that gives up before the call detaches changes nothing. `agents` without `sequence`, and `wait: false`, answer at once and never detach. A waiting sequence records its `appRunId` only when it ends, so `app_status` cannot show it while the call runs: follow the spawned sessions with `session_list`; the `appRunId` comes with the report.",
         "`adapter` is a deprecated alias of `harness`; use `harness`.",
-        "An app whose data root carries no marker (or a foreign one) is refused with `APP_DATA_UNAVAILABLE`; an initialized app whose data dir or its marker is gone is refused with `APP_DATA_MISSING`. Both name the expected marker and its path, and nothing is created on the way.",
+        "An app whose data root carries no marker (or a foreign one) is refused with `APP_DATA_UNAVAILABLE`; an initialized app whose data dir or its marker is gone is refused with `APP_DATA_MISSING`. Both name the expected marker and its path, and nothing is created on the way. A session of an app can only run that app, with a `cwd` it can read itself.",
       ],
       aip: [53],
     },
     app_status: {
       effect: "read",
       examples: [
-        { label: "Poll a run", args: { appRunId: "run_example" }, outcome: "Slim `{agentId, sessionId, status}` per session plus the app's workflow runs." },
+        { label: "Poll a run", args: { appRunId: "run_example" }, outcome: "Slim `{agentId, sessionId, status, activity}` per session (with `harness` and `harnessReason` when the runtime chose the harness) plus the app's workflow runs." },
         { label: "Full descriptors", args: { appRunId: "run_example", full: true }, outcome: "Full session descriptors and workflow step outputs." },
       ],
-      returns: "Per-session `status` and the run `status`; `sessionId` values feed the session tools.",
+      returns: "The run `activity` and `status`, and both per session; `sessionId` values feed the session tools. `activity` is `{state, reason?, message?}`: `busy` (a turn is running, queued or about to start), `waiting` (idle, but a question, a permission, a sub-agent, a workflow, a background task, a retry or another wake-up is pending; `reason` says which), `succeeded` (the last turn ended cleanly and nothing is pending), `error` (the last turn failed or was interrupted, or the session was stopped or is gone; `message` is a short masked text when there is one). `reason: interrupted` or `stopped` is someone's own stop, not a breakdown. `killed-mid-turn` is a session that ended in the middle of its work.",
+      pitfalls: [
+        "To know that a launch is over, read the run's `activity.state`: it is over at `succeeded` or `error`. Do not wait for `status` to leave `running`: it follows the session process, which stays open after the agent answered.",
+        "`activity` is computed on each read and never stored: a new message to a finished session makes it `busy` again. A run started without a `prompt` stays `busy` (`not-started`) until its first turn ends. After a restart or a migration `activity` follows the new session, while `status` keeps describing the one the run started.",
+        "An agent that scheduled its own next wake-up (a follow, a watch, a recurring prompt) reads `waiting`, not `succeeded`, for as long as that wake-up exists.",
+      ],
     },
     app_stop: {
       effect: "write",
@@ -170,7 +207,7 @@ export const appToolDoc = defineToolFamilyDoc({
       effect: "write",
       examples: [{ label: "Remove an app", args: { appId: APP_ID }, outcome: "Removes the record and returns `{appId}`." }],
       returns: "`appId`, and `services` when background services of the app were stopped.",
-      pitfalls: ["Refused while the app is applied to any scope or has a running `app_run`: `app_unapply` and `app_stop` first."],
+      pitfalls: ["Refused while the app is applied to any scope or has a running `app_run`: `app_unapply` and `app_stop` first.", "Not available to a session of an app."],
     },
     app_call: {
       effect: "external",
@@ -181,7 +218,7 @@ export const appToolDoc = defineToolFamilyDoc({
           outcome: "Runs the workflow like `workflow_run_file` and waits; returns `{ok: true, output, runId, durationMs}`.",
         },
       ],
-      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`token-invalid`, `caller-mismatch`, `caller-missing`, `declaration-refused`, `not-declared`, `workflow-not-allowed`, `version-mismatch`, `timeout`, `data-unavailable`, `data-missing`, ...).",
+      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`token-invalid`, `caller-mismatch`, `caller-missing`, `declaration-refused`, `not-declared`, `workflow-not-allowed`, `version-mismatch`, `host-too-old` (the provider needs a newer agentproto), `timeout`, `data-unavailable`, `data-missing`, ...).",
       pitfalls: [
         "The caller must list the provider in `requires.apps` with the workflow in its allowlist, and the provider must list it in `exposes.workflows`.",
         "The calling app is proved by the call token the daemon gave the app's tool (send it in the `x-agentproto-app-call` header of the `/mcp` request; `callerAppId` is then optional and a different value is refused), or by the workflow the call comes from. A token that is not valid is refused, never read as no token. Without either, `callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`.",
@@ -286,7 +323,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
         "Refuses a busy app (running service, live run, agent session), a target whose data root is not initialized, and takes a per-app lock: a second relocation of the same app - or a second daemon - is refused, not merged.",
         "An escaping symbolic link in the source (it resolves outside the tree) blocks the whole relocation, every link named; `-wal`/`-shm` SQLite sidecars travel as ordinary files.",
         "`pathCheck` in the report is a read-only look at the copied `.json`/`.jsonl` files: a `../` value that opened something from the old place and no longer does, or an absolute path into the old dir, is listed with file and field (`warnings`, `warningCount`, `message`). Nothing is rewritten and the move is never blocked: the runtime does not know what an app's fields mean, so the app or the operator fixes them. `cut` says the check stopped early (file or time limit); big files and invalid JSON are skipped, counted in `skippedFiles`. Relative paths an app resolves from its own code dir are not covered.",
-        "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`).",
+        "Without `to`, the target is the configuration-named location (`apps.dataDirs.<appId>`, else `<root>/<encoded id>`). Not available to a session of an app.",
       ],
     },
     app_data_purge: {
@@ -298,6 +335,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "The only verb of this plane that deletes data, and only a RETIRED dir: it refuses an installed app's active data or state dir and a busy app.",
         "`confirm: true` is required; with a backup root configured, an unverifiable backup freshness refuses the purge (nothing is deleted).",
+        "Not available to a session of an app.",
       ],
     },
     app_state_get: {
@@ -394,7 +432,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
       effect: "external",
       examples: [
         { label: "Link to one session", args: { appId: APP_ID, sessionId: "sess_example", telegramUserId: "123456789" }, outcome: "Returns `{linkToken, exp, appId, sessionId, telegramUserId}`; openable for 1 hour by default." },
-        { label: "Link scoped by a claim", args: { appId: APP_ID, claims: { approvalId: "a1" }, telegramUserId: "123456789", ttlMs: 600000, sessionTtlMs: 900000 }, outcome: "Pins `$link.approvalId` for the app's tool scope; the link lasts 10 minutes and the session after it 15." },
+        { label: "Link scoped by a claim", args: { appId: "@agentproto/session-chat", claims: { approvalId: "a1" }, telegramUserId: "123456789", ttlMs: 600000, sessionTtlMs: 900000 }, outcome: "Pins `$link.approvalId` for the app's tool scope; the link lasts 10 minutes and the session after it 15. An `approvalId` claim is only accepted for the approval page app." },
       ],
       returns:
         "`linkToken` to embed in the link the bot sends, and `exp`. When a device is paired and a public base is known, also `linkKind: \"device\"` and the permanent `url` (`/d/<route>/apps/<appId>/ui/<path>`); otherwise `linkKind: \"token\"` and a `fallbackReason`.",
@@ -403,7 +441,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "The app must declare a non-empty `ui.toolScope`.",
         "Defaults: link valid 1 hour before auth, resulting session 30 minutes, bot alias `default`.",
         "The token alone grants nothing; see the human gate.",
-        "One rule for share links: the permanent device route wins; the tunnel/token is only the fallback. Pass `deviceId` + `publicBase` (or have the host wire them) to get the permanent `url`.",
+        "One rule for share links: the permanent device route wins; the tunnel/token is only the fallback. Pass `deviceId` + `publicBase` (or have the host wire them) to get the permanent `url`. Not available to a session of an app.",
       ],
       humanGate: {
         when: "Always: the link is useless until its opener authenticates.",
@@ -422,7 +460,7 @@ export const appUiToolDoc = defineToolFamilyDoc({
         "A stable `hostname` is the default; with neither `hostname` nor `provider` the call is refused so a live view never gets an ephemeral URL.",
         "`provider: \"cloudflare-quick\"` still works but only explicitly; the result is `stable: false` with a warning.",
         "Private by default; `public: true` removes the access guard, so use it only for content that is public.",
-        "`ttl` (`1h`, `24h`, `7d`) is ignored when `public: true`.",
+        "`ttl` (`1h`, `24h`, `7d`) is ignored when `public: true`. Not available to a session of an app.",
       ],
     },
     app_artifact_get: {

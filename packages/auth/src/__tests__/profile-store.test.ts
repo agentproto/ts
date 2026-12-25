@@ -186,6 +186,7 @@ describe("auth profile store", () => {
       method: "api-key",
       credentialRef: "ref",
       origin: "env",
+      replacedCopyRef: "agentproto.auth.old",
     })
     await expect(getAuthProfile("imported")).resolves.toMatchObject({ origin: "env" })
     const disk = JSON.parse(await readFile(authProfilesPath(), "utf8"))

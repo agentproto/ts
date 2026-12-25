@@ -20,6 +20,7 @@ import { registerWorkflowEscalationResolveTool, type AnswerToolsContext } from "
 import { legacyListEnvelope } from "../orchestration/legacy-list-envelope.js"
 import type { WorkflowRun, WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { MAX_READ_ARTIFACT_BYTES } from "../orchestration/workflow-runner.js"
+import { appOfCaller } from "../apps/session-refusals/refusal.js"
 import { hideIsolatedRuns } from "../apps/isolated/reach.js"
 
 /** COMPACT `workflow_list` row — the run summary; per-stage detail stays behind `full: true`. */
@@ -252,7 +253,7 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
           return { ...step, ...(slug !== undefined ? { adapter: slug } : {}) }
         }),
       }))
-      const run = await workflowRunner.start({ ...input, stages, ...(callerSessionId ? { callerSessionId } : {}) })
+      const run = await workflowRunner.start({ ...input, stages, ...appOfCaller(callerSessionId), ...(callerSessionId ? { callerSessionId } : {}) })
       return {
         content: [{
           type: "text",
@@ -308,6 +309,7 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
         const { concurrencyGroup, concurrencyLimit, ...startInput } = input
         const run = await workflowRunner.startFromFile({
           ...startInput,
+          ...appOfCaller(callerSessionId),
           ...(concurrencyGroup !== undefined
             ? { concurrency: { group: concurrencyGroup, limit: concurrencyLimit ?? 1 } }
             : {}),
@@ -625,7 +627,10 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
       "workflowId/status/startedAt/endedAt/error/awaitingApproval) — the " +
       "full per-stage step detail is behind `full: true` / `compact: false`.",
     inputSchema: workflowListSchema,
-    handler: async () => hideIsolatedRuns(workflowRunner.list()),
+    handler: async () => {
+      const own = appOfCaller(callerSessionId)
+      return hideIsolatedRuns(workflowRunner.list()).filter(r => own === undefined || r.appId === own.appId)
+    },
     transformers: [
       catchErrors(),
       legacyListEnvelope(rows => rows),

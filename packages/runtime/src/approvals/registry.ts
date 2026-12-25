@@ -21,6 +21,8 @@
  * decision channels; persisted approval records retain their original ids.
  */
 
+import { OPERATOR_TERMINAL_CHANNEL } from "./rules-change/engine-glue.js"
+
 /** How a channel proves its actor (AIP-7 amendment reference proofs). An
  *  open set on purpose — a host MAY register a channel with its own kind. */
 export type ApprovalActorProofKind =
@@ -76,6 +78,8 @@ export function createApprovalRegistry() {
   function registerChannel(reg: ApprovalChannelRegistration): void {
     const id = reg.id.trim()
     if (!id) throw new Error("an approval channel needs a non-empty id")
+    // The terminal is the operator's own command, not a channel a configuration or an adapter can register.
+    if (id === OPERATOR_TERMINAL_CHANNEL) throw new Error(`"${id}" is reserved: it is not an approval channel anything can register`)
     if (!reg.proof) throw new Error(`approval channel "${id}" needs an actor proof`)
     const existing = channels.get(id)
     if (existing) {

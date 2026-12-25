@@ -8,6 +8,7 @@ import {
   persistCheckpoint,
   renderCheckpointPrompt,
 } from "../lifecycle/context-checkpoint.js"
+import { boundaryMeta, buildAppBoundary } from "../apps/boundary.js"
 import { extractGoal } from "../lifecycle/checkpoint-extract.js"
 import type { SessionDescriptor } from "../sessions/sessions.js"
 
@@ -80,6 +81,13 @@ describe("buildContextCheckpoint", () => {
     expect(checkpoint.sections.config).toContain("claude-sonnet-5")
     expect(checkpoint.sections.gitStatus).toBeDefined()
     expect(checkpoint.recentDigest).toContain("hello")
+  })
+
+  it("has no git status for the session of an app", async () => {
+    const meta = boundaryMeta(buildAppBoundary({ app: { appId: "@acme/app", dir: "/tmp/repo" } }))
+    const checkpoint = await buildContextCheckpoint(baseDesc({ meta }), { contextPct: 75 })
+    expect(checkpoint.sections.gitStatus).toBeUndefined()
+    expect(checkpoint.sections.changedFiles).toEqual((await buildContextCheckpoint(baseDesc(), { contextPct: 75 })).sections.changedFiles)
   })
 
   it("references the original transcript path rather than embedding it", async () => {

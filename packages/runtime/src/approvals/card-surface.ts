@@ -147,14 +147,14 @@ export function buildApprovalCardsServer(
   registerApprovalCardDecideTool(counted, engine)
   registerApprovalCardListTool(counted, engine)
   registerApprovalPendingTool(counted, engine)
-  registerUiResource(server, {
+  registerUiResource(counted, {
     name: "approval-pending",
     uri: APPROVAL_PENDING_RESOURCE_URI,
     html: () => renderPendingApprovalsHtml(),
     description: "Pending human approvals",
   })
   for (const pending of engine.list({ status: "pending" })) {
-    registerUiResource(server, {
+    registerUiResource(counted, {
       name: `approval-${pending.id}`,
       uri: approvalCardResourceUri(pending.id),
       html: () => renderApprovalCardHtml(pending.id),

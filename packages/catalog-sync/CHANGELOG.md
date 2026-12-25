@@ -1,5 +1,26 @@
 # @agentproto/catalog-sync
 
+## 0.13.0
+
+### Minor Changes
+
+- 47e0dfa: Add `gpt-image-2.6-sunburst` (OpenAI GPT Image 2.6 Sunburst, served by OpenRouter) to the image catalog. It accepts up to 16 reference images and is not agent-visible, so it is only used when chosen explicitly; default image lists and routing are unchanged. Its per-image `baseCost` is a reference value; real billing is per token.
+
+  The `referenceImages.fieldName` union (in `ImageModelDefinition`, `ImageReferenceImagesSchema` and the catalog-sync image generator) now also accepts `"input_references"`, the request field OpenRouter uses for reference images.
+
+### Patch Changes
+
+- 63da4cd: Sync generated catalog data from the pinned provider sources.
+- d49e43b: Map variable OpenRouter pricing to an explicit `variablePricing` flag: expose cache/reasoning metadata when supplied, treat 0/0 placeholders on variable-priced routes as unpriced (not free) in pricing, diffing, snapshots, usage and billing fallback paths, and label them as "variable pricing" in CLI and UI renderers.
+- a5387e7: Remove the Gemini CLI harness (`gemini`, and the generic `gemini-cli` ACP entry), deprecated in favour of `antigravity`. Starting, restarting, resuming, scheduling or installing either slug now fails with a message that names `antigravity`; nothing is switched silently, and sessions recorded on `gemini` still list and read. Also gone: importing, discovering and re-logging in to a Gemini CLI login, and `corpus distill --engine gemini`. Gemini models, the `google` provider key and the Gemini voice and batch clients are unchanged. `antigravity` signs in with a Google account and takes no API key, so no first-party harness bills the `google` key by default any more.
+
+  `@agentproto/corpus-cli` takes a minor: it is still 0.x, where a minor carries breaking changes.
+
+- Updated dependencies [47e0dfa]
+- Updated dependencies [63da4cd]
+- Updated dependencies [d49e43b]
+  - @agentproto/model-catalog@0.22.0
+
 ## 0.12.0
 
 ### Minor Changes

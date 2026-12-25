@@ -51,3 +51,49 @@ describe("callerProof", () => {
     expect(wouldBeRefused({ kind: "session", sessionId: "s" })).toBe(false)
   })
 })
+
+describe("app-device", () => {
+  const who = { appId: "app-a", deviceId: "d".repeat(64), grantId: "g".repeat(32) }
+  const withToken: CallerEvidence = {
+    ...base,
+    requestAppId: "app-a",
+    appDeviceToken: "dev-tok",
+    verifyAppDeviceToken: t => (t === "dev-tok" ? who : undefined),
+  }
+
+  it("a valid device token is app-device, never operator, session or paired", () => {
+    const p = callerProof(withToken)
+    expect(p).toEqual({ kind: "app-device", ...who })
+    expect(["operator", "session", "paired"]).not.toContain(p.kind)
+    expect(actsAsOperatorToday(p)).toBe(false)
+    expect(wouldBeRefused(p)).toBe(true)
+  })
+
+  it("an unusable token is invalid, never anonymous or operator, and is refused today", () => {
+    const cases: CallerEvidence[] = [
+      { ...withToken, appDeviceToken: "revoked-or-expired" },
+      { ...withToken, requestAppId: "app-b" },
+      { ...withToken, requestAppId: undefined },
+      { ...withToken, loopbackDirect: false },
+      { ...withToken, verifyAppDeviceToken: undefined },
+      { ...withToken, appDeviceToken: "revoked-or-expired", operatorProof: "good-proof" },
+      { ...withToken, appDeviceToken: "revoked-or-expired", claimedSessionId: "x" },
+    ]
+    for (const e of cases) {
+      const p = callerProof(e)
+      expect(p).toEqual({ kind: "invalid", of: "app-device-token" })
+      expect(actsAsOperatorToday(p)).toBe(false)
+      expect(wouldBeRefused(p)).toBe(true)
+    }
+  })
+
+  it("a valid session token still wins, and a device token wins over an operator proof", () => {
+    expect(callerProof({ ...withToken, sessionToken: "tok-a" }).kind).toBe("session")
+    expect(callerProof({ ...withToken, operatorProof: "good-proof" }).kind).toBe("app-device")
+  })
+
+  it("the other invalid kinds keep acting as before", () => {
+    expect(actsAsOperatorToday({ kind: "invalid", of: "operator-proof" })).toBe(true)
+  })
+})
+

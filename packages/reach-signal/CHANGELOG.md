@@ -1,5 +1,12 @@
 # @agentproto/reach-signal
 
+## 0.2.4
+
+### Patch Changes
+
+- Updated dependencies [c15c118]
+  - @agentproto/reach@0.4.0
+
 ## 0.2.3
 
 ### Patch Changes

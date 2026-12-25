@@ -3,11 +3,12 @@ import { spawnGateCallerId } from "../../permissions/proof-gate.js"
 import { currentRunLaunchers } from "../../orchestration/run-launchers-context.js"
 import { inheritedCopyOf, mergeDenyGrants, ownDenyGrants } from "../../sessions/launcher-grants.js"
 import { inheritedAtSpawn } from "../../sessions/inherited-refusals.js"
+import { APP_HARNESS_UNSUPPORTED, appHarnessMessage } from "../../harness-slug-hint.js"
 import { removedHarnessRefusal, slotRefusalOf } from "../session-spawn/profile-auth.js"
 import { CloudSpawnError, resolveCloudSpawn, type ResolvedCloudSpawn } from "@agentproto/cloud-agent"
 import { validateTurnRetryRotate } from "../../lifecycle/turn-retry-policy.js"
 import { loadWorkspacesConfig, findWorkspace, findWorkspaceByPath, getActiveWorkspace, type WorkspaceRemote } from "../../config/workspaces-config.js"
-import { resolveSpawnAuthIntent } from "../../accounts/spawn-auth-intent.js"
+import { isCompleteExplicitCredential, resolveSpawnAuthIntent } from "../../accounts/spawn-auth-intent.js"
 import { resolveWorktreeIdentity } from "../../git/identity.js"
 import { isPrimaryCheckout, isSharedDirtyCwd } from "../../git/checkout-signals.js"
 import { type DefaultsAdapterAuthConfig } from "../../config/spawn-defaults.js"
@@ -28,6 +29,8 @@ import { attestedOperatorOf, namedOperatorOf } from "../../sessions/attested-ide
 import { currentCallerProof } from "../../operator-proof/context.js"
 import { resolveOperatorBinding } from "../../sessions/operator.js"
 import { join } from "node:path"
+import { startedPostureRefusal } from "../../apps/session-refusals/refusal.js"
+import { appSessionOf, inheritedBoundary } from "../../apps/session-refusals/lookup.js"
 import { FsZoneError, boundaryFromMeta, resolveBoundaryPath, type AppBoundary } from "../../apps/boundary.js"
 import { syncPiModels } from "@agentproto/inference-endpoint"
 import { fitCheckForTarget, projectInferenceBinding, resolveInferenceTarget } from "../../inference-binding.js"
@@ -52,6 +55,7 @@ import type { Grant } from "@agentproto/policy"
 import { type AgentMemoryBinding } from "../../memory/stores.js"
 import { spawnAdmissionOutcome } from "./spawn-helpers.js"
 import { commandSandboxWritesProblem } from "./sandbox.js"
+import { resumedSessionCwd } from "./resume-cwd.js"
 import type { SpawnAgentSessionInput, SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
 import { launchIdentityOf } from "../../approvals/native-lines/launch-identity.js"
@@ -92,6 +96,7 @@ export function resolveSpawnIntake(ctx: SpawnContext): SpawnAgentSessionResult |
   // preset, AGENT.md manifest, config). The profile gate evaluates only what
   // the caller asked for, never operator or author configuration.
   ctx.requestedAccess = ctx.input.access
+  ctx.requestedAuth = ctx.input.auth
   const slotDeps = {
     ...(deps.loadAccountSlots ? { loadAccountSlots: deps.loadAccountSlots } : {}),
     ...(deps.accountHealth ? { accountHealth: deps.accountHealth } : {}),
@@ -341,20 +346,29 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
           details: { presetCode: err.code },
         }
       : undefined
-  let pinnedProfile: string | undefined
+  let pinnedProfile = false
+  // A complete explicit credential in the request outranks a DEFAULT preset's
+  // profile (of either store), as an explicit profile does. A profile the
+  // caller named, in `access` or through a named preset, stays: the launch
+  // step refuses that contradiction.
+  const explicitCredential = isCompleteExplicitCredential(ctx.requestedAuth)
+  let dropDefaultAccess = false
   /** Set when the harness default preset supplies the billing account: the
    *  spawn applies it silently by design, so this notice makes the origin
    *  explicit in the caller-visible warnings. */
   let harnessDefaultPresetNotice: string | undefined
   try {
-    pinnedProfile = resolveWith().config.access?.profileRef
+    const { config, layers } = resolveWith()
+    const access: { profileRef?: string; profileRefs?: string[] } | undefined = config.access
+    pinnedProfile = Boolean(access?.profileRef) || (access?.profileRefs?.length ?? 0) > 0
+    dropDefaultAccess = explicitCredential && layers.access?.startsWith("preset-default:") === true
   } catch (err) {
     const refusal = presetRefusal(err)
     if (refusal) return refusal
     throw err
   }
   let harnessPreset: HarnessPresetOverlay | undefined
-  if (!cloudResolved && !pinnedProfile) {
+  if (!cloudResolved && !pinnedProfile && !explicitCredential) {
     const preset = await getDefaultHarnessPreset(ctx.input.harness ?? ctx.input.adapter)
     if (preset) {
       // A default preset that bills through a since-disabled (or deleted)
@@ -412,6 +426,7 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
   let sessionConfig: SessionConfigAxes
   try {
     sessionConfig = resolveWith(harnessPreset).config
+    if (dropDefaultAccess) delete sessionConfig.access
   } catch (err) {
     const refusal = presetRefusal(err)
     if (refusal) return refusal
@@ -564,7 +579,8 @@ export async function resolveSpawnCloudAndPresets(ctx: SpawnContext): Promise<Sp
 export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSessionResult | undefined> {
   const { deps, callerScope, cloudResolved, deviceBridgeArrival, registry, resolveSpawnAttach } = ctx
 
-  // cwd resolution: explicit cwd wins, then workspaceSlug lookup, then —
+  // cwd resolution: explicit cwd wins, then the folder of the session being
+  // resumed (`resumeSessionId`), then workspaceSlug lookup, then —
   // for a SCOPED spawn (callerScope set) — the spawning session's own cwd,
   // OR — for a ROOT spawn (no callerScope) — the daemon's global active
   // workspace, then a hard error (the operator probably forgot a step). A
@@ -661,16 +677,26 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
   // App boundary: a child of an already-boundaried session inherits the
   // parent's boundary (an explicit `input.appBoundary` can never widen it).
   // Every identity signal is consulted — inheriting is only ever restrictive.
-  let appBoundary: AppBoundary | undefined
-  for (const candidate of [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ctx.input.parentSessionId]) {
+  // The app recorded for a start with no caller (a cron job of an app's session) comes first: such a start may name any parent.
+  let appBoundary: AppBoundary | undefined = inheritedBoundary()
+  for (const candidate of appBoundary ? [] : [callerScope?.ownerSessionId, ctx.input.autoParentSessionId, ctx.input.parentSessionId]) {
     if (!candidate) continue
-    const inherited = boundaryFromMeta(registry.get(candidate)?.meta)
+    // A caller that is itself still starting has no row yet.
+    const inherited = boundaryFromMeta(registry.get(candidate)?.meta) ?? appSessionOf(candidate)?.boundary
     if (inherited) {
       appBoundary = inherited
       break
     }
   }
+  // The posture is resolved by now (fields, presets). A continuation keeps the one its session had, which the user chose.
+  const postureWhy = appBoundary && ctx.input.replaces === undefined ? startedPostureRefusal(appBoundary, ctx.input) : undefined
+  if (postureWhy !== undefined) return { ok: false, code: "app_session_posture", message: postureWhy }
   appBoundary = appBoundary ?? ctx.input.appBoundary
+  // Before the worktree, the box, the session dir and any billing side effect.
+  // Both keys, like the removed-harness check above.
+  const ofApp = appBoundary !== undefined || ctx.input.appId !== undefined
+  const appHarness = ofApp ? (appHarnessMessage(ctx.input.adapter) ?? appHarnessMessage(ctx.input.harness ?? "")) : undefined
+  if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
   if (appBoundary && ctx.input.worktree !== undefined && ctx.input.worktree !== false) {
     return {
       ok: false,
@@ -689,6 +715,27 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
         "same-machine sandbox provider would run outside the app's filesystem zones.",
     }
   }
+  // A resume keeps the folder of the session it resumes. Not for a sandbox or
+  // device target (that host path means nothing there), nor for a cloud spawn
+  // that names a workspace (the slug selects the remote the relay clones).
+  const resumed =
+    ctx.input.resumeSessionId !== undefined &&
+    !explicitCwd &&
+    ctx.input.sandbox === undefined &&
+    !(cloudResolved && explicitWorkspaceSlug)
+      ? resumedSessionCwd(registry, ctx.input.resumeSessionId, ctx.input.adapter)
+      : undefined
+  if (resumed?.missing) {
+    return {
+      ok: false,
+      code: "resume_cwd_missing",
+      message:
+        `agent_start: session ${resumed.sessionId} worked in ${resumed.cwd}, which no longer exists or cannot be read. ` +
+        "Restore that folder, or pass `cwd` to resume the conversation somewhere else.",
+      details: { sessionId: resumed.sessionId, cwd: resumed.cwd },
+    }
+  }
+  const requestedCwd = ctx.input.cwd ?? resumed?.cwd
   const secretSessionProvider = ctx.input.secrets ? (deps.openSecretSession ?? currentSecretSessionProvider()) : undefined
   ctx.secretSessionProvider = secretSessionProvider
   if (ctx.input.secrets?.envTemplate !== undefined && (ctx.input.sandbox !== undefined || ctx.input.cloud !== undefined || ctx.input.remoteParent !== undefined)) {
@@ -742,7 +789,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
       // Same order as the workspace resolution below for a root spawn: named slug, workspace of `cwd`, else (no cwd) the active one.
       const slug =
         ctx.input.workspaceSlug ??
-        (ctx.input.cwd ? findWorkspaceByPath(wsConfig, ctx.input.cwd)?.slug : getActiveWorkspace(wsConfig)?.slug)
+        (requestedCwd ? findWorkspaceByPath(wsConfig, requestedCwd)?.slug : getActiveWorkspace(wsConfig)?.slug)
       return defaultSpacesFromConfig(await loadConfig(), slug)
     })
     if (!resolved.ok) return { ok: false, code: resolved.code, message: resolved.message }
@@ -760,7 +807,7 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
       }
     }
   }
-  ctx.cwd = (ctx.input.cwd ?? (appBoundary && !ctx.input.workspaceSlug ? appBoundary.root : undefined)) as string
+  ctx.cwd = (requestedCwd ?? (appBoundary && !ctx.input.workspaceSlug ? appBoundary.root : undefined)) as string
   let resolvedSlug = ctx.input.workspaceSlug
   // Sandbox spawn that names a workspace AND a `cwd`: the `cwd` is a path
   // INSIDE the box (relative to the checkout, or absolute under the box home),
@@ -1190,6 +1237,8 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
         manifest = attempt
         break
       }
+      // Never another agent, or a bare role, in place of a card that restricts this one.
+      if (attempt.code === "agent_native_tools_invalid") return { ok: false, code: attempt.code, message: attempt.message }
       firstFailure ??= attempt
       if (index + 1 < candidatePaths.length) {
         spawnWarnings.push(
@@ -1250,6 +1299,7 @@ export async function resolveSpawnWorktreeAndAgent(ctx: SpawnContext): Promise<S
         ...(ctx.input.options === undefined && d.options !== undefined ? { options: d.options } : {}),
         ...(ctx.input.skills === undefined && d.skills !== undefined ? { skills: d.skills } : {}),
         ...(ctx.input.allowTools === undefined && d.tools !== undefined ? { allowTools: d.tools } : {}),
+        ...(d.nativeTools !== undefined ? { nativeTools: d.nativeTools } : {}),
         ...(ctx.input.importToolFilters === undefined && d.importToolFilters !== undefined
           ? { importToolFilters: d.importToolFilters }
           : {}),

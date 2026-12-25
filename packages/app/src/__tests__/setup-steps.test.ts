@@ -57,6 +57,39 @@ describe("defineApp — setup[] step kinds (AIP-53)", () => {
     expect(appWithSetup(setup).setup).toEqual(setup)
   })
 
+  it("carries the `guide` of a secret prompt as an ordered list", () => {
+    const setup: AppSetupStep[] = [
+      {
+        id: "bot-token",
+        kind: "prompt",
+        type: "secret",
+        prompt: "Bot token",
+        guide: ["Open the bot father chat.", "Send the create command.", "Copy the token it replies with."],
+        persist: { secret_slug: "acme/telegram-bot-token" },
+      },
+    ]
+    const app = appWithSetup(setup)
+    expect((app.setup![0] as { guide?: string[] }).guide).toEqual(["Open the bot father chat.", "Send the create command.", "Copy the token it replies with."])
+  })
+
+  it.each([
+    ["an empty list", []],
+    ["an empty item", ["ok", "  "]],
+    ["a non-string item", ["ok", 3]],
+    ["too many items", Array.from({ length: 13 }, (_, i) => `step ${i}`)],
+    ["an item over 280 characters", ["x".repeat(281)]],
+    ["an HTML tag", ["Click <b>here</b>"]],
+    ["a markdown link", ["See [docs](https://example.com)"]],
+  ])("rejects a `guide` with %s", (_label, guide) => {
+    expect(() =>
+      appWithSetup([{ id: "t", kind: "prompt", type: "secret", prompt: "Token", guide, persist: { secret_slug: "acme/token" } } as never]),
+    ).toThrow(/guide/)
+  })
+
+  it("rejects a `guide` on a step kind that has none", () => {
+    expect(() => appWithSetup([{ id: "t", kind: "external", url: "https://example.com/a", guide: ["x"] } as never])).toThrow(/guide/)
+  })
+
   it("carries an `oauth` step", () => {
     const setup: AppSetupStep[] = [
       { id: "cloud-login", kind: "oauth", secret_slug: "acme/cloud-token", description: "Sign in to the cloud." },

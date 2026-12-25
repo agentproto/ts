@@ -17,6 +17,10 @@ describe("renderBuild", () => {
     ).toBe(" (workspace, abc1234, built 2026-08-14T12:00:00.000Z)")
   })
 
+  it("says which release a build with unreleased changes counts as", () => {
+    expect(renderBuild({ sha: "abc1234", source: "workspace", release: "2.1.0" })).toBe(" (workspace, abc1234, counts as 2.1.0)")
+  })
+
   it("omits an empty sha (build ran outside git)", () => {
     expect(
       renderBuild({ sha: "", builtAt: "2026-08-14T12:00:00.000Z", source: "published" }),

@@ -11,6 +11,7 @@ import { resolveSpawnDefaults, resolveAuthSpec, AuthResolutionError, resolveSubs
 import { loadImportedSkills, resolveSessionSkills, type ResolvedSessionSkill } from "../../skill-imports.js"
 import { buildRouteAwareLaunchConfig, modelIdInputs, type RouteAwareLaunchConfig } from "../../config/launch-config.js"
 import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../accounts/claude-code-oauth-source.js"
+import { authProfileConflict, authSettingsIgnoredByProfile } from "../../accounts/spawn-auth-intent.js"
 import { getProviderKey } from "../../accounts/providers-store.js"
 import { getModelProvider } from "@agentproto/model-catalog/llm"
 import { checkModelAdapterEligibility, checkModelWalletEligibility, modelAdapterIncompatibleMessage, modelWalletIneligibleMessage } from "../../catalog-models.js"
@@ -33,6 +34,7 @@ import type { MemoryScope } from "@agentproto/memory"
 import { memoryProjectionEnabled, memoryStoreAt as defaultMemoryStoreAt, resolveMemoryStoreRoot } from "../../memory/stores.js"
 import { DEFAULT_MEMORY_DIGEST_MAX_CHARS, buildMemoryDigest, buildNativeMemoryProjection, decideMemoryInject, sessionAnchorTags, type NativeMemoryProjection } from "../../memory/digest.js"
 import { sessionMemoryScope } from "../../permissions/caller-scope.js"
+import { nativeToolsRefusal } from "../../tools/native-tools/enforce.js"
 import { additionalReadPathsForAgentsMd, IMPLICIT_SPAWN_CLAIM_WINDOW_MS, claimsFor, gcSpawnClaims, deviceContractLine, spawnAdmissionOutcome } from "./spawn-helpers.js"
 import type { SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
@@ -192,6 +194,13 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
   const resolved =
     ctx.input.sandbox === undefined || resolveHostAuth ? await resolveAgentAdapter(ctx.input.adapter) : null
   ctx.resolved = resolved
+  const nativeRefusal = nativeToolsRefusal({
+    slug: ctx.input.harness ?? ctx.input.adapter,
+    harness: resolved,
+    restrictions: ctx.toolRestrictions,
+    elsewhere: ctx.input.sandbox !== undefined || ctx.cloudResolved !== undefined,
+  })
+  if (nativeRefusal) return nativeRefusal
   // Non-imported ids are warnings, never throws (mirrors `mountImports`), and
   // the adapter-facing `spawnDefaults.skills` stays unchanged either way.
   // Sandboxed spawns resolve no host adapter (null) and so skip delivery.
@@ -570,6 +579,25 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
   // unchanged while the profile-resolved gateway also drives wire routing.
   let profileResolvedRoute: RouteSpec | undefined
   if (resolved && (ctx.input.access?.profileRef || ctx.input.access?.profileRefs?.length) && !cloudResolved) {
+    // The profile pays, so an `auth` credential or mode the request named must
+    // agree with it: refused here, whatever layer the profile came from.
+    const conflictProfile = {
+      refs: ctx.input.access.profileRefs?.length
+        ? ctx.input.access.profileRefs
+        : [ctx.input.access.profileRef!],
+      requested: Boolean(ctx.requestedAccess?.profileRef || ctx.requestedAccess?.profileRefs?.length),
+    }
+    const authConflict = (method?: AuthMethod): SpawnAgentSessionResult | undefined => {
+      const message = authProfileConflict(ctx.requestedAuth, {
+        ...conflictProfile,
+        ...(method !== undefined ? { method } : {}),
+      })
+      return message !== undefined
+        ? { ok: false, code: "access_profile_conflict", message: `agent_start: ${message}` }
+        : undefined
+    }
+    const credentialConflict = authConflict()
+    if (credentialConflict) return credentialConflict
     let result = await resolveAccessProfileAuth({
       adapter: ctx.input.adapter,
       ...(ctx.input.access?.profileRef ? { profileRef: ctx.input.access.profileRef } : {}),
@@ -607,6 +635,10 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
         ...(result.details ? { details: result.details } : {}),
       }
     }
+    const modeConflict = authConflict(result.accessProfileEcho.method)
+    if (modeConflict) return modeConflict
+    const ignoredSettings = authSettingsIgnoredByProfile(ctx.requestedAuth, result.accessProfileEcho.profileRef)
+    if (ignoredSettings !== undefined) ctx.spawnWarnings.push(`agent_start: ${ignoredSettings}`)
     ctx.authSpec = result.authSpec
     authEcho = result.authEcho
     accessProfileEcho = result.accessProfileEcho
@@ -987,6 +1019,21 @@ export async function composeSpawnPrompt(ctx: SpawnContext): Promise<SpawnAgentS
       skills: spawnDefaults.skills,
       prefix: "agent_start",
     })
+    // Nobody asked for the default model, so it may give way to the CLI's own
+    // when it is not served here. Not when a credential, a profile, a route or a
+    // model policy was named: another model could bill or run outside of it.
+    if (
+      launchConfig.wireModel &&
+      !ctx.input.model &&
+      !ctx.authSpec?.explicit &&
+      !ctx.accessProfileEcho &&
+      // Not `descriptorRoute`: that one is derived from the default itself.
+      !ctx.input.route &&
+      !profileResolvedRoute &&
+      !ctx.input.modelPolicy
+    ) {
+      launchConfig.modelIsDefault = true
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     const gateway = ctx.input.route?.gateway ?? profileResolvedRoute?.gateway

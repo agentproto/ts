@@ -188,6 +188,17 @@ export class WorkflowCancelledError extends Error {
   }
 }
 
+/**
+ * An approval with `on_timeout: cancel` timed out: the run is over. Unlike any
+ * other failure of an item, a tolerant fan-out does not collect it.
+ */
+class ApprovalTimeoutCancelError extends WorkflowCancelledError {
+  constructor(stepId: string, timeoutMs: number | undefined) {
+    super(stepId)
+    this.message = `approval step '${stepId}' timed out after ${timeoutMs}ms: run cancelled (on_timeout: cancel)`
+  }
+}
+
 interface RunState {
   readonly input: unknown
   readonly steps: Record<string, unknown>
@@ -808,6 +819,7 @@ async function spawnOrResolveSession(
         ...(route !== undefined ? { route } : {}),
         ...(step.agentTools !== undefined ? { agentTools: step.agentTools } : {}),
         ...(step.agentWarnings !== undefined ? { agentWarnings: step.agentWarnings } : {}),
+        ...(step.agentNativeTools !== undefined ? { agentNativeTools: step.agentNativeTools } : {}),
         ...(b.index !== undefined ? { stepKey: `${step.id}[${b.index}]` } : {}),
       })
     } catch (err) {
@@ -1446,9 +1458,24 @@ async function execStepBody(
   switch (step.kind) {
     case "tool": {
       const input = step.input(b)
+      // An optional step first asks, inside the same time limit and signal as the call, whether the tool
+      // is registered right now (not at install or compile time). Only an absent tool is tolerated: a
+      // failed question, a timeout or a cancel fails the step. The step is announced before the question.
+      const absent = { unavailable: true, tool: step.tool.id }
       const runIt = (): Promise<unknown> =>
-        withStepTimeout(step.id, step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS, signal, (sig) =>
-          runTool({
+        withStepTimeout(step.id, step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS, signal, async (sig) => {
+          const optional = step.optional
+          if (optional) {
+            const registered = await new Promise<boolean>((resolve, reject) => {
+              const onAbort = (): void => reject(sig.reason ?? new Error("aborted"))
+              if (sig.aborted) return onAbort()
+              sig.addEventListener("abort", onAbort, { once: true })
+              optional.isRegistered(sig).then(resolve, reject).finally(() => sig.removeEventListener("abort", onAbort))
+            }).catch(err => { throw signal?.aborted ? new WorkflowCancelledError(step.id) : err })
+            if (signal?.aborted) throw new WorkflowCancelledError(step.id)
+            if (!registered) return absent
+          }
+          return runTool({
             tool: step.tool,
             candidates: step.candidates,
             input,
@@ -1457,8 +1484,8 @@ async function execStepBody(
             secrets: step.secrets,
             ...(step.hostEnv !== undefined ? { hostEnv: step.hostEnv } : {}),
             signal: sig,
-          }),
-        )
+          })
+        })
       if (!isCacheEnabled(ctx, step)) {
         ctx.onStepStart?.(step.id)
         return runIt()
@@ -1467,6 +1494,8 @@ async function execStepBody(
       if (c.hit) return cacheHit(ctx, step, c.output)
       ctx.onStepStart?.(step.id)
       const out = await runIt()
+      // An absence is never cached: the next run asks again.
+      if (out === absent) return out
       await ctx.cache!.set(c.key, await buildCacheEntry(ctx, out, c.hash))
       return out
     }
@@ -1499,7 +1528,7 @@ async function execStepBody(
           results[idx] = tolerant ? { status: "fulfilled", index: idx, value: out } : out
           breaker.settle()
         } catch (err) {
-          if (!tolerant) {
+          if (!tolerant || err instanceof ApprovalTimeoutCancelError) {
             failed = true
             throw err
           }
@@ -1555,7 +1584,8 @@ async function execStepBody(
           results[idx] = tolerant ? { status: "fulfilled", index: idx, value: prev } : prev
           breaker.settle()
         } catch (err) {
-          if (!tolerant) throw err
+          if (err instanceof ApprovalTimeoutCancelError) next = items.length // no new item starts
+          if (!tolerant || err instanceof ApprovalTimeoutCancelError) throw err
           results[idx] = { status: "rejected", index: idx, item: items[idx], error: errorMessage(err) }
           reportItemFailure(err, wrapped, stageId)
           breaker.settle(err)
@@ -1661,6 +1691,7 @@ async function execStepBody(
             ...(step.artifacts !== undefined ? { artifacts: step.artifacts } : {}),
             ...(card !== undefined ? { card } : {}),
             ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+            ...(step.onTimeout !== undefined ? { onTimeout: step.onTimeout } : {}),
           })
         : true
       // A bare boolean is a host that doesn't record who decided — normalize
@@ -1668,6 +1699,9 @@ async function execStepBody(
       // `who`.
       const decision: ApprovalDecision =
         typeof raw === "boolean" ? { approved: raw, who: "host" } : raw
+      if (step.onTimeout === "cancel" && !decision.approved && decision.who === "timeout") {
+        throw new ApprovalTimeoutCancelError(step.id, step.timeoutMs)
+      }
       const approved = decision.approved
       const followups = approved
         ? (step.onApprove ?? [])
@@ -1968,7 +2002,7 @@ async function runWorkflowInner(
   let lastId: string | undefined
   let bodyFailed = false
   try {
-    for (const step of workflow.steps) {
+    for (const [i, step] of workflow.steps.entries()) {
       const out = await execStep(step, ctx, undefined, undefined)
       state.steps[step.id] = out
       completeStep(ctx, step.id, out)
@@ -1976,6 +2010,12 @@ async function runWorkflowInner(
       // rather than holding them until the run ends (or an approval resolves).
       if (ownsScope && workflow.reusesSessions === false) await releaseScope(ctx)
       lastId = step.id
+      if (step.kind === "approval" && step.endsWorkflow?.(out as ApprovalDecision)) {
+        for (const id of new Set(skippableStepIds(workflow.steps.slice(i + 1)))) {
+          ctx.onStepSkipped?.(id, { reason: "branch-not-taken", branchId: step.id })
+        }
+        break
+      }
     }
     await checkOutputsFiles(workflow.outputsFiles, ctx, workflow.id, lastId)
   } catch (err) {

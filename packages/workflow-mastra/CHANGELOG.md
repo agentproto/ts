@@ -1,5 +1,33 @@
 # @agentproto/workflow-mastra
 
+## 0.3.0
+
+### Minor Changes
+
+- d5d564c: A workflow `tool` step can be marked `optional: true` for a tool another app may provide. `app_install` no longer refuses a workflow whose only reference to a missing tool is from optional steps: it adds a warning naming the tool and the workflow, and still refuses when any required step cites the tool. When the step starts, the daemon checks that the tool is registered at that moment; if it is not, the step succeeds with `{ "unavailable": true, "tool": "<id>" }`, is not cached, and the workflow continues. Only absence is tolerated: a tool error, a refused session or approval, a timeout or a daemon that is not ready fails the step. `optional` must be a boolean on a `tool` step.
+
+### Patch Changes
+
+- Updated dependencies [dba8709]
+- Updated dependencies [d5d564c]
+- Updated dependencies [c87d68b]
+- Updated dependencies [57c159d]
+  - @agentproto/workflow-runtime@0.25.0
+  - @agentproto/tool@0.9.3
+  - @agentproto/driver@0.6.1
+
+## 0.2.26
+
+### Patch Changes
+
+- Updated dependencies [b3dc64e]
+- Updated dependencies [19245c8]
+- Updated dependencies [957b861]
+- Updated dependencies [933276c]
+- Updated dependencies [0de520a]
+  - @agentproto/driver@0.6.0
+  - @agentproto/workflow-runtime@0.24.0
+
 ## 0.2.25
 
 ### Patch Changes

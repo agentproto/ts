@@ -44,6 +44,7 @@ export interface AgentStepFields {
   harness?: AgentHarness
   agentTools?: readonly string[]
   agentWarnings?: readonly string[]
+  agentNativeTools?: "none"
 }
 
 /** Build a runtime {@link AgentStep} from field values, applying the same
@@ -72,5 +73,6 @@ export function buildAgentStep(id: string, fields: AgentStepFields): AgentStep {
     ...(fields.harness !== undefined ? { harness: fields.harness } : {}),
     ...(fields.agentTools !== undefined ? { agentTools: fields.agentTools } : {}),
     ...(fields.agentWarnings !== undefined ? { agentWarnings: fields.agentWarnings } : {}),
+    ...(fields.agentNativeTools !== undefined ? { agentNativeTools: fields.agentNativeTools } : {}),
   }
 }

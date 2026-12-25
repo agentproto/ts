@@ -1,5 +1,11 @@
 # @agentproto/adapter-browser-camofox
 
+## 0.2.15
+
+### Patch Changes
+
+- @agentproto/driver-browser@0.4.10
+
 ## 0.2.14
 
 ### Patch Changes

@@ -1,5 +1,27 @@
 # @agentproto/pair-client
 
+## 1.5.4
+
+### Patch Changes
+
+- @agentproto/secrets@2.6.3
+- @agentproto/acp@0.18.0
+
+## 1.5.3
+
+### Patch Changes
+
+- 8b7dca0: Sync stale documentation with the latest release (pairing keepalive behavior), plus README and config-schema doc updates.
+- Updated dependencies [42217df]
+- Updated dependencies [19d11ce]
+- Updated dependencies [a86d48d]
+- Updated dependencies [20706e9]
+- Updated dependencies [8c3fd6d]
+- Updated dependencies [0ed85a7]
+- Updated dependencies [1ede049]
+  - @agentproto/acp@0.18.0
+  - @agentproto/secrets@2.6.2
+
 ## 1.5.2
 
 ### Patch Changes

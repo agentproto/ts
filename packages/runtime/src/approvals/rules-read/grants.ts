@@ -48,6 +48,8 @@ export interface RulesGrants {
   /** Spends `code` and gives the token for it. Synchronous: two presentations of one code cannot both win. */
   exchange(code: string): CodeExchange
   check(token: string): TokenCheck
+  /** Would `exchange(code)` succeed now? Spends nothing. */
+  codeUsable(code: string): boolean
 }
 
 export function createRulesGrants(opts: { now?: () => number; codeTtlMs?: number; tokenTtlMs?: number } = {}): RulesGrants {
@@ -84,6 +86,11 @@ export function createRulesGrants(opts: { now?: () => number; codeTtlMs?: number
       tokens.push({ hash: hashOf(token), expiresAt: t + tokenTtl, spent: false })
       return { ok: true, token, expiresInMs: tokenTtl }
     },
+    codeUsable(code) {
+      if (!CODE_RE.test(code)) return false
+      const entry = find(codes, code)
+      return entry !== undefined && !entry.spent && entry.expiresAt > now()
+    },
     check(token) {
       if (!TOKEN_RE.test(token)) return "grant_invalid"
       const entry = find(tokens, token)
@@ -94,7 +101,10 @@ export function createRulesGrants(opts: { now?: () => number; codeTtlMs?: number
 }
 
 let shared: RulesGrants | undefined
-/** The daemon's store: one per process, empty at every start. */
+/**
+ * The daemon's store: one per process, empty at every start. A daemon runs once per process and the operator's proof is the same for every server in it,
+ * so they share it; a test can hand its own store through `auth.rulesGrants`.
+ */
 export const rulesGrants = (): RulesGrants => (shared ??= createRulesGrants())
 
 /** Empties the daemon's store, for a test that mints more than the cap across its cases. */

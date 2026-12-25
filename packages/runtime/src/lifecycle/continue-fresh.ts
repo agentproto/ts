@@ -23,6 +23,7 @@
 
 import { carriedAccessSlot, slotRef } from "../accounts/slots.js"
 import { boundaryFromMeta } from "../apps/boundary.js"
+import { APP_HARNESS_UNSUPPORTED, recordedAppHarnessMessage } from "../harness-slug-hint.js"
 import { buildContextCheckpoint, persistCheckpoint, renderCheckpointPrompt } from "./context-checkpoint.js"
 import type { ContextCheckpoint } from "./context-checkpoint.js"
 import type { CheckpointSources, HandoffAsker } from "./checkpoint-extract.js"
@@ -43,6 +44,7 @@ import { replayableSpawnFields } from "../handoff/spawn-request.js"
 import { handoverLineage } from "../orchestration/lineage-handover.js"
 import { carryAgentIdentityMeta } from "../spawn/caller-context.js"
 import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
+import { nativeToolsRefusal } from "../tools/native-tools/enforce.js"
 
 export interface ContinueAgentSessionFreshResult {
   ok: true
@@ -468,6 +470,22 @@ async function continueAgentSessionFreshOnce(
   if (!policy) {
     throw new Error(`Session ${prev.id} has no resolved context continuity policy`)
   }
+  if (prev.toolRestrictions?.native) {
+    // Decided by the spawn below too; here, before a checkpoint is written.
+    const slug = opts.harness ?? opts.adapter ?? prev.harness ?? prev.adapterSlug ?? "claude-code"
+    const refusal = nativeToolsRefusal({
+      slug,
+      harness: await resolveAgentAdapter(slug),
+      restrictions: prev.toolRestrictions,
+      elsewhere: opts.spawn?.sandbox !== undefined || opts.spawn?.cloud !== undefined,
+    })
+    if (refusal) throw new ContinueFreshSpawnError(refusal.code, refusal.message)
+  }
+
+  // Refused before the source is asked for its notes and a checkpoint is written.
+  const adapter = opts.harness ?? opts.adapter ?? prev.harness ?? prev.adapterSlug ?? "claude-code"
+  const appHarness = recordedAppHarnessMessage(adapter, prev.meta)
+  if (appHarness) throw new ContinueFreshSpawnError(APP_HARNESS_UNSUPPORTED, `Cannot continue session ${prev.id} fresh: ${appHarness}`)
 
   const contextPct = computeContextPct(prev.contextSize, prev.contextUsed, prev.model) ?? policy.continueFreshAtPct
   const checkpoint = await buildContextCheckpoint(prev, {
@@ -485,8 +503,8 @@ async function continueAgentSessionFreshOnce(
   // Cross-harness handoff (SPEC gap #5): each axis below is independently
   // overridable — omitted falls back to `prev`'s own value, exactly like
   // `session_restart`'s override axes. `harness` is canonical and `adapter`
-  // its deprecated alias: `harness ?? adapter`, then the prior session's.
-  const adapter = opts.harness ?? opts.adapter ?? prev.harness ?? prev.adapterSlug ?? "claude-code"
+  // its deprecated alias: `harness ?? adapter`, then the prior session's
+  // (`adapter`, resolved above).
   const harness = adapter
   const model = opts.model ?? prev.model
   // A session that asked for an account slot keeps asking for it while the
@@ -519,8 +537,9 @@ async function continueAgentSessionFreshOnce(
   // gateway's tools, same as `session_restart` (spawning-caller-context.ts).
   const carriedIdentity = bindingOverridden ? undefined : carryAgentIdentityMeta(prev.meta)
 
-  // The source harness's own MCP config does not follow a harness change.
-  const native = adapterChanged
+  // The source harness's own MCP config does not follow a harness change. A
+  // session without built-in tools never had it: nothing to carry.
+  const native = adapterChanged && prev.toolRestrictions?.native === undefined
     ? await carryNativeMcp({
         fromHarness: prev.harness ?? prev.adapterSlug ?? "claude-code",
         toHarness: adapter,
@@ -604,6 +623,8 @@ async function continueAgentSessionFreshOnce(
     // carried mounts already hold it in their URL. The role's denials and the profile are decided again.
     ...(prev.toolRestrictions?.allowTools ? { carriedAllowTools: [...prev.toolRestrictions.allowTools] } : {}),
     ...opts.spawn,
+    // Whatever the request says: a continuation never gets the built-in tools back.
+    ...(prev.toolRestrictions?.native ? { nativeTools: prev.toolRestrictions.native } : {}),
   }
 
   const result: SpawnAgentSessionResult = await spawnAgentSession(deps, spawnInput)
@@ -729,8 +750,12 @@ export async function validateHandoffSpawnEligibility(
   // ladder; an unresolvable target fails identically here.
   const removed = removedHarnessRefusal(opts.harness)
   if (removed) return removed
+  const appHarness = recordedAppHarnessMessage(opts.harness, prev.meta)
+  if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
   const resolved = await deps.resolveAgentAdapter(opts.harness)
   if (!resolved) return adapterNotResolvedRefusal(opts.harness, deps.listAgentAdapters)
+  const native = nativeToolsRefusal({ slug: opts.harness, harness: resolved, restrictions: prev.toolRestrictions })
+  if (native) return native
 
   // No named wallet (explicit or carried): the successor spawns on ambient /
   // default auth — nothing for THIS gate to validate, same as the real run.

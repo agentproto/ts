@@ -14,7 +14,7 @@
 import { readFile, realpath, stat } from "node:fs/promises"
 import { isAbsolute, join, sep } from "node:path"
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { isSafeRelativeIconPath } from "@agentproto/app"
 
 import type { InstalledApp } from "./registry.js"
@@ -64,7 +64,7 @@ interface AppInstallConfig {
 /** `store.icon` of the app's APP.md when it is a safe app-relative path. */
 async function storeIconPath(dir: string): Promise<string | undefined> {
   try {
-    const fm = matter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as {
+    const fm = readFrontMatter(await readFile(join(dir, ".agentproto", "APP.md"), "utf8")).data as {
       store?: { icon?: unknown }
     }
     const icon = fm.store?.icon

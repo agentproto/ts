@@ -102,9 +102,11 @@ import { loadWorkspacesConfig, getActiveWorkspace } from "../config/workspaces-c
 import { buildAppBoundary, isPathWithin, type AppBoundary } from "../apps/boundary.js"
 import type { AppReadGrantResolver } from "../apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
+import { withDeclaringApp } from "../apps/workflow-file-owner.js"; import { runAppFacts } from "./run-app-facts.js"; import { assertAppsRecentEnough, retryAppProblem } from "../apps/install/minimum-release.js"
 import { copyFile, mkdir, readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
 import { createApproveHook, maskedAwaiting, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
+import { cancelExecutingRun } from "./workflow-approvals/cancel-run.js"
 import type { WorkflowRequests } from "../approvals/workflow-requests/requests.js"
 
 export type {
@@ -1903,6 +1905,10 @@ async function executeRunWorkflowBody(
       },
     })
 
+    // A tolerant fan-out returns what it has when the run is cancelled: as the
+    // last step, it must not turn the cancelled run into a success.
+    if (signal.aborted) throw new Error("run cancelled")
+
     // Success — close out every stage/step. A step that started but whose
     // completion was never observed is done (fallback for any missed hook);
     // one that never started at all (an untaken branch arm, F31/F22) is
@@ -2155,7 +2161,7 @@ export function createWorkflowRunner(opts: {
    * ledger (`<stateDir>/events.jsonl`, `by: "runner"`). Omitted ⇒ no
    * ledger writes, behaviour unchanged.
    */
-  appRegistry?: Pick<AppRegistry, "getApp" | "listApps">
+  appRegistry?: Pick<AppRegistry, "getApp" | "listApps" | "hostRelease">
   /** Stable id for THIS process/instance, stamped onto every lease this
    *  runner takes out (`WorkflowRun.lease.ownerId`). Defaults to a fresh
    *  `randomUUID()` per runner — override only to simulate a specific owner
@@ -2817,6 +2823,7 @@ export function createWorkflowRunner(opts: {
 
   const runner: WorkflowRunner = {
     start: async (input) => {
+      assertAppsRecentEnough(opts.appRegistry, resolveAppProvenance(opts.appRegistry, input.workflowId, input).appId)
       const runId = `wfrun_${randomUUID()}`
       // AIP-58 §4 — allocated BEFORE the run record so `workspace` is
       // recorded even though execution hasn't started yet (mirrors F25's
@@ -2894,7 +2901,7 @@ export function createWorkflowRunner(opts: {
           workspaceSlug: input.workspaceSlug,
           cwd: input.cwd,
           notifyUrl: input.notifyUrl,
-          run: { runId, workflowId: input.workflowId, launchers: run.launchers },
+          run: { runId, workflowId: input.workflowId, ...runAppFacts(opts.appRegistry, run), launchers: run.launchers },
           ...(input.supervisorSessionId !== undefined
             ? { parentSessionId: input.supervisorSessionId }
             : {}),
@@ -2939,7 +2946,8 @@ export function createWorkflowRunner(opts: {
       return run
     },
 
-    startFromFile: async (args) => {
+    startFromFile: async (given) => {
+      const args = withDeclaringApp(given, opts.appRegistry); assertAppsRecentEnough(opts.appRegistry, args.appId, args.path)
       if (!compileWorkflow) {
         throw new Error(
           "workflow file execution requires a compileWorkflow callback to be configured on the runner",
@@ -2999,13 +3007,11 @@ export function createWorkflowRunner(opts: {
       const runId = `wfrun_${randomUUID()}`
       // F25: resolved BEFORE the run record so `cwd` is recorded even when
       // defaulted (never a silent "/" — see resolveRunCwd).
-      const cwd = await resolveRunCwd(opts.appRegistry, handle.id, args.cwd)
+      const cwd = await resolveRunCwd(opts.appRegistry, handle.id, args.cwd ?? opts.appRegistry?.getApp(args.appId ?? "")?.dir)
       // App-attributed run with no caller cwd/workspace: its agent-step
       // sessions belong to the app's own workspace (`app-<slug>`), never
       // "default". Only an already-registered workspace is used.
-      const runAppId = resolveAppProvenance(opts.appRegistry, handle.id, {
-        ...(args.appId !== undefined ? { appId: args.appId } : {}),
-      }).appId
+      const runAppId = args.appId ?? resolveAppProvenance(opts.appRegistry, handle.id, {}).appId
       const workspaceSlug =
         args.workspaceSlug ??
         (args.cwd === undefined && runAppId !== undefined ? await ownedAppWorkspaceSlug(runAppId) : undefined)
@@ -3081,7 +3087,7 @@ export function createWorkflowRunner(opts: {
           {
             workspaceSlug,
             cwd,
-            run: { runId, workflowId: handle.id, launchers: run.launchers },
+            run: { runId, workflowId: handle.id, ...runAppFacts(opts.appRegistry, run), launchers: run.launchers },
             ...(args.supervisorSessionId !== undefined
               ? { parentSessionId: args.supervisorSessionId }
               : {}),
@@ -3379,18 +3385,7 @@ export function createWorkflowRunner(opts: {
         notifyCallerOfOutcome(runId)
         return
       }
-      // The engine doesn't observe the abort mid-turn: end + archive the
-      // run's open step sessions now (which also ends any in-flight wait).
-      state.agents?.releaseAll().catch(err => {
-        console.warn(`[workflow-runner] releasing step sessions for cancelled run ${runId} failed:`, err)
-      })
-      if (state.run.status === "running" || state.run.status === "awaiting-input" || state.run.status === "awaiting-approval") {
-        ensureFull(state)
-        state.run.status = "cancelled"
-        state.run.endedAt = new Date().toISOString()
-        markDirty(state)
-        state.eventLog?.append({ type: "run.cancelled", data: {} })
-      }
+      cancelExecutingRun(state, () => markDirty(state), () => ensureFull(state))
     },
 
     retry: async (originalRunId, retryInput) => {
@@ -3400,12 +3395,11 @@ export function createWorkflowRunner(opts: {
       }
       if (orig.status !== "failed" && orig.status !== "cancelled") {
         const label = orig.status === "done" ? "succeeded" : orig.status
-        return {
-          ok: false,
-          error: "not_retryable",
-          message: `run "${originalRunId}" is ${label} — only a failed or cancelled run can be retried`,
-        }
+        return { ok: false, error: "not_retryable", message: `run "${originalRunId}" is ${label} — only a failed or cancelled run can be retried` }
       }
+      // The agents of an app's run get their boundary from the installed app: without it they would have none.
+      const appProblem = retryAppProblem(opts.appRegistry, orig)
+      if (appProblem !== undefined) return { ok: false, error: "not_retryable", message: `run "${originalRunId}" ${appProblem}` }
 
       // Rebuild the SAME runtime workflow the original run executed —
       // either a recompiled WORKFLOW.md (`startFromFile`) or a re-translated
@@ -3552,7 +3546,7 @@ export function createWorkflowRunner(opts: {
           {
             workspaceSlug: orig.workspaceSlug,
             cwd: orig.cwd,
-            run: { runId, workflowId: orig.workflowId, launchers: run.launchers },
+            run: { runId, workflowId: orig.workflowId, ...runAppFacts(opts.appRegistry, run), launchers: run.launchers },
             ...(supervisorByRun.get(originalRunId) !== undefined
               ? { parentSessionId: supervisorByRun.get(originalRunId)! }
               : {}),

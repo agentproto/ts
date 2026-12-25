@@ -1,5 +1,18 @@
 # @agentproto/sandbox-box
 
+## 0.2.60
+
+### Patch Changes
+
+- Updated dependencies [ff5d4ba]
+  - @agentproto/sandbox@1.0.19
+
+## 0.2.59
+
+### Patch Changes
+
+- @agentproto/sandbox@1.0.18
+
 ## 0.2.58
 
 ### Patch Changes

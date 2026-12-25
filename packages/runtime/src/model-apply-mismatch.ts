@@ -38,15 +38,28 @@ export function reportedModelFromConfigOptions(
 /** Project an adapter session's model-apply outcome. `undefined` when the
  *  requested model applied cleanly (or none was requested). */
 export function modelApplyMismatch(input: {
-  rejection?: ModelApplyRejection
+  rejection?: ModelApplyRejection & { running?: string }
   availableConfigOptions?: readonly SessionConfigOption[]
 }): ModelApplyMismatch | undefined {
   if (!input.rejection) return undefined
-  const reportedModel = reportedModelFromConfigOptions(input.availableConfigOptions)
+  const { requested, reason, running } = input.rejection
+  const reportedModel = running ?? reportedModelFromConfigOptions(input.availableConfigOptions)
   return {
-    rejection: input.rejection,
+    rejection: { requested, reason },
     ...(reportedModel ? { reportedModel } : {}),
   }
+}
+
+/** The same outcome for a session in a box, off the box daemon's `agent_start`
+ *  answer: the rejection it recorded, plus the model it says is `running` (its
+ *  config options stay in the box). `undefined` when the box reported none. */
+export function boxModelApplyRejection(
+  remoteDesc: unknown,
+): (ModelApplyRejection & { running?: string }) | undefined {
+  const { modelApplyRejection, activeModel } = (remoteDesc ?? {}) as { modelApplyRejection?: unknown; activeModel?: unknown }
+  const { requested, reason } = (modelApplyRejection ?? {}) as { requested?: unknown; reason?: unknown }
+  if (typeof requested !== "string" || typeof reason !== "string") return undefined
+  return { requested, reason, ...(typeof activeModel === "string" && activeModel ? { running: activeModel } : {}) }
 }
 
 /** Human-readable warning for the descriptor's `session:harness-warning`

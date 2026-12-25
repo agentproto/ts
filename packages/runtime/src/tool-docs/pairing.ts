@@ -72,6 +72,7 @@ export const pairingToolDoc = defineToolFamilyDoc({
         "With no `rendezvous` argument and no `pairing.rendezvous` in config, the offer routes through the hosted broker; `rendezvousIsHostedDefault: true` says so. The broker relays only ciphertext.",
         "`ttlMinutes` is 1 to 1440; the default is 10.",
         "Minting the offer grants nothing: a client that uses it is held pending until `pair_confirm`.",
+        "Not available to a session of an app.",
       ],
       aip: [59],
     },
@@ -105,6 +106,7 @@ export const pairingToolDoc = defineToolFamilyDoc({
         "`target` is the short code or the full fingerprint, never the client name.",
         "A code that matches more than one pending pairing promotes nothing; use the fingerprint.",
         "After confirmation the client can drive this daemon: confirm only a client you expected.",
+        "Not available to a session of an app.",
       ],
       humanGate: {
         when: "always",

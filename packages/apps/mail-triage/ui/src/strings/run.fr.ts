@@ -1,0 +1,27 @@
+import type { runEn } from "./run.en.js"
+
+export const runFr: Record<keyof typeof runEn, string> = {
+  "run.back": "Retour à l'historique",
+  "run.title": "Passage du {date}",
+  "run.family.filed": "{n} rangés",
+  "run.family.none": "Aucun mail listé",
+  "run.mail.from": "Expéditeur",
+  "run.mail.subject": "Objet",
+  "run.errors.title": "Erreurs",
+  "run.session.label": "Session",
+  "run.undone.on": "Annulé le {date}",
+  "run.loadError.body": "Ce passage ne peut pas être lu pour le moment.",
+  "run.notFound.title": "Ce passage n'existe pas",
+  "run.notFound.body": "Il a peut-être été retiré. Retournez à l'historique.",
+  "run.undo.button": "Annuler ce passage",
+  "run.undo.noRight": "Annulation indisponible : cette boîte ne peut pas être triée.",
+  "run.undo.noTarget": "Ce passage a été enregistré sans sa cible : il ne peut pas être annulé d'ici.",
+  "run.undo.nothing": "Rien à annuler : aucun mail rangé n'est listé pour ce passage.",
+  "run.undo.confirm.title": "Remettre ces mails ?",
+  "run.undo.confirm.body": "{n} mails retournent dans la boîte de réception et perdent leur étiquette de tri.",
+  "run.undo.confirm.yes": "Oui, les remettre",
+  "run.undo.confirm.no": "Annuler",
+  "run.undo.working": "Remise des mails en cours",
+  "run.undo.error.title": "Le passage n'a pas pu être annulé",
+  "run.undo.error.body": "Certains mails ont pu être remis. Rien n'a été enregistré. Un nouvel essai refait le plan sur les mêmes identifiants.",
+}

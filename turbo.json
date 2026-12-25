@@ -12,6 +12,11 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/specs/resources/**"],
       "outputs": ["dist/**"]
     },
+    "@agentproto/cli#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.changeset/*.md"],
+      "outputs": ["dist/**", "skills/**", ".claude-plugin/**"]
+    },
     "check-types": {
       "dependsOn": ["^build"],
       "outputs": []

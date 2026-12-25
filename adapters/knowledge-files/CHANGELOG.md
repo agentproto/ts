@@ -1,5 +1,20 @@
 # @agentproto/adapter-knowledge-files
 
+## 0.5.13
+
+### Patch Changes
+
+- Updated dependencies [053219d]
+  - @agentproto/provider-kit@0.9.0
+  - @agentproto/knowledge-engine@0.4.12
+  - @agentproto/corpus@1.0.10
+
+## 0.5.12
+
+### Patch Changes
+
+- @agentproto/knowledge-engine@0.4.11
+
 ## 0.5.11
 
 ### Patch Changes

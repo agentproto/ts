@@ -93,6 +93,24 @@ const OPENCODE_CONSOLE_SOURCE = "opencode-console"
 const OPENCODE_GO_ENDPOINT = "opencode-go"
 const OPENCODE_ZEN_ENDPOINT = "opencode"
 
+/** OpenCode serves the zero-priced models of its own Zen endpoint with no
+ *  credential at all, so they need no auth profile to run. Scoped to that
+ *  harness: another one reaching the same endpoint may still require a key. */
+export function servedWithoutCredential(
+  harness: string,
+  route: string,
+  pricing: { inPer1M: number; outPer1M: number; variablePricing?: boolean } | null,
+): boolean {
+  return (
+    harness === "opencode" &&
+    route === OPENCODE_ZEN_ENDPOINT &&
+    pricing !== null &&
+    pricing.inPer1M === 0 &&
+    pricing.outPer1M === 0 &&
+    pricing.variablePricing !== true
+  )
+}
+
 function isOpencodeConsoleOrgProfile(profile: AuthProfile): boolean {
   return (
     profile.source === OPENCODE_CONSOLE_SOURCE &&

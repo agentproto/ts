@@ -66,7 +66,7 @@ export function isAutomatedPromptSource(source: string | undefined): boolean {
  *  stopping at the last row that still exists. `undefined` when `id` has no
  *  existing successor. */
 export function resolveSuccessor(
-  get: (id: string) => RetirementFields | undefined,
+  get: (id: string) => Pick<RetirementFields, "continuedTo"> | undefined,
   id: string,
 ): string | undefined {
   let current = id

@@ -29,6 +29,7 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "app_session_events",
   "app_session_tree",
   "app_skill_get",
+  "app_setup_status",
   "app_state_get",
   "app_state_list",
   "app_status",

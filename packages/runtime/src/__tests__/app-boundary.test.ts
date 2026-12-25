@@ -32,6 +32,7 @@ import {
   type AppBoundary,
 } from "../apps/boundary.js"
 import { registerFsTools } from "../fs-tools.js"
+import { spawningCallerContext } from "../spawn/caller-context.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike, type AgentStreamEvent } from "../sessions/sessions.js"
@@ -139,7 +140,7 @@ describe("boundaryRestartOptions", () => {
   it("refuses a restart that can no longer be enforced when the app requires it", () => {
     const b = makeBoundary({ enforce: "required" })
     expect(() => boundaryRestartOptions(b, { supportsFsZones: false })).toThrow(/app_boundary_unenforceable/)
-    expect(boundaryRestartOptions(makeBoundary(), { supportsFsZones: false })).toEqual({})
+    expect(boundaryRestartOptions(makeBoundary(), { supportsFsZones: false })).toEqual({ appSession: true })
   })
 })
 
@@ -300,6 +301,8 @@ describe("app-workflow step session (SessionsRegistryAgentHost + boundary)", () 
     const args = startSession.mock.calls[0]![0] as Record<string, unknown>
     expect(args.fsZones).toBeUndefined()
     expect(args.isolateHostContext).toBeUndefined()
+    // Still an app's session: the driver closes its environment.
+    expect(args.appSession).toBe(true)
     const w = warningsOf(events).join("\n")
     expect(w).toMatch(/NOT enforced on this session's native tools/)
     expect(w).toMatch(/cannot exclude the host repository's CLAUDE\.md\/AGENTS\.md/)
@@ -316,6 +319,21 @@ describe("app-workflow step session (SessionsRegistryAgentHost + boundary)", () 
     await expect(host.spawn("mock", { stepId: "a", cwd: daemonWorkspace })).rejects.toThrow(/app_boundary_cwd_outside/)
     await expect(host.spawn("mock", { stepId: "b", sandbox: "some-provider" })).rejects.toThrow(/app_boundary_sandbox/)
     expect(startSession).not.toHaveBeenCalled()
+  })
+
+  it("is known to the daemon while it starts, and no longer once the start has failed, wherever it failed", async () => {
+    const { host, registry, startSession } = hostFixture({ supportsFsZones: true }, makeBoundary())
+    let known: unknown
+    let id = ""
+    startSession.mockImplementation(async o => {
+      id = (o.env as Record<string, string>).AGENTPROTO_SESSION_ID!
+      known = spawningCallerContext(id)
+      return fakeAgentSession()
+    })
+    vi.spyOn(registry, "spawnAgent").mockImplementation(() => { throw new Error("no row") })
+    await expect(host.spawn("mock", { stepId: "a" })).rejects.toThrow(/no row/)
+    expect(known).toBeDefined()
+    expect(spawningCallerContext(id)).toBeUndefined()
   })
 
   it("stamps nothing and changes nothing when the run has no boundary", async () => {

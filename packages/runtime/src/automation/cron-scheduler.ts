@@ -45,6 +45,7 @@
  * session_events_poll / session_monitor — no separate notification path.
  */
 
+import { assertCreatorMayCall, principalOfCreator } from "../tools/guarded-call/principal.js"; import { admitFire, appOfCreator, appOfJob, assertAppJob } from "../apps/session-refusals/cron.js"; import type { AppBoundary } from "../apps/boundary.js"; import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { planMissedFire } from "../cron/missed-fire.js"
 export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "../cron/missed-fire.js"
@@ -59,19 +60,26 @@ import {
 } from "node:fs"
 import { Cron } from "croner"
 import { loadAllowlist, runCommand } from "../command-tools.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV, mintSessionId, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
+import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV, mintSessionId, type SessionsRegistry } from "../sessions/contract.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
 import type { AgentAdapterLister, AgentAdapterResolver } from "../http/http-adapter-types.js"
-import { restartAgentSession, type RestartAgentSessionOptions } from "../lifecycle/restart-core.js"
-import { cronRestartOptions } from "./cron-restart-options.js"
+import type { RestartAgentSessionOptions } from "../lifecycle/restart-core.js"
+import { createPromptSessionTarget } from "../cron/prompt-session-target.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import { isCronCreator, type CronCreator } from "./cron-creator.js"
 import { createSessionMessage } from "../messaging/session-message.js"
+import { isLiveSession } from "../orchestration/lineage-handover.js"
+import {
+  DECLARED_FAILURE_REASON,
+  attachDeclaredFailureHost,
+  operatorChannelReachable,
+  sanitizeDeclaration,
+  type DeclaredFailure,
+} from "./declared-failure.js"
 import {
   assertCronActionAllowed,
   assertCronAdapterResolvable,
-  CRON_AGENT_TARGET_PREFIX,
   DEFAULT_MAX_CONSECUTIVE_FAILURES,
   DEFAULT_OBSERVE_TIMEOUT_MS,
   isCronNotify,
@@ -197,9 +205,14 @@ export interface CronJob {
    * `update`, a pause, a resume or a re-arm. Distinct from {@link ownedBy},
    * which governs the job's lifetime and moves to a successor session.
    * Absent on jobs persisted before this field existed ("not recorded").
-   * Not yet used to restrict what a fired job may do.
    */
   createdBy?: CronCreator
+  /**
+   * For a job a session made: the boundary of the app that session belonged to, or `null` when it was no app's. Recorded at
+   * creation, because the session's record can be erased while the job lives on; a job made before this field existed gets it
+   * on a tick, as long as its creator is still known. The job stays within that boundary (`apps/session-refusals/cron.ts`).
+   */
+  creatorApp?: AppBoundary | null
 }
 
 export interface CronUpdate {
@@ -525,15 +538,11 @@ export function createCronScheduler(opts: {
    *  fresh id instead of the dead session's — see
    *  `RestartAgentSessionOptions.daemonMcpUrl`'s doc (session-restart-core.ts). */
   daemonMcpUrl?: string
-  /**
-   * In-process caller for ANY registered daemon MCP tool by name — powers
-   * `kind:"tool"` actions. See `dispatchTool` in `index.ts` (reaches into
-   * an internal `McpServer`'s `_registeredTools` map; same cast as
-   * `tools/__tests__/tool-subset.test.ts`). Omitted → `kind:"tool"` jobs fail
-   * clearly at fire time rather than silently no-op'ing.
-   */
+  /** In-process caller for any daemon tool by name (`dispatchTool` in `index.ts`). Omitted: `kind:"tool"` jobs fail clearly at fire time. */
   dispatchTool?: (name: string, inputs: Record<string, unknown>) => Promise<unknown>
   runForJob?: <T>(job: CronJob, fn: () => Promise<T>) => Promise<T> // a routine job acts for its app: `workflows/subsystem.ts`
+  /** Runs a `kind:"tool"` action as its creating session, refused at creation and at each fire. Omitted: `dispatchTool`, unjudged. */
+  toolGuard?: GuardedToolCall
   /** Wording-only helpers for the create-time adapter check — see `assertCronAdapterResolvable`. */
   getAuthProfile?: CronAdapterCheckDeps["getAuthProfile"]
   listAgentAdapters?: AgentAdapterLister
@@ -555,6 +564,12 @@ export function createCronScheduler(opts: {
   observeTurn?: CronTurnObserver
   /** Default bound (ms) on the turn observation. Defaults to 30 min. */
   observeTimeoutMs?: number
+  /**
+   * True when a job's output belongs to an isolated app: a notice to the
+   * job's owner or creator then says that the run failed and leaves out the
+   * text the session wrote, as the announced `cron:failed` event does.
+   */
+  keepOutput?: (jobId: string) => boolean
 }): CronScheduler {
   const { sessionEvents, registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl, dispatchTool, workspace } = opts
   const observeTurn = opts.observeTurn
@@ -652,131 +667,18 @@ export function createCronScheduler(opts: {
     persistNow()
   }
 
-  // ── Agent-label target resolution (fire time) ─────────────────────
-
-  /**
-   * True when a session carries the given agent label. The mutable spawn
-   * `label` (the field the registry's own dedupe-by-label check keys on) and
-   * the daemon-stamped immutable `operatorLabel` both count — the operator's
-   * handle for an agent is either of them. Exact match, case-insensitive.
-   */
-  const labelMatches = (desc: SessionDescriptor, want: string): boolean => {
-    const w = want.trim().toLowerCase()
-    if (!w) return false
-    const label = desc.label?.trim().toLowerCase()
-    const operator = desc.operatorLabel?.trim().toLowerCase()
-    return label === w || operator === w
-  }
-
-  /** Newest first — the registry's own "most recently started" ordering. */
-  const byStartedDesc = (a: SessionDescriptor, b: SessionDescriptor): number =>
-    (b.startedAt ?? "").localeCompare(a.startedAt ?? "") || b.id.localeCompare(a.id)
-
-  const isLive = (desc: SessionDescriptor | undefined): desc is SessionDescriptor =>
-    !!desc && !isRetired(desc) && (desc.status === "running" || desc.status === "starting")
-
-  /** Every session (archived ones included) carrying the given label. */
-  const sessionsWithLabel = (label: string): SessionDescriptor[] => {
-    if (typeof registry.list !== "function") return []
-    const all = registry.list({ includeArchived: true })
-    return all.filter(d => labelMatches(d, label)).sort(byStartedDesc)
-  }
-
-  type LabelTarget =
-    | { kind: "live"; desc: SessionDescriptor }
-    | { kind: "successor"; desc: SessionDescriptor; from: SessionDescriptor }
-    | { kind: "restart"; desc: SessionDescriptor }
-
-  /**
-   * Resolve an agent label to the session the job should prompt, at FIRE
-   * time:
-   *
-   *   1. the newest LIVE session with that label (a relaunched agent keeps
-   *      its label and gets a new id — this is what makes the job survive
-   *      the relaunch);
-   *   2. otherwise, a retired session's live successor (the successor chain
-   *      the id path already follows);
-   *   3. otherwise, an ENDED (not retired) session — revived through the
-   *      same restart path the id path uses for a dead process;
-   *   4. otherwise the tick fails, naming the label.
-   */
-  const resolveLabelTarget = (label: string, jobId: string): LabelTarget => {
-    const candidates = sessionsWithLabel(label)
-    const live = candidates.find(d => isLive(d))
-    if (live) return { kind: "live", desc: live }
-
-    for (const d of candidates) {
-      if (!isRetired(d)) continue
-      const successorId = resolveSuccessor(id => registry.get(id), d.id)
-      const successor = successorId ? registry.get(successorId) : undefined
-      if (isLive(successor)) {
-        return { kind: "successor", desc: successor, from: d }
-      }
-    }
-
-    const dead = candidates.find(d => !isRetired(d) && d.processAlive === false)
-    if (dead) return { kind: "restart", desc: dead }
-
-    throw new Error(
-      `cron job '${jobId}': no session matches agent label '${label}'` +
-        (candidates.length > 0
-          ? ` (${candidates.length} session(s) carry it, none alive)`
-          : " (no session carries that label)"),
-    )
-  }
-
   // ── Action executor ───────────────────────────────────────────────
 
-  /**
-   * A tick that lands on a session that is mid-turn is parked in that
-   * session's prompt queue and delivered when the turn ends, instead of
-   * being dropped. The dedupe key is the job id plus the slot the tick was
-   * scheduled for (`nextRunAt` is only advanced after the spawn), so two
-   * ticks of the same slot never queue twice. Returns the run summary.
-   */
-  const queueBusyTick = async (job: CronJob, sessionId: string, prompt: string): Promise<string> => {
-    const res = await registry.enqueuePrompt(sessionId, prompt, {
-      queue: true,
-      source: "cron",
-      origin: job.id,
-      dedupeKey: `cron:${job.id}:${job.nextRunAt ?? job.lastRunAt ?? "now"}`,
-    })
-    if (res.duplicate || res.delivery === "duplicate") {
-      return `session ${sessionId} busy (mid-turn), tick already queued`
-    }
-    if (res.queued) return `session ${sessionId} busy (mid-turn), tick queued`
-    return `re-prompted session ${sessionId}`
-  }
-
-  /**
-   * Sends the prompt, but when two ticks target the same session within the
-   * same few milliseconds the busy flag the caller read can be stale: the
-   * first tick has already started its turn while the flag is not yet set.
-   * `sendPrompt` then refuses with a "mid-turn" error. That is the same
-   * situation as a busy session, so park the tick in the queue instead of
-   * failing the job. Returns the queued summary, or undefined when the
-   * prompt was sent directly.
-   */
-  const sendPromptOrQueue = async (
-    job: CronJob,
-    sessionId: string,
-    prompt: string,
-  ): Promise<string | undefined> => {
-    try {
-      await registry.sendPrompt(sessionId, prompt, { source: "cron" })
-      return undefined
-    } catch (err) {
-      if (err instanceof Error && /is mid-turn/.test(err.message)) {
-        return await queueBusyTick(job, sessionId, prompt)
-      }
-      throw err
-    }
-  }
+  // `prompt-session` target resolution + delivery (cron/prompt-session-target.ts).
+  const promptSession = createPromptSessionTarget({ registry, resolveAgentAdapter, resolveSandboxProvider, daemonMcpUrl })
+  const { promptTargetSessionId } = promptSession
 
   const executeAction = async (
     job: CronJob,
-  ): Promise<{ ok: boolean; summary: string; sessionId?: string; observe?: boolean }> => {
+  ): Promise<{ ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }> => {
     const action = job.action
+    // A job made by the session of an app: judged here too, whatever was written when it was made.
+    const appBoundary = admitFire(job, registry)
 
     if (action.kind === "command") {
       const allowlist = await loadAllowlist(workspace)
@@ -836,152 +738,7 @@ export function createCronScheduler(opts: {
       return { ok: true, summary }
     }
 
-    if (action.kind === "prompt-session") {
-      // ── Agent-label target (`agent:<label>`) ──────────────────────
-      // Resolved at FIRE time, so the job survives the target session
-      // being relaunched under a new id: the label rides along, the id
-      // does not. The label comes from the action's `agent` field, or from
-      // the `agent:<label>` spelling in `sessionId` (a hand-edited
-      // cron-jobs.json, say).
-      const labelTarget =
-        action.agent ??
-        (action.sessionId && action.sessionId.toLowerCase().startsWith(CRON_AGENT_TARGET_PREFIX)
-          ? action.sessionId.slice(CRON_AGENT_TARGET_PREFIX.length).trim()
-          : undefined)
-      if (labelTarget) {
-        const label = labelTarget
-        const target = resolveLabelTarget(label, job.id)
-        if (target.kind === "restart") {
-          // Same restart path the id path uses for a dead process: the
-          // agent is revived (agent-cli resume, never a PTY-native one —
-          // the job needs `sendPrompt` on the result) and re-prompted.
-          if (!resolveAgentAdapter) {
-            throw new Error(
-              `cron job '${job.id}': agent label '${label}' resolves to session ` +
-                `'${target.desc.id}', which is not alive, and agent restart is not ` +
-                "enabled (no resolveAgentAdapter)",
-            )
-          }
-          const restarted = await restartAgentSession(
-            registry,
-            resolveAgentAdapter,
-            target.desc,
-            cronRestartOptions(resolveSandboxProvider, daemonMcpUrl),
-          )
-          await registry.sendPrompt(restarted.desc.id, action.prompt, { source: "cron" })
-          return {
-            ok: true,
-            sessionId: restarted.desc.id,
-            // A re-prompt is not a spawned session's first turn — don't
-            // hand it to the turn observer.
-            observe: false,
-            summary:
-              `agent label '${label}' → session '${target.desc.id}' was gone — ` +
-              `resumed as '${restarted.desc.id}' ` +
-              `(${restarted.resumeVia || "fresh spawn, no continuity"}) and re-prompted`,
-          }
-        }
-        if (target.desc.busy) {
-          const queued = await queueBusyTick(job, target.desc.id, action.prompt)
-          return {
-            ok: true,
-            sessionId: target.desc.id,
-            observe: false,
-            summary: `agent label '${label}' → ${queued}`,
-          }
-        }
-        const queuedLate = await sendPromptOrQueue(job, target.desc.id, action.prompt)
-        if (queuedLate) {
-          return {
-            ok: true,
-            sessionId: target.desc.id,
-            observe: false,
-            summary: `agent label '${label}' → ${queuedLate}`,
-          }
-        }
-        return {
-          ok: true,
-          sessionId: target.desc.id,
-          observe: false,
-          summary:
-            target.kind === "successor"
-              ? `agent label '${label}' → session '${target.from.id}' is retired — ` +
-                  `re-prompted its successor '${target.desc.id}'`
-              : `agent label '${label}' → re-prompted session ${target.desc.id}`,
-        }
-      }
-
-      // ── Session-id target (unchanged) ────────────────────────────
-      const desc = registry.get(action.sessionId!)
-      if (!desc) {
-        throw new Error(
-          `cron job '${job.id}': session '${action.sessionId}' not found`,
-        )
-      }
-      if (desc.status !== "running" && desc.status !== "starting" && isRetired(desc)) {
-        // A retired session is never revived — in place or under a new id.
-        // Follow its successor when it is alive; otherwise fail the tick.
-        const successorId = resolveSuccessor(sid => registry.get(sid), desc.id)
-        const successor = successorId ? registry.get(successorId) : undefined
-        if (
-          successorId &&
-          successor &&
-          (successor.status === "running" || successor.status === "starting")
-        ) {
-          action.sessionId = successorId
-          await registry.sendPrompt(successorId, action.prompt, { source: "cron" })
-          return {
-            ok: true,
-            summary: `session '${desc.id}' is retired — re-prompted its successor '${successorId}'`,
-          }
-        }
-        throw new Error(
-          `cron job '${job.id}': session '${desc.id}' is retired and was not revived` +
-            (successorId ? ` (continued as '${successorId}', which is not alive)` : ""),
-        )
-      }
-      if (desc.processAlive === false) {
-        if (!resolveAgentAdapter) {
-          throw new Error(
-            `cron job '${job.id}': session '${action.sessionId}' is not alive and agent ` +
-              "restart is not enabled (no resolveAgentAdapter)",
-          )
-        }
-        const restarted = await restartAgentSession(
-          registry,
-          resolveAgentAdapter,
-          desc,
-          // A cron `prompt-session` job needs `sendPrompt` on the
-          // result, which only an agent-cli session has — never let
-          // decideRestartStrategy hand back a PTY-native resume (e.g.
-          // claude-code's `claude --resume`) here.
-          cronRestartOptions(resolveSandboxProvider, daemonMcpUrl),
-        )
-        action.sessionId = restarted.desc.id
-        await registry.sendPrompt(restarted.desc.id, action.prompt, { source: "cron" })
-        return {
-          ok: true,
-          summary:
-            `session '${desc.id}' was gone — resumed as '${restarted.desc.id}' ` +
-            `(${restarted.resumeVia || "fresh spawn, no continuity"}) and re-prompted`,
-        }
-      }
-      if (desc.busy) {
-        return {
-          ok: true,
-          summary: await queueBusyTick(job, action.sessionId!, action.prompt),
-        }
-      }
-      // Same underlying call as the agent_prompt MCP tool / POST
-      // /sessions/:id/prompt — re-prompts the existing session in place
-      // rather than spawning a new one.
-      const queuedLate = await sendPromptOrQueue(job, action.sessionId!, action.prompt)
-      if (queuedLate) return { ok: true, summary: queuedLate }
-      return {
-        ok: true,
-        summary: `re-prompted session ${action.sessionId}`,
-      }
-    }
+    if (action.kind === "prompt-session") return await promptSession.run(job, action)
 
     if (action.kind === "tool") {
       if (!dispatchTool) {
@@ -990,19 +747,22 @@ export function createCronScheduler(opts: {
         )
       }
       assertCronActionAllowed(action)
-      const result = await (opts.runForJob ? opts.runForJob(job, () => dispatchTool(action.tool, action.inputs ?? {})) : dispatchTool(action.tool, action.inputs ?? {}))
+      const fire = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), action.tool, action.inputs ?? {}) ?? dispatchTool(action.tool, action.inputs ?? {})
+      const result = await withInheritedBoundary(action.tool === "agent_start" ? appBoundary : undefined, () => opts.runForJob?.(job, fire) ?? fire())
       const { ok, summary } = summarizeToolResult(result)
       if (!ok) {
         throw new Error(`cron job '${job.id}': tool '${action.tool}' failed: ${summary}`)
       }
       let sessionId: string | undefined
+      let reused = false
       if (action.tool === "agent_start") {
         try {
-          const body = JSON.parse(summary) as { id?: unknown }
+          const body = JSON.parse(summary) as { id?: unknown; deduped?: unknown }
           if (typeof body.id === "string") sessionId = body.id
+          reused = body.deduped === true
         } catch { /* The tool result may be plain text. */ }
       }
-      return { ok: true, summary: `tool '${action.tool}': ${summary}`, sessionId }
+      return { ok: true, summary: `tool '${action.tool}': ${summary}`, sessionId, ...(reused ? { reused } : {}) }
     }
 
     // action.kind === "agent" — lowered to the real `agent_start` handler
@@ -1016,23 +776,29 @@ export function createCronScheduler(opts: {
     const { kind: _kind, ...fields } = action
     // Same default cwd the scheduler has always used, unless the job names
     // its own location (cwd, workspaceSlug, or a preset that may pin one).
-    if (!fields.cwd && !fields.workspaceSlug && !fields.presetId) fields.cwd = workspace
+    if (!fields.cwd && !fields.workspaceSlug && !fields.presetId) fields.cwd = appBoundary?.root ?? workspace
     const call = toAgentStartCall(fields, { origin: `cron:${job.id}`, context: `cron job '${job.id}'` })
-    const result = await dispatchTool(call.tool, call.inputs)
+    const fireAgent = () => opts.toolGuard?.call(principalOfCreator(job.createdBy), call.tool, call.inputs) ?? dispatchTool(call.tool, call.inputs); const result = await withInheritedBoundary(appBoundary, () => opts.runForJob?.(job, fireAgent) ?? fireAgent())
     const { ok, summary } = summarizeToolResult(result)
     if (!ok) {
       throw new Error(`cron job '${job.id}': agent_start failed: ${summary}`)
     }
     let sessionId: string | undefined
+    // `deduped`: agent_start handed back a session that already existed (an
+    // idempotency key, the implicit dedupe, a worktree/label collision). This
+    // pass did not create it.
+    let reused = false
     try {
-      const body = JSON.parse(summary) as { id?: unknown }
+      const body = JSON.parse(summary) as { id?: unknown; deduped?: unknown }
       if (typeof body.id === "string") sessionId = body.id
+      reused = body.deduped === true
     } catch {
       // Non-JSON body — fall through to the raw summary.
     }
     return {
       ok: true,
       sessionId,
+      ...(reused ? { reused } : {}),
       summary: sessionId
         ? `spawned session ${sessionId} (harness=${action.harness ?? action.adapter ?? "preset"})`
         : `agent_start: ${summary}`,
@@ -1050,23 +816,6 @@ export function createCronScheduler(opts: {
    * urgency: it lands in the inbox without waking anything. Best effort, a
    * delivery failure never affects the run ledger.
    */
-  const promptTargetSessionId = (job: CronJob): string | undefined => {
-    const action = job.action
-    if (action.kind !== "prompt-session") return undefined
-    const label =
-      action.agent ??
-      (action.sessionId && action.sessionId.toLowerCase().startsWith(CRON_AGENT_TARGET_PREFIX)
-        ? action.sessionId.slice(CRON_AGENT_TARGET_PREFIX.length).trim()
-        : undefined)
-    if (!label) return action.sessionId
-    try {
-      const target = resolveLabelTarget(label, job.id)
-      return target.kind === "restart" ? undefined : target.desc.id
-    } catch {
-      return undefined
-    }
-  }
-
   const notifyAutoPause = (job: CronJob, reason: string): void => {
     // A job made by an operator or a service has no owner session: fall back
     // to the session its prompt targets, so a pause is never silent.
@@ -1092,6 +841,33 @@ export function createCronScheduler(opts: {
   }
 
   /**
+   * Count one non-productive run against the job and auto-pause it at its
+   * threshold (`maxConsecutiveFailures`, default 2): the same accounting for a
+   * run that ended badly and for one that declared a failure afterwards.
+   */
+  const countFailure = (state: JobState, outcome: CronRunOutcome, endedAt: string): void => {
+    const { job } = state
+    const max = job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES
+    job.consecutiveFailures = (job.consecutiveFailures ?? 0) + 1
+    if (job.active && job.consecutiveFailures >= max) {
+      job.active = false
+      job.pausedReason = `auto-paused after ${job.consecutiveFailures} consecutive non-productive runs (last outcome: ${outcome})`
+      state.cronInstance?.stop()
+      state.cronInstance = undefined
+      sessionEvents.emit({
+        type: "cron:unhealthy",
+        jobId: job.id,
+        label: job.label,
+        consecutiveFailures: job.consecutiveFailures,
+        lastOutcome: outcome,
+        reason: job.pausedReason,
+        ts: endedAt,
+      })
+      notifyAutoPause(job, job.pausedReason)
+    }
+  }
+
+  /**
    * Record a finished run in the ledger, emit its outcome event, and apply the
    * health check (consecutive-failure counter → auto-pause + `cron:unhealthy`).
    * One place for both the observed and unobserved paths.
@@ -1104,6 +880,7 @@ export function createCronScheduler(opts: {
     sessionId: string | undefined,
     spawnError: string | undefined,
     fallbackSummary?: string,
+    runId: string = `run_${randomUUID()}`,
   ): void => {
     // The run is over: nothing in flight for `runState()` to report anymore.
     state.runningSessionId = undefined
@@ -1119,7 +896,7 @@ export function createCronScheduler(opts: {
     )
     const runError = outcome === "errored" ? (obs.error ?? spawnError ?? summary) : undefined
     appendRun({
-      runId: `run_${randomUUID()}`,
+      runId,
       jobId: job.id,
       startedAt,
       endedAt,
@@ -1139,35 +916,209 @@ export function createCronScheduler(opts: {
     if (productive) {
       sessionEvents.emit({ type: "cron:succeeded", jobId: job.id, label: job.label, summary, ts: endedAt })
     } else if (!stopped) {
-      sessionEvents.emit({ type: "cron:failed", jobId: job.id, label: job.label, error: runError ?? summary, ts: endedAt })
+      const emitFailed = (): void =>
+        sessionEvents.emit({
+          type: "cron:failed",
+          jobId: job.id,
+          label: job.label,
+          error: runError ?? summary,
+          ts: endedAt,
+          ...(obs.reason === DECLARED_FAILURE_REASON ? declaredEventFields(sessionId) : {}),
+        })
+      // A declaration whose delivery is still being decided is announced once
+      // it is: `declared` (the operator webhook) must never go out while the
+      // owner is also being told.
+      const deciding = obs.reason === DECLARED_FAILURE_REASON && sessionId && !decided.has(sessionId) ? declaring.get(sessionId) : undefined
+      if (deciding) void deciding.then(emitFailed, emitFailed)
+      else emitFailed()
     }
     job.lastResult = { ok: productive, summary }
     job.lastOutcome = outcome
 
-    const max = job.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES
     if (productive) {
       job.consecutiveFailures = 0
     } else if (!stopped) {
-      job.consecutiveFailures = (job.consecutiveFailures ?? 0) + 1
-      if (job.active && job.consecutiveFailures >= max) {
-        job.active = false
-        job.pausedReason = `auto-paused after ${job.consecutiveFailures} consecutive non-productive runs (last outcome: ${outcome})`
-        state.cronInstance?.stop()
-        state.cronInstance = undefined
-        sessionEvents.emit({
-          type: "cron:unhealthy",
-          jobId: job.id,
-          label: job.label,
-          consecutiveFailures: job.consecutiveFailures,
-          lastOutcome: outcome,
-          reason: job.pausedReason,
-          ts: endedAt,
-        })
-        notifyAutoPause(job, job.pausedReason)
-      }
+      countFailure(state, outcome, endedAt)
     }
     persistNow()
   }
+
+  // ── Declared failures ─────────────────────────────────────────────
+  // A session this scheduler launched can say its run failed (`message_parent`
+  // with kind "blocker"). Only a session the scheduler itself launched counts:
+  // the session's own `origin` label is a free field and is never trusted.
+
+  const MAX_TRACKED_SESSIONS = 2000
+  const MAX_FORWARDED_REPORTS = 5
+  /** Sessions this scheduler created (not reused ones), with the pass that created them. */
+  const launchedBy = new Map<string, { jobId: string; runId: string }>()
+  /** Sessions whose declaration has its delivery decided. */
+  const decided = new Map<string, true>()
+  const declarations = new Map<string, DeclaredFailure>()
+  const declaring = new Map<string, Promise<DeclaredFailure>>()
+  const forwarded = new Map<string, number>()
+  const trim = <V,>(m: Map<string, V>): void => {
+    while (m.size > MAX_TRACKED_SESSIONS) m.delete(m.keys().next().value as string)
+  }
+
+  /** `cron:failed` extras for a run whose declaration only the operator channel can hear. */
+  const declaredEventFields = (sessionId: string | undefined): { declared?: true } => {
+    const d = sessionId ? declarations.get(sessionId) : undefined
+    return d && (d.delivered === "operator" || d.delivered === "none") ? { declared: true } : {}
+  }
+
+  /** A live owner first, then a live creator session. A dead one is skipped, not a dead end. */
+  const tellJobRecipient = async (
+    job: CronJob,
+    sessionId: string,
+    kind: "blocker" | "report" | "question" | "done" | "notice",
+    text: string,
+    correlationId: string,
+  ): Promise<{ delivered: "owner" | "creator"; recipient: string } | undefined> => {
+    const candidates: Array<["owner" | "creator", string | undefined]> = [
+      ["owner", job.ownedBy],
+      ["creator", job.createdBy?.kind === "session" ? job.createdBy.sessionId : undefined],
+    ]
+    const tried = new Set<string>()
+    for (const [role, to] of candidates) {
+      if (!to || tried.has(to)) continue
+      tried.add(to)
+      const desc = registry.get(to)
+      if (!desc || !isLiveSession(desc)) continue
+      try {
+        const msg = createSessionMessage({
+          to,
+          from: { relation: "system" },
+          kind,
+          urgency: "next-turn",
+          correlationId,
+          text: `Scheduled job ${job.label ?? job.id} (session ${sessionId}) ${kind === "blocker" ? "declared that its run failed" : `reported (${kind})`}: ${opts.keepOutput?.(job.id) ? "the text is kept with the app" : text}`,
+          data: { jobId: job.id, sessionId, ...(job.label ? { label: job.label } : {}) },
+        })
+        await registry.sendMessage(msg, { source: "cron", origin: job.id })
+        return { delivered: role, recipient: to }
+      } catch {
+        /* try the next recipient */
+      }
+    }
+    return undefined
+  }
+
+  /** The ledger row of the pass that created this session, once that pass is recorded. */
+  const finishedRunOf = (state: JobState, sessionId: string): CronRun | undefined => {
+    if (state.runningSessionId === sessionId) return undefined
+    const runId = launchedBy.get(sessionId)?.runId
+    return runId ? runHistory.get(state.job.id)?.find(r => r.runId === runId) : undefined
+  }
+
+  /**
+   * A declaration that comes after the run was recorded.
+   *  - A run recorded as a success becomes `errored`: the row, the job's last
+   *    result and its failure count follow it, once.
+   *  - A run already recorded as a failure (timeout, a turn error, awaiting
+   *    input, empty) keeps its own cause and its place in the failure count;
+   *    the declaration is written next to it, and the operator is told once.
+   *  - An operator stop stays a stop: nothing is written, nothing is sent.
+   * While the run is still observed, the scheduler reads the declaration
+   * when the observation ends instead.
+   */
+  const amendFinishedRun = (state: JobState, sessionId: string, decl: DeclaredFailure): void => {
+    const run = finishedRunOf(state, sessionId)
+    // Not recorded yet, already recorded from this declaration, or stopped.
+    if (!run || run.reason === DECLARED_FAILURE_REASON || run.reason === "stopped") return
+    const history = runHistory.get(state.job.id)!
+    if (run.ok) {
+      run.ok = false
+      run.outcome = "errored"
+      run.reason = DECLARED_FAILURE_REASON
+      run.error = decl.text
+      run.result = `errored: session ${sessionId} ${decl.text}`
+      if (history[history.length - 1] === run) {
+        state.job.lastResult = { ok: false, summary: run.result }
+        state.job.lastOutcome = "errored"
+        countFailure(state, "errored", decl.at)
+      }
+    } else {
+      // The run's own cause stays; the declaration sits next to it.
+      run.declaredFailure = decl.text
+      if (!declaredEventFields(sessionId).declared) {
+        // The run's own failure already went out and was counted. Someone
+        // who heard this declaration needs nothing more.
+        if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
+        persistNow()
+        return
+      }
+    }
+    if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
+    sessionEvents.emit({
+      type: "cron:failed",
+      jobId: state.job.id,
+      label: state.job.label,
+      error: run.ok === false && run.reason === DECLARED_FAILURE_REASON ? run.result : `declared: session ${sessionId} ${decl.text}`,
+      ts: decl.at,
+      ...declaredEventFields(sessionId),
+    })
+    persistNow()
+  }
+
+  attachDeclaredFailureHost(registry, {
+    launched: sessionId => {
+      const jobId = launchedBy.get(sessionId)?.jobId
+      return jobId !== undefined && jobs.has(jobId)
+    },
+    async declare(sessionId, rawText) {
+      const jobId = launchedBy.get(sessionId)?.jobId
+      const state = jobId ? jobs.get(jobId) : undefined
+      if (!state) return undefined
+      const earlier = declaring.get(sessionId)
+      if (earlier) return { ...(await earlier), first: false }
+      // Registered before the first await: a second declaration racing this
+      // one finds it and sends nothing.
+      const settle = (async (): Promise<DeclaredFailure> => {
+        const decl: DeclaredFailure = {
+          text: (await sanitizeDeclaration(rawText)) || "the run declared a failure",
+          at: new Date().toISOString(),
+          delivered: "none",
+          first: true,
+        }
+        declarations.set(sessionId, decl)
+        trim(declarations)
+        try {
+          if (finishedRunOf(state, sessionId)?.reason === "stopped") {
+            // The operator stopped this run: it is not a failure to report.
+            decl.stopped = true
+          } else {
+            const sent = await tellJobRecipient(state.job, sessionId, "blocker", decl.text, `cron-declared:${state.job.id}:${sessionId}`)
+            if (sent) Object.assign(decl, sent)
+            else if (operatorChannelReachable()) decl.delivered = "operator"
+          }
+        } finally {
+          // From here the event may say who heard it (see `finalizeRun`).
+          decided.set(sessionId, true)
+          trim(decided)
+        }
+        amendFinishedRun(state, sessionId, decl)
+        return decl
+      })()
+      declaring.set(sessionId, settle)
+      trim(declaring)
+      return { ...(await settle) }
+    },
+    async forward(sessionId, rawText, kind) {
+      const jobId = launchedBy.get(sessionId)?.jobId
+      const state = jobId ? jobs.get(jobId) : undefined
+      if (!state) return undefined
+      const sentSoFar = forwarded.get(sessionId) ?? 0
+      if (sentSoFar >= MAX_FORWARDED_REPORTS) return undefined
+      const k = (["report", "question", "done", "notice"] as const).find(x => x === kind) ?? "report"
+      const sent = await tellJobRecipient(state.job, sessionId, k, (await sanitizeDeclaration(rawText)) || "(empty report)", `cron-report:${state.job.id}:${sessionId}:${sentSoFar}`)
+      if (sent) {
+        forwarded.set(sessionId, sentSoFar + 1)
+        trim(forwarded)
+      }
+      return sent
+    },
+  })
 
   /**
    * Spawn phase of one run: takes the leases, executes the action, advances
@@ -1187,16 +1138,22 @@ export function createCronScheduler(opts: {
 
     const { job } = state
     const startedAt = new Date().toISOString()
+    // Names this pass in the ledger, so a late declaration finds its own row.
+    const runId = `run_${randomUUID()}`
     job.lastRunAt = startedAt
     sessionEvents.emit({ type: "cron:fired", jobId: job.id, label: job.label, ts: startedAt })
 
-    let result: { ok: boolean; summary: string; sessionId?: string; observe?: boolean }
+    let result: { ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }
     let error: string | undefined
     try {
       result = await executeAction(job)
       // Known as soon as the spawn returns; `cron_get` reads it while the
       // observation below is still in flight.
       if (result.sessionId) state.runningSessionId = result.sessionId
+      if (result.sessionId && (result.observe ?? true) && !result.reused) {
+        launchedBy.set(result.sessionId, { jobId: job.id, runId })
+        trim(launchedBy)
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err)
       result = { ok: false, summary: error }
@@ -1241,7 +1198,15 @@ export function createCronScheduler(opts: {
         } finally {
           state.observing = false
         }
-        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error)
+        // A session that declared its run failed (`message_parent`, kind
+        // "blocker") is an error whatever its turn looked like. Only a session
+        // this pass created can: one handed back by a dedupe belongs to
+        // another run. An operator stop stays a stop.
+        const declared = result.reused ? undefined : declarations.get(sessionId)
+        if (declared && obs.reason !== "stopped") {
+          obs = { ...obs, outcome: "errored", reason: DECLARED_FAILURE_REASON, error: declared.text }
+        }
+        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error, undefined, runId)
       })()
       return { fired: true, sessionId, done }
     }
@@ -1258,6 +1223,7 @@ export function createCronScheduler(opts: {
       sessionId,
       error,
       result.summary,
+      runId,
     )
     return { fired: true, ...(sessionId ? { sessionId } : {}), done: Promise.resolve() }
   }
@@ -1269,8 +1235,22 @@ export function createCronScheduler(opts: {
 
   // ── Tick loop ─────────────────────────────────────────────────────
 
+  /** Writes the creator's app on the jobs made before it was recorded, while the creator is still known. */
+  const recordCreatorApps = (): void => {
+    let changed = false
+    for (const { job } of jobs.values()) {
+      if (job.createdBy?.kind !== "session" || job.creatorApp !== undefined) continue
+      const app = appOfCreator(job.createdBy, registry)
+      if (app === undefined) continue
+      job.creatorApp = app
+      changed = true
+    }
+    if (changed) persistNow()
+  }
+
   const tick = (): void => {
     const now = new Date()
+    recordCreatorApps()
     for (const state of jobs.values()) {
       if (!state.job.active) continue
       // Retire an expired/orphaned job before it can fire — an owner that is
@@ -1306,6 +1286,9 @@ export function createCronScheduler(opts: {
       // requires every field the action's kind needs (the HTTP create route
       // casts a body, so the check cannot rely on the MCP schema alone).
       const action = parseCronAction(normalizeCronAction(rawAction))
+      const creatorApp = appOfCreator(createdBy, registry)
+      assertAppJob(creatorApp, action)
+      await assertCreatorMayCall(opts.toolGuard, action, createdBy)
       // Validate schedule — throws SyntaxError if invalid.
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {
@@ -1341,6 +1324,7 @@ export function createCronScheduler(opts: {
         ...(ownedBy ? { ownedBy } : {}),
         ...(effectiveExpiresAt ? { expiresAt: effectiveExpiresAt } : {}),
         ...(createdBy !== undefined ? { createdBy } : {}),
+        ...(createdBy?.kind === "session" && creatorApp !== undefined ? { creatorApp } : {}),
       }
       jobs.set(id, { job, cronInstance })
       persistNow()
@@ -1400,6 +1384,8 @@ export function createCronScheduler(opts: {
       )
       if (!schedule) throw new Error("cron schedule must not be empty")
       assertCronActionAllowed(action)
+      assertAppJob(appOfJob(job, registry), action)
+      await assertCreatorMayCall(opts.toolGuard, action, job.createdBy)
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {
         resolveAgentAdapter,

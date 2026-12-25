@@ -4,8 +4,11 @@
  *
  * A call is refused when its act is in `defaults.identity.anonymousOperator`
  * and the caller is none of: a proven operator, a proven session, a verified
- * scope, or a claim from a session whose token was never deliverable (rule 8:
- * those are never refused whatever the count says).
+ * scope, a session of an app that came through its own access (kind `app`: that
+ * access has its own closed list of tools), or a claim from a live session that
+ * could not be given a token (rule 8: those are never refused whatever the
+ * count says). A session that ended, was killed or lost its token is not one of
+ * those.
  */
 
 import { wouldBeRefused, type CallerProof } from "./caller.js"
@@ -64,14 +67,14 @@ export function resetRefusalCounts(): void {
  * an HTTP request, once the body was read). Counts the refusal.
  */
 export async function refusalFor(act: ReservedAct, proof: CallerProof | undefined): Promise<OperatorProofRequired | undefined> {
-  if (!proof || act === "unclassified") return undefined
+  if (!proof) return undefined
   if (!(await refusedActs()).has(act)) return undefined
   return refuseIf(act, proof)
 }
 
 /** Same, when the set of refused acts is already known. */
 export function refuseIf(act: ReservedAct, proof: CallerProof): OperatorProofRequired | undefined {
-  if (act === "unclassified" || proof.kind === "session" || proof.kind === "scope" || proof.kind === "operator" || proof.kind === "paired") return undefined
+  if (proof.kind === "session" || proof.kind === "scope" || proof.kind === "operator" || proof.kind === "paired" || proof.kind === "app") return undefined
   if (!callVerdict(proof).refuse) return undefined
   const c = refusals.get(act) ?? { total: 0, byProof: {} }
   c.total++

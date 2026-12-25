@@ -6,11 +6,13 @@ export function sessionRestrictionsFor(input: {
   delegationDenied: boolean
   allowTools?: readonly string[] | undefined
   profile?: string | undefined
+  native?: "none" | undefined
 }): SessionToolRestrictions | undefined {
   const out: SessionToolRestrictions = {
     ...(input.delegationDenied ? { denyTools: [...DELEGATION_TOOL_NAMES] } : {}),
-    ...(input.allowTools && input.allowTools.length > 0 ? { allowTools: [...input.allowTools] } : {}),
+    ...(input.allowTools !== undefined ? { allowTools: [...input.allowTools] } : {}),
     ...(input.profile ? { profile: input.profile } : {}),
+    ...(input.native ? { native: input.native } : {}),
   }
   return Object.keys(out).length > 0 ? out : undefined
 }

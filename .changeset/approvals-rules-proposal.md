@@ -1,5 +1,0 @@
----
-"@agentproto/runtime": minor
----
-
-The kind `rules_change` is reserved to the daemon's own tool, so no request an agent opens can be sealed. A session whose operator the daemon attested can propose a whole `approvals.rules` block with `approval_rules_propose`. It opens one personal request for the owner, who reads the full change (what loosens, tightens or changes who answers, with the agent's names shown escaped) on the approval page; only a surface that shows all of it can take a yes (the page sends the hash of what it displayed, and the daemon checks it against the request), and a yes is bound to the exact block, to the seal it started from and to the unsealed rules it replaces, which the summary lists. The engine alone builds the proof of the human, seals the block, then rewrites the copy in the configuration so both agree, and a stop between the two writes is finished at the next read only if the copy is still the one the owner saw, and a proposal approved but never applied is settled at the next start, never applied late. The owner can reopen a refusal from the approval page, which lifts it for that content only.

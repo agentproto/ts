@@ -30,7 +30,7 @@ import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
-import matter from "gray-matter"
+import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import {
   AgentAppPackError,
   assertNoPackDenyViolations,
@@ -41,6 +41,7 @@ import {
   readDenyRules,
   unpackApp,
   type PackDenyRules,
+  isRelease,
 } from "@agentproto/app"
 import { ensureAppUiBuilt } from "@agentproto/runtime/app-ui-build"
 import { pathExists } from "./skill-install/shared.js"
@@ -54,7 +55,10 @@ import {
 import { runAppBuild } from "../app-build.js"
 import { runAppDev } from "../app-dev.js"
 import { runAppInit, runAppValidate } from "./app-init.js"
+import { runAppSetupCommand } from "./app-setup.js"
+import { hostRelease } from "../util/host-release.js"
 import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-catalog-entry.js"
+import { catalogDependencies, type AppCatalogDependency } from "@agentproto/runtime/app-catalog"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import { openInBrowser } from "../lib/open-browser.js"
 
@@ -70,6 +74,9 @@ Usage:
                          [--sha256 <digest>] [--allow-build] [--data-dir <path>] [--repoint]
   agentproto app resync <appId>
   agentproto app catalog [--refresh] [--json]
+  agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<v>] [--decline <id>]
+                       [--allow-setup-cmd]
+  agentproto app secret set|rm|list <appId> [<NAME>] [--from-file <path>] [--replace] [--json]
   agentproto app uninstall <appId> [--json]
   agentproto app update [<appId>] [--dry-run] [--json]
   agentproto app store [--print]
@@ -195,6 +202,16 @@ catalog:
   update available, origin — plus any catalog-source warnings. --refresh
   bypasses the daemon's 5-minute remote-source cache.
 
+setup:
+  Run an installed app's setup steps (AIP-53 setup[]) through the running daemon
+  (\`app_setup_run\`). Answers are flags, nothing is prompted; run \`agentproto app setup
+  --help\` for the options. Exit 0 when the app is ready, 1 when setup is still required.
+
+secret:
+  Store, remove or list the secrets an installed app declares (requires.secrets).
+  The value comes from a hidden prompt, a pipe or --from-file, never from the
+  command line. Run \`agentproto app secret --help\` for the details.
+
 uninstall:
   Remove an installed app's record from the running daemon (\`app_uninstall\`).
 
@@ -266,6 +283,15 @@ export async function runApp(args: readonly string[]): Promise<number> {
   }
   if (subVerb === "uninstall") {
     return runAppUninstall(args.filter((a) => a !== subVerb))
+  }
+  if (subVerb === "setup") {
+    return runAppSetupCommand(args.filter((a) => a !== subVerb), callDaemonAppToolRaw)
+  }
+  if (subVerb === "secret") {
+    // Loaded on demand: it pulls in the whole runtime, which no other verb needs at startup.
+    const { runAppSecret } = await import("./app-secret.js")
+    // By position: a secret may itself be named like the verb.
+    return runAppSecret(args.filter((_, i) => i !== args.indexOf(subVerb)))
   }
   if (subVerb === "update") {
     return runAppUpdate(args.filter((a) => a !== subVerb))
@@ -441,7 +467,9 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
   }
 
   const { installAppDirOffline } = await import("@agentproto/runtime/app-install-offline")
+  const release = hostRelease()
   const result = await installAppDirOffline(appDir, {
+    ...(release !== undefined ? { hostRelease: release } : {}),
     ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
     ...(repoint ? { repoint: true } : {}),
   })
@@ -1306,13 +1334,15 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
     category?: string
     icon?: string
     placement?: string
+    minAgentprotoVersion?: string
+    dependencies?: AppCatalogDependency[]
   } | undefined
   let listing: StoreListing | undefined
   if (withEntry) {
     let front: Record<string, unknown>
     try {
       const raw = await readFile(join(appDirAbs, ".agentproto", "APP.md"), "utf8")
-      front = matter(raw).data as Record<string, unknown>
+      front = readFrontMatter(raw).data as Record<string, unknown>
     } catch {
       process.stderr.write(`agentproto app pack: could not parse ${join(appDirAbs, ".agentproto", "APP.md")}.\n`)
       return 1
@@ -1329,12 +1359,22 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       )
       return 1
     }
+    const minimum = (front.requires as { agentproto?: unknown } | null | undefined)?.agentproto
+    if (minimum !== undefined && !(typeof minimum === "string" && isRelease(minimum))) {
+      process.stderr.write(
+        `agentproto app pack: 'requires.agentproto' in APP.md must be a quoted release such as "2.1.0", got ${JSON.stringify(minimum)}.\n`,
+      )
+      return 1
+    }
+    const dependencies = catalogDependencies(front.requires) // list form or `{ apps }`
     entryMeta = {
       appId,
       ...(typeof front.version === "string" && front.version.trim() !== "" ? { version: front.version.trim() } : {}),
       ...(typeof front.category === "string" && front.category.trim() !== "" ? { category: front.category.trim() } : {}),
       ...(typeof front.icon === "string" && front.icon.trim() !== "" ? { icon: front.icon.trim() } : {}),
       ...(typeof front.placement === "string" && front.placement.trim() !== "" ? { placement: front.placement.trim() } : {}),
+      ...(typeof minimum === "string" ? { minAgentprotoVersion: minimum } : {}),
+      ...(dependencies !== undefined ? { dependencies } : {}),
     }
     if (entryMeta.version === undefined) {
       process.stderr.write(
@@ -1410,6 +1450,8 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
           ? { placement: entryMeta.placement as "local" | "box" | "any" | "split" }
           : {}),
         version,
+        ...(entryMeta?.minAgentprotoVersion !== undefined ? { minAgentprotoVersion: entryMeta.minAgentprotoVersion } : {}),
+        ...(entryMeta?.dependencies !== undefined ? { dependencies: entryMeta.dependencies } : {}),
         ...(typeof values.publisher === "string" && values.publisher !== "" ? { publisher: values.publisher } : {}),
         url: assetUrl,
         sha256: manifest.sha256,

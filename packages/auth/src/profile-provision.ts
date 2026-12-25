@@ -34,6 +34,7 @@ import {
   migrateLegacySubaccountProfile,
   SUBACCOUNT_KIND_RE,
 } from "./subaccounts.js"
+import { isLinkedCredentialRef, linkedRefServes } from "./store/linked-ref.js"
 import type { CredentialStore } from "./store/types.js"
 
 /** Input to {@link createAuthProfile}. `credential` is the raw secret — it is
@@ -68,6 +69,10 @@ export interface CreateAuthProfileInput {
    *  `endpoint` + `method` (see {@link deriveCredentialRef}). Ignored for a
    *  source-backed profile (nothing is written to the credential store). */
   credentialRef?: string
+  /** `api-key` only: a linked ref (`hermesConfigRef(…)`) to a key another tool
+   *  owns. Nothing is written to the credential store. Mutually exclusive with
+   *  `credential` / `source` / `credentialRef`. Set by the import flow only. */
+  linkedRef?: string
   /** Optional provenance — where the credential was imported from (a WS6
    *  discovery origin). Stamped verbatim on the created profile; purely
    *  informational. */
@@ -150,6 +155,7 @@ export interface ValidatedCreateInput {
   codexHome?: string
   label?: string
   credentialRef?: string
+  linkedRef?: string
   origin?: string
   routes?: string[]
 }
@@ -188,6 +194,17 @@ export function validateCreateInput(input: CreateAuthProfileInput): ValidatedCre
   // trailing newline, but must not be blank once trimmed.
   const credential = input.credential !== undefined ? input.credential.trim() : undefined
   const source = input.source?.trim()
+  const linkedRef = input.linkedRef
+  if (linkedRef !== undefined) {
+    if (!linkedRefServes(linkedRef, endpoint)) {
+      throw new AuthProfileValidationError(`linkedRef is not a known link to a key for "${endpoint}"`)
+    }
+    if (method !== "api-key" || credential || source || input.credentialRef) {
+      throw new AuthProfileValidationError(
+        "linkedRef is only for an api-key profile, without credential, source or credentialRef",
+      )
+    }
+  }
 
   let subaccount: SubaccountPin | undefined
   if (input.subaccount !== undefined) {
@@ -239,7 +256,7 @@ export function validateCreateInput(input: CreateAuthProfileInput): ValidatedCre
           "give either credential or source, not both — a source-backed profile stores no secret",
         )
       }
-    } else if (!credential) {
+    } else if (!credential && linkedRef === undefined) {
       throw new AuthProfileValidationError("credential is required")
     }
   } else {
@@ -287,6 +304,7 @@ export function validateCreateInput(input: CreateAuthProfileInput): ValidatedCre
     ...(codexHome ? { codexHome } : {}),
     ...(label ? { label } : {}),
     ...(credentialRef ? { credentialRef } : {}),
+    ...(linkedRef !== undefined ? { linkedRef } : {}),
     ...(origin ? { origin } : {}),
     ...(routes.length ? { routes } : {}),
   }
@@ -413,6 +431,21 @@ export async function createAuthProfile(
     }
   }
 
+  // Linked: the metadata points at the owning tool's key, nothing is copied.
+  if (v.linkedRef !== undefined) {
+    const profile: AuthProfile = {
+      id: v.id,
+      endpoint: v.endpoint,
+      method: v.method,
+      credentialRef: v.linkedRef,
+      ...(v.label ? { label: v.label } : {}),
+      ...(v.origin ? { origin: v.origin } : {}),
+      ...(v.routes ? { routes: v.routes } : {}),
+    }
+    await deps.addProfile(profile)
+    return profile
+  }
+
   const credential = v.credential!
 
   const existing = await deps.listProfiles()
@@ -473,21 +506,85 @@ export async function deleteAuthProfile(
   const profile = await deps.getProfile(trimmed)
   if (!profile) return { deleted: false, id: trimmed }
 
+  // The secret goes first: if that fails, the profile is still there to retry
+  // with. Source-backed and linked profiles store none.
+  const others = (await deps.listProfiles()).filter(p => p.id !== trimmed)
+  for (const ref of [profile.credentialRef, profile.replacedCopyRef]) {
+    if (ref === undefined || isLinkedCredentialRef(ref) || others.some(p => p.credentialRef === ref)) continue
+    await deps.store.delete?.({ path: ref })
+  }
   await deps.removeProfile(trimmed)
 
-  // Source-backed profiles store no secret — nothing to tear down.
-  if (profile.credentialRef === undefined) {
-    return { deleted: true, id: trimmed }
+  return {
+    deleted: true,
+    id: trimmed,
+    ...(profile.credentialRef !== undefined ? { credentialRef: profile.credentialRef } : {}),
+  }
+}
+
+/**
+ * Turn a profile that holds its own COPY of a key into one linked to the tool
+ * that owns it, keeping its id, label, curation and budget. The copy is removed
+ * from the store unless another profile still uses the same slot. Refuses when
+ * the owner's key is absent or differs from the copy, so a working credential
+ * is never dropped.
+ *
+ * The copy is removed only once the link is saved and read back. Until it is
+ * gone, `replacedCopyRef` remembers its slot: calling this again on a profile
+ * already linked finishes the removal, or does nothing when none is pending.
+ */
+export async function linkAuthProfile(
+  id: string,
+  linkedRef: string,
+  linkedValue: string | undefined,
+  deps: ProfileProvisionDeps,
+): Promise<AuthProfile> {
+  const profile = await deps.getProfile(id)
+  if (!profile) throw new AuthProfileValidationError(`no profile with id "${id}"`)
+  if (!linkedRefServes(linkedRef, profile.endpoint)) {
+    throw new AuthProfileValidationError(`linkedRef is not a known link to a key for "${profile.endpoint}"`)
+  }
+  const copyRef = profile.credentialRef
+  if (copyRef === linkedRef) return removeReplacedCopy(profile, deps)
+  if (profile.method !== "api-key" || copyRef === undefined) {
+    throw new AuthProfileValidationError(`profile "${id}" holds no copied API key`)
+  }
+  if (!linkedValue) {
+    throw new AuthProfileValidationError(`the key "${id}" would link to is absent; nothing was changed`)
+  }
+  const copy = await deps.store.read({ path: copyRef })
+  if (copy && copy.value !== linkedValue) {
+    throw new AuthProfileValidationError(
+      `the key stored for "${id}" differs from the one it would link to; nothing was changed. ` +
+        `To use the other key, remove the profile and import it again`,
+    )
   }
 
-  const stillReferenced = (await deps.listProfiles()).some(
-    p => p.credentialRef === profile.credentialRef,
-  )
-  if (!stillReferenced && deps.store.delete) {
-    await deps.store.delete({ path: profile.credentialRef })
+  await deps.addProfile({ ...profile, credentialRef: linkedRef, replacedCopyRef: copyRef })
+  const saved = await deps.getProfile(id)
+  if (saved?.credentialRef !== linkedRef || saved.replacedCopyRef !== copyRef) {
+    throw new AuthProfileValidationError(`the link for "${id}" was not saved; its copy of the key was kept`)
   }
+  return removeReplacedCopy(saved, deps)
+}
 
-  return { deleted: true, id: trimmed, credentialRef: profile.credentialRef }
+/** Remove the copy a linked profile no longer uses, then forget its slot. */
+async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDeps): Promise<AuthProfile> {
+  const { replacedCopyRef: copyRef, ...linked } = profile
+  if (copyRef === undefined) return profile
+  if (!(await deps.listProfiles()).some(p => p.credentialRef === copyRef)) {
+    try {
+      await deps.store.delete?.({ path: copyRef })
+      if (await deps.store.read({ path: copyRef })) throw new Error("it is still there")
+    } catch (err) {
+      throw new AuthProfileValidationError(
+        `"${profile.id}" is now linked, but its old copy of the key could not be removed from the key store ` +
+          `(${err instanceof Error ? err.message : String(err)}). Run the same command again to finish`,
+      )
+    }
+  }
+  await deps.addProfile(linked)
+  return linked
 }
 
 /**

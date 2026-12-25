@@ -237,6 +237,13 @@ app_stop {appRunId}            # kill a run
 app_uninstall {appId}          # remove the registration (data dir untouched)
 ```
 
+To show that a launch is finished, poll `app_status` and read `activity.state`
+at the top of the result: `busy` and `waiting` mean it is still going,
+`succeeded` and `error` mean it is over (`reason` and, for an error, `message`
+say why). Do not wait for `status` to leave `running`: it follows the session's
+process, which stays open after the agent answered so it can take another
+message. A new message turns `activity` back to `busy`.
+
 `app_install` cross-validates every bundled `WORKFLOW.md` tool-step id
 against the daemon's actual registered tools — a typo'd tool id is reported
 at install time, not buried in a failed run later. Re-installing the same

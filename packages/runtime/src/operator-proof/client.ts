@@ -189,3 +189,4 @@ export function operatorCredentialHeaders(opts: {
 
 export { PROXY_FORWARDING_HEADERS } from "./loopback.js"
 export { checkOperatorProof, keyOfSecret, ORIGIN_SHAPE, sha256Hex, verifyOperatorProof } from "./proof.js"
+export { sessionTokenHeaders } from "./session-token-client.js"

@@ -328,6 +328,7 @@ Each step is independently mergeable from `main` (no stacking), and each keeps b
 **Step 5: per-session tokens on every daemon-spawned mount (shadow mode).**
 - Mint at spawn, inject into every daemon mount's headers next to the #2161 caller-identity header, and generalise the scope-token store.
 - `resolvePrincipal()` logs claim-vs-token disagreement and claim-only calls (metric: `identity.claim_only`) and counts anonymous calls separately (`identity.anonymous`), so the operator can see what `anonymousLoopback: restricted` would affect before opting in.
+- The token also reaches the session's own processes: written to an owner-only file whose path (not the token) is in the child env (`AGENTPROTO_SESSION_TOKEN_FILE`), and presented by the CLI to the daemon that minted it, so a command the agent runs in its shell is a verified session call too (AIP-46 rule 2).
 - No enforcement yet.
 
 **Step 6: enforce session identity (no change for anonymous callers).**

@@ -13,7 +13,7 @@ const USAGE = `create-agentproto-app — scaffold an agentproto agent app
 
 Usage:
   create-agentproto-app <dir> [--id <@scope/app-id>] [--name <display name>]
-                              [--template react-ts|vanilla|book] [--json]
+                              [--template react-ts|vanilla|book|trame] [--json]
 
 <dir>:
   Target directory for the new app. Must not exist, or must be empty.
@@ -30,13 +30,15 @@ Usage:
   project), "vanilla" (a single hand-written .agentproto/ui/index.html, no
   ui/ dir, nothing to install or build), or "book" (vanilla's shape plus the
   APP.md "book contract" — category: book + a library.books entry — and a
-  .claude/skills/install-agentproto-app/ skill for tier-1 installs).
+  .claude/skills/install-agentproto-app/ skill for tier-1 installs), or
+  "trame" (a minimal app with no package.json: one agent, one workflow with
+  a gate step, a single-file UI stage board, a data dictionary and a
+  scripts/verify.mjs check — nothing to install).
 
-Scaffolds a Vite + TanStack Router + TanStack Query ui/ project alongside a
-.agentproto/ shell (APP.md, one agent, one workflow). Next steps:
-  cd <dir>
-  pnpm install
-  agentproto app dev .`
+Scaffolds a .agentproto/ shell (APP.md, one agent, one workflow); the default
+template adds a Vite + TanStack Router + TanStack Query ui/ project. The next
+steps use the \`agentproto\` command; if you do not have it yet:
+  npm i -g @agentproto/cli`
 
 /** `create-agentproto-app <dir> [--id ...] [--name ...] [--template ...] [--json]`. */
 export async function runCreateApp(argv: readonly string[]): Promise<number> {
@@ -97,10 +99,15 @@ export async function runCreateApp(argv: readonly string[]): Promise<number> {
 
   const rel = relative(process.cwd(), result.appDir)
   const cdLine = `  cd ${rel.length > 0 ? rel : "."}\n`
+  const steps =
+    result.template === "react-ts"
+      ? ["pnpm install", "agentproto app dev ."]
+      : result.template === "trame"
+        ? ["node scripts/verify.mjs", "agentproto app serve ."]
+        : ["agentproto app serve ."]
   const nextSteps =
-    result.template === "vanilla" || result.template === "book"
-      ? `Next steps:\n${cdLine}  agentproto app serve .\n`
-      : `Next steps:\n${cdLine}  pnpm install\n  agentproto app dev .\n`
+    `Next steps:\n${cdLine}${steps.map((l) => `  ${l}\n`).join("")}\n` +
+    "The agentproto command comes from the CLI: npm i -g @agentproto/cli\n"
   process.stdout.write(
     `agentproto: scaffolded ${result.name} (${result.id}) -> ${result.appDir}\n` +
       `  ${result.fileCount} file(s) written from template '${result.template}'.\n\n` +

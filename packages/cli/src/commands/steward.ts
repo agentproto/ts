@@ -23,7 +23,7 @@ import { createRequire } from "node:module"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import matter from "gray-matter"
+import { parseYamlDocument } from "@agentproto/manifest/front-matter"
 import { mcpToolCall, withDaemon } from "./workflow.js"
 import { httpGetJson, type DaemonEndpoint } from "./_daemon-helpers.js"
 import { isWorktreeRepointRefusal, waitForRunEnd, type MaintainRunShape } from "./maintain.js"
@@ -306,7 +306,7 @@ export function loadStewardRules(explicit: string | undefined, opts: { cwd?: str
 	try {
 		const parsed: unknown = path.endsWith(".json")
 			? JSON.parse(text)
-			: (matter as unknown as { engines: { yaml: { parse: (s: string) => unknown } } }).engines.yaml.parse(text)
+			: parseYamlDocument(text)
 		if (parsed === null || parsed === undefined || typeof parsed !== "object") {
 			return { ok: false, error: `rules file ${path} must hold an object (or a list of rules)` }
 		}

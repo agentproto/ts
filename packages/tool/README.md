@@ -9,35 +9,65 @@ framework-specific adapter (`@agentproto/adapter-mastra`, `@agencies/tool-langch
 `@agencies/tool-a2a`, …) can wrap the resulting `ToolHandle` into its native
 tool API.
 
-```ts
+```sh
+npm i @agentproto/tool @agentproto/driver zod
+```
+
+`@agentproto/sdk` carries both in one package (`@agentproto/sdk/tool` and
+`@agentproto/sdk/driver`).
+
+```js
 import { defineTool, ToolError } from "@agentproto/tool"
+import { defineDriver, implementTool, runTool } from "@agentproto/driver"
 import { z } from "zod"
 
-export default defineTool({
+// The contract: schemas and policy only. `defineTool` carries no body; passing
+// an `execute` property throws.
+const echo = defineTool({
   id: "echo",
   description: "Returns its input verbatim.",
   inputSchema: z.object({ message: z.string() }),
   outputSchema: z.object({ echo: z.string() }),
-  mutates: [],
-  approval: "auto",
-  execute: async ({ input }) => {
-    if (input.message.length > 10_000) {
-      throw new ToolError({
-        code: "input_invalid",
-        message: "message too long",
-      })
-    }
-    return { echo: input.message }
-  },
 })
+
+// The body lives on a driver (AIP-30) that implements the contract.
+const driver = defineDriver({
+  id: "echo-builtin",
+  name: "Echo",
+  description: "Runs the echo tool in-process.",
+  kind: "builtin",
+  implements: [{ tool: "echo", version: "1.0.0" }],
+  implementations: [
+    implementTool(echo, async ({ input }) => {
+      if (input.message.length > 10_000) {
+        throw new ToolError({
+          code: "input_invalid",
+          message: "message too long",
+        })
+      }
+      return { echo: input.message }
+    }),
+  ],
+})
+
+const result = await runTool({
+  tool: echo,
+  candidates: [driver],
+  input: { message: "hello" },
+})
+console.log(result) // { echo: "hello" }
 ```
 
-The host calls `handle.execute({ input, context })`. The runtime validates
-`input` against `inputSchema` (rejects with
-`ToolError({ code: "input_invalid" })` on shape mismatch) before invoking the
-body, then validates the body's return against `outputSchema`. Errors travel
-out-of-band: success returns the value; failures throw a `ToolError` that
-adapters MUST wrap into the standard `ToolResult<T>` envelope.
+A `ToolHandle` has no `execute` method. `runTool` (from `@agentproto/driver`)
+does the dispatch: it picks a driver that implements the tool through the
+AIP-30 resolver, validates `input` and `context` against `inputSchema` and
+`contextSchema`, runs the driver's body under the tool's timeout, then
+validates the body's return against `outputSchema`. A bad input or context
+rejects with `ToolError({ code: "input_invalid" })`, a body result that does
+not match `outputSchema` rejects with `ToolError({ code: "output_invalid" })`, and a tool no driver
+implements rejects with a `ToolError` (`no_route`). Errors travel out-of-band:
+success returns the value; failures throw a `ToolError` that adapters MUST wrap
+into the standard `ToolResult<T>` envelope.
 
 ## Spec
 

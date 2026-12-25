@@ -1,5 +1,48 @@
 # @agentproto/adapter-codex
 
+## 2.3.0
+
+### Minor Changes
+
+- dba8709: An agent card can now say that its agent has none of the coding agent's built-in tools, only the daemon tools it lists: `metadata.agentproto.nativeTools: none`, next to a `tools` list. The daemon starts Claude Code, Codex and OpenCode that way and refuses any harness, or any harness version, that cannot do it (`native_tools_unenforceable`). The setting stays with the session on a restart, a resume, a continuation and a handoff.
+
+### Patch Changes
+
+- Updated dependencies [dba8709]
+- Updated dependencies [3287630]
+- Updated dependencies [e060aed]
+- Updated dependencies [f21f816]
+- Updated dependencies [e47c53b]
+- Updated dependencies [cf7e855]
+- Updated dependencies [df8cc7a]
+  - @agentproto/harness@4.7.0
+
+## 2.2.11
+
+### Patch Changes
+
+- 01d9736: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- c3568c0: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [237326c]
+- Updated dependencies [a86d48d]
+- Updated dependencies [ee84c2d]
+- Updated dependencies [1ad37c6]
+- Updated dependencies [cb85f67]
+- Updated dependencies [956923a]
+- Updated dependencies [956923a]
+- Updated dependencies [f6f924a]
+- Updated dependencies [487d507]
+- Updated dependencies [20706e9]
+- Updated dependencies [76ee4ad]
+- Updated dependencies [80acbf9]
+- Updated dependencies [8c3fd6d]
+- Updated dependencies [35fed47]
+- Updated dependencies [0ed85a7]
+- Updated dependencies [a5387e7]
+- Updated dependencies [aacd032]
+- Updated dependencies [e26a575]
+  - @agentproto/harness@4.6.0
+
 ## 2.2.10
 
 ### Patch Changes

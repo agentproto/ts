@@ -18,6 +18,7 @@ import type {
   AdapterHandle,
   AdapterResolver,
   SetupLedgerRecord,
+  SetupLedgerStep,
 } from "./types.js"
 
 export interface AdapterWizardStep {
@@ -123,7 +124,9 @@ export function makeAdapterWizard<THandle extends AdapterHandle, TCreds>(
 
       // Skip ledger-completed steps unless force.
       const prior = await ledger.read(slug)
-      const done = new Set((prior?.steps ?? []).map((s) => s.id))
+      const done = new Set(
+        (prior?.steps ?? []).filter((s) => s.status === undefined || s.status === "done").map((s) => s.id),
+      )
       const toRun = force ? steps : steps.filter((s) => !done.has(s.id))
 
       if (toRun.length === 0) {
@@ -161,7 +164,7 @@ export function makeAdapterWizard<THandle extends AdapterHandle, TCreds>(
       }
 
       // Merge prior + freshly-run step records, newest timestamp wins.
-      const merged = new Map<string, { id: string; completedAt: string }>()
+      const merged = new Map<string, SetupLedgerStep>()
       for (const s of prior?.steps ?? []) merged.set(s.id, s)
       for (const s of ranStepRecords) merged.set(s.id, s)
       const record: SetupLedgerRecord = {

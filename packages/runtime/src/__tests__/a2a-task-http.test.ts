@@ -52,7 +52,7 @@ describe("A2A task ingress", () => {
   let dir: string
   let stateDir: string
   let appRegistry: AppRegistry
-  let runs: Map<string, { status: string; sessions: unknown[]; error?: string }>
+  let runs: Map<string, { status: string; sessions: unknown[]; error?: string; activity?: Record<string, unknown> }>
   let workflowRuns: Map<string, { status: string; output?: unknown; error?: string; endedAt?: string }>
   let dispatched: Array<{ name: string; args: Record<string, unknown> }>
   let handles: Record<string, A2aAppHandleLike>
@@ -111,7 +111,7 @@ describe("A2A task ingress", () => {
               const sess = s as { agentId?: string; sessionId?: string }
               return { agentId: sess.agentId, sessionId: sess.sessionId, status: run.status }
             })
-      return envelope({ appRunId: args.appRunId, appId: APP_ID, status: run.status, sessions, ...(run.error ? { error: run.error } : {}) })
+      return envelope({ appRunId: args.appRunId, appId: APP_ID, status: run.status, ...(run.activity ? { activity: run.activity } : {}), sessions, ...(run.error ? { error: run.error } : {}) })
     }
     if (name === "conversation_read") {
       const id = args.idOrName as string
@@ -333,6 +333,33 @@ describe("A2A task ingress", () => {
       const res = await rpc(APP_ID, { jsonrpc: "2.0", id: 2, method: "GetTask", params: { id: "run-1" } })
       const task = res.json.result as A2aTask
       expect(task.status.state).toBe("TASK_STATE_COMPLETED")
+    })
+  })
+
+  it("a failed task carries the run's own error when no turn has one", async () => {
+    await withServer(async rpc => {
+      await rpc(APP_ID, sendReq("solo", "do the thing"))
+      const get = async (activity: Record<string, unknown>) => {
+        runs.set("run-1", {
+          status: "running", activity, sessions: [{ agentId: "solo", sessionId: "s-run-1", descriptor: { status: "running", busy: false, turnsCompleted: 1 } }],
+        })
+        const res = await rpc(APP_ID, { jsonrpc: "2.0", id: 2, method: "GetTask", params: { id: "run-1" } })
+        return (res.json.result as A2aTask).status
+      }
+      expect(await get({ state: "error", reason: "failed", message: "crashed" })).toMatchObject({
+        state: "TASK_STATE_FAILED", message: { parts: [{ text: "crashed" }] },
+      })
+      expect(await get({ state: "error", reason: "timeout" })).toMatchObject({
+        state: "TASK_STATE_FAILED", message: { parts: [{ text: "agent run failed" }] },
+      })
+      // After a migration the text is the new session's, not the old row's.
+      const activity = { state: "error", reason: "turn-error", message: "new session error" }
+      runs.set("run-1", {
+        status: "running", activity,
+        sessions: [{ agentId: "solo", sessionId: "s-run-1", activity, descriptor: { status: "killed", turnsCompleted: 1, lastTurnReason: "error", lastTurnErrorMessage: "old session error" } }],
+      })
+      const res = await rpc(APP_ID, { jsonrpc: "2.0", id: 3, method: "GetTask", params: { id: "run-1" } })
+      expect((res.json.result as A2aTask).status).toMatchObject({ message: { parts: [{ text: "new session error" }] } })
     })
   })
 
@@ -1292,7 +1319,9 @@ describe("a2a-tasks mapping", () => {
   it("completes a still-running run once every session's turn is done", () => {
     const done = { status: "running", busy: false, awaitingInput: false, turnsCompleted: 1 }
     expect(mapRunState({ status: "running", sessions: [{ descriptor: done }] })).toBe("TASK_STATE_COMPLETED")
-    expect(mapRunState({ status: "running", sessions: [{ descriptor: { status: "exited" } }] })).toBe("TASK_STATE_COMPLETED")
+    expect(mapRunState({ status: "running", sessions: [{ descriptor: { status: "exited", turnsCompleted: 1 } }] })).toBe("TASK_STATE_COMPLETED")
+    // Ended with no finished turn: it did nothing, so the task failed.
+    expect(mapRunState({ status: "running", sessions: [{ descriptor: { status: "exited" } }] })).toBe("TASK_STATE_FAILED")
     // Busy, waiting on input, or zero turns done → still working.
     expect(mapRunState({ status: "running", sessions: [{ descriptor: { ...done, busy: true } }] })).toBe("TASK_STATE_WORKING")
     expect(mapRunState({ status: "running", sessions: [{ descriptor: { ...done, awaitingInput: true } }] })).toBe("TASK_STATE_WORKING")
@@ -1309,6 +1338,41 @@ describe("a2a-tasks mapping", () => {
     ).toBe("TASK_STATE_WORKING")
     // An ended run ignores its sessions entirely.
     expect(mapRunState({ status: "failed", sessions: [{ descriptor: done }] })).toBe("TASK_STATE_FAILED")
+  })
+
+  it("keeps working while the run itself is busy or waiting, whatever its sessions show", () => {
+    const sessions = [{ descriptor: { status: "running", busy: false, awaitingInput: false, turnsCompleted: 1 } }]
+    const state = (activity: { state: "busy" | "waiting" | "succeeded"; reason?: string }) =>
+      mapRunState({ status: "running", activity, sessions })
+    expect(state({ state: "waiting", reason: "subagent" })).toBe("TASK_STATE_WORKING")
+    expect(state({ state: "waiting", reason: "workflow" })).toBe("TASK_STATE_WORKING")
+    expect(state({ state: "busy", reason: "sequence" })).toBe("TASK_STATE_WORKING")
+    expect(state({ state: "succeeded" })).toBe("TASK_STATE_COMPLETED")
+  })
+
+  it("fails a still-running run whose activity is an error, except someone's interruption", () => {
+    const done = { status: "running", busy: false, awaitingInput: false, turnsCompleted: 1 }
+    const state = (reason: string, sessions: unknown[]) => mapRunState({ status: "running", activity: { state: "error", reason }, sessions })
+    for (const reason of ["timeout", "turn-limit", "sequence-interrupted", "failed", "stopped", "workflow"]) {
+      expect(state(reason, [{ descriptor: done }])).toBe("TASK_STATE_FAILED")
+    }
+    const aborted = { descriptor: { ...done, lastTurnReason: "aborted" } }
+    expect(state("interrupted", [aborted])).toBe("TASK_STATE_COMPLETED")
+    // The run reports its first error: an interruption must not hide the failure next to it.
+    expect(state("interrupted", [aborted, { descriptor: { ...done, lastTurnReason: "max_turns" } }])).toBe("TASK_STATE_FAILED")
+    expect(state("interrupted", [{ descriptor: { status: "killed", killedMidTurn: true, turnsCompleted: 1 } }])).toBe("TASK_STATE_FAILED")
+    // A migrated session: its old row errored, its successor did not.
+    const moved = { descriptor: { ...done, lastTurnReason: "error" }, activity: { state: "succeeded" } }
+    expect(mapRunState({ status: "running", activity: { state: "succeeded" }, sessions: [moved] })).toBe("TASK_STATE_COMPLETED")
+    expect(state("interrupted", [aborted, moved])).toBe("TASK_STATE_COMPLETED")
+    // What is reported for the session that took over wins over the old row, both ways.
+    const cutOldRow = { descriptor: { status: "killed", killedMidTurn: true, turnsCompleted: 1 }, activity: { state: "error", reason: "interrupted" } }
+    expect(state("interrupted", [cutOldRow])).toBe("TASK_STATE_COMPLETED")
+    expect(state("interrupted", [aborted, { descriptor: done, activity: { state: "error", reason: "killed-mid-turn" } }])).toBe("TASK_STATE_FAILED")
+    // No session yet.
+    expect(state("no-session", [])).toBe("TASK_STATE_SUBMITTED")
+    expect(state("sequence-interrupted", [])).toBe("TASK_STATE_FAILED")
+    expect(mapRunState({ status: "running", activity: { state: "busy", reason: "sequence" }, sessions: [] })).toBe("TASK_STATE_WORKING")
   })
 
   it("fails a still-running run once any session's turn ended in error", () => {

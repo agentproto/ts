@@ -1,5 +1,11 @@
 # @agentproto/voice-gemini
 
+## 0.2.2
+
+### Patch Changes
+
+- @agentproto/voice@0.5.2
+
 ## 0.2.1
 
 ### Patch Changes

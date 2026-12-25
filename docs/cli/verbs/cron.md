@@ -59,7 +59,20 @@ mutually exclusive, and passing none or more than one exits `2`.
 |------|------|--------------|
 | Command | `--command <cmd>` | Runs an allowlisted shell command. Must be listed in `<workspace>/.agentproto/allowed-commands.json`. |
 | Agent | `--harness <slug>` | Spawns a **brand-new** agent session and prompts it. Requires `--prompt`. |
-| Prompt-session | `--target-session <id>` | Re-prompts an existing session **in place** — no new session is spawned. Requires `--prompt`. Accepts a session id or the label-target spelling `agent:<label>`, which is resolved to a session at fire time: a live session with that label, else an ended (non-retired) one, revived in place.
+| Prompt-session | `--target-session <id>` | Re-prompts an existing session **in place** — no new session is spawned. Requires `--prompt`. Accepts a session id or the label-target spelling `agent:<label>`, which is resolved to a session at fire time: a live session with that label, else the newest one when it ended without being retired, revived. |
+
+A prompt-session fire never interrupts its target and never piles up:
+
+- **Mid-turn target:** the prompt is queued and delivered after the turn. A job
+  holds one waiting prompt per session; later fires refresh it.
+- **Target that ended on its own** (idle, crash, daemon restart): it is resumed.
+- **Target that was stopped, archived or replaced:** a live successor is
+  prompted instead; without one the run fails and the error names
+  `session_restart`. A cron never wakes such a session.
+
+A job that keeps failing is auto-paused (after 2 runs in a row by default).
+`cron_list` and `cron_get` show why in `health.pausedReason`, and the session
+that owns or created the job gets a notice in its inbox.
 
 ## Subverbs
 
