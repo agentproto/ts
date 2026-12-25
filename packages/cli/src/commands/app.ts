@@ -1366,7 +1366,10 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       )
       return 1
     }
-    const dependencies = catalogDependencies((front.requires as { apps?: unknown } | null | undefined)?.apps)
+    // `requires` is either the legacy list of app ids or `{ apps: [...] }`.
+    const dependencies = catalogDependencies(
+      Array.isArray(front.requires) ? front.requires : (front.requires as { apps?: unknown } | null | undefined)?.apps,
+    )
     entryMeta = {
       appId,
       ...(typeof front.version === "string" && front.version.trim() !== "" ? { version: front.version.trim() } : {}),
