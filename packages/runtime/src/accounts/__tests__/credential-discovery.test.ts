@@ -15,7 +15,7 @@
  * `~`.
  */
 
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { MemoryStore, type AuthProfile, type ProfileProvisionDeps } from "@agentproto/auth"
 import {
   discoverCredentials,
@@ -285,7 +285,7 @@ describe("planCredentialImport — origin fixes the method (no bearer↔api-key 
       source: "codex",
     })
   })
-  it("maps env / hermes origins to an api-key COPY", () => {
+  it("maps env to an api-key COPY and hermes to a LINK", () => {
     expect(planCredentialImport("env", "openrouter")).toEqual({
       method: "api-key",
       endpoint: "openrouter",
@@ -294,7 +294,7 @@ describe("planCredentialImport — origin fixes the method (no bearer↔api-key 
     expect(planCredentialImport("hermes-config", "openai")).toEqual({
       method: "api-key",
       endpoint: "openai",
-      copy: { via: "hermes", key: "OPENAI_API_KEY" },
+      link: { via: "hermes", key: "OPENAI_API_KEY" },
     })
   })
   it("rejects an unknown origin, a mismatched source endpoint, or an unmapped endpoint", () => {
@@ -370,22 +370,71 @@ describe("importDiscoveredCredential — materializes + stamps origin", () => {
     expect(stored?.value).toBe("sk-or-real")
   })
 
-  it("imports a hermes-config api-key by COPYING the yaml value", async () => {
-    const { deps, profiles, store } = makeProvisionDeps()
-    const created = await importDiscoveredCredential(
-      { origin: "hermes-config", endpoint: "openrouter" },
-      deps,
-      {
-        homeDir: HOME,
-        env: {},
-        platform: "linux",
-        readFile: fakeReadFile({ [`${HOME}/.hermes/config.yaml`]: "OPENROUTER_API_KEY: sk-hermes\n" }),
-      },
-    )
-    const ref = profiles.get(created.id)?.credentialRef
-    const stored = await store.read({ path: ref! })
-    expect(stored?.value).toBe("sk-hermes")
-    expect(created.origin).toBe("hermes-config")
+  describe("hermes-config", () => {
+    const HERMES_IO = {
+      homeDir: HOME,
+      env: {},
+      platform: "linux" as const,
+      readFile: fakeReadFile({ [`${HOME}/.hermes/config.yaml`]: "OPENROUTER_API_KEY: fake-hermes\n" }),
+    }
+    const COPIED: AuthProfile = {
+      id: "hermes-config-openrouter",
+      endpoint: "openrouter",
+      method: "api-key",
+      credentialRef: "agentproto.auth.openrouter",
+      label: "Mine",
+      origin: "hermes-config",
+    }
+    const args = { origin: "hermes-config", endpoint: "openrouter" }
+
+    it("links the profile to the config and writes nothing to the store", async () => {
+      const { deps, profiles, store } = makeProvisionDeps()
+      const write = vi.spyOn(store, "write")
+      const created = await importDiscoveredCredential(args, deps, HERMES_IO)
+      expect(created).toMatchObject({ method: "api-key", origin: "hermes-config" })
+      expect(profiles.get(created.id)?.credentialRef).toBe("hermes-config:OPENROUTER_API_KEY")
+      expect(write).not.toHaveBeenCalled()
+      expect(JSON.stringify([...profiles.values()])).not.toContain("fake-hermes")
+    })
+
+    it("never touches an earlier copy unless asked", async () => {
+      const { deps, profiles, store } = makeProvisionDeps([COPIED])
+      await store.write({ path: COPIED.credentialRef! }, { value: "fake-hermes", kind: "pat" })
+      await expect(importDiscoveredCredential(args, deps, HERMES_IO)).rejects.toThrow(/already exists/)
+      expect(profiles.get(COPIED.id)).toEqual(COPIED)
+      expect(await store.read({ path: COPIED.credentialRef! })).toBeDefined()
+    })
+
+    it("replaceCopy links in place, keeps the metadata and removes the copy", async () => {
+      const { deps, profiles, store } = makeProvisionDeps([COPIED])
+      await store.write({ path: COPIED.credentialRef! }, { value: "fake-hermes", kind: "pat" })
+      await importDiscoveredCredential({ ...args, replaceCopy: true }, deps, HERMES_IO)
+      expect(profiles.get(COPIED.id)).toEqual({ ...COPIED, credentialRef: "hermes-config:OPENROUTER_API_KEY" })
+      expect(await store.read({ path: COPIED.credentialRef! })).toBeUndefined()
+    })
+
+    it("replaceCopy keeps a copy another profile still uses", async () => {
+      const other = { ...COPIED, id: "other", origin: undefined }
+      const { deps, store } = makeProvisionDeps([COPIED, other])
+      await store.write({ path: COPIED.credentialRef! }, { value: "fake-hermes", kind: "pat" })
+      await importDiscoveredCredential({ ...args, replaceCopy: true }, deps, HERMES_IO)
+      expect(await store.read({ path: COPIED.credentialRef! })).toBeDefined()
+    })
+
+    it("replaceCopy refuses, changing nothing, when the two keys differ", async () => {
+      const { deps, profiles, store } = makeProvisionDeps([COPIED])
+      await store.write({ path: COPIED.credentialRef! }, { value: "fake-other", kind: "pat" })
+      await expect(importDiscoveredCredential({ ...args, replaceCopy: true }, deps, HERMES_IO)).rejects.toThrow(/differs/)
+      expect(profiles.get(COPIED.id)).toEqual(COPIED)
+      expect((await store.read({ path: COPIED.credentialRef! }))?.value).toBe("fake-other")
+    })
+
+    it("replaceCopy refuses a profile that was not imported from Hermes", async () => {
+      const { deps } = makeProvisionDeps([{ ...COPIED, origin: undefined }])
+      await expect(
+        importDiscoveredCredential({ ...args, replaceCopy: true }, deps, HERMES_IO),
+      ).rejects.toBeInstanceOf(CredentialImportError)
+    })
   })
 
   it("refuses to fabricate a profile when discovery finds nothing", async () => {

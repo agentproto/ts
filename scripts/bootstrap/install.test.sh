@@ -380,6 +380,33 @@ printf '{}\n' >"$SCEN/home/.agentproto/config.json"
 SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
 assert_exit 0 "uninstall --purge-data: exits 0"
 assert_absent "$SCEN/home/.agentproto" "uninstall --purge-data: ~/.agentproto deleted"
+
+new_scenario "purge-after-uninstall"
+SYS_NODE=22.0.0 run_install "$SCEN"
+mkdir -p "$SCEN/home/.agentproto/keychain-file"
+printf '{"v":"fake-value"}\n' >"$SCEN/home/.agentproto/keychain-file/slot.json"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+assert_exists "$SCEN/home/.agentproto/keychain-file/slot.json" "uninstall, then purge: data kept by the first run"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+assert_exit 0 "uninstall twice: exits 0"
+assert_exists "$SCEN/home/.agentproto/keychain-file/slot.json" "uninstall twice: data still kept"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+assert_exit 0 "uninstall, then purge: exits 0"
+assert_absent "$SCEN/home/.agentproto" "uninstall, then purge: ~/.agentproto deleted"
+
+new_scenario "purge-after-other-install"
+SYS_NODE=22.0.0 run_install "$SCEN"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+mkdir -p "$SCEN/home/.agentproto/bin"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+assert_fail "purge after another install: refused"
+assert_exists "$SCEN/home/.agentproto" "purge after another install: nothing deleted"
+
+new_scenario "purge-no-marker"
+mkdir -p "$SCEN/home/.agentproto"
+SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+assert_exists "$SCEN/home/.agentproto" "purge without any marker: nothing deleted"
+
 new_scenario "purge-alone"
 SYS_NODE=22.0.0 run_install "$SCEN" --purge-data
 assert_fail "--purge-data without --uninstall: refused"
