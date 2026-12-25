@@ -2,6 +2,7 @@
 
 ```text
 agentproto approvals panel   [--print]
+agentproto approvals confirm <id>
 agentproto approvals routing ls      [--json] [--principal <p>]
 agentproto approvals routing get     <target> [--principal <p>] [--json]
 agentproto approvals routing set     <target> [--channels <a,b>] [--urgency low|normal|high]
@@ -10,7 +11,7 @@ agentproto approvals routing unset   <target> [--principal <p>] [--json]
 agentproto approvals routing explain <target> [--principal <p>] [--action <a>] [--json]
 ```
 
-Two parts: `panel` opens the approvals panel, and `routing` reads and writes where an approval is delivered.
+Three parts: `panel` opens the approvals panel, `confirm` answers a request to change the approval rules at the terminal, and `routing` reads and writes where an approval is delivered.
 
 ## `panel`
 
@@ -27,6 +28,21 @@ lives in the page's memory only: reloading the page needs this command again.
 The address is shown only when the browser could not be opened, or with `--print` (which opens nothing and prints the address, for another browser on
 this machine). The panel opens on the machine the daemon runs on only. The command is for the operator: it is refused inside an agent session, and by the daemon for any caller that is not the
 operator's own proof. It writes nothing.
+
+## `confirm`
+
+```bash
+agentproto approvals confirm apr_…
+```
+
+Answers a request to change the approval rules (one an agent proposed, or one the panel sent for confirmation) without the phone. The command reads the request,
+shows all of it (the notes the approval page shows first, what it loosens and tightens, whom it replaces, the whole block) and the hash of the request, then asks at the keyboard:
+`yes` approves, `no` refuses, anything else leaves the request waiting. The answer carries the hash it showed, so a request that is not the one on screen is refused.
+The answer goes through the same engine as the phone card, with the same checks on the sealed rules and the configuration copy and the same journal; the first answer wins.
+
+It has no option that answers for you (no `--yes`), reads nothing from a pipe or a file, and is refused inside an agent session; the daemon accepts it only with this machine's
+operator proof (not an anonymous call, a session, an app, a device or a link) and no `Origin`. What the request carries is printed escaped: a rule name cannot hide a line or move the cursor.
+The words an agent wrote come last, after the whole block and just before the hash, with every line behind a `  | ` bar. The command reads the request as strictly as the approval page does (the keys and types it knows, a preview that says it is whole): when something does not fit it says what, and it takes only `no`. It never prints "nothing was written" unless the daemon said so, and it prints a warning an approval carries.
 
 ## `routing`
 

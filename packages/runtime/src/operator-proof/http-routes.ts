@@ -20,6 +20,8 @@ export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
   { method: "POST", path: /^\/approvals\/[^/]+\/decision$/, label: "POST /approvals/:id/decision", act: "approval_card_decision" },
   // An adapter channel (Telegram, signed link) carries its own proof: the channel's shared secret or the link session.
   { method: "POST", path: /^\/approvals\/[^/]+\/decision\/[^/]+$/, label: "POST /approvals/:id/decision/:channel", act: "approval_card_decision", proven: true },
+  // A rules change answered at the terminal. The gate holds the body and hands it to the route whole, and the route judges the operator's proof once it has read it (`approvals/rules-change/confirm-route.ts`).
+  { method: "POST", path: /^\/approvals\/rules\/request\/[^/]+\/decision$/, label: "POST /approvals/rules/request/:id/decision", act: "approval_card_decision" },
   { method: "POST", path: /^\/permissions\/[^/]+$/, label: "POST /permissions/:id", act: "permission_answer" },
   { method: "PATCH", path: /^\/config$/, label: "PATCH /config", act: "config_write" },
   { method: "POST", path: /^\/sessions(?:\/(?:agent|chat|browser|terminal))?$/, label: "POST /sessions (launch)", act: "operator_launch" },

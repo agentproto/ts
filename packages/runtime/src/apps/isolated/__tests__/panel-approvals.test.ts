@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { isolationInputOf, serveEdge } from "../../../http/edge.js"
 import { ANTIGRAVITY_PROFILE_TOOLS } from "../../../tools/tool-profiles.js"
-import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_READS, builtinPanelCatalogEntries, makeBuiltinPanelApps, resolveBuiltinPanelUi } from "../../builtin-apps.js"
+import { OWN_ORIGIN_PANEL_APPS, OWN_ORIGIN_PANEL_POSTS, OWN_ORIGIN_PANEL_READS, builtinPanelCatalogEntries, makeBuiltinPanelApps, resolveBuiltinPanelUi } from "../../builtin-apps.js"
 import { installIsolation, installRefusal } from "../reach.js"
 import { labelOfApp, readIsolationSetting } from "../settings.js"
 
@@ -29,7 +29,7 @@ function ask(host: string, path: string, headers: Record<string, string> = {}, m
 describe("the approvals panel", () => {
   it("is the one required panel, with exactly its three declared reads, and every declared read belongs to a required panel", () => {
     expect(OWN_ORIGIN_PANEL_APPS).toEqual([ID])
-    expect(OWN_ORIGIN_PANEL_READS).toEqual({ [ID]: ["/approvals/inbox", "/approvals/rules", "/approvals/rules/preview"] })
+    expect(OWN_ORIGIN_PANEL_READS).toEqual({ [ID]: ["/approvals/inbox", "/approvals/rules", "/approvals/rules/preview", "/approvals/rules/draft"] })
     for (const [id, paths] of Object.entries(OWN_ORIGIN_PANEL_READS)) {
       expect(OWN_ORIGIN_PANEL_APPS).toContain(id)
       for (const p of paths) expect(p).toMatch(/^\/[a-z0-9/_-]+$/)
@@ -67,5 +67,22 @@ describe("the approvals panel", () => {
     for (const p of ["/approvals/rules", "/approvals/rules/preview", "/approvals/rules/grant"]) expect(ask(host, p, same, "POST"), `POST ${p}`).toMatchObject({ served: true, status: 403 })
     // The usual host is not changed by the panel: the inbox read is not the edge's to answer there.
     expect(ask(`127.0.0.1:${PORT}`, "/approvals/inbox", same)).toEqual({ served: false })
+  })
+  it("takes the panel's three declared POST calls from its own origin only, and a read of their state with the same-origin proof", () => {
+    const host = `${labelOfApp(ID)}.localhost:${PORT}`
+    const mine = `http://${host}`
+    const same = { "sec-fetch-site": "same-origin" }
+    expect(OWN_ORIGIN_PANEL_POSTS).toEqual({ [ID]: ["/approvals/rules/draft", "/approvals/rules/draft/send", "/approvals/rules/draft/cancel"] })
+    for (const p of OWN_ORIGIN_PANEL_POSTS[ID]!) expect(ask(host, p, { origin: mine }, "POST"), `POST ${p}`).toEqual({ served: false })
+    for (const origin of [undefined, "http://evil.localhost:4711", "null", "http://127.0.0.1:4711", `${mine}.evil.test`]) {
+      for (const p of OWN_ORIGIN_PANEL_POSTS[ID]!) expect(ask(host, p, origin === undefined ? same : { origin }, "POST"), `${origin} ${p}`).toMatchObject({ served: true, status: 403 })
+    }
+    expect(ask(host, "/approvals/rules/draft", same)).toEqual({ served: false })
+    // Only the exact paths, and only the method each was declared for.
+    for (const p of ["/approvals/rules/draft/", "/approvals/rules/draft/x", "/approvals/rules/draft/send/", "/approvals/Rules/draft"]) expect(ask(host, p, { origin: mine }, "POST"), p).toMatchObject({ served: true, status: 403 })
+    for (const p of ["/approvals/rules/draft/send", "/approvals/rules/draft/cancel"]) expect(ask(host, p, same), `GET ${p}`).toMatchObject({ served: true, status: 403 })
+    for (const m of ["PUT", "DELETE", "PATCH"]) expect(ask(host, "/approvals/rules/draft", { origin: mine }, m), m).toMatchObject({ served: true, status: 403 })
+    // The usual host is not changed: the edge leaves it to the handler, which refuses it there (`panel_only`).
+    expect(ask(`127.0.0.1:${PORT}`, "/approvals/rules/draft", { origin: mine }, "POST")).toEqual({ served: false })
   })
 })

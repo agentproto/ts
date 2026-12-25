@@ -84,7 +84,14 @@ export const OWN_ORIGIN_PANEL_APPS: readonly string[] = [APPROVALS_PANEL_APP_ID]
  * in the path) the edge lets through for it (`http/edge.ts`). Nothing else is served there, and no write. The list of an id that is not in
  * `OWN_ORIGIN_PANEL_APPS` is never read.
  */
-export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>> = { [APPROVALS_PANEL_APP_ID]: ["/approvals/inbox", "/approvals/rules", "/approvals/rules/preview"] }
+export const OWN_ORIGIN_PANEL_READS: Readonly<Record<string, readonly string[]>> = { [APPROVALS_PANEL_APP_ID]: ["/approvals/inbox", "/approvals/rules", "/approvals/rules/preview", "/approvals/rules/draft"] }
+
+/**
+ * The calls a panel of `OWN_ORIGIN_PANEL_APPS` may make with POST on its own host, outside `/apps/<id>/…`: its app id, then the EXACT paths. The edge lets
+ * one through only from the panel's own origin (a browser sets `Origin` on a POST and a page cannot forge it), and the route behind it asks for the panel's
+ * read grant. None of them writes a rule: they prepare a draft, send it for confirmation elsewhere, and cancel what the same grant sent.
+ */
+export const OWN_ORIGIN_PANEL_POSTS: Readonly<Record<string, readonly string[]>> = { [APPROVALS_PANEL_APP_ID]: ["/approvals/rules/draft", "/approvals/rules/draft/send", "/approvals/rules/draft/cancel"] }
 
 export interface BuiltinPanelAppsOps {
   listSessions(filter?: "running" | "all"): SessionDescriptor[]

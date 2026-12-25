@@ -181,7 +181,8 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "`{ id, status, changes }`, or `{ error, message }` with `error` `identity_required`, `rules_unreadable`, `seal_corrupt`, `config_unreadable` or `proposal_open` (with `approvalId`); the engine's own refusal code is returned the same way, and `approvals engine not available` when there is no engine.",
       pitfalls: [
         "Send the whole block: there is no partial change. The request is bound to that exact block and to the sealed rules it starts from; if the seal moved before the owner answered, the yes writes nothing and the record says `seal_changed` (or `copy_changed` when the unsealed rules in the configuration changed).",
-        "The owner answers in person, on the approval page that shows the whole change; a short card cannot approve it. A delegate, a rule or an `allow` never answers it.",
+        "The owner answers in person, on the approval page that shows the whole change; a short card cannot approve it. A delegate, a rule or an `allow` never answers it. The operator can also answer it at the terminal, with `agentproto approvals confirm <id>`, which shows all of it and asks at the keyboard; this works even when no owner is declared on a phone channel. No session can answer by either way.",
+        "When nothing is sealed yet, the page says first (in the preview's `notes`) that a first seal changes the answer for every call no rule names: a first block is decided whole.",
         "Only a session whose operator the daemon attested can propose, and one identity has one proposal open: cancel it with `approval_cancel` to replace it.",
       ],
       aip: [7],
