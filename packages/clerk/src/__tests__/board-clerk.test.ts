@@ -522,7 +522,7 @@ describe("the board arm in the configuration", () => {
 
   it("replaces the inherited routine arm (the arms are exclusive)", () => {
     const agent = parseAgentClerkHook({ hooks: { clerk: { run: { board: { boardId: "pm:sarah" } } } } })
-    const resolved = resolveClerkHookConfig({ agent })
+    const resolved = resolveClerkHookConfig({ daemon: { run: { routine: "session-steward-hourly" } }, agent })
     expect(resolved.config.run.routine).toBeUndefined()
     expect(resolved.config.run.board).toEqual({ boardId: "pm:sarah" })
     expect(resolved.sources.run).toBe("agent")
@@ -553,13 +553,24 @@ describe("the board arm is off unless asked for", () => {
   it("is not part of the built-in defaults, nor of a configuration that never names it", () => {
     expect(CLERK_HOOK_DEFAULTS.enabled).toBe(false)
     expect(CLERK_HOOK_DEFAULTS.run).toEqual({})
-    const existing = {
+    // A level that names an arm replaces the arm below it (the arms are exclusive):
+    // the workspace's command wins over the daemon's routine, and no board appears.
+    const overridden = resolveClerkHookConfig({
       daemon: parseClerkHookLevel({ enabled: true, run: { routine: "session-steward-hourly" } }),
       workspace: parseClerkHookLevel({ run: { command: "echo", args: ["x"], timeoutMs: 5 } }),
-    }
-    const resolved = resolveClerkHookConfig(existing).config
-    expect(resolved.run.board).toBeUndefined()
-    expect(resolved.run.routine).toBe("session-steward-hourly")
+    }).config
+    expect(overridden.run.board).toBeUndefined()
+    expect(overridden.run.routine).toBeUndefined()
+    expect(overridden.run.command).toBe("echo")
+    expect(overridden.run.args).toEqual(["x"])
+    expect(overridden.run.timeoutMs).toBe(5)
+    // Only the daemon names the routine: it is kept, and still no board.
+    const kept = resolveClerkHookConfig({
+      daemon: parseClerkHookLevel({ enabled: true, run: { routine: "session-steward-hourly" } }),
+    }).config
+    expect(kept.run.routine).toBe("session-steward-hourly")
+    expect(kept.run.board).toBeUndefined()
+    expect(kept.run.command).toBeUndefined()
     expect(resolveClerkHookConfig({}).config).toEqual(CLERK_HOOK_DEFAULTS)
   })
 
