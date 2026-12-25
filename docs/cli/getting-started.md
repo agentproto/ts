@@ -18,8 +18,9 @@ irm https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/insta
 
 The script installs Node.js if you do not have it, then the CLI, then starts
 the daemon in the background. On macOS and Linux it needs neither Homebrew nor
-sudo. [What the install script does](#what-the-install-script-does) lists every
-change and how to undo it. Open a new terminal when it is done.
+sudo, and [`--uninstall`](#what-the-install-script-does) removes what it
+installed; the Windows script has no uninstall option. Open a new terminal when
+it is done.
 
 Its closing `agentproto doctor` marks `Registered workspaces` and
 `Agent harnesses` with `✗` on a new machine: they are the next steps, not
@@ -31,8 +32,9 @@ If you already have Node.js 20.9 or newer and prefer npm, run
 
 ## Try it for free
 
-OpenCode can use free models with no account and no API key. In a new
-terminal:
+OpenCode can use free models with no account and no API key. The daemon must be
+running: the install script starts it, and with npm you start it yourself
+([step 3](#3-start-the-daemon)). In a new terminal:
 
 ```bash
 agentproto install opencode        # answer No if it offers to sign in
@@ -281,17 +283,7 @@ expected a login there.
 
 Two bootstrap scripts take a fresh machine to a working agentproto (Node
 check/install, the CLI, the daemon, `agentproto doctor`)
-non-interactively:
-
-```bash
-# macOS / linux
-curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
-```
-
-```powershell
-# Windows 10/11 (PowerShell 5.1+)
-irm https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.ps1 | iex
-```
+non-interactively. The commands are in [Install](#install).
 
 Both are idempotent (safe to run twice, never downgrade an existing valid
 Node) and print the manual command on every failure path. They do not install
