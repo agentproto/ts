@@ -212,3 +212,53 @@ describe("app pack --release --entry", () => {
     expect(existsSync(join(cwd, "shop-app-2.0.1.entry.json"))).toBe(true)
   })
 })
+
+describe("app pack --entry paid options (experimental)", () => {
+  const buy = "https://shop.example.test/buy"
+
+  async function packWith(extra: string[]) {
+    const root = await mktmp()
+    const appDir = await buildFixture(root)
+    const outDir = join(root, "dist")
+    const res = await runPack([appDir, "--release", "--entry", "--out", outDir, ...extra])
+    return { res, outDir }
+  }
+
+  it("writes a paid entry with both options", async () => {
+    const { res, outDir } = await packWith(["--purchase-url", buy, "--released-at", "2026-12-01"])
+    expect(res.code).toBe(0)
+    const entry = JSON.parse(await readFile(join(outDir, "shop-app-2.0.1.entry.json"), "utf8"))
+    expect(entry.entitlement).toEqual({ required: true, purchaseUrl: buy })
+    expect(entry.releasedAt).toBe("2026-12-01")
+    expect(entry.license).toEqual({ kind: "paid" })
+  })
+
+  it.each([
+    ["only an address", ["--purchase-url", buy], /--purchase-url needs --released-at/],
+    ["only a date", ["--released-at", "2026-12-01"], /--released-at needs --purchase-url/],
+    ["an unreal date", ["--purchase-url", buy, "--released-at", "2026-02-30"], /--released-at must be/],
+    ["an address with credentials", ["--purchase-url", "https://a@evil.example/", "--released-at", "2026-12-01"], /https address/],
+  ])("refuses %s and writes nothing", async (_name, extra, message) => {
+    const { res, outDir } = await packWith(extra)
+    expect(res.code).toBe(2)
+    expect(res.stderr).toMatch(message)
+    expect(existsSync(outDir)).toBe(false)
+  })
+
+  it("refuses the options without --entry", async () => {
+    const root = await mktmp()
+    const appDir = await buildFixture(root)
+    const res = await runPack([appDir, "--release", "--out", join(root, "dist"), "--purchase-url", buy, "--released-at", "2026-12-01"])
+    expect(res.code).toBe(2)
+    expect(existsSync(join(root, "dist"))).toBe(false)
+  })
+
+  it("without the options writes the free entry", async () => {
+    const { res, outDir } = await packWith([])
+    expect(res.code).toBe(0)
+    const entry = JSON.parse(await readFile(join(outDir, "shop-app-2.0.1.entry.json"), "utf8"))
+    expect(entry.license).toEqual({ kind: "free" })
+    expect(entry.entitlement).toBeUndefined()
+    expect(entry.releasedAt).toBeUndefined()
+  })
+})

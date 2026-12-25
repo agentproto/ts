@@ -24,6 +24,7 @@ import { fetchHttpsAllTheWay } from "./https-only-fetch.js"
 import type { AppSource } from "./registry.js"
 
 export type { AppSource, EntitlementKey }
+export { normalizeHttpsUrl as normalizeCatalogUrl, parseReleaseDate, readEntitlementKeys }
 
 export type AppPlacement = "local" | "box" | "any" | "split"
 
@@ -99,7 +100,7 @@ export interface AppCatalogEntitlement {
 /** Fields shared by a paid installable entry and a showcase. */
 export interface AppCatalogPaidFields {
   entitlement?: AppCatalogEntitlement
-  /** Release date of this version: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`.
+  /** Release date of this version: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS[.sss]Z`.
    *  What an entitlement's update window is compared with (`coversRelease`);
    *  without it a version is not covered. */
   releasedAt?: string
@@ -288,7 +289,7 @@ export function paidEntryProblems(entry: Pick<AppCatalogPaidFields, "entitlement
     return [`${entry.appId}: a paid entry needs releasedAt, or no entitlement covers its version`]
   }
   return parseReleaseDate(entry.releasedAt) === undefined
-    ? [`${entry.appId}: releasedAt "${entry.releasedAt}" is not YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ, so no entitlement covers its version`]
+    ? [`${entry.appId}: releasedAt "${entry.releasedAt}" is not YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS[.sss]Z, so no entitlement covers its version`]
     : []
 }
 

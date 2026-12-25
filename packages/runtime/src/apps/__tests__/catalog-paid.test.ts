@@ -77,6 +77,10 @@ describe("paid entries", () => {
     expect(paidEntryProblems({ ...paid, releasedAt })).toHaveLength(1)
   })
 
+  it("says in its message that fractional seconds are accepted", () => {
+    expect(paidEntryProblems({ ...paid, releasedAt: "soon" })[0]).toContain("YYYY-MM-DDTHH:MM:SS[.sss]Z")
+  })
+
   it.each([["2026-12-01"], ["2026-12-01T10:00:00Z"], ["2026-12-01T10:00:00.250Z"]])("accepts the release date %s", releasedAt => {
     expect(paidEntryProblems({ ...paid, releasedAt })).toEqual([])
   })

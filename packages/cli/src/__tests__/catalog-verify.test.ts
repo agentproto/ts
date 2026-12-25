@@ -298,3 +298,96 @@ describe("catalog verify", () => {
     expect(res.stdout).toContain("0 entries verified")
   })
 })
+
+describe("catalog verify: paid entries and showcases (experimental)", () => {
+  const paid = { required: true, purchaseUrl: "https://shop.example.test/buy" }
+  const reserved = (entry: Record<string, unknown>) => ({
+    ...entry,
+    license: { kind: "paid" },
+    entitlement: paid,
+    releasedAt: "2026-12-01",
+    source: { ...(entry.source as object), url: "https://shop.example.test/reserved.agentapp" },
+  })
+
+  function stubStatus(status: number) {
+    const fetchMock = vi.fn(async () => new Response("no", { status }))
+    vi.stubGlobal("fetch", fetchMock)
+    return fetchMock
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each([[401], [403]])("reports a reserved bundle answering %i as not checked, exit 3", async status => {
+    const root = await mktmp()
+    const { entry } = await packFixture(root)
+    const file = await writeEntry(root, "reserved.json", reserved(entry))
+    stubStatus(status)
+    const res = await runVerify([file])
+    expect(res.code).toBe(3)
+    expect(res.stderr).toContain("UNCHECKED")
+    expect(res.stderr).toContain("entitlement required")
+    expect(res.stdout).toContain("SKIP")
+  })
+
+  it("--json marks the report unchecked and still exits 3", async () => {
+    const root = await mktmp()
+    const { entry } = await packFixture(root)
+    const file = await writeEntry(root, "reserved.json", reserved(entry))
+    stubStatus(401)
+    const res = await runVerify([file, "--json"])
+    expect(res.code).toBe(3)
+    const report = JSON.parse(res.stdout)
+    expect(report.ok).toBe(false)
+    expect(report.unchecked).toBe(true)
+  })
+
+  it("a failure elsewhere wins over unchecked: exit 1", async () => {
+    const root = await mktmp()
+    const { entry } = await packFixture(root)
+    const reservedFile = await writeEntry(root, "reserved.json", reserved(entry))
+    const broken = await writeEntry(root, "broken.json", { ...entry, appId: "broken", source: { ...(entry.source as object), url: "http://insecure.example.test/x.agentapp" } })
+    stubStatus(401)
+    expect((await runVerify([reservedFile, broken, "--json"])).code).toBe(1)
+  })
+
+  it("a 401 on a free entry is an ordinary failure, exit 1", async () => {
+    const root = await mktmp()
+    const { entry } = await packFixture(root)
+    const file = await writeEntry(root, "free.json", { ...entry, source: { ...(entry.source as object), url: "https://shop.example.test/free.agentapp" } })
+    stubStatus(401)
+    expect((await runVerify([file])).code).toBe(1)
+  })
+
+  it("a 500 on a reserved bundle is a failure, not 'unchecked'", async () => {
+    const root = await mktmp()
+    const { entry } = await packFixture(root)
+    const file = await writeEntry(root, "reserved.json", reserved(entry))
+    stubStatus(500)
+    expect((await runVerify([file])).code).toBe(1)
+  })
+
+  it("flags a paid entry without a readable release date", async () => {
+    const root = await mktmp()
+    const { entry, bundle } = await packFixture(root)
+    const file = await writeEntry(root, "late.json", { ...reserved(entry), releasedAt: "2026-02-30" })
+    const res = await runVerify([file, "--offline-file", `verify-app=${bundle}`])
+    expect(res.code).toBe(1)
+    expect(res.stderr).toContain("releasedAt")
+  })
+
+  it("downloads nothing for a showcase", async () => {
+    const root = await mktmp()
+    const fetchMock = stubStatus(500)
+    const file = await writeEntry(root, "showcase.json", {
+      appId: "@acme/reports",
+      publisherCatalogUrl: "https://shop.example.test/catalog.json",
+      entitlement: paid,
+    })
+    const res = await runVerify([file])
+    expect(res.code).toBe(0)
+    expect(res.stdout).toContain("[ok] showcase")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})

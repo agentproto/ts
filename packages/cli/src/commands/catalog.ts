@@ -28,7 +28,9 @@ import {
   catalogEntryReplaces,
   CATALOG_LISTING_LIMITS,
   compareCatalogVersions,
+  paidEntryProblems,
   type AppCatalogEntry,
+  type AppCatalogShowcase,
 } from "@agentproto/runtime/app-catalog"
 import { downloadTo, DOWNLOAD_MAX_BYTES } from "@agentproto/runtime/app-remote-install"
 import {
@@ -38,6 +40,7 @@ import {
   serializeCatalogDocument,
 } from "@agentproto/runtime/first-party-catalog-gen"
 
+import { isShowcaseShape, readBaseExtras, readShowcase, type BaseExtras } from "../catalog-document-extras.js"
 import { collectAppFindings } from "./app-init.js"
 import { checkMediaBytes, listingIssues } from "../app-store-listing.js"
 
@@ -66,6 +69,11 @@ catalog); the same appId twice among the given entries is an error.
 build output (deterministic): { schema: "app-catalog/v1", generatedAt,
 entries } sorted by appId, 2-space indent, trailing newline. generatedAt is
 kept from --base when no entry changed, so a no-op build produces no diff.
+(experimental) --base also carries its \`keys\`, \`latestCoveredUrl\` and showcases
+(entries with no source) as written. A key that is not a well-formed public
+key, an extra member in a key (a private key is never accepted) or a bad
+latestCoveredUrl fails the build instead of being dropped. A showcase file is
+accepted like an entry file.
 
 build --check: write nothing; exit 1 when --out differs from the result
 (ignoring generatedAt).
@@ -80,7 +88,10 @@ has the same id as appId and version as source.version, that it carries no
 ui.build, and that the unpacked app passes \`app validate\`. git sources are
 refused (the public catalog is bundles only) unless --allow-git.
 verify exits 1 at the first failing entry by default; --json prints the
-full per-entry report instead. --offline-file <appId>=<path.agentapp>
+full per-entry report instead. (experimental) A paid entry (entitlement
+required) whose bundle answers HTTP 401 or 403 is reported "not checked,
+entitlement required" (no entitlement is sent): exit 3 when nothing else
+failed, never 0. A showcase (no package) is never downloaded. --offline-file <appId>=<path.agentapp>
 substitutes a local bundle for the download (testing without network).
 verify also checks the store listing: tagline, longDescription, categories
 and alt text limits, https URLs, and each icon/screenshot's format and
@@ -90,6 +101,8 @@ https://raw.githubusercontent.com/agentproto/apps/main/ to its checkout so
 media added by a pull request verify before they are merged.`
 
 interface BuildOutcome {
+  /** Installable entries only (what `--emit-ts` renders). */
+  entries: AppCatalogEntry[]
   doc: ReturnType<typeof buildCatalogDocument>
   warnings: string[]
   changed: boolean
@@ -97,15 +110,17 @@ interface BuildOutcome {
 
 /** Load + validate a catalog document from disk. A missing file is an
  *  empty base (as specified); a malformed one is a hard error. */
-async function loadBase(path: string): Promise<{ entries: AppCatalogEntry[]; generatedAt?: string }> {
+async function loadBase(
+  path: string,
+): Promise<{ entries: AppCatalogEntry[]; showcases: AppCatalogShowcase[]; extras: BaseExtras; generatedAt?: string }> {
   let raw: string
   try {
     raw = await readFile(path, "utf8")
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { entries: [] }
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { entries: [], showcases: [], extras: {} }
     throw new Error(`cannot read base catalog ${path}: ${(err as Error).message}`)
   }
-  let parsed: { schema?: unknown; generatedAt?: unknown; entries?: unknown }
+  let parsed: { schema?: unknown; generatedAt?: unknown; entries?: unknown; keys?: unknown; latestCoveredUrl?: unknown }
   try {
     parsed = JSON.parse(raw)
   } catch (err) {
@@ -114,8 +129,14 @@ async function loadBase(path: string): Promise<{ entries: AppCatalogEntry[]; gen
   if (typeof parsed !== "object" || parsed === null || !Array.isArray(parsed.entries)) {
     throw new Error(`base catalog ${path}: expected { entries: [...] }`)
   }
+  const extras = readBaseExtras(path, parsed)
   const entries: AppCatalogEntry[] = []
+  const showcases: AppCatalogShowcase[] = []
   for (let i = 0; i < parsed.entries.length; i++) {
+    if (isShowcaseShape(parsed.entries[i])) {
+      showcases.push(readShowcase(parsed.entries[i], `base catalog ${path}: entries[${i}]`))
+      continue
+    }
     const res = AppCatalogEntrySchema.safeParse(parsed.entries[i])
     if (!res.success) {
       const detail = res.error.issues.map((iss) => `${iss.path.join(".")}: ${iss.message}`).join("; ")
@@ -125,6 +146,8 @@ async function loadBase(path: string): Promise<{ entries: AppCatalogEntry[]; gen
   }
   return {
     entries,
+    showcases,
+    extras,
     ...(typeof parsed.generatedAt === "string" ? { generatedAt: parsed.generatedAt } : {}),
   }
 }
@@ -160,7 +183,10 @@ async function collectEntryPaths(args: readonly string[]): Promise<string[]> {
   return paths
 }
 
-async function readEntry(path: string): Promise<AppCatalogEntry> {
+/** An entry file: an installable entry, or (experimental) a showcase. */
+type EntryFile = { kind: "entry"; entry: AppCatalogEntry } | { kind: "showcase"; showcase: AppCatalogShowcase }
+
+async function readEntry(path: string): Promise<EntryFile> {
   let raw: string
   try {
     raw = await readFile(path, "utf8")
@@ -173,17 +199,18 @@ async function readEntry(path: string): Promise<AppCatalogEntry> {
   } catch (err) {
     throw new Error(`entry ${path} is not valid JSON: ${(err as Error).message}`)
   }
+  if (isShowcaseShape(parsed)) return { kind: "showcase", showcase: readShowcase(parsed, `entry ${path}`) }
   const res = AppCatalogEntrySchema.safeParse(parsed)
   if (!res.success) {
     const detail = res.error.issues.map((iss) => `${iss.path.join(".")}: ${iss.message}`).join("; ")
     throw new Error(`entry ${path} invalid (${detail})`)
   }
-  return res.data
+  return { kind: "entry", entry: res.data }
 }
 
 /** Entries equal ignoring nothing (both sides validated, key order may
  *  differ -- compare canonically). */
-function entriesEqual(a: readonly AppCatalogEntry[], b: readonly AppCatalogEntry[]): boolean {
+function entriesEqual(a: readonly { appId: string }[], b: readonly { appId: string }[]): boolean {
   return canonical(sortForCompare(a)) === canonical(sortForCompare(b))
 }
 
@@ -201,7 +228,7 @@ function canonical(value: unknown): string {
   return JSON.stringify(value)
 }
 
-function sortForCompare(entries: readonly AppCatalogEntry[]): AppCatalogEntry[] {
+function sortForCompare<T extends { appId: string }>(entries: readonly T[]): T[] {
   return [...entries].sort((x, y) => (x.appId < y.appId ? -1 : x.appId > y.appId ? 1 : 0))
 }
 
@@ -212,28 +239,50 @@ async function build(
     generatedAt?: string
   },
 ): Promise<BuildOutcome> {
-  const base = opts.base !== undefined ? await loadBase(opts.base) : { entries: [] }
+  const base: Awaited<ReturnType<typeof loadBase>> =
+    opts.base !== undefined ? await loadBase(opts.base) : { entries: [], showcases: [], extras: {} }
   const paths = await collectEntryPaths(entryArgs)
   const incoming: AppCatalogEntry[] = []
-  for (const p of paths) incoming.push(await readEntry(p))
+  const incomingShowcases: AppCatalogShowcase[] = []
+  const kinds: Array<"entry" | "showcase"> = []
+  for (const p of paths) {
+    const file = await readEntry(p)
+    kinds.push(file.kind)
+    if (file.kind === "entry") incoming.push(file.entry)
+    else incomingShowcases.push(file.showcase)
+  }
   // The given inputs are the WHOLE catalog when no --base: the same appId
   // twice among them is a mistake (which file would win?), not a merge.
   const seen = new Map<string, string>()
-  for (let i = 0; i < incoming.length; i++) {
-    const e = incoming[i]
+  let ie = 0
+  let is = 0
+  for (let i = 0; i < paths.length; i++) {
     const p = paths[i]
-    if (e === undefined || p === undefined) continue
-    const prev = seen.get(e.appId)
+    const appId = kinds[i] === "entry" ? incoming[ie++]?.appId : incomingShowcases[is++]?.appId
+    if (appId === undefined || p === undefined) continue
+    const key = `${kinds[i]}:${appId}`
+    const prev = seen.get(key)
     if (prev !== undefined) {
-      throw new Error(`duplicate appId '${e.appId}' in the given entries (${prev} and ${p})`)
+      throw new Error(`duplicate appId '${appId}' in the given entries (${prev} and ${p})`)
     }
-    seen.set(e.appId, p)
+    seen.set(key, p)
   }
   const { entries, skipped } = mergeCatalogEntries(base.entries, incoming, compareCatalogVersions)
   const warnings = [...skipped.values()].map((w) => `agentproto catalog build: ${w}`)
-  const changed = !entriesEqual(entries, base.entries)
+  // A showcase is replaced by the incoming showcase of the same app; the base's
+  // others are carried unchanged.
+  const replaced = new Set(incomingShowcases.map((x) => x.appId))
+  const showcases = [...base.showcases.filter((x) => !replaced.has(x.appId)), ...incomingShowcases]
+  const changed =
+    !entriesEqual(entries, base.entries) ||
+    canonical(sortForCompare(showcases)) !== canonical(sortForCompare(base.showcases))
   const generatedAt = opts.generatedAt ?? (changed ? new Date().toISOString() : (base.generatedAt ?? new Date().toISOString()))
-  return { doc: buildCatalogDocument(entries, generatedAt), warnings, changed }
+  return {
+    entries,
+    doc: buildCatalogDocument(entries, generatedAt, { ...base.extras, showcases }),
+    warnings,
+    changed,
+  }
 }
 
 /** `agentproto catalog build ...` / `agentproto catalog verify ...` */
@@ -328,10 +377,12 @@ export async function runCatalog(args: readonly string[]): Promise<number> {
     let same = false
     if (existingRaw !== undefined) {
       try {
-        const existing = JSON.parse(existingRaw) as { schema?: unknown; entries?: unknown }
+        const existing = JSON.parse(existingRaw) as { schema?: unknown; entries?: unknown; keys?: unknown; latestCoveredUrl?: unknown }
         same =
           existing.schema === outcome.doc.schema &&
-          canonical(existing.entries) === canonical(outcome.doc.entries)
+          canonical(existing.entries) === canonical(outcome.doc.entries) &&
+          canonical(existing.keys) === canonical(outcome.doc.keys) &&
+          canonical(existing.latestCoveredUrl) === canonical(outcome.doc.latestCoveredUrl)
       } catch {
         same = false
       }
@@ -346,7 +397,7 @@ export async function runCatalog(args: readonly string[]): Promise<number> {
 
   await writeFile(out, serialized, "utf8")
   if (emitTs !== undefined) {
-    await writeFile(emitTs, renderFirstPartyCatalogTs(outcome.doc.entries), "utf8")
+    await writeFile(emitTs, renderFirstPartyCatalogTs(outcome.entries), "utf8")
   }
   const count = outcome.doc.entries.length
   process.stdout.write(
@@ -364,6 +415,9 @@ export interface VerifyCheck {
   name: string
   ok: boolean
   detail?: string
+  /** Not a failure and not a success: the check could not be run (a reserved
+   *  bundle answered 401 or 403 and verify sends no entitlement yet). */
+  unchecked?: boolean
 }
 
 /** Per-entry verify report. */
@@ -371,7 +425,32 @@ export interface VerifyReport {
   appId: string
   file: string
   ok: boolean
+  /** True when nothing failed but a check could not be run (`ok` is false). */
+  unchecked?: boolean
   checks: VerifyCheck[]
+}
+
+/** Exit codes of `catalog verify`: 0 verified, 1 a check failed (the existing
+ *  code for every failure), 2 usage error (as everywhere in this CLI), 3 a
+ *  reserved bundle could not be checked. 3 is its own value so a script can
+ *  tell "not checked, needs an entitlement" from a broken bundle (1) and from
+ *  a success (0); it is still non-zero, so a pipeline never reads an unchecked
+ *  bundle as verified. A failure (1) wins over unchecked (3). */
+export const VERIFY_EXIT_UNCHECKED = 3
+
+/** The download of a reserved bundle was refused for want of a right.
+ *  Reads the status out of `downloadTo`'s message ("... failed: HTTP 401"),
+ *  which is fragile on purpose for now: a typed error from the download code
+ *  will replace this text match when that code changes. */
+function isEntitlementRefusal(message: string): boolean {
+  return /failed: HTTP (401|403)$/.test(message)
+}
+
+/** The report of one entry, from its checks. */
+function reportOf(appId: string, file: string, checks: VerifyCheck[]): VerifyReport {
+  const failed = checks.some((c) => !c.ok && c.unchecked !== true)
+  const unchecked = !failed && checks.some((c) => c.unchecked === true)
+  return { appId, file, ok: !failed && !unchecked, ...(unchecked ? { unchecked: true } : {}), checks }
 }
 
 const check = (name: string, ok: boolean, detail?: string): VerifyCheck => ({
@@ -470,7 +549,7 @@ async function readMedia(url: string, localMedia: LocalMedia, maxBytes: number):
 
 /** The entry's store listing: field limits, then each icon/screenshot's
  *  format and size. Entries without listing fields pass trivially. */
-async function verifyListing(entry: AppCatalogEntry, localMedia: LocalMedia): Promise<VerifyCheck[]> {
+async function verifyListing(entry: AppCatalogEntry | AppCatalogShowcase, localMedia: LocalMedia): Promise<VerifyCheck[]> {
   const issues = listingIssues(entry)
   const checks = [check("listing", issues.length === 0, issues.join("; ") || undefined)]
   const media: Array<{ url: string; kind: "icon" | "screenshot"; label: string }> = [
@@ -530,6 +609,11 @@ async function verifyEntry(
     checks.push(...(await verifyListing(entry, opts.localMedia)))
     checks.push(verifyReplaces(entry))
     checks.push(verifyDependencies(entry))
+    // Paid entries only: a free entry's report is what it always was.
+    if (entry.entitlement !== undefined) {
+      const problems = paidEntryProblems(entry)
+      checks.push(check("paid", problems.length === 0, problems.join("; ") || undefined))
+    }
     if (entry.source.kind === "git") {
       checks.push(
         opts.allowGit
@@ -558,8 +642,18 @@ async function verifyEntry(
           await downloadTo(url, bundle)
           checks.push(check("download", true))
         } catch (err) {
-          checks.push(check("download", false, err instanceof Error ? err.message : String(err)))
-          return { appId: entry.appId, file, ok: false, checks }
+          const message = err instanceof Error ? err.message : String(err)
+          if (entry.entitlement?.required === true && isEntitlementRefusal(message)) {
+            checks.push({
+              name: "download",
+              ok: false,
+              unchecked: true,
+              detail: `not checked, entitlement required: ${message}; verify sends no entitlement`,
+            })
+          } else {
+            checks.push(check("download", false, message))
+          }
+          return reportOf(entry.appId, file, checks)
         }
       }
       try {
@@ -571,7 +665,20 @@ async function verifyEntry(
   } catch (err) {
     checks.push(check("verify", false, err instanceof Error ? err.message : String(err)))
   }
-  return { appId: entry.appId, file, ok: checks.every((c) => c.ok), checks }
+  return reportOf(entry.appId, file, checks)
+}
+
+/** A showcase has no package: its listing is checked, nothing is downloaded
+ *  (except listing media, as for any entry). */
+async function verifyShowcase(showcase: AppCatalogShowcase, file: string, localMedia: LocalMedia): Promise<VerifyReport> {
+  const checks: VerifyCheck[] = []
+  try {
+    checks.push(...(await verifyListing(showcase, localMedia)))
+    checks.push(check("showcase", true, "no package: nothing downloaded"))
+  } catch (err) {
+    checks.push(check("verify", false, err instanceof Error ? err.message : String(err)))
+  }
+  return reportOf(showcase.appId, file, checks)
 }
 
 /** `agentproto catalog verify ...` */
@@ -589,9 +696,9 @@ async function runCatalogVerify(
 
   const reports: VerifyReport[] = []
   for (const p of paths) {
-    let entry: AppCatalogEntry
+    let file: EntryFile
     try {
-      entry = await readEntry(p)
+      file = await readEntry(p)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       reports.push({ appId: "?", file: p, ok: false, checks: [check("schema", false, message)] })
@@ -599,9 +706,10 @@ async function runCatalogVerify(
       process.stderr.write(`agentproto catalog verify: FAIL ${message}\n`)
       return 1
     }
-    const report = await verifyEntry(entry, p, opts)
+    const report =
+      file.kind === "showcase" ? await verifyShowcase(file.showcase, p, opts.localMedia) : await verifyEntry(file.entry, p, opts)
     reports.push(report)
-    if (!report.ok && !opts.json) {
+    if (!report.ok && report.unchecked !== true && !opts.json) {
       // Stop at the first failing entry; print the report collected so far.
       printVerifyReports(reports)
       process.stderr.write(`agentproto catalog verify: FAILED (${report.appId})\n`)
@@ -610,14 +718,27 @@ async function runCatalogVerify(
   }
 
   if (opts.json) {
+    const anyFailed = reports.some((r) => !r.ok && r.unchecked !== true)
+    const anyUnchecked = reports.some((r) => r.unchecked === true)
     process.stdout.write(
-      JSON.stringify({ ok: reports.every((r) => r.ok), entries: reports }, null, 2) + "\n",
+      JSON.stringify(
+        { ok: reports.every((r) => r.ok), ...(anyUnchecked ? { unchecked: true } : {}), entries: reports },
+        null,
+        2,
+      ) + "\n",
     )
-    return reports.every((r) => r.ok) ? 0 : 1
+    return anyFailed ? 1 : anyUnchecked ? VERIFY_EXIT_UNCHECKED : 0
   }
 
   printVerifyReports(reports)
-  const failed = reports.filter((r) => !r.ok).length
+  const failed = reports.filter((r) => !r.ok && r.unchecked !== true).length
+  const unchecked = reports.filter((r) => r.unchecked === true).length
+  if (failed === 0 && unchecked > 0) {
+    process.stderr.write(
+      `agentproto catalog verify: ${unchecked} reserved entr${unchecked === 1 ? "y" : "ies"} not checked (entitlement required); the others verified.\n`,
+    )
+    return VERIFY_EXIT_UNCHECKED
+  }
   if (failed > 0) {
     process.stderr.write(`agentproto catalog verify: ${failed} of ${reports.length} entr${reports.length === 1 ? "y" : "ies"} failed.\n`)
     return 1
@@ -628,9 +749,9 @@ async function runCatalogVerify(
 
 function printVerifyReports(reports: readonly VerifyReport[]): void {
   for (const r of reports) {
-    process.stdout.write(`${r.ok ? "ok  " : "FAIL"} ${r.appId} (${r.file})\n`)
+    process.stdout.write(`${r.ok ? "ok  " : r.unchecked === true ? "SKIP" : "FAIL"} ${r.appId} (${r.file})\n`)
     for (const c of r.checks) {
-      const line = `  [${c.ok ? "ok" : "FAIL"}] ${c.name}${c.detail !== undefined ? `: ${c.detail}` : ""}`
+      const line = `  [${c.ok ? "ok" : c.unchecked === true ? "UNCHECKED" : "FAIL"}] ${c.name}${c.detail !== undefined ? `: ${c.detail}` : ""}`
       if (c.ok) process.stdout.write(line + "\n")
       else process.stderr.write(line + "\n")
     }

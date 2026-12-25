@@ -4,7 +4,7 @@
  * the runtime's `AppCatalogEntrySchema` -- never duplicated here.
  */
 
-import { AppCatalogEntrySchema, catalogDependencies, type AppCatalogDependency, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
+import { AppCatalogEntrySchema, catalogDependencies, paidEntryProblems, type AppCatalogDependency, type AppCatalogEntry } from "@agentproto/runtime/app-catalog"
 
 export { catalogDependencies }
 import type { ListingFields } from "./app-store-listing.js"
@@ -49,6 +49,12 @@ export interface CatalogEntryInput {
   listing?: ListingFields
   /** App id(s) this entry supersedes (a renamed app). */
   replaces?: string | string[]
+  /** EXPERIMENTAL. A paid app: where it is bought and the release date of this
+   *  version. Both or neither; with them the entry carries
+   *  `entitlement: { required: true, purchaseUrl }`, `releasedAt` and
+   *  `license: { kind: "paid" }`. Without them the entry is the free entry it
+   *  always was. */
+  paid?: { purchaseUrl: string; releasedAt: string }
 }
 
 /**
@@ -67,11 +73,14 @@ export function buildCatalogEntry(input: CatalogEntryInput): AppCatalogEntry {
     tier: "bundle",
     ...(input.placement !== undefined ? { placement: input.placement } : {}),
     ...(input.publisher !== undefined ? { publisher: input.publisher } : {}),
-    license: { kind: "free" },
+    license: { kind: input.paid !== undefined ? "paid" : "free" },
     ...(input.minAgentprotoVersion !== undefined ? { minAgentprotoVersion: input.minAgentprotoVersion } : {}),
     ...(input.dependencies !== undefined && input.dependencies.length > 0 ? { dependencies: input.dependencies } : {}),
     ...(input.listing ?? {}),
     ...(input.replaces !== undefined ? { replaces: input.replaces } : {}),
+    ...(input.paid !== undefined
+      ? { entitlement: { required: true as const, purchaseUrl: input.paid.purchaseUrl }, releasedAt: input.paid.releasedAt }
+      : {}),
     source: {
       kind: "agentapp",
       url: input.url,
@@ -87,5 +96,7 @@ export function buildCatalogEntry(input: CatalogEntryInput): AppCatalogEntry {
       .join("; ")
     throw new Error(`invalid catalog entry for ${input.appId}: ${detail}`)
   }
+  const problems = paidEntryProblems(parsed.data)
+  if (problems.length > 0) throw new Error(`invalid catalog entry for ${input.appId}: ${problems.join("; ")}`)
   return parsed.data
 }
