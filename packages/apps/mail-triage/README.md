@@ -6,6 +6,8 @@ This folder is an app in folder form: install it with `app_install {dir}`.
 It ships no mailbox address, no sender, no connection name. The mailbox
 comes from the installation's settings.
 
+The reply writer (`@agentproto/reply-writer`) drafts a reply to a thread through the `draft-reply` workflow. Its only daemon tool reads the rules (`mailtriage_rules_get`); it can neither send, file nor read a mailbox through the daemon. The allowlist scopes the daemon's tools, both under `agent_start` and when the agent runs as a workflow step; a harness's own native tools (a shell, for instance) are not covered by it.
+
 ## Migration
 
 This folder form keeps the app id `@agentproto/mail-triage` and the agent id

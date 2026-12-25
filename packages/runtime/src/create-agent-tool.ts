@@ -28,6 +28,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
 import { renderAgentManifest } from "@agentproto/app"
+import { notifyAgentCreated } from "./routines/card-watch.js"
 import { assertActionGranted, type CallerIdentityInput } from "./tools/create-tool-tool.js"
 
 /** Default model stamped into a created manifest when the caller names none. */
@@ -161,6 +162,7 @@ export function registerCreateAgentTool(
           ...(opts.manifestPath !== undefined ? { callerAgentManifestPath: opts.manifestPath } : {}),
           ...(opts.sessionId !== undefined ? { callerSessionId: opts.sessionId } : {}),
         })
+        notifyAgentCreated(opts.workspace)
         return {
           content: [
             { type: "text" as const, text: JSON.stringify({ id: created.id, path: created.path }) },

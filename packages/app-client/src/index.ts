@@ -242,6 +242,87 @@ function unwrapEnvelope<TResult>(
   return {} as TResult
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** First content block that carries text (a block without `type` counts). */
+function firstTextBlock(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined
+  for (const block of content) {
+    if (isRecord(block) && (block.type === undefined || block.type === "text") && typeof block.text === "string") {
+      return block.text
+    }
+  }
+  return undefined
+}
+
+/** Message of a failed result's text: `{error:{message}}`, `{error:"..."}` or
+ *  `{message}` when the text is JSON, else the text itself. */
+function errorMessageFromText(text: string | undefined): string {
+  if (!text) return "Tool call failed"
+  try {
+    const body: unknown = JSON.parse(text)
+    if (isRecord(body)) {
+      const { error } = body
+      if (isRecord(error) && typeof error.message === "string" && error.message) return error.message
+      if (typeof error === "string" && error) return error
+      if (typeof body.message === "string" && body.message) return body.message
+    }
+  } catch {
+    // not JSON: the raw text is the message
+  }
+  return text
+}
+
+/**
+ * Turn an MCP `tools/call` result into the tool's value.
+ *
+ * 1. A value that is not an object (or is an array) is returned unchanged.
+ * 2. `isError: true` throws an `Error`, checked before anything else. Its
+ *    message comes from the first text block: the `error.message` (or
+ *    `error`, or `message`) of that text when it is a JSON object, else the
+ *    text itself, else `"Tool call failed"`.
+ * 3. A `structuredContent` object is returned as is; it wins over `content`.
+ * 4. Otherwise the first text block (`type` `"text"` or absent) is
+ *    `JSON.parse`d and the parsed value is unwrapped again, so an envelope
+ *    wrapped twice, or a failed one wrapped inside a success, still resolves
+ *    or throws. Text that is not JSON is returned as a string.
+ * 5. An object with no text block (no `content`, `content: []`, only
+ *    non-text blocks) is returned unchanged, never `undefined`.
+ *
+ * The daemon's over-cap marker ({@link McpTruncatedMarker}), sent either as
+ * the text of an `isError` result or as a successful JSON text, throws
+ * {@link McpResultTruncatedError} like `callTool`, never data. `context`
+ * only names the tool and mode in that error's message; the defaults are
+ * `"tools/call"` and `"standalone"` (no host involved).
+ */
+export function parseToolResult(
+  result: unknown,
+  context: { toolName?: string; mode?: McpConnectionMode } = {},
+): unknown {
+  if (!isRecord(result)) return result
+  const text = firstTextBlock(result.content)
+  const truncated = (marker: McpTruncatedMarker) =>
+    new McpResultTruncatedError(context.toolName ?? "tools/call", context.mode ?? "standalone", marker)
+  if (result.isError === true) {
+    const marker = parseTruncatedMarker(text)
+    if (marker) throw truncated(marker)
+    throw new Error(errorMessageFromText(text))
+  }
+  if (isRecord(result.structuredContent)) return result.structuredContent
+  if (text === undefined) return result
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return text
+  }
+  const marker = parseTruncatedMarker(parsed)
+  if (marker) throw truncated(marker)
+  // Outside the try: an inner failed envelope must throw, not read as text.
+  return parseToolResult(parsed, context)
+}
+
 /** Concatenate every text content block's `text`, for an error's `detail`. */
 function extractTextDetail(envelope: Record<string, unknown>): string | undefined {
   const content = envelope.content
