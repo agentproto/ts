@@ -187,6 +187,7 @@ Usage:
                                 its parent's, never a token)
                           rm <id>
                           import <origin> <endpoint> [--id <id>] [--label <text>]
+                                 [--replace-copy]
                           set-models <id> <all|allow> [<ids…>]
                           set-enabled <id> <true|false>
                           refresh-models <id> [--json]
