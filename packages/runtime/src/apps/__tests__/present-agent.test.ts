@@ -137,7 +137,7 @@ describe("runOnPresentAgent: which refusals move on", () => {
     return { ran, tried }
   }
 
-  it.each(["agent_spawn_failed", "app_boundary_unenforceable", "auth_source_unresolved"])("%s tries the next harness", async code => {
+  it.each(["agent_spawn_failed", "app_boundary_unenforceable", "app_harness_unsupported", "auth_source_unresolved"])("%s tries the next harness", async code => {
     const { ran, tried } = await attempt(code)
     expect(tried).toEqual(["claude-code", "codex"])
     expect(ran).toMatchObject({ ok: true, harness: "codex" })
@@ -249,13 +249,32 @@ describe("app_run on an agent that imposes nothing", () => {
 
   it("a preferred harness that cannot start for an app is skipped, and the result says so", async () => {
     const { ran, started } = await run({
-      deps: machine({ presets: [preset("hermes")], found: [CLAUDE_LOGIN] }),
-      installed: { hermes: "Operation not permitted", "claude-code": true },
+      deps: machine({ presets: [preset("opencode")], found: [CLAUDE_LOGIN] }),
+      installed: { opencode: "Operation not permitted", "claude-code": true },
     })
-    expect(started).toEqual(["hermes", "claude-code"])
+    expect(started).toEqual(["opencode", "claude-code"])
     expect(ran.harness).toBe("claude-code")
     expect(ran.sessions).toHaveLength(1)
-    expect(ran.sessions[0].harnessReason).toMatch(/^signed in to Claude Code; skipped hermes: did not start: .*Operation not permitted/)
+    expect(ran.sessions[0].harnessReason).toMatch(/^signed in to Claude Code; skipped opencode: did not start: .*Operation not permitted/)
+  })
+
+  it("Hermes as the default preset is skipped without being started, and the result says why", async () => {
+    const { ran, started } = await run({
+      deps: machine({ presets: [preset("hermes")], found: [CLAUDE_LOGIN] }),
+      installed: { hermes: true, "claude-code": true },
+    })
+    expect(started).toEqual(["claude-code"])
+    expect(ran.sessions[0]).toMatchObject({ harness: "claude-code" })
+    expect(ran.sessions[0].harnessReason).toMatch(/^signed in to Claude Code; skipped hermes: .*app sessions do not run on harness "hermes"/)
+  })
+
+  it("Hermes named by the call is refused with what to do, and no other harness is used", async () => {
+    const { ran, started } = await run({
+      deps: machine({ found: [CLAUDE_LOGIN] }), installed: { hermes: true, "claude-code": true }, args: { harness: "hermes" },
+    })
+    expect(started).toEqual([])
+    expect(ran.sessions).toEqual([])
+    expect(ran.errors[0].error).toMatch(/app sessions do not run on harness "hermes".*Choose another agent/)
   })
 
   it("a default preset on a missing profile stops the run instead of using another account", async () => {

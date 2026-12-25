@@ -23,6 +23,7 @@
 
 import { carriedAccessSlot, slotRef } from "../accounts/slots.js"
 import { boundaryFromMeta } from "../apps/boundary.js"
+import { APP_HARNESS_UNSUPPORTED, recordedAppHarnessMessage } from "../harness-slug-hint.js"
 import { buildContextCheckpoint, persistCheckpoint, renderCheckpointPrompt } from "./context-checkpoint.js"
 import type { ContextCheckpoint } from "./context-checkpoint.js"
 import type { CheckpointSources, HandoffAsker } from "./checkpoint-extract.js"
@@ -469,6 +470,11 @@ async function continueAgentSessionFreshOnce(
     throw new Error(`Session ${prev.id} has no resolved context continuity policy`)
   }
 
+  // Refused before the source is asked for its notes and a checkpoint is written.
+  const adapter = opts.harness ?? opts.adapter ?? prev.harness ?? prev.adapterSlug ?? "claude-code"
+  const appHarness = recordedAppHarnessMessage(adapter, prev.meta)
+  if (appHarness) throw new ContinueFreshSpawnError(APP_HARNESS_UNSUPPORTED, `Cannot continue session ${prev.id} fresh: ${appHarness}`)
+
   const contextPct = computeContextPct(prev.contextSize, prev.contextUsed, prev.model) ?? policy.continueFreshAtPct
   const checkpoint = await buildContextCheckpoint(prev, {
     contextPct,
@@ -485,8 +491,8 @@ async function continueAgentSessionFreshOnce(
   // Cross-harness handoff (SPEC gap #5): each axis below is independently
   // overridable — omitted falls back to `prev`'s own value, exactly like
   // `session_restart`'s override axes. `harness` is canonical and `adapter`
-  // its deprecated alias: `harness ?? adapter`, then the prior session's.
-  const adapter = opts.harness ?? opts.adapter ?? prev.harness ?? prev.adapterSlug ?? "claude-code"
+  // its deprecated alias: `harness ?? adapter`, then the prior session's
+  // (`adapter`, resolved above).
   const harness = adapter
   const model = opts.model ?? prev.model
   // A session that asked for an account slot keeps asking for it while the
@@ -729,6 +735,8 @@ export async function validateHandoffSpawnEligibility(
   // ladder; an unresolvable target fails identically here.
   const removed = removedHarnessRefusal(opts.harness)
   if (removed) return removed
+  const appHarness = recordedAppHarnessMessage(opts.harness, prev.meta)
+  if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
   const resolved = await deps.resolveAgentAdapter(opts.harness)
   if (!resolved) return adapterNotResolvedRefusal(opts.harness, deps.listAgentAdapters)
 

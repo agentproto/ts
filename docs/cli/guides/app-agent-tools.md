@@ -272,6 +272,12 @@ carries the chosen `harness` and a `harnessReason`, which also names what was
 skipped. If nothing starts, the error says what to sign in to or store.
 Credentials are only checked for presence; no token is copied or logged.
 
+App sessions do not run on Hermes for now, because a Hermes session shares state
+from the user's own Hermes home. An app or a workflow step that names it gets an
+error asking for another agent, and a default Hermes preset is skipped for the
+next harness. Support returns once an app session gets its own state. Hermes
+sessions you start yourself are not affected.
+
 Naming any harness, model or account, in the AGENT.md or in the call, turns
 this off and keeps the resolution described above. An adapter that reads the
 AGENT.md itself (`mastra-agent`) is never chosen, because it needs a real model

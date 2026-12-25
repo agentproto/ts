@@ -859,7 +859,7 @@ export type SpawnAgentSessionResult =
         | "app_boundary_cwd_outside"
         | "app_boundary_worktree"
         | "app_boundary_sandbox"
-        | "app_boundary_unenforceable"
+        | "app_boundary_unenforceable" | "app_harness_unsupported"
         | "secrets_not_enabled"
         | "secrets_unsupported_target"
         | "secrets_open_failed" | "secrets_spaces_unsupported" | "secrets_spaces_unresolved" | "secrets_env_template_unsupported" | "secrets_env_template_invalid" | "unknown_bundle"

@@ -32,6 +32,7 @@ import { discoverCredentials, type DiscoveredCredential } from "../accounts/cred
 import { loadConfig } from "../config/config.js"
 import { CLAUDE_CODE_OAUTH_SOURCE, harnessDefaultsMap, type DefaultsAdapterAuthConfig } from "../config/spawn-defaults.js"
 import { listHarnessPresets, type HarnessPreset } from "../harness-preset-store.js"
+import { APP_HARNESS_UNSUPPORTED } from "../harness-slug-hint.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { isHostChosenModel } from "./host-chosen-model.js"
 
@@ -52,6 +53,7 @@ export type PresentAgentStart = { ok: true; sessionId: string } | { ok: false; c
 const TRY_NEXT_CODES: ReadonlySet<string> = new Set([
   "agent_spawn_failed",
   "app_boundary_unenforceable",
+  APP_HARNESS_UNSUPPORTED,
   "auth_source_unresolved",
 ])
 

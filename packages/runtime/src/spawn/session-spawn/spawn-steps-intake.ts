@@ -3,6 +3,7 @@ import { spawnGateCallerId } from "../../permissions/proof-gate.js"
 import { currentRunLaunchers } from "../../orchestration/run-launchers-context.js"
 import { inheritedCopyOf, mergeDenyGrants, ownDenyGrants } from "../../sessions/launcher-grants.js"
 import { inheritedAtSpawn } from "../../sessions/inherited-refusals.js"
+import { APP_HARNESS_UNSUPPORTED, appHarnessMessage } from "../../harness-slug-hint.js"
 import { removedHarnessRefusal, slotRefusalOf } from "../session-spawn/profile-auth.js"
 import { CloudSpawnError, resolveCloudSpawn, type ResolvedCloudSpawn } from "@agentproto/cloud-agent"
 import { validateTurnRetryRotate } from "../../lifecycle/turn-retry-policy.js"
@@ -674,6 +675,11 @@ export async function resolveSpawnCwd(ctx: SpawnContext): Promise<SpawnAgentSess
     }
   }
   appBoundary = appBoundary ?? ctx.input.appBoundary
+  // Before the worktree, the box, the session dir and any billing side effect.
+  // Both keys, like the removed-harness check above.
+  const ofApp = appBoundary !== undefined || ctx.input.appId !== undefined
+  const appHarness = ofApp ? (appHarnessMessage(ctx.input.adapter) ?? appHarnessMessage(ctx.input.harness ?? "")) : undefined
+  if (appHarness) return { ok: false, code: APP_HARNESS_UNSUPPORTED, message: `agent_start: ${appHarness}` }
   if (appBoundary && ctx.input.worktree !== undefined && ctx.input.worktree !== false) {
     return {
       ok: false,

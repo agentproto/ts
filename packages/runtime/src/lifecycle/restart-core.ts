@@ -50,7 +50,7 @@
 import type { MemoryStore } from "@agentproto/memory"
 import { adapterProviderField, effectiveAdapterProvider } from "../model-wire.js"
 import { resolveContextContinuityPolicy, type ContextContinuityPolicy } from "./context-continuity.js"
-import { removedHarnessMessage } from "../harness-slug-hint.js"
+import { recordedAppHarnessMessage, removedHarnessMessage } from "../harness-slug-hint.js"
 import { carryMemoryMeta, respawnMemoryProjection, type NativeMemoryProjection } from "../memory/digest.js"
 import { carryAgentIdentityMeta, stageSpawningCaller } from "../spawn/caller-context.js"
 import { memoryStoreAt as defaultMemoryStoreAt, shouldDisableNativeMemory } from "../memory/stores.js"
@@ -1119,6 +1119,9 @@ async function restartAgentSessionOnce(
   prevRow: SessionDescriptor,
   opts: RestartAgentSessionOptions,
 ): Promise<RestartAgentSessionResult> {
+  // First: a refused restart leaves the recorded session as it was.
+  const appHarness = recordedAppHarnessMessage(prevRow.adapterSlug ?? "", prevRow.meta)
+  if (appHarness) throw new SessionRestartError("unsupported_strategy", `restartAgentSession: ${appHarness}`, { reason: appHarness, status: 400 })
   const prev = healRestartParent(registry, prevRow)
   // Sandbox gate — BEFORE any local strategy decision: a sandbox descriptor's
   // `cwd` is a path INSIDE the box (`/home/user`, …), so the local branches
@@ -1190,10 +1193,7 @@ async function restartAgentSessionOnce(
 
   const adapterSlug = prev.adapterSlug
   if (!adapterSlug) {
-    throw new SessionRestartError(
-      "adapter_not_found",
-      "restartAgentSession: internal error — agent resume strategy without adapterSlug",
-    )
+    throw new SessionRestartError("adapter_not_found", "restartAgentSession: internal error — agent resume strategy without adapterSlug")
   }
 
   const removed = removedHarnessMessage(adapterSlug)
