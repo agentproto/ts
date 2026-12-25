@@ -193,7 +193,7 @@ export const memoryToolDoc = defineToolFamilyDoc({
         "Proposing the same content twice yields the same `proposalId`. `fromProposal` only applies to a commit and must name a pending proposal visible to the caller.",
         "A session whose agent sets `memory.enabled: false` writes nothing, not even a proposal (`memory_disabled`); it can still read.",
         "`recall` (feedback items only) puts an item back in front of the model. A commit needs a valid `recall` and `evidence.trust: \"owner\"`, written in the commit call itself; a proposal may carry `recall`, with no effect.",
-        "An item with `recall` and trust `owner`, stored or new, is committed, superseded or archived only by the operator calling directly (`owner_recall` otherwise): no session, supervisor included, and no scheduled, workflow or app call. \"Operator\" means a call with no session id, which is not authentication: a local process can leave its id out.",
+        "A stored item with `recall`, or a new one with `recall` and trust `owner`, is committed, superseded or archived (accepting a proposal included) only by the operator calling directly (`owner_recall` otherwise): no session, supervisor included, and no scheduled, workflow or app call. \"Operator\" means a call with no session id, which is not authentication: a local process can leave its id out.",
       ],
       humanGate: {
         when: "when `mode` is `commit` and the caller is a session below the supervisor role, or has no recorded role",

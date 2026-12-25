@@ -113,7 +113,7 @@ as MCP tools: `memory_search`, `memory_list`, `memory_read` and
 `memory_write` (default mode `propose`) for every caller, and a `commit`
 mode plus `memory_supersede`, `memory_archive` and `memory_dismiss` for the
 operator or a supervisor session only; `memory_recall` returns the moment block.
-An item with `recall` and `evidence.trust: owner` is changed only by the
+An item with `recall` is changed only by the
 operator calling directly (a call with no session id, which is not
 authentication). Its default root is
 `~/.agentproto/memory` (daemon config `memory.root`). An agent whose

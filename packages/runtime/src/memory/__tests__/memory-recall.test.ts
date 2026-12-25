@@ -156,7 +156,7 @@ describe("recall counts and retirement", () => {
   })
 })
 
-describe("writing an owner recall item", () => {
+describe("writing an item with recall", () => {
   const attempts = async (call: Awaited<ReturnType<typeof harness>>, id: string, revision: string) => [
     await call("memory_write", { mode: "commit", item: doc("new-one") }),
     // Dropping `recall` from the stored item is refused too.
@@ -193,6 +193,18 @@ describe("writing an owner recall item", () => {
     })
     expect(result.error).toBe("owner_recall")
     expect((await store.read(id))!.revision).toBe(stored.revision)
+    expect(await store.list({ proposals: true })).toHaveLength(1)
+  })
+
+  it("protects a stored item whose recall is not in effect too", async () => {
+    await mkdir(join(root, "items", "feedback"), { recursive: true })
+    await writeFile(
+      join(root, "items", "feedback", "mem_hand.md"),
+      `---\nid: "mem_hand"\nname: "hand"\ntype: "feedback"\nrecall: { moments: ["spawn"] }\n---\n`,
+    )
+    const { revision } = (await store.read("mem_hand"))!
+    const call = await harness(SUPERVISOR)
+    expect((await call("memory_archive", { id: "mem_hand", ifRevision: revision })).error).toBe("owner_recall")
   })
 
   it("is refused to a call the daemon dispatches in-process, which names no session", async () => {

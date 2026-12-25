@@ -2,7 +2,7 @@
  * AIP-72 section 8 store operations as daemon MCP tools: `memory_search`,
  * `memory_list`, `memory_read`, `memory_write`, `memory_supersede`,
  * `memory_archive`, `memory_dismiss`; plus `memory_recall` (`recall-tool.ts`).
- * An item with `recall` and `evidence.trust: owner` has a stricter write rule
+ * An item with `recall` has a stricter write rule
  * (`owner-recall.ts`).
  *
  * Write policy (rule 21): anyone may propose; a commit, a supersede, an
@@ -393,7 +393,7 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       else writable("memory_write")
       if (mode === "commit") {
         const stored = await storedItem(input.item.id, scope)
-        assertOwnerRecallWrite("memory_write commit", deps.caller, [stored?.item, toDocument(input.item)])
+        assertOwnerRecallWrite("memory_write commit", deps.caller, stored?.item, toDocument(input.item))
       }
       const record = await deps.store().write(toDocument(input.item), {
         mode,
@@ -429,7 +429,7 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       const scope = scopeOf()
       gate("memory_supersede")
       const stored = await storedItem(input.id, scope)
-      assertOwnerRecallWrite("memory_supersede", deps.caller, [stored?.item, toDocument(input.next)])
+      assertOwnerRecallWrite("memory_supersede", deps.caller, stored?.item, toDocument(input.next))
       const { old, next } = await deps.store().supersede(input.id, toDocument(input.next), {
         ...(scope !== undefined ? { scope } : {}),
         ...(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}),
@@ -459,7 +459,7 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       const scope = scopeOf()
       gate("memory_archive")
       const stored = await storedItem(input.id, scope)
-      assertOwnerRecallWrite("memory_archive", deps.caller, [stored?.item])
+      assertOwnerRecallWrite("memory_archive", deps.caller, stored?.item)
       const record = await deps.store().archive(input.id, {
         ...(scope !== undefined ? { scope } : {}),
         ...(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}),

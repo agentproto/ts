@@ -24,8 +24,7 @@ whole item, so work from the `snippet`.
   no session id (the operator) or a session whose recorded spawn role is at
   least supervisor. A worker session, a session with no recorded role or a
   pack-carried role gets `commit_not_allowed`; it proposes instead.
-- **Owner recall items** (`recall` with `evidence.trust: owner`) are changed
-  only by the operator calling directly, never by a session or a scheduled,
+- **Items with `recall`** are changed, and owner ones created, only by the operator calling directly, never by a session or a scheduled,
   workflow or app call. That is not authentication. Call `memory_recall` with
   the moment and its text to see the ones that apply.
 - **Opt-out.** A session whose agent sets `memory.enabled: false` writes nothing,
