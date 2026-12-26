@@ -50,7 +50,21 @@ export function parseInstallPlan(text: string | undefined): InstallPlanView | un
  * it always did.
  */
 export function needsAgreement(plan: InstallPlanView): boolean {
-  return plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root)
+  return plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root) || (!plan.installable && (plan.problems ?? []).length > 0)
+}
+
+/** What a successful `app_install_plan_apply` says, in lines: the apps installed, then any folder of an earlier installation left aside. */
+export function describeApplied(text: string): string[] {
+  try {
+    const parsed = JSON.parse(text) as { installed?: { appId?: unknown }[]; setAside?: unknown } | null
+    if (parsed === null || typeof parsed !== "object" || !Array.isArray(parsed.installed)) return [text]
+    const lines = [`Installed ${parsed.installed.map(a => String(a.appId)).join(", ")}.`]
+    const aside = Array.isArray(parsed.setAside) ? parsed.setAside.filter((x): x is string => typeof x === "string") : []
+    if (aside.length > 0) lines.push(`Folders of an earlier installation, set aside and still there: ${aside.join(", ")}.`)
+    return lines
+  } catch {
+    return [text]
+  }
 }
 
 const label = (s: { appId: string; version?: string }): string => (s.version !== undefined ? `${s.appId} ${s.version}` : s.appId)

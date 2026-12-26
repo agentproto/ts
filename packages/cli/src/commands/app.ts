@@ -28,7 +28,7 @@
  */
 
 import { createHash } from "node:crypto"
-import { describeApplyFailure, describeInstallPlan, isUnknownPlanTool, needsAgreement, parseInstallPlan } from "../app-install-plan.js"
+import { describeApplied, describeApplyFailure, describeInstallPlan, isUnknownPlanTool, needsAgreement, parseInstallPlan } from "../app-install-plan.js"
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -1158,7 +1158,7 @@ async function installWithPlan(
     out(describeApplyFailure(applied.texts[0] ?? "the daemon returned an error"))
     return 1
   }
-  process.stdout.write(`${applied.texts.join("\n")}\n`)
+  process.stdout.write(`${describeApplied(applied.texts[0] ?? "").join("\n")}\n`)
   return 0
 }
 

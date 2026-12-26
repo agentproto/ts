@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { describeApplyFailure, describeInstallPlan, isUnknownPlanTool, needsAgreement, parseInstallPlan, type InstallPlanView } from "../app-install-plan.js"
+import { describeApplied, describeApplyFailure, describeInstallPlan, isUnknownPlanTool, needsAgreement, parseInstallPlan, type InstallPlanView } from "../app-install-plan.js"
 
 const chain: InstallPlanView = {
   root: "@acme/app",
@@ -113,5 +113,30 @@ describe("warnings, a stuck removal, the unknown tool", () => {
     expect(isUnknownPlanTool("MCP error -32602: Tool app_install_plan not found")).toBe(true)
     expect(isUnknownPlanTool("app_install_plan: catalog unreachable")).toBe(false)
     expect(isUnknownPlanTool("connect ECONNRESET")).toBe(false)
+  })
+})
+
+describe("parity with the panel (apps/src/__tests__/install-plan-parity.test.ts has the same plans)", () => {
+  const cases: [string, InstallPlanView, boolean][] = [
+    ["an app that adds nothing", { root: "@acme/app", installable: true, steps: [{ appId: "@acme/app" }] }, false],
+    ["an app with a dependency", { root: "@acme/app", installable: true, steps: [{ appId: "@acme/base" }, { appId: "@acme/app" }], planToken: "t" }, true],
+    ["a problem about a dependency", { root: "@acme/app", installable: false, steps: [], problems: [{ code: "not-found", appId: "@acme/base", message: "No catalog lists base." }] }, true],
+    ["a problem about the app itself", { root: "@acme/app", installable: false, steps: [{ appId: "@acme/app" }], problems: [{ code: "cycle", appId: "@acme/app", message: "Dependency cycle: @acme/app -> @acme/app." }] }, true],
+  ]
+  for (const [name, plan, expected] of cases) {
+    it(`${name}: needs an agreement = ${expected}`, () => {
+      expect(needsAgreement(plan)).toBe(expected)
+    })
+  }
+
+  it("a plan that cannot be installed is shown with its problem, and a success names the folders set aside", () => {
+    const lines = describeInstallPlan(cases[3]![1])
+    expect(lines).toContain("  - Dependency cycle: @acme/app -> @acme/app.")
+    expect(lines.at(-1)).toBe("Nothing was installed.")
+    expect(describeApplied(JSON.stringify({ installed: [{ appId: "@acme/a" }], setAside: ["/apps/a.old-1"] }))).toEqual([
+      "Installed @acme/a.",
+      "Folders of an earlier installation, set aside and still there: /apps/a.old-1.",
+    ])
+    expect(describeApplied("not json")).toEqual(["not json"])
   })
 })

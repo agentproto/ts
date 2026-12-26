@@ -10,6 +10,8 @@ import {
   isUnknownPlanTool,
   parseView,
   planNeedsAgreement,
+  describeApplied,
+  errorSentence,
   render,
   renderCategoryChips,
   renderDetail,
@@ -105,8 +107,9 @@ function armInstall(entry: CatalogRow): void {
   // everything, and the agreement installs exactly that list. An app that adds nothing, or a
   // daemon without the plan tools, keeps the flow above.
   const unreadable = (why: string): void => {
-    setStatus(`Install plan failed: ${why}`)
-    window.alert(`The install plan could not be read: ${why}\n\nNothing was installed.`)
+    const sentence = errorSentence(why)
+    setStatus(`Install plan failed: ${sentence}`)
+    window.alert(`The install plan could not be read: ${sentence}\n\nNothing was installed.`)
   }
   callTool<Record<string, unknown>, unknown>("app_install_plan", {
     appId: entry.appId,
@@ -129,7 +132,7 @@ function installPlan(plan: InstallPlanRow): void {
   if (!window.confirm(describePlan(plan))) return
   // The daemon asks for its own confirmation of the plan (as for any install from a panel): the agreement above
   // is the user's, so the same call goes again with the token the daemon issued for this plan.
-  type Applied = { installed?: { appId: string }[]; needsConfirmation?: boolean; confirm?: string }
+  type Applied = { installed?: { appId: string }[]; setAside?: string[]; needsConfirmation?: boolean; confirm?: string }
   const apply = (extra: Record<string, unknown>): Promise<Applied> =>
     callTool<Record<string, unknown>, Applied>("app_install_plan_apply", { planToken: plan.planToken, ...extra })
   // The message is set after the refresh, which writes its own summary to the status bar.
@@ -140,7 +143,7 @@ function installPlan(plan: InstallPlanRow): void {
     )
   apply({})
     .then(first => (first.needsConfirmation === true && typeof first.confirm === "string" ? apply({ confirm: first.confirm }) : first))
-    .then(result => refreshThen(`Installed ${(result.installed ?? []).map(a => a.appId).join(", ")}`))
+    .then(result => refreshThen(describeApplied(result)))
     .catch((e: Error) => {
       const text = describeApplyFailure(e.message)
       window.alert(text)

@@ -1,5 +1,5 @@
 ---
-"@agentproto/apps": patch
+"@agentproto/apps": minor
 "@agentproto/runtime": patch
 "@agentproto/cli": minor
 ---

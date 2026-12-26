@@ -582,7 +582,31 @@ export function renderDetail(snapshot: StoreSnapshot, view: ViewState): string {
  * flow it always had.
  */
 export function planNeedsAgreement(plan: InstallPlanRow | undefined): plan is InstallPlanRow {
-  return plan !== undefined && Array.isArray(plan.steps) && (plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root))
+  return (
+    plan !== undefined &&
+    Array.isArray(plan.steps) &&
+    (plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root) || (!plan.installable && (plan.problems ?? []).length > 0))
+  )
+}
+
+/** The daemon's sentence out of an error answer (`{"error": "…"}`), or the text as it came. */
+export function errorSentence(text: string): string {
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown } | null
+    if (parsed !== null && typeof parsed === "object" && typeof parsed.error === "string") return parsed.error
+  } catch {
+    // not JSON
+  }
+  return text
+}
+
+/** What a successful `app_install_plan_apply` says: the apps installed, then any folder of an earlier installation left aside. */
+export function describeApplied(result: { installed?: { appId: string }[]; setAside?: unknown }): string {
+  const aside = Array.isArray(result.setAside) ? result.setAside.filter((x): x is string => typeof x === "string") : []
+  return (
+    `Installed ${(result.installed ?? []).map(a => a.appId).join(", ")}` +
+    (aside.length > 0 ? `. Folders of an earlier installation, set aside and still there: ${aside.join(", ")}.` : "")
+  )
 }
 
 const stepLabel = (s: { appId: string; version?: string }): string => (s.version !== undefined ? `${s.appId} ${s.version}` : s.appId)
