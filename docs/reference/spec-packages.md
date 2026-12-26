@@ -6,35 +6,35 @@ Packages in the `spec-reference` tier: reference implementations of AIP file for
 
 | Package | Path | AIP | Version | Description |
 |---|---|---|---|---|
-| @agentproto/action | `packages/action` | AIP-39 | 0.2.6 | @agentproto/action — AIP-39 ACTION.md reference implementation. |
-| @agentproto/agency | `packages/agency` | AIP-21 | 1.0.4 | @agentproto/agency: AIP-21 AGENCY.md reference implementation. |
-| @agentproto/agent | `packages/agent` | AIP-42 | 0.7.1 | @agentproto/agent — AIP-42 AGENT.md reference implementation. |
-| @agentproto/assembly | `packages/assembly` | AIP-24 | 0.2.5 | @agentproto/assembly — AIP-24 ASSEMBLY.md reference implementation. |
-| @agentproto/canvakit | `packages/canvakit` | AIP-5 | 0.2.4 | @agentproto/canvakit — AIP-5 TEMPLATE.md reference implementation. |
-| @agentproto/code | `packages/code` | AIP-26 | 0.2.4 | @agentproto/code — AIP-26 CODE.md reference implementation. |
-| @agentproto/collection | `packages/collection` | AIP-18 | 0.3.5 | @agentproto/collection — AIP-18 COLLECTION.md reference implementation. |
-| @agentproto/company | `packages/company` | AIP-6 | 0.3.5 | @agentproto/company — AIP-6 COMPANY.md reference implementation. |
-| @agentproto/design | `packages/design` | AIP-4 | 0.2.4 | @agentproto/design — AIP-4 DESIGN.md reference implementation. |
-| @agentproto/doctype | `packages/doctype` |  | 0.3.0 | agentproto/doctype - meta-factory for AIP `defineX(definition)` constructors. |
-| @agentproto/extension | `packages/extension` | AIP-40 | 0.3.6 | @agentproto/extension — AIP-40 EXTENSION.md reference implementation. |
-| @agentproto/governance | `packages/governance/core` |  | 1.0.4 | agentgovernance/v1 — universal contractual approval framework. |
-| @agentproto/identity | `packages/identity` | AIP-23 | 0.3.4 | @agentproto/identity — AIP-23 IDENTITY.md reference implementation. |
-| @agentproto/intent | `packages/intent` | AIP-28 | 0.2.4 | @agentproto/intent — AIP-28 INTENT.md reference implementation. |
-| @agentproto/io | `packages/io` | AIP-16 | 0.2.4 | @agentproto/io — AIP-16 IO.md reference implementation. |
-| @agentproto/knowledge | `packages/knowledge` | AIP-10 | 0.2.4 | @agentproto/knowledge — AIP-10 KNOWLEDGE.md reference implementation. |
-| @agentproto/lesson | `packages/lesson` | AIP-11 | 0.2.4 | @agentproto/lesson — AIP-11 LESSON.md reference implementation. |
-| @agentproto/manifest | `packages/manifest` |  | 0.4.1 | agentproto/manifest — generic verbs for AIP doctypes (create, load, list, update, resolve, delete). |
-| @agentproto/memory | `packages/memory` | AIP-72 | 0.1.5 | @agentproto/memory: AIP-72 memory/v1 reference implementation. |
-| @agentproto/office | `packages/office` | AIP-22 | 0.3.5 | @agentproto/office — AIP-22 OFFICE.md reference implementation. |
-| @agentproto/persona | `packages/persona` | AIP-25 | 0.2.4 | @agentproto/persona — AIP-25 PERSONA.md reference implementation. |
-| @agentproto/playbook | `packages/playbook` | AIP-12 | 0.2.4 | @agentproto/playbook — AIP-12 PLAYBOOK.md reference implementation. |
-| @agentproto/policy | `packages/policy` | AIP-38 | 0.3.5 | @agentproto/policy — AIP-38 POLICY.md reference implementation. |
-| @agentproto/routine | `packages/routine` | AIP-41 | 1.1.0 | @agentproto/routine — AIP-41 ROUTINE.md reference implementation. |
-| @agentproto/runner | `packages/runner` | AIP-17 | 0.2.4 | @agentproto/runner — AIP-17 RUNNER.md reference implementation. |
-| @agentproto/skill | `packages/skill` | AIP-3 | 0.4.5 | @agentproto/skill — AIP-3 SKILL.md reference implementation. |
-| @agentproto/storage | `packages/storage` | AIP-35 | 0.4.6 | @agentproto/storage — AIP-35 STORAGE.md reference implementation. |
-| @agentproto/tool | `packages/tool` | AIP-14 | 0.9.3 | agentproto/tool-runtime — reference implementation of AIP-14 TOOL.md `defineTool` contract. |
-| @agentproto/wallet | `packages/wallet` | AIP-49 | 0.5.2 | @agentproto/wallet — AIP-49 principal-owned multi-asset wallet primitive. |
-| @agentproto/work | `packages/work` | AIP-20 | 0.3.5 | @agentproto/work — AIP-20 WORK.md reference implementation. |
-| @agentproto/workflow | `packages/workflow` | AIP-15 | 0.9.0 | @agentproto/workflow — AIP-15 WORKFLOW.md reference implementation. |
-| @agentproto/workspace | `packages/workspace` | AIP-34 | 2.0.6 | @agentproto/workspace — AIP-34 WORKSPACE.md reference implementation. |
+| @agentproto/action | `packages/action` | AIP-39 | 0.2.7 | @agentproto/action — AIP-39 ACTION.md reference implementation. |
+| @agentproto/agency | `packages/agency` | AIP-21 | 1.0.5 | @agentproto/agency: AIP-21 AGENCY.md reference implementation. |
+| @agentproto/agent | `packages/agent` | AIP-42 | 0.7.2 | @agentproto/agent — AIP-42 AGENT.md reference implementation. |
+| @agentproto/assembly | `packages/assembly` | AIP-24 | 0.2.6 | @agentproto/assembly — AIP-24 ASSEMBLY.md reference implementation. |
+| @agentproto/canvakit | `packages/canvakit` | AIP-5 | 0.2.5 | @agentproto/canvakit — AIP-5 TEMPLATE.md reference implementation. |
+| @agentproto/code | `packages/code` | AIP-26 | 0.2.5 | @agentproto/code — AIP-26 CODE.md reference implementation. |
+| @agentproto/collection | `packages/collection` | AIP-18 | 0.3.6 | @agentproto/collection — AIP-18 COLLECTION.md reference implementation. |
+| @agentproto/company | `packages/company` | AIP-6 | 0.3.6 | @agentproto/company — AIP-6 COMPANY.md reference implementation. |
+| @agentproto/design | `packages/design` | AIP-4 | 0.2.5 | @agentproto/design — AIP-4 DESIGN.md reference implementation. |
+| @agentproto/doctype | `packages/doctype` |  | 0.4.0 | agentproto/doctype - meta-factory for AIP `defineX(definition)` constructors. |
+| @agentproto/extension | `packages/extension` | AIP-40 | 0.3.7 | @agentproto/extension — AIP-40 EXTENSION.md reference implementation. |
+| @agentproto/governance | `packages/governance/core` |  | 1.0.5 | agentgovernance/v1 — universal contractual approval framework. |
+| @agentproto/identity | `packages/identity` | AIP-23 | 0.3.5 | @agentproto/identity — AIP-23 IDENTITY.md reference implementation. |
+| @agentproto/intent | `packages/intent` | AIP-28 | 0.2.5 | @agentproto/intent — AIP-28 INTENT.md reference implementation. |
+| @agentproto/io | `packages/io` | AIP-16 | 0.2.5 | @agentproto/io — AIP-16 IO.md reference implementation. |
+| @agentproto/knowledge | `packages/knowledge` | AIP-10 | 0.2.5 | @agentproto/knowledge — AIP-10 KNOWLEDGE.md reference implementation. |
+| @agentproto/lesson | `packages/lesson` | AIP-11 | 0.2.5 | @agentproto/lesson — AIP-11 LESSON.md reference implementation. |
+| @agentproto/manifest | `packages/manifest` |  | 0.5.0 | agentproto/manifest — generic verbs for AIP doctypes (create, load, list, update, resolve, delete). |
+| @agentproto/memory | `packages/memory` | AIP-72 | 0.2.0 | @agentproto/memory: AIP-72 memory/v1 reference implementation. |
+| @agentproto/office | `packages/office` | AIP-22 | 0.3.6 | @agentproto/office — AIP-22 OFFICE.md reference implementation. |
+| @agentproto/persona | `packages/persona` | AIP-25 | 0.2.5 | @agentproto/persona — AIP-25 PERSONA.md reference implementation. |
+| @agentproto/playbook | `packages/playbook` | AIP-12 | 0.2.5 | @agentproto/playbook — AIP-12 PLAYBOOK.md reference implementation. |
+| @agentproto/policy | `packages/policy` | AIP-38 | 0.3.6 | @agentproto/policy — AIP-38 POLICY.md reference implementation. |
+| @agentproto/routine | `packages/routine` | AIP-41 | 1.1.1 | @agentproto/routine — AIP-41 ROUTINE.md reference implementation. |
+| @agentproto/runner | `packages/runner` | AIP-17 | 0.2.5 | @agentproto/runner — AIP-17 RUNNER.md reference implementation. |
+| @agentproto/skill | `packages/skill` | AIP-3 | 0.4.6 | @agentproto/skill — AIP-3 SKILL.md reference implementation. |
+| @agentproto/storage | `packages/storage` | AIP-35 | 0.4.7 | @agentproto/storage — AIP-35 STORAGE.md reference implementation. |
+| @agentproto/tool | `packages/tool` | AIP-14 | 0.9.4 | agentproto/tool-runtime — reference implementation of AIP-14 TOOL.md `defineTool` contract. |
+| @agentproto/wallet | `packages/wallet` | AIP-49 | 0.5.3 | @agentproto/wallet — AIP-49 principal-owned multi-asset wallet primitive. |
+| @agentproto/work | `packages/work` | AIP-20 | 0.3.6 | @agentproto/work — AIP-20 WORK.md reference implementation. |
+| @agentproto/workflow | `packages/workflow` | AIP-15 | 0.9.1 | @agentproto/workflow — AIP-15 WORKFLOW.md reference implementation. |
+| @agentproto/workspace | `packages/workspace` | AIP-34 | 2.0.7 | @agentproto/workspace — AIP-34 WORKSPACE.md reference implementation. |
