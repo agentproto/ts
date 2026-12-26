@@ -235,6 +235,8 @@ describe("app pack --entry paid options (experimental)", () => {
 
   it.each([
     ["only an address", ["--purchase-url", buy], /--purchase-url needs --released-at/],
+    ["an empty address and a date", ["--purchase-url", "", "--released-at", "2026-12-01"], /--purchase-url is empty/],
+    ["an address and an empty date", ["--purchase-url", buy, "--released-at", ""], /--released-at is empty/],
     ["only a date", ["--released-at", "2026-12-01"], /--released-at needs --purchase-url/],
     ["an unreal date", ["--purchase-url", buy, "--released-at", "2026-02-30"], /--released-at must be/],
     ["an address with credentials", ["--purchase-url", "https://a@evil.example/", "--released-at", "2026-12-01"], /https address/],

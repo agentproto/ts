@@ -4185,3 +4185,94 @@ describe("app_list / app_list_applied pagination (PR-8)", () => {
     expect(union).toEqual(scopes)
   })
 })
+
+describe("app_catalog: paid catalogs (experimental)", () => {
+  let dir: string
+  let catalogDir: string
+  const servers: Server[] = []
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "app-tools-paid-test-"))
+    catalogDir = await mkdtemp(join(tmpdir(), "app-tools-paid-file-"))
+  })
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await new Promise(r => s.close(r))
+    await rm(dir, { recursive: true, force: true })
+    await rm(catalogDir, { recursive: true, force: true })
+  })
+
+  async function serve(body: unknown): Promise<string> {
+    const srv = createServer((_req, res) => {
+      res.setHeader("content-type", "application/json")
+      res.end(JSON.stringify(body))
+    })
+    servers.push(srv)
+    await new Promise<void>(r => srv.listen(0, "127.0.0.1", r))
+    return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+  }
+  const bundle = (appId: string, extra: Record<string, unknown> = {}) => ({
+    appId,
+    source: { kind: "agentapp", url: "https://example.com/x.agentapp", sha256: "f".repeat(64), version: "1.0.0" },
+    ...extra,
+  })
+  const showcase = (appId: string) => ({
+    appId,
+    publisherCatalogUrl: "https://shop.example.test/catalog.json",
+    entitlement: { required: true, purchaseUrl: "https://shop.example.test/buy" },
+  })
+  const run = async (sources: string[]) => {
+    const { client } = await setup({
+      catalogPath: join(catalogDir, "missing.json"),
+      loadCatalogConfig: async () => ({ catalog: { defaultSource: false as const, sources: sources.map(url => ({ url })) } }),
+    })
+    return (await client.callTool({ name: "app_catalog", arguments: {} })) as { content: { text: string }[] }
+  }
+
+  it("is unchanged when no source announces a paid field: one block, no extra row", async () => {
+    const base = await serve({ entries: [bundle("@acme/free")] })
+    const res = await run([`${base}/c.json`])
+    expect(res.content).toHaveLength(1)
+    const rows = JSON.parse(res.content[0]!.text).filter((e: any) => e.category !== "builtin")
+    expect(rows.map((e: any) => e.appId)).toEqual(["@acme/free"])
+    expect(rows[0].entitlement).toBeUndefined()
+    expect(rows[0].installable).toBeUndefined()
+  })
+
+  it("lists a showcase after every installable entry whatever the source order, not installable", async () => {
+    const shop = await serve({ entries: [showcase("@acme/pro"), showcase("@acme/other")] })
+    const pub = await serve({ entries: [bundle("@acme/pro", { entitlement: { required: true, purchaseUrl: "https://shop.example.test/buy" }, releasedAt: "2026-12-01" })] })
+    const res = await run([`${shop}/c.json`, `${pub}/c.json`])
+    const rows = JSON.parse(res.content[0]!.text).filter((e: any) => e.category !== "builtin")
+    expect(rows.map((e: any) => e.appId)).toEqual(["@acme/pro", "@acme/other"])
+    expect(rows[0].source).toBeDefined()
+    expect(rows[0].releasedAt).toBe("2026-12-01")
+    expect(rows[1]).toMatchObject({ installable: false, installed: false })
+    expect(rows[1].source).toBeUndefined()
+  })
+
+  it("orders the blocks: rows, then sources, then warnings last", async () => {
+    const { generateKeyPairSync } = await import("node:crypto")
+    const key = { keyId: "a-1", publicKey: generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64") }
+    const a = await serve({ entries: [bundle("@acme/a")], keys: [key] })
+    const broken = await serve("not a catalog")
+    const res = await run([`${a}/c.json`, `${broken}/c.json`])
+    expect(res.content).toHaveLength(3)
+    expect(Array.isArray(JSON.parse(res.content[0]!.text))).toBe(true)
+    expect(JSON.parse(res.content[1]!.text).sources).toHaveLength(1)
+    expect(JSON.parse(res.content[2]!.text).warnings[0]).toContain(`${broken}/c.json`)
+  })
+
+  it("renders keys once per source with its address, never on an entry or globally", async () => {
+    const { generateKeyPairSync } = await import("node:crypto")
+    const spki = () => generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "der" }).toString("base64")
+    const keyA = { keyId: "a-1", publicKey: spki() }
+    const a = await serve({ entries: [bundle("@acme/a")], keys: [keyA], latestCoveredUrl: "https://a.example.test/latest" })
+    const b = await serve({ entries: [bundle("@acme/b")] })
+    const res = await run([`${a}/c.json`, `${b}/c.json`])
+    expect(res.content).toHaveLength(2)
+    const { sources } = JSON.parse(res.content[1]!.text)
+    expect(sources).toHaveLength(1)
+    expect(sources[0]).toMatchObject({ catalogUrl: `${a}/c.json`, keys: [keyA], latestCoveredUrl: "https://a.example.test/latest" })
+    const rows = JSON.parse(res.content[0]!.text)
+    expect(rows.every((e: any) => e.keys === undefined)).toBe(true)
+  })
+})

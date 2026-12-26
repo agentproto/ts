@@ -50,6 +50,13 @@ export interface CatalogRow {
   }
   featured?: boolean
   stale?: boolean
+  /** `false` on a showcase (a listing with no package): no Install action. */
+  installable?: boolean
+  /** Paid apps (experimental): where it is bought. */
+  entitlement?: { required?: boolean; purchaseUrl?: string }
+  releasedAt?: string
+  /** A showcase: the publisher's catalog that lists the installable entry. */
+  publisherCatalogUrl?: string
   updateAvailable?: boolean
   installedVersion?: string
 }

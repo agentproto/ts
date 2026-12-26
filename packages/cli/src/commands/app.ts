@@ -813,6 +813,10 @@ interface CatalogRow {
   fallback?: boolean
   updateAvailable?: boolean
   installedVersion?: string
+  /** `false` on a showcase (a listing with no package): never installable. */
+  installable?: boolean
+  entitlement?: { required?: boolean; purchaseUrl?: string }
+  publisherCatalogUrl?: string
   source?: {
     kind?: string
     url?: string
@@ -821,6 +825,22 @@ interface CatalogRow {
     ref?: string
     subdir?: string
   }
+}
+
+/** An address worth printing: https, no whitespace or backslash. The daemon
+ *  already validated it; this keeps a hand-edited or foreign reply from
+ *  putting anything else in front of the user. */
+function shownAddress(value: unknown): string | undefined {
+  return typeof value === "string" && /^https:\/\/[^\s\\]+$/i.test(value) && !/^https:\/\/[^/]*@/i.test(value)
+    ? value
+    : undefined
+}
+
+/** Where to go for a showcase: its purchase and publisher catalog addresses. */
+function showcaseAddresses(entry: CatalogRow): string[] {
+  const buy = shownAddress(entry.entitlement?.purchaseUrl)
+  const catalog = shownAddress(entry.publisherCatalogUrl)
+  return [...(buy !== undefined ? [`buy it at ${buy}`] : []), ...(catalog !== undefined ? [`the publisher's catalog is ${catalog}`] : [])]
 }
 
 /** One daemon `app_*` tool call returning EVERY text content block —
@@ -866,23 +886,30 @@ async function callDaemonAppToolRaw(
   return { code: 0, texts }
 }
 
-/** Parse `app_catalog`'s content blocks: a JSON array of entries, then an
- *  optional `{ warnings: [...] }` block. */
-function parseCatalogBlocks(texts: string[]): { entries: CatalogRow[]; warnings: string[] } {
+/** Parse `app_catalog`'s content blocks: a JSON array of entries, then, each
+ *  only when present, `{ sources: [...] }` (what each source announces: keys,
+ *  `latestCoveredUrl`, ...) and `{ warnings: [...] }`. */
+function parseCatalogBlocks(texts: string[]): { entries: CatalogRow[]; sources: Array<Record<string, unknown>>; warnings: string[] } {
   let entries: CatalogRow[] = []
+  const sources: Array<Record<string, unknown>> = []
   const warnings: string[] = []
   for (const text of texts) {
     try {
       const parsed = JSON.parse(text) as unknown
       if (Array.isArray(parsed)) entries = parsed as CatalogRow[]
-      else if (parsed && typeof parsed === "object" && Array.isArray((parsed as { warnings?: unknown }).warnings)) {
-        warnings.push(...((parsed as { warnings: unknown[] }).warnings.map(String)))
+      else if (parsed && typeof parsed === "object") {
+        const block = parsed as { sources?: unknown; warnings?: unknown }
+        if (Array.isArray(block.sources)) {
+          sources.push(...block.sources.filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null))
+        } else if (Array.isArray(block.warnings)) {
+          warnings.push(...block.warnings.map(String))
+        }
       }
     } catch {
       // not JSON — ignore
     }
   }
-  return { entries, warnings }
+  return { entries, sources, warnings }
 }
 
 /** `app install @scope/name` with no matching path: resolve the catalog
@@ -903,6 +930,15 @@ export async function installFromCatalog(
     process.stderr.write(
       `agentproto app install: no catalog entry named '${appId}'${source}.\n` +
         `Browse what's available: agentproto app catalog\n`,
+    )
+    return 1
+  }
+  if (entry.installable === false) {
+    const where = showcaseAddresses(entry)
+    process.stderr.write(
+      `agentproto app install: '${appId}' is a listing with no package, not an installable entry` +
+        (where.length > 0 ? `: ${where.join("; ")}.` : ".") +
+        `\nInstall it from the publisher's catalog once you have its entitlement.\n`,
     )
     return 1
   }
@@ -963,9 +999,10 @@ export async function runAppCatalog(args: readonly string[]): Promise<number> {
     ...(values.refresh === true ? { refresh: true } : {}),
   })
   if (code !== 0) return code
-  const { entries, warnings } = parseCatalogBlocks(texts)
+  const { entries, sources, warnings } = parseCatalogBlocks(texts)
   if (values.json) {
-    process.stdout.write(JSON.stringify({ entries, warnings }, null, 2) + "\n")
+    // `sources` only when a source announced something: otherwise the output is what it always was.
+    process.stdout.write(JSON.stringify({ entries, ...(sources.length > 0 ? { sources } : {}), warnings }, null, 2) + "\n")
     return 0
   }
   for (const warning of warnings) {
@@ -977,7 +1014,8 @@ export async function runAppCatalog(args: readonly string[]): Promise<number> {
   }
   const builtin = entries.filter((e) => e.builtin === true)
   const installed = entries.filter((e) => e.builtin !== true && e.installed === true)
-  const available = entries.filter((e) => e.builtin !== true && e.installed !== true)
+  const showcases = entries.filter((e) => e.builtin !== true && e.installable === false)
+  const available = entries.filter((e) => e.builtin !== true && e.installed !== true && e.installable !== false)
   const printGroup = (title: string, rows: CatalogRow[]): void => {
     if (rows.length === 0) return
     process.stdout.write(`${title}:\n`)
@@ -1001,6 +1039,12 @@ export async function runAppCatalog(args: readonly string[]): Promise<number> {
   }
   printGroup("Installed", installed)
   printGroup("Available", available)
+  if (showcases.length > 0) {
+    process.stdout.write("Listings only (not installable from here):\n")
+    for (const entry of showcases) {
+      process.stdout.write([entry.appId, ...showcaseAddresses(entry)].join("  ") + "\n")
+    }
+  }
   printGroup("Builtin", builtin)
   return 0
 }
@@ -1345,9 +1389,13 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       !withEntry
         ? "--purchase-url and --released-at only apply with --entry"
         : typeof purchaseUrlArg !== "string" || purchaseUrlArg === ""
-          ? "--released-at needs --purchase-url: a paid entry has both an address to buy it and a release date"
+          ? purchaseUrlArg === ""
+            ? "--purchase-url is empty: give the https address where the app is bought"
+            : "--released-at needs --purchase-url: a paid entry has both an address to buy it and a release date"
           : typeof releasedAtArg !== "string" || releasedAtArg === ""
-            ? "--purchase-url needs --released-at: without the release date of this version, no entitlement covers it"
+            ? releasedAtArg === ""
+              ? "--released-at is empty: give the release date of this version"
+              : "--purchase-url needs --released-at: without the release date of this version, no entitlement covers it"
             : normalizeCatalogUrl(purchaseUrlArg) === undefined
               ? "--purchase-url must be an https address without credentials"
               : parseReleaseDate(releasedAtArg) === undefined
