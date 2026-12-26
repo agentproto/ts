@@ -81,8 +81,8 @@ Usage:
   agentproto app install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--sha <commit>]
                          [--sha256 <digest>] [--allow-build] [--data-dir <path>] [--repoint]
                          [--license <file|https url|-> [--catalog <url>] [--trust-publisher <fingerprint>]]
-  agentproto app license add <appId> [<file|https url|->] [--catalog <url>] [--trust-publisher <fingerprint>]
                          [--yes] [--no-dependencies]
+  agentproto app license add <appId> [<file|https url|->] [--catalog <url>] [--trust-publisher <fingerprint>]
   agentproto app resync <appId>
   agentproto app catalog [--refresh] [--json]
   agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<v>] [--decline <id>]
@@ -207,11 +207,8 @@ install:
   license, then installs. Prefer a file, or - for a hidden prompt or a pipe:
   what you type in the command stays in your shell history. Run
   \`agentproto app license --help\` for --catalog and --trust-publisher.
-
-license:
-  Record the license of a paid app without installing it (experimental). It is
-  kept in ~/.agentproto/entitlements and stays when the app is uninstalled. Run
-  \`agentproto app license --help\` for the details.
+  It installs that app alone: the apps it requires are not installed, and
+  --yes and --no-dependencies do not apply.
   An <appId> from a catalog whose app requires other apps first shows the
   list of everything it would install (the apps it requires, in order, where
   each comes from, what is already installed, what is optional) and asks
@@ -219,6 +216,11 @@ license:
   install added are removed again. --yes accepts the list without asking;
   --no-dependencies installs the app alone, as before. An app with nothing
   to add installs exactly as it always did.
+
+license:
+  Record the license of a paid app without installing it (experimental). It is
+  kept in ~/.agentproto/entitlements and stays when the app is uninstalled. Run
+  \`agentproto app license --help\` for the details.
 
 resync:
   Ask the running daemon to re-check an app installed from git or a
@@ -422,7 +424,9 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
             ? "--license goes with the id of a paid app, like @acme/reports."
             : [refArg, subdirArg, shaArg, sha256Arg].some((v) => v !== undefined) || allowBuild || repoint
               ? "--license only goes with --catalog, --trust-publisher and --data-dir."
-              : undefined
+              : values.yes === true || values["no-dependencies"] === true
+                ? "--license installs the app alone: --yes and --no-dependencies do not apply."
+                : undefined
     if (problem !== undefined) {
       process.stderr.write(`agentproto app install: ${problem}\n`)
       return 2
