@@ -497,3 +497,37 @@ describe("secret scan", () => {
     expect(secretDiffFinding(diff("-"))).toBeNull()
   })
 })
+
+describe("canary branches", () => {
+  async function onCanary(s: Awaited<ReturnType<typeof setup>>) {
+    await execGit(s.wt, ["branch", "-m", "canary/main-12-26"])
+  }
+
+  it("never parks a worktree whose branch is canary/*", async () => {
+    const s = await setup()
+    await onCanary(s)
+    await writeFile(join(s.wt, "work.txt"), "changed\n")
+    expect(await s.park()).toMatchObject({ result: "needs-human", reason: expect.stringMatching(/canary/) })
+    await untouched(s.wt, s.tip)
+    expect(await out(s.wt, "diff", "--name-only")).toBe("work.txt")
+  })
+
+  it("never publishes a canary/* branch, pushes it, opens a PR or removes its worktree", async () => {
+    const s = await setup()
+    await onCanary(s)
+    const gh = fakeGh()
+    s.options.verdicts.set({
+      name: "canary/main-12-26",
+      sha: s.tip,
+      triage: { verdict: "salvage", confidence: 0.9, reason: "real work" },
+      reviewer: "r",
+      repo: "test-repo",
+      recordedAt: "2026-11-01T00:00:00.000Z",
+    } as BranchVerdictRecord)
+    const r = await s.publish({ branch: "canary/main-12-26" })
+    expect(r).toMatchObject({ result: "needs-human", reason: expect.stringMatching(/canary/) })
+    expect(gh.calls.some((c) => c[1] === "create")).toBe(false)
+    expect(await out(s.repo, "ls-remote", s.origin, "refs/heads/canary/*")).toBe("")
+    expect(await s.listed()).toBe(true)
+  })
+})

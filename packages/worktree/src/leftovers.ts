@@ -16,6 +16,7 @@
 import { lstat, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import type { BranchVerdictStore } from "./branch-gc.js"
+import { isCanaryBranch } from "./canary.js"
 import { execArgv, type ExecResult } from "./exec.js"
 import {
   freshGcStatus,
@@ -179,6 +180,7 @@ const defaultBranchOf = (options: ResolveLeftoversOptions): string =>
 async function park(req: Extract<LeftoverRequest, { action: "park" }>, options: ResolveLeftoversOptions): Promise<LeftoverOutcome> {
   const { repoRoot } = options
   const { worktree, status, activeAt } = await idleWorktree(req.path, req.sha, options)
+  if (isCanaryBranch(worktree.branch)) throw human("canary/* branches are read-only CI evidence, never touched by maintenance")
   if (status.integration.state === "open") throw human(`PR #${status.integration.pr} is open and the worktree has uncommitted changes`)
   if (status.integration.state === "unknown") throw later("the forge could not be read")
   await refuseOperationInProgress(repoRoot, req.path)
@@ -271,6 +273,7 @@ async function publish(
   const { repoRoot } = options
   const base = defaultBranchOf(options)
   if (req.branch === base) throw human("it is the default branch")
+  if (isCanaryBranch(req.branch)) throw human("canary/* branches are read-only CI evidence, never touched by maintenance")
   const verdict = await options.verdicts.get(options.repoName, req.sha)
   if (verdict?.triage.verdict !== "salvage") throw later(`no salvage verdict for tip ${req.sha.slice(0, 9)}`)
   if (req.path !== undefined) {

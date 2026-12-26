@@ -2314,3 +2314,21 @@ describe("gc — gitignored entries that are not artifacts", () => {
     expect(await readFile(join(wtPath, "data", "config.json"), "utf8")).toBe("written moments ago\n")
   })
 })
+
+describe("worktree gc: canary branches", () => {
+  it("holds a clean, idle worktree on canary/* and never removes it", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    const wtPath = `${repo}-canary-wt`
+    cleanupPaths.push(wtPath)
+    await addWorktree(repo, wtPath, ["-b", "canary/main-12-26"], "main")
+    const input = { repoRoot: repo, repoName: "test-repo", forge: new FakeForgeClient(), memo: new InMemoryVerdictMemoStore(), defaultBranchRef: "main", now: FROZEN_NOW }
+
+    const plan = await planGc(input)
+    expect(plan.find((e) => e.path === wtPath)).toMatchObject({ class: "hold", holdReason: "canary-branch" })
+
+    await applyGc(plan, { ...input, memo: new InMemoryVerdictMemoStore() })
+    expect((await listGitWorktrees(repo)).some((w) => w.path === wtPath)).toBe(true)
+    expect(await headSha(repo, "canary/main-12-26")).toBe(await headSha(repo, "main"))
+  })
+})

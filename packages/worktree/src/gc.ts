@@ -59,6 +59,7 @@
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { runTool } from "@agentproto/driver"
+import { isCanaryBranch } from "./canary.js"
 import { classifyTipAgainstBase, type BranchVerdictStore } from "./branch-gc.js"
 import { execArgv, execGit, withExecDeadline } from "./exec.js"
 import { cleanupWorktreeTool } from "./tools/index.js"
@@ -261,7 +262,7 @@ export function resolveGcNoise(noisePaths: readonly string[] | undefined): {
  * `PlanGcInput.worktreeTimeoutMs`); `GcPlanEntry.holdDetail` says why. A
  * worktree nobody could classify is never removed.
  */
-export type GcHoldReason = "live-session-cwd" | "recent-activity" | "classify-failed"
+export type GcHoldReason = "live-session-cwd" | "canary-branch" | "recent-activity" | "classify-failed"
 
 /**
  * `true` iff `worktreePath` itself, or a subdirectory of it, is named by
@@ -1123,6 +1124,8 @@ async function toPlanEntry(
   if (isProtectedPath(worktree.path, protectedPaths)) {
     return { ...entry, class: "hold", holdReason: "live-session-cwd" }
   }
+  // canary/* is read-only CI evidence: a worktree on it is never reclaimed.
+  if (isCanaryBranch(worktree.branch)) return { ...entry, class: "hold", holdReason: "canary-branch" }
   // Recent activity wins before classification even runs — it can only ever
   // hold, so there is no point paying the dep-bump/in-base git spawns for a
   // worktree that isn't leaving either way (same shape as the protectedPaths
