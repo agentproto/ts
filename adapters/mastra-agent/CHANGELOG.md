@@ -1,5 +1,13 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.9.3
+
+### Patch Changes
+
+- Updated dependencies [a11b55a]
+- Updated dependencies [3624731]
+  - @agentproto/runtime@7.3.0
+
 ## 0.9.2
 
 ### Patch Changes

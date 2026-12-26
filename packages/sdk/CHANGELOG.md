@@ -1,5 +1,13 @@
 # @agentproto/sdk
 
+## 0.1.4
+
+### Patch Changes
+
+- Release the packages that carry another released package.
+
+  - `@agentproto/sdk` (patch): it bundles @agentproto/apps, @agentproto/cli.
+
 ## 0.1.3
 
 ### Patch Changes
