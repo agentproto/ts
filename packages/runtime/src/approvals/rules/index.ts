@@ -2,6 +2,7 @@
 export * from "./types.js"
 export { parsePattern, patternMatches, comparePrecision, isUnknownSpace } from "./pattern.js"
 export { parseRulesBlock, layerChain, agentLayerKey, MAX_EXTENDS_DEPTH } from "./parse.js"
+export { parseCondition, evaluateCondition, FACT_TYPES, MAX_CONDITION_DEPTH, type Condition, type FactName, type Facts, type Truth } from "./conditions.js"
 export { splitCompound, type SplitCommand } from "./shell.js"
 export { resolvePolicy, type PolicyInput } from "./resolve.js"
 export { withLegacyModes } from "./legacy.js"

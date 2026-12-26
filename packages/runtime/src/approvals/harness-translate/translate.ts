@@ -10,6 +10,7 @@
  * `retainByRules` follows: any line, or any rule no line can reach, means the session must send its requests to the daemon.
  */
 
+import { letsThrough } from "../rules/types.js"
 import { agentLayerKey, layerChain } from "../rules/index.js"
 import type { Layer, ParsedPattern, ParsedRules, Rule } from "../rules/types.js"
 import { ASK_EVERY_TOOL, renderClaudeAsk } from "./claude-code.js"
@@ -129,9 +130,10 @@ export function translateRules(input: TranslateInput): Translation {
 
   const walk = (rules: Rule[], layer: Layer, copy: "sealed" | "unsealed"): void => {
     for (const r of rules) {
-      // A written `allow` gives nothing: a lone `allow` is the daemon's to apply.
-      const from = r.decision
-      if (from === "allow" || (from === "notify" && copy === "unsealed")) continue
+      // A written `allow` gives nothing: a lone `allow` is the daemon's to apply. A conditional one is a question: only the daemon reads the facts.
+      if (copy === "unsealed" && letsThrough(r.decision)) continue
+      if (r.decision === "allow" && r.when === undefined) continue
+      const from = r.decision === "allow" ? "ask" : r.decision
       const text = r.pattern.text
       const s: Src = { key: `${layer.kind}:${layer.name}:${text}`, id: `${layer.name}:${text}`, pattern: text, from }
       const kind = classify(r.pattern)

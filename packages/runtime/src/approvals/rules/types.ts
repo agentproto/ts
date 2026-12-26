@@ -7,6 +7,8 @@
  * registry happens outside it.
  */
 
+import type { Condition } from "./conditions.js"
+
 /** A rule verdict. Strictness order: `deny` > `ask` > `notify` > `allow`. `notify` lets the call through and writes a notice (`notices.ts`). */
 export type Verdict = "allow" | "notify" | "ask" | "deny"
 
@@ -44,6 +46,10 @@ export interface ParsedPattern {
 }
 
 export interface Rule {
+  /** The condition over host facts: the rule applies only while it holds. */
+  when?: Condition
+  /** Why the rule was rejected. It never applies; `decision` is then only the floor of a call its pattern matches (`ask`, or `deny` when it says so). */
+  rejected?: string
   /** The rule was read from an older `tools.modes` setting, not written as a rule. */
   legacy?: true
   pattern: ParsedPattern
@@ -71,6 +77,8 @@ export interface ParsedRules {
   layers: Map<string, Layer>
   /** A rule or a `"*"` of these rules is a `notify`. */
   notify: boolean
+  /** The rules that cannot be read, in words. A block that holds one is never saved. */
+  rejected: string[]
 }
 
 /** What reading one rules block gave. */
@@ -209,6 +217,8 @@ export type RuleReportCode =
   | "seal_corrupt"
   /** A rule of a space this reader does not know: kept, not applied. */
   | "rule_not_understood"
+  /** A rule that cannot be read: its pattern's calls ask at least. */
+  | "rule_rejected"
   /** The configuration could not be read when the call came: the owner is asked, never "no rules". */
   | "config_unreadable"
   /** The seal file is gone while the journal says rules were sealed: the owner is asked. */

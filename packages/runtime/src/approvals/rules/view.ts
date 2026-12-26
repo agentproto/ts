@@ -6,6 +6,7 @@
 import { canonicalOperatorRef } from "../../sessions/operator.js"
 import { createCallGate, type LoadedRules } from "../call-gate/gate.js"
 import type { AssessCall, GateAssessment, GateDecision } from "../call-gate/types.js"
+import type { Condition } from "./conditions.js"
 import { agentLayerKey } from "./parse.js"
 import type { SealRead } from "./seal.js"
 import type { AgentIdentity, ExceptionSpec, Layer, ParsedRules, Verdict, ResponderStep, RulesInput, RuleReport } from "./types.js"
@@ -29,6 +30,10 @@ export interface RuleRow {
   responders?: ResponderStep[]
   exception?: ExceptionSpec
   timeoutMs?: number
+  /** The condition of an entry of a list: every entry of a list is a row of its own, under the same id. */
+  when?: Condition
+  /** Why the rule cannot be read; `verdict` is then only what its calls get at least. */
+  rejected?: string
   /** Read from an older `tools.modes` setting, not written as a rule. */
   legacy?: true
   /** Not recorded per rule: the seal keeps its author and date for the whole block. Never deduced. */
@@ -47,7 +52,7 @@ export interface LayerRow {
 }
 
 /** A rule written by hand in the configuration, outside the seal, with the effect it really has. */
-export interface HandWrittenRow extends Pick<RuleRow, "id" | "layer" | "target" | "understood" | "verdict" | "legacy"> {
+export interface HandWrittenRow extends Pick<RuleRow, "id" | "layer" | "target" | "understood" | "verdict" | "legacy" | "when" | "rejected"> {
   /** What it does at the gate: nothing, asks the owner, refuses, or is kept as written and not applied. Responders and exceptions written on it are ignored by the gate, so they are not shown. */
   effectKind: "none" | "ask" | "deny" | "ignored"
   effect: string
@@ -85,6 +90,8 @@ function rowsOf(rules: ParsedRules): { layers: LayerRow[]; rules: Omit<RuleRow, 
         ...(r.exception !== undefined ? { exception: r.exception } : {}),
         ...(r.timeoutMs !== undefined ? { timeoutMs: r.timeoutMs } : {}),
         ...(r.legacy ? { legacy: true as const } : {}),
+        ...(r.when !== undefined ? { when: r.when } : {}),
+        ...(r.rejected !== undefined ? { rejected: r.rejected } : {}),
       })
     }
   }
@@ -92,8 +99,9 @@ function rowsOf(rules: ParsedRules): { layers: LayerRow[]; rules: Omit<RuleRow, 
 }
 
 /** What an unsealed rule really does at the gate: it can only tighten a call, never allow it, and the owner answers. */
-const effectOf = (r: { verdict: Verdict; target: string; understood: boolean }): Pick<HandWrittenRow, "effectKind" | "effect"> =>
-  !r.understood ? { effectKind: "ignored", effect: "kept as written, not applied: its space is not known to this reader" }
+const effectOf = (r: { verdict: Verdict; target: string; understood: boolean; rejected?: string }): Pick<HandWrittenRow, "effectKind" | "effect"> =>
+  r.rejected !== undefined ? { effectKind: r.verdict === "deny" ? "deny" : "ask", effect: "cannot be read: the calls it names are asked, or refused when it says `deny`" }
+  : !r.understood ? { effectKind: "ignored", effect: "kept as written, not applied: its space is not known to this reader" }
   : r.verdict === "allow" ? { effectKind: "none", effect: "none: an unsealed `allow` never lets a call through" }
   : r.verdict === "notify" ? { effectKind: "none", effect: "none: an unsealed `notify` is ignored, a session never writes itself one" }
   : r.target === "*" ? { effectKind: "none", effect: "none: a `*` of the unsealed copy is not read; only a rule that names the call applies" }
@@ -101,7 +109,8 @@ const effectOf = (r: { verdict: Verdict; target: string; understood: boolean }):
   : { effectKind: "deny", effect: "refuses a call it names, when the sealed rules would let it through; the owner may admit an exception" }
 
 const handWrittenOf = (r: Omit<RuleRow, "author" | "writtenAt">): HandWrittenRow => ({
-  id: r.id, layer: r.layer, target: r.target, understood: r.understood, verdict: r.verdict, ...(r.legacy ? { legacy: true as const } : {}), ...effectOf(r),
+  id: r.id, layer: r.layer, target: r.target, understood: r.understood, verdict: r.verdict, ...(r.legacy ? { legacy: true as const } : {}),
+  ...(r.when !== undefined ? { when: r.when } : {}), ...(r.rejected !== undefined ? { rejected: r.rejected } : {}), ...effectOf(r),
 })
 
 /** The sealed rules, one row each, with what the seal says about who wrote them and what the configuration holds beside them. */

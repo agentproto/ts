@@ -58,11 +58,14 @@ describe("reading a block", () => {
     ["extends of an unknown layer", { agents: { a: { extends: "nope" } } }],
     ["defaults that extends", { defaults: { extends: "x" } }],
     ["an unknown field", { defaults: { rulez: {} } }],
-    ["a bad verdict", { defaults: { rules: { "app:crm/x": "maybe" } } }],
     ["not an object", ["allow"]],
     ["a bad timeout", { defaults: { approver: [{ who: "owner", timeoutMs: -1 }] } }],
   ])("is unreadable with %s", (_name, block) => {
     expect(state(block).state).toBe("unreadable")
+  })
+  it("rejects a rule with a bad verdict alone", () => {
+    const s = state({ defaults: { rules: { "app:crm/x": "maybe", "app:crm/y": "allow" } } })
+    expect(s.state === "ok" && s.rules.rejected).toHaveLength(1)
   })
   it("refuses a chain deeper than five and accepts five", () => {
     const chain = (n: number) => {

@@ -6,13 +6,19 @@
  *
  *   { defaults?, groups?: { <name>: layer }, agents?: { <key>: layer } }
  *   layer = { extends?, "*"?, approver?, exception?, rules?: { <pattern>: rule } }
+ *   value = rule | [entry, ...]                     (at most one entry without `when`)
  *   rule  = verdict | { decision, approver?, exception?, timeoutMs? }
+ *   entry = verdict | { decision, approver?, exception?, timeoutMs?, when? }
+ *
+ * A rule that cannot be read is rejected alone (`Rule.rejected`, `ParsedRules.rejected`); a pattern or a
+ * layer that cannot be read still makes the whole block unreadable.
  */
 
 import { canonicalOperatorRef } from "../../sessions/operator.js"
+import { MalformedCondition, parseCondition } from "./conditions.js"
 import { parsePattern } from "./pattern.js"
 import { VERDICT_RANK } from "./types.js"
-import type { ExceptionSpec, Layer, ParsedRules, ResponderStep, Rule, RulesState, Verdict } from "./types.js"
+import type { ExceptionSpec, Layer, ParsedPattern, ParsedRules, ResponderStep, Rule, RulesState, Verdict } from "./types.js"
 
 /** `extends` goes at most this deep, the implicit `defaults` link included. */
 export const MAX_EXTENDS_DEPTH = 5
@@ -79,24 +85,55 @@ function exceptionOf(value: unknown, where: string): ExceptionSpec {
   return value === "none" ? "none" : stepsOf(value, where)
 }
 
-function ruleOf(patternText: string, raw: unknown, where: string): Rule {
-  let pattern
+function entryOf(pattern: ParsedPattern, raw: unknown, where: string, inList: boolean): Rule {
+  if (typeof raw === "string") return { pattern, decision: verdictOf(raw, where) }
+  if (!isRecord(raw)) throw new Unreadable(`${where}: a rule is a verdict or an object`)
+  const unknown = Object.keys(raw).find(k => !["decision", "approver", "exception", "timeoutMs", "when"].includes(k))
+  if (unknown !== undefined) throw new Unreadable(`${where}: unknown rule field "${unknown}"`)
+  if (Object.hasOwn(raw, "when") && !inList) throw new Unreadable(`${where}: a rule with \`when\` is written in a list`)
+  return {
+    pattern,
+    decision: verdictOf(raw.decision, where),
+    ...(Object.hasOwn(raw, "when") ? { when: parseCondition(raw.when) } : {}),
+    ...(raw.approver !== undefined ? { approver: stepsOf(raw.approver, `${where}.approver`) } : {}),
+    ...(raw.exception !== undefined ? { exception: exceptionOf(raw.exception, `${where}.exception`) } : {}),
+    ...(raw.timeoutMs !== undefined ? { timeoutMs: timeoutOf(raw.timeoutMs, where) } : {}),
+  }
+}
+
+function rejectedRule(pattern: ParsedPattern, raw: unknown, reason: string): Rule {
+  const deny = raw === "deny" || (isRecord(raw) && raw.decision === "deny")
+  return {
+    pattern,
+    decision: deny ? "deny" : "ask",
+    rejected: reason,
+    ...(deny && isRecord(raw) && raw.exception === "none" ? { exception: "none" as const } : {}),
+  }
+}
+
+/** The rules written under one pattern. */
+function rulesOf(patternText: string, value: unknown, where: string): Rule[] {
+  let pattern: ParsedPattern
   try {
     pattern = parsePattern(patternText)
   } catch (err) {
     throw new Unreadable(`${where}: ${err instanceof Error ? err.message : String(err)}`)
   }
-  if (typeof raw === "string") return { pattern, decision: verdictOf(raw, where) }
-  if (!isRecord(raw)) throw new Unreadable(`${where}: a rule is a verdict or an object`)
-  const unknown = Object.keys(raw).find(k => !["decision", "approver", "exception", "timeoutMs"].includes(k))
-  if (unknown !== undefined) throw new Unreadable(`${where}: unknown rule field "${unknown}"`)
-  return {
-    pattern,
-    decision: verdictOf(raw.decision, where),
-    ...(raw.approver !== undefined ? { approver: stepsOf(raw.approver, `${where}.approver`) } : {}),
-    ...(raw.exception !== undefined ? { exception: exceptionOf(raw.exception, `${where}.exception`) } : {}),
-    ...(raw.timeoutMs !== undefined ? { timeoutMs: timeoutOf(raw.timeoutMs, where) } : {}),
+  const read = (raw: unknown, at: string, inList: boolean): Rule => {
+    try {
+      return entryOf(pattern, raw, at, inList)
+    } catch (err) {
+      if (err instanceof Unreadable) return rejectedRule(pattern, raw, err.message)
+      if (err instanceof MalformedCondition) return rejectedRule(pattern, raw, `${at}.when: ${err.message}`)
+      throw err
+    }
   }
+  if (!Array.isArray(value)) return [read(value, where, false)]
+  if (value.length === 0) return [rejectedRule(pattern, value, `${where}: an empty list`)]
+  const rules = value.map((raw, i) => read(raw, `${where}[${i}]`, true))
+  const unconditional = (raw: unknown): boolean => !isRecord(raw) || !Object.hasOwn(raw, "when")
+  if (value.filter(unconditional).length < 2) return rules
+  return rules.map((rule, i) => (unconditional(value[i]) ? rejectedRule(pattern, value[i], `${where}: two rules without \`when\``) : rule))
 }
 
 function layerOf(name: string, kind: Layer["kind"], raw: unknown, where: string): Layer & { extendsRaw?: string } {
@@ -111,7 +148,7 @@ function layerOf(name: string, kind: Layer["kind"], raw: unknown, where: string)
   if (raw.rules !== undefined) {
     if (!isRecord(raw.rules)) throw new Unreadable(`${where}.rules: an object of pattern to rule`)
     for (const [patternText, value] of Object.entries(raw.rules)) {
-      rules.push(ruleOf(patternText, value, `${where}.rules[${patternText}]`))
+      rules.push(...rulesOf(patternText, value, `${where}.rules[${patternText}]`))
     }
   }
   return {
@@ -180,8 +217,9 @@ export function parseRulesBlock(raw: unknown): RulesState {
         current = layers.get(nextKey)
       }
     }
-    const notify = [...layers.values()].some(l => l.star === "notify" || l.rules.some(r => r.decision === "notify"))
-    return { state: "ok", rules: { layers, notify } satisfies ParsedRules }
+    const notify = [...layers.values()].some(l => l.star === "notify" || l.rules.some(r => r.rejected === undefined && r.decision === "notify"))
+    const rejected = [...layers.values()].flatMap(l => l.rules.flatMap(r => (r.rejected !== undefined ? [r.rejected] : [])))
+    return { state: "ok", rules: { layers, notify, rejected } satisfies ParsedRules }
   } catch (err) {
     if (err instanceof Unreadable) return { state: "unreadable", reason: err.message }
     throw err

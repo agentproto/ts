@@ -19,7 +19,8 @@ export interface SplitCommand {
   doubt: boolean
 }
 
-export function splitCompound(command: string): SplitCommand {
+/** `onConcurrent` is called for a `|`, `|&` or `&` separator: the parts around it run at the same time. */
+export function splitCompound(command: string, onConcurrent?: () => void): SplitCommand {
   const parts: string[] = []
   let current = ""
   let doubt = false
@@ -108,6 +109,7 @@ export function splitCompound(command: string): SplitCommand {
         current += c
         continue
       }
+      if (next !== c) onConcurrent?.()
       if (next === c || (c === "|" && next === "&")) i += 1
       push()
       continue

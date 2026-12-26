@@ -36,11 +36,15 @@ function notUnderstood(rules: ParsedRules, copy: "sealed" | "unsealed"): RuleRep
   return reports
 }
 
+/** A rule that cannot be read is rejected alone, and said. */
+const rejectedReports = (rules: ParsedRules, copy: "sealed" | "unsealed"): RuleReport[] =>
+  rules.rejected.map(reason => ({ code: "rule_rejected", message: `a ${copy} rule cannot be read and does not apply; the calls it names are asked: ${reason}` }))
+
 /** A `notify` of the unsealed copy is never applied (a session never writes itself one): said, rule by rule. */
 function ignoredNotify(rules: ParsedRules): RuleReport[] {
   const ids: string[] = []
   for (const layer of rules.layers.values()) {
-    for (const rule of layer.rules) if (rule.decision === "notify") ids.push(`${layer.name}:${rule.pattern.text}`)
+    for (const rule of layer.rules) if (rule.rejected === undefined && rule.decision === "notify") ids.push(`${layer.name}:${rule.pattern.text}`)
     if (layer.star === "notify") ids.push(`${layer.name}:*`)
   }
   if (ids.length === 0) return []
@@ -61,7 +65,7 @@ export function loadRulesInput(config: RulesConfigView | undefined, stateDir: st
     if (parsed.state === "ok") {
       // Report after the older settings are merged: a legacy line of an unknown space is kept and not applied too.
       const rules = withLegacyModes(parsed.rules, own(own(config, "tools"), "modes"))
-      reports.push(...notUnderstood(rules, "sealed"))
+      reports.push(...notUnderstood(rules, "sealed"), ...rejectedReports(rules, "sealed"))
       sealed = { state: "ok", rules }
     } else {
       sealed = parsed
@@ -83,7 +87,7 @@ export function loadRulesInput(config: RulesConfigView | undefined, stateDir: st
   }
   if (!identical && written !== undefined) {
     unsealed = parseRulesBlock(written)
-    if (unsealed.state === "ok") reports.push(...notUnderstood(unsealed.rules, "unsealed"), ...ignoredNotify(unsealed.rules))
+    if (unsealed.state === "ok") reports.push(...notUnderstood(unsealed.rules, "unsealed"), ...rejectedReports(unsealed.rules, "unsealed"), ...ignoredNotify(unsealed.rules))
     if (unsealed.state === "unreadable") reports.push({ code: "unsealed_unreadable", message: `the rules in the configuration cannot be read: ${unsealed.reason}` })
   }
   return { sealed, unsealed, reports }
