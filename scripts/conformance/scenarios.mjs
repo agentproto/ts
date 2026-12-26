@@ -428,7 +428,10 @@ import { createRequire } from "node:module"
 const require = createRequire("/opt/agentproto-pr/node_modules/@agentproto/cli/package.json")
 const { Client } = await import(require.resolve("@modelcontextprotocol/sdk/client/index.js"))
 const { StreamableHTTPClientTransport } = await import(require.resolve("@modelcontextprotocol/sdk/client/streamableHttp.js"))
-const token = JSON.parse(readFileSync("/home/user/.agentproto/runtime.json", "utf8")).token
+const tokenOf = (path) => { try { const t = JSON.parse(readFileSync(path, "utf8")).token; return typeof t === "string" && t ? t : undefined } catch { return undefined } }
+// The box daemon's own registry entry first; the home's runtime.json is the fallback of an older daemon.
+const token = tokenOf("/home/user/.agentproto/daemons/18790.json") ?? tokenOf("/home/user/.agentproto/runtime.json")
+if (!token) throw new Error("no bearer token for the box daemon (registry entry or runtime.json)")
 const client = new Client({ name: "conformance-box-probe", version: "1" }, { capabilities: {} })
 await client.connect(new StreamableHTTPClientTransport(new URL("http://127.0.0.1:18790/mcp"), { requestInit: { headers: { Authorization: "Bearer " + token } } }))
 const call = async (name, args) => { const r = await client.callTool({ name, arguments: args }); const t = r.content?.[0]?.text; try { return JSON.parse(t) } catch { return t } }

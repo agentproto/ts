@@ -31,7 +31,7 @@ import { hostname, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createMcpServer, registerEventsMethods } from "@agentproto/mcp-server"
 import type { DoctypeSpec } from "@agentproto/manifest"
-import { writeRuntimeMeta } from "./agentproto-dir.js"
+import { stopRegistryRetry, writeRuntimeMeta } from "./agentproto-dir.js"
 import { registerCommandTools } from "./command-tools.js"
 import { loadAllowlistEntries } from "./command-allowlist.js"
 import { fileConversationStore } from "./conversations/conversations.js"
@@ -2099,7 +2099,7 @@ export interface CreateGatewayOptions {
   /** Override the per-boot bearer token. Default: `randomUUID()`.
    *  Tests can pin a known value; production should always let
    *  the gateway generate fresh. The token is written into
-   *  `<workspace>/.agentproto/runtime.json` (mode 0600) and required
+   *  the daemon's registry entry (mode 0600) and required
    *  on mutating `/sessions/*` routes + the PTY WS upgrade. */
   token?: string
   /** Trusted browser origins allowed to drive mutating routes
@@ -2391,7 +2391,7 @@ export interface GatewayHandle {
   /** Per-boot bearer token required on mutating /sessions/* routes
    *  + WS PTY upgrades. Exposed so an embedding host (e.g. the CLI
    *  shell that hosts the gateway in-process) can pass it to child
-   *  tools without re-reading the runtime.json file. */
+   *  tools without re-reading the registry entry. */
   token: string
   /** Internal: the same in-process MCP server the gateway uses to dispatch
    *  cron/routine tool jobs, built lazily. Read by `tool-surface.ts` to reach
@@ -2560,7 +2560,7 @@ export async function createGateway(
   const port = opts.port ?? 18790
   // Per-boot bearer token. Required on mutating /sessions/* routes
   // and on the WS upgrade for /sessions/:id/pty. Persisted to
-  // runtime.json (mode 0600) so the same-user CLI can read it; a
+  // the registry entry (mode 0600) so the same-user CLI can read it; a
   // browser-loaded localhost page can't. Hoisted above its original spot
   // (just before `startHttpServer`) so it's already in scope where the
   // llm-endpoint sidecar registry is constructed below, which needs it to
@@ -2624,7 +2624,7 @@ export async function createGateway(
   }
   // Same loopback reasoning as `daemonMcpUrl` above, for the terminal MCP
   // app's PTY WebSocket: this process already knows its own bind/port, so
-  // there's no need to shell out to `.agentproto/runtime.json` (the CLI's
+  // there's no need to shell out to the daemon registry entry `~/.agentproto/daemons/<port>.json` (the CLI's
   // discovery path in packages/cli — see sessions.ts) just to re-learn
   // something we're holding in a local variable. Prototype shortcut: a
   // genuinely remote host would need the daemon's LAN-reachable address
@@ -6690,7 +6690,7 @@ export async function createGateway(
 
   // Record a snapshot of the running config so external tooling /
   // shell users can introspect a live gateway via
-  // `cat <workspace>/.agentproto/runtime.json`. Best-effort — failure
+  // `cat ~/.agentproto/daemons/<port>.json`. Best-effort — failure
   // here doesn't gate the gateway being functional.
   // Not awaited (boot must not wait on disk), but kept: `stop()` awaits it so
   // the write can never land after the gateway is stopped (and after a
@@ -6819,7 +6819,7 @@ export async function createGateway(
     async stop() {
       // Work started in the background at boot must finish (or be aborted)
       // before stop() resolves, or it keeps writing under $HOME afterwards.
-      await Promise.all([stopGhReconciler(), runtimeMetaWrite, pageCalls.flush()])
+      await Promise.all([stopRegistryRetry(port), stopGhReconciler(), runtimeMetaWrite, pageCalls.flush()])
       heartbeat.stop()
       // Stop the AIP-53 availability sweep before anything else tears down
       // state its tick reads (the registry, the service store).

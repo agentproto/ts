@@ -779,6 +779,8 @@ export interface DaemonHealthInfo {
   path?: string | null
   workspace?: string
   uptimeMs?: number
+  /** Whether the daemon could write its registry entry (absent on an older daemon). `code` is the error code when it could not. */
+  daemonRegistry?: { ok: boolean; code?: string }
   /** Message-delivery warnings (absent on an older daemon), e.g. a bypassPermissions
    *  Claude Code receiver that holds wakes until `crossSessionInbound` is `accept`. */
   warnings?: { kind: string; sessionId: string; message: string }[]

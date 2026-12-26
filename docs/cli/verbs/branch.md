@@ -346,7 +346,7 @@ when any target is refused. Approving deletes nothing; the next
 
 Unlike `gc`, this goes through the running daemon (`POST /branches/gc/approve`),
 because the approval is the operator trust boundary. That route accepts only
-`Authorization: Bearer <token>` with the per-boot token from `runtime.json`
+`Authorization: Bearer <token>` with the per-boot token from the daemon's registry entry (`daemons/<port>.json`)
 (no loopback bypass, no allowlisted `Origin`, no `?token=`), and refuses any
 request carrying a session identity: a session token, or a caller-session
 claim in the query or the `x-agentproto-caller-session-id` header. The CLI

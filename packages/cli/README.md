@@ -212,7 +212,7 @@ turn produced no output or usage at all since its prompt, the descriptor also
 carries `lastTurnErrorMessage: "no output since prompt — provider retrying?"`. Set the
 threshold to `0` to disable.
 
-**About `strictOrigins`:** by default any browser on `localhost` (any port) is allowed to drive mutating routes — that's what makes Acme dev / Vite / Storybook all "just work" without per-port config. Set `strictOrigins: true` if you want to lock the daemon down to a literal list (shared host, hardened setup). Note: any local user with shell access can read `runtime.json`'s token regardless of this setting; strict mode only narrows the browser-Origin surface.
+**About `strictOrigins`:** by default any browser on `localhost` (any port) is allowed to drive mutating routes — that's what makes Acme dev / Vite / Storybook all "just work" without per-port config. Set `strictOrigins: true` if you want to lock the daemon down to a literal list (shared host, hardened setup). Note: any local user with shell access can read the token in the registry entry `~/.agentproto/daemons/<port>.json` regardless of this setting; strict mode only narrows the browser-Origin surface.
 
 ## `daemon` — run as a background service
 
@@ -318,7 +318,7 @@ What `serve` exposes:
 
 ### Discovery + token
 
-At boot the daemon writes `<workspace>/.agentproto/runtime.json` (mode `0600`) **and** registers itself in the central registry `~/.agentproto/daemons/<port>.json` with:
+At boot the daemon registers itself in the central registry `~/.agentproto/daemons/<port>.json` (mode `0600`, in a `0700` directory), **then** writes `<workspace>/.agentproto/runtime.json` with the same fields minus the token (the per-boot token is kept in the daemon's own home only; an older daemon also wrote it to `runtime.json`). The registry entry holds:
 
 ```json
 {
@@ -338,11 +338,11 @@ The CLI does **not** just read one fixed file — `discoverDaemon()` (`src/comma
 1. **`AGENTPROTO_DAEMON_URL`** env override. If `AGENTPROTO_DAEMON_TOKEN` isn't also set, the CLI still searches every registered workspace's `runtime.json` for one whose URL matches, so mutating routes don't 401 just because the token wasn't forwarded.
 2. **`~/.agentproto/runtime.json`** — an explicit, hand-placed or previously-written file — but only if its `pid` is still alive (`process.kill(pid, 0)`). This is the file most docs (and older `--help` text) call out as *the* discovery mechanism; it's really just the second-highest-priority candidate, and a dead one is skipped rather than trusted.
 3. The **central registry**, `~/.agentproto/daemons/<port>.json`, preferring the entry whose port matches `config.json`'s declared `daemon.port` (default `18790`) over any other live entry — a short-lived transient runtime on a random port must not shadow the long-running `serve` daemon.
-4. Each configured workspace's own `<workspace>/.agentproto/runtime.json`, in `workspaces.json` order.
+4. Each configured workspace's own `<workspace>/.agentproto/runtime.json`, in `workspaces.json` order. A descriptor without a token takes the token of the registry entry for its port.
 
 A candidate whose `pid` is dead is never trusted — it's recorded as `stale` and discovery moves to the next one. This matters because a `runtime.json` **outlives an unclean shutdown**: `kill -9`, a crash, or a reboot all leave the file behind with a now-invalid token, and it can sit anywhere a daemon was ever started from (including `~` itself, if `agentproto serve` was ever run without `--workspace` from the home directory). `agentproto serve` also sweeps dead-PID `runtime.json` files for every *registered* workspace and the central registry at boot — but a stray file under a workspace that was never registered (e.g. `~` used as an ad-hoc workspace) isn't swept, so it can linger indefinitely; the pid-liveness check in `discoverDaemon()` is what actually keeps it harmless.
 
-- The token from whichever descriptor wins is required on **mutating** `/sessions/*` routes and the `/sessions/:id/pty` WebSocket upgrade. There is **no loopback bypass** — the threat we're defending against (a browser fetch from a localhost-loaded page) is itself on loopback. A browser can't read `runtime.json` (mode 0600); a same-user CLI can.
+- The token from whichever descriptor wins is required on **mutating** `/sessions/*` routes and the `/sessions/:id/pty` WebSocket upgrade. There is **no loopback bypass** — the threat we're defending against (a browser fetch from a localhost-loaded page) is itself on loopback. A browser can't read the registry entry (mode 0600); a same-user CLI can.
 - Override via env: `AGENTPROTO_DAEMON_URL=http://… AGENTPROTO_DAEMON_TOKEN=…`.
 - Read routes (`GET /sessions`, SSE `/stream`) stay open so existing read-only tooling keeps working.
 
@@ -357,7 +357,7 @@ It resolves itself once the old process finishes exiting and the stale descripto
 
 ### Gateway auth (persistent bearer token)
 
-By default the gateway itself is open on loopback (`mode: "none"`) — the `runtime.json` token above only gates the CLI's own discovery flow. The `remote_enable` MCP tool can flip the whole gateway into `mode: "bearer"`, but it always mints a fresh random token and opens a Cloudflare quick tunnel; the token lives in memory and is lost on every restart.
+By default the gateway itself is open on loopback (`mode: "none"`) — the per-boot token above only gates the CLI's own discovery flow. The `remote_enable` MCP tool can flip the whole gateway into `mode: "bearer"`, but it always mints a fresh random token and opens a Cloudflare quick tunnel; the token lives in memory and is lost on every restart.
 
 For a **stable** token that survives restarts and doesn't require a tunnel, set `daemon.authToken` before booting:
 

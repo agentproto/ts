@@ -14,8 +14,9 @@ All examples assume a daemon on `http://127.0.0.1:18790` started with
 
 ```bash
 DAEMON=http://127.0.0.1:18790
-# The per-boot bearer token the daemon writes next to its workspace.
-TOKEN=$(node -p "require('./.agentproto/runtime.json').token")
+# The per-boot bearer token: the daemon's registry entry first, then the
+# workspace runtime.json of an older daemon.
+TOKEN=$(jq -er .token "${AGENTPROTO_HOME:-$HOME/.agentproto}/daemons/18790.json" 2>/dev/null || jq -er .token .agentproto/runtime.json)
 AUTH="Authorization: Bearer $TOKEN"
 ```
 

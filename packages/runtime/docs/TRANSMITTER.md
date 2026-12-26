@@ -191,7 +191,7 @@ Every successful route into a bound session refreshes that binding's
 ## `POST /inbound` — push ingress contract
 
 Bearer-gated exactly like the mutating `/sessions/*` routes (read the
-token from `<workspace>/.agentproto/runtime.json`):
+token from `~/.agentproto/daemons/<port>.json`, or from `<workspace>/.agentproto/runtime.json` for an older daemon):
 
 ```
 POST /inbound
@@ -253,7 +253,7 @@ Bind a contact first (via `transmit_message`, or by hand-seeding
 `~/.agentproto/transmitter-bindings.json`), then:
 
 ```sh
-TOKEN=$(jq -r .token <workspace>/.agentproto/runtime.json)
+TOKEN=$(jq -er .token "${AGENTPROTO_HOME:-$HOME/.agentproto}/daemons/<port>.json" 2>/dev/null || jq -er .token <workspace>/.agentproto/runtime.json)
 
 curl -sS -X POST "http://127.0.0.1:<port>/inbound" \
   -H "Authorization: Bearer $TOKEN" \

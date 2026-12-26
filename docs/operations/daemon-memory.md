@@ -232,8 +232,8 @@ in bytes and `handles` is not sorted.
 ### On-demand heap snapshot
 
 The daemon always has a bearer token (a fresh one each boot, written to the
-`token` field of `<workspace>/.agentproto/runtime.json` and of
-`~/.agentproto/daemons/<port>.json`, both mode 0600), so this route needs it.
+`token` field of `~/.agentproto/daemons/<port>.json`, mode 0600; an older daemon
+also wrote it to `<workspace>/.agentproto/runtime.json`), so this route needs it.
 The default port is `18790` (`agentproto serve --port`):
 
 ```sh

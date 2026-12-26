@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { daemonRegistryHealth } from "../../agentproto-dir.js"
 import type { RuntimeHttpServerOptions } from "../http-server-options.js"
 
 /** Stable fields a handler is built with; the writer never mutates them. */
@@ -49,6 +50,8 @@ export function buildHealthBody(
     ...(meta.ingressHealth ? { ingress: meta.ingressHealth() } : {}),
     ...(meta.appBackup ? { appBackup: meta.appBackup() } : {}),
     ...(meta.sandboxSessions ? { sandboxSessions: meta.sandboxSessions() } : {}),
+    // `status: "degraded"` + `daemonRegistry` when the registry entry could not be written.
+    ...daemonRegistryHealth(),
   }
 }
 

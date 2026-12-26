@@ -140,7 +140,7 @@ cost before you run it:
 
 The route takes the daemon bearer and nothing else. The daemon writes a fresh
 token at each boot to the `token` field of `~/.agentproto/daemons/<port>.json`
-(and of `<workspace>/.agentproto/runtime.json`), mode 0600. Read it inline so
+(mode 0600; an older daemon also wrote it to `<workspace>/.agentproto/runtime.json`). Read it inline so
 it never lands in your shell history:
 
 ```bash

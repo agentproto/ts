@@ -91,14 +91,16 @@ Sessions discovers the daemon by trying candidates in this order — the
 first live one wins:
 
 1. `AGENTPROTO_DAEMON_URL` env var (token from
-   `AGENTPROTO_DAEMON_TOKEN`, or looked up from a matching
-   `runtime.json` if unset):
+   `AGENTPROTO_DAEMON_TOKEN`, or looked up from a matching registry
+   entry or `runtime.json` if unset):
 2. `~/.agentproto/runtime.json`, only if its pid is still alive;
 3. the central registry `~/.agentproto/daemons/<port>.json`, for the
    port declared in `config.json` (falling back to any other live
    entry);
 4. each configured workspace's own
-   `<workspace>/.agentproto/runtime.json` (written by `serve` at boot).
+   `<workspace>/.agentproto/runtime.json` (written by `serve` at boot,
+   without the token: it takes the token of the registry entry for its
+   port; an older daemon also wrote it there).
 
 A descriptor whose pid is dead is ignored, never trusted. The token
 from whichever candidate wins is sent as Bearer on mutating routes:

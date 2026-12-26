@@ -87,7 +87,7 @@ agentproto serve --workspace ~/code/my-project --port 18791
 No tunnel, no `--connect`. Local clients (web spawn dialogs running
 in the browser, `agentproto sessions`, MCP clients) talk to
 `http://127.0.0.1:18790`. Discover the URL + token from
-`~/.agentproto/runtime.json` (written at boot).
+`~/.agentproto/daemons/<port>.json` (written at boot; `$AGENTPROTO_HOME/daemons/<port>.json` when that is set).
 
 ### Tunnel
 
@@ -195,14 +195,15 @@ Both read the same `~/.agentproto/config.json`.
 
 `SIGINT`, `SIGTERM`, and `SIGHUP` all trigger a clean shutdown
 sequence: stop accepting new requests → close the tunnel → stop the
-gateway → delete the daemon's `runtime.json`. The exit banner is
+gateway → delete the daemon's own registry entry and `runtime.json`. The exit banner is
 `── shutting down (<signal>) ──`.
 
 ## Files written
 
 | Path | What |
 |------|------|
-| `<workspace>/.agentproto/runtime.json` | Daemon discovery descriptor: `{ port, bind, token, pid }`. Other CLI invocations (`agentproto sessions`) read this to talk to the daemon. Deleted on clean shutdown. |
+| `~/.agentproto/daemons/<port>.json` | Daemon registry entry: `{ port, bind, token, pid, … }`, mode 0600 in a 0700 directory. Other CLI invocations (`agentproto sessions`) read this to talk to the daemon, and it is the only place the per-boot token is kept (the per-boot token is kept in the daemon's own home only). Deleted on clean shutdown, and only by the daemon that wrote it. |
+| `<workspace>/.agentproto/runtime.json` | Workspace descriptor: `{ port, bind, pid, … }` without the token. Deleted on clean shutdown, and only by the daemon that wrote it. An older daemon also wrote the token here. |
 
 Stale `runtime.json` files (dead PID) in registered workspaces are
 swept at boot — they confuse discovery otherwise.

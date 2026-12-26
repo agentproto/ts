@@ -1,7 +1,7 @@
 /**
  * The 401 on mutating /sessions/* routes must tell a first-time caller where
  * the expected token lives and how to send it: the CLI reads
- * <workspace>/.agentproto/runtime.json on its own, any other HTTP client has
+ * the daemon's registry entry on its own, any other HTTP client has
  * to send the token as a bearer.
  */
 
@@ -79,7 +79,8 @@ async function withServer(run: (port: number) => Promise<void>): Promise<void> {
 }
 
 function expectsTokenGuidance(message: string): void {
-  expect(message).toContain("<workspace>/.agentproto/runtime.json")
+  expect(message).toContain("daemons/<port>.json")
+  expect(message).not.toContain("runtime.json")
   expect(message).toContain('"token" field')
   expect(message).toContain("The agentproto CLI reads it on its own")
   expect(message).toContain("Authorization: Bearer <token>")
