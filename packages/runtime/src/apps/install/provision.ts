@@ -1,8 +1,8 @@
 import { realpathSync } from "node:fs"
 import { mkdir, stat, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { join, resolve, sep } from "node:path"
 import { isCatalogUpdate, type AppCatalogEntry } from "../catalog.js"
-import { appHoldingFolder } from "./folder-holder.js"
+import { appHoldingFolder, inspectLeftoverFolder } from "./folder-holder.js"
 import type { AppSource, InstalledApp } from "../registry.js"
 
 /**
@@ -128,6 +128,10 @@ export interface ProvisionDeps<S extends ProvisionStaged = ProvisionStaged> {
   readonly checkDataLocation: (appId: string, dir: string, previousDataDir?: string) => Promise<string | undefined>
   /** Where a folder is (default: `probeFolder`). */
   readonly probeFolder?: (dir: string) => Promise<FolderState>
+  /** Where the folder a catalog package would be swapped into is (default: `probeFolder`, the real one). */
+  readonly probeTarget?: (dir: string) => Promise<FolderState>
+  /** The data folder the app would use, or undefined when it cannot be told. Absent: none is checked. */
+  readonly resolveDataDir?: (appId: string, dir: string) => Promise<string | undefined>
   readonly installFromDir: (dir: string) => Promise<InstallResult>
   /** Fetch a catalog entry's package into a temporary folder. Nothing is installed. */
   readonly stageEntry: (offer: ProvisionCatalogOffer) => Promise<S>
@@ -283,6 +287,25 @@ async function prepareEntry<S extends ProvisionStaged>(appId: string, offer: Pro
   const holder = appHoldingFolder(deps.listApps(), target, appId)
   if (holder !== undefined) {
     return refuse(`The folder "${target}" holds "${holder.appId}"; "${appId}" was not installed.`)
+  }
+  // A folder no installed app occupies (the app's own, when it is installed there, is left as it is) is either what an
+  // uninstall left of this very app, or something else's: that one is refused, untouched.
+  const occupied = deps.listApps().some(a => resolve(a.dir) === target || resolve(a.dir).startsWith(target + sep))
+  if (!occupied && (await (deps.probeTarget ?? probeFolder)(target)) === "present") {
+    const appDir = staged.subdir === "" ? target : join(target, staged.subdir)
+    const found = await inspectLeftoverFolder({
+      folder: target,
+      appDir,
+      appId,
+      dataDir: deps.resolveDataDir !== undefined ? await deps.resolveDataDir(appId, appDir) : undefined,
+      readIdentity: deps.readDirIdentity,
+    })
+    if (found.kind === "foreign") {
+      return refuse(`The folder "${found.folder}" already exists and does not hold "${appId}" (its APP.md is missing, unreadable or names another app); it was left untouched and "${appId}" was not installed.`)
+    }
+    if (found.kind === "data-inside") {
+      return refuse(`The data folder "${found.data}" of "${appId}" lies inside the folder "${found.folder}" of an earlier installation; both were left untouched and "${appId}" was not installed. Move the data out of that folder first.`)
+    }
   }
   return { install: () => deps.installStaged(staged, offer) }
 }

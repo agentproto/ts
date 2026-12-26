@@ -81,6 +81,10 @@ export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToo
               })
               return r.ok ? { ok: true, record: r.record, ...(r.warnings !== undefined ? { warnings: r.warnings } : {}) } : r
             },
+            resolveDataDir: async (appId, dir) => {
+              const r = await ctx.resolveInstallDataDir({ appId, dir })
+              return r.ok ? r.dataDir : undefined
+            },
             stageEntry: offer => stageCatalogEntry(offer, ctx),
             installStaged: async (staged, offer) => {
               // The rule of `app_resync`: a git app keeps building only if it was installed with consent, recorded as `ui.build` on its record. A new install never builds.
