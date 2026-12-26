@@ -37,7 +37,7 @@ import {
 	resolveMaintainRepos,
 	type MaintainRunOptions,
 } from "@agentproto/runtime/maintain-repos"
-import { httpGetJson } from "./_daemon-helpers.js"
+import { httpGetJson, type DaemonEndpoint } from "./_daemon-helpers.js"
 import {
 	APP_INSTALL_WORKTREE_REPOINT_REFUSED,
 	DEFAULT_MAINTAIN_CONCURRENCY,
