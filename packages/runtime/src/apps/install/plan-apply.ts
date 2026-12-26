@@ -4,6 +4,7 @@ import { rename, rm } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import { versionSatisfies } from "@agentproto/app"
 import type { AppRegistry, InstalledApp } from "../registry.js"
+import { appHoldingFolder } from "./folder-holder.js"
 import type { StagedApp } from "../remote-install.js"
 import type { performInstall as PerformInstall } from "../tools.js"
 import type { InstallPlan, LocalRequirements, PlanStep } from "./dependency-plan.js"
@@ -203,7 +204,7 @@ export async function applyInstallPlan(
     }
     // The folder this package would be swapped into must not hold another app (an earlier step of the plan included).
     const folder = resolve(target)
-    const holder = appRegistry.listApps().find(a => a.appId !== step.appId && (resolve(a.dir) === folder || resolve(a.dir).startsWith(folder + sep)))
+    const holder = appHoldingFolder(appRegistry.listApps(), folder, step.appId)
     if (holder !== undefined) {
       await staged.discard().catch(() => undefined)
       return { ok: false, error: `the folder "${folder}" holds "${holder.appId}"; "${step.appId}" was not installed.` }

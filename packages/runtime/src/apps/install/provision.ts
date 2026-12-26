@@ -1,7 +1,8 @@
 import { realpathSync } from "node:fs"
 import { mkdir, stat, writeFile } from "node:fs/promises"
-import { join, resolve, sep } from "node:path"
+import { join, resolve } from "node:path"
 import { isCatalogUpdate, type AppCatalogEntry } from "../catalog.js"
+import { appHoldingFolder } from "./folder-holder.js"
 import type { AppSource, InstalledApp } from "../registry.js"
 
 /**
@@ -279,7 +280,7 @@ async function prepareEntry<S extends ProvisionStaged>(appId: string, offer: Pro
   if (identity === undefined) return refuse(`The package for "${appId}" has no readable APP.md; nothing was installed.`)
   if (identity.id !== appId) return refuse(`The package declares "${identity.id}", not "${appId}"; nothing was installed.`)
   const target = resolve(deps.appsDir, staged.slug)
-  const holder = deps.listApps().find(a => a.appId !== appId && (resolve(a.dir) === target || resolve(a.dir).startsWith(target + sep)))
+  const holder = appHoldingFolder(deps.listApps(), target, appId)
   if (holder !== undefined) {
     return refuse(`The folder "${target}" holds "${holder.appId}"; "${appId}" was not installed.`)
   }
