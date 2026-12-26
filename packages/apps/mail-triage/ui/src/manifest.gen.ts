@@ -32,7 +32,9 @@ export const MANIFEST: AppManifest = {
         "Stop and report instead of filing anything that looks like a message from a real person"
       ],
       "tools": [
-        "mailtriage_rules_get"
+        "mailtriage_rules_get",
+        "mailtriage_run_open",
+        "mailtriage_run_record"
       ],
       "workflows": []
     },

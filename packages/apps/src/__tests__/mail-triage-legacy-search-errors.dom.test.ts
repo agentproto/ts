@@ -97,6 +97,39 @@ describe("legacy screen: mailbox errors", () => {
     expect(results(doc)).not.toContain("No results.")
   })
 
+  it("shows the string of a JSON error text, not the raw JSON", async () => {
+    const { doc, searchFor } = mount(q => (q === "is:unread" ? data({ items: [] }) : nestedError(JSON.stringify({ error: "mailbox offline" }))))
+    await settle()
+    await searchFor("x")
+    expect(results(doc)).toBe("mailbox offline")
+  })
+
+  it("shows the message of a JSON error text", async () => {
+    const { doc, searchFor } = mount(q => (q === "is:unread" ? data({ items: [] }) : nestedError(JSON.stringify({ message: "folder not found", code: 404 }))))
+    await settle()
+    await searchFor("x")
+    expect(results(doc)).toBe("folder not found")
+  })
+
+  it("still detects a rate limit whose 403 and quota wording sits inside the JSON", async () => {
+    const { doc, searchFor } = mount(q => (q === "is:unread" ? data({ items: [] }) : nestedError(JSON.stringify({ error: { code: 403, message: "Quota exceeded for quota metric" } }))))
+    await settle()
+    await searchFor("x")
+    expect(results(doc)).toBe("The mailbox is limiting requests. Try again in a minute.")
+    const again = mount(q => (q === "is:unread" ? data({ items: [] }) : nestedError(JSON.stringify({ message: "Gmail API error 403: rateLimitExceeded" }))))
+    await settle()
+    await again.searchFor("x")
+    expect(results(again.doc)).toBe("The mailbox is limiting requests. Try again in a minute.")
+  })
+
+  it("leaves a plain text error, and JSON without a string error or message, as it is", async () => {
+    const raw = JSON.stringify({ code: 500 })
+    const { doc, searchFor } = mount(q => (q === "is:unread" ? data({ items: [] }) : nestedError(raw)))
+    await settle()
+    await searchFor("x")
+    expect(results(doc)).toBe(raw)
+  })
+
   it("rejects an error at the outer level as well", async () => {
     const { doc, searchFor } = mount(q => (q === "is:unread" ? data({ items: [] }) : { content: [{ type: "text" as const, text: "tool refused" }], isError: true }))
     await settle()

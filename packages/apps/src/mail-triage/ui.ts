@@ -252,6 +252,18 @@ function nestedErrorText(result) {
   return null;
 }
 
+// An error text that is JSON with a string "error" or "message" shows that string; anything else shows as is.
+function errorMessage(text) {
+  try {
+    var parsed = JSON.parse(text);
+    if (parsed && typeof parsed === "object") {
+      if (typeof parsed.error === "string" && parsed.error) return parsed.error;
+      if (typeof parsed.message === "string" && parsed.message) return parsed.message;
+    }
+  } catch (e) {}
+  return text;
+}
+
 function isRateLimit(message) {
   var m = String(message);
   return /\\b429\\b/.test(m) || (/\\b403\\b/.test(m) && /quota|rateLimitExceeded/i.test(m));
@@ -264,7 +276,7 @@ function callApp(tool, args) {
   return callTool("app_tool_call", { appId: APP_ID, tool: tool, args: args || {} }).then(function (result) {
     var failure = nestedErrorText(result);
     if (failure !== null) {
-      var err = new Error(failure);
+      var err = new Error(errorMessage(failure));
       err.rateLimited = isRateLimit(failure);
       throw err;
     }
