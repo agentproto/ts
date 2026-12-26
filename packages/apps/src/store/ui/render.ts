@@ -3,7 +3,7 @@
  * deps) so jsdom can execute the bundle and its tests can assert on the
  * exact emitted markup without a shadow DOM.
  */
-import type { AppSourceRow, CatalogRow, InstalledRow, RunRow, StoreSnapshot, UpdateRow, ViewState } from "./types.js"
+import type { AppSourceRow, CatalogRow, InstalledRow, InstallPlanRow, PlanApplyFailureRow, RunRow, StoreSnapshot, UpdateRow, ViewState } from "./types.js"
 
 export function esc(value: string): string {
   return value
@@ -574,4 +574,122 @@ export function renderDetail(snapshot: StoreSnapshot, view: ViewState): string {
   if (runs !== "") sections.push(runs)
   sections.push(renderCopyBlock(copyItems(entry, inst, appId)))
   return `<div class="store-detail" data-appid="${esc(appId)}">${back}${sections.join("")}</div>`
+}
+
+/**
+ * Whether the plan adds anything to the app asked for: another app to
+ * install, or a problem about another app. Otherwise the install keeps the
+ * flow it always had.
+ */
+export function planNeedsAgreement(plan: InstallPlanRow | undefined): plan is InstallPlanRow {
+  return (
+    plan !== undefined &&
+    Array.isArray(plan.steps) &&
+    (plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root) || (!plan.installable && (plan.problems ?? []).length > 0) || (plan.warnings ?? []).length > 0)
+  )
+}
+
+/** The daemon's sentence out of an error answer (`{"error": "…"}`), or the text as it came. */
+export function errorSentence(text: string): string {
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown } | null
+    if (parsed !== null && typeof parsed === "object" && typeof parsed.error === "string") return parsed.error
+  } catch {
+    // not JSON
+  }
+  return text
+}
+
+/** What a successful `app_install_plan_apply` says: the apps installed, then any folder of an earlier installation left aside. */
+export function describeApplied(result: { installed?: { appId: string }[]; skipped?: { appId: string }[]; setAside?: unknown }): string {
+  const ids = (list: { appId: string }[] | undefined): string => (list ?? []).map(a => a.appId).join(", ")
+  const aside = Array.isArray(result.setAside) ? result.setAside.filter((x): x is string => typeof x === "string") : []
+  const first =
+    (result.installed ?? []).length > 0
+      ? `Installed ${ids(result.installed)}.`
+      : (result.skipped ?? []).length > 0
+        ? `Nothing to install: ${ids(result.skipped)} already installed.`
+        : "Nothing was installed."
+  return first + (aside.length > 0 ? ` Folders of an earlier installation, set aside and still there: ${aside.join(", ")}.` : "")
+}
+
+const stepLabel = (s: { appId: string; version?: string }): string => (s.version !== undefined ? `${s.appId} ${s.version}` : s.appId)
+
+/** An answer that is an install plan (the shape the panel reads), not anything else. */
+export function isInstallPlan(value: unknown): value is InstallPlanRow {
+  const v = value as Partial<InstallPlanRow> | null
+  return v !== null && typeof v === "object" && typeof v.root === "string" && Array.isArray(v.steps) && typeof v.installable === "boolean"
+}
+
+/** The daemon does not know the tool: it is older than this panel. Any other error is not that. */
+export function isUnknownPlanTool(err: unknown): boolean {
+  return err instanceof Error && err.message.includes("Tool app_install_plan not found")
+}
+
+/** The plan in plain text, the body of the one dialog that asks before anything is installed. */
+export function describePlan(plan: InstallPlanRow): string {
+  const lines: string[] = []
+  if (!plan.installable) {
+    lines.push(`${plan.root} cannot be installed yet:`)
+    for (const p of plan.problems ?? []) lines.push(`• ${p.message}`)
+    for (const w of plan.warnings ?? []) lines.push(`Warning: ${w}`)
+    lines.push("", "Nothing was installed.")
+    return lines.join("\n")
+  }
+  const last = plan.steps[plan.steps.length - 1]
+  const others = plan.steps.slice(0, -1)
+  lines.push(`Install ${plan.steps.length} apps?`, "")
+  if (last !== undefined) {
+    lines.push(stepLabel(last))
+    if (last.origin !== undefined) lines.push(`From ${last.origin}`)
+  }
+  if (others.length > 0) {
+    lines.push("", "Will also install")
+    for (const s of others) {
+      const by = s.requiredBy !== undefined && s.requiredBy.length > 0 ? ` (needed by ${s.requiredBy.join(", ")})` : ""
+      lines.push(`• ${stepLabel(s)}${by}`)
+      if (s.origin !== undefined) lines.push(`  From ${s.origin}`)
+    }
+  }
+  if ((plan.alreadyInstalled ?? []).length > 0) {
+    lines.push("", "Already installed")
+    for (const a of plan.alreadyInstalled ?? []) lines.push(`• ${stepLabel(a)}`)
+  }
+  if ((plan.optional ?? []).length > 0) {
+    lines.push("", "Optional (not installed by this action)")
+    for (const o of plan.optional ?? []) lines.push(`• ${o.appId}${o.state !== undefined ? ` (${o.state.replace(/-/g, " ")})` : ""}`)
+  }
+  for (const w of plan.warnings ?? []) lines.push(`Warning: ${w}`)
+  lines.push("", "If one of them fails, the ones already installed by this action are removed again.", "", "Confirm to proceed.")
+  return lines.join("\n")
+}
+
+/**
+ * A failed `app_install_plan_apply`, in plain sentences: what the daemon
+ * says, then what was left where it was and why. `message` is the error
+ * text the bridge rejects with, which is the daemon's JSON.
+ */
+export function describeApplyFailure(message: string): string {
+  let body: PlanApplyFailureRow
+  try {
+    const parsed = JSON.parse(message) as PlanApplyFailureRow | null
+    if (parsed === null || typeof parsed !== "object") return message
+    body = parsed
+  } catch {
+    return message
+  }
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+  const lines = [typeof body.error === "string" ? body.error.replace(/^app_install_plan_apply: /, "") : message]
+  // The daemon's own sentence already says it ("Could not remove: ..."); say it again only when it did not.
+  const stuck = Array.isArray(body.rollbackIncomplete) ? body.rollbackIncomplete : []
+  if (stuck.length > 0 && !lines[0]!.includes("Could not remove")) {
+    lines.push(`These apps are still installed: ${stuck.map(r => `${r.appId} (${r.reason})`).join("; ")}.`)
+  }
+  const data = list(body.dataKept)
+  const state = list(body.stateKept)
+  const aside = list(body.setAside)
+  if (data.length > 0) lines.push(`Data folders left where they are, nothing of yours was deleted: ${data.join(", ")}.`)
+  if (state.length > 0) lines.push(`State folders left where they are: ${state.join(", ")}.`)
+  if (aside.length > 0) lines.push(`Folders of an earlier installation, set aside and still there: ${aside.join(", ")}.`)
+  return lines.join("\n")
 }

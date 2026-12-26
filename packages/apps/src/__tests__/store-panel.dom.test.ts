@@ -85,6 +85,7 @@ const openWindows: DomWindow[] = []
  *  names them for both the `beforeParse` setup and the click helper. */
 type TestWindow = DomWindow & {
   confirm: (message?: string) => boolean
+  alert: (message?: string) => void
   open: (url?: string) => unknown
   CSS: { escape: (css: string) => string }
   McpApp: unknown
@@ -112,6 +113,7 @@ function renderPanel(options: { handlers?: Record<string, ToolHandler>; url?: st
     beforeParse(window) {
       const w = testWindow(window)
       w.confirm = vi.fn(() => true)
+      w.alert = vi.fn()
       w.open = vi.fn(() => null)
       w.CSS = { escape: (s: string) => s.replace(/([^a-zA-Z0-9_-])/g, "\\$1") }
       w.McpApp = {
@@ -120,7 +122,7 @@ function renderPanel(options: { handlers?: Record<string, ToolHandler>; url?: st
             callTool: (name: string, args: Record<string, unknown>) => {
               calls.push({ tool: name, args })
               const handler = handlers[name]
-              if (!handler) return Promise.resolve({ content: [{ type: "text", text: "unknown tool" }], isError: true })
+              if (!handler) return Promise.resolve({ content: [{ type: "text", text: `MCP error -32602: Tool ${name} not found` }], isError: true })
               const out = handler(args)
               return Promise.resolve(out as ToolResult)
             },
@@ -697,6 +699,253 @@ describe("store panel: app_list over the daemon's MCP result cap", () => {
   })
 })
 
+describe("store panel — installing an app that requires others", () => {
+  const ORIGIN = "https://x.test/catalog.json"
+  const CHAIN = {
+    root: "@acme/greeter",
+    installable: true,
+    planToken: "plan-tok",
+    steps: [
+      { appId: "@acme/base", version: "1.0.0", origin: ORIGIN, requiredBy: ["@acme/provider"] },
+      { appId: "@acme/provider", version: "2.0.0", origin: ORIGIN, requiredBy: ["@acme/greeter"] },
+      { appId: "@acme/greeter", version: "1.0.0", origin: ORIGIN, requiredBy: [] },
+    ],
+    alreadyInstalled: [{ appId: "@acme/util", version: "1.4.0" }],
+    optional: [{ appId: "@acme/extra", state: "available" }],
+  }
+  const installHandlers = {
+    app_install: () => {
+      throw new Error("the plan is installed through app_install_plan_apply, not app_install")
+    },
+  }
+
+  it("asks the plan, shows everything in ONE dialog, and the agreement installs exactly that plan", async () => {
+    const { window, calls } = renderPanel({
+      handlers: {
+        ...installHandlers,
+        app_install_plan: () => ok(CHAIN),
+        app_install_plan_apply: () => ok({ installed: [{ appId: "@acme/base" }, { appId: "@acme/provider" }, { appId: "@acme/greeter" }], skipped: [] }),
+      },
+    })
+    await settle()
+    calls.length = 0
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(calls.map(c => c.tool).filter(t => t.startsWith("app_install"))).toEqual(["app_install_plan", "app_install_plan_apply"])
+    expect(calls.find(c => c.tool === "app_install_plan")?.args).toEqual({ appId: "@acme/greeter", catalogUrl: CATALOG_ENTRY.catalogUrl })
+    expect(calls.find(c => c.tool === "app_install_plan_apply")?.args).toEqual({ planToken: "plan-tok" })
+    expect(window.confirm).toHaveBeenCalledTimes(1)
+    const text = String((window.confirm as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])
+    expect(text).toContain("Install 3 apps?")
+    expect(text).toContain("Will also install")
+    expect(text).toContain("• @acme/base 1.0.0 (needed by @acme/provider)")
+    expect(text).toContain("From " + ORIGIN)
+    expect(text).toContain("Already installed")
+    expect(text).toContain("Optional (not installed by this action)")
+    expect(window.document.getElementById("statusbar")!.textContent).toContain("Installed @acme/base, @acme/provider, @acme/greeter")
+  })
+
+  it("the daemon's own confirmation of the plan is answered with its token, and the result stays in the status bar", async () => {
+    const { window, calls } = renderPanel({
+      handlers: {
+        ...installHandlers,
+        app_install_plan: () => ok(CHAIN),
+        app_install_plan_apply: args =>
+          typeof args.confirm === "string"
+            ? ok({ installed: [{ appId: "@acme/base" }, { appId: "@acme/greeter" }], skipped: [] })
+            : ok({ needsConfirmation: true, confirm: "nonce-1", kind: "plan", planToken: "plan-tok", runsBuildCommand: false }),
+      },
+    })
+    await settle()
+    calls.length = 0
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(calls.filter(c => c.tool === "app_install_plan_apply").map(c => c.args)).toEqual([{ planToken: "plan-tok" }, { planToken: "plan-tok", confirm: "nonce-1" }])
+    expect(window.confirm).toHaveBeenCalledTimes(1)
+    expect(window.document.getElementById("statusbar")!.textContent).toContain("Installed @acme/base, @acme/greeter")
+  })
+
+  it("a confirmation that comes back again installs nothing and says so", async () => {
+    const { window, calls } = renderPanel({
+      handlers: {
+        ...installHandlers,
+        app_install_plan: () => ok(CHAIN),
+        // The token expired or was evicted: the daemon asks again instead of installing.
+        app_install_plan_apply: () => ok({ needsConfirmation: true, confirm: "nonce-2", kind: "plan", planToken: "plan-tok", runsBuildCommand: false }),
+      },
+    })
+    await settle()
+    calls.length = 0
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(calls.filter(c => c.tool === "app_install_plan_apply")).toHaveLength(2)
+    const status = window.document.getElementById("statusbar")!.textContent
+    expect(status).toContain("Nothing was installed, try again.")
+    expect(status).not.toContain("Installed")
+  })
+
+  it("declining the dialog installs nothing", async () => {
+    const { window, calls } = renderPanel({ handlers: { ...installHandlers, app_install_plan: () => ok(CHAIN) } })
+    await settle()
+    ;(window.confirm as unknown as { mockReturnValue: (v: boolean) => void }).mockReturnValue(false)
+    calls.length = 0
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(calls.some(c => c.tool === "app_install_plan_apply" || c.tool === "app_install")).toBe(false)
+  })
+
+  it("a loop is shown with its problem and nothing is installed", async () => {
+    const { window, calls } = renderPanel({
+      handlers: {
+        ...installHandlers,
+        app_install_plan: () =>
+          ok({
+            root: "@acme/greeter",
+            installable: false,
+            steps: [],
+            problems: [{ code: "cycle", message: "Dependency cycle: @acme/greeter -> @acme/base -> @acme/greeter.", path: ["@acme/greeter", "@acme/base", "@acme/greeter"] }],
+          }),
+      },
+    })
+    await settle()
+    calls.length = 0
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(window.alert).toHaveBeenCalledTimes(1)
+    const text = String((window.alert as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])
+    expect(text).toContain("Dependency cycle: @acme/greeter -> @acme/base -> @acme/greeter.")
+    expect(text).toContain("Nothing was installed.")
+    expect(calls.some(c => c.tool === "app_install_plan_apply" || c.tool === "app_install")).toBe(false)
+  })
+
+  it("a failed step says what was removed and what was left in place, in plain sentences", async () => {
+    const { window } = renderPanel({
+      handlers: {
+        ...installHandlers,
+        app_install_plan: () => ok(CHAIN),
+        app_install_plan_apply: () => ({
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                error: 'app_install_plan_apply: step 3 of 3 ("@acme/greeter") failed: boom. Removed again: @acme/provider, @acme/base. Nothing was installed.',
+                errorCode: "step-failed",
+                rolledBack: ["@acme/provider", "@acme/base"],
+                dataKept: ["/data/base"],
+                stateKept: ["/state/base"],
+                setAside: ["/apps/notes.old-1a2b3c4d"],
+              }),
+            },
+          ],
+          isError: true,
+        }),
+      },
+    })
+    await settle()
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    const text = String((window.alert as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])
+    expect(text).toContain('step 3 of 3 ("@acme/greeter") failed: boom. Removed again: @acme/provider, @acme/base. Nothing was installed.')
+    expect(text).toContain("Data folders left where they are, nothing of yours was deleted: /data/base.")
+    expect(text).toContain("State folders left where they are: /state/base.")
+    expect(text).toContain("Folders of an earlier installation, set aside and still there: /apps/notes.old-1a2b3c4d.")
+    expect(text).not.toContain("dataKept")
+    expect(window.document.getElementById("statusbar")!.textContent).toContain("Install failed")
+  })
+
+  it("only a daemon that does not know the plan tool falls back to the current install", async () => {
+    // The default fake answers an unknown tool the way the SDK does ("Tool … not found"): current flow.
+    const confirmed: ToolCall[] = []
+    const { window } = renderPanel({
+      handlers: {
+        app_install: args => {
+          confirmed.push({ tool: "app_install", args })
+          if (typeof args.confirm !== "string") return ok({ needsConfirmation: true, confirm: "tok", kind: "agentapp", url: args.url, runsBuildCommand: false })
+          return ok({ appId: "@acme/greeter" })
+        },
+      },
+    })
+    await settle()
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(confirmed).toHaveLength(2)
+    expect(window.alert).not.toHaveBeenCalled()
+  })
+
+  it("any other error of the plan is shown and nothing is installed", async () => {
+    for (const failure of [
+      () => ({ content: [{ type: "text", text: JSON.stringify({ error: "app_install_plan: catalog unreachable" }) }], isError: true }),
+      () => ({ content: [{ type: "text", text: "connection reset" }], isError: true }),
+      () => ok({ not: "a plan" }),
+    ]) {
+      const { window, calls } = renderPanel({ handlers: { ...installHandlers, app_install_plan: failure as ToolHandler } })
+      await settle()
+      calls.length = 0
+      click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+      await settle(100)
+      expect(window.alert).toHaveBeenCalledTimes(1)
+      expect(String((window.alert as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])).toContain("Nothing was installed.")
+      expect(window.document.getElementById("statusbar")!.textContent).toContain("Install plan failed")
+      expect(calls.some(c => c.tool === "app_install" || c.tool === "app_install_plan_apply")).toBe(false)
+    }
+  })
+
+  it("the warnings of the plan are in the dialog", async () => {
+    const { window } = renderPanel({
+      handlers: {
+        ...installHandlers,
+        app_install_plan: () => ok({ ...CHAIN, warnings: ["catalog https://other.example/c.json could not be read"] }),
+        app_install_plan_apply: () => ok({ installed: [], skipped: [] }),
+      },
+    })
+    await settle()
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    const text = String((window.confirm as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])
+    expect(text).toContain("Warning: catalog https://other.example/c.json could not be read")
+  })
+
+  it("an app that could not be removed again is said once, plainly", async () => {
+    const failing = (error: string) => () => ({
+      content: [{ type: "text", text: JSON.stringify({ error, errorCode: "step-failed", rollbackIncomplete: [{ appId: "@acme/provider", reason: "applied to a scope" }] }) }],
+      isError: true,
+    })
+    for (const [error, expectedExtra] of [
+      ["app_install_plan_apply: step 3 of 3 failed: boom. Could not remove: @acme/provider (applied to a scope).", 0],
+      ["app_install_plan_apply: step 3 of 3 failed: boom.", 1],
+    ] as const) {
+      const { window } = renderPanel({ handlers: { ...installHandlers, app_install_plan: () => ok(CHAIN), app_install_plan_apply: failing(error) as ToolHandler } })
+      await settle()
+      click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+      await settle(100)
+      const text = String((window.alert as unknown as { mock: { calls: string[][] } }).mock.calls[0]![0])
+      expect(text.split("These apps are still installed").length - 1).toBe(expectedExtra)
+      expect(text).toContain("@acme/provider (applied to a scope)")
+      expect(text).not.toContain("rollbackIncomplete")
+    }
+  })
+
+  it("an app that adds nothing keeps the current install flow", async () => {
+    const confirmed: ToolCall[] = []
+    const { window, calls } = renderPanel({
+      handlers: {
+        app_install_plan: () => ok({ root: "@acme/greeter", installable: true, planToken: "t", steps: [CHAIN.steps[2]], alreadyInstalled: [{ appId: "@acme/util", version: "1.4.0" }] }),
+        app_install: args => {
+          confirmed.push({ tool: "app_install", args })
+          if (typeof args.confirm !== "string") return ok({ needsConfirmation: true, confirm: "tok", kind: "agentapp", url: args.url, sha256: "e".repeat(64), runsBuildCommand: false })
+          return ok({ appId: "@acme/greeter" })
+        },
+      },
+    })
+    await settle()
+    calls.length = 0
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(confirmed).toHaveLength(2)
+    expect(calls.some(c => c.tool === "app_install_plan_apply")).toBe(false)
+  })
+})
+
 describe("STORE app identity", () => {
   it("names the builtin per the convention of the other panels", () => {
     expect(STORE_APP_ID).toBe("@agentproto/store")
@@ -705,6 +954,8 @@ describe("STORE app identity", () => {
       "app_catalog",
       "app_list",
       "app_install",
+      "app_install_plan",
+      "app_install_plan_apply",
       "app_resync",
       "app_updates",
       "app_uninstall",

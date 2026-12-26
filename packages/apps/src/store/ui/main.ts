@@ -2,14 +2,21 @@ import "./style.css"
 import {
   availableCount,
   buildInstallPayload,
+  describeApplyFailure,
+  describePlan,
   isAgentappUrl,
   isBuiltin,
+  isInstallPlan,
+  isUnknownPlanTool,
   parseView,
+  planNeedsAgreement,
+  describeApplied,
+  errorSentence,
   render,
   renderCategoryChips,
   renderDetail,
 } from "./render.js"
-import type { CatalogRow, InstalledRow, StoreSnapshot, UpdateRow, InstallConfirmationRequest, ViewState } from "./types.js"
+import type { CatalogRow, InstalledRow, InstallPlanRow, StoreSnapshot, UpdateRow, InstallConfirmationRequest, ViewState } from "./types.js"
 
 function getEl(id: string): HTMLElement {
   const el = document.getElementById(id)
@@ -95,7 +102,61 @@ function armInstall(entry: CatalogRow): void {
     setStatus("Catalog entry has no remote source — cannot install.")
     return
   }
-  runInstallConfirm(payload, preview => window.confirm(describePreview(preview)))
+  const usual = (): void => runInstallConfirm(payload, preview => window.confirm(describePreview(preview)))
+  // An app that requires others installs through the plan the daemon computed: one dialog lists
+  // everything, and the agreement installs exactly that list. An app that adds nothing, or a
+  // daemon without the plan tools, keeps the flow above.
+  const unreadable = (why: string): void => {
+    const sentence = errorSentence(why)
+    setStatus(`Install plan failed: ${sentence}`)
+    window.alert(`The install plan could not be read: ${sentence}\n\nNothing was installed.`)
+  }
+  callTool<Record<string, unknown>, unknown>("app_install_plan", {
+    appId: entry.appId,
+    ...(entry.catalogUrl !== undefined ? { catalogUrl: entry.catalogUrl } : {}),
+  }).then(
+    plan => {
+      if (!isInstallPlan(plan)) return unreadable("the daemon's answer is not a plan.")
+      return planNeedsAgreement(plan) ? installPlan(plan) : usual()
+    },
+    (err: unknown) => (isUnknownPlanTool(err) ? usual() : unreadable(err instanceof Error ? err.message : String(err))),
+  )
+}
+
+function installPlan(plan: InstallPlanRow): void {
+  if (!plan.installable || plan.planToken === undefined) {
+    window.alert(describePlan(plan))
+    setStatus(`${plan.root} was not installed.`)
+    return
+  }
+  if (!window.confirm(describePlan(plan))) return
+  // The daemon asks for its own confirmation of the plan (as for any install from a panel): the agreement above
+  // is the user's, so the same call goes again with the token the daemon issued for this plan.
+  type Applied = { installed?: { appId: string }[]; skipped?: { appId: string }[]; setAside?: string[]; needsConfirmation?: boolean; confirm?: string }
+  const apply = (extra: Record<string, unknown>): Promise<Applied> =>
+    callTool<Record<string, unknown>, Applied>("app_install_plan_apply", { planToken: plan.planToken, ...extra })
+  // The message is set after the refresh, which writes its own summary to the status bar.
+  const refreshThen = (message: string): Promise<void> =>
+    refresh().then(
+      () => setStatus(message),
+      () => setStatus(message),
+    )
+  apply({})
+    .then(first => (first.needsConfirmation === true && typeof first.confirm === "string" ? apply({ confirm: first.confirm }) : first))
+    .then(result => {
+      // An answer without the list of installed apps (a confirmation that came back again: the token expired,
+      // was evicted, or the daemon restarted) installed nothing.
+      if (!Array.isArray(result.installed)) {
+        window.alert("Nothing was installed, try again.")
+        return refreshThen("Nothing was installed, try again.")
+      }
+      return refreshThen(describeApplied(result))
+    })
+    .catch((e: Error) => {
+      const text = describeApplyFailure(e.message)
+      window.alert(text)
+      return refreshThen(`Install failed: ${text.split("\n")[0]}`)
+    })
 }
 
 /**

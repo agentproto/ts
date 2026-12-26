@@ -58,6 +58,8 @@ export const STORE_UI_TOOLS = [
   "app_catalog",
   "app_list",
   "app_install",
+  "app_install_plan",
+  "app_install_plan_apply",
   "app_resync",
   "app_updates",
   "app_uninstall",

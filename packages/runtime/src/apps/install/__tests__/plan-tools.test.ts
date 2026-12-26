@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { afterEach, describe, expect, it } from "vitest"
 import type { AppCatalogEntry } from "../../catalog.js"
 import { createAppRegistry } from "../../registry.js"
+import { swapInStaged } from "../../remote-install.js"
 import type { RemoteCatalogEntryRef } from "../catalog-entries.js"
 import { registerInstallPlanTools, type InstallPlanToolsDeps } from "../plan-tools.js"
 import type { InstallPreflightCheck } from "../preflight.js"
@@ -28,23 +29,32 @@ const remote: RemoteCatalogEntryRef[] = [entry("@acme/app", "1.0.0", [{ id: "@ac
   stale: false,
 }))
 
-function setup(preflightChecks: readonly InstallPreflightCheck[] = [], shared?: { appRegistry?: ReturnType<typeof createAppRegistry>; stageFromUrl?: InstallPlanToolsDeps["stageFromUrl"] }) {
+function setup(
+  preflightChecks: readonly InstallPreflightCheck[] = [],
+  shared?: {
+    appRegistry?: ReturnType<typeof createAppRegistry>
+    stageFromUrl?: InstallPlanToolsDeps["stageFromUrl"]
+    installStaged?: InstallPlanToolsDeps["installStaged"]
+    appsDir?: string
+    extraEntries?: AppCatalogEntry[]
+  },
+) {
   const appRegistry = shared?.appRegistry ?? createAppRegistry({})
   const handlers = new Map<string, (input: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>>()
   const server = { tool: (name: string, _d: string, _s: unknown, h: never) => void handlers.set(name, h) } as unknown as McpServer
   const deps: InstallPlanToolsDeps = {
     appRegistry,
-    loadRemoteCatalogEntries: async () => ({ remoteEntries: remote, warnings: [] }),
+    loadRemoteCatalogEntries: async () => ({ remoteEntries: [...remote, ...(shared?.extraEntries ?? []).map(e => ({ entry: e, origin: "config" as const, catalogUrl: URL_A, stale: false }))], warnings: [] }),
     loadLocalCatalog: async () => ({ apps: [] }),
     preflightChecks,
-    appsDir: "/nonexistent/apps",
+    appsDir: shared?.appsDir ?? "/nonexistent/apps",
     installDir: async () => ({ ok: false, error: "not used" }),
     stageFromUrl:
       shared?.stageFromUrl ??
       (async () => {
         throw new Error("download refused")
       }),
-    installStaged: async () => ({ ok: false, error: "not used" }),
+    installStaged: shared?.installStaged ?? (async () => ({ ok: false, error: "not used" })),
     bindImportsAfterInstall: async () => undefined,
     removeApp: async appId => ({ ok: true, appId, services: [] }),
     resolveDataDir: async () => undefined,
@@ -171,6 +181,47 @@ describe("app_install_plan tool", () => {
     expect(first.body.rolledBack).toEqual([])
     const again = await apply({ planToken: body.planToken })
     expect(again.body.error).toBe("app_install_plan_apply: unknown or expired plan token; call app_install_plan again.")
+  })
+
+  it.skipIf(process.getuid?.() === 0)("app_install_plan_apply: a folder of an earlier installation that cannot be deleted is named in the success answer", async () => {
+    const root = await mkdtemp(join(tmpdir(), "plan-tools-aside-"))
+    roots.push(root)
+    const apps = join(root, "apps")
+    const target = join(apps, "notes")
+    await mkdir(join(target, ".agentproto"), { recursive: true })
+    await mkdir(join(target, "sub"), { recursive: true })
+    await writeFile(join(target, ".agentproto", "APP.md"), "---\nid: '@acme/notes'\nversion: 0.9.0\n---\n")
+    await writeFile(join(target, "sub", "old.txt"), "original")
+    // The old folder is set aside, then deleted once the plan has succeeded: a read-only folder inside makes that deletion fail.
+    await chmod(join(target, "sub"), 0o555)
+    const registry = createAppRegistry({})
+    let n = 0
+    const { call, apply } = setup([], {
+      appRegistry: registry,
+      appsDir: apps,
+      extraEntries: [entry("@acme/notes", "1.0.0")],
+      stageFromUrl: async () => {
+        n += 1
+        const dir = join(apps, `.tmp-notes-${n}`)
+        await mkdir(join(dir, ".agentproto"), { recursive: true })
+        await writeFile(join(dir, ".agentproto", "APP.md"), "---\nid: '@acme/notes'\nversion: 1.0.0\n---\n")
+        return { slug: "notes", tmpDir: dir, subdir: "", source: entry("@acme/notes", "1.0.0").source, discard: async () => void (await rm(dir, { recursive: true, force: true })) } as never
+      },
+      installStaged: async staged => {
+        const swap = await swapInStaged({ tmpDir: staged.tmpDir, target: join(apps, staged.slug) })
+        await swap.commit()
+        return { ok: true, record: registry.upsertApp({ appId: "@acme/notes", dir: join(apps, staged.slug), version: "1.0.0" } as never) } as never
+      },
+    })
+    const planned = await call({ appId: "@acme/notes" })
+    const done = await apply({ planToken: planned.body.planToken })
+    const aside = done.body.setAside as string[] | undefined
+    // Let the afterEach delete what is left.
+    if (aside !== undefined) for (const a of aside) await chmod(join(a, "sub"), 0o755).catch(() => undefined)
+    expect(done.isError).toBe(false)
+    expect(done.body.installed.map((a: { appId: string }) => a.appId)).toEqual(["@acme/notes"])
+    expect(aside).toHaveLength(1)
+    expect(aside![0]).toMatch(/notes\.old-[0-9a-f]{8}$/)
   })
 
   it("a token issued on one server is consumed on another one built on the same registry", async () => {
