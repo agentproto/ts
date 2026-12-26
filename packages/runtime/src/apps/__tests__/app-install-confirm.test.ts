@@ -262,3 +262,81 @@ describe("panel-path install guard (dispatchAllowlistedAppTool)", () => {
     expect(dispatchTool).not.toHaveBeenCalled()
   })
 })
+
+describe("panel-path guard for app_install_plan_apply", () => {
+  const PLAN_UI_TOOLS = [...STORE_UI_TOOLS, "app_install_plan", "app_install_plan_apply"] as const
+  const text = (r: unknown): any => JSON.parse((r as { content: { text: string }[] }).content[0]!.text)
+
+  it("the Store, confirmed with the nonce of this plan, dispatches the plan with the nonce stripped", async () => {
+    const dispatchTool = vi.fn(async (_tool: string, _args: Record<string, unknown>) => ({ installed: [] }))
+    const first = text(
+      await performBuiltinPanelToolCall(PLAN_UI_TOOLS, { appId: "@agentproto/store", tool: "app_install_plan_apply", args: { planToken: "plan-a" } }, { dispatchTool }),
+    )
+    expect(first).toMatchObject({ needsConfirmation: true, kind: "plan", planToken: "plan-a", runsBuildCommand: false })
+    expect(first.confirm).toMatch(/^[a-f0-9]{32}$/)
+    expect(dispatchTool).not.toHaveBeenCalled()
+    const second = await performBuiltinPanelToolCall(
+      PLAN_UI_TOOLS,
+      { appId: "@agentproto/store", tool: "app_install_plan_apply", args: { planToken: "plan-a", confirm: first.confirm } },
+      { dispatchTool },
+    )
+    expect(dispatchTool).toHaveBeenCalledWith("app_install_plan_apply", { planToken: "plan-a" })
+    expect(text(second)).toEqual({ installed: [] })
+  })
+
+  it("a call without confirmation, or with the confirmation of ANOTHER plan, only answers a preview", async () => {
+    const dispatchTool = vi.fn(async () => [])
+    const other = text(
+      await performBuiltinPanelToolCall(PLAN_UI_TOOLS, { appId: "@agentproto/store", tool: "app_install_plan_apply", args: { planToken: "plan-b" } }, { dispatchTool }),
+    )
+    const swapped = text(
+      await performBuiltinPanelToolCall(
+        PLAN_UI_TOOLS,
+        { appId: "@agentproto/store", tool: "app_install_plan_apply", args: { planToken: "plan-c", confirm: other.confirm } },
+        { dispatchTool },
+      ),
+    )
+    expect(swapped.needsConfirmation).toBe(true)
+    // The nonce was burned by that attempt: it cannot confirm plan-b any more.
+    const replay = text(
+      await performBuiltinPanelToolCall(
+        PLAN_UI_TOOLS,
+        { appId: "@agentproto/store", tool: "app_install_plan_apply", args: { planToken: "plan-b", confirm: other.confirm } },
+        { dispatchTool },
+      ),
+    )
+    expect(replay.needsConfirmation).toBe(true)
+    expect(dispatchTool).not.toHaveBeenCalled()
+  })
+
+  it("a nonce issued for an app_install payload does not confirm a plan, and the other way round", async () => {
+    const dispatchTool = vi.fn(async () => [])
+    const install = buildAppInstallPreview({ url: "https://x.test/repo.git", sha: "deadbeef" })
+    const crossed = text(
+      await performBuiltinPanelToolCall(
+        PLAN_UI_TOOLS,
+        { appId: "@agentproto/store", tool: "app_install_plan_apply", args: { planToken: "plan-d", confirm: install.confirm } },
+        { dispatchTool },
+      ),
+    )
+    expect(crossed.needsConfirmation).toBe(true)
+    expect(dispatchTool).not.toHaveBeenCalled()
+  })
+
+  it("an installed app's UI that lists the tool gets no install without the confirmation", async () => {
+    initDataRoot(join(homedir(), ".agentproto", "app-data"))
+    const sys = storeRegistry()
+    sys.upsertApp({
+      appId: "@some/panel",
+      dir: "/nonexistent",
+      agents: [],
+      workflows: [],
+      unvalidatedAgentTools: [],
+      ui: { path: "/x.html", tools: ["app_install_plan", "app_install_plan_apply"] },
+    })
+    const dispatchTool = vi.fn(async () => [])
+    const result = text(await performAppToolCall(sys, { appId: "@some/panel", tool: "app_install_plan_apply", args: { planToken: "plan-e" } }, { dispatchTool }))
+    expect(result.needsConfirmation).toBe(true)
+    expect(dispatchTool).not.toHaveBeenCalled()
+  })
+})
