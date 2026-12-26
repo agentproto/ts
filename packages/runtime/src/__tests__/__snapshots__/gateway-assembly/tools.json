@@ -13124,8 +13124,8 @@
       "type": "object",
       "properties": {
         "planToken": {
-          "description": "The `planToken` of an installable `app_install_plan` result. Single use, valid for 5 minutes.",
-          "type": "string"
+          "type": "string",
+          "description": "The `planToken` of an installable `app_install_plan` result. Single use, valid for 5 minutes."
         },
         "allowBuild": {
           "description": "Allow the requested app (never a dependency) to run its `ui.build` command when it comes from git. Default false.",
