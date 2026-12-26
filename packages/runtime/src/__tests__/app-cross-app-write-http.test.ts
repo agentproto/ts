@@ -209,7 +209,7 @@ describe("a screen calls a tool of another app (callAppTool)", () => {
     it("the injected bridge's callAppTool posts to its OWN route with the target in the query, and callTool is unchanged", async () => {
       await run(async page => {
         const html = await page.html(FRONT)
-        expect(html).toMatch(/JSON\.stringify\(\{ tool: name, args: args \|\| \{\} \}\)/)
+        expect(html).toMatch(/JSON\.stringify\(\{ tool: name, args: args \|\| \{\}, requestId: newRequestId\(\) \}\)/)
         const script = /<script>\n\(function \(\) \{\n  window\.__AGENTPROTO_UI_TRANSPORT__[\s\S]*?<\/script>/.exec(html)![0].replace(/^<script>|<\/script>$/g, "")
         const sent: { url: string; init: { method: string; body: string; headers: Record<string, string> } }[] = []
         const win: Record<string, unknown> = {}
@@ -225,9 +225,13 @@ describe("a screen calls a tool of another app (callAppTool)", () => {
         await bridge.callTool!("plain_tool", { a: 1 })
         await bridge.callAppTool!(LEDGER, tid("list_entries"), { b: 2 })
         expect(sent[0]!.url).toBe("./tool-call")
-        expect(JSON.parse(sent[0]!.init.body)).toEqual({ tool: "plain_tool", args: { a: 1 } })
+        // The body is `{ tool, args, requestId }`: the request id is a sibling of `args`, in the shape the route accepts.
+        const requestIdOf = (body: string) => (JSON.parse(body) as { requestId?: unknown }).requestId
+        expect(JSON.parse(sent[0]!.init.body)).toEqual({ tool: "plain_tool", args: { a: 1 }, requestId: expect.stringMatching(/^[A-Za-z0-9_.:-]{1,128}$/) })
         expect(sent[1]!.url).toBe(`${page.origin}/apps/${encodeURIComponent(FRONT)}/tool-call?crossApp=${encodeURIComponent(LEDGER)}`)
-        expect(JSON.parse(sent[1]!.init.body)).toEqual({ tool: tid("list_entries"), args: { b: 2 } })
+        expect(JSON.parse(sent[1]!.init.body)).toEqual({ tool: tid("list_entries"), args: { b: 2 }, requestId: expect.stringMatching(/^[A-Za-z0-9_.:-]{1,128}$/) })
+        // Two calls, two ids: a second click is a new call, not a resend.
+        expect(requestIdOf(sent[0]!.init.body)).not.toBe(requestIdOf(sent[1]!.init.body))
         await expect(bridge.callAppTool!("", "x")).rejects.toThrow(/required/)
       })
     })
