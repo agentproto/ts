@@ -21,7 +21,7 @@ const wrap = (inner: unknown) => ({ content: [{ type: "text" as const, text: JSO
 const data = (value: unknown) => wrap({ content: [{ type: "text", text: JSON.stringify(value) }] })
 const nestedError = (text: string) => wrap({ isError: true, content: [{ type: "text", text }] })
 
-type Search = (query: string) => unknown
+type Search = (query: string) => DomMcpAppTool
 
 function mount(search: Search) {
   const alias = MAIL_TRIAGE_MCP_ALIASES[0]!
