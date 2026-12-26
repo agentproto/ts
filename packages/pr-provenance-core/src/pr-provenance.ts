@@ -94,22 +94,6 @@ export interface FooterAuthor {
   tokensOut?: number
 }
 
-/**
- * Render the footer's `cwd` value. A bare `basename(cwd)` collapses to a
- * meaningless (or actively misleading) fragment whenever the session's cwd IS
- * the workspace root rather than a per-branch worktree dir — e.g. a checkout
- * literally named `ts` renders as the opaque `cwd \`ts\`` with no indication
- * that's a workspace name, not a worktree/branch leaf. Prefixing the
- * registered workspace slug disambiguates it, and is dropped when it's
- * identical to the leaf (the common per-worktree case) so the common case
- * stays exactly as compact as before.
- */
-function cwdLabel(cwd: string, workspaceSlug?: string): string {
-  const leaf = basename(cwd)
-  if (!workspaceSlug || workspaceSlug === leaf) return workspaceSlug ?? leaf
-  return `${workspaceSlug}/${leaf}`
-}
-
 export interface BuildFooterInput {
   prov?: FooterProvenance
   authMode?: string
@@ -129,7 +113,9 @@ export const buildFooter = ({
 }: BuildFooterInput): string => {
   const parts = [`🤖 **${MARKER}** — ${kind}`]
   if (prov?.sessionId) {
-    parts.push(`session \`${prov.sessionId}\`${prov.label ? ` (\`${prov.label}\`)` : ""}`)
+    // The session label is deliberately not rendered: footers land on public
+    // repos and a label is free-form, operator-chosen text.
+    parts.push(`session \`${prov.sessionId}\``)
   }
   // Engine label: "adapter / authMode" when an adapter ran; "legacy fallback
   // (authMode)" when no agent session exists at all (the API-key fallback path);
@@ -173,7 +159,8 @@ export const buildFooter = ({
   if (runId && !showLocalHostCwd) parts.push(`run [${runId}](${runUrl})`)
   if (showLocalHostCwd) {
     if (prov?.host) parts.push(`host \`${prov.host}\``)
-    if (prov?.cwd) parts.push(`cwd \`${cwdLabel(prov.cwd, prov.workspaceSlug)}\``)
+    // The working directory is deliberately not rendered: its name is local,
+    // operator-chosen, and must not leak into public repos.
   }
   if (sha) parts.push(`sha \`${sha}\``)
   return `\n\n---\n<sub>${parts.join(" · ")}</sub>`
