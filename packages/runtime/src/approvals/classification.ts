@@ -82,6 +82,8 @@ export interface ApprovalHostFacts {
   source?: ApprovalSource
   control?: ApprovalControl
   reason?: ApprovalReason
+  /** The call would have gone through with a notice that could not be written. Said on the card only: the record's `reason` vocabulary has no word for it. */
+  noticeUnwritable?: true
   /** Set only by the rule resolver, when a rule applied: `<layer>:<pattern>`. */
   policyRuleId?: string
   /** True when an agent opened the request on its own. */

@@ -679,7 +679,7 @@ a card).
   strictest: `deny`, `ask`, `notify`, `allow`.
 - **`notify`.** The call goes through only once the notice is on disk. If it cannot
   be written, the call becomes a question to the owner: it never goes through as
-  `allow`. It opens no request, signs nothing, and proves and approves nothing: an
+  `allow`. Its `reason` is `unknown`, and the card says the notice could not be written. It opens no request, signs nothing, and proves and approves nothing: an
   app-call proof, a workflow approval step and `approval_consume` take no `notify`.
   A content a human refused stays refused. A `notify` of the unsealed copy is
   ignored and reported (`unsealed_notify_ignored`). Where an `allow` does not count (a
@@ -697,6 +697,11 @@ a card).
   apply, a conditional `ask` or `deny` asks (the owner alone for a `deny`, which
   stays `deny` under `exception: none`). A harness is given a question for a
   conditional rule. The draft gestures do not edit or remove a pattern that holds a list.
+  A rule whose condition is `false` is as if not written. Under one pattern, the
+  entries whose condition is `true` pass before the one without, the strictest
+  first. When another answer is also `ask` with other responders, the owner
+  answers. In a compound command, the `git.*` and `review.*` facts are unknown
+  from the second part on, and from the first when there is a `|` or `&`.
 - **A rule that cannot be read** (an unknown fact, verdict or field, a malformed
   `when`, a `when` outside a list, two entries without `when`) is
   rejected alone and reported (`rule_rejected`). A call its pattern matches asks the

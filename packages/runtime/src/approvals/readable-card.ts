@@ -218,6 +218,8 @@ export interface ReadableCardInput {
   category: ApprovalCategory
   categoryVerified: boolean
   reason?: ApprovalReason
+  /** The question stands in for a notice the daemon could not write. */
+  noticeUnwritable?: true
   /** The command a rule read in the call, already masked and cut (`readingText`). */
   readAs?: string
   control?: ApprovalControl
@@ -277,7 +279,8 @@ export function buildReadableCard(input: ReadableCardInput): ReadableCard {
   const toolName = oneLine(parsedTarget?.name ?? input.tool?.name ?? "", 80)
   const from = input.source === undefined ? undefined : oneLine(input.source.id, 80)
   if (toolName !== "") daemon("Tool", `${toolName}${from ? `, from ${from}${input.source!.verified ? "" : " (not verified)"}` : ""}`)
-  if (input.reason === "declared-default") daemon("Why", `${from ?? "The tool"} asks for approval by default`)
+  if (input.noticeUnwritable) daemon("Why", "This call would have run with a notice for you, and the notice could not be written")
+  else if (input.reason === "declared-default") daemon("Why", `${from ?? "The tool"} asks for approval by default`)
   else daemon("Why", REASON_LABELS[input.reason ?? "unknown"])
   daemon("Read as", input.readAs)
 

@@ -4,6 +4,7 @@
  * notice store, approvals engine and harness prompt path, on invented rules.
  */
 
+import { buildReadableCard } from "../../readable-card.js"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -332,6 +333,16 @@ describe("at the gate", () => {
     // Said once, not once per call.
     expect(reports).toEqual(["notice_unwritable"])
     expect(await gate({ writeNotice: undefined }).check(call())).toMatchObject({ kind: "ask" })
+  })
+
+  it("a failed notice gives its own reason, never that no rule covers the call", async () => {
+    rules = sealed({ defaults: { "*": "notify" } })
+    const failed = await gate({ writeNotice: undefined }).check(call())
+    expect(failed).toMatchObject({ kind: "ask", open: { facts: { reason: "unknown", noticeUnwritable: true } } })
+    const card = buildReadableCard({ title: "t", category: "other", categoryVerified: false, requester: { sessionId: "s" }, reason: "unknown", noticeUnwritable: true })
+    const text = JSON.stringify(card)
+    expect(text).toContain("the notice could not be written")
+    expect(text).not.toContain("No rule covers this call")
   })
 
   it("a question raised by a failed notice is not one from the defaults; a written default `ask` still is", async () => {
