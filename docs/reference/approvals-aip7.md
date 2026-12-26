@@ -689,6 +689,20 @@ a card).
   directory: identical calls only are grouped, the last 500 are kept and the unread
   ones dropped beyond that are counted. **Nothing shows them yet**: no inbox, page
   or tool reads them, and no message is sent.
+- **Conditions (`when`).** The value of a pattern may be a list of rules, and only an
+  entry of a list may carry `when`; at most one entry has none. The grammar is
+  `allOf`, `anyOf`, `not`, and `{ field, eq|neq|contains }` over the facts AIP-7
+  names, read as `true`, `false` or `unknown`. **No fact is computed yet**, so every
+  condition is unknown on a live call: a conditional `allow` or `notify` does not
+  apply, a conditional `ask` or `deny` asks (the owner alone for a `deny`, which
+  stays `deny` under `exception: none`). A harness is given a question for a
+  conditional rule. The draft gestures do not edit or remove a pattern that holds a list.
+- **A rule that cannot be read** (an unknown fact, verdict or field, a `when`
+  outside a list, two entries without `when`, a malformed responder or timeout) is
+  rejected alone and reported (`rule_rejected`). A call its pattern matches asks the
+  owner at least, or stays `deny` when the entry says `deny`. Proposing, sealing and
+  drafting refuse a block that holds one. A pattern that cannot be parsed still
+  makes the whole block unreadable.
 - **Refusals** are stable: `rule_denied`, `hook_denied`, `refused_content` or
   `unknown_space`, with the rule, who may admit an exception (`exception`) and, when
   one can be asked for, `request`: the input to give `approval_request`
