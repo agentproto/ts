@@ -995,7 +995,7 @@ describe("app serve shell delivery (compression, etag, assets route)", () => {
         const res = await rawGet(port, path, { "accept-encoding": "gzip, br" })
         expect(res.status, path).toBe(200)
         expect(res.headers["content-encoding"], path).toBe("br")
-        expect(res.headers.vary, path).toBe("accept-encoding")
+        expect(res.headers.vary, path).toBe("Origin, accept-encoding")
         expect(res.headers["cache-control"], path).toBe("no-cache")
         const html = brotliDecompressSync(res.body).toString("utf8")
         expect(html).toContain("SERVE-MARKER")

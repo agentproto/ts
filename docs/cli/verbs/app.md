@@ -18,7 +18,7 @@ agentproto app store [--print]
 agentproto app pack   <appDir> [--out <path.agentapp>] [--release]
                        [--deny-file <rules.json>] [--json]
 agentproto app unpack <file.agentapp> [--dir <outDir>] [--json]
-agentproto app serve  [appDir] [--port <n>] [--app <appId>] [--json]
+agentproto app serve  [appDir] [--port <n>] [--allow-origin <origin>] [--app <appId>] [--json]
                       [--remote-mcp-url <url>] [--remote-mcp-auth <token>]
                       [--remote-app-id <appId>]
 agentproto app build  <appDir> [--json]
@@ -331,7 +331,7 @@ Open the daemon's App Store panel (`<daemon url>/store`) in the default
 browser; `--print` only prints the URL. See the
 [App Store guide](../guides/app-store.md).
 
-### `serve [appDir] [--port <n>] [--app <appId>] [--json]`
+### `serve [appDir] [--port <n>] [--allow-origin <origin>] [--app <appId>] [--json]`
 
 Serve an agentproto app's UI as a standalone webapp with a working
 `window.McpApp` bridge wired to the daemon's `/mcp` endpoint. The same
@@ -345,6 +345,17 @@ file is used as the UI root; when `ui` is absent, the legacy
 bundle is built first if missing or stale (same as `install`, above); a
 missing resolved UI root with no `ui.build` (or a failing build) is a
 hard exit-2 error naming the path/command, not a silent 404.
+
+Options:
+
+| Option | Meaning |
+|---|---|
+| `--port <n>` | Port to listen on (then `PORT`, then the declared `ui.port`, else a free port). A taken explicit port is an error. |
+| `--host <addr>` | Address to bind (default `127.0.0.1`). Beyond loopback, tool calls and uploads need the access token (below). |
+| `--allow-origin <origin>` | Accept bridge calls from this web origin (`https://host[:port]`, repeatable, never `*`), and its host as `Host` on a loopback bind. Without it only the server's own pages are answered (below). |
+| `--app <appId>` | Serve an installed app by id instead of `appDir`. |
+| `--access-token-file <path>`, `--insecure-no-auth` | The access token beyond loopback (below). |
+| `--json` | Print the listening address as one JSON line. |
 
 #### `ui.build` — don't commit the generated bundle
 

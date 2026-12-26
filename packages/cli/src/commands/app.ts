@@ -91,9 +91,9 @@ Usage:
   agentproto app store [--print]
   agentproto app list
   agentproto app tunnel <dir> [--session <id>] [--hostname <fqdn>] [--name <name>] [--public] [--json]
-  agentproto app serve [appDir] [--port <n>] [--app <appId>] [--json]
+  agentproto app serve [appDir] [--port <n>] [--allow-origin <origin>] [--app <appId>] [--json]
   agentproto app build <appDir> [--json]
-  agentproto app dev <appDir> [--port <n>] [--json] [-- <viteArgs...>]
+  agentproto app dev <appDir> [--port <n>] [--allow-origin <origin>] [--json] [-- <viteArgs...>]
   agentproto app init <template> [dir]
   agentproto app validate [dir] [--json]
   agentproto app data init-root <path>
