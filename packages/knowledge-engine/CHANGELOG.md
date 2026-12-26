@@ -1,5 +1,17 @@
 # @agentproto/knowledge-engine
 
+## 0.4.13
+
+### Patch Changes
+
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/driver@0.6.2
+  - @agentproto/tool@0.9.4
+  - @agentproto/driver-cli@0.4.1
+  - @agentproto/driver-http@0.3.9
+  - @agentproto/driver-mcp@0.2.13
+
 ## 0.4.12
 
 ### Patch Changes

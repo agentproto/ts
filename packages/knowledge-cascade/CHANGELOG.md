@@ -1,5 +1,12 @@
 # @agentproto/knowledge-cascade
 
+## 0.2.20
+
+### Patch Changes
+
+- Updated dependencies [16ee026]
+  - @agentproto/corpus@1.0.11
+
 ## 0.2.19
 
 ### Patch Changes

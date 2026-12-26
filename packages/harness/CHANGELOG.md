@@ -1,5 +1,34 @@
 # @agentproto/harness
 
+## 4.8.0
+
+### Minor Changes
+
+- 85b48b6: App sessions, and the commands they ask the daemon to run, no longer receive the daemon's whole environment. They get a short list of system and network variables, and what the launch sets: an agent keeps the credential chosen for it, or the key of its model's provider when none was chosen. The user's SSH agent is not passed to them. This holds on every machine, also where the operating system offers no confinement. **Behavior change for apps:** an app's agent, or a command it asks for, that relied on another key of the daemon's environment no longer finds it. git runs without the user's global settings in these commands, as in the agent. With `apps.door` on, a session is refused for a local address among what it is given or inherits, not for one elsewhere in the daemon's environment. An app's tools, services and workflow command steps are not affected, nor are the sessions the user starts outside an app.
+- d900260: AIP-72 recall. A feedback item can carry `recall`: it is shown again, in a
+  bounded block, at the moments it lists, and each hand-over is journalled in
+  the store. New `memory_recall` tool; `memory_list` and `memory_read` take
+  `stats: true`. An item with `recall` is committed, superseded or archived only
+  by the operator calling directly. A native memory
+  capture no longer proposes a change that would drop an item's `recall`.
+- 632c447: OpenCode now starts in an app's session on a machine where it never ran: it gets its own cache, settings, data and state directories in the session's directory. **Behavior change:** the user's own OpenCode settings and login are no longer used by app sessions. A session that has no API key, free model or provider of its own is refused before it starts, with the command that adds a key. Sessions the user starts are not affected. Adapters declare this with the new optional `appSessionHome` field.
+
+### Patch Changes
+
+- fae136d: Remove the unused `gray-matter` dependency from packages that no longer import it. No behavior change.
+- 16ee026: Read and write front matter through the shared YAML-only reader: `@agentproto/doctype/front-matter` (re-exported as `@agentproto/manifest/front-matter`). A header in another language is refused with an error. Generated packages from `scaffold-aip` use it too.
+- Updated dependencies [1c0c88a]
+- Updated dependencies [85b48b6]
+- Updated dependencies [fae136d]
+- Updated dependencies [d900260]
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/memory@0.2.0
+  - @agentproto/command-sandbox@0.7.0
+  - @agentproto/acp@0.18.1
+  - @agentproto/doctype@0.4.0
+  - @agentproto/manifest@0.5.0
+
 ## 4.7.0
 
 ### Minor Changes

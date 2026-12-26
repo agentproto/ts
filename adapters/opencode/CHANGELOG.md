@@ -1,5 +1,23 @@
 # @agentproto/adapter-opencode
 
+## 1.15.0
+
+### Minor Changes
+
+- 632c447: OpenCode now starts in an app's session on a machine where it never ran: it gets its own cache, settings, data and state directories in the session's directory. **Behavior change:** the user's own OpenCode settings and login are no longer used by app sessions. A session that has no API key, free model or provider of its own is refused before it starts, with the command that adds a key. Sessions the user starts are not affected. Adapters declare this with the new optional `appSessionHome` field.
+
+### Patch Changes
+
+- Updated dependencies [85b48b6]
+- Updated dependencies [79f2be7]
+- Updated dependencies [fae136d]
+- Updated dependencies [d900260]
+- Updated dependencies [632c447]
+- Updated dependencies [16ee026]
+  - @agentproto/harness@4.8.0
+  - @agentproto/model-catalog@0.22.1
+  - @agentproto/auth@2.3.1
+
 ## 1.14.0
 
 ### Minor Changes

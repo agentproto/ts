@@ -1,5 +1,33 @@
 # @agentproto/apps
 
+## 0.33.0
+
+### Minor Changes
+
+- a799253: The App Store panel and `agentproto app install <appId>` show everything an install would add before installing it: the apps it requires in install order and where each comes from, what is already installed and what is optional. One confirmation installs exactly that list through `app_install_plan_apply`; if a step fails, the panel and the CLI say what was removed again and which data and state folders were left in place, and which folders of an earlier installation were set aside and are still there (also after a success, when one could not be deleted). `--yes` accepts the list without asking and `--no-dependencies` installs the app alone. An app that adds nothing installs exactly as before. The panel's tool list gains `app_install_plan` and `app_install_plan_apply`.
+- 29680a8: Approval rules accept a `notify` verdict (AIP-7): the call goes through without a question and a notice is written for the person before it proceeds. When the notice cannot be written, the call is asked instead. `notify` ranks between `allow` and `ask`, is barred wherever `allow` is, opens no request and never counts as an approval. The approvals UI reads and drafts it. A harness that asks the daemon gets it as a question; a harness that decides alone, other than claude-code and opencode, does not apply it, as for `ask` and `deny`. Nothing changes without a `notify` rule.
+
+  Notices are written but nothing shows them yet: reading them in the inbox is not part of this change.
+
+### Patch Changes
+
+- 353cf91: The rules page shows the condition of a conditional approval rule and why a rule cannot be read, instead of a plain
+  verdict. It offers no removal for an entry of a list of rules.
+- 2bbdace: The App Store panel and the CLI no longer offer to install a catalog showcase (a listing with no package, `installable: false`). The panel draws links to buy it and to the publisher's catalog instead of an Install button, and only for https addresses without credentials. `agentproto app catalog` lists showcases apart, and `agentproto app install` answers one with its addresses. `agentproto app catalog --json` now includes the `{ sources }` block of the daemon (each source's `keys` and `latestCoveredUrl`) when a source announces any, and the store's "available" count no longer counts showcases. `agentproto catalog verify` checks the release date of a paid showcase as it does for a paid entry, and a showcase file received to publish is written as the schema read it with unknown members refused, while a showcase of the base is still carried as written.
+- Updated dependencies [65762ed]
+- Updated dependencies [80199d3]
+- Updated dependencies [addf7ad]
+- Updated dependencies [5c6e629]
+- Updated dependencies [fae136d]
+- Updated dependencies [e2a04bc]
+- Updated dependencies [e100062]
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/app@2.14.0
+  - @agentproto/app-client@0.10.0
+  - @agentproto/agent@0.7.2
+  - @agentproto/workflow@0.9.1
+
 ## 0.32.0
 
 ### Minor Changes

@@ -1,5 +1,21 @@
 # @agentproto/app-client
 
+## 0.10.0
+
+### Minor Changes
+
+- 80199d3: `ToolError` is exported: an error with a `code`, a `retryable` flag and an optional HTTP `status`, so every client branches on the same shape. `parseToolResult` now throws it for an `isError` result, with the `error.code` and `error.message` of the tool (code `"tool_error"` when absent), and `retryable: false`. `isRetryableStatus(status)` tells REST transports which statuses are worth retrying (>= 500, 401, 408, 429).
+
+  `McpToolError` (thrown by `callTool`) now extends `ToolError`, so one `instanceof ToolError` catches both entry points. Its name, message, `toolName`, `mode` and `detail` are unchanged; `code` comes from a JSON `{error:{code}}` detail, else `"tool_error"`.
+
+  `code`, `message` and `retryable` are read from the nested `{error:{code,message,retryable}}` and from the flat daemon forms (`{error, message}`, `{error, code}`, `{error, errorCode}`). A bridge HTTP failure sets `status` and `retryable` (`isRetryableStatus`) on the `McpToolError`.
+
+### Patch Changes
+
+- e100062: A page that calls a tool through the HTTP bridge can no longer make the tool run twice when the browser re-sends a request whose connection dropped before the reply. Each `callTool` of the injected bridges (`POST /apps/:appId/tool-call` and `app serve` / `app dev`'s `POST /__agentproto/tool-call`, plus `@agentproto/app-client`'s bridge fetch) now mints one `requestId`, outside the tool's arguments, before the first send. The daemon runs a call once per (caller, `requestId`): a second request with the same id waits for the running call or gets the kept reply (an error reply included); the same id with another tool or other arguments is refused with `409 request_id_reused` and nothing runs; an id is never answered to another caller. An unusable id is a `400`. A request without `requestId` behaves as before.
+
+  The kept state is in memory only, bounded to 256 calls, 8 MiB in total, 1 MiB per reply and 120 s after a call finishes; a daemon restart forgets it. A call with an id is no longer cancelled the moment its client disconnects, only when no client has been attached for 5 s. `@agentproto/runtime/tool-call-dedupe` exports the store.
+
 ## 0.9.0
 
 ### Minor Changes

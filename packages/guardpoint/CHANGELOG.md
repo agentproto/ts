@@ -1,5 +1,13 @@
 # @agentproto/guardpoint
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/decision@0.4.1
+
 ## 0.2.1
 
 ### Patch Changes

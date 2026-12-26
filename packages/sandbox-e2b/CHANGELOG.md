@@ -1,5 +1,14 @@
 # @agentproto/sandbox-e2b
 
+## 0.12.12
+
+### Patch Changes
+
+- Updated dependencies [5c6e629]
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/sandbox@1.0.20
+
 ## 0.12.11
 
 ### Patch Changes

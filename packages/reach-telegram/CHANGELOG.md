@@ -1,5 +1,12 @@
 # @agentproto/reach-telegram
 
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies [46e13c1]
+  - @agentproto/reach@0.5.0
+
 ## 0.3.3
 
 ### Patch Changes

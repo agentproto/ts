@@ -1,5 +1,65 @@
 # @agentproto/adapter-mastra-agent
 
+## 0.9.2
+
+### Patch Changes
+
+- Updated dependencies [65762ed]
+- Updated dependencies [7be7215]
+- Updated dependencies [a799253]
+- Updated dependencies [addf7ad]
+- Updated dependencies [85b48b6]
+- Updated dependencies [1bcaaf4]
+- Updated dependencies [bf0f3d5]
+- Updated dependencies [be1305f]
+- Updated dependencies [71547ed]
+- Updated dependencies [29680a8]
+- Updated dependencies [353cf91]
+- Updated dependencies [af6b3f3]
+- Updated dependencies [314c98c]
+- Updated dependencies [bd530e1]
+- Updated dependencies [df3bd53]
+- Updated dependencies [7eda8b4]
+- Updated dependencies [4ef5725]
+- Updated dependencies [67f436a]
+- Updated dependencies [26a9a2c]
+- Updated dependencies [489b069]
+- Updated dependencies [fae136d]
+- Updated dependencies [3abc86c]
+- Updated dependencies [a926741]
+- Updated dependencies [7193569]
+- Updated dependencies [f02c42e]
+- Updated dependencies [ac00776]
+- Updated dependencies [1ba82aa]
+- Updated dependencies [25c1a48]
+- Updated dependencies [e9fe308]
+- Updated dependencies [179b4ed]
+- Updated dependencies [d900260]
+- Updated dependencies [c085f67]
+- Updated dependencies [632c447]
+- Updated dependencies [e2a04bc]
+- Updated dependencies [a999839]
+- Updated dependencies [e2a04bc]
+- Updated dependencies [e2a04bc]
+- Updated dependencies [2bbdace]
+- Updated dependencies [c9cb9a6]
+- Updated dependencies [21d567a]
+- Updated dependencies [e2a04bc]
+- Updated dependencies [15e9b55]
+- Updated dependencies [cb73b13]
+- Updated dependencies [ee24acb]
+- Updated dependencies [71d8c20]
+- Updated dependencies [50924e7]
+- Updated dependencies [b22aca9]
+- Updated dependencies [5bace99]
+- Updated dependencies [e100062]
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/runtime@7.2.0
+  - @agentproto/harness@4.8.0
+  - @agentproto/agent@0.7.2
+  - @agentproto/bridge@0.3.12
+
 ## 0.9.1
 
 ### Patch Changes

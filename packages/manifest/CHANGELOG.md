@@ -1,5 +1,17 @@
 # @agentproto/manifest
 
+## 0.5.0
+
+### Minor Changes
+
+- 470041a: Parse front matter as YAML only. `@agentproto/manifest/front-matter` is now the one reader and writer of front matter: a header in another language is refused with an error. `@agentproto/app`, `@agentproto/runtime` and `@agentproto/cli` use it instead of calling the parser directly.
+
+### Patch Changes
+
+- 16ee026: Read and write front matter through the shared YAML-only reader: `@agentproto/doctype/front-matter` (re-exported as `@agentproto/manifest/front-matter`). A header in another language is refused with an error. Generated packages from `scaffold-aip` use it too.
+- Updated dependencies [16ee026]
+  - @agentproto/doctype@0.4.0
+
 ## 0.4.1
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @agentproto/decision
 
+## 0.4.1
+
+### Patch Changes
+
+- fae136d: Remove the unused `gray-matter` dependency from packages that no longer import it. No behavior change.
+- 16ee026: Read and write front matter through the shared YAML-only reader: `@agentproto/doctype/front-matter` (re-exported as `@agentproto/manifest/front-matter`). A header in another language is refused with an error. Generated packages from `scaffold-aip` use it too.
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/manifest@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes

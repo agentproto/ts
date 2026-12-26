@@ -1,5 +1,159 @@
 # @agentproto/runtime
 
+## 7.2.0
+
+### Minor Changes
+
+- 65762ed: Opening a `.agentapp` is stricter: the archive must hold exactly the files its manifest lists, each listed once, with no link and no directory without a listed file, and the manifest's id and version must be those of the app's APP.md. The metadata files macOS may add to an archive (`._name`) are left out instead of being installed.
+
+  A package that is not the app and version its catalog entry announces is refused, for `.agentapp` packages only (a git source is not checked). `app_install` does this check when it gets a `url`, its `sha256` and a `catalogUrl`, and that configured catalog has an entry with the same address and digest; without `sha256`, without such an entry, or with `file`, nothing is compared. `app_resync` does it for an app installed from a catalog's `.agentapp` entry. `@agentproto/runtime/app-remote-install` exports `announcedPackage` and its `AnnouncedPackage` type, and `stageAgentApp` accepts `announced`.
+
+- 7be7215: Add `app_install_plan_apply`: installs exactly the plan an `app_install_plan` call returned (its `planToken`, single use, valid 5 minutes). Steps run in order through the same install functions as `app_install`; if one fails, the apps that call installed are removed again in reverse order and the error names the failing step. `app_install_plan` now returns the token for an installable plan. `app_uninstall` is unchanged; its body moves to `removeInstalledApp`.
+- addf7ad: Add `app_install_plan`: lists everything installing an app would install (the app, the apps it requires and those they require, in install order, each with its version, pinned source and catalog), plus what is already installed, what is optional and every problem that makes the plan not installable. Nothing is installed. A new extension point lets a check refuse an app before anything is installed. `app_catalog` entries now carry `dependencies`. `app pack --entry` now refuses a malformed `requires.apps` entry with the manifest loader's own message instead of leaving it out of `dependencies`; `@agentproto/app` exports `parseRequiredApps`.
+- 85b48b6: App sessions, and the commands they ask the daemon to run, no longer receive the daemon's whole environment. They get a short list of system and network variables, and what the launch sets: an agent keeps the credential chosen for it, or the key of its model's provider when none was chosen. The user's SSH agent is not passed to them. This holds on every machine, also where the operating system offers no confinement. **Behavior change for apps:** an app's agent, or a command it asks for, that relied on another key of the daemon's environment no longer finds it. git runs without the user's global settings in these commands, as in the agent. With `apps.door` on, a session is refused for a local address among what it is given or inherits, not for one elsewhere in the daemon's environment. An app's tools, services and workflow command steps are not affected, nor are the sessions the user starts outside an app.
+- bf0f3d5: Add `app_provision`: an install the host does on its own initiative no longer re-points an app the user installed from their own folder. If the app is already installed from another folder or another source, its folder, data and record are kept and the result says `kept` with the reason. Checks that refuse (a usage right, a data location) leave everything as it was.
+- 29680a8: Approval rules accept a `notify` verdict (AIP-7): the call goes through without a question and a notice is written for the person before it proceeds. When the notice cannot be written, the call is asked instead. `notify` ranks between `allow` and `ask`, is barred wherever `allow` is, opens no request and never counts as an approval. The approvals UI reads and drafts it. A harness that asks the daemon gets it as a question; a harness that decides alone, other than claude-code and opencode, does not apply it, as for `ask` and `deny`. Nothing changes without a `notify` rule.
+
+  Notices are written but nothing shows them yet: reading them in the inbox is not part of this change.
+
+- 353cf91: Approval rules accept `when` conditions in a list under a pattern (AIP-7). Facts are not computed yet, so
+  every condition is unknown: a conditional `allow` or `notify` does not apply, a conditional `ask` or `deny` asks.
+
+  A rule with an unknown fact, verdict or field, a malformed or misplaced `when`, or two unconditional entries in a
+  list is now rejected alone and reported instead of making the whole block unreadable.
+  Calls it names are asked at least, and it is refused at save time.
+
+  A call asked because its notice could not be written now says so on the card instead of naming the rule reason.
+
+- 314c98c: `review_run` takes a new optional `loop: { maxRounds, workerSessionId }` (1 to 5 rounds, with `wait: false`). On `block` the daemon sends the findings to the author session, waits for the end of that turn and reviews the new commits; every round reads the whole range, under the manifest, rubrics and packs of the first one. A `pass` counts only if HEAD is still the reviewed commit and tracked files are clean. A stop other than `pass` or a cancel opens one request in the approvals inbox, and answering it merges nothing and changes no verdict. The caller needs the right to `agent_prompt` the author, and neither the author nor a session launched from it can cancel a loop it did not start. `review_status` and `review_cancel` accept the loop id; loop state is lost on a daemon restart. Without `loop`, `review_run` is unchanged.
+- bd530e1: A catalog entry can now list the apps its app depends on: a new optional `dependencies` field (`[{ id, version?, optional? }]`). `agentproto app pack --release --entry` writes it from the app's `requires.apps` (ids, version ranges and `optional` only; never the workflows or tools it may call). An entry without the field is unchanged, and an older daemon ignores it. `app_catalog` returns the field, and `agentproto catalog verify` refuses an entry that depends on itself or names the same app twice.
+- 4ef5725: Add a board arm to the clerk hook. `run.board` makes the pass extract the tasks, promises and blockers an agent stated in its last turns and write them as rows on the session's board, through a ledger the host injects (`BoardClerkLedger`; the package imports nothing from the runtime, and the daemon hands it the task ledger). The arm is off unless a level names it, so an existing installation does not change. A replayed pass writes nothing twice (board diff plus a stable idempotency key per row), and a ledger that throws or refuses is reported in the pass result without breaking the pass.
+- 67f436a: New `coldWakeGuard` context-continuity setting (`{ mode: "off" | "auto", atPct, idleMinutes }`, default `off`). With `mode: "auto"`, a prompt received on the HTTP prompt route that reaches an idle session at or above `atPct` of context that has been idle for more than `idleMinutes` (the provider prompt cache is cold) makes the daemon checkpoint the session and deliver the prompt to a fresh continuation instead of replaying the whole history. The prompt is queued on the continuation behind its checkpoint turn, and `sendPrompt` waits for that prompt's own turn to end. The rapid-continuation cap applies; when it refuses, the prompt stays on the session and the guard stops trying on that session. A busy session is never continued by the guard. The guard applies only to plain-text prompts received on the HTTP prompt route (`POST /sessions/:id/prompt`, both arms), whose caller follows the old session's `continuedTo`; every other prompt (`agent_prompt`, `message_send`, the chat route, workflows, cron, supervisors and other in-daemon callers) always runs on the session it names.
+- 26a9a2c: Cron jobs of kind `tool` or `command` accept `retry: {attempts, delayMs}`: a failed action is re-run in the same run, and the run is recorded once with the last attempt's outcome.
+
+  `notify: "onFailure"` now also applies to `tool` jobs: a failed run (after its last retry) sends an fyi notice to the job's owner or creator session, like the auto-pause notice.
+
+  A job can name who is told with `notifyTo` (a session id, or `label:<label>` resolved at send time to the live session carrying that label); it applies to the failure notice and the auto-pause notice.
+
+- 489b069: The per-boot token is kept in the daemon's own home only: its registry entry (`daemons/<port>.json`) and the home's own `runtime.json`. The `runtime.json` of any other workspace is written without it, and an old one that carries it is rewritten at boot. The registry entry is written first, atomically, in a `0700` directory with `0600` files (existing ones are tightened by the boot sweep). If it cannot be written the daemon still starts, logs the error, and reports `status: "degraded"` with a `daemonRegistry` field in `/health` and `daemon_health`; the workspace file never gets the token to make up for it. At shutdown a daemon removes its registry entry and `runtime.json` only if it published them, so stopping an older daemon after a newer one took over the same port leaves the newer one's files. The 401 messages now point to the registry entry instead of `runtime.json`. The boot sweep also removes unreadable entries and leftover temporary files once no writer can still be finishing them. The recipes and docs that read the token from the workspace file read the registry entry first and fall back to the workspace file of an older daemon. When the registry entry cannot be written, the daemon tries again a minute later (and after each failure) until it succeeds or stops, and never writes once it began to stop; `agentproto doctor` reports it as its own `daemon.registry` warning with the error code, while `daemon.health` stays ok.
+- 3abc86c: Experimental: the parts that will install a paid app, not reachable from a command or a tool yet. An entitlement is recorded per app under `~/.agentproto/entitlements/`, readable by the user only. A publisher's keys count once the user has confirmed the address of its catalog and their fingerprint; a new or changed key has to be confirmed again. The entitlement is sent over https to the exact origin of the catalog that issued it, never to another host, subdomain or port, redirects included. A download answered with 401 or 403 now fails with a `DownloadRefusedError` (same message as before).
+- 1ba82aa: A `kind: gate` step of a workflow an installed app owns now receives the same host environment as its tool steps, including `AGENTPROTO_APP_DATA_DIR`, merged over the inherited environment of its subprocess. A gate script no longer has to fall back to writing inside the app's code directory. A workflow no app owns runs its gates exactly as before.
+- d900260: AIP-72 recall. A feedback item can carry `recall`: it is shown again, in a
+  bounded block, at the moments it lists, and each hand-over is journalled in
+  the store. New `memory_recall` tool; `memory_list` and `memory_read` take
+  `stats: true`. An item with `recall` is committed, superseded or archived only
+  by the operator calling directly. A native memory
+  capture no longer proposes a change that would drop an item's `recall`.
+- e2a04bc: Experimental: updates of a paid app follow the update window of its license. `app_updates` says whether the new version is `covered`, and names in `coveredVersion` a version the license does cover, when it is newer than the installed one. `app_resync` then installs that one and says so (`insteadOf`, `renewal`); otherwise it refuses, with the renewal address and the license id, and never goes back to an earlier version. A new installation also gets the latest version the license covers. That version is asked at the catalog's `latestCoveredUrl`, only when that address is on the origin of the catalog. `agentproto app update` shows what is not covered; `--all` installs the covered version, and skips the app when there is none. An installed app is not checked when it starts.
+- a999839: Experimental: the editions and repairs a paid catalog announces are applied. A listing with `entitlement.editions` opens only for a license of one of these editions, at installation and at update; another one is refused as `entitlement-invalid` before any download. `agentproto app license add` refuses a license for another edition than the installed one, and keeps the recorded one. A version marked `entitlement.fix` is installed even when it came out after the update window; nothing else is lifted. When the publisher refuses that repair to the license, the latest version it covers is asked for once, and installed only if it is newer than the installed one. The install record also notes the editions the package accepts and the address where the app is sold.
+- e2a04bc: Experimental: `app_install`, `app_resync`, `app_provision`, `app_install_plan` and `app_install_plan_apply` handle paid apps. The entitlement recorded for the app is checked before anything is downloaded or changed; a refused update leaves the installed app and its data intact. `app_install` accepts `licenseFile`, the path of a file holding an entitlement (never the entitlement itself), for a publisher the user has already confirmed: a tool call cannot confirm a new one. The install record notes the license id. When a catalog entry gives `source.archiveSha256`, for a free app too, the downloaded file is checked against it before it is opened; a paid entry without it is refused. The catalog of a confirmed publisher is read after the configured ones, with origin `publisher`.
+- e2a04bc: Experimental: `agentproto app license add <appId>` records the license of a paid app, and `agentproto app install <appId> --license <file|https url|->` records it and installs. A publisher that is new, or whose keys changed, is trusted only after a typed "yes" at a terminal or with its exact fingerprint in `--trust-publisher`, never from an agent session. Neither the license address nor the entitlement is ever printed. The runtime gains the `@agentproto/runtime/app-license` subpath.
+- 2bbdace: Experimental: `app_catalog` reports paid catalogs. A paid entry carries `entitlement` and `releasedAt`. A showcase (a listing with no package) is listed after every installable entry, with `installable: false` and no `source`, and is left out when its app is already listed. Each source that announces public `keys` or a `latestCoveredUrl` gets one `{ sources }` block next to its own `catalogUrl` (keys are never merged across sources nor repeated on an entry). The output is unchanged when no source announces a paid field. `CatalogDocument.entries` (what `buildCatalogDocument` returns) now also holds showcases, within this experimental paid-catalog format. The row building moved out of `apps/tools.ts` into `apps/catalog-listing.ts`.
+- c9cb9a6: Experimental: a catalog can describe a paid app. A catalog source may announce its Ed25519 public keys (`keys`, each with a `keyId`) and the address of its latest covered version (`latestCoveredUrl`); a malformed key is dropped with a warning and the catalog still loads. An entry may carry `entitlement: { required: true, purchaseUrl }` (https) and `releasedAt`. An entry with no package, only a purchase address and the publisher's catalog address (`publisherCatalogUrl`), is read as a showcase, apart from the installable entries. The keys of a source are returned with that source's address and are never merged with another source's. A free entry reads exactly as before; a daemon from before this change ignores the new fields and skips a showcase with a warning.
+- 21d567a: Experimental: publishing tools for paid catalog entries. `agentproto app pack --release --entry` takes `--purchase-url` and `--released-at` (both or neither) and writes a paid entry; without them the entry is unchanged. `agentproto catalog build --base` now carries the base's `keys`, `latestCoveredUrl` and showcases as written, fails on an unreadable key, and never accepts a private key; a showcase file is accepted like an entry file. `agentproto catalog verify` downloads nothing for a showcase, checks `paidEntryProblems` on paid entries, and reports a reserved bundle that answers HTTP 401 or 403 as "not checked, entitlement required" with exit code 3. The runtime exports `normalizeCatalogUrl`, `parseReleaseDate` and `readEntitlementKeys` from `app-catalog`, and `buildCatalogDocument` takes the document-level extras.
+- e2a04bc: Experimental: a paid catalog can announce more. A source may announce `entitlementRefreshUrl` (https, on the catalog's own origin; another address is dropped with a warning), reported in the `{ sources }` block of `app_catalog`. A paid listing may carry `entitlement.editions`, `entitlement.fix` (this version repairs a version that was sold; it lifts the end of the update window and nothing else), and, for display only, `entitlement.model` and `entitlement.trialUrl`. An `.agentapp` source may carry `archiveSha256`, the SHA-256 of the whole file: `agentproto app pack --entry` writes it, `agentproto catalog verify` checks it before opening the archive, and `paidEntryProblems` now reports a paid entry that has none. `agentproto catalog build --base` keeps all of these as written. A free entry reads as before.
+- b22aca9: Add `memory.captureRefusals` (off by default): when the owner refuses an approval and gives a reason, the daemon writes it to the memory store as a `feedback` proposal, in force only once committed.
+- 5bace99: `session_rename` takes a `newSlug`: the session's addressable handle, slugified and set as written (`slug` keeps addressing the target, like `sessionId` and `idOrName`). A slug another session holds, live or stopped, is refused with `slug_taken` and the holder's state, never bent into `-2`. `PATCH /sessions/:id` takes a `slug` body field with the same rule and answers 409 `slug_taken`. `POST /sessions/agent` takes a `slug` and `agentproto sessions start` takes `--slug`, with the `sessions terminal` collision rule (a live holder makes it `-2`, a stopped holder's handle is reused). `agentproto sessions terminal` takes `--slug`, with `--name` kept as an alias; the request carries both `slug` and `name`, so `--name` keeps working against a daemon that predates `slug`.
+- e100062: A page that calls a tool through the HTTP bridge can no longer make the tool run twice when the browser re-sends a request whose connection dropped before the reply. Each `callTool` of the injected bridges (`POST /apps/:appId/tool-call` and `app serve` / `app dev`'s `POST /__agentproto/tool-call`, plus `@agentproto/app-client`'s bridge fetch) now mints one `requestId`, outside the tool's arguments, before the first send. The daemon runs a call once per (caller, `requestId`): a second request with the same id waits for the running call or gets the kept reply (an error reply included); the same id with another tool or other arguments is refused with `409 request_id_reused` and nothing runs; an id is never answered to another caller. An unusable id is a `400`. A request without `requestId` behaves as before.
+
+  The kept state is in memory only, bounded to 256 calls, 8 MiB in total, 1 MiB per reply and 120 s after a call finishes; a daemon restart forgets it. A call with an id is no longer cancelled the moment its client disconnects, only when no client has been attached for 5 s. `@agentproto/runtime/tool-call-dedupe` exports the store.
+
+### Patch Changes
+
+- a799253: The App Store panel and `agentproto app install <appId>` show everything an install would add before installing it: the apps it requires in install order and where each comes from, what is already installed and what is optional. One confirmation installs exactly that list through `app_install_plan_apply`; if a step fails, the panel and the CLI say what was removed again and which data and state folders were left in place, and which folders of an earlier installation were set aside and are still there (also after a success, when one could not be deleted). `--yes` accepts the list without asking and `--no-dependencies` installs the app alone. An app that adds nothing installs exactly as before. The panel's tool list gains `app_install_plan` and `app_install_plan_apply`.
+- 1bcaaf4: `agentproto steward`, `agentproto maintain` and the `maintain_run` tool now install their bundled app with `app_provision`: an app the user installed from their own folder keeps its folder, data and record, and the command says which copy it uses and how to switch. A daemon that does not know `app_provision` still gets `app_install`.
+- be1305f: An app that needs a newer agentproto (`requires.agentproto`) is now refused in the same way when one of its sessions is resumed, restarted, continued or handed off as when it is started. The session stays as it was, and it resumes once agentproto is updated.
+- 71547ed: `agentproto app serve` and `agentproto app dev` accept bridge calls from their own pages only. On `/__agentproto/*` (tool calls and uploads) a request is answered when it has no `Origin` (unless the browser says `Sec-Fetch-Site: cross-site`), when its `Origin` is the address being served, a loopback page, an origin given with the new repeatable `--allow-origin <origin>` or the origin of `AGENTPROTO_PUBLIC_URL`; any other `Origin`, `null` included, gets 403 before the body is read, with no tool called and no file written. CORS headers are sent only to an accepted origin, never `*`, preflight included, and `Vary: Origin` is added. While listening on loopback, a `Host` that is not a loopback name (and not the host of an `--allow-origin`) gets 403.
+
+  **Behavior change:** pages served from another origin, and pages opened from `file://` (their `Origin` is `null`), are no longer accepted; serve the page with `app serve`, or declare its origin with `--allow-origin`. `app dev` applies the same rules to its bridge (it listens on `127.0.0.1` only); a Vite page opened through a network name needs `--allow-origin`.
+
+  The runtime launches `app serve` in a sandbox box with the box's public address in `AGENTPROTO_PUBLIC_URL` (its origin only), so the page reached through that address keeps working; an older CLI in the box image ignores the variable.
+
+- af6b3f3: Keep the approvals engine source under its line ceiling. No behavior change.
+- df3bd53: A catalog source read over https is now read over https all the way: a redirect to an address that is not https is not followed. The source is then treated as unreachable, with a warning, and its last good copy is used. A source that is http to begin with (a local server) behaves as before.
+- 7eda8b4: Sessions launched from an agent manifest no longer carry their launch prompt as the checkpoint goal. The goal comes from the handoff answer, or else the open tasks, else the last assistant message; a leading resume block (continued, resumed or restart handoff) still stays the goal.
+- fae136d: Remove the unused `gray-matter` dependency from packages that no longer import it. No behavior change.
+- a926741: Experimental: the entitlement reader reads the optional `kind`, `useUntil`, `device` and `devices` claims. `verifyEntitlement` takes an `enforces` option, empty by default: a `req` that names anything the caller did not declare is `unsupported`, and `useUntil` / `device` are only on the result (and in its type) when declared. A name announced in `req` without its field, a subscription or trial without `useUntil`, or an unreadable setting is `malformed`; a `kind` that is not a string is `malformed`, an unknown `kind` string reads as a plain licence. A `req` that names a claim this reader does not know is `unsupported` before the other settings are judged. `allowsUse`, `matchesDevice` and `allowsEdition` answer the questions the verifier does not ask. Nothing declares `enforces` yet, and a one-time purchase reads exactly as before.
+- 7193569: Experimental: the entitlement reader refuses what it cannot enforce. After the signature has verified, a malformed `req` (not a non-empty list of distinct names), or `useUntil` / `device` present but not named in `req`, is `malformed`; any other well formed `req` is refused as `unsupported` ("the entitlement needs a newer agentproto"). An entitlement with none of these claims is read as before.
+- f02c42e: Internal refactor, no behavior change: `app_provision` and `app_install_plan_apply` share one function to find the installed app that holds the folder a package would be installed into.
+- ac00776: The provenance footer on PRs and comments no longer prints the session label or the working directory, so nothing local leaks into public repositories. It still shows the session id, engine, model, tokens, cost and host.
+- 25c1a48: The `gh` provenance shim now stamps the footer on a new `gh pr comment` and `gh issue comment`, after the body the server holds. The repo skip list, the owner list and the provenance switch apply to comments as they do to `gh pr create`; `--edit-last` and `--delete-last` pass through untouched, and a failed footer write never changes gh's exit code.
+- e9fe308: Keep local app installs in step with their APP.md. `app_resync` now re-installs an app installed from a local `dir` from that same dir (data dir kept, `changed` reports whether the record moved) instead of refusing it, and at startup the daemon re-syncs every local install whose APP.md changed since its record was written (the record now carries the manifest mtime it came from). The startup pass rebinds imports, uses the configured workspaces file, and leaves an APP.md that declares `ui.build` to `app_resync`. A manifest that no longer loads, or that declares another app id, leaves the previous record untouched.
+- 179b4ed: Maintenance never touches `canary/*` branches: `branch gc` does not list them, `worktree gc` holds a worktree on one (`canary-branch`, at plan and apply time, prunable ones included), and `resolveLeftovers` refuses to park or publish them. The CLI labels the new hold reason. Canary branches and their PRs are read-only evidence for full-main CI runs.
+- c085f67: Internal refactor, no behavior change: the `app_install` tool moves out of `apps/tools.ts` into `apps/install/app-install-tool.ts`.
+- 15e9b55: A completion policy runs its gate again when the turn started by its own `onFail` nudge ends. That turn-end used to be dropped, so the policy stayed in `watching` until someone sent the session another message. A policy cancelled during the nudged turn now also stays cancelled.
+- cb73b13: Wait for tool-job registry background record writes to settle before removing test temp directories, preventing flaky ENOTEMPTY cleanup failures.
+- ee24acb: Correct the chain count comment in the harness-translate timeout test (7 fixed + 4 random = 11 chains). Test-only change, no behavior change.
+- 71d8c20: `app_provision` refuses a folder that belongs to something else: a catalog package is no longer swapped into an existing folder that no installed app occupies unless its `APP.md` names the same app and no data of the app lies inside it. The error names the folder, which is left untouched. An app installed in its own folder is updated as before, and `app_install` is unchanged.
+- 50924e7: Add the offline verification of a signed app entitlement (experimental, compact JWS signed with Ed25519). Nothing calls it yet.
+- 470041a: Parse front matter as YAML only. `@agentproto/manifest/front-matter` is now the one reader and writer of front matter: a header in another language is refused with an error. `@agentproto/app`, `@agentproto/runtime` and `@agentproto/cli` use it instead of calling the parser directly.
+- Updated dependencies [65762ed]
+- Updated dependencies [1c0c88a]
+- Updated dependencies [80199d3]
+- Updated dependencies [a799253]
+- Updated dependencies [addf7ad]
+- Updated dependencies [85b48b6]
+- Updated dependencies [29680a8]
+- Updated dependencies [353cf91]
+- Updated dependencies [79f2be7]
+- Updated dependencies [4ef5725]
+- Updated dependencies [5c6e629]
+- Updated dependencies [fae136d]
+- Updated dependencies [1ba82aa]
+- Updated dependencies [d900260]
+- Updated dependencies [632c447]
+- Updated dependencies [e2a04bc]
+- Updated dependencies [2bbdace]
+- Updated dependencies [46e13c1]
+- Updated dependencies [e100062]
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/app@2.14.0
+  - @agentproto/memory@0.2.0
+  - @agentproto/app-client@0.10.0
+  - @agentproto/apps@0.33.0
+  - @agentproto/command-sandbox@0.7.0
+  - @agentproto/harness@4.8.0
+  - @agentproto/model-catalog@0.22.1
+  - @agentproto/clerk@0.3.0
+  - @agentproto/sandbox@1.0.20
+  - @agentproto/acp@0.18.1
+  - @agentproto/agent@0.7.2
+  - @agentproto/auth@2.3.1
+  - @agentproto/decision@0.4.1
+  - @agentproto/driver@0.6.2
+  - @agentproto/governance@1.0.5
+  - @agentproto/policy@0.3.6
+  - @agentproto/routine@1.1.1
+  - @agentproto/secrets@2.6.4
+  - @agentproto/tool@0.9.4
+  - @agentproto/workspace@2.0.7
+  - @agentproto/workflow-runtime@0.26.0
+  - @agentproto/reach@0.5.0
+  - @agentproto/billing@1.0.4
+  - @agentproto/manifest@0.5.0
+  - @agentproto/operator@1.2.2
+  - @agentproto/review@1.0.9
+  - @agentproto/workflow@0.9.1
+  - @agentproto/workflow-loader@0.2.17
+  - @agentproto/mcp-app-host@0.3.0
+  - @agentproto/providers-store@0.4.23
+  - @agentproto/adapter-browser@0.9.13
+  - @agentproto/pairing-host@0.6.10
+  - @agentproto/mcp-server@0.10.1
+  - @agentproto/inference-endpoint@1.0.23
+  - @agentproto/driver-http@0.3.9
+  - @agentproto/governance-engine@1.0.13
+  - @agentproto/secrets-broker-local@0.3.2
+  - @agentproto/storage-github@0.2.9
+  - @agentproto/driver-browser@0.4.11
+  - @agentproto/run@0.6.1
+  - @agentproto/reach-telegram@0.3.4
+  - @agentproto/workspace-brain@0.7.14
+  - @agentproto/eval-reporters@0.2.45
+  - @agentproto/telemetry-langfuse@0.2.43
+  - @agentproto/plugin-local-browser@0.3.18
+
 ## 7.1.0
 
 ### Minor Changes

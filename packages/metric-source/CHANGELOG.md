@@ -1,5 +1,20 @@
 # @agentproto/metric-source
 
+## 0.2.9
+
+### Patch Changes
+
+- fae136d: Remove the unused `gray-matter` dependency from packages that no longer import it. No behavior change.
+- 16ee026: Read and write front matter through the shared YAML-only reader: `@agentproto/doctype/front-matter` (re-exported as `@agentproto/manifest/front-matter`). A header in another language is refused with an error. Generated packages from `scaffold-aip` use it too.
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/collection@0.3.6
+  - @agentproto/driver@0.6.2
+  - @agentproto/routine@1.1.1
+  - @agentproto/tool@0.9.4
+  - @agentproto/manifest@0.5.0
+
 ## 0.2.8
 
 ### Patch Changes

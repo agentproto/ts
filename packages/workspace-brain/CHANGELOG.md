@@ -1,5 +1,16 @@
 # @agentproto/workspace-brain
 
+## 0.7.14
+
+### Patch Changes
+
+- Updated dependencies [16ee026]
+  - @agentproto/corpus@1.0.11
+  - @agentproto/knowledge-engine@0.4.13
+  - @agentproto/adapter-knowledge-files@0.5.14
+  - @agentproto/adapter-knowledge-gbrain-doc@0.3.19
+  - @agentproto/adapter-knowledge-qdrant@0.3.19
+
 ## 0.7.13
 
 ### Patch Changes
