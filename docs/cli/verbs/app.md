@@ -395,6 +395,26 @@ Start the daemon first (`agentproto serve`); the bridge proxies tool calls to
 body. Files land in `<appDir>/inbox/` with a sanitized, collision-avoided
 name, and the endpoint returns `{ path, bytes }`. Uploads are capped at 200 MB.
 
+**The bridge answers its own pages only.** A browser sends any web page's
+request to a local address, so `/__agentproto/*` (tool calls, uploads) checks
+who is asking, and answers 403 before it reads the body (no tool is called,
+nothing lands in `inbox/`) unless the request comes from:
+
+- no `Origin` at all (a script, `curl`), unless the browser marks it
+  `Sec-Fetch-Site: cross-site`;
+- the address being served (an `Origin` with the same host and port as the
+  `Host` header);
+- a loopback page, such as a dev server on another local port;
+- an origin named with `--allow-origin <origin>` (repeatable,
+  `https://host[:port]`, never `*`), or the origin of `AGENTPROTO_PUBLIC_URL`.
+
+Any other `Origin`, `null` included (a page opened from `file://` sends it),
+is refused, and CORS headers are sent only to an accepted origin. While the
+server listens on loopback, a `Host` that is not a loopback name is refused
+too, unless it is the host of an `--allow-origin`: put a tunnel or a reverse
+proxy in front with `--allow-origin https://its-host`. `app dev` is not
+changed by this.
+
 **Beyond loopback, tool calls need a token.** With `--host` set to anything
 other than `127.0.0.1`, `::1` or `localhost`, the static page and its assets
 still load without a credential, but every `/__agentproto/*` route (tool calls,

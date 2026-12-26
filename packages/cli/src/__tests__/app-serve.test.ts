@@ -20,7 +20,6 @@ import { createServer, request as httpRequest } from "node:http"
 import { brotliDecompressSync, gunzipSync } from "node:zlib"
 import { APP_UI_DISCOVERY_TOOLS, RUNNER_SELECT_SCRIPT } from "@agentproto/app-client/runner-select"
 import {
-  applyCors,
   buildBridgeScript,
   createAppServeRequestHandler,
   injectBridge,
@@ -163,45 +162,6 @@ describe("injectBridge", () => {
     expect(out.indexOf(script)).toBeLessThan(out.indexOf("function f"))
     expect(out.indexOf(script)).toBeLessThan(out.indexOf("window.McpApp.connect()"))
     expect(out).toContain('"<head>"+e+"</head>"')
-  })
-})
-
-describe("applyCors", () => {
-  function fakeReqRes(headers: Record<string, string> = {}) {
-    const req = { headers } as unknown as IncomingMessage
-    const set: Record<string, string> = {}
-    const res = {
-      setHeader: (name: string, value: string) => {
-        set[name] = value
-      },
-    } as unknown as ServerResponse
-    return { req, res, set }
-  }
-
-  it("allows any origin so a cross-origin viewer page can reach the tool-call bridge", () => {
-    const { req, res, set } = fakeReqRes()
-    applyCors(req, res)
-    expect(set["Access-Control-Allow-Origin"]).toBe("*")
-  })
-
-  it("allows GET, POST, and OPTIONS", () => {
-    const { req, res, set } = fakeReqRes()
-    applyCors(req, res)
-    expect(set["Access-Control-Allow-Methods"]).toBe("GET,POST,OPTIONS")
-  })
-
-  it("echoes the preflight's requested headers when present", () => {
-    const { req, res, set } = fakeReqRes({
-      "access-control-request-headers": "content-type,x-custom",
-    })
-    applyCors(req, res)
-    expect(set["Access-Control-Allow-Headers"]).toBe("content-type,x-custom")
-  })
-
-  it("defaults Access-Control-Allow-Headers to content-type", () => {
-    const { req, res, set } = fakeReqRes()
-    applyCors(req, res)
-    expect(set["Access-Control-Allow-Headers"]).toBe("content-type")
   })
 })
 

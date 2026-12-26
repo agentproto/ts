@@ -77,6 +77,7 @@ import { APP_UI_DISCOVERY_TOOLS, RUNNER_SELECT_SCRIPT } from "@agentproto/app-cl
 import { pathExists } from "./commands/skill-install/shared.js"
 import { expandHome } from "./commands/skill-install/pack-resolve.js"
 import { STAGEBOARD_JS_PATH, serveStageboard } from "./stageboard/serve.js"
+import { DEFAULT_BRIDGE_POLICY, gateBridge, parseAllowOrigins, publicUrlOrigin, type BridgeOriginPolicy } from "./app-serve-origin.js"
 import { enforceAccess, isLoopbackHost as isLoopbackHostName, resolveAccessToken, type ResolvedAccessToken } from "./app-serve-auth.js"
 
 // ── installed-app registry (shared with daemon's ~/.agentproto/apps.json) ──
@@ -164,7 +165,7 @@ export function listInstalledApps(): InstalledAppListing[] {
 const USAGE = `agentproto app serve — serve an app's UI as a standalone webapp
 
 Usage:
-  agentproto app serve [appDir] [--port <n>] [--host <addr>] [--app <appId>]
+  agentproto app serve [appDir] [--port <n>] [--host <addr>] [--allow-origin <origin>] [--app <appId>]
                        [--access-token-file <path>] [--insecure-no-auth]
                        [--remote-mcp-url <url>] [--remote-mcp-auth <token>]
                        [--remote-app-id <appId>] [--json]
@@ -215,6 +216,16 @@ Remote mode (--remote-mcp-url set):
   ?t=<token> sets. The token comes from --access-token-file, else the
   AGENTPROTO_APP_SERVE_TOKEN env var, else it is generated into the daemon
   state dir (~/.agentproto/app-serve/, mode 0600), outside the app folder.
+
+--allow-origin <origin>:
+  Let a page served from this web origin (https://host[:port]) call the tool
+  and upload routes (/__agentproto/*), and accept it as the Host name when
+  listening on loopback (a tunnel or reverse proxy in front). May be repeated.
+  Never "*". Without it only this server's own pages are answered: the served
+  address, a loopback page (a dev server on another local port), the origin of
+  AGENTPROTO_PUBLIC_URL; any other Origin, "null" included, gets 403 before the
+  request body is read, and a loopback bind refuses a Host that is not loopback.
+  A page opened from file:// sends "null": serve it with app serve instead.
 
 --access-token-file <path>:
   Read the access token from this file (created with a fresh token when
@@ -551,21 +562,16 @@ export function createAppServeRequestHandler(opts: {
   getClient: () => Promise<Client>
   /** When set, `/__agentproto/*` needs this token (see app-serve-auth.ts). */
   accessToken?: string
+  /** Who may call the bridge (see app-serve-origin.ts). Default: loopback listen, no extra origin. */
+  bridgePolicy?: BridgeOriginPolicy
 }): (req: IncomingMessage, res: ServerResponse) => void {
   // Encoded html/asset bodies, stamped by mtime + size (app-ui-delivery.ts).
   const representations = createRepresentationCache(64)
   return (req, res) => {
-    // CORS `*` lets a page from a different origin (e.g. file:// or a Vite
-    // dev port) reach the tool-call bridge — without it the browser blocks
-    // the cross-origin fetch. The safety gate is NOT "no session credentials":
-    // tools like command_execute need no cookie to be dangerous. Safety here
-    // comes from the loopback-only default bind and the ui.tools allowlist.
-    applyCors(req, res)
-    if (req.method === "OPTIONS") {
-      res.writeHead(204)
-      res.end()
-      return
-    }
+    // Only this server's own pages (its address, a loopback dev server, an `--allow-origin`) may call
+    // `/__agentproto/*`: a browser sends any web page's request to a local address, and tools like
+    // command_execute need no cookie to be dangerous. Refused with 403 before any body is read.
+    if (gateBridge(req, res, opts.bridgePolicy ?? DEFAULT_BRIDGE_POLICY)) return
 
     if (opts.accessToken !== undefined && enforceAccess(req, res, opts.accessToken)) return
 
@@ -1033,19 +1039,13 @@ export function buildBridgeScript(route: string): string {
 `
 }
 
-/**
- * Permissive CORS for this local serve host — mirrors the shape of the
- * daemon's own `applyCors` (`packages/runtime/src/http/http-server.ts`) minus its
- * origin allowlist/credentials branch, which exists there to protect
- * session state this host doesn't carry.
- */
-export function applyCors(req: IncomingMessage, res: ServerResponse): void {
-  res.setHeader("Access-Control-Allow-Origin", "*")
-  res.setHeader(
-    "Access-Control-Allow-Headers",
-    req.headers["access-control-request-headers"] ?? "content-type",
-  )
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+/** The bridge policy from `--host` and `--allow-origin` (plus the host's `AGENTPROTO_PUBLIC_URL`). */
+function resolveBridgePolicy(listenHost: string, allowOrigin: readonly string[] | undefined): BridgeOriginPolicy | { error: string } {
+  const parsed = parseAllowOrigins(allowOrigin ?? [])
+  if ("error" in parsed) return parsed
+  const pub = publicUrlOrigin()
+  const origins = pub !== undefined && !parsed.origins.includes(pub) ? [...parsed.origins, pub] : parsed.origins
+  return { listenHost, allowOrigins: origins }
 }
 
 /** Where a generated access token lives by default: the daemon state dir, never the app dir (which can be a served docroot or a git checkout). */
@@ -1119,6 +1119,7 @@ async function runAppServeRemote(
     "remote-app-id"?: string
     "access-token-file"?: string
     "insecure-no-auth"?: boolean
+    "allow-origin"?: string[]
   },
   remote: RemoteMcpTarget,
   positionals: readonly string[],
@@ -1138,6 +1139,11 @@ async function runAppServeRemote(
   const resourceUri = resolveRemoteAppResourceUri(appId)
 
   const listenHost = resolveListenHost(values.host)
+  const bridgePolicy = resolveBridgePolicy(listenHost, values["allow-origin"])
+  if ("error" in bridgePolicy) {
+    process.stderr.write(`agentproto app serve: ${bridgePolicy.error}\n`)
+    return 2
+  }
   if (values.host !== undefined) {
     process.stderr.write(
       `agentproto app serve: warning: --host ${listenHost} exposes the ` +
@@ -1193,15 +1199,8 @@ async function runAppServeRemote(
   const page = htmlRepresentation(injectBridge(html, bridgeScript))
 
   const server = createServer((req, res) => {
-    // Same permissive CORS as the local path: the tool-call route exposes no
-    // session state — and here every forwarded call rides the operator's
-    // Bearer-authenticated MCP client, so the loopback bind is the gate.
-    applyCors(req, res)
-    if (req.method === "OPTIONS") {
-      res.writeHead(204)
-      res.end()
-      return
-    }
+    // Same gate as the local path: only this server's own pages reach the bridge.
+    if (gateBridge(req, res, bridgePolicy)) return
 
     if (access.token !== undefined && enforceAccess(req, res, access.token)) return
 
@@ -1286,6 +1285,7 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
       "remote-app-id": { type: "string" },
       "access-token-file": { type: "string" },
       "insecure-no-auth": { type: "boolean" },
+      "allow-origin": { type: "string", multiple: true },
       json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -1308,6 +1308,7 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
         "remote-app-id"?: string
         "access-token-file"?: string
         "insecure-no-auth"?: boolean
+        "allow-origin"?: string[]
       },
       remote,
       positionals,
@@ -1334,6 +1335,11 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
   }
 
   const listenHost = resolveListenHost(values.host as string | undefined)
+  const bridgePolicy = resolveBridgePolicy(listenHost, values["allow-origin"] as string[] | undefined)
+  if ("error" in bridgePolicy) {
+    process.stderr.write(`agentproto app serve: ${bridgePolicy.error}\n`)
+    return 2
+  }
   if (values.host !== undefined) {
     process.stderr.write(
       `agentproto app serve: warning: --host ${listenHost} exposes the ` +
@@ -1441,6 +1447,7 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
       bridgeScript,
       allowedTools,
       getClient,
+      bridgePolicy,
       ...(access.token !== undefined ? { accessToken: access.token } : {}),
     }),
   )
