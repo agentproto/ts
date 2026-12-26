@@ -13,6 +13,7 @@ import { parseArgs } from "node:util"
 import { createLicenseClient, entitlementText, isCopyableAddress, readEntitlementFile, type LicenseClient, type PaidAppCatalog, type PublisherChallenge } from "@agentproto/runtime/app-license"
 import { expandHome } from "./skill-install/pack-resolve.js"
 import { pathExists } from "./skill-install/shared.js"
+import { installedAppLicense } from "../app-serve.js"
 import { plain } from "../util/plain-text.js"
 import { readSecretFromStdin } from "./auth.js"
 
@@ -121,12 +122,13 @@ async function confirmPublisher(confirm: PublisherChallenge, request: LicenseReq
   if (typed !== "yes") throw new Refusal("the publisher was not confirmed; nothing was recorded.")
 }
 
-/** Record the license; the catalog it belongs to. Throws with a message fit to print. */
-export async function recordLicense(request: LicenseRequest, over: Partial<LicenseDeps> = {}): Promise<PaidAppCatalog> {
+/** Record the license; the catalog it belongs to. Throws with a message fit to print.
+ *  `installed`: the license of the installed package, when this installs none. */
+export async function recordLicense(request: LicenseRequest, over: Partial<LicenseDeps> = {}, installed?: { readonly editions?: readonly string[] }): Promise<PaidAppCatalog> {
   const deps = { ...realDeps(), ...over }
   const client = deps.client()
   const catalog = await findCatalog(request, client)
-  const input = { token: await readSource(request.source, client, deps), appId: request.appId, catalogUrl: catalog.url }
+  const input = { token: await readSource(request.source, client, deps), appId: request.appId, catalogUrl: catalog.url, ...(installed !== undefined ? { installed } : {}) }
   let accepted = await client.licensing.accept(input)
   if (!accepted.ok && accepted.confirm !== undefined) {
     const { catalogUrl, fingerprint } = accepted.confirm
@@ -172,6 +174,7 @@ export async function runAppLicense(args: readonly string[], over: Partial<Licen
     const catalog = await recordLicense(
       { appId, source, ...(values.catalog !== undefined ? { catalog: values.catalog } : {}), ...(values["trust-publisher"] !== undefined ? { trustPublisher: values["trust-publisher"] } : {}) },
       deps,
+      installedAppLicense(appId),
     )
     const refusal = await deps.client().licensing.refusal({ appId, catalogUrl: catalog.url, ...(catalog.package !== undefined ? { version: catalog.package.version } : {}) })
     if (refusal !== undefined) deps.err(`agentproto app license: the version the catalog lists now cannot be installed: ${plain(refusal.reason)}.\n`)

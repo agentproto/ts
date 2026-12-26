@@ -50,6 +50,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 
 import { loadConfig } from "@agentproto/runtime/config"
+import { isSameApp } from "@agentproto/apps"
 import { appDataPlanDir } from "@agentproto/runtime/app-data-plan"
 import {
   IMMUTABLE_CACHE_CONTROL,
@@ -88,6 +89,7 @@ interface AppsJsonFile {
     dir: string
     dataDir?: string
     version?: string
+    license?: { editions?: unknown }
     source?: { kind?: string; url?: string; catalogId?: { url?: string } }
   }[]
   runs?: unknown[]
@@ -112,6 +114,15 @@ export function findInstalledAppDir(appId: string): string | undefined {
   const data = loadAppsJson()
   const app = data.apps?.find((a) => a.appId === appId)
   return app?.dir
+}
+
+/** The license noted on an installed paid app, `undefined` when there is none. */
+export function installedAppLicense(appId: string): { editions?: string[] } | undefined {
+  const { apps } = loadAppsJson()
+  const license = (Array.isArray(apps) ? apps : []).find((a) => isSameApp(a.appId, appId))?.license
+  if (license === undefined) return undefined
+  const { editions } = license
+  return Array.isArray(editions) ? { editions: editions.filter((e): e is string => typeof e === "string") } : {}
 }
 
 /** One installed-app record as the CLI list verb reads it: `appId`, `dir`,

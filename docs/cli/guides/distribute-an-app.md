@@ -267,8 +267,8 @@ A catalog document can announce, besides `entries`:
   with any of them wrong (an empty list, a repeated name, `fix: false`, an
   unknown `model`, an address that is not https) is skipped with a warning, like
   one with a bad `purchaseUrl`. A reader from before this change ignores all of
-  them. Today only the catalog reader reads these fields; nothing refuses an
-  install over `editions` or lets `fix` through yet.
+  them. `editions` and `fix` are applied when a paid app is installed or
+  updated; see [Editions and repairs](#editions-and-repairs).
 - **Showcase.** An entry may have no package: no `source`, but
   `publisherCatalogUrl` (https; the catalog that lists the installable entry)
   and usually `entitlement.purchaseUrl`. `source` is required for every other
@@ -307,7 +307,8 @@ have a code: `entitlement-required`, `entitlement-invalid`,
 is downloaded only when the entry gives `source.archiveSha256`, and the file is
 checked against it before it is opened. A refused update
 leaves the installed app and its data as they are. The install record notes the
-license id and nothing else; the entitlement is kept in
+license id, the `editions` the package accepts and its `purchaseUrl`, and nothing
+else; the entitlement is kept in
 `~/.agentproto/entitlements/`, and stays when the app is uninstalled or when the
 publisher answers 401 or 403. The catalog of a confirmed publisher is read like a
 configured one, so updates follow it; the question put to the user says so. `app_install` takes the path of a license
@@ -318,6 +319,23 @@ address that answers with `{"entitlement": "..."}` or with the text of the
 entitlement alone, and publish the fingerprint of your keys where they can compare it. Do not make that
 address single-use: a buyer who stops to compare the fingerprint asks for it
 again.
+
+#### Editions and repairs
+
+A listing with `editions` opens only for an entitlement whose `edition` is one of
+them. Another one is refused as `entitlement-invalid`, before any download, and
+no other version is looked for. `agentproto app license add` compares too, with
+the editions the installed package accepts, or with the listing when the app is
+not installed: a license for another edition is not recorded, and the previous
+one stays. To change edition, the user installs the package of the edition they
+bought, with its license.
+
+A version marked `fix: true` is installed even when it was released after the
+update window. Its edition is still compared. Your server decides who gets the
+file: answer 401 or 403 to an entitlement the repair is not for, because it was
+sold for an earlier series for instance. When that repair came out after the
+update window, agentproto then asks `latestCoveredUrl` once, as described below,
+so answer there with the repair of the series that was sold.
 
 #### When the update window is over
 
