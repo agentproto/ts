@@ -94,7 +94,7 @@ import {
 
 ## Vendor neutrality
 
-This package depends only on `zod`, `gray-matter`, `yaml`, and Node's built-in
+This package depends only on `zod`, `yaml`, and Node's built-in
 `crypto`. There are **zero imports** from Mastra, LangChain, Temporal, or any
 other workflow runtime. Adapters live in separate packages:
 
