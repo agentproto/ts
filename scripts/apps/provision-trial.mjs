@@ -15,9 +15,11 @@
  * rewritten to point there. Before the runtime is loaded, the agentproto home
  * and the app data root are pointed into `--work` too, so a default path
  * nobody thought of falls into the copy. The script stops, before any install,
- * when the source cannot be copied faithfully (a symbolic link that leaves the
- * folder, a record with no data or state folder, a missing data root marker,
- * an app that declares services, a work folder that is not new).
+ * when the source cannot be copied faithfully (a data or state folder that is
+ * itself a symbolic link, or a link inside it that leaves the folder, a record
+ * with no data or state folder, a missing data root marker, an app that
+ * declares services, a work folder that is not new or whose path goes through
+ * a symbolic link).
  *
  * Per app, two passes, each followed by a comparison with the source, made
  * with this script's own fingerprint of the files and its own reading of
@@ -44,7 +46,6 @@ import { parseArgs } from "node:util"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT_MARKER = ".agentproto-data-root.json"
 const encodeId = id => encodeURIComponent(id)
-const slugOf = id => (id.includes("/") ? id.slice(id.indexOf("/") + 1) : id)
 const inside = (path, root) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
 
 /** The real path of `path`, resolving the part of it that exists (the rest may not be created yet). */
@@ -71,6 +72,14 @@ export async function workFolderProblem(work) {
     if (dirname(dir) === dir) break
   }
   return undefined
+}
+
+async function isLink(path) {
+  try {
+    return (await lstat(path)).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 async function exists(path) {
@@ -135,9 +144,6 @@ function dataPathsOf(record) {
   for (const field of ["dataDir", "stateDir", "previousDataDir", "previousStateDir"]) {
     if (typeof record[field] === "string") out.push([field, record[field]])
   }
-  for (const [i, bind] of (Array.isArray(record.dataBinds) ? record.dataBinds : []).entries()) {
-    for (const key of ["path", "dir", "root"]) if (typeof bind?.[key] === "string") out.push([`dataBinds[${i}].${key}`, bind[key]])
-  }
   return out
 }
 
@@ -168,17 +174,45 @@ export function declaresServices(appMd) {
 
 const appMdId = appMd => /^id\s*:\s*["']?([^"'\s#]+)["']?\s*$/m.exec(appMd.split(/^---\s*$/m)[1] ?? "")?.[1]
 
-/** The package for `appId`: among the bundles whose name starts with its slug, the newest whose own id is exactly `appId`. */
-async function chooseBundle(appId, bundleFiles, work, bundlesDir, unpack) {
-  const candidates = bundleFiles.filter(f => f.endsWith(".agentapp") && basename(f).startsWith(slugOf(appId))).sort().reverse()
-  for (const [i, file] of candidates.entries()) {
-    const unpacked = await unpack(file, join(work, "unpacked", encodeId(appId), String(i)))
-    const appMd = await readFile(join(unpacked.dir, ".agentproto", "APP.md"), "utf8").catch(() => "")
-    if (unpacked.id !== appId || appMdId(appMd) !== appId) continue
-    if (declaresServices(appMd)) throw new Error(`Refusing to run: the package ${basename(file)} declares services.`)
-    return { file, dir: unpacked.dir }
+/** `1.2.3`, `1.2.3-rc.1`: numeric order of the release, a pre-release before its release. */
+export function compareVersions(a, b) {
+  const parse = v => {
+    const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?/.exec(String(v ?? ""))
+    return m === null ? { nums: [0, 0, 0], pre: undefined } : { nums: [1, 2, 3].map(i => Number(m[i] ?? 0)), pre: m[4] }
   }
-  throw new Error(`No .agentapp for "${appId}" in ${bundlesDir}.`)
+  const [x, y] = [parse(a), parse(b)]
+  for (let i = 0; i < 3; i++) if (x.nums[i] !== y.nums[i]) return x.nums[i] - y.nums[i]
+  if (x.pre === y.pre) return 0
+  if (x.pre === undefined) return 1
+  if (y.pre === undefined) return -1
+  return x.pre.localeCompare(y.pre, "en", { numeric: true })
+}
+
+/**
+ * Unpack every `.agentapp` of the folder once and read each one's own id and version: the file name says nothing.
+ * A file that cannot be unpacked is left out.
+ */
+async function readBundles(bundleFiles, work, unpack) {
+  const out = []
+  for (const [i, file] of bundleFiles.filter(f => f.endsWith(".agentapp")).sort().entries()) {
+    try {
+      const unpacked = await unpack(file, join(work, "unpacked", String(i)))
+      const appMd = await readFile(join(unpacked.dir, ".agentproto", "APP.md"), "utf8").catch(() => "")
+      out.push({ file, dir: unpacked.dir, id: unpacked.id, version: unpacked.version, appMd })
+    } catch {
+      // not a package this trial can read
+    }
+  }
+  return out
+}
+
+/** The package for `appId`: among the bundles whose own id is exactly `appId`, the one with the highest version. */
+function chooseBundle(appId, bundles, bundlesDir) {
+  const found = bundles.filter(b => b.id === appId && appMdId(b.appMd) === appId).sort((a, b) => compareVersions(b.version, a.version))
+  if (found.length === 0) throw new Error(`No .agentapp for "${appId}" in ${bundlesDir}.`)
+  const best = found[0]
+  if (declaresServices(best.appMd)) throw new Error(`Refusing to run: the package ${basename(best.file)} declares services.`)
+  return { file: best.file, dir: best.dir }
 }
 
 async function finish(work, report, ok) {
@@ -187,7 +221,7 @@ async function finish(work, report, ok) {
 }
 
 /**
- * @param {{ from: string, apps: string[], bundles: string, work: string, unpack: (file: string, dest: string) => Promise<{ dir: string, id: string }> }} opts
+ * @param {{ from: string, apps: string[], bundles: string, work: string, unpack: (file: string, dest: string) => Promise<{ dir: string, id: string, version?: string }> }} opts
  * @param {(ctx: { work: string, home: string }) => Promise<{ provision: (args: object) => Promise<object>, installBundle: (file: string) => Promise<object>, close: () => Promise<void> }>} openEngine
  *   opens the install tools over the copy, once the environment points into the work folder
  * @returns {Promise<{ ok: boolean, report: object }>}
@@ -198,6 +232,8 @@ export async function runTrial(opts, openEngine, log = () => {}) {
   const problem = await workFolderProblem(work)
   if (problem !== undefined) throw new Error(`Refusing to run: ${problem}.`)
   const [realWork, realFrom] = [await realOrSelf(work), await realOrSelf(from)]
+  // The work folder, or a folder above it, being a link would send the copy and the run to another place.
+  if (realWork !== work) throw new Error(`Refusing to run: the path of ${work} goes through a symbolic link (it is ${realWork}).`)
   if (inside(realWork, realFrom) || inside(realFrom, realWork)) throw new Error(`Refusing to run: ${work} and ${from} are nested in each other.`)
   if (existsSync(work) && (await readdir(work)).length > 0) throw new Error(`Refusing to run: ${work} is not empty.`)
 
@@ -209,8 +245,12 @@ export async function runTrial(opts, openEngine, log = () => {}) {
     for (const field of ["dataDir", "stateDir"]) {
       if (typeof record[field] !== "string" || record[field] === "") throw new Error(`Refusing to run: the record of ${id} has no ${field}.`)
     }
-    if (Array.isArray(record.services) && record.services.length > 0) throw new Error(`Refusing to run: ${id} declares services.`)
+    // The record keeps no services: the code folder's own APP.md says whether the installed app declares any.
+    const installedMd = typeof record.dir === "string" ? await readFile(join(record.dir, ".agentproto", "APP.md"), "utf8").catch(() => undefined) : undefined
+    if (installedMd !== undefined && declaresServices(installedMd)) throw new Error(`Refusing to run: ${id} declares services.`)
     for (const [plane, dir] of [["data", record.dataDir], ["state", record.stateDir]]) {
+      // A folder that is itself a link would be copied as a link and the engine would work on its target.
+      if (await isLink(dir)) throw new Error(`Refusing to run: the ${plane} folder of ${id} (${dir}) is a symbolic link.`)
       const link = await escapingLink(dir)
       if (link !== undefined) throw new Error(`Refusing to run: ${link} leads outside the ${plane} folder of ${id}.`)
     }
@@ -252,8 +292,9 @@ export async function runTrial(opts, openEngine, log = () => {}) {
 
   // The bundles are unpacked and judged before anything is copied or installed.
   const bundleFiles = (await readdir(resolve(opts.bundles))).map(f => join(resolve(opts.bundles), f))
+  const bundles = await readBundles(bundleFiles, work, opts.unpack)
   const chosen = new Map()
-  for (const copy of copies) chosen.set(copy.appId, await chooseBundle(copy.appId, bundleFiles, work, opts.bundles, opts.unpack))
+  for (const copy of copies) chosen.set(copy.appId, chooseBundle(copy.appId, bundles, opts.bundles))
 
   const home = join(work, "home")
   await mkdir(home, { recursive: true })
@@ -265,6 +306,7 @@ export async function runTrial(opts, openEngine, log = () => {}) {
     for (const [original, copy] of [[t.original.dataDir, t.dataDir], [t.original.stateDir, t.stateDir]]) {
       if (await exists(original)) await cp(original, copy, { recursive: true, verbatimSymlinks: true })
       else await mkdir(copy, { recursive: true })
+      if (await isLink(copy) || !inside(await realOrSelf(copy), realWork)) throw new Error(`Refusing to run: ${copy} is not inside the work folder once copied.`)
       const link = await escapingLink(copy)
       if (link !== undefined) throw new Error(`Refusing to run: ${link} leads outside its folder in the copy.`)
     }
@@ -423,7 +465,7 @@ async function main(argv) {
         work: values.work,
         unpack: async (file, dest) => {
           const { dir, manifest } = await unpackApp({ file, dest })
-          return { dir, id: manifest.id }
+          return { dir, id: manifest.id, version: manifest.version }
         },
       },
       ctx => openRealEngine(ctx, loaded),
