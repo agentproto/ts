@@ -67,6 +67,7 @@ export default createTsupConfig({
     "app-mcp-server": "src/apps/mcp-server.ts",
     "tool-surface": "src/tools/tool-surface.ts",
     "tool-docs": "src/tool-docs/index.ts",
+    "tool-call-dedupe": "src/http/tool-call-dedupe/store.ts",
   },
   format: ["esm"],
   splitting: false,

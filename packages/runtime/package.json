@@ -250,6 +250,11 @@
       "import": "./dist/tool-docs.mjs",
       "default": "./dist/tool-docs.mjs"
     },
+    "./tool-call-dedupe": {
+      "types": "./dist/tool-call-dedupe.d.ts",
+      "import": "./dist/tool-call-dedupe.mjs",
+      "default": "./dist/tool-call-dedupe.mjs"
+    },
     "./daemon-tool-names": {
       "types": "./dist/daemon-tool-names.d.ts",
       "import": "./dist/daemon-tool-names.mjs",

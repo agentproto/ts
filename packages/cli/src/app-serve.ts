@@ -38,6 +38,7 @@
  */
 
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
+import { fingerprintOf, MAX_REQUEST_ID_LENGTH, parseRequestId, toolCallDedupe } from "@agentproto/runtime/tool-call-dedupe"
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -440,6 +441,37 @@ export function handleToolCallRequest(
       } catch {
         res.writeHead(400, { "content-type": "application/json" })
         res.end(JSON.stringify({ error: "bad_request", message: "body is not valid JSON." }))
+        return
+      }
+      // A page-minted id for this one call: a browser resend after a dropped connection runs the tool once.
+      const requestId = parseRequestId((body as { requestId?: unknown } | null)?.requestId)
+      if (requestId === null) {
+        res.writeHead(400, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: "bad_request", message: `"requestId" must be a string of 1 to ${MAX_REQUEST_ID_LENGTH} characters from A-Z a-z 0-9 _ . : -.` }))
+        return
+      }
+      if (requestId !== undefined && body && typeof body === "object") {
+        const { name, args } = body as { name?: unknown; args?: unknown }
+        const gone = new AbortController()
+        res.once("close", () => { if (!res.writableEnded) gone.abort() })
+        const outcome = await toolCallDedupe().run(
+          JSON.stringify([req.headers.authorization ?? null, req.headers.cookie ?? null, req.url ?? null]),
+          requestId,
+          fingerprintOf(name, args),
+          gone.signal,
+          async () => {
+            const [status, result] = await callDaemonTool(getClient, body, allowedTools)
+            return { status, body: JSON.stringify(result) }
+          },
+        )
+        if (gone.signal.aborted) return
+        if (outcome.kind === "conflict") {
+          res.writeHead(409, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: "request_id_reused", message: "this requestId was already used for a different call; nothing was run." }))
+          return
+        }
+        res.writeHead(outcome.reply.status, { "content-type": "application/json" })
+        res.end(outcome.reply.body)
         return
       }
       const [status, result] = await callDaemonTool(getClient, body, allowedTools)
@@ -1003,6 +1035,18 @@ export function buildBridgeScript(route: string): string {
 (function () {
   if (window.McpApp) return;
   var ROUTE = ${JSON.stringify(route)};
+  // One id per callTool, minted once before the send: a resend by the browser after a dropped connection carries the same one, a second click mints another.
+  function newRequestId() {
+    var id = "";
+    try {
+      var bytes = new Uint8Array(16);
+      (window.crypto || window.msCrypto).getRandomValues(bytes);
+      for (var i = 0; i < bytes.length; i++) id += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+    } catch (_) { id = ""; }
+    // A page with no crypto still gets an id, unique enough for one caller's retries.
+    while (id.length < 32) id += Math.floor(Math.random() * 16).toString(16);
+    return id;
+  }
   window.McpApp = {
     connect: function () {
       return Promise.resolve({
@@ -1010,7 +1054,7 @@ export function buildBridgeScript(route: string): string {
           return fetch(ROUTE, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ name: name, args: args || {} })
+            body: JSON.stringify({ name: name, args: args || {}, requestId: newRequestId() })
           }).then(function (res) {
             return res.json().catch(function () {
               throw new Error("tool-call failed: HTTP " + res.status);

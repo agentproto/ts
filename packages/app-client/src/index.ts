@@ -436,6 +436,20 @@ async function standaloneCall<TResult>(
   return result as TResult
 }
 
+/** One id per call, minted before the send: a browser resend after a dropped connection carries the same one. */
+function newRequestId(): string {
+  let id = ""
+  try {
+    const bytes = new Uint8Array(16)
+    globalThis.crypto.getRandomValues(bytes)
+    id = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("")
+  } catch {
+    // A page with no crypto still gets an id, unique enough for one caller's retries.
+  }
+  while (id.length < 32) id += Math.floor(Math.random() * 16).toString(16)
+  return id
+}
+
 /** A resolved `fetch` to the bridge route: either a usable envelope, or a
  *  signal that the route isn't really there (triggers the standalone
  *  downgrade). A real HTTP error from an existing route (e.g. the daemon
@@ -451,7 +465,7 @@ async function fetchBridgeEnvelope(
     res = await fetch(bridgeRoute, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name, args: args ?? {} }),
+      body: JSON.stringify({ name, args: args ?? {}, requestId: newRequestId() }),
     })
   } catch {
     return { downgrade: true }

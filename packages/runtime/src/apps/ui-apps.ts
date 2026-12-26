@@ -346,6 +346,18 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
       }).catch(function () { operatorToken = null; return false; });
   }
   var operatorSession = connectOperator();
+  // One id per callTool, minted once before the send: a resend by the browser after a dropped connection carries the same one (the daemon runs the call once), a second click mints another.
+  function newRequestId() {
+    var id = "";
+    try {
+      var bytes = new Uint8Array(16);
+      (window.crypto || window.msCrypto).getRandomValues(bytes);
+      for (var i = 0; i < bytes.length; i++) id += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+    } catch (_) { id = ""; }
+    // A page with no crypto still gets an id, unique enough for one caller's retries.
+    while (id.length < 32) id += Math.floor(Math.random() * 16).toString(16);
+    return id;
+  }
   function readReply(res) {
     return res.json().catch(function () {
       throw new Error("tool-call failed: HTTP " + res.status);
@@ -387,7 +399,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
             method: "POST",
             headers: operatorHeaders(),
             redirect: operatorToken ? "error" : "follow",
-            body: JSON.stringify({ tool: name, args: args || {} })
+            body: JSON.stringify({ tool: name, args: args || {}, requestId: newRequestId() })
           }).then(readReply);
         },
         // A tool of ANOTHER app, named by its id: posted to this app's own route
@@ -403,7 +415,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
           return fetch(url.href, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ tool: name, args: args || {} })
+            body: JSON.stringify({ tool: name, args: args || {}, requestId: newRequestId() })
           }).then(readReply);
         },
         sendMessage: function () {
