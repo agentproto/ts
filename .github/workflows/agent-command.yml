@@ -235,7 +235,7 @@ jobs:
           auth-mode: ${{ steps.compose.outputs.auth_mode }}
           # Claude subscription only: no api-key / provider-key is passed, so
           # no provider API key can fund the lane.
-          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL }}
           model: ${{ steps.compose.outputs.model }}
           e2b-api-key: ${{ secrets.E2B_API_KEY }}
           # Computer fleet leg of the `auto` sandbox: see the primary attempt in ci.yml.
@@ -270,7 +270,7 @@ jobs:
            steps.sandbox-verb.outcome == 'failure' ||
            steps.sandbox-verb.outputs.status == 'failed')
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL }}
           GH_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ steps.bot.outputs.token || secrets.GITHUB_TOKEN }}
           COMMENT_BODY: ${{ github.event.comment.body }}

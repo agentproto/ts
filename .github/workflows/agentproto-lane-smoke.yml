@@ -9,7 +9,7 @@ name: Agentproto lane smoke test
 # is exactly when it needs re-proving. `workflow_dispatch` stays for ad-hoc
 # manual runs post-merge (e.g. against a different WORKFLOW.md later).
 #
-# Same-repo guard: a fork PR has no access to secrets.CLAUDE_CODE_OAUTH_TOKEN
+# Same-repo guard: a fork PR has no access to secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL
 # (this repo is public), so the job would just fail on missing auth for no
 # reason — skip it outright rather than produce noise-red on every fork PR.
 
@@ -48,7 +48,7 @@ jobs:
           adapter-version: '1.0.1'
           workflow-path: .github/agentproto-workflows/smoke/WORKFLOW.md
           auth-mode: subscription
-          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL }}
           timeout-minutes: '360'
 
       - name: Report result

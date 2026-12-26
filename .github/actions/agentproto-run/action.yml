@@ -42,7 +42,7 @@ inputs:
     required: false
     default: subscription
   oauth-token:
-    description: Subscription bearer token (secrets.CLAUDE_CODE_OAUTH_TOKEN). Required when auth-mode=subscription.
+    description: Subscription bearer token (secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL). Required when auth-mode=subscription.
     required: false
     default: ''
   api-key:
