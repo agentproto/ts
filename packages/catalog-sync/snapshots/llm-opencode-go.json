@@ -270,7 +270,7 @@
       },
       "hy4-flash": {
         "id": "hy4-flash",
-        "name": "Hy4 flash",
+        "name": "Hy4.1 flash",
         "family": "hy-flash",
         "release_date": "2026-11-30",
         "cost": {
@@ -335,6 +335,18 @@
           "output": 20,
           "cache_read": 0.4,
           "cache_write": 4
+        }
+      },
+      "kimi-k3.2-flash": {
+        "id": "kimi-k3.2-flash",
+        "name": "Kimi K3.2 Flash",
+        "family": "kimi-flash",
+        "release_date": "2026-12-22",
+        "cost": {
+          "input": 0.3,
+          "output": 1.2,
+          "cache_read": 0.006,
+          "cache_write": 0.3
         }
       },
       "longcat-2.0": {
@@ -661,12 +673,27 @@
           "cache_read": 0
         }
       },
+      "subq-savant-1.4": {
+        "id": "subq-savant-1.4",
+        "name": "SubQ Savant 1.4",
+        "family": "subq-savant",
+        "release_date": "2026-12-22",
+        "status": "beta",
+        "provider": {
+          "npm": "@ai-sdk/openai"
+        },
+        "cost": {
+          "input": 0.1,
+          "output": 0.5,
+          "cache_read": 0.01
+        }
+      },
       "subq-savant-1.4-free": {
         "id": "subq-savant-1.4-free",
         "name": "SubQ Savant 1.4 Free",
         "family": "subq-savant",
         "release_date": "2026-12-06",
-        "status": "beta",
+        "status": "deprecated",
         "provider": {
           "npm": "@ai-sdk/openai"
         },
@@ -674,6 +701,21 @@
           "input": 0,
           "output": 0,
           "cache_read": 0
+        }
+      },
+      "subq-savant-1.5": {
+        "id": "subq-savant-1.5",
+        "name": "SubQ Savant 1.5",
+        "family": "subq-savant",
+        "release_date": "2026-12-22",
+        "status": "beta",
+        "provider": {
+          "npm": "@ai-sdk/openai"
+        },
+        "cost": {
+          "input": 0.1,
+          "output": 0.5,
+          "cache_read": 0.01
         }
       }
     }

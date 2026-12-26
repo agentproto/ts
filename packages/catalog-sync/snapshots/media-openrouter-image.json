@@ -1,6 +1,72 @@
 {
   "data": [
     {
+      "id": "sourceful/riverflow-v2.7-pro",
+      "canonical_slug": "sourceful/riverflow-v2.7-pro-20261222",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Sourceful: Riverflow V2.7 Pro",
+      "created": 1797883861,
+      "description": "Riverflow 2.7 Pro is the flagship model of Sourceful's Riverflow 2.7 lineup, a unified text-to-image and image-to-image family that treats generation as a production workflow: an integrated reasoning model plans...",
+      "context_length": 32768,
+      "architecture": {
+        "modality": "text+image->image",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "image"
+        ],
+        "tokenizer": "Other",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "image_token": "0.0000311377245508982",
+        "image_output": "0.0000311377245508982"
+      },
+      "top_provider": {
+        "context_length": 32768,
+        "max_completion_tokens": 29491,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "include_reasoning",
+        "reasoning",
+        "reasoning_effort"
+      ],
+      "default_parameters": {
+        "temperature": null,
+        "top_p": null,
+        "top_k": null,
+        "frequency_penalty": null,
+        "presence_penalty": null,
+        "repetition_penalty": null
+      },
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/sourceful/riverflow-v2.7-pro-20261222/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/images"
+      ],
+      "reasoning": {
+        "mandatory": true,
+        "supported_efforts": [
+          "xhigh",
+          "high",
+          "medium",
+          "low"
+        ],
+        "default_effort": "medium"
+      }
+    },
+    {
       "id": "meta/muse-image-2",
       "canonical_slug": "meta/muse-image-2-20261216",
       "hugging_face_id": null,
@@ -116,14 +182,99 @@
             "arena": "models",
             "category": "image",
             "elo": 1372,
-            "win_rate": 61.5,
+            "win_rate": 61.6,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1387,
-            "win_rate": 67,
+            "win_rate": 66.9,
+            "rank": 1
+          }
+        ]
+      },
+      "reasoning": {
+        "mandatory": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "high",
+          "minimal",
+          "none"
+        ],
+        "default_effort": "minimal"
+      }
+    },
+    {
+      "id": "google/gemini-nano-banana-3:batch",
+      "canonical_slug": "google/gemini-nano-banana-3-20261208",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Google: Nano Banana 3 (batch)",
+      "created": 1796749366,
+      "description": "Nano Banana 3 (Gemini Nano Banana 3) is Google's image generation and editing model, succeeding Nano Banana 2.1. It accepts text and image inputs and returns images with optional text....",
+      "context_length": 131072,
+      "architecture": {
+        "modality": "text+image->text+image",
+        "input_modalities": [
+          "image",
+          "text"
+        ],
+        "output_modalities": [
+          "image",
+          "text"
+        ],
+        "tokenizer": "Gemini",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0.00000075",
+        "completion": "0.00000375",
+        "image_output": "0.000015",
+        "web_search": "0.014",
+        "input_cache_read": "0.000000075",
+        "input_cache_write": "0"
+      },
+      "top_provider": {
+        "context_length": 131072,
+        "max_completion_tokens": 65536,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "include_reasoning",
+        "reasoning",
+        "reasoning_effort",
+        "seed",
+        "temperature",
+        "tool_choice",
+        "tools",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/google/gemini-nano-banana-3-20261208/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/batches"
+      ],
+      "benchmarks": {
+        "design_arena": [
+          {
+            "arena": "models",
+            "category": "image",
+            "elo": 1372,
+            "win_rate": 61.6,
+            "rank": 4
+          },
+          {
+            "arena": "models",
+            "category": "imageediting",
+            "elo": 1387,
+            "win_rate": 66.9,
             "rank": 1
           }
         ]
@@ -327,15 +478,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1378,
-            "win_rate": 56.8,
+            "elo": 1379,
+            "win_rate": 56.7,
             "rank": 3
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1329,
-            "win_rate": 60.8,
+            "elo": 1327,
+            "win_rate": 60.4,
             "rank": 4
           }
         ]
@@ -394,15 +545,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1400,
-            "win_rate": 59.8,
+            "elo": 1399,
+            "win_rate": 59.3,
             "rank": 2
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1344,
-            "win_rate": 62.8,
+            "elo": 1345,
+            "win_rate": 62.9,
             "rank": 2
           }
         ]
@@ -1706,7 +1857,7 @@
             "arena": "models",
             "category": "image",
             "elo": 1364,
-            "win_rate": 57.9,
+            "win_rate": 57.4,
             "rank": 5
           },
           {
@@ -1786,7 +1937,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1349,
+            "elo": 1350,
             "win_rate": 57.1,
             "rank": 6
           },
@@ -4570,7 +4721,7 @@
       ]
     }
   ],
-  "total_count": 79,
+  "total_count": 81,
   "links": {
     "next": null
   }

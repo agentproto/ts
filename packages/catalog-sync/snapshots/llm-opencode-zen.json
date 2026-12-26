@@ -1316,7 +1316,7 @@
       },
       "hy4-flash-free": {
         "id": "hy4-flash-free",
-        "name": "Hy4 flash Free",
+        "name": "Hy4.1 flash Free",
         "family": "hy-flash-free",
         "release_date": "2026-11-16",
         "cost": {
@@ -2099,12 +2099,27 @@
           "cache_read": 0
         }
       },
+      "subq-savant-1.4": {
+        "id": "subq-savant-1.4",
+        "name": "SubQ Savant 1.4",
+        "family": "subq-savant",
+        "release_date": "2026-12-25",
+        "status": "beta",
+        "provider": {
+          "npm": "@ai-sdk/openai"
+        },
+        "cost": {
+          "input": 0.1,
+          "output": 0.5,
+          "cache_read": 0.01
+        }
+      },
       "subq-savant-1.4-free": {
         "id": "subq-savant-1.4-free",
         "name": "SubQ Savant 1.4 Free",
         "family": "subq-savant",
         "release_date": "2026-12-04",
-        "status": "beta",
+        "status": "deprecated",
         "provider": {
           "npm": "@ai-sdk/openai"
         },
@@ -2112,6 +2127,21 @@
           "input": 0,
           "output": 0,
           "cache_read": 0
+        }
+      },
+      "subq-savant-1.5": {
+        "id": "subq-savant-1.5",
+        "name": "SubQ Savant 1.5",
+        "family": "subq-savant",
+        "release_date": "2026-12-25",
+        "status": "beta",
+        "provider": {
+          "npm": "@ai-sdk/openai"
+        },
+        "cost": {
+          "input": 0.1,
+          "output": 0.5,
+          "cache_read": 0.01
         }
       },
       "tidepool-alpha-free": {
