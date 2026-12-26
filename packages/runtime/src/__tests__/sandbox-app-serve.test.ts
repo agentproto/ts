@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   buildServeLaunchScript,
+  publicOrigin,
   extractServeError,
   mergeAllowlistForAppServe,
   parseJsonRecordText,
@@ -70,6 +71,25 @@ describe("buildServeLaunchScript", () => {
     expect(script).toContain("--access-token-file '/home/user/apps/my-app/.agentproto/app-serve.token'")
     expect(script).not.toMatch(/--access-token(?!-file)/)
     expect(serveTokenPath("/home/user/apps/my-app/")).toBe("/home/user/apps/my-app/.agentproto/app-serve.token")
+  })
+
+  it("declares the public address to the server as AGENTPROTO_PUBLIC_URL (origin only), never as an option", () => {
+    const script = buildServeLaunchScript("/home/user/apps/my-app", 4321, "https://3210-x.e2b.app/some/path?q=1")
+    expect(script.startsWith("AGENTPROTO_PUBLIC_URL='https://3210-x.e2b.app' nohup agentproto app serve")).toBe(true)
+    expect(script).not.toContain("--allow-origin")
+    expect(script).not.toContain("/some/path")
+  })
+
+  it("quotes the declared origin for sh and drops a value that is not an http(s) origin", () => {
+    expect(publicOrigin("https://h.example:8443/x")).toBe("https://h.example:8443")
+    expect(publicOrigin("javascript:alert(1)")).toBeUndefined()
+    expect(publicOrigin("not a url")).toBeUndefined()
+    expect(publicOrigin(undefined)).toBeUndefined()
+    expect(buildServeLaunchScript("/d", 1, "ftp://h.example")).not.toContain("AGENTPROTO_PUBLIC_URL")
+    expect(buildServeLaunchScript("/d", 1)).not.toContain("AGENTPROTO_PUBLIC_URL")
+    // whatever the host looks like, the value stays inside one quoted word
+    const script = buildServeLaunchScript("/d", 1, "https://a.example/';touch x;'")
+    expect(script).toContain("AGENTPROTO_PUBLIC_URL='https://a.example' nohup")
   })
 
   it("buildEntryUrl puts the token in ?t= and keeps the path", () => {
@@ -225,6 +245,9 @@ describe("startSandboxAppServe", () => {
     expect(script).toEqual(expect.stringContaining("nohup agentproto app serve '/home/user/apps/crm-app'"))
     expect(script).toContain("--port 3210")
     expect(script).toContain("--access-token-file")
+    // 3b. The public address the page is reached through is declared to the server (variable, not option).
+    expect(script).toContain(`AGENTPROTO_PUBLIC_URL='${new URL(PUBLIC_URL).origin}' nohup`)
+    expect(script).not.toContain("--allow-origin")
   })
 
   it("refuses to launch anything when the box's agentproto has no --access-token-file (old CLI)", async () => {

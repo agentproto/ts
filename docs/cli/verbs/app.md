@@ -18,11 +18,11 @@ agentproto app store [--print]
 agentproto app pack   <appDir> [--out <path.agentapp>] [--release]
                        [--deny-file <rules.json>] [--json]
 agentproto app unpack <file.agentapp> [--dir <outDir>] [--json]
-agentproto app serve  [appDir] [--port <n>] [--app <appId>] [--json]
+agentproto app serve  [appDir] [--port <n>] [--allow-origin <origin>] [--app <appId>] [--json]
                       [--remote-mcp-url <url>] [--remote-mcp-auth <token>]
                       [--remote-app-id <appId>]
 agentproto app build  <appDir> [--json]
-agentproto app dev    <appDir> [--port <n>] [--json] [-- <viteArgs...>]
+agentproto app dev    <appDir> [--port <n>] [--allow-origin <origin>] [--json] [-- <viteArgs...>]
 agentproto app init   <template> [dir]
 agentproto app validate [dir] [--json]
 ```
@@ -331,7 +331,7 @@ Open the daemon's App Store panel (`<daemon url>/store`) in the default
 browser; `--print` only prints the URL. See the
 [App Store guide](../guides/app-store.md).
 
-### `serve [appDir] [--port <n>] [--app <appId>] [--json]`
+### `serve [appDir] [--port <n>] [--allow-origin <origin>] [--app <appId>] [--json]`
 
 Serve an agentproto app's UI as a standalone webapp with a working
 `window.McpApp` bridge wired to the daemon's `/mcp` endpoint. The same
@@ -345,6 +345,17 @@ file is used as the UI root; when `ui` is absent, the legacy
 bundle is built first if missing or stale (same as `install`, above); a
 missing resolved UI root with no `ui.build` (or a failing build) is a
 hard exit-2 error naming the path/command, not a silent 404.
+
+Options:
+
+| Option | Meaning |
+|---|---|
+| `--port <n>` | Port to listen on (then `PORT`, then the declared `ui.port`, else a free port). A taken explicit port is an error. |
+| `--host <addr>` | Address to bind (default `127.0.0.1`). Beyond loopback, tool calls and uploads need the access token (below). |
+| `--allow-origin <origin>` | Accept bridge calls from this web origin (`https://host[:port]`, repeatable, never `*`), and its host as `Host` on a loopback bind. Without it only the server's own pages are answered (below). |
+| `--app <appId>` | Serve an installed app by id instead of `appDir`. |
+| `--access-token-file <path>`, `--insecure-no-auth` | The access token beyond loopback (below). |
+| `--json` | Print the listening address as one JSON line. |
 
 #### `ui.build` — don't commit the generated bundle
 
@@ -394,6 +405,26 @@ Start the daemon first (`agentproto serve`); the bridge proxies tool calls to
 `POST /__agentproto/upload?filename=<name>` with the raw file bytes as the
 body. Files land in `<appDir>/inbox/` with a sanitized, collision-avoided
 name, and the endpoint returns `{ path, bytes }`. Uploads are capped at 200 MB.
+
+**The bridge answers its own pages only.** A browser sends any web page's
+request to a local address, so `/__agentproto/*` (tool calls, uploads) checks
+who is asking, and answers 403 before it reads the body (no tool is called,
+nothing lands in `inbox/`) unless the request comes from:
+
+- no `Origin` at all (a script, `curl`), unless the browser marks it
+  `Sec-Fetch-Site: cross-site`;
+- the address being served (an `Origin` with the same host and port as the
+  `Host` header);
+- a loopback page, such as a dev server on another local port;
+- an origin named with `--allow-origin <origin>` (repeatable,
+  `https://host[:port]`, never `*`), or the origin of `AGENTPROTO_PUBLIC_URL`.
+
+Any other `Origin`, `null` included (a page opened from `file://` sends it),
+is refused, and CORS headers are sent only to an accepted origin. While the
+server listens on loopback, a `Host` that is not a loopback name is refused
+too, unless it is the host of an `--allow-origin`: put a tunnel or a reverse
+proxy in front with `--allow-origin https://its-host`. `app dev` applies the
+same rules to its bridge (see below).
 
 **Beyond loopback, tool calls need a token.** With `--host` set to anything
 other than `127.0.0.1`, `::1` or `localhost`, the static page and its assets
@@ -591,6 +622,14 @@ bridge server's port (default: OS-assigned). The dev server child is spawned
 with `AGENTPROTO_BRIDGE_URL=http://127.0.0.1:<bridgePort>` in its
 environment, so a scaffolded `vite.config.ts` can proxy `/__agentproto` to
 it. Extra args after `--` are forwarded to `<pm> run dev`.
+
+The bridge listens on `127.0.0.1` only and answers the same pages as `app
+serve`: the Vite page is a loopback origin and needs no option, any other
+`Origin` (`null` included) gets 403 before the body is read, and CORS headers
+go to an accepted origin only. When Vite is opened through a network name
+(`-- --host 0.0.0.0` and the machine's address), declare that origin with
+`--allow-origin https://host:port` (repeatable, never `*`); it is then
+accepted as the `Origin` and as the `Host` of a proxied call.
 
 When APP.md declares `ui.port` (the same frontmatter `serve` reads) and no
 `-- <viteArgs>` were passed at all, `dev` appends `--port <declared>` to the

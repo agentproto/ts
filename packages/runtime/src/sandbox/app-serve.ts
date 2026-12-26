@@ -214,7 +214,7 @@ export function parseToolJson(res: ToolTextResult): JsonRecord | undefined {
  * the caller's result records it. Throws on a `dir` containing a single
  * quote — the shell quoting below would otherwise turn it into an injection.
  */
-export function buildServeLaunchScript(dir: string, port: number): string {
+export function buildServeLaunchScript(dir: string, port: number, publicUrl?: string): string {
   if (dir.includes("'")) {
     throw new Error(
       `sandbox app serve: app dir must not contain a single quote: "${dir}"`,
@@ -225,10 +225,31 @@ export function buildServeLaunchScript(dir: string, port: number): string {
   // The server listens beyond loopback, so it gets an access token file (mode
   // 0600, created by the server): tool calls and uploads need it, the static
   // page does not.
+  // The page is reached through the box's public address: the server answers its bridge only to its own
+  // pages, so that address is declared as AGENTPROTO_PUBLIC_URL (its origin only). A variable, not an option:
+  // an older CLI in the box image ignores a variable but refuses an option it does not know.
+  const origin = publicOrigin(publicUrl)
+  const env = origin === undefined ? "" : `AGENTPROTO_PUBLIC_URL=${shellQuote(origin)} `
   return (
-    `nohup agentproto app serve '${dir}' --host 0.0.0.0 --port ${port} ` +
+    `${env}nohup agentproto app serve '${dir}' --host 0.0.0.0 --port ${port} ` +
     `--access-token-file '${token}' >> '${log}' 2>&1 & echo $!`
   )
+}
+
+/** The origin (`scheme://host[:port]`) of an http(s) URL; undefined for anything else. */
+export function publicOrigin(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined
+  try {
+    const u = new URL(url)
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Single-quote a value for `sh`: the quote itself becomes `'\\''`. */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
 /** Where the in-box server keeps its access token (see `buildServeLaunchScript`). */
@@ -706,8 +727,9 @@ async function launchServeProcess(
   client: BoxToolClient,
   dir: string,
   port: number,
+  publicUrl?: string,
 ): Promise<string> {
-  const script = buildServeLaunchScript(dir, port)
+  const script = buildServeLaunchScript(dir, port, publicUrl)
   const res = await client.callTool("command_execute", {
     command: "sh",
     args: ["-c", script],
@@ -884,7 +906,7 @@ export async function startSandboxAppServe(
     if (!(await serveSupportsAccessToken(client, req.dir))) {
       return { ok: false, message: GATE_UNSUPPORTED_MESSAGE }
     }
-    const pid = await launchServeProcess(client, req.dir, port)
+    const pid = await launchServeProcess(client, req.dir, port, url)
     const ready = await pollServeReady(url, {
       ...(opts?.probe ? { probe: opts.probe } : {}),
       ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),

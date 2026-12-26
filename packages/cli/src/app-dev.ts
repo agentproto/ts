@@ -42,10 +42,12 @@ import { spawn } from "node:child_process"
 import {
   TOOL_CALL_PATH,
   createDaemonMcpClientGetter,
+  resolveBridgePolicy,
   handleToolCallRequest,
   readDeclaredUIPort,
   resolveDaemonMcpUrl,
 } from "./app-serve.js"
+import { DEFAULT_BRIDGE_POLICY, gateBridge, type BridgeOriginPolicy } from "./app-serve-origin.js"
 import { STAGEBOARD_JS_PATH, serveStageboard } from "./stageboard/serve.js"
 import { pathExists } from "./commands/skill-install/shared.js"
 import { expandHome } from "./commands/skill-install/pack-resolve.js"
@@ -54,7 +56,7 @@ import { detectPackageManager } from "./app-build.js"
 const USAGE = `agentproto app dev — run an app's ui/ dev server with a live window.McpApp bridge
 
 Usage:
-  agentproto app dev <appDir> [--port <n>] [--json] [-- <viteArgs...>]
+  agentproto app dev <appDir> [--port <n>] [--allow-origin <origin>] [--json] [-- <viteArgs...>]
 
 appDir:
   Directory holding <appDir>/ui/package.json with a "scripts.dev". A
@@ -65,6 +67,14 @@ appDir:
   Port for the bridge-only HTTP server (POST /__agentproto/tool-call, CORS
   enabled). Defaults to an OS-assigned free port. This is NOT the Vite dev
   server's own port, which the ui/ project picks itself.
+
+--allow-origin <origin>:
+  Let a page from this web origin (https://host[:port]) call the bridge, and
+  accept it as the Host name. Needed only when the ui/ dev server is opened
+  through a non-loopback name (for example Vite with --host, opened by the
+  machine's network address). May be repeated; never "*". Without it the
+  bridge answers loopback pages only; any other Origin, "null" included, gets
+  403 before the request body is read.
 
 -- <viteArgs...>:
   Extra args forwarded verbatim to "<pm> run dev". When omitted AND APP.md
@@ -80,18 +90,14 @@ appDir:
 export function bindBridgeServer(
   port: number,
   getClient: ReturnType<typeof createDaemonMcpClientGetter>,
+  policy: BridgeOriginPolicy = DEFAULT_BRIDGE_POLICY,
 ): Promise<{ port: number; close: () => Promise<void> }> {
   const server = createServer((req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "*")
+    // Same gate as `app serve`: the Vite page (a loopback origin) passes; any other origin, `null`
+    // included, gets 403 before the body is read. The server listens on 127.0.0.1 only.
+    if (gateBridge(req, res, policy)) return
     const urlPath = (req.url ?? "/").split("?")[0] ?? "/"
 
-    if (req.method === "OPTIONS" && urlPath === TOOL_CALL_PATH) {
-      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS")
-      res.setHeader("Access-Control-Allow-Headers", "content-type")
-      res.writeHead(204)
-      res.end()
-      return
-    }
     if (req.method === "POST" && urlPath === TOOL_CALL_PATH) {
       handleToolCallRequest(req, res, getClient)
       return
@@ -124,6 +130,7 @@ export async function runAppDev(args: readonly string[]): Promise<number> {
     strict: false,
     options: {
       port: { type: "string" },
+      "allow-origin": { type: "string", multiple: true },
       json: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -187,7 +194,12 @@ export async function runAppDev(args: readonly string[]): Promise<number> {
   // 2. The bridge server — its own daemon MCP client, same pattern as `app serve`.
   const daemonMcpUrl = await resolveDaemonMcpUrl()
   const getClient = createDaemonMcpClientGetter(daemonMcpUrl, "agentproto-app-dev")
-  const bridge = await bindBridgeServer(explicitPort ?? 0, getClient)
+  const policy = resolveBridgePolicy("127.0.0.1", values["allow-origin"] as string[] | undefined)
+  if ("error" in policy) {
+    process.stderr.write(`agentproto app dev: ${policy.error}\n`)
+    return 2
+  }
+  const bridge = await bindBridgeServer(explicitPort ?? 0, getClient, policy)
   const bridgeUrl = `http://127.0.0.1:${bridge.port}`
 
   if (runJson) {
