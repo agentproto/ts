@@ -143,7 +143,15 @@ function installPlan(plan: InstallPlanRow): void {
     )
   apply({})
     .then(first => (first.needsConfirmation === true && typeof first.confirm === "string" ? apply({ confirm: first.confirm }) : first))
-    .then(result => refreshThen(describeApplied(result)))
+    .then(result => {
+      // An answer without the list of installed apps (a confirmation that came back again: the token expired,
+      // was evicted, or the daemon restarted) installed nothing.
+      if (!Array.isArray(result.installed)) {
+        window.alert("Nothing was installed, try again.")
+        return refreshThen("Nothing was installed, try again.")
+      }
+      return refreshThen(describeApplied(result))
+    })
     .catch((e: Error) => {
       const text = describeApplyFailure(e.message)
       window.alert(text)

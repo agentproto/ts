@@ -765,6 +765,25 @@ describe("store panel — installing an app that requires others", () => {
     expect(window.document.getElementById("statusbar")!.textContent).toContain("Installed @acme/base, @acme/greeter")
   })
 
+  it("a confirmation that comes back again installs nothing and says so", async () => {
+    const { window, calls } = renderPanel({
+      handlers: {
+        ...installHandlers,
+        app_install_plan: () => ok(CHAIN),
+        // The token expired or was evicted: the daemon asks again instead of installing.
+        app_install_plan_apply: () => ok({ needsConfirmation: true, confirm: "nonce-2", kind: "plan", planToken: "plan-tok", runsBuildCommand: false }),
+      },
+    })
+    await settle()
+    calls.length = 0
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(calls.filter(c => c.tool === "app_install_plan_apply")).toHaveLength(2)
+    const status = window.document.getElementById("statusbar")!.textContent
+    expect(status).toContain("Nothing was installed, try again.")
+    expect(status).not.toContain("Installed")
+  })
+
   it("declining the dialog installs nothing", async () => {
     const { window, calls } = renderPanel({ handlers: { ...installHandlers, app_install_plan: () => ok(CHAIN) } })
     await settle()
