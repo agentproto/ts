@@ -5,3 +5,23 @@
 .as-issue{margin-bottom:var(--space-4)}
 .as-issue .as-copy strong,.as-issue .as-copy small{white-space:normal}
 @media(max-width:639px){.sidebar{display:none}.topbar{position:static}}
+/* Header line: a long mailbox address wraps instead of widening the page. */
+.topbar,.topbar>*{min-width:0}
+.actor{max-width:100%;overflow-wrap:anywhere}
+.actor select{max-width:100%;min-width:0}
+/* Phone: each "to answer" row becomes a card. The roles stay on the markup, so
+   a screen reader still reads a table after `display` leaves the table model. */
+@media(max-width:639px){
+.waiting,.waiting tbody{display:block;width:100%}
+.waiting thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.waiting tr[data-waiting]{display:grid;grid-template-columns:auto 1fr;column-gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--color-border)}
+.waiting tbody tr:last-child{border-bottom:0}
+.waiting td,.waiting td:first-child{display:block;min-width:0;border:0;padding:var(--space-1) 0}
+.waiting td[data-col=subject]{grid-column:1/-1;order:1;font-size:var(--text-md);font-weight:var(--weight-semibold)}
+.waiting td[data-col=subject] a{display:flex;align-items:center;min-height:44px;color:var(--color-ink)}
+.waiting td[data-col=from]{grid-column:1/-1;order:2;color:var(--color-ink-muted)}
+.waiting td[data-col=reason]{grid-column:1/-1;order:3}
+.waiting td[data-col=age]{order:4}
+.waiting td[data-col=reply]{order:5}
+.waiting td[data-label]:before{content:attr(data-label) " · ";color:var(--color-ink-muted);font-size:var(--text-xs);font-weight:400}
+}
