@@ -200,6 +200,11 @@
       "import": "./dist/app-install-offline.mjs",
       "default": "./dist/app-install-offline.mjs"
     },
+    "./app-license": {
+      "types": "./dist/app-license.d.ts",
+      "import": "./dist/app-license.mjs",
+      "default": "./dist/app-license.mjs"
+    },
     "./app-setup-input": {
       "types": "./dist/app-setup-input.d.ts",
       "import": "./dist/app-setup-input.mjs",
