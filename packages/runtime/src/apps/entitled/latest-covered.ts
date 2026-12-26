@@ -13,8 +13,8 @@
 import { isSameApp } from "@agentproto/apps"
 import { boundedText } from "../bounded-text.js"
 import { AppCatalogEntrySchema, compareCatalogVersions, type AppCatalogEntry } from "../catalog.js"
-import { coversRelease, type Entitlement } from "../entitlement.js"
-import type { PublisherCatalog } from "./check.js"
+import type { Entitlement } from "../entitlement.js"
+import { listingProblem, type PublisherCatalog } from "./check.js"
 import type { EntitlementCredential } from "./credential.js"
 
 const TIMEOUT_MS = 15_000
@@ -67,7 +67,9 @@ export async function fetchLatestCovered(
   if (!isSameApp(entry.appId, appId) || entry.entitlement === undefined || source.kind !== "agentapp" || (entry.version !== undefined && entry.version !== source.version)) return no(UNUSABLE)
   // Never the listed version under another digest or date, nor a newer one.
   if (listedVersion !== undefined && (source.version === listedVersion || (compareCatalogVersions(source.version, listedVersion) ?? -1) >= 0)) return no(UNUSABLE)
-  if (entry.releasedAt === undefined || !coversRelease(entitlement, entry.releasedAt)) {
+  const problem = listingProblem(entitlement, entry)
+  if (problem === "edition") return no("the version the publisher offers is for another edition of the app")
+  if (problem !== undefined) {
     return no("the version the publisher offers came out after the update window of the entitlement recorded here; if the license was renewed, record it again")
   }
   return { ok: true, entry, version: source.version }

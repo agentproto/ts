@@ -271,6 +271,23 @@ describe("app license add, app install --license", () => {
     expect(await recorded()).toBeDefined()
   })
 
+  it("app license add keeps the license of the installed edition; app install --license changes edition", async () => {
+    const agency = mint(acme, { jti: "lic_0002", edition: "agency" })
+    const apps = (license?: object): Promise<void> =>
+      writeFile(join(home, ".agentproto", "apps.json"), JSON.stringify({ apps: [{ appId: APP, dir: join(home, "app"), ...(license ? { license } : {}) }] }))
+    const listing = (editions: string[]) => pages.set(CATALOG, { body: catalogText([acme], { entitlement: { required: true, purchaseUrl: `${HOME}/buy`, editions } }) })
+    listing(["personal"])
+    expect(await runAppLicense(["add", APP, await file()], terminal("yes")), said()).toBe(0)
+    await apps({ licenseId: "lic_0001", editions: ["personal"] })
+    listing(["agency"])
+    expect(await runAppLicense(["add", APP, await file(agency)], terminal("yes"))).toBe(1)
+    expect(said()).toMatch(/another edition of the app than the installed one/)
+    expect(await recorded()).toBeDefined()
+    expect(await runApp(["install", APP, "--license", await file(agency)]), said()).toBe(0)
+    expect(await recorded()).toBeUndefined()
+    expect(daemon.calls.at(-1)?.name).toBe("app_install")
+  })
+
   it("text from a catalog cannot drive the terminal", async () => {
     pages.set(CATALOG, { body: catalogText([acme], { appId: "@acme/other" }) })
     expect(await runAppLicense(["add", APP, "-", "--catalog", CATALOG], terminal("yes"))).toBe(1)

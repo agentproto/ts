@@ -160,6 +160,49 @@ describe("entitlements of an app", () => {
     })
   })
 
+  describe("editions and repairs", () => {
+    const listing = (more: object, over: object = {}) => catalogOf([acme], { entries: [paidEntry({ entitlement: { required: true, purchaseUrl: "https://apps.acme.example/buy", ...more }, ...over })] })
+    const code = async (catalog: PublisherCatalog) => check(catalog).then(r => (r.ok ? "ok" : r.refusal.code))
+
+    it("the edition is judged before the version, and a repair only lifts the update window", async () => {
+      await acceptConfirmed(mint(acme))
+      const late = { releasedAt: "2028-06-01" }
+      expect(await code(listing({ editions: ["personal"] }))).toBe("ok")
+      expect(await code(listing({ editions: ["agency"] }))).toBe("entitlement-invalid")
+      expect(await code(listing({ editions: ["agency"] }, late))).toBe("entitlement-invalid")
+      expect(await code(listing({ editions: ["agency"], fix: true }, late))).toBe("entitlement-invalid")
+      expect(await code(listing({}, late))).toBe("entitlement-version-not-covered")
+      expect(await code(listing({ fix: true }, late))).toBe("ok")
+      expect(await code(listing({ fix: true }, { releasedAt: undefined }))).toBe("ok")
+    })
+
+    it("a repair opens nothing to an entitlement that is missing, unconfirmed or has an unknown condition", async () => {
+      const repair = listing({ fix: true })
+      expect(await code(repair)).toBe("entitlement-required")
+      await store.writeToken(APP, mint(acme))
+      expect(await code(repair)).toBe("entitlement-invalid")
+      await store.writePublisherKeys(CATALOG, [acme.key])
+      await store.writeToken(APP, mint(acme, { req: ["useUntil"], useUntil: 1_900_000_000 }))
+      expect(await code(repair)).toBe("entitlement-unsupported")
+    })
+
+    it("a replacement is compared with the installed package, else with the listing, before any question of trust", async () => {
+      const agency = mint(acme, { jti: "lic_0002", edition: "agency" })
+      const refused = await accept(agency, listing({ editions: ["personal"] }))
+      expect(refused).toMatchObject({ ok: false, refusal: { code: "entitlement-invalid" } })
+      expect(refused).not.toHaveProperty("confirm")
+      expect(existsSync(dir)).toBe(false)
+
+      const token = mint(acme)
+      await acceptConfirmed(token)
+      const add = (installed: { editions?: string[] }) => acceptEntitlement({ token: agency, appId: APP, catalog: listing({ editions: ["agency"] }), installed }, store)
+      expect(await add({ editions: ["personal"] })).toMatchObject({ ok: false, refusal: { reason: expect.stringMatching(/the recorded license is kept/) } })
+      expect(await store.readToken(APP)).toEqual({ status: "ok", token })
+      // No edition noted: the installed package accepts any.
+      expect(await add({})).toMatchObject({ ok: true })
+    })
+  })
+
   it("a paid app with no entitlement says where it is sold", async () => {
     expect(await check()).toEqual({
       ok: false,

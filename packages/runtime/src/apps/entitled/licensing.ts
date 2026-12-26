@@ -13,6 +13,7 @@ import { httpsUrl } from "../entitlement-keys.js"
 import { ENTITLEMENT_MAX_CHARS } from "../entitlement.js"
 import type { InstallPreflightCheck } from "../install/preflight.js"
 import type { ProvisionCheck } from "../install/provision.js"
+import type { InstalledAppLicense } from "../registry.js"
 import type { StagedApp } from "../remote-install.js"
 import { acceptEntitlement, checkAppEntitlement, type AppEntitlementRefusal, type EntitlementAcceptance, type EntitlementCheck, type PublisherCatalog, type PublisherConfirmation } from "./check.js"
 import { fetchLatestCovered } from "./latest-covered.js"
@@ -52,8 +53,9 @@ export interface InstallLicensing {
   coverage(input: { appId: string; version?: string; catalogUrl: string; update?: InstalledForUpdate }): Promise<AppCoverage | undefined>
   /** What the catalog at an address lists, configured or not. */
   entries(catalogUrl: string): Promise<readonly AppCatalogEntry[]>
-  /** Record an entitlement. Publisher keys count once `confirmed`. */
-  accept(input: { token: string; appId: string; catalogUrl: string; confirmed?: PublisherConfirmation }): Promise<EntitlementAcceptance>
+  /** Record an entitlement. Publisher keys count once `confirmed`. `installed`:
+   *  the license of the installed package, when none is installed after this. */
+  accept(input: { token: string; appId: string; catalogUrl: string; confirmed?: PublisherConfirmation; installed?: Pick<InstalledAppLicense, "editions"> }): Promise<EntitlementAcceptance>
   /** Catalogs of the publishers the user confirmed. */
   publisherSources(): Promise<AppCatalogSource[]>
   readonly preflight: InstallPreflightCheck
@@ -61,6 +63,13 @@ export interface InstallLicensing {
   /** The refusal of one app, `undefined` when it may be installed. */
   refusal(app: { appId: string; version?: string; catalogUrl: string }): Promise<AppEntitlementRefusal | undefined>
 }
+
+/** What the install record keeps: never the entitlement, nor who bought it. */
+const noted = (licenseId: string, { entitlement }: AppCatalogEntry): InstalledAppLicense => ({
+  licenseId,
+  ...(entitlement?.editions !== undefined ? { editions: entitlement.editions } : {}),
+  ...(entitlement !== undefined ? { purchaseUrl: entitlement.purchaseUrl } : {}),
+})
 
 export function createInstallLicensing(deps: {
   readonly remoteCatalog: Pick<RemoteCatalogClient, "fetchSources">
@@ -124,7 +133,7 @@ export function createInstallLicensing(deps: {
       if (!result.ok) throw new EntitlementRefusedError(result.refusal)
       return {
         ...result.staged,
-        ...(result.entitlement !== undefined ? { license: { licenseId: result.entitlement.licenseId } } : {}),
+        ...(result.entitlement !== undefined ? { license: noted(result.entitlement.licenseId, result.entry) } : {}),
         ...(insteadOf !== undefined ? { insteadOf } : {}),
       }
     },

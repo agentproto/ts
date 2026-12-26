@@ -24,7 +24,8 @@
 import { createHash } from "node:crypto"
 import { isSameApp } from "@agentproto/apps"
 import type { AppCatalogEntry, CatalogSourceResult } from "../catalog.js"
-import { coversRelease, verifyEntitlement, type Entitlement, type EntitlementKey } from "../entitlement.js"
+import { allowsEdition, coversRelease, verifyEntitlement, type Entitlement, type EntitlementKey } from "../entitlement.js"
+import type { InstalledAppLicense } from "../registry.js"
 import { EntitlementCredential } from "./credential.js"
 import type { EntitlementStore } from "./store.js"
 
@@ -131,6 +132,27 @@ async function judge(
 const listed = (catalog: PublisherCatalog, appId: string, version?: string): AppCatalogEntry | undefined =>
   catalog.entries.find(e => isSameApp(e.appId, appId) && (version === undefined || version === e.version || (e.source.kind === "agentapp" && version === e.source.version)))
 
+/** Why a genuine entitlement does not open one listing. */
+export type ListingProblem = "edition" | "no-release-date" | "update-window"
+
+/**
+ * The one place that compares a genuine entitlement with a listing, for an
+ * installation, an update and the answer of the publisher alike. The edition
+ * comes first: no other version would help. A repair (`fix`) lifts the end of
+ * the update window and nothing else.
+ */
+export function listingProblem(entitlement: Entitlement, entry: AppCatalogEntry): ListingProblem | undefined {
+  const { editions, fix } = entry.entitlement ?? {}
+  if (editions !== undefined && !allowsEdition(entitlement, editions)) return "edition"
+  if (fix === true) return undefined
+  if (entry.releasedAt === undefined) return "no-release-date"
+  return coversRelease(entitlement, entry.releasedAt) ? undefined : "update-window"
+}
+
+const OTHER_EDITION = "the license is for another edition of the app than the one this catalog lists"
+const OTHER_EDITION_INSTALLED =
+  "the license is for another edition of the app than the installed one; the recorded license is kept. To change edition, install the package of the edition you bought with its license"
+
 function refuse(appId: string, code: EntitlementRefusalCode, reason: string): { ok: false; refusal: AppEntitlementRefusal } {
   return { ok: false, refusal: { appId, code, reason } }
 }
@@ -162,18 +184,20 @@ export async function checkAppEntitlement(
   if (judged.verdict === "unconfirmed") return refuse(appId, "entitlement-invalid", UNCONFIRMED)
   const { entitlement } = judged
   const credential = new EntitlementCredential(stored.token, entitlement.catalogUrl)
-  if (entry.releasedAt === undefined || !coversRelease(entitlement, entry.releasedAt)) {
+  const problem = listingProblem(entitlement, entry)
+  if (problem === "edition") return refuse(appId, "entitlement-invalid", OTHER_EDITION)
+  if (problem !== undefined) {
     const { purchaseUrl } = entry.entitlement
     const { refusal } = refuse(
       appId,
       "entitlement-version-not-covered",
-      entry.releasedAt === undefined
+      problem === "no-release-date"
         ? "the catalog gives no release date for this version, so no entitlement covers it"
         : `this version was released after the end of the entitlement's update window; an installed version keeps working, and the license is renewed at ${purchaseUrl}`,
     )
     return {
       ok: false,
-      refusal: { ...refusal, ...(entry.releasedAt !== undefined ? { renewal: { url: purchaseUrl, licenseId: entitlement.licenseId } } : {}) },
+      refusal: { ...refusal, ...(problem === "update-window" ? { renewal: { url: purchaseUrl, licenseId: entitlement.licenseId } } : {}) },
       held: { entry, entitlement, credential },
     }
   }
@@ -184,7 +208,9 @@ export async function checkAppEntitlement(
  * Record `token` as the entitlement of `appId`, replacing the previous one.
  * Nothing is written, the publisher's keys included, unless everything passes.
  * An entitlement that does not cover the listed version is recorded all the
- * same: it is still the user's.
+ * same: it is still the user's. One for another edition is refused, and the
+ * previous one stays: with `installed`, against the editions the installed
+ * package accepts, else against those the catalog lists.
  */
 export async function acceptEntitlement(
   input: {
@@ -193,14 +219,21 @@ export async function acceptEntitlement(
     readonly catalog: PublisherCatalog
     /** The user's explicit confirmation of an earlier `confirm` answer. */
     readonly confirmed?: PublisherConfirmation
+    /** The license of the installed package, when it stays in place. */
+    readonly installed?: Pick<InstalledAppLicense, "editions">
   },
   store: EntitlementStore,
 ): Promise<EntitlementAcceptance> {
-  const { token, appId, catalog, confirmed } = input
+  const { token, appId, catalog, confirmed, installed } = input
   if (listed(catalog, appId) === undefined) return refuse(appId, "entitlement-invalid", "this catalog does not list the app")
   const judged = await judge(token, appId, catalog, store)
   if (judged.verdict === "refused") return refuse(appId, judged.code, judged.reason)
   const { entitlement } = judged
+  if (installed !== undefined) {
+    if (installed.editions !== undefined && !allowsEdition(entitlement, installed.editions)) return refuse(appId, "entitlement-invalid", OTHER_EDITION_INSTALLED)
+  } else if (catalog.entries.filter(e => isSameApp(e.appId, appId)).every(e => listingProblem(entitlement, e) === "edition")) {
+    return refuse(appId, "entitlement-invalid", OTHER_EDITION)
+  }
 
   if (judged.verdict === "unconfirmed") {
     if (catalog.stale) {

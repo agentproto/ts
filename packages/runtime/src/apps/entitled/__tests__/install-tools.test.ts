@@ -138,11 +138,11 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     packages.set(`/reports-${version}.agentapp`, file)
     return { version, releasedAt, url: `${HOME}/reports-${version}.agentapp`, sha256: packed.manifest.sha256, archiveSha256: createHash("sha256").update(file).digest("hex") }
   }
-  const entryOf = (r: Release) => ({
+  const entryOf = (r: Release, listing: Record<string, unknown> = {}) => ({
     appId: APP,
     version: r.version,
     releasedAt: r.releasedAt,
-    entitlement: { required: true, purchaseUrl: `${HOME}/buy` },
+    entitlement: { required: true, purchaseUrl: `${HOME}/buy`, ...listing },
     source: { kind: "agentapp", url: r.url, sha256: r.sha256, version: r.version, archiveSha256: r.archiveSha256 },
   })
   const publish = (r: Release, keys = [acme], more: Record<string, unknown> = {}): void => {
@@ -167,7 +167,7 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
   const from = (r: Release) => ({ url: r.url, sha256: r.sha256, catalogUrl: CATALOG })
   const install = async (r: Release, more: Record<string, unknown> = {}) => call("app_install", { ...from(r), ...more })
 
-  it("installs with the recorded entitlement; the record notes the license id and nothing else", async () => {
+  it("installs with the recorded entitlement; the record notes the license id and where the app is sold, never the buyer", async () => {
     const r = await release("1.0.0")
     publish(r)
     await licensed()
@@ -175,7 +175,7 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     expect(res.isError, res.text).toBe(false)
     expect(downloads).toEqual([{ path: "/reports-1.0.0.agentapp", authorization: `Bearer ${token}` }])
     expect(appRegistry.getApp(APP)).toMatchObject({ version: "1.0.0", license: { licenseId: "lic_0001" }, source: { catalogId: { url: CATALOG } } })
-    expect(appRegistry.getApp(APP)?.license).toEqual({ licenseId: "lic_0001" })
+    expect(appRegistry.getApp(APP)?.license).toEqual({ licenseId: "lic_0001", purchaseUrl: `${HOME}/buy` })
     expect(JSON.stringify(appRegistry.getApp(APP))).not.toMatch(/buyer_secret|Bearer/)
   })
 
@@ -325,7 +325,7 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     await licensed()
     expect((await call("app_install_plan", { appId: APP })).body).toMatchObject({ installable: true })
     expect((await call("app_provision", { appId: APP })).body).toMatchObject({ action: "installed" })
-    expect(appRegistry.getApp(APP)?.license).toEqual({ licenseId: "lic_0001" })
+    expect(appRegistry.getApp(APP)?.license).toEqual({ licenseId: "lic_0001", purchaseUrl: `${HOME}/buy` })
   })
 
   it("app_install_plan_apply installs with the entitlement, and refuses when it is gone since the plan", async () => {
@@ -378,6 +378,87 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     expect(res.isError).toBe(true)
     expect(appRegistry.listApps()).toEqual([])
     expect(await readdir(join(root, "state", "apps"))).toEqual([])
+  })
+
+  describe("editions and repairs", () => {
+    const list = (r: Release, listing: Record<string, unknown>, more: Record<string, unknown> = {}): void => publish(r, [acme], { entries: [entryOf(r, listing)], ...more })
+
+    it("a package for another edition is refused before any download; one that accepts it notes the editions", async () => {
+      const r = await release("1.0.0")
+      list(r, { editions: ["agency"] })
+      await licensed()
+      expect(await install(r)).toMatchObject({ isError: true, body: { errorCode: "entitlement-invalid", error: expect.stringMatching(/another edition/) } })
+      expect((await call("app_provision", { appId: APP })).body).toMatchObject({ action: "refused", refusal: { code: "entitlement-invalid" } })
+      expect((await call("app_install_plan", { appId: APP })).body).toMatchObject({ installable: false, problems: [{ refusalCode: "entitlement-invalid" }] })
+      expect(downloads).toEqual([])
+      list(r, { editions: ["agency", "personal"] })
+      expect((await install(r)).isError).toBe(false)
+      expect(appRegistry.getApp(APP)?.license).toEqual({ licenseId: "lic_0001", editions: ["agency", "personal"], purchaseUrl: `${HOME}/buy` })
+    })
+
+    it("an update for another edition leaves the app, even a repair, and no other version is asked for", async () => {
+      const v1 = await release("1.0.0")
+      publish(v1)
+      await licensed()
+      await install(v1)
+      const before = appRegistry.getApp(APP)
+      downloads.length = 0
+      for (const releasedAt of ["2027-06-01", "2028-06-01"]) {
+        list({ ...(await release(releasedAt === "2027-06-01" ? "2.0.0" : "3.0.0")), releasedAt }, { editions: ["agency"], fix: true }, { latestCoveredUrl: `${HOME}/latest-covered` })
+        expect((await call("app_updates", {})).body.updates).toEqual([expect.objectContaining({ covered: false, code: "entitlement-invalid" })])
+        expect(await call("app_resync", { appId: APP })).toMatchObject({ isError: true, body: { errorCode: "entitlement-invalid" } })
+      }
+      expect([downloads, latestAsked]).toEqual([[], []])
+      expect(appRegistry.getApp(APP)).toEqual(before)
+    })
+
+    it("a license file of another edition is not recorded; one of the edition of the new package is", async () => {
+      const v1 = await release("1.0.0")
+      list(v1, { editions: ["personal"] })
+      await licensed()
+      await install(v1)
+      const agency = mint(acme, { jti: "lic_0002", edition: "agency" })
+      expect(await install(v1, { licenseFile: await licenseFile(agency) })).toMatchObject({ isError: true, body: { errorCode: "entitlement-invalid" } })
+      expect(await store.readToken(APP)).toEqual({ status: "ok", token })
+      const v2 = await release("2.0.0")
+      list(v2, { editions: ["agency"] })
+      accepted = () => 200
+      const res = await install(v2, { licenseFile: await licenseFile(agency) })
+      expect(res.isError, res.text).toBe(false)
+      expect(appRegistry.getApp(APP)?.license).toMatchObject({ licenseId: "lic_0002", editions: ["agency"] })
+    })
+
+    it("a listed repair is installed after the update window, without asking for a covered version", async () => {
+      const v1 = await release("1.0.0")
+      publish(v1)
+      await licensed()
+      await install(v1)
+      const repair = await release("1.0.1", "2028-06-01")
+      list(repair, {}, { latestCoveredUrl: `${HOME}/latest-covered` })
+      expect((await call("app_updates", {})).body.updates).toEqual([expect.objectContaining({ covered: false })])
+      expect(latestAsked).toHaveLength(1)
+      list(repair, { fix: true }, { latestCoveredUrl: `${HOME}/latest-covered` })
+      expect((await call("app_updates", {})).body.updates).toEqual([expect.objectContaining({ covered: true })])
+      expect((await call("app_resync", { appId: APP })).body).toMatchObject({ changed: true, version: "1.0.1" })
+      expect(latestAsked).toHaveLength(1)
+    })
+
+    it("the repair of an older version is found at the address of the publisher, unless it is for another edition", async () => {
+      const v1 = await release("1.1.0")
+      publish(v1)
+      await licensed()
+      await install(v1)
+      const before = appRegistry.getApp(APP)
+      await publishUncovered()
+      const repair = await release("1.1.1", "2028-07-01")
+      latest = { body: JSON.stringify(entryOf(repair, { fix: true, editions: ["agency"] })) }
+      const refused = await call("app_resync", { appId: APP })
+      expect(refused).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", error: expect.stringMatching(/another edition/) } })
+      expect(appRegistry.getApp(APP)).toEqual(before)
+      latest = { body: JSON.stringify(entryOf(repair, { fix: true })) }
+      expect((await call("app_updates", {})).body.updates).toEqual([expect.objectContaining({ covered: false, coveredVersion: "1.1.1" })])
+      expect((await call("app_resync", { appId: APP })).body).toMatchObject({ changed: true, version: "1.1.1", insteadOf: { version: "3.0.0" } })
+    })
   })
 
   describe("once the update window is over", () => {

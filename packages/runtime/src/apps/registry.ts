@@ -40,6 +40,10 @@ export type AppSource =
  *  apart (`apps/entitled/store.ts`) and stays when the app is uninstalled. */
 export interface InstalledAppLicense {
   readonly licenseId: string
+  /** The editions the installed package accepts. Absent: any. */
+  readonly editions?: readonly string[]
+  /** Where the app is sold, to say so without the catalog. */
+  readonly purchaseUrl?: string
 }
 
 export interface InstalledApp {

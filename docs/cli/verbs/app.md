@@ -218,13 +218,16 @@ cover a new version, they install the latest version it covers when that is newe
 than the installed one, and say which version was listed. Otherwise the installed
 one stays and keeps working, and `update --all` skips it. Either way the command
 says where to renew and which license to name. A new installation also gets the
-latest version the license covers.
+latest version the license covers. A version its publisher marks as a repair is
+installed even after the end of the updates.
 
 ### `license add <appId> [<source>] [--catalog <url>] [--trust-publisher <fingerprint>]`
 
 Record a license without installing. The source is the same as for `--license`
 above, `-` by default. The license is kept in `~/.agentproto/entitlements/`,
-readable by you only; `uninstall` keeps it. Run it on the machine the daemon
+readable by you only; `uninstall` keeps it. A license for another edition than
+the installed one is refused, and the recorded one stays: to change edition, use
+`install <appId> --license` with the package of the edition you bought. Run it on the machine the daemon
 runs on, as the same user.
 
 ### `resync <appId>`
