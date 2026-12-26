@@ -49,6 +49,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "app_link_mint",
   "app_list",
   "app_list_applied",
+  "app_provision",
   "app_resync",
   "app_run",
   "app_session_events",

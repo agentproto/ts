@@ -13074,6 +13074,28 @@
     }
   },
   {
+    "name": "app_provision",
+    "description": "Install or update an app on the host's own initiative (startup, a bundled command), without ever taking over an app the user installed themselves. If the app is already installed from another folder or another source, nothing is changed and the result says `kept` with the reason. Use `app_install` for an install the user asked for. Give `{dir}` (an app folder) or `{appId, catalogUrl?}` (a catalog entry; with `catalogUrl`, only that catalog is read). Returns `{appId, action, reason?, message?, refusal?, installedVersion?, installedDir?, offeredVersion?, replacedRecordPath?, warnings?, importBinding?}`: `installedDir` is the folder the installed app runs from, `action` is `installed`, `updated`, `unchanged`, `kept` or `refused`, `refusal` is a check's refusal as it gave it, `replacedRecordPath` is where the previous record was saved when its folder was gone, `warnings` are the install's own, and `importBinding` says which imports were bound. A catalog that could only be read from an old copy is never installed from: an installed app is `kept` (reason `catalog-stale`), a missing one is an error. A build runs only when updating a git app that was installed with its build agreed (as `app_resync` does); a new install never builds. It never moves or deletes data and never retries by itself.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "description": "Absolute path of an app folder.",
+          "type": "string"
+        },
+        "appId": {
+          "description": "With `catalogUrl`: the catalog app to provision. With `dir`: the id the folder must declare.",
+          "type": "string"
+        },
+        "catalogUrl": {
+          "description": "With `appId`: the catalog to take the entry from. Only this catalog is read; an entry it does not list is an error.",
+          "type": "string"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "app_resync",
     "description": "An app installed from a catalog (`source.catalogId`) follows that catalog's current entry: a newer release (different digest/commit, version not lower) is staged from the entry's own URL and verified against its digest. Re-check an app installed from git or a `.agentapp` against its source and reinstall it if the source moved. Git: `git ls-remote` for the installed `ref` vs the pinned `source.sha`. `.agentapp`: re-download and compare the bundle's verified `sha256` with the pinned one. Returns `{changed:false}` when current, `{changed:true, from, to}` after a reinstall (data dir kept). A local `dir` app is re-installed from that same dir (the daemon also does so at startup when its APP.md changed): `changed` says whether the record moved.",
     "inputSchema": {

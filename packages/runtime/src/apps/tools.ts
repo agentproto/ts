@@ -134,6 +134,8 @@ import { builtinPanelCatalogEntries } from "./builtin-apps.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { createHash, randomBytes } from "node:crypto"
+import { repairIncomplete } from "./install/repair.js"
+import { registerAppProvisionTool } from "./install/provision-tool.js"
 import { ADAPTER_FIELD_DEPRECATION } from "../harness-alias.js"; import { earlyInstallRefusal, installRefusal } from "./isolated/reach.js"
 
 /** Most recent runs `app_list` ships per app (the rest is counted in
@@ -2093,22 +2095,11 @@ export function installPayload(result: {
  * no longer installs, stays flagged in `listIssues()` with the reason.
  * Returns the app ids that were repaired.
  */
-export async function repairIncompleteApps(
+export const repairIncompleteApps = (
   appRegistry: AppRegistry,
   listRegisteredToolIds: () => Promise<string[]>,
   resolveAgentAdapter?: AgentAdapterResolver,
-): Promise<string[]> {
-  const repaired: string[] = []
-  for (const issue of appRegistry.listIssues()) {
-    if (issue.kind !== "incomplete" || issue.appId === null || issue.dir === null) continue
-    if (!existsSync(issue.dir)) continue
-    const result = await performInstall(issue.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
-      skipDaemonChecks: true,
-    }).catch(() => ({ ok: false as const }))
-    if (result.ok && result.record.appId === issue.appId) repaired.push(issue.appId)
-  }
-  return repaired
-}
+): Promise<string[]> => repairIncomplete(performInstall, appRegistry, listRegisteredToolIds, resolveAgentAdapter)
 
 /**
  * Self-heal ANY `dir-missing` record (local installs included, not only one
@@ -2690,6 +2681,7 @@ export function registerAppTools(
     loadLocalCatalog: () => loadAppCatalogFile(opts.catalogPath),
     preflightChecks: [], // where a check made before installing is registered
   })
+  registerAppProvisionTool(server, { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, workspacesConfigPath: opts.workspacesConfigPath, onAppsChanged: opts.onAppsChanged, performInstall, resolveInstallDataDir, installStaged, catalogEntries: async () => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries })
 
   server.tool(
     "app_resync",
