@@ -179,6 +179,7 @@ const STYLES = `
 .ap-stageboard .ap-sb-error { color: var(--ap-sb-bad); padding: 8px 0; }
 .ap-stageboard .ap-sb-approvals { margin: 0 0 10px; border: 1px solid var(--ap-sb-line); border-radius: 6px; padding: 8px; }
 .ap-stageboard .ap-sb-approvals .ap-sb-approval { display: flex; gap: 8px; align-items: center; padding: 3px 0; flex-wrap: wrap; }
+.ap-stageboard .ap-sb-rejectform { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
 `
 
 function injectStyles(doc) {
@@ -225,8 +226,9 @@ function renderRows(rows, columns) {
  *     board shows the app's `verify.command` from `app_status` if that run
  *     status exposes one, and hides the button otherwise.
  *   - `onApprove` optional hook receiving a pending approval; when absent the
- *     board itself calls `workflow_escalation_resolve` (asking `who` via a
- *     prompt input), degrading gracefully when that tool is not in the
+ *     board itself calls `workflow_escalation_resolve` with the approval's
+ *     `runId` (`who` comes from a field of the board, default "human"; Reject needs a note),
+ *     degrading gracefully when that tool is not in the
  *     app's `ui.tools` allowlist (feature-detected from the 403 error).
  *
  * Returns `{ refresh, destroy }`.
@@ -253,6 +255,16 @@ export function mountStageBoard(el, opts) {
   let lastError = null
   let lastUpdated = null
   let approvals = []
+  let inFlight = false
+  /** The last read of the approvals failed: the rows shown are the previous ones. */
+  let approvalsStale = false
+  /** Who is deciding: a field of the board, because a sandboxed page cannot open a prompt. */
+  let whoValue = "human"
+  /** What the last answer to an approval said; a refresh of the board does not clear it. */
+  let answerNote = null
+  /** The approval whose rejection note is being typed, and the note (kept across re-renders). */
+  let rejecting = null
+  let rejectNote = ""
 
   const root = doc.createElement("div")
   root.className = "ap-stageboard"
@@ -285,48 +297,147 @@ export function mountStageBoard(el, opts) {
       }
       return []
     } catch {
-      return []
+      // Unreadable is not "none": the caller keeps the rows it had and says so.
+      return null
     }
   }
 
-  async function refresh() {
+  async function refresh(force) {
     if (destroyed) return
     try {
       const state = await callApp("app_state_get", { tail: 200 })
       lastData = state && typeof state === "object" ? state : null
       lastError = null
       lastUpdated = new Date()
-      approvals = await fetchApprovals(state)
+      const next = await fetchApprovals(state)
+      if (next === null) approvalsStale = true
+      else {
+        approvals = next
+        approvalsStale = false
+        // A good read that no longer lists the approval being rejected closes the form: it is settled or gone.
+        if (rejecting !== null && !isListed(rejecting)) {
+          rejecting = null
+          rejectNote = ""
+          // After an answer (forced read) the note set by that answer stays; only a read with no call made says nothing was sent.
+          if (force !== true) answerNote = "The approval you were rejecting is no longer waiting. Nothing was sent."
+        }
+      }
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err)
     }
+    // A rejection note being typed is never replaced under the writer's fingers: the board is drawn again when the form closes.
+    if (force !== true && !inFlight && (rejecting !== null || isTyping())) return
     render()
+  }
+
+  /** Is this approval still listed by the last good read (same run and approval id)? */
+  function isListed(a) {
+    return approvals.some((x) => x.approvalId === a.approvalId && x.runId === a.runId)
+  }
+
+  /** Is the writer typing in a field of the board? Then the board is not drawn again under their fingers. */
+  function isTyping() {
+    const el = doc.activeElement
+    return !!el && root.contains(el) && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")
+  }
+
+  /** Read a tool answer through its envelopes: is it a refusal (`isError`, or an `{error}` body), and what does it say. */
+  function readAnswer(result) {
+    let cur = result
+    let refused = false
+    for (let i = 0; i < 5; i++) {
+      if (typeof cur === "string") {
+        try {
+          cur = JSON.parse(cur)
+          continue
+        } catch {
+          break
+        }
+      }
+      if (cur && typeof cur === "object") {
+        if (cur.isError === true) refused = true
+        if (Array.isArray(cur.content) && cur.content[0] && typeof cur.content[0].text === "string") {
+          cur = cur.content[0].text
+          continue
+        }
+        if (typeof cur.error === "string") {
+          refused = true
+          return { refused, text: typeof cur.message === "string" ? cur.message : cur.error }
+        }
+      }
+      break
+    }
+    return { refused, text: typeof cur === "string" ? cur : "" }
+  }
+
+  /**
+   * One answer to a parked approval. The daemon needs the run id, so a row without one is never sent. A refusal (the daemon
+   * answered no) and a lost answer (nothing came back, so the decision may have been recorded) are told apart, the status is
+   * read again after both, and the buttons are off while the call is in flight.
+   */
+  async function resolveApproval(approval, approved, note) {
+    if (inFlight) return
+    if (typeof approval.runId !== "string" || approval.runId.length === 0) {
+      answerNote = "This approval carries no run id, so it cannot be answered from here."
+      render()
+      return
+    }
+    if (!isListed(approval)) {
+      if (rejecting !== null && rejecting.approvalId === approval.approvalId) {
+        rejecting = null
+        rejectNote = ""
+      }
+      answerNote = "That approval is no longer waiting. Nothing was sent."
+      render()
+      return
+    }
+    const who = whoValue.trim()
+    if (!who) {
+      answerNote = "Say who is deciding first."
+      render()
+      return
+    }
+    inFlight = true
+    answerNote = null
+    render()
+    try {
+      const result = await options.callTool("workflow_escalation_resolve", {
+        runId: approval.runId,
+        approvalId: approval.approvalId,
+        approved,
+        who,
+        ...(typeof note === "string" && note.length > 0 ? { note } : {}),
+      })
+      const answer = readAnswer(result)
+      if (answer.refused) {
+        answerNote = /forbidden|403|ui\.tools|allowlist/i.test(answer.text)
+          ? "This answer is not permitted by this app's ui.tools allowlist."
+          : "The daemon refused the answer, nothing was changed: " + (answer.text || "no reason given") + "."
+      } else if (!approved) {
+        rejecting = null
+        rejectNote = ""
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      answerNote = /forbidden|403|ui\.tools|allowlist/i.test(msg)
+        ? "This answer is not permitted by this app's ui.tools allowlist."
+        : "No answer came back, so the decision may have been recorded. The status was read again: check it before trying again."
+    } finally {
+      inFlight = false
+    }
+    await refresh(true)
   }
 
   function onApproveClick(approval) {
     if (typeof options.onApprove === "function") {
       return Promise.resolve(options.onApprove(approval)).then(() => refresh())
     }
-    const who = doc.defaultView && doc.defaultView.prompt ? doc.defaultView.prompt("Approve as (who)?", "human") : "human"
-    if (!who) return Promise.resolve()
-    return options
-      .callTool("workflow_escalation_resolve", {
-        approvalId: approval.approvalId,
-        approved: true,
-        who,
-        ...(typeof approval.note === "string" ? { note: approval.note } : {}),
-      })
-      .then(() => refresh())
-      .catch((err) => {
-        const msg = err instanceof Error ? err.message : String(err)
-        lastError = /forbidden|403|ui\.tools|allowlist/i.test(msg)
-          ? "Approve is not permitted by this app's ui.tools allowlist."
-          : msg
-        render()
-      })
+    return resolveApproval(approval, true)
   }
 
   function render() {
+    // The handlers below act on the rows drawn here, never on whatever `approvals` holds at click time.
+    const shown = approvals.slice()
     const updated = lastUpdated ? "last updated " + lastUpdated.toLocaleTimeString() : "loading…"
     const head =
       '<div class="ap-sb-head"><h3>Stages</h3>' +
@@ -344,8 +455,10 @@ export function mountStageBoard(el, opts) {
       "</div>"
 
     const approvalsHtml =
-      approvals.length > 0
+      approvals.length > 0 || approvalsStale
         ? '<div class="ap-sb-approvals"><div class="ap-sb-updated">' + approvals.length + " pending approval(s)</div>" +
+          (approvalsStale ? '<div class="ap-sb-error">The approvals status could not be read, so the rows below may be out of date.</div>' : "") +
+          '<label class="ap-sb-updated">Deciding as <input class="ap-sb-who" type="text" value="' + esc(whoValue) + '"></label>' +
           approvals
             .map(
               (a, i) =>
@@ -353,7 +466,14 @@ export function mountStageBoard(el, opts) {
                 esc(a.approvalId != null ? a.approvalId : JSON.stringify(a)) +
                 "</code>" +
                 (typeof a.stage === "string" ? '<span class="ap-sb-updated">' + esc(a.stage) + "</span>" : "") +
-                '<button class="ap-sb-approve" data-i="' + i + '" type="button">Approve</button></div>',
+                '<button class="ap-sb-approve" data-i="' + i + '" type="button"' + (inFlight ? " disabled" : "") + ">Approve</button>" +
+                '<button class="ap-sb-reject" data-i="' + i + '" type="button"' + (inFlight ? " disabled" : "") + ">Reject</button>" +
+                (rejecting !== null && rejecting.approvalId === a.approvalId && rejecting.runId === a.runId
+                  ? '<div class="ap-sb-rejectform"><label>Why? (required)<textarea class="ap-sb-note" rows="2">' + esc(rejectNote) + "</textarea></label>" +
+                    '<button class="ap-sb-reject-send" data-i="' + i + '" type="button"' + (inFlight || rejectNote.trim() === "" ? " disabled" : "") + ">Send rejection</button>" +
+                    '<button class="ap-sb-reject-cancel" type="button"' + (inFlight ? " disabled" : "") + ">Cancel</button></div>"
+                  : "") +
+                "</div>",
             )
             .join("") +
           "</div>"
@@ -375,16 +495,48 @@ export function mountStageBoard(el, opts) {
     }
 
     root.innerHTML =
-      head + actions + approvalsHtml + (lastError ? '<div class="ap-sb-error">' + esc(lastError) + "</div>" : "") + body
+      head + actions + approvalsHtml + (answerNote ? '<div class="ap-sb-error">' + esc(answerNote) + "</div>" : "") +
+      (lastError ? '<div class="ap-sb-error">' + esc(lastError) + "</div>" : "") + body
 
     const refreshBtn = root.querySelector(".ap-sb-refresh")
     if (refreshBtn) refreshBtn.onclick = () => void refresh()
     const validateBtn = root.querySelector(".ap-sb-validate")
     if (validateBtn) validateBtn.onclick = () => void options.onValidate()
     Array.prototype.forEach.call(root.querySelectorAll(".ap-sb-approve"), (btn) => {
-      const approval = approvals[Number(btn.getAttribute("data-i"))]
+      const approval = shown[Number(btn.getAttribute("data-i"))]
       if (approval) btn.onclick = () => void onApproveClick(approval)
     })
+    Array.prototype.forEach.call(root.querySelectorAll(".ap-sb-reject"), (btn) => {
+      const approval = shown[Number(btn.getAttribute("data-i"))]
+      if (approval)
+        btn.onclick = () => {
+          rejecting = rejecting !== null && rejecting.approvalId === approval.approvalId ? null : approval
+          rejectNote = ""
+          render()
+        }
+    })
+    const whoBox = root.querySelector(".ap-sb-who")
+    if (whoBox) whoBox.oninput = () => (whoValue = whoBox.value)
+    const noteBox = root.querySelector(".ap-sb-note")
+    if (noteBox)
+      noteBox.oninput = () => {
+        rejectNote = noteBox.value
+        const send = root.querySelector(".ap-sb-reject-send")
+        if (send) send.disabled = inFlight || rejectNote.trim() === ""
+      }
+    const sendBtn = root.querySelector(".ap-sb-reject-send")
+    if (sendBtn)
+      sendBtn.onclick = () => {
+        // Exactly the approval the form was opened on, not the row now at that position.
+        if (rejecting !== null && rejectNote.trim() !== "") void resolveApproval(rejecting, false, rejectNote.trim())
+      }
+    const cancelBtn = root.querySelector(".ap-sb-reject-cancel")
+    if (cancelBtn)
+      cancelBtn.onclick = () => {
+        rejecting = null
+        rejectNote = ""
+        render()
+      }
   }
 
   render()
