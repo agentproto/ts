@@ -32,6 +32,7 @@ import {
   isInNodeProjection,
   nodeAnchorIds,
   operatorAnchorIds,
+  renderMemoryEntry,
   type MemoryDocument,
   type MemoryScope,
   type MemoryStore,
@@ -116,28 +117,8 @@ function scopeRank(item: MemoryDocument, sessionTags: ReadonlySet<string>, scope
   return best
 }
 
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim()
-}
-
-function summaryOf(item: MemoryDocument): string {
-  const description = item.description ? oneLine(item.description) : ""
-  if (description) return description
-  const firstParagraph = item.body.trim().split(/\n\s*\n/)[0] ?? ""
-  return oneLine(firstParagraph)
-}
-
 function itemType(item: MemoryDocument): string {
   return item.type ?? item.kind ?? ""
-}
-
-function renderEntry(item: MemoryDocument): string {
-  const fields = [`type: ${itemType(item)}`, `id: ${item.id}`]
-  if (item.slug) fields.push(`slug: ${item.slug}`)
-  fields.push(`title: ${oneLine(item.title ?? item.name ?? "")}`)
-  if (itemType(item) === "feedback" && item.polarity) fields.push(`polarity: ${item.polarity}`)
-  const summary = summaryOf(item)
-  return `- ${fields.join("; ")}${summary ? `\n  ${summary}` : ""}`
 }
 
 const OPEN = '<agentproto-memory spec="AIP-72">'
@@ -227,7 +208,7 @@ export function renderMemoryDigest(
   maxChars: number = DEFAULT_MEMORY_DIGEST_MAX_CHARS,
 ): MemoryDigest | null {
   if (items.length === 0) return null
-  const entries = items.map(renderEntry)
+  const entries = items.map(renderMemoryEntry)
   const head = `${OPEN}\n${PREAMBLE}`
   // `head` + "\n" + entries joined by "\n" + optional "\n" + left-out line + "\n" + CLOSE.
   let used = head.length + 1 + CLOSE.length
@@ -361,6 +342,7 @@ export const MEMORY_META_KEYS = [
   "memory",
   "memoryInject",
   "memoryAnchors",
+  "memoryRecallAnchors",
   "memoryCapture",
 ] as const
 

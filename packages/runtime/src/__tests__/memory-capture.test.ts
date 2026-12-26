@@ -4,7 +4,7 @@
  * changed to the agent's store as proposals, never commits, once per
  * change. Temp dirs, a real FilesMemoryStore and session-event bus.
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -131,5 +131,64 @@ describe("native memory capture at turn end", () => {
     expect(await capture.capture("missing")).toBe(0)
     expect(await proposals()).toEqual([])
     capture.dispose()
+  })
+})
+
+describe("capture of a projected item that carries recall (AIP-72 rule 37)", () => {
+  const recall = { moments: ["owner-turn" as const] }
+
+  /** Project one stored item, edit its native file, and capture. */
+  async function editProjected(extra: Record<string, unknown>, readFails = false) {
+    const item = {
+      schema: "memory/v1" as const,
+      id: "mem_recall",
+      slug: "cite-sources",
+      kind: "feedback",
+      type: "feedback" as const,
+      title: "Cite sources",
+      updated_at: "2026-10-01T00:00:00.000Z",
+      evidence: { trust: "owner" },
+      recall,
+      body: "Always cite sources.\n",
+    }
+    await store.write(item, { mode: "commit" })
+    const dir = join(configDir, "memory")
+    writeNativeMemorySnapshot(configDir, projectNativeMemory(dir, [item]))
+    const file = (await readdir(dir)).find(f => f.startsWith("agentproto_"))!
+    await appendFile(join(dir, file), "\nAnd the date.\n")
+    const logs: string[] = []
+    const capture = createNativeMemoryCapture({
+      registry: { get: id => sessions.get(id) },
+      sessionEvents: createSessionEventBus(),
+      memoryStoreAt: () =>
+        ({
+          read: async (id: string) => {
+            if (readFails) throw new Error("disk")
+            const record = await store.read(id)
+            return record && { ...record, item: { ...record.item, ...extra } }
+          },
+          write: store.write.bind(store),
+        }) as unknown as FilesMemoryStore,
+      now: () => NOW,
+      log: m => logs.push(m),
+    })
+    const written = await capture.capture("sess_a")
+    capture.dispose()
+    return { written, logs }
+  }
+
+  it("keeps recall on the proposal", async () => {
+    expect((await editProjected({})).written).toBe(1)
+    expect((await proposals())[0]!.item).toMatchObject({ id: "mem_recall", recall, evidence: { trust: "owner" } })
+  })
+
+  it.each([
+    ["the change does not validate", { unknownField: true }, false],
+    ["the item cannot be read", {}, true],
+  ])("proposes nothing and says so when %s", async (_name, extra, readFails) => {
+    const { written, logs } = await editProjected(extra, readFails)
+    expect(written).toBe(0)
+    expect(await proposals()).toEqual([])
+    expect(logs.join("\n")).toContain("not proposed")
   })
 })

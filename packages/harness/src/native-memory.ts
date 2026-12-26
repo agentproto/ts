@@ -419,10 +419,19 @@ export function nativeToMemoryV1(
  * `id` with the new content; a deleted one is the same `id` with
  * `status: archived`. `readItem` resolves the source item so the proposal
  * keeps its fields; without it, the proposal carries what the file holds.
+ *
+ * A caller MUST supply `readItem` to keep an item's `recall` (AIP-72): without
+ * it the stored item is unknown here, and the proposal for a changed or
+ * removed projected file carries no `recall`. Committing such a proposal would
+ * drop it, so whoever commits has to guard stored `recall` (rule 37).
  */
 export async function nativeMemoryProposals(
   diff: NativeMemoryDiff,
-  ctx: NativeToMemoryContext & { readItem?: (id: string) => Promise<MemoryDocument | undefined> },
+  ctx: NativeToMemoryContext & {
+    readItem?: (id: string) => Promise<MemoryDocument | undefined>
+    /** A change left without a proposal because it would drop the item's `recall`. */
+    onSkipped?: (file: string, reason: string) => void
+  },
 ): Promise<NativeMemoryProposal[]> {
   const now = ctx.now ?? new Date().toISOString()
   const base = { ...ctx, now }
@@ -432,17 +441,22 @@ export async function nativeMemoryProposals(
     const item = nativeToMemoryV1(file, { ...base, ...(title ? { title } : {}) })
     if (item) out.push({ file: file.file, sha: file.sha, item })
   }
-  const source = async (id: string) => {
+  // `null`: the read failed, so whether the item carries `recall` is unknown.
+  const source = async (id: string): Promise<MemoryDocument | undefined | null> => {
     try {
       return await ctx.readItem?.(id)
     } catch {
-      return undefined
+      return null
     }
   }
   for (const file of diff.projectedChanged) {
     const mapped = nativeToMemoryV1(file, base)
     if (!mapped) continue
     const original = await source(file.id)
+    if (original === null) {
+      ctx.onSkipped?.(file.file, `item ${file.id} could not be read`)
+      continue
+    }
     const merged: MemoryDocument = {
       ...(original ?? mapped),
       id: file.id,
@@ -454,11 +468,20 @@ export async function nativeMemoryProposals(
       capture: mapped.capture!,
       body: mapped.body,
     }
+    // AIP-72 rule 37: `recall` is never dropped to make a change pass.
+    if (original?.recall !== undefined && !validateMemory(merged).ok) {
+      ctx.onSkipped?.(file.file, `the change to ${file.id} does not validate, and the item has recall`)
+      continue
+    }
     const item = validateMemory(merged).ok ? merged : { ...mapped, id: file.id }
     if (validateMemory(item).ok) out.push({ file: file.file, sha: file.sha, item })
   }
   for (const file of diff.projectedRemoved) {
     const original = await source(file.id)
+    if (original === null) {
+      ctx.onSkipped?.(file.file, `item ${file.id} could not be read`)
+      continue
+    }
     const item: MemoryDocument = {
       ...(original ?? { id: file.id, name: file.slug ?? file.id, type: file.type as MemoryType, body: "" }),
       id: file.id,

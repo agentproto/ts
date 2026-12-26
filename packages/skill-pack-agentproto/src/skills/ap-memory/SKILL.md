@@ -8,7 +8,7 @@ description: "Read and write the daemon's durable memory (AIP-72): memory_search
 ## MCP profile
 
 Only `memory_search` and `memory_write` are on the `core` profile. `memory_list`,
-`memory_read`, `memory_supersede`, `memory_archive` and `memory_dismiss` exist
+`memory_read`, `memory_recall`, `memory_supersede`, `memory_archive` and `memory_dismiss` exist
 only on the `full` profile: in a session narrowed to `core`, `orchestrator`,
 `apps` or `admin` they are not in `tools/list`, so a call fails before reaching
 the daemon. On `core` you can find a hit and propose, but you cannot read the
@@ -24,6 +24,9 @@ whole item, so work from the `snippet`.
   no session id (the operator) or a session whose recorded spawn role is at
   least supervisor. A worker session, a session with no recorded role or a
   pack-carried role gets `commit_not_allowed`; it proposes instead.
+- **Items with `recall`** are changed, and owner ones created, only by the operator calling directly, never by a session or a scheduled,
+  workflow or app call. That is not authentication. Call `memory_recall` with
+  the moment and its text to see the ones that apply.
 - **Opt-out.** A session whose agent sets `memory.enabled: false` writes nothing,
   not even a proposal (`memory_disabled`); it can still read.
 - This is a write policy on the local daemon, not an authentication boundary.

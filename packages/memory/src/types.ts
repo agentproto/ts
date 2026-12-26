@@ -40,6 +40,20 @@ export interface MemoryLifetime {
   anchor?: MemoryAnchor
 }
 
+export type RecallMoment = "owner-turn" | "outgoing" | "spawn"
+
+/** When to show a feedback item again, and what to check outgoing text for (section 11). */
+export interface MemoryRecall {
+  moments: RecallMoment[]
+  /** Patterns in the section 11 dialect; any one is enough. */
+  match?: string[]
+  /** Needs the `outgoing` moment. */
+  check?: {
+    forbid: string[]
+    mode?: "shadow" | "warn" | "enforce"
+  }
+}
+
 export interface MemoryDecidedBy {
   rule?: string
   source?: string
@@ -93,6 +107,11 @@ export interface MemoryFrontmatter {
   description?: string
   tags?: string[]
   polarity?: "do" | "dont"
+  /**
+   * Only on feedback items. A reader never rejects an item over it, so a
+   * parsed file can hold any value here: `recallIssues` says whether it is valid.
+   */
+  recall?: MemoryRecall
   lifetime?: MemoryLifetime
   status?: MemoryStatus
   created?: string

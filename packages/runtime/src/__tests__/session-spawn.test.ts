@@ -862,13 +862,30 @@ describe("spawnAgentSession", () => {
     })
     expect(pinned.ok).toBe(true)
     if (!pinned.ok) throw new Error("expected spawn")
-    expect(pinned.descriptor.meta).toEqual({ boardId: "cowork:main", role: "executor", agentSlug: "executor" })
+    expect(pinned.descriptor.meta).toEqual({
+      boardId: "cowork:main",
+      role: "executor",
+      agentSlug: "executor",
+      memoryRecallAnchors: "project:default",
+    })
 
     const plain = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp" })
     expect(plain.ok).toBe(true)
     if (!plain.ok) throw new Error("expected spawn")
     // Every spawn records its resolved role (the memory commit gate reads it).
-    expect(plain.descriptor.meta).toEqual({ role: "executor", agentSlug: "executor" })
+    expect(plain.descriptor.meta).toEqual({ role: "executor", agentSlug: "executor", memoryRecallAnchors: "project:default" })
+  })
+
+  it("records a child's own recall anchors, never its parent's", async () => {
+    const { deps } = baseDeps()
+    const spawn = { adapter: "mock", cwd: "/tmp" }
+    const parent = await spawnAgentSession(deps, spawn)
+    if (!parent.ok) throw new Error("expected spawn")
+    parent.descriptor.meta = { ...parent.descriptor.meta, memoryRecallAnchors: "agent:parent-only,project:parent-only" }
+
+    const child = await spawnAgentSession(deps, { ...spawn, parentSessionId: parent.descriptor.id })
+    if (!child.ok) throw new Error("expected spawn")
+    expect(child.descriptor.meta?.memoryRecallAnchors).toBe("project:default")
   })
 
   it("(a) rejects a spawn that would exceed the caller scope's maxDepth", async () => {

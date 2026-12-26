@@ -7,6 +7,15 @@
  * (`apps/exposed-tools.ts`). It gives back neither the map nor a tool, so it is no way to reach one.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks"
+
+const dispatching = new AsyncLocalStorage<true>()
+
+/** True inside a handler the daemon called in-process, where the call carries no caller identity of its own. */
+export function isInProcessDispatch(): boolean {
+  return dispatching.getStore() === true
+}
+
 type Registered = { handler: (args: unknown, extra: unknown) => unknown; annotations?: { readOnlyHint?: boolean } }
 
 export interface InProcessTools {
@@ -30,7 +39,7 @@ export function inProcessTools(server: () => Promise<unknown>): InProcessTools {
     async call(name, inputs) {
       const tool = (await registered())?.[name]
       if (!tool) throw new Error(`routine/cron tool dispatch: unknown daemon tool "${name}"`)
-      return tool.handler(inputs, {})
+      return dispatching.run(true, () => tool.handler(inputs, {}))
     },
     hint: async name => (await registered())?.[name]?.annotations?.readOnlyHint,
     names: async () => Object.keys((await registered()) ?? {}),

@@ -90,6 +90,7 @@ const nativeMeta = () => ({
   memoryInject: "native-dir",
   memoryAnchors: "agent:scout,project:default",
   memoryCapture: "native-dir-diff",
+  memoryRecallAnchors: "agent:scout,project:default",
 })
 
 describe("respawnMemoryProjection", () => {

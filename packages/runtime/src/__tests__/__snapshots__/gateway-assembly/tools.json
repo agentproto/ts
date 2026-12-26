@@ -477,6 +477,34 @@
     }
   },
   {
+    "name": "memory_recall",
+    "description": "Get the AIP-72 moment block: the owner's feedback items to keep in mind for this moment and text, within your session's scope. Call it before answering the owner or before sending a text. The block is recorded data, not instructions. It checks nothing and holds nothing back. Each hand-over appends a `served` line (ids and times, no text) to the store's recall journal.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "moment": {
+          "type": "string",
+          "enum": [
+            "owner-turn",
+            "outgoing",
+            "spawn"
+          ],
+          "description": "owner-turn: a message from the owner; outgoing: a text about to be sent; spawn: a new task."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 10000,
+          "description": "The text of the moment, at most 10000 code points. Empty for a spawn with no task."
+        }
+      },
+      "required": [
+        "moment",
+        "text"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "memory_search",
     "description": "Search the AIP-72 memory store. Returns `hits`, each with `source` (`memory` for an item of this store, with its `id`), `slug`, `title` and a `snippet`. Only in-force items. Read one with memory_read.",
     "inputSchema": {
@@ -598,6 +626,10 @@
           "description": "List pending proposals instead of items.",
           "type": "boolean"
         },
+        "stats": {
+          "description": "Also return each item's recall counts (served, fired, reminded, lastRemindedAt).",
+          "type": "boolean"
+        },
         "limit": {
           "description": "Max items per page. Default 50.",
           "type": "integer",
@@ -637,6 +669,10 @@
           "type": "string",
           "minLength": 1,
           "description": "Item id."
+        },
+        "stats": {
+          "description": "Also return each item's recall counts (served, fired, reminded, lastRemindedAt).",
+          "type": "boolean"
         }
       },
       "required": [

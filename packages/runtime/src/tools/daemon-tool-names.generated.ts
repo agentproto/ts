@@ -223,6 +223,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "memory_dismiss",
   "memory_list",
   "memory_read",
+  "memory_recall",
   "memory_search",
   "memory_supersede",
   "memory_write",

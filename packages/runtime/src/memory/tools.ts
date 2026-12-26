@@ -1,7 +1,9 @@
 /**
  * AIP-72 section 8 store operations as daemon MCP tools: `memory_search`,
  * `memory_list`, `memory_read`, `memory_write`, `memory_supersede`,
- * `memory_archive`, `memory_dismiss`.
+ * `memory_archive`, `memory_dismiss`; plus `memory_recall` (`recall-tool.ts`).
+ * An item with `recall` has a stricter write rule
+ * (`owner-recall.ts`).
  *
  * Write policy (rule 21): anyone may propose; a commit, a supersede, an
  * archive and a dismiss need a caller the daemon treats as the operator or
@@ -48,12 +50,25 @@ import {
   type MemoryScope,
   type MemoryStore,
 } from "@agentproto/memory"
+import { assertOwnerRecallWrite, OwnerRecallError } from "./owner-recall.js"
+import {
+  journalRecall,
+  registerMemoryRecallTool,
+  recallStatsOf,
+} from "./recall-tool.js"
 import { CallerRefusedError, memoryScopeOf, type CallerScope } from "../permissions/caller-scope.js"
 import { SUPERVISOR_ROLE, mergeRoleRegistry } from "../orchestration/role.js"
 
 export type MemoryCaller =
   | { kind: "operator" }
-  | { kind: "session"; id: string; role?: string; memoryDisabled?: true }
+  | {
+      kind: "session"
+      id: string
+      role?: string
+      memoryDisabled?: true
+      /** The anchors the spawn recorded, which scope `memory_recall`. */
+      anchors?: string[]
+    }
 
 /** Who is calling: the operator when the connection names no session,
  *  otherwise that session with the role recorded at its spawn. */
@@ -63,11 +78,13 @@ export function resolveMemoryCaller(
 ): MemoryCaller {
   if (!callerSessionId) return { kind: "operator" }
   const meta = metaOf(callerSessionId)
+  const anchors = (meta?.memoryRecallAnchors ?? meta?.memoryAnchors)?.split(",").filter(Boolean)
   return {
     kind: "session",
     id: callerSessionId,
     ...(meta?.role ? { role: meta.role } : {}),
     ...(meta?.memory === "disabled" ? { memoryDisabled: true as const } : {}),
+    ...(anchors && anchors.length > 0 ? { anchors } : {}),
   }
 }
 
@@ -120,6 +137,7 @@ function text(payload: unknown, isError = false): McpTextResult {
 export function memoryToolError(err: unknown): Record<string, unknown> {
   if (err instanceof CallerRefusedError) return { error: "caller_refused", message: err.message }
   if (err instanceof CommitNotAllowedError) return { error: "commit_not_allowed", message: err.message }
+  if (err instanceof OwnerRecallError) return { error: "owner_recall", message: err.message }
   if (err instanceof MemoryDisabledError) return { error: "memory_disabled", message: err.message }
   if (err instanceof MemoryConflictError) {
     return {
@@ -190,6 +208,8 @@ function compactRecord(record: MemoryRecord) {
     ...(item.updated_at !== undefined ? { updated_at: item.updated_at } : {}),
     revision: record.revision,
     ...(record.proposalId !== undefined ? { proposalId: record.proposalId } : {}),
+    ...("stats" in record ? { stats: record.stats } : {}),
+    ...("statsUnavailable" in record ? { statsUnavailable: record.statsUnavailable } : {}),
   }
 }
 
@@ -203,6 +223,54 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
     writable(op)
     if (!memoryCommitAllowed(deps.caller)) throw new CommitNotAllowedError(op, deps.caller)
   }
+
+  /** Stands for a revision the guard did not judge: the store never matches it. */
+  const UNJUDGED = "unjudged-revision"
+  /**
+   * Run a write with the caller's `ifRevision`, held to the revision the
+   * owner-recall guard read, so an item that changes in between is a conflict.
+   * A missing `ifRevision` stays missing: the store refuses it as before.
+   */
+  const atJudged = async <T>(
+    given: string | undefined,
+    seen: string | undefined,
+    write: (revision: { ifRevision?: string }) => Promise<T>,
+  ): Promise<T> => {
+    const ifRevision = given === undefined || given === seen ? given : UNJUDGED
+    try {
+      return await write(ifRevision !== undefined ? { ifRevision } : {})
+    } catch (err) {
+      if (err instanceof MemoryConflictError && err.expected === UNJUDGED) {
+        throw new MemoryConflictError(err.id, given, err.actual)
+      }
+      throw err
+    }
+  }
+  /** The stored item a write is about to change, as far as the caller can see it. */
+  const storedItem = async (id: unknown, scope: MemoryScope | undefined) =>
+    typeof id === "string"
+      ? ((await deps.store().read(id, scope !== undefined ? { scope } : undefined)) ?? undefined)
+      : undefined
+  const retired = (id: string): Promise<void> =>
+    journalRecall(deps.store(), [
+      {
+        at: new Date().toISOString(),
+        item: id,
+        event: "retired",
+        ...(deps.caller.kind === "session" ? { session: deps.caller.id } : {}),
+      },
+    ])
+  const statsFlag = z
+    .boolean()
+    .optional()
+    .describe("Also return each item's recall counts (served, fired, reminded, lastRemindedAt).")
+
+  registerMemoryRecallTool(server, {
+    store: deps.store,
+    caller: deps.caller,
+    scopeOf,
+    errors: memoryErrors,
+  })
 
   // ── memory_search ─────────────────────────────────────────────
   const searchSchema = z.object({
@@ -249,6 +317,7 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       .optional()
       .describe("Only in-force items (true) or only the others (false). Default true unless `status` is given."),
     proposals: z.boolean().optional().describe("List pending proposals instead of items."),
+    stats: statsFlag,
   })
   type ListInput = z.infer<typeof listSchema>
   registerBuiltinTool<ListInput, readonly MemoryRecord[]>(server, {
@@ -261,7 +330,7 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
     inputSchema: listSchema,
     handler: async input => {
       const scope = scopeOf()
-      return deps.store().list({
+      const records = await deps.store().list({
         ...(scope !== undefined ? { scope } : {}),
         ...(input.type !== undefined ? { type: input.type } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
@@ -269,6 +338,10 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
         ...(input.inForce !== undefined ? { inForce: input.inForce } : {}),
         ...(input.proposals !== undefined ? { proposals: input.proposals } : {}),
       })
+      // A proposal is not an item and has no events.
+      if (!input.stats || input.proposals) return records
+      const statsOf = await recallStatsOf(deps.store())
+      return records.map(r => ({ ...r, ...statsOf(r.item.id as string) }))
     },
     transformers: [
       memoryErrors(),
@@ -283,7 +356,7 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
   })
 
   // ── memory_read ───────────────────────────────────────────────
-  const readSchema = z.object({ id: z.string().min(1).describe("Item id.") })
+  const readSchema = z.object({ id: z.string().min(1).describe("Item id."), stats: statsFlag })
   type ReadInput = z.infer<typeof readSchema>
   registerBuiltinTool<ReadInput, McpTextResult>(server, {
     id: "memory_read",
@@ -295,7 +368,8 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       const scope = scopeOf()
       const record = await deps.store().read(input.id, scope !== undefined ? { scope } : undefined)
       if (!record) throw new MemoryNotFoundError("item", input.id)
-      return text({ revision: record.revision, item: record.item })
+      const stats = input.stats ? (await recallStatsOf(deps.store()))(input.id) : {}
+      return text({ revision: record.revision, item: record.item, ...stats })
     },
     transformers: [memoryErrors()],
   })
@@ -335,12 +409,21 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
       const mode = input.mode ?? "propose"
       if (mode === "commit") gate("memory_write commit")
       else writable("memory_write")
-      const record = await deps.store().write(toDocument(input.item), {
-        mode,
-        ...(scope !== undefined ? { scope } : {}),
-        ...(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}),
-        ...(mode === "commit" && input.fromProposal !== undefined ? { fromProposal: input.fromProposal } : {}),
-      })
+      const stored = mode === "commit" ? await storedItem(input.item.id, scope) : undefined
+      if (mode === "commit") {
+        assertOwnerRecallWrite("memory_write commit", deps.caller, stored?.item, toDocument(input.item))
+      }
+      const write = (revision: { ifRevision?: string }) =>
+        deps.store().write(toDocument(input.item), {
+          mode,
+          ...(scope !== undefined ? { scope } : {}),
+          ...revision,
+          ...(mode === "commit" && input.fromProposal !== undefined ? { fromProposal: input.fromProposal } : {}),
+        })
+      // A proposal changes no item, so there is nothing to hold it to.
+      const record = await (mode === "commit"
+        ? atJudged(input.ifRevision, stored?.revision, write)
+        : write(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}))
       return text({
         mode,
         ...(record.item.id !== undefined ? { id: record.item.id } : {}),
@@ -368,10 +451,15 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
     handler: async input => {
       const scope = scopeOf()
       gate("memory_supersede")
-      const { old, next } = await deps.store().supersede(input.id, toDocument(input.next), {
-        ...(scope !== undefined ? { scope } : {}),
-        ...(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}),
-      })
+      const stored = await storedItem(input.id, scope)
+      assertOwnerRecallWrite("memory_supersede", deps.caller, stored?.item, toDocument(input.next))
+      const { old, next } = await atJudged(input.ifRevision, stored?.revision, revision =>
+        deps.store().supersede(input.id, toDocument(input.next), {
+          ...(scope !== undefined ? { scope } : {}),
+          ...revision,
+        }),
+      )
+      await retired(input.id)
       return text({
         old: { id: old.item.id, status: memoryStatus(old.item), revision: old.revision },
         next: { id: next.item.id, revision: next.revision },
@@ -395,10 +483,13 @@ export function registerMemoryTools(server: McpServer, deps: MemoryToolsDeps): v
     handler: async input => {
       const scope = scopeOf()
       gate("memory_archive")
-      const record = await deps.store().archive(input.id, {
-        ...(scope !== undefined ? { scope } : {}),
-        ...(input.ifRevision !== undefined ? { ifRevision: input.ifRevision } : {}),
-      })
+      const stored = await storedItem(input.id, scope)
+      assertOwnerRecallWrite("memory_archive", deps.caller, stored?.item)
+      const record = await atJudged(input.ifRevision, stored?.revision, revision =>
+        deps.store().archive(input.id, { ...(scope !== undefined ? { scope } : {}), ...revision }),
+      )
+      // Archiving an archived item changes nothing, so it journals nothing.
+      if (record.revision !== stored?.revision) await retired(input.id)
       return text({ id: record.item.id, status: memoryStatus(record.item), revision: record.revision })
     },
     transformers: [memoryErrors()],

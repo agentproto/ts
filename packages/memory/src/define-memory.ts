@@ -36,7 +36,7 @@ const constructMemory = createDoctype<MemoryDefinition, MemoryHandle>({
  * freeze; the handle is frozen deeply and does not alias the input.
  */
 export function defineMemory(input: MemoryDefinition): MemoryHandle {
-  const result = validateMemory(input, { canonical: true })
+  const result = validateMemory(input, { canonical: true, commit: true })
   if (!result.ok) {
     throw new MemoryValidationError("defineMemory (AIP-72)", result.errors)
   }

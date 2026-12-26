@@ -375,6 +375,13 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
       }
     }
   }
+  // What `memory_recall` scopes by, whatever the inject path (the session
+  // anchor is added from the live session id).
+  const recallAnchors = sessionAnchorTags({
+    ...(callerAgentId !== undefined ? { agent: callerAgentId } : {}),
+    ...(resolvedSlug !== undefined ? { project: resolvedSlug } : {}),
+    ...(callerAgentMemory?.anchors !== undefined ? { extra: callerAgentMemory.anchors } : {}),
+  }).filter(tag => tag !== "global")
   // Descriptor `meta` the memory tools read, stamped by BOTH the sync spawn
   // and the async-worktree pending descriptor: the resolved spawn role (the
   // commit gate, `memory-tools.ts`), the agent's store root, and AIP-42
@@ -394,6 +401,7 @@ export async function resolveSpawnBrowserSkillsAndMemory(ctx: SpawnContext): Pro
       : {}),
     ...(ctx.memoryStoreRoot !== undefined ? { memoryStoreRoot: ctx.memoryStoreRoot } : {}),
     ...(callerAgentMemory?.enabled === false ? { memory: "disabled" } : {}),
+    ...(recallAnchors.length > 0 ? { memoryRecallAnchors: recallAnchors.join(",") } : {}),
     // AIP-72 native-dir path: the inject path and anchors a respawn
     // recomputes the projection from, and the capture flag the
     // turn-end/exit diff (`memory-capture.ts`) runs on, only for a session

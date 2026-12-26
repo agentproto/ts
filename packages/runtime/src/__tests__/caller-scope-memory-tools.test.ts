@@ -282,3 +282,24 @@ describe("a missing or unknown caller is refused", () => {
     }
   }
 })
+
+describe("recall within the caller's node scope (AIP-72 rules 40, 41)", () => {
+  it("never serves, lists the counts of, or reads the counts of an item outside it", async () => {
+    const recall = { evidence: { trust: "owner" }, recall: { moments: ["spawn" as const] } }
+    await store.write(doc("perso-recall", ["global", `node:${PERSO_ID}`], recall), { mode: "commit" })
+    await store.write(doc("notes-recall", ["global", `node:${NOTES_ID}`], recall), { mode: "commit" })
+    const notes = await harness(fx.caller(SESSION.notes))
+    expect((await notes.call("memory_recall", { moment: "spawn", text: "" })).json.items).toEqual(["notes-recall"])
+    await notes.close()
+
+    const perso = await harness(fx.caller(SESSION.perso))
+    const block = await perso.call("memory_recall", { moment: "spawn", text: "" })
+    expect(block.json.items).toEqual(["perso-recall"])
+    const list = await perso.call("memory_list", { stats: true })
+    expect(list.text).not.toContain("notes-recall")
+    const read = await perso.call("memory_read", { id: "notes-recall", stats: true })
+    expect(read.json.error).toBe("not_found")
+    expect(read.json.stats).toBeUndefined()
+    await perso.close()
+  })
+})

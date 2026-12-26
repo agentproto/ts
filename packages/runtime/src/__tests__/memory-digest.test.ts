@@ -440,6 +440,20 @@ describe("spawnAgentSession memory digest", () => {
     expect(deps.registry.get(result.descriptor.id)?.meta).toMatchObject(expected)
   })
 
+  it("records the recall anchors from the daemon alone, whatever the inject path", async () => {
+    const agentPath = await writeAgent(["memory:", "  enabled: true"])
+    const { deps } = setup({ supportsSystemPrompt: true, memoryInject: "system-prompt" })
+    const result = await spawnAgentSession(deps, {
+      adapter: "mock",
+      cwd: join(root, "ws"),
+      prompt: "go",
+      agentPath,
+      // Not a spawn input: a caller cannot supply the key.
+      ...({ meta: { memoryRecallAnchors: "project:other" } } as object),
+    })
+    expect(result.ok && result.descriptor.meta?.memoryRecallAnchors).toBe("agent:scout,project:default")
+  })
+
   it("records the resolved role on the descriptor for the commit gate", async () => {
     const { deps } = setup({ supportsSystemPrompt: true })
     const exec = await spawnAgentSession(deps, { adapter: "mock", cwd: join(root, "ws"), prompt: "go", role: "executor" })
@@ -454,6 +468,7 @@ describe("carryMemoryMeta", () => {
       agentSlug: "manifest-caller",
       agentDelegatesTo: "executor,planner",
       memoryStoreRoot: "/tmp/store",
+      memoryRecallAnchors: "project:default",
       unrelated: "drop-me",
     })
     expect(carried).toEqual({
@@ -461,6 +476,7 @@ describe("carryMemoryMeta", () => {
       agentSlug: "manifest-caller",
       agentDelegatesTo: "executor,planner",
       memoryStoreRoot: "/tmp/store",
+      memoryRecallAnchors: "project:default",
     })
   })
 })
