@@ -166,6 +166,78 @@ export function isWorktreeRepointRefusal(err: unknown): boolean {
 	return err instanceof Error && err.message.includes(APP_INSTALL_WORKTREE_REPOINT_REFUSED)
 }
 
+/** The daemon does not know the tool: it is older than this CLI. */
+export function isUnknownToolError(err: unknown, tool: string): boolean {
+	// The SDK answers `Tool <name> not found` for a tool it does not know. A tool's own errors start with `<name>:`.
+	return err instanceof Error && err.message.includes(`Tool ${tool} not found`)
+}
+
+/**
+ * Put a bundled app on the daemon without taking over one the user installed
+ * from their own folder: `app_provision {dir}`. A kept app is not an error: one
+ * line says what is installed and how to switch, and the command goes on.
+ * A daemon that does not know `app_provision` gets `app_install {dir}`, with the
+ * refusal to re-point into a worktree handled as before.
+ * Returns true when the command can go on with the installed app.
+ */
+export async function provisionBundledApp(
+	endpoint: DaemonEndpoint,
+	opts: { command: string; label: string; dir: string },
+): Promise<boolean> {
+	const say = (text: string): void => {
+		process.stderr.write(`agentproto ${opts.command}: ${text}\n`)
+	}
+	try {
+		const result = (await mcpToolCall(endpoint, "app_provision", { dir: opts.dir })) as {
+			appId?: string
+			action?: string
+			message?: string
+			installedVersion?: string
+			offeredVersion?: string
+			reason?: string
+			refusal?: { reason?: string }
+			installedDir?: string
+		} | null
+		if (result?.action === "refused") {
+			say(`the ${opts.label} app was not installed: ${result.refusal?.reason ?? result.message ?? "refused"}`)
+			return false
+		}
+		if (result?.action === "kept") {
+			if (result.reason === "installed-by-hand" && result.installedDir !== undefined && result.appId !== undefined) {
+				const installed = result.installedVersion !== undefined ? ` ${result.installedVersion}` : ""
+				const shipped = result.offeredVersion !== undefined ? ` (this command ships ${result.offeredVersion})` : ""
+				say(`kept the installed ${result.appId}${installed} from ${result.installedDir}${shipped}. To switch: agentproto app install ${result.appId}.`)
+			} else {
+				say(result.message ?? `kept the installed ${opts.label} app.`)
+			}
+		}
+		return true
+	} catch (err) {
+		if (!isUnknownToolError(err, "app_provision")) {
+			say(`failed to install the ${opts.label} app: ${err instanceof Error ? err.message : String(err)}`)
+			return false
+		}
+	}
+	try {
+		await mcpToolCall(endpoint, "app_install", { dir: opts.dir })
+	} catch (err) {
+		// Run from a linked worktree's build while the app is installed from a
+		// live checkout: the daemon refuses to re-point the global record into
+		// the worktree (it would break the app for every caller once the
+		// worktree is removed). Keep the installed copy and run anyway.
+		if (isWorktreeRepointRefusal(err)) {
+			say(
+				`kept the installed ${opts.label} app (not re-pointed into this worktree; ` +
+					`\`agentproto app install <dir> --repoint\` does that on purpose).`,
+			)
+			return true
+		}
+		say(`failed to install the ${opts.label} app: ${err instanceof Error ? err.message : String(err)}`)
+		return false
+	}
+	return true
+}
+
 /** `--max-reviews`: undefined when absent (the workflow default applies),
  *  null when it is not a positive integer. */
 export function parseMaxReviews(raw: string | undefined): number | undefined | null {
@@ -364,27 +436,7 @@ export async function runMaintain(args: readonly string[]): Promise<number> {
 	// refs are configured"). `app_install` upserts, so installing on every run
 	// is cheap and keeps this shortcut self-sufficient (no separate manual
 	// `agentproto app install` step).
-	try {
-		await mcpToolCall(daemon.endpoint, "app_install", { dir: appDir })
-	} catch (err) {
-		// Run from a linked worktree's build while the app is installed from a
-		// live checkout: the daemon refuses to re-point the global record into
-		// the worktree (it would break the app for every caller once the
-		// worktree is removed). Keep the installed copy and run anyway.
-		if (isWorktreeRepointRefusal(err)) {
-			process.stderr.write(
-				`agentproto maintain: kept the installed repo-maintenance app (not re-pointed into this worktree; ` +
-					`\`agentproto app install <dir> --repoint\` does that on purpose).\n`,
-			)
-		} else {
-			process.stderr.write(
-				`agentproto maintain: failed to install the repo-maintenance app: ${
-					err instanceof Error ? err.message : String(err)
-				}\n`,
-			)
-			return 1
-		}
-	}
+	if (!(await provisionBundledApp(daemon.endpoint, { command: "maintain", label: "repo-maintenance", dir: appDir }))) return 1
 
 	// One full workflow per repo, sequential. Any failed run fails the
 	// command; later repos still run (a broken repo must not silently skip

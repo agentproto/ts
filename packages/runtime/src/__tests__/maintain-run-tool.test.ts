@@ -17,7 +17,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { AgentprotoConfig } from "../config/config.js"
 import type { SessionDescriptor } from "../sessions/contract.js"
 import { registerMaintainRunTools, runMaintainRun, type MaintainRunDeps } from "../git/maintain-run-tool.js"
-import { APP_INSTALL_WORKTREE_REPOINT_REFUSED } from "../apps/tools.js"
 
 const cleanup: string[] = []
 afterEach(async () => {
@@ -76,7 +75,7 @@ function fakeDeps(
 		loadWorkspaces: async () => [],
 		dispatchTool: async (name, inputs) => {
 			calls.push({ name, inputs })
-			if (name === "app_install") return opts.installReply ?? ok({ appId: "repo-maintenance" })
+			if (name === "app_provision") return opts.installReply ?? ok({ appId: "repo-maintenance", action: "installed" })
 			if (name === "model_roles") return ok({ roles: [{ role: "review.large", model: "model-x", profile: "sub-x" }] })
 			if (name === "agent_start") {
 				if (opts.agentError) return err(opts.agentError)
@@ -107,7 +106,7 @@ describe("maintain_run", () => {
 
 		const res = await runMaintainRun({ all: true, applyMerged: true }, deps)
 
-		expect(calls[0]).toEqual({ name: "app_install", inputs: { dir: "/apps/repo-maintenance" } })
+		expect(calls[0]).toEqual({ name: "app_provision", inputs: { dir: "/apps/repo-maintenance" } })
 		expect(calls.slice(1).map(c => c.name)).toEqual(["model_roles", "agent_start", "workflow_run_file", "workflow_run_file"])
 		expect(calls[3]?.inputs["path"]).toBe("/apps/repo-maintenance/maintain/WORKFLOW.md")
 		expect(runInputs(calls).map(i => i["repoRoot"])).toEqual([a, c])
@@ -192,17 +191,21 @@ describe("maintain_run", () => {
 		])
 	})
 
-	it("tolerates an install refused as a worktree re-point, fails on any other install error", { timeout: 30_000 }, async () => {
+	it("keeps an app installed from another folder, and fails when the app cannot be provided", { timeout: 30_000 }, async () => {
 		const a = await makeRepo("a")
 		const config = { maintain: { discover: false, repos: [a] } }
-		const kept = fakeDeps(config, { installReply: err(`app_install: ${APP_INSTALL_WORKTREE_REPOINT_REFUSED}: ...`) })
+		const kept = fakeDeps(config, { installReply: ok({ appId: "repo-maintenance", action: "kept", reason: "installed-by-hand", message: '"repo-maintenance" is already installed from /my/checkout; kept as it is.' }) })
 		const res = await runMaintainRun({ all: true }, kept.deps)
 		expect(res.app).toBe("kept")
+		expect(res.appNote).toBe('"repo-maintenance" is already installed from /my/checkout; kept as it is.')
 		expect(res.runs).toHaveLength(1)
 
-		const broken = fakeDeps(config, { installReply: err("app_install: boom") })
+		const refused = fakeDeps(config, { installReply: ok({ appId: "repo-maintenance", action: "refused", refusal: { code: "acme-no-right", reason: "No right is recorded." } }) })
+		await expect(runMaintainRun({ all: true }, refused.deps)).rejects.toThrow(/failed to install the repo-maintenance app: No right is recorded\./)
+
+		const broken = fakeDeps(config, { installReply: err("app_provision: boom") })
 		await expect(runMaintainRun({ all: true }, broken.deps)).rejects.toThrow(/failed to install the repo-maintenance app/)
-		expect(broken.calls.map(c => c.name)).toEqual(["app_install"])
+		expect(broken.calls.map(c => c.name)).toEqual(["app_provision"])
 	})
 
 	it("the MCP tool answers at once with the run ids, isError only when no run started", { timeout: 30_000 }, async () => {
