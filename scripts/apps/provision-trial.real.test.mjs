@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { access, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { loadRuntime, openRealEngine } from './provision-trial.mjs'
@@ -75,14 +75,25 @@ test('openRealEngine: app_provision and app_install through the real gateway, in
   try {
     engine = await openRealEngine({ work }, loaded)
     const provisioned = await engine.provision({ dir: folder, appId: APP })
-    assert.equal(typeof provisioned, 'object')
+    assert.equal(provisioned.error, undefined)
+    assert.equal(provisioned.appId, APP)
+    assert.equal(provisioned.action, 'installed')
     const installed = await engine.installBundle(bundle)
-    assert.equal(typeof installed, 'object')
+    assert.equal(installed.error, undefined)
   } finally {
     await engine?.close()
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
     }
+  }
+
+  // The registry of the temporary home holds the app, with its folders under the temporary folder.
+  const registry = JSON.parse(await readFile(join(home, 'apps.json'), 'utf8'))
+  const records = registry.apps.filter(a => a.appId === APP)
+  assert.equal(records.length, 1)
+  for (const key of ['dir', 'dataDir', 'stateDir']) {
+    assert.equal(typeof records[0][key], 'string', `the record has a ${key}`)
+    assert.ok(records[0][key] === base || records[0][key].startsWith(base + sep), `${key} (${records[0][key]}) lies under the temporary folder`)
   }
 })
