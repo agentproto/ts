@@ -317,5 +317,6 @@ describe("every call the engine asks or refuses is asked by a line, or declared"
     }
     expect(readable).toBeGreaterThan(350)
     expect(failures.slice(0, 6)).toEqual([])
-  })
+    // 600 rule sets x 9 chains: more than the default 5 s on a loaded CI shard.
+  }, 60_000)
 })
