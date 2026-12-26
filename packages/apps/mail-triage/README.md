@@ -101,6 +101,36 @@ committed) on top of `@agentproto/app-shell`.
 An agent names these tools by their exposed MCP name: `mailtriage_run_open`,
 `mailtriage_run_record`, `mailtriage_run_undo_record`, `mailtriage_run_list`, `mailtriage_settings_set`.
 
+The write ones are hidden from a session unless its app grants them, so APP.md grants `mailtriage_run_open` and `mailtriage_run_record` to the app itself through `requires.apps` (`optional`, so an older install still reinstalls); without it the triager cannot record its pass.
+
 `mailtriage.settings.set` patches `settings.json` field by field (connection,
 mailbox, connections link, default cap, stale-pass delay) and refuses unknown
 keys.
+
+### Mailbox access of the triager
+
+Filing needs only six mailbox tools: `mailbox_list`, `mailbox_search`, `mailbox_labels_list`, `mailbox_label_create`, `mailbox_triage_plan`, `mailbox_triage_apply`. The triager is told never to use a tool that drafts, sends or approves, but the connection alias is an installation choice, so the app cannot filter a server by name. The enforced way is a capability bundle whose `toolFilters` allow exactly these six tools, passed to `app_run` as `bundles`, together with `agents` (without it `app_run` starts all three agents):
+
+```json
+{
+  "bundle_create": {
+    "id": "mail-triage-filing",
+    "label": "Mail triage filing",
+    "mcpImports": ["<mail-connection>"],
+    "toolFilters": {
+      "<mail-connection>": {
+        "allow": ["mailbox_list", "mailbox_search", "mailbox_labels_list", "mailbox_label_create", "mailbox_triage_plan", "mailbox_triage_apply"]
+      }
+    }
+  },
+  "app_run": {
+    "appId": "@agentproto/mail-triage",
+    "agents": ["@agentproto/triager"],
+    "bundles": ["mail-triage-filing"]
+  }
+}
+```
+
+### Mail that is never filed
+
+The triager never files an alert about billing, a failed payment, a suspended or closed account, a paused subscription, or a created or deleted API or secret key, even when a rule matches: it stays in the inbox and goes to `waiting`. The starting rules also carry a `-subject:(...)` guard term for these alerts, in English and French. An existing install keeps its own `rules.json`; add the term there to get it.

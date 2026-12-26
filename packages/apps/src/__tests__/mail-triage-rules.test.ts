@@ -145,6 +145,15 @@ describe("starting rules", () => {
     expect(JSON.parse(seed("rules.json")).families.some((f: { guard?: boolean }) => f.guard === false)).toBe(false)
   })
 
+  it("guard every family against billing, payment, account and key alerts, in English and French", () => {
+    const out = compose(JSON.parse(seed("rules.json")), JSON.parse(seed("settings.json")))
+    const term = /-subject:\(([^)]*)\)/.exec(out.guard)?.[1] ?? ""
+    for (const word of ["billing", "payment failed", "account closed", "account suspended", "subscription paused", "api key", "secret key", "facturation", "paiement échoué", "compte suspendu", "clé api", "has been paused", "has been suspended", "has been closed", "a été suspendu", "a été clôturé", "a été mis en pause"]) {
+      expect(term, word).toContain(word)
+    }
+    for (const f of out.families.filter(f => f.guard_applied)) expect(f.query!.endsWith(out.guard) && f.query!.includes("-subject:(billing OR"), f.id).toBe(true)
+  })
+
   it("contain no address, no sender and no connection name", () => {
     const text = seed("rules.json") + seed("settings.json")
     expect(text).not.toMatch(/@/)

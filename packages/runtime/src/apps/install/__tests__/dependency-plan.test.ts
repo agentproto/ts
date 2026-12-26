@@ -57,6 +57,30 @@ describe("computeInstallPlan", () => {
     expect(p.problems).toMatchObject([{ code: "cycle", path: ["@acme/a", "@acme/b", "@acme/a"], message: "Dependency cycle: @acme/a -> @acme/b -> @acme/a." }])
   })
 
+  it("an optional entry naming the app itself is a grant, not a dependency: one app in the plan, nothing optional, no problem", async () => {
+    const p = await plan({ appId: "@acme/a" }, [ref(entry("@acme/a", "1.0.0", [{ id: "@acme/a", optional: true }]))])
+    expect(p.problems).toEqual([])
+    expect(p.installable).toBe(true)
+    expect(ids(p)).toEqual(["@acme/a"])
+    expect(p.optional).toEqual([])
+    expect(p.steps[0]?.requiredBy).toEqual([])
+  })
+
+  it("an optional self entry next to a real dependency leaves the dependency planned", async () => {
+    const p = await plan({ appId: "@acme/a" }, [ref(entry("@acme/a", "1.0.0", [{ id: "@acme/a", optional: true }, { id: "@acme/base" }])), ref(entry("@acme/base", "1.0.0"))])
+    expect(p.installable).toBe(true)
+    expect(ids(p)).toEqual(["@acme/base", "@acme/a"])
+  })
+
+  it("a loop A -> B -> A stays a cycle when the self entry of A is optional", async () => {
+    const p = await plan({ appId: "@acme/a" }, [
+      ref(entry("@acme/a", "1.0.0", [{ id: "@acme/a", optional: true }, { id: "@acme/b" }])),
+      ref(entry("@acme/b", "1.0.0", [{ id: "@acme/a" }])),
+    ])
+    expect(p.installable).toBe(false)
+    expect(p.problems).toMatchObject([{ code: "cycle", path: ["@acme/a", "@acme/b", "@acme/a"] }])
+  })
+
   it("an app that requires itself is a cycle", async () => {
     const p = await plan({ appId: "@acme/a" }, [ref(entry("@acme/a", "1.0.0", [{ id: "@acme/a" }]))])
     expect(p.problems[0]).toMatchObject({ code: "cycle", path: ["@acme/a", "@acme/a"] })

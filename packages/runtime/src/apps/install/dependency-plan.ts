@@ -274,6 +274,9 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
     addRequirer(step, by, range)
     inProgress.push(found.appId)
     for (const dep of found.dependencies) {
+      // An optional entry naming the app itself is a grant to its own agents (`requires.apps[].tools`), not a
+      // dependency: it is neither planned, listed as optional nor a cycle. A non-optional one stays a cycle.
+      if (dep.optional === true && dep.id === found.appId) continue
       if (dep.optional !== true) required.add(dep.id)
       const loopAt = inProgress.indexOf(dep.id)
       if (loopAt !== -1) {

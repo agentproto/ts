@@ -29,7 +29,8 @@ export const MANIFEST: AppManifest = {
       "boundaries": [
         "File mail only — never delete, never mark read, never send",
         "Run only the queries the rules tool returns, exactly as returned",
-        "Stop and report instead of filing anything that looks like a message from a real person"
+        "Stop and report instead of filing anything that looks like a message from a real person",
+        "Never file an alert about billing, a failed payment, a suspended or closed account, a paused subscription, or a created or deleted API or secret key, even when a rule matches: leave it in the inbox and add it to `waiting`"
       ],
       "tools": [
         "mailtriage_rules_get",
