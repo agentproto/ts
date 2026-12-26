@@ -52,7 +52,7 @@ export type TelegramProofResult =
       authDate: number
       /** Epoch ms after which the proof is refused for age. */
       expiresAtMs: number
-      /** sha256 (hex) of the signed text and signature: the identity of this proof. Never the proof itself. */
+      /** sha256 (hex) of the signed text: the identity of this proof. Never the proof itself. */
       proofHash: string
     }
   | { ok: false; error: TelegramProofError }
@@ -74,6 +74,8 @@ export function verifyTelegramProof(initData: string, opts: TelegramProofOptions
   const params = new Map<string, string>()
   try {
     for (const [key, value] of new URLSearchParams(initData)) {
+      // A line break would let one signed text be split into parameters in two ways.
+      if (/[\r\n]/.test(key) || /[\r\n]/.test(value)) return { ok: false, error: "malformed" }
       if (params.has(key)) return { ok: false, error: "duplicate_parameter" }
       params.set(key, value)
     }
@@ -83,7 +85,8 @@ export function verifyTelegramProof(initData: string, opts: TelegramProofOptions
   const signature = params.get("signature")
   if (signature === undefined || !SIGNATURE_RE.test(signature)) return { ok: false, error: "missing_signature" }
   const signatureBytes = Buffer.from(signature, "base64url")
-  if (signatureBytes.length !== 64) return { ok: false, error: "missing_signature" }
+  // The last character holds 4 unused bits: 16 spellings decode to the same bytes. Only the canonical one counts.
+  if (signatureBytes.length !== 64 || signatureBytes.toString("base64url") !== signature) return { ok: false, error: "missing_signature" }
   params.delete("hash")
   params.delete("signature")
 
@@ -133,6 +136,7 @@ export function verifyTelegramProof(initData: string, opts: TelegramProofOptions
     botId: matched.botId,
     authDate,
     expiresAtMs: (authDate + PROOF_MAX_AGE_SECONDS) * 1000,
-    proofHash: createHash("sha256").update(matched.text).update("\n").update(signature).digest("hex"),
+    // The signed text alone (the bot id is in it): it names the proof whatever spelling carried the signature.
+    proofHash: createHash("sha256").update(matched.text).digest("hex"),
   }
 }

@@ -86,35 +86,51 @@ export class SecretTable {
   }
 }
 
-/** A fixed-window limiter with a budget per client and one for everybody, both bounded in memory. */
+/** A fixed-window limiter with a budget per client. Past the bound the oldest client is forgotten: a flood of identities never pushes the others into a shared budget. */
 export class RateLimiter {
   private readonly clients = new Map<string, { start: number; count: number }>()
-  private all = { start: 0, count: 0 }
   constructor(
     private readonly perClient: number,
-    private readonly overall: number,
     private readonly windowMs = 60_000,
-    private readonly maxClients = 1024,
+    private readonly maxClients = 4096,
   ) {}
 
   /** True when the call may go on. */
   take(client: string, nowMs: number): boolean {
-    if (nowMs - this.all.start >= this.windowMs) this.all = { start: nowMs, count: 0 }
-    if (this.all.count >= this.overall) return false
-    let key = client.slice(0, 64)
-    if (!this.clients.has(key) && this.clients.size >= this.maxClients) {
-      for (const [k, w] of this.clients) if (nowMs - w.start >= this.windowMs) this.clients.delete(k)
-      // Still full: unknown clients share one budget, so the table cannot grow.
-      if (this.clients.size >= this.maxClients) key = "(many)"
-    }
+    const key = client.slice(0, 64)
     let w = this.clients.get(key)
     if (w === undefined || nowMs - w.start >= this.windowMs) {
+      if (w === undefined && this.clients.size >= this.maxClients) {
+        for (const [k, c] of this.clients) if (nowMs - c.start >= this.windowMs) this.clients.delete(k)
+        while (this.clients.size >= this.maxClients) {
+          const oldest = this.clients.keys().next().value
+          if (oldest === undefined) break
+          this.clients.delete(oldest)
+        }
+      }
+      this.clients.delete(key)
       w = { start: nowMs, count: 0 }
       this.clients.set(key, w)
     }
     if (w.count >= this.perClient) return false
     w.count += 1
-    this.all.count += 1
     return true
+  }
+}
+
+/** A count per window with a ceiling: charged for refused requests only, so it can never turn a valid request away. */
+export class WindowCounter {
+  private start = 0
+  private count = 0
+  constructor(private readonly max: number, private readonly windowMs = 60_000) {}
+
+  /** Charges one; false once the ceiling is passed in this window. */
+  charge(nowMs: number): boolean {
+    if (nowMs - this.start >= this.windowMs) {
+      this.start = nowMs
+      this.count = 0
+    }
+    this.count += 1
+    return this.count <= this.max
   }
 }

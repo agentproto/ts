@@ -17,7 +17,7 @@ import type { KeyObject } from "node:crypto"
 import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
 import { verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
 import { readOwnerOpeningFromConfig, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
-import { newSecret, ProofBindings, RateLimiter, SecretTable } from "./stores.js"
+import { newSecret, ProofBindings, RateLimiter, SecretTable, WindowCounter } from "./stores.js"
 
 export { OWNER_KEY_HEADER } from "./header.js"
 export const CODE_TTL_MS = 60_000
@@ -36,7 +36,10 @@ export interface OwnerAuditEntry {
   telegramUserId?: string
   /** A fixed word, never a proof, a code or a key. */
   reason?: string
+  /** The client's address (behind a tunnel, the one the tunnel reports), sanitized. */
   ip?: string
+  /** Only on the summary line: how many refusal lines were left out. */
+  count?: number
 }
 export type OwnerAuditLogger = (entry: OwnerAuditEntry) => void
 
@@ -45,7 +48,7 @@ export function defaultOwnerAuditLogger(entry: OwnerAuditEntry): void {
   const appId = entry.appId !== undefined && /^[a-z0-9@][a-z0-9._/-]{0,127}$/.test(entry.appId) ? entry.appId : entry.appId === undefined ? "(none)" : "(unprintable)"
   console.error(
     `owner-opening: ${entry.ok ? "ok" : "denied"} route=${entry.route} appId=${appId} telegramUserId=${entry.telegramUserId ?? "(none)"} ` +
-      `ip=${/^[0-9a-fA-F:.]{1,45}$/.test(entry.ip ?? "") ? entry.ip : "(unknown)"}${entry.reason ? ` reason=${entry.reason}` : ""}`,
+      `ip=${/^[0-9a-fA-F:.]{1,45}$/.test(entry.ip ?? "") ? entry.ip : "(unknown)"}${entry.reason ? ` reason=${entry.reason}` : ""}${entry.count !== undefined ? ` count=${entry.count}` : ""}`,
   )
 }
 
@@ -63,8 +66,8 @@ export interface OwnerOpeningDeps {
   audit?: OwnerAuditLogger
   /** Test seam: only code that builds the service can set it; no setting or environment variable reaches it. */
   telegramPublicKey?: KeyObject
-  /** Per client and overall, per minute. Default 20 and 120. */
-  postLimits?: { perClient: number; overall: number }
+  /** Per minute: the POSTs per client (default 20), and the refused POSTs overall (default 3000), a cost guard that never turns a valid request away. */
+  postLimits?: { perClient: number; refusedOverall: number }
 }
 
 export type ExchangeResult =
@@ -87,6 +90,8 @@ export interface OwnerOpening {
   /** The full per-call check: the key, then everything that can withdraw access, read afresh. */
   checkKey(key: string, appId: string): Promise<KeyCheck>
   audit: OwnerAuditLogger
+  /** Charges one refused POST to the overall budget; false once it is spent (the route then answers 429 for refusals only). */
+  chargeRefusal(): boolean
   postLimiter: RateLimiter
   pageLimiter: RateLimiter
   now(): number
@@ -99,7 +104,30 @@ export function ownerOpensTool(_appId: string, _tool: string, _args: Record<stri
 
 export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const now = deps.now ?? Date.now
-  const audit = deps.audit ?? defaultOwnerAuditLogger
+  const sink = deps.audit ?? defaultOwnerAuditLogger
+  // A flood of refused requests must not fill the disk: openings are always written; refusals are capped per minute, a client's
+  // "rate_limited" is written once per window, and one summary line says how many were left out.
+  const MAX_REFUSAL_LINES = 60
+  const win = { start: 0, lines: 0, left: 0, limited: new Set<string>() }
+  const audit: OwnerAuditLogger = entry => {
+    if (entry.ok) return sink(entry)
+    const t = now()
+    if (t - win.start >= 60_000) {
+      if (win.left > 0) sink({ ok: false, route: "summary", reason: "refusals_not_logged", count: win.left })
+      win.start = t
+      win.lines = 0
+      win.left = 0
+      win.limited.clear()
+    }
+    if (entry.reason === "rate_limited") {
+      const who = entry.ip ?? "(unknown)"
+      if (win.limited.has(who) || win.limited.size >= 1024) { win.left += 1; return }
+      win.limited.add(who)
+    }
+    if (win.lines >= MAX_REFUSAL_LINES) { win.left += 1; return }
+    win.lines += 1
+    sink(entry)
+  }
   const reader = deps.readSetting ?? readOwnerOpeningFromConfig
   /** A reader that fails reads as "invalid", which closes every check. */
   const readSetting = async (): Promise<OwnerOpeningSetting> => {
@@ -112,8 +140,9 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const bindings = new ProofBindings()
   const codes = new SecretTable(512)
   const keys = new SecretTable(1024)
-  const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20, deps.postLimits?.overall ?? 120)
-  const pageLimiter = new RateLimiter(120, 1200)
+  const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20)
+  const pageLimiter = new RateLimiter(120)
+  const refusals = new WindowCounter(deps.postLimits?.refusedOverall ?? 3000)
 
   /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once the setting is read. */
   function evaluate(setting: OwnerOpeningSetting, telegramUserId: string, appIdIn: string): { ok: true; appId: string } | { ok: false; refusal: AccessRefusal } {
@@ -206,6 +235,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       return { ok: true, appId: verdict.appId, telegramUserId: grant.telegramUserId }
     },
     audit,
+    chargeRefusal: () => refusals.charge(now()),
     postLimiter,
     pageLimiter,
     now,

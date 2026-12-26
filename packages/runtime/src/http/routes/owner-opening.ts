@@ -53,12 +53,26 @@ export function ownerOpeningFor(host: OwnerOpeningHost): OwnerOpening | undefine
   return svc
 }
 
+const ADDRESS_RE = /^[0-9a-fA-F:.]{1,45}$/
+const isLoopbackPeer = (addr: string | undefined): boolean => addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1"
+/**
+ * The address of the client, for the limiter and the audit. Behind a tunnel the peer is loopback and the tunnel writes the headers: the
+ * connecting address it names, else the LAST value of `x-forwarded-for` (the one the tunnel appended; the first is the caller's own words).
+ * A peer that is not loopback is taken as it is, whatever it sends. Always plain address characters.
+ */
 const clientOf = (req: IncomingMessage): string => {
-  const fwd = req.headers["x-forwarded-for"]
-  const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim()
-  return first || req.socket.remoteAddress || "(unknown)"
+  const peer = req.socket.remoteAddress
+  if (isLoopbackPeer(peer)) {
+    const cf = req.headers["cf-connecting-ip"]
+    const one = (Array.isArray(cf) ? cf[0] : cf)?.trim()
+    if (one && ADDRESS_RE.test(one)) return one
+    const fwd = req.headers["x-forwarded-for"]
+    const last = (Array.isArray(fwd) ? fwd[fwd.length - 1] : fwd)?.split(",").pop()?.trim()
+    if (last && ADDRESS_RE.test(last)) return last
+  }
+  return peer && ADDRESS_RE.test(peer) ? peer : "(unknown)"
 }
-const ipOf = (req: IncomingMessage): string | undefined => req.socket.remoteAddress ?? undefined
+const ipOf = clientOf
 
 const decode = (raw: string): string | undefined => {
   try {
@@ -100,13 +114,13 @@ export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMe
 
 function pageRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string, rest: string | undefined, head: boolean): true {
   if (!svc.pageLimiter.take(clientOf(req), svc.now())) {
-    svc.audit({ ok: false, route: "page", appId, reason: "rate_limited", ...(ipOf(req) ? { ip: ipOf(req)! } : {}) })
+    svc.audit({ ok: false, route: "page", appId, reason: "rate_limited", ip: ipOf(req) })
     return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
   }
   // The sub-path follows the segment rules of `ui.remote.page` (a percent-escape is never decoded, so it fails them); the page does not say whether the app exists.
   const segments = parseOpenSubpath(rest)
   if (segments === undefined) {
-    svc.audit({ ok: false, route: "page", appId, reason: "bad_page_path", ...(ipOf(req) ? { ip: ipOf(req)! } : {}) })
+    svc.audit({ ok: false, route: "page", appId, reason: "bad_page_path", ip: ipOf(req) })
     return json(res, 400, { ok: false, error: "bad_page_path" })
   }
   const prefix = resolvePublicBase(req.headers).pathPrefix
@@ -148,7 +162,20 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
   var msg = document.getElementById("msg");
   var say = function (t) { msg.textContent = t; };
-  var TEXT = {
+  var fr = /^fr/i.test(navigator.language || "");
+  document.documentElement.lang = fr ? "fr" : "en";
+  var TEXT = fr ? {
+    opening: "Ouverture…",
+    no_proof: "Ouvrez cette page depuis la discussion dans Telegram.",
+    proof_invalid: "Cette ouverture n'a pas pu être vérifiée. Rouvrez l'app depuis la discussion.",
+    proof_bound: "Cette ouverture a déjà servi pour une autre app. Rouvrez cette app depuis la discussion.",
+    no_access: "Ce compte Telegram n'a pas accès à cette app.",
+    app_unknown: "Cette app n'est pas installée sur l'hôte.",
+    app_refused: "Cette app ne peut pas être ouverte depuis une discussion.",
+    rate_limited: "Trop de tentatives. Attendez une minute, puis rouvrez l'app depuis la discussion.",
+    down: "L'hôte ne répond pas. Réessayez dans un instant."
+  } : {
+    opening: "Opening…",
     no_proof: "Open this page from the chat in Telegram.",
     proof_invalid: "This opening could not be verified. Open the app again from the chat.",
     proof_bound: "This opening was already used for another app. Open this app again from the chat.",
@@ -158,6 +185,7 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
     rate_limited: "Too many attempts. Wait a minute, then open the app again from the chat.",
     down: "The host did not answer. Try again in a moment."
   };
+  say(TEXT.opening);
   var raw = location.hash.charAt(0) === "#" ? location.hash.slice(1) : location.hash;
   try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
   var data = null;
@@ -182,7 +210,7 @@ type PostGate = { ok: true; body: Record<string, unknown> } | { ok: false }
 /** What both POSTs check first: same origin, JSON, the rate limit, a body of at most 16 KB. Answers the refusal itself. */
 async function postGate(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, route: string, appId: string): Promise<PostGate> {
   const refuse = (status: number, error: string, extra: Record<string, string> = {}): PostGate => {
-    svc.audit({ ok: false, route, appId, reason: error, ...(ipOf(req) ? { ip: ipOf(req)! } : {}) })
+    svc.audit({ ok: false, route, appId, reason: error, ip: ipOf(req) })
     json(res, status, { ok: false, error }, extra)
     return { ok: false }
   }
@@ -199,17 +227,24 @@ async function postGate(svc: OwnerOpening, req: IncomingMessage, res: ServerResp
   return { ok: true, body: body as Record<string, unknown> }
 }
 
+/** A refusal is charged to the overall budget; once it is spent the answer is a plain 429. A request that succeeded is never charged and never turned away. */
+function refused(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, status: number, body: unknown, appId: string): true {
+  if (svc.chargeRefusal()) return json(res, status, body)
+  svc.audit({ ok: false, route: "post", appId, reason: "rate_limited", ip: ipOf(req) })
+  return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
+}
+
 const EXCHANGE_STATUS = { proof_invalid: 401, no_access: 403, app_unknown: 404, app_refused: 403, proof_bound: 403, busy: 503 } as const
 
 async function exchangeRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
   const gate = await postGate(svc, req, res, "exchange", appId)
   if (!gate.ok) return true
   if (typeof gate.body.initData !== "string") {
-    svc.audit({ ok: false, route: "exchange", appId, reason: "bad_request", ...(ipOf(req) ? { ip: ipOf(req)! } : {}) })
+    svc.audit({ ok: false, route: "exchange", appId, reason: "bad_request", ip: ipOf(req) })
     return json(res, 400, { ok: false, error: "bad_request" })
   }
   const out = await svc.exchange(gate.body.initData, appId, ipOf(req))
-  if (!out.ok) return json(res, EXCHANGE_STATUS[out.error], { ok: false, error: out.error })
+  if (!out.ok) return refused(svc, req, res, EXCHANGE_STATUS[out.error], { ok: false, error: out.error }, appId)
   return json(res, 200, { ok: true, code: out.code, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
 }
 
@@ -217,11 +252,11 @@ async function keyRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResp
   const gate = await postGate(svc, req, res, "key", appId)
   if (!gate.ok) return true
   if (typeof gate.body.code !== "string") {
-    svc.audit({ ok: false, route: "key", appId, reason: "bad_request", ...(ipOf(req) ? { ip: ipOf(req)! } : {}) })
+    svc.audit({ ok: false, route: "key", appId, reason: "bad_request", ip: ipOf(req) })
     return json(res, 400, { ok: false, error: "bad_request" })
   }
   const out = await svc.redeem(gate.body.code, appId, ipOf(req))
-  if (!out.ok) return json(res, out.error === "code_invalid" ? 401 : 403, { ok: false, error: out.error })
+  if (!out.ok) return refused(svc, req, res, out.error === "code_invalid" ? 401 : 403, { ok: false, error: out.error }, appId)
   return json(res, 200, { ok: true, key: out.key, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
 }
 
@@ -238,7 +273,7 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   if (appId === undefined) return json(res, 400, { ok: false, error: "bad_request" })
   const svc = ownerOpeningFor(host)
   const refuse = (status: number, error: string, appIdForLog: string): true => {
-    svc?.audit({ ok: false, route: "call", appId: appIdForLog, reason: error, ...(ipOf(req) ? { ip: ipOf(req)! } : {}) })
+    svc?.audit({ ok: false, route: "call", appId: appIdForLog, reason: error, ip: ipOf(req) })
     return json(res, status, { ok: false, error })
   }
   if (!svc || typeof raw !== "string") return refuse(401, "owner_key_expired", appId)

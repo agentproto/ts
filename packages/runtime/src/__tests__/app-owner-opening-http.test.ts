@@ -72,7 +72,7 @@ describe("AIP-53 owner opening — HTTP surface", () => {
       ...extra,
     } as never)
 
-  async function withServer(fn: (base: string) => Promise<void>, extra: Partial<RuntimeHttpServerOptions> = {}, limits = { perClient: 100, overall: 1000 }): Promise<void> {
+  async function withServer(fn: (base: string) => Promise<void>, extra: Partial<RuntimeHttpServerOptions> = {}, limits = { perClient: 100, refusedOverall: 100000 }): Promise<void> {
     dir = await mkdtemp(join(tmpdir(), "agentproto-owner-opening-"))
     setting.value = on()
     audit = []
@@ -180,14 +180,16 @@ describe("AIP-53 owner opening — HTTP surface", () => {
         const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html)![1]!
         const cfgText = /<script type="application\/json" id="cfg">([\s\S]*?)<\/script>/.exec(html)![1]!
         const initData = proof()
-        const run = async (hash: string, reply: () => Promise<unknown>) => {
+        const run = async (hash: string, reply: () => Promise<unknown>, language = "en-US") => {
           const seen: Array<{ url: string; body: string; hashAtCall: string }> = []
           const loc = { hash, pathname: `/apps/${A}/open/telegram`, search: "", replaced: undefined as string | undefined, replace(u: string) { this.replaced = u } }
-          const msg = { textContent: "Opening…" }
+          const msg = { textContent: "" }
+          const documentElement = { lang: "en" }
           const ctx: Record<string, unknown> = {
             location: loc,
             history: { replaceState: (_s: unknown, _t: string, url: string) => { loc.hash = ""; expect(url).toBe(`/apps/${A}/open/telegram`) } },
-            document: { getElementById: (id: string) => (id === "cfg" ? { textContent: cfgText } : msg) },
+            document: { documentElement, getElementById: (id: string) => (id === "cfg" ? { textContent: cfgText } : msg) },
+            navigator: { language },
             fetch: (url: string, init: { body: string }) => { seen.push({ url, body: init.body, hashAtCall: loc.hash }); return reply() },
             URLSearchParams, JSON, encodeURIComponent, Promise, console,
           }
@@ -195,7 +197,7 @@ describe("AIP-53 owner opening — HTTP surface", () => {
           for (const name of ["localStorage", "sessionStorage", "indexedDB", "caches"]) Object.defineProperty(ctx, name, { get() { throw new Error(`the page touched ${name}`) } })
           vm.runInNewContext(script, ctx)
           await new Promise(r => setTimeout(r, 5))
-          return { seen, loc, msg }
+          return { seen, loc, msg, documentElement }
         }
         const ok = await run(`#tgWebAppData=${enc(initData)}&tgWebAppVersion=8`, async () => ({ status: 200, json: async () => ({ ok: true, code: "aoc_abc-123" }) }))
         expect(ok.seen).toHaveLength(1)
@@ -207,6 +209,14 @@ describe("AIP-53 owner opening — HTTP surface", () => {
         expect(ok.loc.replaced).not.toContain(enc(initData))
         expect(ok.loc.replaced).not.toContain("signature")
         expect(ok.loc.replaced).not.toContain("tgWebAppData")
+
+        const fr = await run("", async () => { throw new Error("must not call") }, "fr-CA")
+        expect(fr.documentElement.lang).toBe("fr")
+        expect(fr.msg.textContent).toBe("Ouvrez cette page depuis la discussion dans Telegram.")
+        const frDown = await run(`#tgWebAppData=${enc(initData)}`, async () => { throw new Error("network") }, "fr")
+        expect(frDown.msg.textContent).toBe("L'hôte ne répond pas. Réessayez dans un instant.")
+        const en = await run("", async () => { throw new Error("must not call") }, "de-DE")
+        expect(en.documentElement.lang).toBe("en")
 
         const noProof = await run("", async () => { throw new Error("must not call") })
         expect(noProof.seen).toHaveLength(0)
@@ -374,25 +384,58 @@ describe("AIP-53 owner opening — HTTP surface", () => {
       })
     })
 
-    it("limits the POSTs per client", async () => {
+    it("limits the POSTs per client, by the address the tunnel reports and not by what the caller writes", async () => {
       await withServer(async base => {
         const path = `/apps/${A}/open/telegram/exchange`
         const statuses: number[] = []
         for (let i = 0; i < 5; i++) statuses.push((await post(base, path, { initData: "garbage" })).status)
         expect(statuses).toEqual([401, 401, 401, 429, 429])
-        const other = await post(base, path, { initData: "garbage" }, { "x-forwarded-for": "198.51.100.9" })
-        expect(other.status).toBe(401)
         expect((await post(base, path, { initData: "garbage" })).headers.get("retry-after")).toBe("60")
-      }, {}, { perClient: 3, overall: 1000 })
+        // Another client (the tunnel's connecting address) has its own budget.
+        expect((await post(base, path, { initData: "garbage" }, { "cf-connecting-ip": "198.51.100.9" })).status).toBe(401)
+        // A spoofed first `x-forwarded-for` value buys nothing: the last one is the tunnel's.
+        for (const spoof of ["1.1.1.1", "2.2.2.2", "3.3.3.3"]) {
+          expect((await post(base, path, { initData: "garbage" }, { "x-forwarded-for": `${spoof}, 203.0.113.7` })).status).toBe(429)
+        }
+      }, {}, { perClient: 3, refusedOverall: 100000 })
     })
 
-    it("limits the POSTs overall", async () => {
+    it("after a flood of refused requests from many clients, a valid listed proof still opens", async () => {
       await withServer(async base => {
         const path = `/apps/${A}/open/telegram/exchange`
-        expect((await post(base, path, { initData: "g" }, { "x-forwarded-for": "198.51.100.1" })).status).toBe(401)
-        expect((await post(base, path, { initData: "g" }, { "x-forwarded-for": "198.51.100.2" })).status).toBe(401)
-        expect((await post(base, path, { initData: "g" }, { "x-forwarded-for": "198.51.100.3" })).status).toBe(429)
-      }, {}, { perClient: 10, overall: 2 })
+        for (let i = 0; i < 40; i++) await post(base, path, { initData: "garbage" }, { "cf-connecting-ip": `198.51.100.${i + 1}` })
+        // The overall budget for refusals (5) is spent: more refusals are a plain 429 ...
+        const more = await post(base, path, { initData: "garbage" }, { "cf-connecting-ip": "198.51.100.200" })
+        expect(more.status).toBe(429)
+        // ... and a valid proof, from a client of its own, is not turned away.
+        const ok = await post(base, path, { initData: proof() }, { "cf-connecting-ip": "192.0.2.10" })
+        expect(ok.status).toBe(200)
+        const { code } = (await ok.json()) as { code: string }
+        expect((await post(base, `/apps/${A}/open/telegram/key`, { code }, { "cf-connecting-ip": "192.0.2.10" })).status).toBe(200)
+      }, {}, { perClient: 10, refusedOverall: 5 })
+    })
+
+    it("does not limit the static page overall, and audits the client's address, one rate_limited line per client", async () => {
+      await withServer(async base => {
+        for (let i = 0; i < 150; i++) expect((await fetch(`${base}/apps/${A}/open/telegram`, { headers: { "cf-connecting-ip": `198.51.100.${(i % 250) + 1}` } })).status).toBe(200)
+        const path = `/apps/${A}/open/telegram/exchange`
+        for (let i = 0; i < 10; i++) await post(base, path, { initData: "garbage" }, { "cf-connecting-ip": "198.51.100.77" })
+        const limited = audit.filter(e => e.reason === "rate_limited")
+        expect(limited).toHaveLength(1)
+        expect(limited[0]!.ip).toBe("198.51.100.77")
+        expect(audit.every(e => e.ip === undefined || e.ip === "198.51.100.77" || e.ip === "203.0.113.7" || /^198\.51\.100\./.test(e.ip))).toBe(true)
+      }, {}, { perClient: 2, refusedOverall: 100000 })
+    })
+
+    it("caps the refusal lines and says how many were left out; openings are always written", async () => {
+      await withServer(async base => {
+        const path = `/apps/${A}/open/telegram/exchange`
+        for (let i = 0; i < 90; i++) await post(base, path, { initData: "garbage" }, { "cf-connecting-ip": `198.51.100.${(i % 200) + 1}` })
+        expect(audit.filter(e => !e.ok)).toHaveLength(60)
+        const ok = await post(base, path, { initData: proof() }, { "cf-connecting-ip": "192.0.2.10" })
+        expect(ok.status).toBe(200)
+        expect(audit.at(-1)).toMatchObject({ ok: true, route: "exchange", ip: "192.0.2.10" })
+      }, {}, { perClient: 100, refusedOverall: 100000 })
     })
 
     it("refuses an isolated app on every route of the owner opening", async () => {
@@ -424,6 +467,19 @@ describe("AIP-53 owner opening — HTTP surface", () => {
             const res = await fetch(url, { method, headers, ...(method === "GET" ? {} : { body: "{}" }) })
             expect(res.status, `${method} ${path} (${how})`).toBe(401)
           }
+        }
+        expect(dispatched).toEqual([])
+      })
+    })
+
+    it("a live key reaches nothing through an odd spelling of the tool-call path", async () => {
+      await withServer(async base => {
+        const key = await openKey(base)
+        for (const path of [`/apps/${A}/x/tool-call`, `/apps/${enc(A)}/x/tool-call`, `/apps//acme/notes/tool-call`, `//apps/${A}/tool-call`, `/apps/${A}//tool-call`, `/apps/${A}/tool-call/`, `/apps/${A}/tool-call/x`, `/apps/${A}%2Ftool-call`, `/apps/${enc(A)}%2Ftool-call`, `/apps/${A}/ui/../tool-call`, `/apps/@acme%2fnotes/tool-call`]) {
+          const res = await fetch(`${base}${path}`, { method: "POST", headers: { ...FORWARDED, "content-type": "application/json", "x-agentproto-owner-key": key }, body: JSON.stringify({ tool: "notes_list" }) })
+          // Over a tunnel the gate asks for the bearer; at worst the route itself answers host_only. Never a tool.
+          expect([401, 403, 404], path).toContain(res.status)
+          if (res.status === 403) expect(((await res.json()) as { error: string }).error, path).toBe("host_only")
         }
         expect(dispatched).toEqual([])
       })

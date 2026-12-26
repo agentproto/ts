@@ -66,6 +66,35 @@ describe("Telegram Ed25519 proof", () => {
     expect(verifyTelegramProof(`${good}&signature=${sig}`, opts)).toEqual({ ok: false, error: "duplicate_parameter" })
   })
 
+  it("gives one hash to a proof whatever the spelling of its signature: the 16 spellings of the last character are refused but the canonical one, and the hash is of the signed text", () => {
+    const initData = signProof(proofFields({ authDate: at(1) }), BOT, keys)
+    const canonical = new URLSearchParams(initData).get("signature")!
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    const last = alphabet.indexOf(canonical[canonical.length - 1]!)
+    const spellings = Array.from({ length: 16 }, (_, i) => canonical.slice(0, -1) + alphabet[(last & ~15) | i])
+    expect(new Set(spellings).size).toBe(16)
+    expect(spellings).toContain(canonical)
+    // All 16 decode to the same 64 bytes.
+    expect(new Set(spellings.map(sp => Buffer.from(sp, "base64url").toString("hex"))).size).toBe(1)
+    const hashes = new Set<string>()
+    for (const sp of spellings) {
+      const p = new URLSearchParams(initData)
+      p.set("signature", sp)
+      const r = verifyTelegramProof(p.toString(), opts)
+      if (sp === canonical) expect(r.ok).toBe(true)
+      else expect(r, sp).toEqual({ ok: false, error: "missing_signature" })
+      if (r.ok) hashes.add(r.proofHash)
+    }
+    expect(hashes.size).toBe(1)
+  })
+
+  it("refuses a parameter whose key or value holds a line break", () => {
+    for (const [key, value] of [["extra", "a\nb=c"], ["ex\ntra", "x"], ["extra", "a\rb"]] as const) {
+      const fields = { ...proofFields({ authDate: at(1) }), [key]: value }
+      expect(verifyTelegramProof(signProof(fields, BOT, keys), opts), JSON.stringify([key, value])).toEqual({ ok: false, error: "malformed" })
+    }
+  })
+
   it("refuses a proof with no signature (there is no HMAC fallback), a short one, and malformed input", () => {
     const withHash = new URLSearchParams(proofFields({ authDate: at(1) }))
     withHash.set("hash", "a".repeat(64))
