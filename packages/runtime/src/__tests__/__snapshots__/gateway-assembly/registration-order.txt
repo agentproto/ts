@@ -93,7 +93,7 @@ registerConversationTools: conversation_open, conversation_turn, conversation_cl
 registerAppTools > registerAppInstallTool: app_install
 registerAppTools > registerInstallPlanTools: app_install_plan, app_install_plan_apply
 registerAppTools > registerAppProvisionTool: app_provision
-registerAppTools: app_resync, app_updates
+registerAppTools > registerAppUpdateTools: app_resync, app_updates
 registerAppTools > registerBuiltinTool: app_list
 registerAppTools: app_run, app_status, app_stop, app_apply, app_unapply
 registerAppTools > registerBuiltinTool: app_list_applied

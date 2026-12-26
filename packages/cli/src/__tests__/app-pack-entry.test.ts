@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
@@ -115,6 +116,17 @@ describe("app pack --release --entry", () => {
     expect(entry.source.version).toBe("2.0.1")
     expect(entry.source.size).toBe((await stat(bundle)).size)
     expect(entry.source.sha256).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("writes the sum of the whole .agentapp file, which is not the manifest digest", async () => {
+    const root = await mktmp()
+    const outDir = join(root, "dist")
+    const res = await runPack([await buildFixture(root), "--release", "--entry", "--out", outDir])
+    expect(res.code).toBe(0)
+    const entry = JSON.parse(await readFile(join(outDir, "shop-app-2.0.1.entry.json"), "utf8"))
+    const whole = createHash("sha256").update(await readFile(join(outDir, "shop-app-2.0.1.agentapp"))).digest("hex")
+    expect(entry.source.archiveSha256).toBe(whole)
+    expect(entry.source.archiveSha256).not.toBe(entry.source.sha256)
   })
 
   it("copies the minimum agentproto release, and refuses one that is not a release", async () => {
@@ -231,6 +243,7 @@ describe("app pack --entry paid options (experimental)", () => {
     expect(entry.entitlement).toEqual({ required: true, purchaseUrl: buy })
     expect(entry.releasedAt).toBe("2026-12-01")
     expect(entry.license).toEqual({ kind: "paid" })
+    expect(entry.source.archiveSha256).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it.each([

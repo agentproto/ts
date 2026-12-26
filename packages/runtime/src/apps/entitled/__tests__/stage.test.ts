@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
@@ -83,7 +84,8 @@ describe("stageEntitledApp", () => {
   })
 
   const listing = (url: string = PACKAGE, sha = sha256): PublisherCatalog =>
-    catalogOf([acme], { entries: [paidEntry({ source: { kind: "agentapp", url, sha256: sha, version: "2.0.0" } })] })
+    catalogOf([acme], { entries: [paidEntry({ source: { kind: "agentapp", url, sha256: sha, version: "2.0.0", archiveSha256: fileSha() } })] })
+  const fileSha = () => createHash("sha256").update(bundle).digest("hex")
   const stage = (catalog: PublisherCatalog = listing()) => stageEntitledApp({ appsDir, appId: APP, catalog }, { store, fetchImpl })
   const bearer = `Bearer ${token}`
   const sent = () => seen.map(s => [s.url, s.authorization === bearer ? "entitlement" : s.authorization])
@@ -192,6 +194,26 @@ describe("stageEntitledApp", () => {
     expect(await readdir(appsDir)).toEqual([])
   })
 
+  it("a file that is not the listed one is refused before it is opened, paid or free", async () => {
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => fetchImpl(new URL(url), init))
+    const catalog = listing()
+    // Not even an archive: opening it would fail with another message.
+    bundle = Buffer.from("not the listed file")
+    for (const c of [catalog, free(catalog)]) {
+      await expect(stage(c)).rejects.toThrow(/but the file is [0-9a-f]{64}\. It was not opened, and nothing was installed/)
+      expect(await readdir(appsDir)).toEqual([])
+    }
+  })
+
+  it("a paid package without archiveSha256 is not even asked for; a free one is, as before", async () => {
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => fetchImpl(new URL(url), init))
+    const catalog = listing()
+    const without = { ...catalog, entries: catalog.entries.map(e => ({ ...e, source: { kind: "agentapp" as const, url: PACKAGE, sha256, version: "2.0.0" } })) }
+    await expect(stage(without)).rejects.toThrow(/gives no archiveSha256/)
+    expect([seen, existsSync(appsDir)]).toEqual([[], false])
+    expect((await stage(free(without))).ok).toBe(true)
+  })
+
   /** The app is listed for free: the same package, asked for without an entitlement. */
   const free = (catalog: PublisherCatalog): PublisherCatalog => ({ ...catalog, entries: catalog.entries.map(({ entitlement: _paid, ...entry }) => entry) })
 
@@ -222,7 +244,9 @@ describe("stageEntitledApp", () => {
     routes["https://cdn.example/x?signature=s3cret"] = { status }
     const err = await stage().catch((e: unknown) => e)
     expect(err).toBeInstanceOf(DownloadRefusedError)
-    expect(err).toMatchObject({ status, url: PACKAGE, message: `download of ${PACKAGE} failed: HTTP ${status}` })
+    expect(err).toMatchObject({ status, url: PACKAGE, message: expect.stringContaining(`download of ${PACKAGE} failed: HTTP ${status}. The publisher did not accept the entitlement`) })
+    expect(String(err)).not.toMatch(/s3cret|cdn\.example/)
+    expect(await store.readToken(APP)).toEqual({ status: "ok", token })
     expect(await readdir(appsDir)).toEqual([])
   })
 

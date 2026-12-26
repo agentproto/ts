@@ -1,7 +1,8 @@
 /**
  * EXPERIMENTAL. The paid-catalog members of an existing catalog document
  * (`agentproto catalog build --base`): the publisher's public keys, the
- * address of the latest covered version, and the showcases among `entries`.
+ * address of the latest covered version, the address that refreshes an
+ * entitlement, and the showcases among `entries`.
  * They are carried as they were written, after being checked; a member that
  * cannot be read fails the build instead of being dropped without a word.
  *
@@ -20,12 +21,16 @@ import {
 export interface BaseExtras {
   keys?: unknown[]
   latestCoveredUrl?: string
+  entitlementRefreshUrl?: string
 }
 
 const KEY_MEMBERS: ReadonlySet<string> = new Set(["keyId", "publicKey"])
 
 /** Check and return the `keys` and `latestCoveredUrl` of a base document. */
-export function readBaseExtras(path: string, doc: { keys?: unknown; latestCoveredUrl?: unknown }): BaseExtras {
+export function readBaseExtras(
+  path: string,
+  doc: { keys?: unknown; latestCoveredUrl?: unknown; entitlementRefreshUrl?: unknown },
+): BaseExtras {
   const out: BaseExtras = {}
   if (doc.keys !== undefined) {
     if (!Array.isArray(doc.keys)) throw new Error(`base catalog ${path}: keys must be a list`)
@@ -49,6 +54,15 @@ export function readBaseExtras(path: string, doc: { keys?: unknown; latestCovere
       throw new Error(`base catalog ${path}: latestCoveredUrl must be an https address in its normalised form`)
     }
     out.latestCoveredUrl = doc.latestCoveredUrl
+  }
+  if (doc.entitlementRefreshUrl !== undefined) {
+    if (
+      typeof doc.entitlementRefreshUrl !== "string" ||
+      normalizeCatalogUrl(doc.entitlementRefreshUrl) !== doc.entitlementRefreshUrl
+    ) {
+      throw new Error(`base catalog ${path}: entitlementRefreshUrl must be an https address in its normalised form`)
+    }
+    out.entitlementRefreshUrl = doc.entitlementRefreshUrl
   }
   return out
 }

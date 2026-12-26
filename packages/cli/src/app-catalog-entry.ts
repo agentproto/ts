@@ -44,6 +44,10 @@ export interface CatalogEntryInput {
   sha256: string
   /** Size in bytes of the `.agentapp` file. */
   size: number
+  /** SHA-256 (hex) of the whole `.agentapp` file, so a reader can check the
+   *  archive before opening it. The aggregate above does not cover file names.
+   *  Required when `paid` is set. */
+  archiveSha256?: string
   /** Store listing (APP.md `store:` block, see app-store-listing.ts). Its
    *  `icon` / `publisher` win over the plain fields above. */
   listing?: ListingFields
@@ -87,6 +91,7 @@ export function buildCatalogEntry(input: CatalogEntryInput): AppCatalogEntry {
       sha256: input.sha256,
       version: input.version,
       size: input.size,
+      ...(input.archiveSha256 !== undefined ? { archiveSha256: input.archiveSha256 } : {}),
     },
   }
   const parsed = AppCatalogEntrySchema.safeParse(entry)

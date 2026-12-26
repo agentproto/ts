@@ -4,6 +4,7 @@
  * `agentproto app install <dir|url|file.agentapp|appId> [--ref] [--subdir] [--sha] [--sha256] [--allow-build] [--data-dir] [--repoint]`
  * `agentproto app resync <appId>`
  * `agentproto app catalog [--refresh] [--json]`
+ * `agentproto app license add <appId> [<source>]`
  * `agentproto app uninstall <appId> [--json]`
  * `agentproto app update [<appId>] [--dry-run] [--json]`
  * `agentproto app store [--print]`
@@ -26,6 +27,7 @@
  * daemon's `app_*` tools.
  */
 
+import { createHash } from "node:crypto"
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -61,6 +63,9 @@ import { hostRelease } from "../util/host-release.js"
 import { buildCatalogEntry, bundleReleaseAssetUrl, catalogSlug } from "../app-catalog-entry.js"
 import { catalogDependencies, normalizeCatalogUrl, parseReleaseDate, type AppCatalogDependency } from "@agentproto/runtime/app-catalog"
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
+import type { PaidAppCatalog } from "@agentproto/runtime/app-license"
+import { plain } from "../util/plain-text.js"
+import type { LicenseRequest } from "./app-license.js"
 import { openInBrowser } from "../lib/open-browser.js"
 
 const USAGE = `agentproto app — package, unpack, install, serve, build, or dev an agentproto app
@@ -74,6 +79,8 @@ Usage:
   agentproto app unpack <file.agentapp> [--dir <outDir>] [--json]
   agentproto app install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--sha <commit>]
                          [--sha256 <digest>] [--allow-build] [--data-dir <path>] [--repoint]
+                         [--license <file|https url|-> [--catalog <url>] [--trust-publisher <fingerprint>]]
+  agentproto app license add <appId> [<file|https url|->] [--catalog <url>] [--trust-publisher <fingerprint>]
   agentproto app resync <appId>
   agentproto app catalog [--refresh] [--json]
   agentproto app setup <appId> [--only <id>] [--force] [--dry-run] [--yes] [--answer <id>=<v>] [--decline <id>]
@@ -194,6 +201,15 @@ install:
   --repoint (local dir only) lets an <appDir> inside a linked git worktree
   replace an install whose dir still exists. Without it that is refused:
   the worktree goes away with its branch and would break the app.
+  --license <file|https url|-> (paid app, by its id; experimental) records the
+  license, then installs. Prefer a file, or - for a hidden prompt or a pipe:
+  what you type in the command stays in your shell history. Run
+  \`agentproto app license --help\` for --catalog and --trust-publisher.
+
+license:
+  Record the license of a paid app without installing it (experimental). It is
+  kept in ~/.agentproto/entitlements and stays when the app is uninstalled. Run
+  \`agentproto app license --help\` for the details.
 
 resync:
   Ask the running daemon to re-check an app installed from git or a
@@ -299,6 +315,11 @@ export async function runApp(args: readonly string[]): Promise<number> {
     // By position: a secret may itself be named like the verb.
     return runAppSecret(args.filter((_, i) => i !== args.indexOf(subVerb)))
   }
+  if (subVerb === "license") {
+    // Loaded on demand, like `secret`.
+    const { runAppLicense } = await import("./app-license.js")
+    return runAppLicense(args.filter((_, i) => i !== args.indexOf(subVerb)))
+  }
   if (subVerb === "update") {
     return runAppUpdate(args.filter((a) => a !== subVerb))
   }
@@ -349,6 +370,9 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       sha256: { type: "string" },
       "allow-build": { type: "boolean" },
       repoint: { type: "boolean" },
+      license: { type: "string" },
+      catalog: { type: "string" },
+      "trust-publisher": { type: "string" },
     },
   })
 
@@ -376,6 +400,32 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
   const sha256Arg = typeof values.sha256 === "string" ? values.sha256 : undefined
   const allowBuild = values["allow-build"] === true
   const repoint = values.repoint === true
+
+  if (values.license !== undefined || values.catalog !== undefined || values["trust-publisher"] !== undefined) {
+    const problem =
+      values.license === undefined
+        ? "--catalog and --trust-publisher go with --license."
+        : [values.license, values.catalog, values["trust-publisher"]].some((v) => v !== undefined && (typeof v !== "string" || v.trim() === ""))
+          ? "--license, --catalog and --trust-publisher need a value."
+          : !looksLikeAppId(appDirArg)
+            ? "--license goes with the id of a paid app, like @acme/reports."
+            : [refArg, subdirArg, shaArg, sha256Arg].some((v) => v !== undefined) || allowBuild || repoint
+              ? "--license only goes with --catalog, --trust-publisher and --data-dir."
+              : undefined
+    if (problem !== undefined) {
+      process.stderr.write(`agentproto app install: ${problem}\n`)
+      return 2
+    }
+    return installWithLicense(
+      {
+        appId: appDirArg,
+        source: values.license as string,
+        ...(values.catalog !== undefined ? { catalog: values.catalog as string } : {}),
+        ...(values["trust-publisher"] !== undefined ? { trustPublisher: values["trust-publisher"] as string } : {}),
+      },
+      dataDirArg,
+    )
+  }
 
   if (isRemoteInstallUrl(appDirArg)) {
     if (repoint) {
@@ -779,6 +829,12 @@ interface AppUpdateRow {
   replacedBy?: string
   catalogUrl?: string
   stale?: boolean
+  /** Paid app: whether its license covers the new version. */
+  covered?: boolean
+  /** Not covered: an earlier version that is, newer than the installed one. */
+  coveredVersion?: string
+  reason?: string
+  renewal?: { url?: string; licenseId?: string }
 }
 
 /** Display label for an update pin: its version, else a short digest. */
@@ -786,6 +842,13 @@ function pinLabel(pin: AppUpdatePin | undefined): string | undefined {
   if (pin?.version !== undefined && pin.version !== "") return pin.version
   const digest = pin?.sha256 ?? pin?.sha
   return digest !== undefined && digest !== "" ? digest.slice(0, 7) : undefined
+}
+
+/** Why the license does not cover an update. The words come from a catalog. */
+function notCovered(update: AppUpdateRow): string {
+  const id = update.renewal?.licenseId
+  const instead = update.coveredVersion !== undefined ? ` Its license covers ${update.coveredVersion}, which can be installed.` : ""
+  return plain(`Not covered by its license: ${update.reason ?? "no reason given"}.${id !== undefined ? ` License to renew: ${id}.` : ""}${instead}`)
 }
 
 /** `update available` plus whichever version/sha transition or replacement
@@ -978,6 +1041,33 @@ export async function installFromCatalog(
   return callDaemonAppTool("install", "app_install", payload)
 }
 
+/** `app install @scope/name --license <source>`: record the license here, then
+ *  have the daemon install the package its catalog lists. The daemon is given
+ *  the package and the catalog, never the license. */
+async function installWithLicense(request: LicenseRequest, dataDir: string | undefined): Promise<number> {
+  const { recordLicense, licenseFailure } = await import("./app-license.js")
+  let catalog: PaidAppCatalog
+  try {
+    catalog = await recordLicense(request)
+  } catch (err) {
+    process.stderr.write(`agentproto app install: ${licenseFailure(err)}\n`)
+    return 1
+  }
+  if (catalog.package === undefined) {
+    process.stderr.write(`agentproto app install: the catalog has no paid package for ${request.appId} now; its license is recorded.\n`)
+    return 1
+  }
+  // The daemon may hold an older copy of the catalog.
+  const { code } = await callDaemonAppToolRaw("install", "app_catalog", { refresh: true })
+  if (code !== 0) return code
+  return callDaemonAppTool("install", "app_install", {
+    url: catalog.package.url,
+    sha256: catalog.package.sha256,
+    catalogUrl: catalog.url,
+    ...(dataDir !== undefined ? { dataDir } : {}),
+  })
+}
+
 /** `agentproto app catalog [--refresh] [--json]` — list the daemon's
  *  `app_catalog`, warnings included. */
 export async function runAppCatalog(args: readonly string[]): Promise<number> {
@@ -1127,6 +1217,7 @@ export async function runAppUpdate(args: readonly string[]): Promise<number> {
       const from = pinLabel(u.from) ?? "?"
       const to = u.replacedBy !== undefined ? `replaced by ${u.replacedBy}` : pinLabel(u.to) ?? "?"
       process.stdout.write(`${u.appId}  ${from} -> ${to}${suffix}\n`)
+      if (u.covered === false) process.stdout.write(`  ${notCovered(u)}\n`)
     }
     if (!all && suffix === "") {
       process.stdout.write("Apply with: agentproto app update <appId>  (or: agentproto app update --all)\n")
@@ -1165,7 +1256,11 @@ export async function runAppUpdate(args: readonly string[]): Promise<number> {
   if (all) {
     const listed = await callUpdates()
     if (listed.code !== 0) return listed.code
-    targets = listed.updates.map(u => u.appId)
+    // Not covered, and no covered version to install instead: asking again would
+    // be refused each time. Said, and not a failure.
+    const refused = (u: AppUpdateRow): boolean => u.covered === false && u.coveredVersion === undefined
+    for (const u of listed.updates) if (refused(u)) process.stderr.write(`agentproto app update: ${u.appId} was left as it is. ${notCovered(u)}\n`)
+    targets = listed.updates.filter(u => !refused(u)).map(u => u.appId)
   } else {
     targets = [appId as string]
   }
@@ -1524,6 +1619,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
           ? values["asset-url"]
           : bundleReleaseAssetUrl(catalogSlug(manifest.id), version)
       const size = (await stat(file)).size
+      const archiveSha256 = createHash("sha256").update(await readFile(file)).digest("hex")
       const entry = buildCatalogEntry({
         appId: manifest.id,
         ...(manifest.name !== undefined ? { name: manifest.name } : {}),
@@ -1543,6 +1639,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
         url: assetUrl,
         sha256: manifest.sha256,
         size,
+        archiveSha256,
         ...(listing !== undefined ? { listing: listing.fields } : {}),
         ...(paid !== undefined ? { paid } : {}),
       })

@@ -1,4 +1,4 @@
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
@@ -7,6 +7,7 @@ import {
   announcedPackage,
   APP_INSTALL_EXCLUSIVE_ERROR,
   appInstallInputSchema,
+  DownloadRefusedError,
   isAgentappUrl,
   stageAgentApp,
   stageGitApp,
@@ -15,7 +16,9 @@ import {
 } from "../remote-install.js"
 import type { AppRegistry, InstalledApp } from "../registry.js"
 import type { PerformInstallOptions, performInstall as PerformInstall, installPayload as InstallPayload } from "../tools.js"
-import { errorResult, textResult } from "./tool-result.js"
+import { isCopyableAppId, licenseAddAdvice } from "../entitled/copyable-command.js"
+import { EntitlementRefusedError, readEntitlementFile, type InstallLicensing } from "../entitled/licensing.js"
+import { errorResult, textResult, insteadOfPayload } from "./tool-result.js"
 import type { ImportedToolLookup } from "./ui-tool-check.js"
 
 /** What the install tool reads from the registration closure of `registerAppTools`. */
@@ -35,6 +38,7 @@ export interface AppInstallToolContext {
   readonly installPayload: typeof InstallPayload
   /** The entries of one configured catalog, empty when it is not one. */
   readonly catalogEntries: (catalogUrl: string) => Promise<readonly AppCatalogEntry[]>
+  readonly licensing: InstallLicensing
 }
 
 export function registerAppInstallTool(
@@ -82,6 +86,7 @@ export function registerAppInstallTool(
         ...(dataDir !== undefined ? { dataDir } : {}),
         ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
         source: staged.source,
+        ...(staged.license !== undefined ? { license: staged.license } : {}),
         // Only a git source may build, and only with explicit consent.
         allowUiBuild: staged.source.kind === "git" && allowBuild === true,
         ...(catalogUrl !== undefined ? { catalogUrl } : {}),
@@ -109,7 +114,11 @@ export function registerAppInstallTool(
         ...(input.sha !== undefined ? { expectedSha: input.sha } : {}),
       })
     }
-    const announced = input.catalogUrl !== undefined ? announcedPackage(await ctx.catalogEntries(input.catalogUrl), input) : undefined
+    const entries = input.catalogUrl !== undefined ? await ctx.catalogEntries(input.catalogUrl) : []
+    const announced = announcedPackage(entries, input)
+    if (announced !== undefined && input.catalogUrl !== undefined && entries.some(e => e.appId === announced.appId && e.entitlement !== undefined)) {
+      return ctx.licensing.stage({ appsDir, appId: announced.appId, version: announced.version, catalogUrl: input.catalogUrl })
+    }
     return stageAgentApp({
       appsDir,
       url: input.url,
@@ -123,6 +132,29 @@ export function registerAppInstallTool(
       ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
       ensureServices, ...(importedTools ? { importedTools } : {}),
     })
+
+  /** Record the entitlement of `licenseFile` for the app the catalog lists. A
+   *  publisher that is not confirmed yet is never confirmed from here: whoever
+   *  calls a tool may be an agent, and the user has to see what is trusted. */
+  const recordLicense = async (input: { url: string; sha256?: string; catalogUrl?: string }, licenseFile: string): Promise<void> => {
+    if (input.catalogUrl === undefined || input.sha256 === undefined) {
+      throw new Error("`licenseFile` goes with the `url`, `sha256` and `catalogUrl` of a catalog entry")
+    }
+    if (!isAbsolute(licenseFile)) throw new Error("`licenseFile` must be the absolute path of a file")
+    const announced = announcedPackage(await ctx.licensing.entries(input.catalogUrl), input)
+    if (announced === undefined) throw new Error("the catalog does not list this package")
+    if (!isCopyableAppId(announced.appId)) throw new Error("the catalog lists this package under an id that is not of the form @scope/name")
+    const accepted = await ctx.licensing.accept({ token: await readEntitlementFile(licenseFile), appId: announced.appId, catalogUrl: input.catalogUrl })
+    if (accepted.ok) return
+    const { refusal, confirm } = accepted
+    if (confirm === undefined) throw new EntitlementRefusedError(refusal)
+    throw new EntitlementRefusedError({
+      ...refusal,
+      reason:
+        `${confirm.why === "first-contact" ? "this publisher is new on this machine" : "this publisher's keys changed"}, and only the user can confirm it. ` +
+        licenseAddAdvice(announced.appId, confirm.catalogUrl),
+    })
+  }
 
   server.tool(
     "app_install",
@@ -172,6 +204,13 @@ export function registerAppInstallTool(
           "Remote installs only: URL of the catalog this install comes from (the entry's `catalogUrl` in " +
             "`app_catalog`). Recorded as `source.catalogId` so `app_updates` / `app_resync` follow that catalog's entry.",
         ),
+      licenseFile: z
+        .string()
+        .optional()
+        .describe(
+          "Paid app, with the `url`, `sha256` and `catalogUrl` of its catalog entry: absolute PATH of the file that holds the " +
+            "entitlement. Never pass the entitlement itself: tool arguments are kept in transcripts.",
+        ),
       repoint: z
         .boolean()
         .optional()
@@ -220,6 +259,7 @@ export function registerAppInstallTool(
       }
       let staged: StagedApp
       try {
+        if ("url" in input && input.licenseFile !== undefined) await recordLicense(input, input.licenseFile)
         staged =
           "file" in input
             ? await stageAgentApp({
@@ -229,7 +269,9 @@ export function registerAppInstallTool(
               })
             : await stageFromUrl(input)
       } catch (err) {
-        return errorResult(`app_install: ${err instanceof Error ? err.message : String(err)}`)
+        if (err instanceof EntitlementRefusedError) return errorResult(`app_install: ${err.message}`, err.refusal.code, err.details)
+        const advice = err instanceof DownloadRefusedError && err.advice === undefined ? ". If the app is paid, install it from its catalog by its id, with its license." : ""
+        return errorResult(`app_install: ${err instanceof Error ? err.message : String(err)}${advice}`)
       }
       const result = await installStaged(
         staged,
@@ -240,7 +282,10 @@ export function registerAppInstallTool(
       if (!result.ok) return errorResult(`app_install: ${result.error}`)
       const importBinding = await bindImportsAfterInstall(result.record)
       opts.onAppsChanged?.()
-      return textResult(installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }))
+      return textResult({
+        ...installPayload({ ...result, ...(importBinding ? { importBinding } : {}) }),
+        ...insteadOfPayload(staged),
+      })
     },
   )
 

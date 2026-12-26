@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto"
 import { constants } from "node:fs"
-import { chmod, mkdir, open, rm } from "node:fs/promises"
+import { chmod, mkdir, open, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { writeFileDurable } from "../../durable-file.js"
 
@@ -27,6 +27,8 @@ export interface PrivateRecords {
   read(id: string): Promise<RecordRead>
   /** Create or replace the record, atomically. */
   write(id: string, value: Readonly<Record<string, unknown>>): Promise<void>
+  /** The ids of the readable records, sorted. */
+  list(): Promise<string[]>
   /** Whether there was one. */
   remove(id: string): Promise<boolean>
 }
@@ -37,23 +39,32 @@ export function recordFileName(id: string): string {
 
 export function createPrivateRecords(dir: string): PrivateRecords {
   const pathOf = (id: string): string => join(dir, recordFileName(id))
-  return {
-    async read(id) {
+  /** Read `path` as the record of `id`, or of whatever id has that file name. */
+  const readPath = async (path: string, id?: string): Promise<RecordRead> => {
+    try {
+      // O_NOFOLLOW is undefined on Windows.
+      const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
       try {
-        // O_NOFOLLOW is undefined on Windows.
-        const file = await open(pathOf(id), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-        try {
-          const info = await file.stat()
-          if (!info.isFile() || info.size > MAX_RECORD_BYTES) return { status: "unreadable" }
-          const value: unknown = JSON.parse(await file.readFile("utf8"))
-          if (typeof value !== "object" || value === null || (value as { id?: unknown }).id !== id) return { status: "unreadable" }
-          return { status: "ok", value: value as Record<string, unknown> }
-        } finally {
-          await file.close()
-        }
-      } catch (err) {
-        return { status: (err as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable" }
+        const info = await file.stat()
+        if (!info.isFile() || info.size > MAX_RECORD_BYTES) return { status: "unreadable" }
+        const value: unknown = JSON.parse(await file.readFile("utf8"))
+        if (typeof value !== "object" || value === null) return { status: "unreadable" }
+        const own = (value as { id?: unknown }).id
+        if (typeof own !== "string" || (id !== undefined ? own !== id : pathOf(own) !== path)) return { status: "unreadable" }
+        return { status: "ok", value: value as Record<string, unknown> }
+      } finally {
+        await file.close()
       }
+    } catch (err) {
+      return { status: (err as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable" }
+    }
+  }
+  return {
+    read: id => readPath(pathOf(id), id),
+    async list() {
+      const names = await readdir(dir).catch(() => [])
+      const reads = await Promise.all(names.filter(n => n.endsWith(".json")).map(n => readPath(join(dir, n))))
+      return reads.flatMap(r => (r.status === "ok" ? [String(r.value.id)] : [])).sort()
     },
     async write(id, value) {
       await mkdir(dir, { recursive: true, mode: 0o700 })

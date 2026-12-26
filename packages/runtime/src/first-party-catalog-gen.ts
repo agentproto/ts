@@ -16,6 +16,9 @@ export interface CatalogDocument {
   keys?: unknown[]
   /** EXPERIMENTAL. https address of the latest covered version, as written. */
   latestCoveredUrl?: string
+  /** EXPERIMENTAL. https address that replaces an entitlement with a newer one,
+   *  as written. */
+  entitlementRefreshUrl?: string
   /** Installable entries and (experimental) showcases, sorted by `appId`. */
   entries: Array<AppCatalogEntry | AppCatalogShowcase>
 }
@@ -24,6 +27,7 @@ export interface CatalogDocument {
 export interface CatalogDocumentExtras {
   keys?: readonly unknown[]
   latestCoveredUrl?: string
+  entitlementRefreshUrl?: string
   showcases?: readonly AppCatalogShowcase[]
 }
 
@@ -48,6 +52,7 @@ export function buildCatalogDocument(
     generatedAt,
     ...(extras.keys !== undefined ? { keys: [...extras.keys] } : {}),
     ...(extras.latestCoveredUrl !== undefined ? { latestCoveredUrl: extras.latestCoveredUrl } : {}),
+    ...(extras.entitlementRefreshUrl !== undefined ? { entitlementRefreshUrl: extras.entitlementRefreshUrl } : {}),
     entries: sorted,
   }
 }

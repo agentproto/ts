@@ -102,6 +102,7 @@ describe("catalog verify", () => {
     ])
     expect(res.code).toBe(0)
     expect(res.stdout).toContain("ok   verify-app")
+    expect(res.stdout).toContain("[ok] archive-sha256")
     expect(res.stdout).toContain("[ok] sha256")
     expect(res.stdout).toContain("[ok] size")
     expect(res.stdout).toContain("[ok] app-id")
@@ -366,6 +367,26 @@ describe("catalog verify: paid entries and showcases (experimental)", () => {
     const file = await writeEntry(root, "reserved.json", reserved(entry))
     stubStatus(500)
     expect((await runVerify([file])).code).toBe(1)
+  })
+
+  it("fails on a wrong source.archiveSha256, before the archive is opened", async () => {
+    const root = await mktmp()
+    const { entry, bundle } = await packFixture(root)
+    const file = await writeEntry(root, "wrong.json", { ...entry, source: { ...(entry.source as object), archiveSha256: "0".repeat(64) } })
+    const res = await runVerify([file, "--offline-file", `verify-app=${bundle}`])
+    expect(res.code).toBe(1)
+    expect(res.stderr).toContain("[FAIL] archive-sha256")
+    expect(res.stdout + res.stderr).not.toContain("app-validate")
+  })
+
+  it("flags a paid entry without source.archiveSha256", async () => {
+    const root = await mktmp()
+    const { entry, bundle } = await packFixture(root)
+    const { archiveSha256: _sum, ...bare } = entry.source as Record<string, unknown>
+    const file = await writeEntry(root, "nosum.json", { ...reserved(entry), source: bare })
+    const res = await runVerify([file, "--offline-file", `verify-app=${bundle}`])
+    expect(res.code).toBe(1)
+    expect(res.stderr + res.stdout).toContain("archiveSha256")
   })
 
   it("flags a paid entry without a readable release date", async () => {

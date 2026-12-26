@@ -32,6 +32,7 @@ export interface CatalogSourceListing {
   keys: CatalogSourceResult["keys"]
   showcases: AppCatalogShowcase[]
   latestCoveredUrl?: string
+  entitlementRefreshUrl?: string
 }
 
 /** The listing of each source, from the client's per-source results and the
@@ -52,6 +53,7 @@ export function catalogSourceListings(
       keys: r.keys,
       showcases: r.showcases,
       ...(r.latestCoveredUrl !== undefined ? { latestCoveredUrl: r.latestCoveredUrl } : {}),
+      ...(r.entitlementRefreshUrl !== undefined ? { entitlementRefreshUrl: r.entitlementRefreshUrl } : {}),
     })
   })
   return out
@@ -182,16 +184,18 @@ export function showcaseListing(
   return out
 }
 
-/** One block per source that announces keys or a `latestCoveredUrl`; empty
+/** One block per source that announces keys, a `latestCoveredUrl` or an
+ *  `entitlementRefreshUrl`; empty
  *  when none does. */
 export function sourceAnnouncements(sources: readonly CatalogSourceListing[]): Array<Record<string, unknown>> {
   return sources
-    .filter(s => s.keys.length > 0 || s.latestCoveredUrl !== undefined)
+    .filter(s => s.keys.length > 0 || s.latestCoveredUrl !== undefined || s.entitlementRefreshUrl !== undefined)
     .map(s => ({
       catalogUrl: s.url,
       ...(s.entitlementCatalogUrl !== undefined ? { entitlementCatalogUrl: s.entitlementCatalogUrl } : {}),
       ...(s.keys.length > 0 ? { keys: s.keys } : {}),
       ...(s.latestCoveredUrl !== undefined ? { latestCoveredUrl: s.latestCoveredUrl } : {}),
+      ...(s.entitlementRefreshUrl !== undefined ? { entitlementRefreshUrl: s.entitlementRefreshUrl } : {}),
       ...(s.stale ? { stale: true } : {}),
     }))
 }

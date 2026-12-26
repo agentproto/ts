@@ -75,6 +75,7 @@ export type AgentAppPackErrorCode =
   | "unsupported-format"
   | "unsafe-path"
   | "unlisted-file"
+  | "duplicate-name"
   | "digest-mismatch"
   | "manifest-mismatch"
   | "invalid-package"
@@ -613,6 +614,8 @@ export async function packApp(input: {
     })
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 
+  assertDistinctNames(selected.map((f) => f.path))
+
   if (front.data !== null && typeof front.data === "object" &&
     ("types" in front.data || "binds" in front.data)) {
     const error = dataDefinitionError(front.data)
@@ -721,6 +724,19 @@ const isMacMetadata = (path: string): boolean => basename(path).startsWith("._")
 
 /** One spelling per file name, whichever way a file system composes accents. */
 const samePath = (path: string): string => normalize(path).normalize("NFC")
+
+/** Refuse two files that are one name written differently: some file systems
+ *  would keep only one of them, so `unpackApp` opens no such bundle. */
+export function assertDistinctNames(paths: readonly string[]): void {
+  const seen = new Set<string>()
+  for (const path of paths) {
+    const same = samePath(path)
+    if (seen.has(same)) {
+      throw new AgentAppPackError("duplicate-name", `the app holds two files with the same name, written differently: ${JSON.stringify(path)}. Rename one of them.`)
+    }
+    seen.add(same)
+  }
+}
 
 /**
  * Check that the tree extracted at `root` (its manifest.json aside) holds the

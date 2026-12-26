@@ -2,6 +2,8 @@
 
 ```text
 agentproto app install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--data-dir <path>] [--repoint]
+agentproto app install <appId> --license <file|https url|-> [--catalog <url>] [--trust-publisher <fingerprint>] [--data-dir <path>]
+agentproto app license add <appId> [<file|https url|->] [--catalog <url>] [--trust-publisher <fingerprint>]
 agentproto app resync <appId>
 agentproto app list
 agentproto app data init-root <path>
@@ -183,6 +185,47 @@ an unknown id fails and points at `agentproto app catalog`.
 ```bash
 agentproto app install @agentproto/session-chat
 ```
+
+#### Installing a paid app (experimental)
+
+```bash
+agentproto app install @acme/reports --license ./reports-license.txt
+```
+
+`--license` records the license of the app, then installs the version its
+catalog lists. It accepts:
+
+- a file that holds the entitlement (preferred);
+- the https address the publisher gave you;
+- `-`: a hidden prompt, or a pipe, for an address or an entitlement.
+
+The address gives access to the license, so treat it like a password. What you
+type in a command stays in your shell history and is briefly visible in the
+process list: a file or `-` avoids both. No command prints the address or the
+entitlement.
+
+The catalog is one you registered, or the one you give with `--catalog`; it is
+never taken from the license. The first time you meet a publisher, and when its
+keys change, the command shows the address of its catalog and the fingerprint of
+its keys. Compare the fingerprint with the one the publisher gives, then type
+`yes`. Without a terminal, pass the exact fingerprint with
+`--trust-publisher sha256:…`. Trusting a publisher also adds its catalog to the
+ones agentproto reads from now on, for listings and updates. The command refuses to confirm a publisher from an
+agent session.
+
+Later updates (`resync`, `update`) use the recorded license. When it does not
+cover a new version, they install the latest version it covers when that is newer
+than the installed one, and say which version was listed. Otherwise the installed
+one stays and keeps working, and `update --all` skips it. Either way the command
+says where to renew and which license to name. A new installation also gets the
+latest version the license covers.
+
+### `license add <appId> [<source>] [--catalog <url>] [--trust-publisher <fingerprint>]`
+
+Record a license without installing. The source is the same as for `--license`
+above, `-` by default. The license is kept in `~/.agentproto/entitlements/`,
+readable by you only; `uninstall` keeps it. Run it on the machine the daemon
+runs on, as the same user.
 
 ### `resync <appId>`
 

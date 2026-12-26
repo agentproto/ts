@@ -27,6 +27,8 @@ export interface EntitlementStore {
   /** Forget the entitlement of an app; whether there was one. */
   removeToken(appId: string): Promise<boolean>
   readPublisherKeys(catalogUrl: string): Promise<RetainedKeys>
+  /** The catalog addresses of the publishers the user confirmed. */
+  listPublishers(): Promise<string[]>
   writePublisherKeys(catalogUrl: string, keys: readonly EntitlementKey[]): Promise<void>
 }
 
@@ -52,6 +54,7 @@ export function createEntitlementStore(dir: string = defaultEntitlementsDir()): 
       const { keys, warnings } = readEntitlementKeys(read.value.keys)
       return warnings.length > 0 || keys.length === 0 ? { status: "unreadable" } : { status: "ok", keys }
     },
+    listPublishers: () => publishers.list(),
     async writePublisherKeys(catalogUrl, keys) {
       await publishers.write(catalogUrl, { keys: keys.map(({ keyId, publicKey }) => ({ keyId, publicKey })) })
     },

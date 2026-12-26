@@ -75,12 +75,13 @@ async function fixture(opts: { versions?: Record<string, string> } = {}): Promis
     readLocalRequirements,
     installDir: async dir => {
       const req = await readLocalRequirements(dir)
-      const appId = req!.appId
+      if (req === undefined || "problem" in req) throw new Error(`fixture: unreadable APP.md in ${dir}`)
+      const { appId, version } = req
       if (failOn.has(appId)) return { ok: false, error: `app_install: cannot install ${appId}` }
       const dataDir = join(dataRoot, appId.split("/")[1]!)
       await mkdir(dataDir, { recursive: true })
       await writeFile(join(dataDir, "seed.txt"), "seed")
-      const record = registry.upsertApp({ appId, dir, dataDir, ...(req!.version !== undefined ? { version: req!.version } : {}) } as never)
+      const record = registry.upsertApp({ appId, dir, dataDir, ...(version !== undefined ? { version } : {}) } as never)
       installed.push(appId)
       return { ok: true, record } as never
     },
@@ -240,7 +241,7 @@ describe("applyInstallPlan", () => {
     if (app.source.kind !== "dir") throw new Error("fixture")
     await writeFile(
       join(app.source.dir, ".agentproto", "APP.md"),
-      "---\nid: '@acme/app'\nversion: 1.0.0\nrequires:\n  - '@acme/provider'\n  - id: '@acme/extra'\n    version: '^1.0.0'\n  - id: '@acme/nice'\n    optional: true\n---\n# App\n",
+      "---\nid: '@acme/app'\nversion: 1.0.0\nrequires:\n  apps:\n    - id: '@acme/provider'\n    - id: '@acme/extra'\n      version: '^1.0.0'\n    - id: '@acme/nice'\n      optional: true\n---\n# App\n",
     )
     expect((await applyInstallPlan(f.deps(), f.plan)).ok).toBe(true)
   })
@@ -274,7 +275,7 @@ describe("applyInstallPlan", () => {
     if (app.source.kind !== "dir") throw new Error("fixture")
     await writeFile(
       join(app.source.dir, ".agentproto", "APP.md"),
-      "---\nid: '@acme/app'\nversion: 1.0.0\nrequires:\n  - id: '@acme/provider'\n    version: '^2.0.0'\n---\n# App\n",
+      "---\nid: '@acme/app'\nversion: 1.0.0\nrequires:\n  apps:\n    - id: '@acme/provider'\n      version: '^2.0.0'\n---\n# App\n",
     )
     const r = await applyInstallPlan(f.deps(), f.plan)
     expect(r.ok).toBe(false)
