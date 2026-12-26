@@ -212,7 +212,7 @@ turn produced no output or usage at all since its prompt, the descriptor also
 carries `lastTurnErrorMessage: "no output since prompt — provider retrying?"`. Set the
 threshold to `0` to disable.
 
-**About `strictOrigins`:** by default any browser on `localhost` (any port) is allowed to drive mutating routes — that's what makes Acme dev / Vite / Storybook all "just work" without per-port config. Set `strictOrigins: true` if you want to lock the daemon down to a literal list (shared host, hardened setup). Note: any local user with shell access can read `runtime.json`'s token regardless of this setting; strict mode only narrows the browser-Origin surface.
+**About `strictOrigins`:** by default any browser on `localhost` (any port) is allowed to drive mutating routes — that's what makes Acme dev / Vite / Storybook all "just work" without per-port config. Set `strictOrigins: true` if you want to lock the daemon down to a literal list (shared host, hardened setup). Note: any local user with shell access can read the token in the registry entry `~/.agentproto/daemons/<port>.json` regardless of this setting; strict mode only narrows the browser-Origin surface.
 
 ## `daemon` — run as a background service
 

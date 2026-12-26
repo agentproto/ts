@@ -511,7 +511,7 @@ export async function startHttpServer(
    *      request never left the machine."
    *
    *   3. Local FS access already trumps bearer (the user can read
-   *      runtime.json, kill -9 the daemon, etc.). Adding another check
+   *      the registry entry, kill -9 the daemon, etc.). Adding another check
    *      here doesn't raise the bar for someone with shell on the box.
    *
    * If your threat model is "untrusted users on the same loopback
@@ -727,7 +727,7 @@ export async function startHttpServer(
    * none. So:
    *
    *   - `Origin` present AND not allowlisted → require a valid bearer token
-   *     (which a browser can't read from runtime.json, mode 0600). No
+   *     (which a browser can't read from the registry entry, mode 0600). No
    *     loopback bypass. Missing/invalid ⇒ 403. This branch is what blocks
    *     the drive-by that `authorize()` would otherwise wave through.
    *   - `Origin` absent, or an allowlisted Origin (localhost dev origins,
@@ -780,7 +780,7 @@ export async function startHttpServer(
    * upgrade for /sessions/:id/pty. Accepts EITHER:
    *
    *   1. `Authorization: Bearer <token>` matching the per-boot token
-   *      (the CLI path — reads runtime.json mode 0600).
+   *      (the CLI path — reads the registry entry, mode 0600).
    *   2. A WS-upgrade query-string `?token=<token>` (browser
    *      WebSocket can't set headers; some non-browser clients use
    *      this too).
@@ -793,7 +793,7 @@ export async function startHttpServer(
    * UNLIKE `authorize()`, this does NOT have a loopback bypass: the
    * threat we're defending against (browser drive-by spawning shells
    * via fetch to 127.0.0.1) IS loopback. Browsers can't read
-   * runtime.json (mode 0600); a same-origin trusted page can rely on
+   * the registry entry (mode 0600); a same-origin trusted page can rely on
    * its Origin instead.
    *
    * When `opts.token` is unset (older host integrations), this is a
@@ -3671,7 +3671,7 @@ export async function startHttpServer(
           }
           // The operator trust boundary for a guard override (the session
           // refusal in `branch_gc_verdict` stays as it is). Two checks:
-          //  1. The per-boot bearer from runtime.json (mode 0600), in the
+          //  1. The per-boot bearer from the registry entry (mode 0600), in the
           //     Authorization header ONLY: no loopback bypass, no allowlisted
           //     Origin, no `?token=`, no embed token. That is what the CLI's
           //     daemon client sends; a browser page cannot.

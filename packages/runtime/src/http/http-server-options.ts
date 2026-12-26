@@ -378,7 +378,7 @@ export interface RuntimeHttpServerOptions {
   /** Trusted browser origins. When a mutating request carries an
    *  `Origin: <url>` header (browser-set, JS can't forge), and that
    *  url is in this list, the request is allowed without a Bearer
-   *  token. Browsers can't read the daemon's runtime.json (mode 0600)
+   *  token. Browsers can't read the daemon's registry entry (mode 0600)
    *  so they can't send the token — Origin-based auth lets a trusted
    *  page (Acme web UI, local dev) drive the daemon. Non-browser
    *  callers (curl, the CLI) still use the token.

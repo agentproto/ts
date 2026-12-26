@@ -186,8 +186,9 @@ function pushRegistryWarning(checks: StepCheck[], info: DaemonHealthInfo): void 
     id: "daemon.registry",
     title: "Daemon registry entry",
     status: "warn",
-    detail: `the daemon could not write its registry entry (${code}); clients that look it up there will not find it`,
-    fix: "agentproto daemon restart",
+    detail:
+      `the daemon could not write its registry entry (${code}); clients that look it up there will not find it. ` +
+      "Fix the cause (a full disk, the permissions of the daemon's daemons/ directory): the daemon tries again every minute, no restart is needed",
     data: { code },
   })
 }

@@ -212,6 +212,9 @@ describe("daemon", () => {
     )
     expect(byId(degraded, "daemon.registry")).toMatchObject({ status: "warn", data: { code: "EACCES" } })
     expect(byId(degraded, "daemon.registry").detail).toContain("EACCES")
+    expect(byId(degraded, "daemon.registry").detail).toContain("tries again every minute")
+    expect(byId(degraded, "daemon.registry").fix).toBeUndefined()
+    expect(JSON.stringify(byId(degraded, "daemon.registry"))).not.toContain("agentproto daemon restart")
     expect(byId(degraded, "daemon.health").status).toBe("ok")
 
     const good = await daemonStep.detect(createFakeContext({ health: { version: "1.0.0", daemonRegistry: { ok: true } } }))

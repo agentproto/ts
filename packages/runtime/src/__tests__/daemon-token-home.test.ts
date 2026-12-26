@@ -373,3 +373,37 @@ describe.skipIf(!posix || process.getuid?.() === 0)("the sweep says it removed a
     expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("removed"))
   })
 })
+
+describe("the health of the registry is kept per port", () => {
+  it("stays degraded while one port fails, whatever another port's good write says, and clears when that port stops", async () => {
+    // An entry path that cannot be written over: the write for 18790 fails, the one for 18791 does not.
+    await mkdir(join(daemonRegistryDir(), "18790.json"), { recursive: true })
+    await writeRuntimeMeta(workspace, meta({ port: 18790 }))
+    expect(daemonRegistryHealth()).toMatchObject({ status: "degraded", daemonRegistry: { ok: false } })
+    const other = join(sandbox, "ws-other")
+    await mkdir(other)
+    await writeRuntimeMeta(other, meta({ workspace: other, port: 18791 }))
+    expect(daemonRegistryHealth()).toMatchObject({ status: "degraded" })
+    await stopRegistryRetry(18790)
+    expect(daemonRegistryHealth()).toEqual({ daemonRegistry: { ok: true } })
+    await stopRegistryRetry(18791)
+    expect(daemonRegistryHealth()).toEqual({})
+  })
+})
+
+describe.skipIf(!posix)("the sweep tightens the directory whatever it holds", () => {
+  it("when it is empty", async () => {
+    await mkdir(daemonRegistryDir(), { recursive: true })
+    await chmod(daemonRegistryDir(), 0o755)
+    await sweepStaleDaemonRegistry(18790)
+    expect((await stat(daemonRegistryDir())).mode & 0o777).toBe(0o700)
+  })
+
+  it("when it holds only entries that cannot be read", async () => {
+    await mkdir(daemonRegistryDir(), { recursive: true })
+    await writeFile(join(daemonRegistryDir(), "18806.json"), "")
+    await chmod(daemonRegistryDir(), 0o755)
+    await sweepStaleDaemonRegistry(18790)
+    expect((await stat(daemonRegistryDir())).mode & 0o777).toBe(0o700)
+  })
+})

@@ -98,21 +98,24 @@ export async function writeRuntimeMeta(
 }
 
 type RegistryWrite = { ok: true } | { ok: false; code: string }
-let lastRegistryWrite: RegistryWrite | undefined
+/** The last write of the registry entry of each port this process serves. */
+const registryWrites = new Map<number, RegistryWrite>()
 
 /**
- * What `/health` and `daemon_health` say of the registry entry: nothing before the first write, `{ ok: true }`
- * after a good one, `{ ok: false, code }` (the error code only: no path, no content) after a failed one, in which
- * case `status` is `"degraded"`: the daemon runs, but clients that find it through its registry entry will not.
+ * What `/health` and `daemon_health` say of the registry entries of this process: nothing before the first write,
+ * `{ ok: true }` when every port's last write was good, `{ ok: false, code }` (the error code only: no path, no
+ * content) while any port's last write failed, in which case `status` is `"degraded"` (a good write on another port
+ * does not clear it, and a port's state goes when that port stops): the daemon runs, but clients that find it through its registry entry will not.
  */
 export function daemonRegistryHealth(): Record<string, unknown> {
-  if (lastRegistryWrite === undefined) return {}
-  if (lastRegistryWrite.ok) return { daemonRegistry: { ok: true } }
+  if (registryWrites.size === 0) return {}
+  const failed = [...registryWrites.values()].find((w): w is { ok: false; code: string } => !w.ok)
+  if (failed === undefined) return { daemonRegistry: { ok: true } }
   return {
     status: "degraded",
     daemonRegistry: {
       ok: false,
-      code: lastRegistryWrite.code,
+      code: failed.code,
       message: "The daemon's registry entry could not be written, so clients that look a daemon up there will not find it.",
     },
   }
@@ -135,10 +138,10 @@ async function tryWriteRegistryEntry(meta: RuntimeMeta): Promise<boolean> {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await chmod(dir, 0o700).catch(() => undefined)
     await writeFileAtomic(daemonRegistryPath(meta.port), JSON.stringify(meta, null, 2) + "\n", 0o600)
-    lastRegistryWrite = { ok: true }
+    registryWrites.set(meta.port, { ok: true })
     return true
   } catch (err) {
-    lastRegistryWrite = { ok: false, code: (err as NodeJS.ErrnoException).code ?? "unknown" }
+    registryWrites.set(meta.port, { ok: false, code: (err as NodeJS.ErrnoException).code ?? "unknown" })
     console.error("[runtime] failed to write daemons/<port>.json:", err)
     return false
   }
@@ -179,7 +182,10 @@ function scheduleRegistryRetry(meta: RuntimeMeta): void {
       if (written) {
         retries.delete(state.meta.port)
         // The daemon began to stop while the write was in flight: the entry would outlive it.
-        if (state.stopped) await unlinkDaemonRegistryEntry(state.meta.port, state.meta.pid)
+        if (state.stopped) {
+          await unlinkDaemonRegistryEntry(state.meta.port, state.meta.pid)
+          registryWrites.delete(state.meta.port)
+        }
       } else if (!state.stopped) {
         scheduleRegistryRetry(state.meta)
       }
@@ -201,6 +207,7 @@ export async function stopRegistryRetry(port: number): Promise<void> {
   if (state.timer !== undefined) clearTimeout(state.timer)
   state.timer = undefined
   await state.attempt
+  registryWrites.delete(port)
 }
 
 /** True when the file at `path` is a meta published by the process `pid`. A file that is missing, empty or unreadable is not. */
@@ -238,12 +245,12 @@ export async function readDaemonRegistry(): Promise<
 type RegistryEntry = { meta: Partial<RuntimeMeta> & Record<string, unknown>; path: string; mtime: Date }
 
 /** The entries of the registry, newest first, and the paths it holds that could not be read as one (empty, malformed). */
-async function scanDaemonRegistry(): Promise<{ entries: RegistryEntry[]; unreadable: Array<{ path: string; mtime: Date | undefined }>; denied: string[]; leftovers: string[] }> {
+async function scanDaemonRegistry(): Promise<{ exists: boolean; entries: RegistryEntry[]; unreadable: Array<{ path: string; mtime: Date | undefined }>; denied: string[]; leftovers: string[] }> {
   let names: string[]
   try {
     names = await readdir(daemonRegistryDir())
   } catch {
-    return { entries: [], unreadable: [], denied: [], leftovers: [] } // registry dir doesn't exist yet — no daemons published.
+    return { exists: false, entries: [], unreadable: [], denied: [], leftovers: [] } // registry dir doesn't exist yet — no daemons published.
   }
   const entries: RegistryEntry[] = []
   const unreadable: Array<{ path: string; mtime: Date | undefined }> = []
@@ -272,7 +279,7 @@ async function scanDaemonRegistry(): Promise<{ entries: RegistryEntry[]; unreada
     }
   }
   // Newest daemon first — discovery prefers the most recently booted.
-  return { entries: entries.sort((a, b) => b.mtime.getTime() - a.mtime.getTime()), unreadable, denied, leftovers }
+  return { exists: true, entries: entries.sort((a, b) => b.mtime.getTime() - a.mtime.getTime()), unreadable, denied, leftovers }
 }
 
 /** A file a writer could still be finishing is left alone for this long. */
@@ -287,8 +294,9 @@ const REGISTRY_SETTLE_MS = 60_000
 export async function sweepStaleDaemonRegistry(currentPort: number): Promise<string[]> {
   const cleaned: string[] = []
   const dir = daemonRegistryDir()
-  const { entries, unreadable, denied, leftovers } = await scanDaemonRegistry()
-  if (entries.length + unreadable.length + leftovers.length > 0) await chmod(dir, 0o700).catch(() => undefined)
+  const { exists, entries, unreadable, denied, leftovers } = await scanDaemonRegistry()
+  // The directory is tightened whatever it holds: nothing, only entries nobody can read, or live ones.
+  if (exists) await chmod(dir, 0o700).catch(() => undefined)
   for (const entry of entries) {
     // An entry written by an older daemon may have been created with looser permissions.
     await chmod(entry.path, 0o600).catch(() => undefined)

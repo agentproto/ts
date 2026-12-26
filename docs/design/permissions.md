@@ -40,7 +40,7 @@ Legend for "Problem": **CT** = caller-trusted input, **DUP** = the same rule is 
 | Knob | Configured | Enforced | Default | Problems |
 |---|---|---|---|---|
 | Daemon bearer `daemon.authToken` / `AGENTPROTO_TOKEN`; `remote_enable` flips the mode to bearer | `config-schema.ts:569` (restart, not writable); tunnel token `tunnel.token` / env `AGENTPROTO_TOKEN` `config-schema.ts:757-760`; `remote-tools.ts:49` | `http-server.ts:1545` `authorize`, `:1625` `tunnelBearerAllowed` | mode `none` | **FO**: `authorize` returns true for any loopback request with no proxy headers (`:1501`, `:1547`). The bearer gates only the tunnel. Every child process the daemon spawns is a loopback caller. |
-| Per-boot sessions token (`runtime.json`, mode 0600) | `index.ts:2170`, `http-server.ts:1136` | `http-server.ts:1747` `checkSessionsToken`, used for mutating `/sessions/*` at `:3063` | on | Mode 0600 stops browsers but not children: every child runs **as the same UID** and can read `<ws>/.agentproto/runtime.json`. Holding it makes the caller "human" on `POST /sessions/:id/messages` (§1.4). GET routes are ungated (`:1862`), so any loopback process can read any session's transcript and inbox (`:7705`). |
+| Per-boot sessions token (registry entry `daemons/<port>.json`, mode 0600) | `index.ts:2170`, `http-server.ts:1136` | `http-server.ts:1747` `checkSessionsToken`, used for mutating `/sessions/*` at `:3063` | on | Mode 0600 stops browsers but not children: every child runs **as the same UID** and can read the daemon's home, where the registry entry holds the token (the workspace `runtime.json` no longer carries it). Holding it makes the caller "human" on `POST /sessions/:id/messages` (§1.4). GET routes are ungated (`:1862`), so any loopback process can read any session's transcript and inbox (`:7705`). |
 | Origin allowlist `daemon.allowedOrigins`, `daemon.strictOrigins`; widget embed token `?et=` | `config-schema.ts:521`, `:550` | `authorizeMcp` `:1696`, `checkSessionsToken` `:1747` | localhost defaults | Browser-CSRF defence only. It is not an identity, and that is fine as long as nothing treats it as one. |
 | Tunnel-bearer exemptions (`/health`, `/inbound/:slug`, app shell, `link-auth`, **`/relay/parent-message`**) | hard-coded | `http-server.ts:1625-1660` (relay at `:1644`) | | Each exemption has its own credential type (HMAC, link token, relay token). There are four token systems and none of them shares a store or a revocation path (see 1.5). |
 | `defaults.messaging.allowSiblings` | `config-schema.ts:1196` (hot, **writable**) | `message-tools.ts:142-143` only | false | **INC**: the HTTP route ignores it (`http-server.ts:7661` calls `isMessageAllowed(relation)` with no opts). **Self-widening**: `config_set` sits on every child's daemon mount (below). |
@@ -109,7 +109,7 @@ All five entry points now call `decide()` (#2167). The remaining defect is the *
 ### 1.5 Credential and token systems in the daemon today
 
 1. Daemon bearer (tunnel), `http-server.ts:1625`.
-2. Per-boot sessions token (`runtime.json`), `:1747`.
+2. Per-boot sessions token (registry entry), `:1747`.
 3. Orchestrator scope token (`/mcp/orchestrator?scope=`), persisted, `orchestrator-gateway.ts:289`, `:513`.
 4. Parent relay token, hashed and persisted (`parent-relay-grants.json`, `parent-relay.ts:128`), renewed before expiry and revoked on retire (since #2168).
 5. Widget embed token `?et=`, app link tokens (`app-link-gate.ts`), `/inbound/:slug` HMAC.
@@ -146,7 +146,7 @@ Only #3 and #4 are real per-session capabilities. #3 is used only for orchestrat
 2. **One decision point**: `decide(principal, action, target, ctx) -> {allow, reason, provenance[]}` in a new `permissions.ts`. Every enforcement site and the introspection tool call it. Sinks (`registry.sendMessage`, `spawnAgentSession`, `runCommand`) take a branded `Decision` argument, so a new caller cannot skip the check without a type error. Naming note: the runtime already exports an unrelated AIP-65 `decide(policy, evidence)` (`decision.ts:616`, re-exported from `index.ts:73`). The permission predicate stays module-local as `decide` inside `permissions.ts` and is exported from the package as `decidePermission`, so the two never collide.
 3. **Identity is minted, never claimed.** The daemon resolves every request to exactly one principal:
    - `session:<id>`: presents a per-session token the daemon minted at spawn and placed on that session's mounts. It is always evaluated as that session, narrowed, never as operator.
-   - `operator`: holds the operator credential (runtime.json token or bearer).
+   - `operator`: holds the operator credential (the registry entry's token or bearer).
    - `controller:<daemonId>`: a paired or host daemon forwarding a box or device spawn.
    - `anonymous`: a local caller that presents no session identity at all. By default (D2) it is **operator-equivalent**, so Claude Desktop, Cowork and a bare `/mcp` client keep driving every session as they do today. `policy.anonymousLoopback` narrows it, opt-in.
 
@@ -237,11 +237,11 @@ box.relay                relay grant use (box → host)
 
 - **Per-session token on every daemon-spawned mount.** Minted at spawn next to the self-mount (`buildDaemonSelfMountEntry`, `session-spawn.ts:1030`) and injected as a header on every daemon mount the session gets (self-mount, orchestrator mount, box/device forwards), the same place #2161 already puts `x-agentproto-caller-session-id`. Stored hashed in the same persisted store as orchestrator scopes (`orchestrator-gateway.ts:513-549`), generalised into `session-credentials.ts`. Sent as `Authorization: AgentprotoSession <tok>` or `x-agentproto-session-token`. The orchestrator scope token *becomes* a session token with a narrower capability set. There is one store and one revoke-on-retire.
 - `resolvePrincipal(req)` replaces `resolveCallerSessionId` (`http-server.ts:2052`). Rules:
-  - A valid session token wins: the request is `session:<id>`, evaluated with that session's effective capabilities. Holding the runtime.json token as well does not make it operator.
+  - A valid session token wins: the request is `session:<id>`, evaluated with that session's effective capabilities. Holding the registry entry's token as well does not make it operator.
   - A `callerSessionId` claim (query or header) **with** a token must match it, else 403 `identity_mismatch`.
   - A claim **without** a token is refused with 403 `identity_unverified` once enforcement is on (§4 step 6). It is neither treated as that session nor dropped to `anonymous`, so naming a session id never gains anything.
   - No token and no claim: `anonymous`, treated per `policy.anonymousLoopback` (default `operator`).
-- **Operator**: holds the bearer or runtime token *and* has no session token. The CLI already reads runtime.json.
+- **Operator**: holds the bearer or the per-boot token *and* has no session token. The CLI already reads the registry entry.
 - **Workspace binding is daemon-derived**: `binding = findWorkspaceByPath(realpath(cwd))` (`workspaces-config.ts:394`). The rules:
   - A caller `workspaceSlug` only *selects* a workspace when no `cwd` is given.
   - If both are given and they disagree, the spawn fails with `workspace_mismatch`.
@@ -332,7 +332,7 @@ Each step is independently mergeable from `main` (no stacking), and each keeps b
 - No enforcement yet.
 
 **Step 6: enforce session identity (no change for anonymous callers).**
-- A request carrying a session token is evaluated as that session, narrowed: role capabilities, `sessionCeiling`, parent ∩ request. It never resolves to operator, even if the process also holds the runtime.json token.
+- A request carrying a session token is evaluated as that session, narrowed: role capabilities, `sessionCeiling`, parent ∩ request. It never resolves to operator, even if the process also holds the daemon token.
 - A claim without a token, or a claim that disagrees with the token, is a 403 (`identity_unverified` / `identity_mismatch`). A caller cannot speak as another session.
 - `config_set` of `policy.*` / `defaults.messaging.*`, and `remote.publish`, `auth.profile.manage`, `approval.decide`, all refuse session principals.
 - `anonymousLoopback` stays `"operator"` by default: Claude Desktop, Cowork and bare `/mcp` clients keep full access to every session. `"restricted"` and `"deny"` are opt-in config; an operator who opts in runs `agentproto install-mcp` to write the operator token into those clients' config.
@@ -362,7 +362,7 @@ Each step is independently mergeable from `main` (no stacking), and each keeps b
 - Read `agentproto.json` `policy` from the committed tree. `agentproto workspace check` validates narrowing-only.
 - The v2 `exports`/`includes` doors replace `links`.
 
-**Step 12 (later, optional): OS sandbox backstop, `commandSandbox` profile `agent`.** Deny-read on `~/.agentproto/{runtime.json,auth-profiles.json,config.json}` and `<ws>/.agentproto/runtime.json` for adapter processes, so a child cannot steal the operator credential. This is the step that moves the threat model from a confused child to a hostile one (D1). It will break some current `gh`/`pnpm` flows (see the `command-sandbox.ts` notes), so it is opt-in per workspace and not on the critical path.
+**Step 12 (later, optional): OS sandbox backstop, `commandSandbox` profile `agent`.** Deny-read on `~/.agentproto/{daemons/,auth-profiles.json,config.json}` for adapter processes, so a child cannot steal the operator credential. This is the step that moves the threat model from a confused child to a hostile one (D1). It will break some current `gh`/`pnpm` flows (see the `command-sandbox.ts` notes), so it is opt-in per workspace and not on the critical path.
 
 ### 4.1 Disposition of the three PRs
 
