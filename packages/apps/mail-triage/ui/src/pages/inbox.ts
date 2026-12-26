@@ -18,7 +18,8 @@ function age(item: WaitingItem, now: number): string {
 function row(item: WaitingItem, now: number): string {
   const subject = escapeHtml(item.subject)
   const title = item.threadId ? `<a href="#/thread/${encodeURIComponent(item.threadId)}" data-action="open-thread">${subject}</a>` : subject
-  return `<tr data-waiting="true"><td>${escapeHtml(item.from)}</td><td>${title}</td><td data-slot="reason">${escapeHtml(item.reason)}</td><td>${age(item, now)}</td><td data-slot="reply">${escapeHtml(t("inbox.reply.none"))}</td></tr>`
+  const label = (k: "reason" | "age" | "reply") => escapeHtml(t(`inbox.col.${k}`))
+  return `<tr role="row" data-waiting="true"><td role="cell" data-col="from">${escapeHtml(item.from)}</td><td role="cell" data-col="subject">${title}</td><td role="cell" data-col="reason" data-slot="reason" data-label="${label("reason")}">${escapeHtml(item.reason)}</td><td role="cell" data-col="age" data-label="${label("age")}">${age(item, now)}</td><td role="cell" data-col="reply" data-slot="reply" data-label="${label("reply")}">${escapeHtml(t("inbox.reply.none"))}</td></tr>`
 }
 
 function lastRun(waiting: WaitingList | null): string {
@@ -36,6 +37,6 @@ export function renderInbox(state: InboxState, now: number = Date.now()): string
   if (items.length === 0) {
     return `<section class="as-section" data-slot="inbox"><div class="as-issue as-issue--calm" data-state="inbox.empty.title"><div class="as-copy"><strong>${escapeHtml(t("inbox.empty.title"))}</strong><small>${escapeHtml(t("inbox.empty.body"))}</small></div></div>${lastRun(state.waiting)}</section>`
   }
-  const head = (["from", "subject", "reason", "age", "reply"] as const).map(k => `<th>${escapeHtml(t(`inbox.col.${k}`))}</th>`).join("")
-  return `<section class="as-section" data-slot="inbox"><table><thead><tr>${head}</tr></thead><tbody>${items.map(i => row(i, now)).join("")}</tbody></table>${lastRun(state.waiting)}</section>`
+  const head = (["from", "subject", "reason", "age", "reply"] as const).map(k => `<th role="columnheader">${escapeHtml(t(`inbox.col.${k}`))}</th>`).join("")
+  return `<section class="as-section" data-slot="inbox"><table class="waiting" role="table"><thead role="rowgroup"><tr role="row">${head}</tr></thead><tbody role="rowgroup">${items.map(i => row(i, now)).join("")}</tbody></table>${lastRun(state.waiting)}</section>`
 }
