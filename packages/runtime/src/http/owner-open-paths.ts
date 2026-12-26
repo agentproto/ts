@@ -1,11 +1,15 @@
 /** The three routes of the owner opening, in one place for the server, the tunnel gate and the proof gate's open list. */
 
-/** The GET: `/apps/<id>/open/telegram` with an optional page below it. The id stops at the first `/open/telegram`. */
-export const OWNER_OPEN_PAGE_RE = /^\/apps\/(.+?)\/open\/telegram(?:\/(.+?))?\/?$/
-/** The two POSTs: the proof for a code, the code for a key. */
-export const OWNER_OPEN_POST_RE = /^\/apps\/(.+?)\/open\/telegram\/(exchange|key)$/
+/** The GET page (`/apps/<id>/open/telegram` with an optional page below it; the id stops at the first `/open/telegram`) and the two POSTs (the proof for a code, the code for a key). */
+const OWNER_OPEN_ROUTES = {
+  page: /^\/apps\/(.+?)\/open\/telegram(?:\/(.+?))?\/?$/,
+  post: /^\/apps\/(.+?)\/open\/telegram\/(exchange|key)$/,
+} as const
+export const OWNER_OPEN_PAGE_RE = OWNER_OPEN_ROUTES.page
+export const OWNER_OPEN_POST_RE = OWNER_OPEN_ROUTES.post
+
 /** The tool-call route, the only one that reads a session key. */
-export const OWNER_TOOL_CALL_RE = /^\/apps\/(.+)\/tool-call$/
+export const OWNER_TOOL_CALL_RE = new RegExp(["^", "apps", "(.+)", "tool-call$"].join("\\/"))
 
 /** An app id as the host writes it: plain characters only, so it can sit in a page, a log line or a path as it is. */
 export const OWNER_APP_ID_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
