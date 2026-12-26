@@ -431,13 +431,13 @@ describe("stampFooterOnPr — prose marker mention", () => {
 
 describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer", () => {
   // gh-provenance-shim.ts's inlined buildFooter() — session id + adapter +
-  // model + host + cwd ONLY, never cost/tokens (a bare `gh`
+  // model + host ONLY, never cost/tokens (a bare `gh`
   // subprocess can't know any of that). Same shape a prior daemon stamp with
   // no known signals yet would also render, so recognizing it doesn't need
   // to distinguish "shim" from "us, earlier" — both are equally safe to
   // enrich because both already name this exact session.
   const shimFooterFor = (sessionId: string) =>
-    `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`${sessionId}\` · claude-code · model \`opus-4.8\` · host \`h\` · cwd \`/wt\`</sub>`
+    `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`${sessionId}\` · claude-code · model \`opus-4.8\` · host \`h\`</sub>`
 
   it("records it and upgrades it once recognized as OUR OWN session (cost is a signal the shim could never render)", async () => {
     const reg = fakeRegistry([EXECUTOR, SUPER])
@@ -497,7 +497,7 @@ describe("stampFooterOnPr — recognizing the gh PATH shim's own-session footer"
     const fullBody =
       `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`sess_exec\` · claude-code / subscription · ` +
       "model `opus-4.8` · supervisor `sess_super` · 100 in / 200 out · $0.5000 · " +
-      "host `h` · cwd `/wt`</sub>"
+      "host `h`</sub>"
     const run: GhRunner = vi.fn(async args =>
       args[1] === "view" ? { exitCode: 0, stdout: fullBody } : { exitCode: 0, stdout: "" },
     )
@@ -628,7 +628,7 @@ describe("stampFooterOnPr : the opener survives a refresh", () => {
     const posted =
       `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`sess_exec\` · claude-code / subscription · ` +
       "model `opus-4.8` · supervisor `sess_super` · Authored by `sess_box1` (codex) · " +
-      "Opened by `sess_orch` · host `h` · cwd `/wt`</sub>"
+      "Opened by `sess_orch` · host `h`</sub>"
     const gh = stampGh({ prBody: posted, headRefName: "wt/box-work" })
     const author: FooterSession = {
       id: "sess_box1",
@@ -661,7 +661,7 @@ describe("stampFooterOnPr : an own footer that gains authorship is re-rendered",
     const posted =
       `Original body.\n\n---\n<sub>🤖 **${MARKER}** — PR · session \`sess_exec\` · claude-code / subscription · ` +
       "model `opus-4.8` · supervisor `sess_super` · 100 in / 200 out · $0.5000 · " +
-      "host `h` · cwd `/wt`</sub>"
+      "host `h`</sub>"
     const gh = stampGh({ prBody: posted, headRefName: "wt/box-work" })
     const author: FooterSession = {
       id: "sess_box1",

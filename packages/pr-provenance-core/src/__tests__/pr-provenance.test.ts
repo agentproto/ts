@@ -4,7 +4,7 @@ import { footerHasCost, replaceProvenanceFooter, MARKER as FOOTER_MARKER, buildF
  *   - buildFooter stays BYTE-IDENTICAL to the runner-lane format that
  *     scripts/lib/__tests__/provenance-footer.test.mjs pins (one format,
  *     re-exported — not a parallel one), and renders the daemon-lane
- *     additions (auth profile, supervisor, source "daemon" host/cwd)
+ *     additions (auth profile, supervisor, source "daemon" host)
  *   - sessionFooterProvenance maps a SessionDescriptor-shaped executor +
  *     supervisor onto the footer's provenance shape
  *   - parseGhPrCreate recognises a `gh pr create` and extracts url + number
@@ -45,7 +45,7 @@ describe("buildFooter — format parity with the runner lanes", () => {
     costUsd: 0.1234,
   }
 
-  it("CI shape is byte-identical to the existing render (run link, no host/cwd)", () => {
+  it("CI shape is byte-identical to the existing render (run link, no host)", () => {
     const footer = buildFooter({
       prov: { ...baseProv, source: "adapter" },
       authMode: "subscription",
@@ -56,14 +56,14 @@ describe("buildFooter — format parity with the runner lanes", () => {
     })
     expect(footer).toBe(
       "\n\n---\n" +
-        "<sub>🤖 **@agentproto-bot** — PR · session `sess_abc123` (`fix-foo`) · " +
+        "<sub>🤖 **@agentproto-bot** — PR · session `sess_abc123` · " +
         "claude-code / subscription · model `kimi-k2.7-code` · 12.3k in / 67.9k out · $0.1234 · " +
         "run [123456789](https://github.com/agentproto/ts/actions/runs/123456789) · " +
         "sha `abcdef1234567890`</sub>",
     )
   })
 
-  it("local shape renders host/cwd + cost and omits the run link", () => {
+  it("local shape renders host + cost (never label or cwd) and omits the run link", () => {
     const footer = buildFooter({
       prov: {
         ...baseProv,
@@ -78,35 +78,26 @@ describe("buildFooter — format parity with the runner lanes", () => {
     })
     expect(footer).toBe(
       "\n\n---\n" +
-        "<sub>🤖 **@agentproto-bot** — PR · session `sess_abc123` (`fix-foo`) · " +
+        "<sub>🤖 **@agentproto-bot** — PR · session `sess_abc123` · " +
         "claude-code / subscription · model `kimi-k2.7-code` · 12.3k in / 67.9k out · $0.1234 (local) · " +
-        "host `jeremy-mac-studio` · cwd `ts/local-pr-provenance-audit` · " +
+        "host `jeremy-mac-studio` · " +
         "sha `abcdef1234567890`</sub>",
     )
   })
 
-  it("cwd without a workspaceSlug falls back to the bare leaf (back-compat)", () => {
-    const footer = buildFooter({
-      prov: { ...baseProv, source: "local", cwd: "/work/some-worktree" },
-      authMode: "subscription",
-      kind: "PR",
-    })
-    expect(footer).toContain("cwd `some-worktree`")
-  })
-
-  it("cwd at the workspace root (leaf == slug) renders the slug once, not doubled", () => {
-    const footer = buildFooter({
-      prov: {
-        ...baseProv,
-        source: "local",
-        cwd: "/Volumes/Work/acme/demo-app/projects/agentproto/ts",
-        workspaceSlug: "ts",
-      },
-      authMode: "subscription",
-      kind: "PR",
-    })
-    expect(footer).toContain("cwd `ts`")
-    expect(footer).not.toContain("cwd `ts/ts`")
+  it("never renders the session label or the working directory", () => {
+    for (const source of ["local", "daemon"] as const) {
+      const footer = buildFooter({
+        prov: { ...baseProv, source, host: "box", cwd: "/work/private-dir", workspaceSlug: "private-ws" },
+        authMode: "subscription",
+        kind: "PR",
+      })
+      expect(footer).toContain("host `box`")
+      expect(footer).not.toContain("cwd")
+      expect(footer).not.toContain("private-dir")
+      expect(footer).not.toContain("private-ws")
+      expect(footer).not.toContain("fix-foo")
+    }
   })
 
   it("never renders the auth-profile label (public PR body)", () => {
@@ -142,7 +133,7 @@ describe("buildFooter — daemon-lane additions", () => {
     expect(footer).not.toContain("example-profile")
   })
 
-  it("renders the supervisor and, for source=daemon, host/cwd (no run link)", () => {
+  it("renders the supervisor and, for source=daemon, host (no run link)", () => {
     const footer = buildFooter({
       prov: {
         sessionId: "sess_child",
@@ -153,13 +144,13 @@ describe("buildFooter — daemon-lane additions", () => {
         cwd: "/work/pr-provenance-daemon-path",
       },
       authMode: "api-key",
-      // A runId is present but source=daemon must still prefer host/cwd:
+      // A runId is present but source=daemon must still prefer host:
       runId: "999",
       runUrl: "https://x/999",
       kind: "PR",
     })
     expect(footer).toContain("supervisor `sess_parent`")
-    expect(footer).toContain("host `build-box` · cwd `pr-provenance-daemon-path`")
+    expect(footer).toContain("host `build-box`")
     expect(footer).not.toContain("run [999]")
   })
 })
@@ -216,7 +207,7 @@ describe("sessionFooterProvenance", () => {
 
   it("buildSessionPrFooter renders a full daemon footer end to end", () => {
     const footer = buildSessionPrFooter(session, { supervisor: { id: "sess_super" }, host: "build-box" })
-    expect(footer).toContain("session `sess_exec` (`open-pr`)")
+    expect(footer).toContain("session `sess_exec` ·")
     expect(footer).toContain("claude-code / subscription")
     expect(footer).not.toContain("example-profile")
     expect(footer).toContain("supervisor `sess_super`")
@@ -406,8 +397,8 @@ describe("footerSessionId", () => {
 
   it("recognizes the gh PATH shim's own thin footer shape too — same 'session `<id>`' segment", () => {
     // gh-provenance-shim.ts's inlined buildFooter() renders this exact shape:
-    // session + adapter + model + host + cwd, nothing else.
-    const shimFooter = `Body.\n\n---\n<sub>🤖 **${FOOTER_MARKER}** — PR · session \`sess_exec\` · opencode · model \`openrouter/z-ai/glm-5.3-flash\` · host \`mac.home\` · cwd \`e2b-template-baked\`</sub>`
+    // session + adapter + model + host, nothing else.
+    const shimFooter = `Body.\n\n---\n<sub>🤖 **${FOOTER_MARKER}** — PR · session \`sess_exec\` · opencode · model \`openrouter/z-ai/glm-5.3-flash\` · host \`mac.home\`</sub>`
     expect(footerSessionId(shimFooter)).toBe("sess_exec")
   })
 
@@ -421,7 +412,7 @@ describe("footerIsRicherThan", () => {
   const render = (prov: Record<string, unknown>) =>
     buildFooterForRefresh({ prov, authMode: "subscription", sha: undefined, kind: "PR" })
   const thinShimFooter = (sessionId: string) =>
-    `\n\n---\n<sub>🤖 **${FOOTER_MARKER}** — PR · session \`${sessionId}\` · opencode · model \`openrouter/z-ai/glm-5.3-flash\` · host \`mac.home\` · cwd \`e2b-template-baked\`</sub>`
+    `\n\n---\n<sub>🤖 **${FOOTER_MARKER}** — PR · session \`${sessionId}\` · opencode · model \`openrouter/z-ai/glm-5.3-flash\` · host \`mac.home\`</sub>`
 
   it("a full daemon render is richer than the shim's thin footer once cost is known", () => {
     const fresh = render({ sessionId: "sess_exec", adapter: "opencode", model: "openrouter/z-ai/glm-5.3-flash", costUsd: 0.0971799, host: "mac.home", cwd: "e2b-template-baked" })
