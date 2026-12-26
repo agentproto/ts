@@ -145,7 +145,7 @@ export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToo
       state.running = true
       try {
         const result = await applyInstallPlan({ ...deps, readLocalRequirements }, plan, input.allowBuild === true ? { allowBuild: true } : {})
-        if (result.ok) return textResult({ installed: result.installed, skipped: result.skipped })
+        if (result.ok) return textResult({ installed: result.installed, skipped: result.skipped, ...(result.setAside !== undefined ? { setAside: result.setAside } : {}) })
         const { ok: _ok, error, code, ...rest } = result
         return { content: [{ type: "text" as const, text: JSON.stringify({ error, errorCode: code, ...rest }) }], isError: true as const }
       } finally {

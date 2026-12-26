@@ -585,7 +585,7 @@ export function planNeedsAgreement(plan: InstallPlanRow | undefined): plan is In
   return (
     plan !== undefined &&
     Array.isArray(plan.steps) &&
-    (plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root) || (!plan.installable && (plan.problems ?? []).length > 0))
+    (plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root) || (!plan.installable && (plan.problems ?? []).length > 0) || (plan.warnings ?? []).length > 0)
   )
 }
 
@@ -601,12 +601,16 @@ export function errorSentence(text: string): string {
 }
 
 /** What a successful `app_install_plan_apply` says: the apps installed, then any folder of an earlier installation left aside. */
-export function describeApplied(result: { installed?: { appId: string }[]; setAside?: unknown }): string {
+export function describeApplied(result: { installed?: { appId: string }[]; skipped?: { appId: string }[]; setAside?: unknown }): string {
+  const ids = (list: { appId: string }[] | undefined): string => (list ?? []).map(a => a.appId).join(", ")
   const aside = Array.isArray(result.setAside) ? result.setAside.filter((x): x is string => typeof x === "string") : []
-  return (
-    `Installed ${(result.installed ?? []).map(a => a.appId).join(", ")}` +
-    (aside.length > 0 ? `. Folders of an earlier installation, set aside and still there: ${aside.join(", ")}.` : "")
-  )
+  const first =
+    (result.installed ?? []).length > 0
+      ? `Installed ${ids(result.installed)}.`
+      : (result.skipped ?? []).length > 0
+        ? `Nothing to install: ${ids(result.skipped)} already installed.`
+        : "Nothing was installed."
+  return first + (aside.length > 0 ? ` Folders of an earlier installation, set aside and still there: ${aside.join(", ")}.` : "")
 }
 
 const stepLabel = (s: { appId: string; version?: string }): string => (s.version !== undefined ? `${s.appId} ${s.version}` : s.appId)

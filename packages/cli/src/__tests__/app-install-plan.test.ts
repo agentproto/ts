@@ -122,6 +122,7 @@ describe("parity with the panel (apps/src/__tests__/install-plan-parity.test.ts 
     ["an app with a dependency", { root: "@acme/app", installable: true, steps: [{ appId: "@acme/base" }, { appId: "@acme/app" }], planToken: "t" }, true],
     ["a problem about a dependency", { root: "@acme/app", installable: false, steps: [], problems: [{ code: "not-found", appId: "@acme/base", message: "No catalog lists base." }] }, true],
     ["a problem about the app itself", { root: "@acme/app", installable: false, steps: [{ appId: "@acme/app" }], problems: [{ code: "cycle", appId: "@acme/app", message: "Dependency cycle: @acme/app -> @acme/app." }] }, true],
+    ["a one-app plan with a warning", { root: "@acme/app", installable: true, steps: [{ appId: "@acme/app" }], planToken: "t", warnings: ["The catalog could only be read from an old copy."] }, true],
   ]
   for (const [name, plan, expected] of cases) {
     it(`${name}: needs an agreement = ${expected}`, () => {
@@ -137,6 +138,12 @@ describe("parity with the panel (apps/src/__tests__/install-plan-parity.test.ts 
       "Installed @acme/a.",
       "Folders of an earlier installation, set aside and still there: /apps/a.old-1.",
     ])
+    expect(describeApplied(JSON.stringify({ installed: [], skipped: [{ appId: "@acme/a" }, { appId: "@acme/b" }] }))).toEqual(["Nothing to install: @acme/a, @acme/b already installed."])
+    expect(describeApplied(JSON.stringify({ installed: [], skipped: [] }))).toEqual(["Nothing was installed."])
     expect(describeApplied("not json")).toEqual(["not json"])
+  })
+
+  it("a one-app plan with a warning shows it", () => {
+    expect(describeInstallPlan(cases[4]![1])).toContain("Warning: The catalog could only be read from an old copy.")
   })
 })

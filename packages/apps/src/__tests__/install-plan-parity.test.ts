@@ -24,6 +24,11 @@ const PLANS: { name: string; plan: InstallPlanRow; needsAgreement: boolean }[] =
     plan: { root: "@acme/app", installable: false, steps: [{ appId: "@acme/app" }], problems: [{ code: "cycle", appId: "@acme/app", message: "Dependency cycle: @acme/app -> @acme/app." }] } as InstallPlanRow,
     needsAgreement: true,
   },
+  {
+    name: "a one-app plan with a warning",
+    plan: { root: "@acme/app", installable: true, steps: [{ appId: "@acme/app" }], planToken: "t", warnings: ["The catalog could only be read from an old copy."] } as InstallPlanRow,
+    needsAgreement: true,
+  },
 ]
 
 describe("install plan: parity with the CLI", () => {
@@ -43,9 +48,15 @@ describe("install plan: parity with the CLI", () => {
   it("the daemon's sentence is taken out of an error answer, and a success names the folders set aside", () => {
     expect(errorSentence('{"error":"app_install_plan: catalog unreachable"}')).toBe("app_install_plan: catalog unreachable")
     expect(errorSentence("plain")).toBe("plain")
-    expect(describeApplied({ installed: [{ appId: "@acme/a" }, { appId: "@acme/b" }] })).toBe("Installed @acme/a, @acme/b")
+    expect(describeApplied({ installed: [{ appId: "@acme/a" }, { appId: "@acme/b" }] })).toBe("Installed @acme/a, @acme/b.")
     expect(describeApplied({ installed: [{ appId: "@acme/a" }], setAside: ["/apps/a.old-1"] })).toBe(
       "Installed @acme/a. Folders of an earlier installation, set aside and still there: /apps/a.old-1.",
     )
+    expect(describeApplied({ installed: [], skipped: [{ appId: "@acme/a" }, { appId: "@acme/b" }] })).toBe("Nothing to install: @acme/a, @acme/b already installed.")
+    expect(describeApplied({ installed: [], skipped: [] })).toBe("Nothing was installed.")
+  })
+
+  it("a one-app plan with a warning shows it in the dialog", () => {
+    expect(describePlan(PLANS[4]!.plan)).toContain("Warning: The catalog could only be read from an old copy.")
   })
 })

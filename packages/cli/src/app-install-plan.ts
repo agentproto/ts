@@ -50,15 +50,22 @@ export function parseInstallPlan(text: string | undefined): InstallPlanView | un
  * it always did.
  */
 export function needsAgreement(plan: InstallPlanView): boolean {
-  return plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root) || (!plan.installable && (plan.problems ?? []).length > 0)
+  return plan.steps.length > 1 || (plan.problems ?? []).some(p => p.appId !== plan.root) || (!plan.installable && (plan.problems ?? []).length > 0) || (plan.warnings ?? []).length > 0
 }
 
 /** What a successful `app_install_plan_apply` says, in lines: the apps installed, then any folder of an earlier installation left aside. */
 export function describeApplied(text: string): string[] {
   try {
-    const parsed = JSON.parse(text) as { installed?: { appId?: unknown }[]; setAside?: unknown } | null
+    const parsed = JSON.parse(text) as { installed?: { appId?: unknown }[]; skipped?: { appId?: unknown }[]; setAside?: unknown } | null
     if (parsed === null || typeof parsed !== "object" || !Array.isArray(parsed.installed)) return [text]
-    const lines = [`Installed ${parsed.installed.map(a => String(a.appId)).join(", ")}.`]
+    const ids = (list: { appId?: unknown }[] | undefined): string => (list ?? []).map(a => String(a.appId)).join(", ")
+    const lines = [
+      parsed.installed.length > 0
+        ? `Installed ${ids(parsed.installed)}.`
+        : Array.isArray(parsed.skipped) && parsed.skipped.length > 0
+          ? `Nothing to install: ${ids(parsed.skipped)} already installed.`
+          : "Nothing was installed.",
+    ]
     const aside = Array.isArray(parsed.setAside) ? parsed.setAside.filter((x): x is string => typeof x === "string") : []
     if (aside.length > 0) lines.push(`Folders of an earlier installation, set aside and still there: ${aside.join(", ")}.`)
     return lines

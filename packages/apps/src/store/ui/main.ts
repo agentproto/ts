@@ -132,7 +132,7 @@ function installPlan(plan: InstallPlanRow): void {
   if (!window.confirm(describePlan(plan))) return
   // The daemon asks for its own confirmation of the plan (as for any install from a panel): the agreement above
   // is the user's, so the same call goes again with the token the daemon issued for this plan.
-  type Applied = { installed?: { appId: string }[]; setAside?: string[]; needsConfirmation?: boolean; confirm?: string }
+  type Applied = { installed?: { appId: string }[]; skipped?: { appId: string }[]; setAside?: string[]; needsConfirmation?: boolean; confirm?: string }
   const apply = (extra: Record<string, unknown>): Promise<Applied> =>
     callTool<Record<string, unknown>, Applied>("app_install_plan_apply", { planToken: plan.planToken, ...extra })
   // The message is set after the refresh, which writes its own summary to the status bar.
