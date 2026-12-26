@@ -207,7 +207,7 @@ describe("createPrProvenanceReconciler", () => {
     let body =
       "Body.\n\n---\n<sub>🤖 **" +
       MARKER +
-      "** — PR · session `sess_exec` · opencode · model `openrouter/z-ai/glm-5.3-flash` · host `mac.home` · cwd `agentproto/e2b-template-baked`</sub>"
+      "** — PR · session `sess_exec` · opencode · model `openrouter/z-ai/glm-5.3-flash` · host `mac.home`</sub>"
     const edits: string[] = []
     const run: GhRunner = async args => {
       if (args[0] === "api") return { exitCode: 1, stdout: "" }
@@ -243,7 +243,7 @@ describe("createPrProvenanceReconciler", () => {
 
   it("recognizes a gh-PATH-shim-stamped PR as its own, records it (never happened before), then upgrades once cost is known", async () => {
     // The REAL end-to-end gap this closes: `provenance.wrapGh` stamps a THIN
-    // footer (gh-provenance-shim.ts — session/adapter/model/host/cwd only)
+    // footer (gh-provenance-shim.ts — session/adapter/model/host only)
     // the instant `gh pr create` returns, entirely outside the daemon. By
     // the time this session's first turn ends, the PR already carries a
     // footer naming it — but `openedPrs` has never heard of it, so the
@@ -255,7 +255,7 @@ describe("createPrProvenanceReconciler", () => {
     let body =
       "Some PR body.\n\n---\n<sub>🤖 **" +
       MARKER +
-      "** — PR · session `sess_exec` · opencode · model `openrouter/z-ai/glm-5.3-flash` · host `mac.home` · cwd `agentproto/e2b-template-baked`</sub>"
+      "** — PR · session `sess_exec` · opencode · model `openrouter/z-ai/glm-5.3-flash` · host `mac.home`</sub>"
     const edits: string[] = []
     const run: GhRunner = async args => {
       if (args[0] === "api") return { exitCode: 1, stdout: "" }
@@ -545,7 +545,7 @@ describe("createPrProvenanceReconciler — recorded-tool-call lane", () => {
     // Stamped mid-turn (no cost), then the session learns its spend.
     const session = execSession({ openedPrs: [{ url: PR.url, number: PR.number }] })
     const { reg } = fakeRegistry([session, SUPER])
-    let body = "Body.\n\n---\n<sub>🤖 **" + MARKER + "** — PR · session `sess_exec` · claude-code · host `h` · cwd `/wt`</sub>"
+    let body = "Body.\n\n---\n<sub>🤖 **" + MARKER + "** — PR · session `sess_exec` · claude-code · host `h`</sub>"
     const edits: string[] = []
     const run: GhRunner = async args => {
       if (args[0] === "api") return { exitCode: 1, stdout: "" }

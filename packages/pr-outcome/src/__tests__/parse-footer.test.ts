@@ -64,10 +64,11 @@ test("parseFooter round-trips buildFooter output", () => {
     const exp = shape.input.prov ?? {}
     assert.equal(p.kind, shape.input.kind ?? "review", shape.name)
     assert.equal(p.sessionId, exp.sessionId, shape.name)
-    assert.equal(p.label, exp.label, shape.name)
+    // The footer no longer renders the session label, so it never parses back.
+    assert.equal(p.label, undefined, shape.name)
     assert.equal(p.adapter, exp.adapter, shape.name)
     assert.equal(p.authMode, shape.input.authMode, shape.name)
-    // The label is never rendered (public PR body), so it never parses back.
+    // The auth-profile is never rendered (public PR body), so it never parses back.
     assert.ok(!footer.includes("example-profile"), shape.name)
     assert.equal(p.authProfile, undefined, shape.name)
     assert.equal(p.model, exp.model, shape.name)
@@ -83,19 +84,25 @@ test("parseFooter round-trips buildFooter output", () => {
     if (typeof exp.costUsd === "number") assert.ok(Math.abs((p.costUsd ?? 0) - exp.costUsd) < 1e-9, shape.name)
     if (exp.source && exp.source !== "adapter") assert.equal(p.costSource, exp.source, shape.name)
     assert.equal(p.host ?? "", exp.host ?? "", shape.name)
+    assert.equal(p.cwdLabel, undefined, shape.name)
+    assert.ok(!footer.includes("cwd `"), shape.name)
+    if (exp.label) assert.ok(!footer.includes(exp.label), shape.name)
+    if (exp.cwd) assert.ok(!footer.includes(exp.cwd.split("/").pop()!), shape.name)
   }
 })
 
-test("parseFooter still reads older footers that carry the auth-profile segment", () => {
+test("parseFooter still reads older footers that carry legacy auth-profile and cwd segments", () => {
   const old =
     "<sub>🤖 **@agentproto-bot** — PR · session `sess_old` · claude-code / subscription · " +
     "auth-profile `example-profile` · model `m1` · supervisor `sess_p` · host `h` · cwd `/x`</sub>"
   const p = parseFooter(`Body.\n\n---\n${old}`)
   assert.ok(p)
+  assert.equal(p.sessionId, "sess_old")
   assert.equal(p.authProfile, "example-profile")
   assert.equal(p.model, "m1")
   assert.equal(p.parentSessionId, "sess_p")
   assert.equal(p.host, "h")
+  assert.equal(p.cwdLabel, "/x")
 })
 
 test("round-trip edge: exact small token counts", () => {

@@ -4,7 +4,7 @@ import { footerHasCost, replaceProvenanceFooter, MARKER as FOOTER_MARKER, buildF
  *   - buildFooter stays BYTE-IDENTICAL to the runner-lane format that
  *     scripts/lib/__tests__/provenance-footer.test.mjs pins (one format,
  *     re-exported — not a parallel one), and renders the daemon-lane
- *     additions (auth profile, supervisor, source "daemon" host/cwd)
+ *     additions (auth profile, supervisor, source "daemon" host)
  *   - sessionFooterProvenance maps a SessionDescriptor-shaped executor +
  *     supervisor onto the footer's provenance shape
  *   - parseGhPrCreate recognises a `gh pr create` and extracts url + number
@@ -45,7 +45,7 @@ describe("buildFooter — format parity with the runner lanes", () => {
     costUsd: 0.1234,
   }
 
-  it("CI shape is byte-identical to the existing render (run link, no host/cwd)", () => {
+  it("CI shape is byte-identical to the existing render (run link, no host)", () => {
     const footer = buildFooter({
       prov: { ...baseProv, source: "adapter" },
       authMode: "subscription",
@@ -144,7 +144,7 @@ describe("buildFooter — daemon-lane additions", () => {
         cwd: "/work/pr-provenance-daemon-path",
       },
       authMode: "api-key",
-      // A runId is present but source=daemon must still prefer host/cwd:
+      // A runId is present but source=daemon must still prefer host:
       runId: "999",
       runUrl: "https://x/999",
       kind: "PR",
@@ -397,8 +397,8 @@ describe("footerSessionId", () => {
 
   it("recognizes the gh PATH shim's own thin footer shape too — same 'session `<id>`' segment", () => {
     // gh-provenance-shim.ts's inlined buildFooter() renders this exact shape:
-    // session + adapter + model + host + cwd, nothing else.
-    const shimFooter = `Body.\n\n---\n<sub>🤖 **${FOOTER_MARKER}** — PR · session \`sess_exec\` · opencode · model \`openrouter/z-ai/glm-5.3-flash\` · host \`mac.home\` · cwd \`e2b-template-baked\`</sub>`
+    // session + adapter + model + host, nothing else.
+    const shimFooter = `Body.\n\n---\n<sub>🤖 **${FOOTER_MARKER}** — PR · session \`sess_exec\` · opencode · model \`openrouter/z-ai/glm-5.3-flash\` · host \`mac.home\`</sub>`
     expect(footerSessionId(shimFooter)).toBe("sess_exec")
   })
 
@@ -412,7 +412,7 @@ describe("footerIsRicherThan", () => {
   const render = (prov: Record<string, unknown>) =>
     buildFooterForRefresh({ prov, authMode: "subscription", sha: undefined, kind: "PR" })
   const thinShimFooter = (sessionId: string) =>
-    `\n\n---\n<sub>🤖 **${FOOTER_MARKER}** — PR · session \`${sessionId}\` · opencode · model \`openrouter/z-ai/glm-5.3-flash\` · host \`mac.home\` · cwd \`e2b-template-baked\`</sub>`
+    `\n\n---\n<sub>🤖 **${FOOTER_MARKER}** — PR · session \`${sessionId}\` · opencode · model \`openrouter/z-ai/glm-5.3-flash\` · host \`mac.home\`</sub>`
 
   it("a full daemon render is richer than the shim's thin footer once cost is known", () => {
     const fresh = render({ sessionId: "sess_exec", adapter: "opencode", model: "openrouter/z-ai/glm-5.3-flash", costUsd: 0.0971799, host: "mac.home", cwd: "e2b-template-baked" })
