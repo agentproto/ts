@@ -1,6 +1,99 @@
 {
   "data": [
     {
+      "id": "black-forest-labs/flux-video-upscale",
+      "canonical_slug": "black-forest-labs/flux-video-upscale-20260819",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "Black Forest Labs: FLUX Video Upscale V2",
+      "created": 1797955200,
+      "description": "FLUX Video Upscale V2 is a video upscaling model from Black Forest Labs. It increases video resolution up to 5× in Creative mode and up to 3× in Precise mode....",
+      "context_length": 0,
+      "architecture": {
+        "modality": "text+video->video",
+        "input_modalities": [
+          "text",
+          "video"
+        ],
+        "output_modalities": [
+          "video"
+        ],
+        "tokenizer": "Media",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "top_provider": {
+        "context_length": 0,
+        "max_completion_tokens": 0,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/black-forest-labs/flux-video-upscale-20260819/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/videos"
+      ]
+    },
+    {
+      "id": "bytedance/seedance-2.6-flash",
+      "canonical_slug": "bytedance/seedance-2.6-flash-20261222",
+      "hugging_face_id": null,
+      "is_open_weight": false,
+      "name": "ByteDance: Seedance 2.6 Flash",
+      "created": 1797944619,
+      "description": "Seedance 2.6 Flash is the faster, lower-cost tier of ByteDance's Seedance 2.6 video generation model, creating 4 to 30 second clips at 720p or 1080p with optional synchronized audio. It...",
+      "context_length": 0,
+      "architecture": {
+        "modality": "text+image+audio+video->video",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "video"
+        ],
+        "tokenizer": "Media",
+        "instruct_type": null
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "top_provider": {
+        "context_length": 0,
+        "max_completion_tokens": 0,
+        "is_moderated": false
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "frequency_penalty",
+        "max_tokens",
+        "temperature",
+        "top_p"
+      ],
+      "default_parameters": {},
+      "supported_voices": null,
+      "knowledge_cutoff": null,
+      "expiration_date": null,
+      "links": {
+        "details": "/api/v1/models/bytedance/seedance-2.6-flash-20261222/endpoints"
+      },
+      "endpoints": [
+        "/api/v1/videos"
+      ]
+    },
+    {
       "id": "tbc/mischief-2",
       "canonical_slug": "tbc/mischief-2-20261221",
       "hugging_face_id": null,
@@ -950,49 +1043,6 @@
       ]
     },
     {
-      "id": "black-forest-labs/flux-video-upscale",
-      "canonical_slug": "black-forest-labs/flux-video-upscale-20260819",
-      "hugging_face_id": null,
-      "is_open_weight": false,
-      "name": "Black Forest Labs: FLUX Video Upscale",
-      "created": 1787173919,
-      "description": "FLUX Video Upscale is a video upscaling model from Black Forest Labs. It enlarges a single source video by 1.5× to 3× while preserving its duration, with an optional prompt...",
-      "context_length": 0,
-      "architecture": {
-        "modality": "text+video->video",
-        "input_modalities": [
-          "text",
-          "video"
-        ],
-        "output_modalities": [
-          "video"
-        ],
-        "tokenizer": "Media",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0",
-        "completion": "0"
-      },
-      "top_provider": {
-        "context_length": 0,
-        "max_completion_tokens": 0,
-        "is_moderated": false
-      },
-      "per_request_limits": null,
-      "supported_parameters": [],
-      "default_parameters": {},
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": null,
-      "links": {
-        "details": "/api/v1/models/black-forest-labs/flux-video-upscale-20260819/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/videos"
-      ]
-    },
-    {
       "id": "bytedance/seedance-2.0-mini",
       "canonical_slug": "bytedance/seedance-2.0-mini-20260811",
       "hugging_face_id": null,
@@ -1793,7 +1843,7 @@
       ]
     }
   ],
-  "total_count": 36,
+  "total_count": 37,
   "links": {
     "next": null
   }

@@ -954,3 +954,28 @@ for that.
 
 ### llm:openai
 - Added: gpt-6.2-cyber
+
+## 2026-12-26
+
+### llm:openrouter
+- Added: anthropic/claude-opus-5.6:batch, anthropic/claude-sonnet-5.6:batch, google/gemini-nano-banana-3:batch, moonshotai/kimi-k3.2-flash, qwen/qwen3-30b-a3b-instruct-2507:tee, qwen/qwen3-coder-next:tee, scaledown/toolcall-fast, tencent/hy4.1-flash, tencent/hy4.1-flash:tee
+- Removed: inclusionai/ling-3.0-flash, nousresearch/hermes-4-405b, nvidia/nemotron-3-nano-30b-a3b, thinkingmachines/inkling-small
+
+### llm:requesty
+- Added: anthropic/claude-opus-4-5, sference/glm-5.4, tensorx/glm-5.4
+- Removed: nebius/glm-5.2, nebius/google/gemma-3-27b-it, nebius/nousresearch/hermes-4-405b, nebius/nvidia/nemotron-3-ultra-550b-a55b
+
+### llm:opencode-go
+- Added: opencode-go/kimi-k3.2-flash, opencode-go/subq-savant-1.4, opencode-go/subq-savant-1.5
+- Removed: opencode-go/subq-savant-1.4-free
+
+### llm:opencode-zen
+- Added: opencode/subq-savant-1.4, opencode/subq-savant-1.5
+- Removed: opencode/subq-savant-1.4-free
+
+### llm:huggingface
+- Added: Motif-Technologies/Motif-3, tencent/Hy4.1-flash, zai-org/GLM-5.4
+- Removed: CohereLabs/c4ai-command-r-08-2024, NousResearch/Hermes-4-405B, Qwen/Qwen3-30B-A3B-Instruct-2507, nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16, thinkingmachines/Inkling-Small
+
+### image:openrouter
+- Added: google/gemini-nano-banana-3:batch, sourceful/riverflow-v2.7-pro

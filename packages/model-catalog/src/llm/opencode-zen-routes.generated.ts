@@ -800,10 +800,19 @@ export const OPENCODE_ZEN_ROUTES: Record<string, LLMPricing> = {
     vendor: "qwen",
     provider: "opencode",
   },
-  "opencode/subq-savant-1.4-free": {
-    inputPer1M: 0,
-    outputPer1M: 0,
-    addedAt: "2026-12-04",
+  "opencode/subq-savant-1.4": {
+    inputPer1M: 0.1,
+    outputPer1M: 0.5,
+    cacheReadMultiplier: 0.1,
+    addedAt: "2026-12-25",
+    vendor: "opencode",
+    provider: "opencode",
+  },
+  "opencode/subq-savant-1.5": {
+    inputPer1M: 0.1,
+    outputPer1M: 0.5,
+    cacheReadMultiplier: 0.1,
+    addedAt: "2026-12-25",
     vendor: "opencode",
     provider: "opencode",
   },
