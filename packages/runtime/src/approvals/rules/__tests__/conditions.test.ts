@@ -130,6 +130,20 @@ describe("resolution with conditions", () => {
     const r = sealed({ agents: { shipper: { ...layer, rules } } })
     expect(run(r, "ls")).toMatchObject({ verdict: "deny", exception: "none" })
   })
+  it.each([
+    ["its own", { decision: "deny", exception: "none", when: onBranch }, {}],
+    ["its layer's", { decision: "deny", when: onBranch }, { exception: "none" }],
+  ])("an unsealed unknown deny with %s exception none stays deny", (_name, entry, layer) => {
+    const rules: RulesInput = {
+      sealed: parseRulesBlock({ defaults: { rules: { [PUSH]: "allow" } } }),
+      unsealed: parseRulesBlock({ defaults: { ...layer, rules: { [PUSH]: [entry] } } }),
+    }
+    for (const agent of [shipper, {}]) expect(run(rules, "ls", undefined, agent).verdict).toBe("deny")
+  })
+  it("an unidentified agent reads the exception none a layer extends", () => {
+    const r = sealed({ groups: { closed: { exception: "none" } }, agents: { shipper: { extends: "closed", rules: { [PUSH]: [{ decision: "deny", when: onBranch }] } } } })
+    expect(run(r, "ls", undefined, {}).verdict).toBe("deny")
+  })
   it("an unknown rule that would not decide changes nothing", () => {
     const r = forAgent({ [`${PUSH}(git push*)`]: "allow" }, { defaults: { rules: { [PUSH]: [{ decision: "deny", when: onBranch }] } } })
     expect(run(r, "git push").verdict).toBe("allow")
@@ -171,6 +185,12 @@ describe("compound commands", () => {
     ["ls $(git switch x)", "ask"],
   ])("%s is %s", (command, verdict) => {
     expect(run(r, command, facts).verdict).toBe(verdict)
+  })
+  it("never reads a push as unprotected in a compound command, the first part included", () => {
+    const push = forAgent({ [`${PUSH}(first)`]: [{ decision: "allow", when: { field: "git.push_protected", eq: false } }], [`${PUSH}(second)`]: "allow" })
+    const unprotected = { "git.push_protected": false }
+    expect(run(push, "first", unprotected).verdict).toBe("allow")
+    expect(run(push, "first && second", unprotected).verdict).toBe("ask")
   })
   it("keeps the facts for the first part of a sequence and not of a pipe", () => {
     const deny = forAgent({ [`${PUSH}(first)`]: [{ decision: "allow", when: onBranch }], [`${PUSH}(second)`]: "allow" })

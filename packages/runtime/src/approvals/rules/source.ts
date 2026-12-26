@@ -38,7 +38,7 @@ function notUnderstood(rules: ParsedRules, copy: "sealed" | "unsealed"): RuleRep
 
 /** A rule that cannot be read is rejected alone, and said. */
 const rejectedReports = (rules: ParsedRules, copy: "sealed" | "unsealed"): RuleReport[] =>
-  rules.rejected.map(reason => ({ code: "rule_rejected", message: `a ${copy} rule cannot be read and does not apply; the calls it names are asked: ${reason}` }))
+  [...new Set(rules.rejected)].map(reason => ({ code: "rule_rejected", message: `a ${copy} rule cannot be read and does not apply; the calls it names are asked, or stay refused where it says \`deny\`: ${reason}` }))
 
 /** A `notify` of the unsealed copy is never applied (a session never writes itself one): said, rule by rule. */
 function ignoredNotify(rules: ParsedRules): RuleReport[] {

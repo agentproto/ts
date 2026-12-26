@@ -268,16 +268,17 @@ function doubtfulRules(layers: Array<{ layer: Layer; index: number }>, subject: 
 /** What a doubtful rule asks at least (AIP-7, "Resolution with conditions" and "A rule that cannot be read"). */
 function floorOf(c: Candidate, chain: Layer[], mode: Mode, ownKey?: string): Answer {
   const written = answerOfRule(c, chain, mode, ownKey)
-  const { exception, timeoutMs: _timeout, ...rest } = written
+  const { exception: _exception, timeoutMs: _timeout, ...rest } = written
   const owner: Answer = { ...rest, verdict: "ask", responders: OWNER, delegable: false, floor: true }
-  const none = c.rule.exception === "none" || inherited(chain, c.index, "exception") === "none"
+  // The exception as written, on the rule or its layer: the answer of an unsealed rule does not carry it.
+  const none = (c.rule.exception ?? inherited(chain, c.index, "exception")) === "none"
   if (c.rule.rejected !== undefined) {
     if (c.rule.decision !== "deny") return owner
     return { ...rest, verdict: "deny", responders: OWNER, delegable: false, exception: none ? "none" : OWNER, floor: true }
   }
   // An unknown `ask` keeps its own responders; an unknown `deny` asks the owner alone, unless its exception is `none`.
   if (c.rule.decision !== "deny") return { ...written, floor: true }
-  return exception === "none" ? { ...written, floor: true } : owner
+  return none ? { ...written, floor: true } : owner
 }
 
 /** The stricter of the result without the doubtful rules and what one of them asks. */
@@ -353,7 +354,7 @@ function unidentifiedAnswer(rules: ParsedRules, subject: PolicySubjectInput, inp
   }
   // For an agent nobody can name, a rule of unknown condition or a rejected one asks, or stays `deny`.
   for (const c of doubtfulRules(layers.map(layer => ({ layer, index: 0 })), subject, input, match, mode)) {
-    const floor = floorOf(c, [c.layer], { ...mode, explicit: false })
+    const floor = floorOf(c, layerChain(rules, c.layer.kind === "defaults" ? undefined : `${c.layer.kind}:${c.layer.name}`), { ...mode, explicit: false })
     candidates.push({ ...floor, ...(mode.explicit ? { unsealed: true } : {}), ...(floor.verdict === "ask" ? { responders: OWNER, delegable: false } : {}) })
   }
   if (!mode.explicit) {
@@ -502,7 +503,10 @@ export function resolvePolicy(p: PolicyInput): PolicyResolution {
       let concurrent = false
       const split = splitCompound(s.matchString, () => { concurrent = true })
       // A part may run after, or beside, one that changes the checkout.
-      split.parts.forEach((part, i) => subjects.push({ subject: s, match: part, doubt: split.doubt, facts: i > 0 || concurrent || split.doubt ? blind : facts }))
+      // In a compound command a push is never proved harmless, the first part included.
+      const { "git.push_protected": pushProtected, ...others } = facts
+      const leading = split.parts.length > 1 && pushProtected === false ? others : facts
+      split.parts.forEach((part, i) => subjects.push({ subject: s, match: part, doubt: split.doubt, facts: i > 0 || concurrent || split.doubt ? blind : leading }))
       // Another reading keeps the facts only when it is a part as written, spaces aside: a wrapper or a
       // program named another way can change what the facts describe.
       const first = subjects.at(-split.parts.length)!

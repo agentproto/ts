@@ -9,6 +9,8 @@ import { applyGesture, type Gesture } from "../rules-draft/gesture.js"
 import { createHumanProof } from "../rules/human-proof.js"
 import { parseRulesBlock } from "../rules/parse.js"
 import { sealRules } from "../rules/seal.js"
+import { loadRulesInput } from "../rules/source.js"
+import { rulesView } from "../rules/view.js"
 
 const BASH = "harness:claude-code/Bash"
 const when = { field: "git.branch", eq: "main" }
@@ -39,6 +41,14 @@ describe("a conditional rule in the other copies of the rules", () => {
     expect(diff.loosens).toHaveLength(1)
     expect(diff.loosens[0]).toContain("git.branch")
     expect(diff.tightens).toEqual([])
+  })
+
+  it("reports a rule that cannot be read once, and shows it in the view", () => {
+    const bad = { defaults: { rules: { [BASH]: ["allow", "allow"] } } }
+    const input = loadRulesInput({ approvals: { rules: bad } }, "/nonexistent", { kind: "absent" })
+    expect(input.reports?.filter(r => r.code === "rule_rejected")).toHaveLength(1)
+    const view = rulesView({ loaded: { input, sealMissing: false }, seal: { kind: "absent" } })
+    expect(view.handWritten).toMatchObject({ state: "rules", rules: [{ rejected: expect.any(String) }, { rejected: expect.any(String) }] })
   })
 
   it("a block with a rule that cannot be read is not sealed", async () => {
