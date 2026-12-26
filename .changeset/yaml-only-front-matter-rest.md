@@ -18,7 +18,7 @@
 "@agentproto/corpus-cli": patch
 "@agentproto/decision": patch
 "@agentproto/design": patch
-"@agentproto/doctype": patch
+"@agentproto/doctype": minor
 "@agentproto/driver": patch
 "@agentproto/extension": patch
 "@agentproto/governance": patch

@@ -188,7 +188,12 @@ function requiredApps(requires: unknown, fail: Fail): readonly AppRequirement[] 
 }
 
 /** The `requires.apps` entries of an APP.md `requires` value, checked by the same
- *  rules as the manifest loader. Throws an `Error` naming the offending entry. */
+ *  rules as the manifest loader. Throws an `Error` naming the offending entry.
+ *
+ *  Only the app requirements are read. In the object form every other field of
+ *  `requires` (`agentproto`, `browser`, `fs`, `gpu`, `secrets`) is neither read
+ *  nor checked here, whatever it holds: the manifest loader still validates them
+ *  when the app is loaded. The list form is all app ids, so it holds strings only. */
 export function parseRequiredApps(requires: unknown): readonly AppRequirement[] {
   return requiredApps(requires, message => new Error(message))
 }
