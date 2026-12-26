@@ -209,10 +209,27 @@ export async function stageGitApp(input: {
   }
 }
 
+/** The server answered 401 or 403: it wants an entitlement, or refuses the one
+ *  it got. Names the address asked for, never where a redirect led. */
+export class DownloadRefusedError extends Error {
+  override readonly name = "DownloadRefusedError"
+  constructor(
+    readonly url: string,
+    readonly status: 401 | 403,
+  ) {
+    super(`download of ${url} failed: HTTP ${status}`)
+  }
+}
+
+/** Makes the request of a download; the timeout and the caps stay here. */
+export type DownloadRequest = (url: string, signal: AbortSignal) => Promise<Response>
+
+const plainRequest: DownloadRequest = (url, signal) => fetch(url, { signal, redirect: "follow" })
+
 /** Stream `url` (http(s):// or file://) to `destFile` under the timeout + size
  *  cap. Exported for `agentproto catalog verify`, which applies the same
  *  download caps as `app_install`. */
-export async function downloadTo(url: string, destFile: string): Promise<void> {
+export async function downloadTo(url: string, destFile: string, request: DownloadRequest = plainRequest): Promise<void> {
   if (url.startsWith("file:")) {
     const src = fileURLToPath(url)
     if ((await stat(src)).size > DOWNLOAD_MAX_BYTES) {
@@ -221,7 +238,11 @@ export async function downloadTo(url: string, destFile: string): Promise<void> {
     await copyFile(src, destFile)
     return
   }
-  const res = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), redirect: "follow" })
+  const res = await request(url, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS))
+  if (res.status === 401 || res.status === 403) {
+    await res.body?.cancel()
+    throw new DownloadRefusedError(url, res.status)
+  }
   if (!res.ok || res.body === null) throw new Error(`download of ${url} failed: HTTP ${res.status}`)
   const declared = Number(res.headers.get("content-length") ?? "0")
   if (declared > DOWNLOAD_MAX_BYTES) {
@@ -277,6 +298,8 @@ export async function stageAgentApp(input: {
   url?: string
   file?: string
   expectedSha256?: string
+  /** How a `url` is requested. Default: a plain GET that follows redirects. */
+  request?: DownloadRequest
   /** Refuse a package that is not this app at this version. */
   announced?: AnnouncedPackage
 }): Promise<StagedApp> {
@@ -296,7 +319,7 @@ export async function stageAgentApp(input: {
         throw new Error(`.agentapp url must be https://, http:// or file:// (got "${url}").`)
       }
       bundle = join(scratch, "download.agentapp")
-      await downloadTo(url, bundle)
+      await downloadTo(url, bundle, input.request)
     } else {
       throw new Error("stageAgentApp needs a url or a file.")
     }
