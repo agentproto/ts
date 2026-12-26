@@ -646,7 +646,7 @@ jobs:
         with:
           adapter: ${{ steps.lane.outputs.adapter }}
           auth-mode: ${{ steps.lane.outputs.auth_mode }}
-          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL }}
           model: ${{ steps.lane.outputs.model }}
           # Langfuse tracing, same secret fallback as the primary lane step:
           # AGENTPROTO_* preferred, LANGFUSE_* when it is absent.

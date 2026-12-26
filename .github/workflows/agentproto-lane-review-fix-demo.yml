@@ -63,7 +63,7 @@ jobs:
           workflow-path: .github/agentproto-workflows/review-fix-demo/WORKFLOW.md
           workflow-input: '{"baseRef": "${{ inputs.base-ref }}"}'
           auth-mode: subscription
-          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL }}
           timeout-minutes: '360'
 
       - name: Report result

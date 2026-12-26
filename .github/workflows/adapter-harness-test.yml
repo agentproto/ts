@@ -173,7 +173,7 @@ jobs:
           # anthropic api-key→api-key, gateway/groq keys→provider-key), so these
           # inline selectors never collide. A blank secret (e.g. codex) resolves
           # to '' and the row fails-reports on missing auth.
-          oauth-token: ${{ matrix.key-ref == 'CLAUDE_CODE_OAUTH_TOKEN' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          oauth-token: ${{ matrix.key-ref == 'CLAUDE_CODE_OAUTH_TOKEN' && secrets.CLAUDE_CODE_OAUTH_TOKEN_HODL || '' }}
           provider-key: ${{ (matrix.key-ref == 'MOONSHOT_API_KEY' && secrets.MOONSHOT_API_KEY) || (matrix.key-ref == 'GROQ_API_KEY' && secrets.GROQ_API_KEY) || '' }}
           provider-key-env: ${{ matrix.provider-key-env }}
           model: ${{ matrix.model }}
