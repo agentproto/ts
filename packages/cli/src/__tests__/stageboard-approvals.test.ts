@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+/// <reference lib="dom" />
 /**
  * The stage board answers a parked approval with `workflow_escalation_resolve`, which needs the run id. A refusal and a lost
  * answer are two messages, the status is read again after both, and the buttons are off while the call is in flight.
@@ -21,7 +22,7 @@ function setup(opts: { rows?: unknown[]; resolve?: (args: Record<string, unknown
   const board = mountStageBoard(host, {
     appId: "demo-app",
     refreshMs: 0,
-    callTool: async (name: string, args: Record<string, unknown>) => {
+    callTool: async (name: string, args: Record<string, unknown> = {}) => {
       calls.push({ name, args })
       if (name === "app_tool_call") return text({ snapshot: { stages: {} }, events: [] })
       if (name === "app_status") return opts.status ? opts.status() : text({ awaitingApprovals: opts.rows ?? [row] })
@@ -59,6 +60,24 @@ describe("stage board approvals", () => {
     host.querySelector<HTMLButtonElement>(".ap-sb-approve")!.click()
     await settle()
     expect(resolves(calls)[0]!.args.who).toBe("ana")
+  })
+
+  it("opens the rejection form on the right row when two runs share an approval id", async () => {
+    const twin = (run: string) => ({ runId: run, approvalId: "appr_same", stepId: "review", prompt: "p" })
+    const { host, calls } = setup({ rows: [twin("run_1"), twin("run_2")] })
+    await settle()
+    const rejects = host.querySelectorAll<HTMLButtonElement>(".ap-sb-reject")
+    rejects[0]!.click()
+    rejects[1]!.click()
+    // the second click moves the form to the second run; it must not be read as a second click on the first
+    const box = host.querySelector<HTMLTextAreaElement>(".ap-sb-note")
+    expect(box).not.toBeNull()
+    box!.value = "No"
+    box!.dispatchEvent(new Event("input"))
+    host.querySelector<HTMLButtonElement>(".ap-sb-reject-send")!.click()
+    await settle()
+    expect(resolves(calls)).toHaveLength(1)
+    expect(resolves(calls)[0]!.args).toMatchObject({ runId: "run_2", approvalId: "appr_same", approved: false, note: "No" })
   })
 
   it("keeps the note field, its focus and its caret across a refresh", async () => {
@@ -147,7 +166,7 @@ describe("stage board approvals", () => {
         opts.rows = []
         return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: "approval_not_pending" }) }] }
       },
-    } as never)
+    })
     await settle()
     host.querySelector<HTMLButtonElement>(".ap-sb-reject")!.click()
     const box = host.querySelector<HTMLTextAreaElement>(".ap-sb-note")!
@@ -171,7 +190,7 @@ describe("stage board approvals", () => {
         opts.rows = []
         throw new Error("socket hang up")
       },
-    } as never)
+    })
     await settle()
     host.querySelector<HTMLButtonElement>(".ap-sb-reject")!.click()
     const box = host.querySelector<HTMLTextAreaElement>(".ap-sb-note")!
@@ -194,7 +213,7 @@ describe("stage board approvals", () => {
         opts.rows = []
         return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: "approval_not_pending", message: "already settled" }) }] }
       },
-    } as never)
+    })
     await settle()
     host.querySelector<HTMLButtonElement>(".ap-sb-reject")!.click()
     const box = host.querySelector<HTMLTextAreaElement>(".ap-sb-note")!

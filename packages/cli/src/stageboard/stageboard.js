@@ -383,7 +383,7 @@ export function mountStageBoard(el, opts) {
       return
     }
     if (!isListed(approval)) {
-      if (rejecting !== null && rejecting.approvalId === approval.approvalId) {
+      if (rejecting !== null && rejecting.approvalId === approval.approvalId && rejecting.runId === approval.runId) {
         rejecting = null
         rejectNote = ""
       }
@@ -510,7 +510,7 @@ export function mountStageBoard(el, opts) {
       const approval = shown[Number(btn.getAttribute("data-i"))]
       if (approval)
         btn.onclick = () => {
-          rejecting = rejecting !== null && rejecting.approvalId === approval.approvalId ? null : approval
+          rejecting = rejecting !== null && rejecting.approvalId === approval.approvalId && rejecting.runId === approval.runId ? null : approval
           rejectNote = ""
           render()
         }
