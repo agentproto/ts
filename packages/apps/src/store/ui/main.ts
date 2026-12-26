@@ -127,16 +127,24 @@ function installPlan(plan: InstallPlanRow): void {
     return
   }
   if (!window.confirm(describePlan(plan))) return
-  callTool<Record<string, unknown>, { installed?: { appId: string }[] }>("app_install_plan_apply", { planToken: plan.planToken })
-    .then(result => {
-      setStatus(`Installed ${(result.installed ?? []).map(a => a.appId).join(", ")}`)
-      return refresh()
-    })
+  // The daemon asks for its own confirmation of the plan (as for any install from a panel): the agreement above
+  // is the user's, so the same call goes again with the token the daemon issued for this plan.
+  type Applied = { installed?: { appId: string }[]; needsConfirmation?: boolean; confirm?: string }
+  const apply = (extra: Record<string, unknown>): Promise<Applied> =>
+    callTool<Record<string, unknown>, Applied>("app_install_plan_apply", { planToken: plan.planToken, ...extra })
+  // The message is set after the refresh, which writes its own summary to the status bar.
+  const refreshThen = (message: string): Promise<void> =>
+    refresh().then(
+      () => setStatus(message),
+      () => setStatus(message),
+    )
+  apply({})
+    .then(first => (first.needsConfirmation === true && typeof first.confirm === "string" ? apply({ confirm: first.confirm }) : first))
+    .then(result => refreshThen(`Installed ${(result.installed ?? []).map(a => a.appId).join(", ")}`))
     .catch((e: Error) => {
       const text = describeApplyFailure(e.message)
-      setStatus(`Install failed: ${text.split("\n")[0]}`)
       window.alert(text)
-      return refresh()
+      return refreshThen(`Install failed: ${text.split("\n")[0]}`)
     })
 }
 

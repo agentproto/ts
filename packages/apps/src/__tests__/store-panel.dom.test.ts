@@ -745,6 +745,26 @@ describe("store panel — installing an app that requires others", () => {
     expect(window.document.getElementById("statusbar")!.textContent).toContain("Installed @acme/base, @acme/provider, @acme/greeter")
   })
 
+  it("the daemon's own confirmation of the plan is answered with its token, and the result stays in the status bar", async () => {
+    const { window, calls } = renderPanel({
+      handlers: {
+        ...installHandlers,
+        app_install_plan: () => ok(CHAIN),
+        app_install_plan_apply: args =>
+          typeof args.confirm === "string"
+            ? ok({ installed: [{ appId: "@acme/base" }, { appId: "@acme/greeter" }], skipped: [] })
+            : ok({ needsConfirmation: true, confirm: "nonce-1", kind: "plan", planToken: "plan-tok", runsBuildCommand: false }),
+      },
+    })
+    await settle()
+    calls.length = 0
+    click(window, '#store-entry-\\@acme\\/greeter button[data-decision="install"]')
+    await settle(100)
+    expect(calls.filter(c => c.tool === "app_install_plan_apply").map(c => c.args)).toEqual([{ planToken: "plan-tok" }, { planToken: "plan-tok", confirm: "nonce-1" }])
+    expect(window.confirm).toHaveBeenCalledTimes(1)
+    expect(window.document.getElementById("statusbar")!.textContent).toContain("Installed @acme/base, @acme/greeter")
+  })
+
   it("declining the dialog installs nothing", async () => {
     const { window, calls } = renderPanel({ handlers: { ...installHandlers, app_install_plan: () => ok(CHAIN) } })
     await settle()
