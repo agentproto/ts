@@ -679,7 +679,7 @@ a card).
   strictest: `deny`, `ask`, `notify`, `allow`.
 - **`notify`.** The call goes through only once the notice is on disk. If it cannot
   be written, the call becomes a question to the owner: it never goes through as
-  `allow`. It opens no request, signs nothing, and proves and approves nothing: an
+  `allow`. Its `reason` is `unknown`, and the card says the notice could not be written. It opens no request, signs nothing, and proves and approves nothing: an
   app-call proof, a workflow approval step and `approval_consume` take no `notify`.
   A content a human refused stays refused. A `notify` of the unsealed copy is
   ignored and reported (`unsealed_notify_ignored`). Where an `allow` does not count (a
@@ -689,6 +689,28 @@ a card).
   directory: identical calls only are grouped, the last 500 are kept and the unread
   ones dropped beyond that are counted. **Nothing shows them yet**: no inbox, page
   or tool reads them, and no message is sent.
+- **Conditions (`when`).** The value of a pattern may be a list of rules, and only an
+  entry of a list may carry `when`; at most one entry has none. The grammar is
+  `allOf`, `anyOf`, `not`, and `{ field, eq|neq|contains }` over the facts AIP-7
+  names, read as `true`, `false` or `unknown`. **No fact is computed yet**, so every
+  condition is unknown on a live call: a conditional `allow` or `notify` does not
+  apply, a conditional `ask` or `deny` asks (the owner alone for a `deny`, which
+  stays `deny` under `exception: none`). A harness is given a question for a
+  conditional rule. The draft gestures do not edit or remove a pattern that holds a list.
+  A rule whose condition is `false` is as if not written. Under one pattern, the
+  entries whose condition is `true` pass before the one without, the strictest
+  first. When another answer is also `ask` with other responders, the owner
+  answers. In a compound command, the `git.*` and `review.*` facts are unknown
+  from the second part on, and from the first when there is a `|` or `&`.
+  `git.push_protected` is never read as `false` in a compound command, the first
+  part included.
+- **A rule that cannot be read** (an unknown fact, verdict or field, a malformed
+  `when`, a `when` outside a list, two entries without `when`) is
+  rejected alone and reported (`rule_rejected`). A call its pattern matches asks the
+  owner at least, or stays `deny` when the entry says `deny`. Proposing, sealing and
+  drafting refuse a block that holds one. A pattern that cannot be parsed, a
+  malformed responder, exception or timeout, and an empty list still make the whole
+  block unreadable.
 - **Refusals** are stable: `rule_denied`, `hook_denied`, `refused_content` or
   `unknown_space`, with the rule, who may admit an exception (`exception`) and, when
   one can be asked for, `request`: the input to give `approval_request`

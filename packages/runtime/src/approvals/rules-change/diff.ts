@@ -18,6 +18,8 @@ interface Entry {
   verdict: string | undefined
   /** Everything but the verdict, as one comparable string. */
   extra: string
+  /** A list of rules, whole and escaped: its effect depends on facts, so any change of it is read as able to loosen. */
+  list?: string
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
@@ -34,6 +36,7 @@ const stable = (v: unknown): string =>
   Array.isArray(v) ? `[${v.map(stable).join(",")}]` : isRecord(v) ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}` : (JSON.stringify(v) ?? "null")
 
 function ruleEntry(label: string, value: unknown): Entry {
+  if (Array.isArray(value)) return { label, verdict: undefined, extra: stable(value), list: shown(stable(value)) }
   if (typeof value === "string") return { label, verdict: value, extra: "" }
   if (isRecord(value)) {
     const { decision, ...rest } = value
@@ -92,6 +95,12 @@ export function diffRules(before: unknown, after: unknown): RulesDiff {
     const wasRank = was?.verdict === undefined ? undefined : RANK.get(was.verdict)
     const nowRank = now?.verdict === undefined ? undefined : RANK.get(now.verdict)
     const label = (now ?? was)!.label
+    if (was?.list !== undefined || now?.list !== undefined) {
+      const whole = `${label}: ${was?.list ?? word(was)} -> ${now?.list ?? word(now)}`
+      diff.loosens.push(whole)
+      if (key.startsWith('["defaults"') || key.startsWith('["groups"')) diff.wide.push(whole)
+      continue
+    }
     const line = was !== undefined && now !== undefined && was.verdict === now.verdict ? `${label}: ${word(now)}, but who answers or what it extends changes` : `${label}: ${word(was)} -> ${word(now)}`
     const depends = `${line} (depends on the rest of the block)`
     // A verdict nobody knows that becomes `allow` is a loosening: whatever it meant, it now lets the call through.

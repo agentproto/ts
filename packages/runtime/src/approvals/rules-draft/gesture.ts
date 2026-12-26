@@ -166,6 +166,8 @@ export function applyGesture(base: unknown, gesture: Gesture): { ok: true; block
   const layer = layerRecord(block, gesture.layer, gesture.kind === "set")
   if (layer === undefined) return gesture.kind === "set" ? refuse("invalid_rule", "that layer is not an object in the sealed rules") : refuse("no_such_rule", "no such rule: its layer is not there")
   let rules = own(layer, "rules")
+  // A gesture writes one rule at a place: it would drop the other entries and their conditions.
+  if (isRecord(rules) && Array.isArray(own(rules, gesture.target))) return refuse("invalid_rule", "this pattern holds a list of rules: it is not changed from here, propose the whole block instead")
   if (gesture.kind === "remove") {
     if (!isRecord(rules) || !Object.hasOwn(rules, gesture.target)) return refuse("no_such_rule", "no such rule at that place")
     const kept = Object.entries(rules).filter(([k]) => k !== gesture.target)
@@ -177,6 +179,7 @@ export function applyGesture(base: unknown, gesture: Gesture): { ok: true; block
   }
   const read = parseRulesBlock(block)
   if (read.state === "unreadable") return refuse("invalid_rule", read.reason)
+  if (read.state === "ok" && read.rules.rejected.length > 0) return refuse("invalid_rule", read.rules.rejected.join("; "))
   if (Buffer.byteLength(JSON.stringify(block), "utf8") > GESTURE_LIMITS.block) return refuse("block_too_large", "the rules would be too large")
   return { ok: true, block }
 }

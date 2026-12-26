@@ -123,6 +123,7 @@ export async function sealRules(dir: string, block: unknown, proof: HumanProof, 
   if (parsed.state !== "ok") {
     throw new SealRefused("unreadable_rules", parsed.state === "unreadable" ? parsed.reason : "an empty block cannot be sealed")
   }
+  if (parsed.rules.rejected.length > 0) throw new SealRefused("unreadable_rules", parsed.rules.rejected.join("; "))
   const previous = readRulesSeal(dir)
   if (previous.kind === "ok") keepSeal(dir, previous.seal)
   const seal: RulesSeal = {

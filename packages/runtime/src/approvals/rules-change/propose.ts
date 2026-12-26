@@ -55,6 +55,7 @@ export function registerRulesProposeTool(server: McpServer, opts: RulesProposeOp
       if (parsed.state !== "ok") {
         return text({ error: "rules_unreadable", message: parsed.state === "unreadable" ? parsed.reason : "an empty block cannot be proposed" })
       }
+      if (parsed.rules.rejected.length > 0) return text({ error: "rules_unreadable", message: parsed.rules.rejected.join("; ") })
       const dir = opts.stateDir()
       const baseHash = sealedHash(dir)
       if (baseHash === "corrupt") return text({ error: "seal_corrupt", message: "the sealed rules cannot be read: the owner must look at them first" })

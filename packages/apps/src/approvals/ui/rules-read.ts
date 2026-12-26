@@ -13,6 +13,8 @@ export type Verdict = "allow" | "notify" | "ask" | "deny"
 const ID_MAX = 440
 const AGENT_MAX = 140
 const TARGET_MAX = 400
+/** A condition and the reason a rule cannot be read are shown whole: the daemon bounds a block well under this. */
+const CONDITION_MAX = 262_144
 const VERDICTS: readonly string[] = ["allow", "notify", "ask", "deny"]
 
 export interface Responder { text: string; timeoutMs?: number }
@@ -29,9 +31,15 @@ export interface RuleLine {
   exception?: Exception
   timeoutMs?: number
   legacy: boolean
+  /** An entry of a list of rules under one pattern. */
+  listed: boolean
+  /** The condition of the rule, whole, as text. */
+  condition?: string
+  /** Why the daemon cannot read the rule: `verdict` is then not what was written. */
+  rejected?: string
 }
 export interface LayerLine { name: string; kind: string; extends?: string; star?: Verdict; responders?: Responder[]; exception?: Exception }
-export interface HandLine { id: string; layer: string; target: string; understood: boolean; verdict: Verdict; legacy: boolean; effect: string }
+export interface HandLine { id: string; layer: string; target: string; understood: boolean; verdict: Verdict; legacy: boolean; effect: string; condition?: string; rejected?: string }
 export type Provenance = { state: "sealed"; author: string; channel: string; sealedAt: string } | { state: "absent" } | { state: "corrupt"; reason: string }
 export type HandWritten = { state: "none" } | { state: "unreadable"; reason: string } | { state: "rules"; rules: HandLine[]; unreadable: number }
 
@@ -80,6 +88,21 @@ function exceptionOf(v: unknown): Exception | undefined | null {
   return steps === undefined || steps === null ? null : { kind: "responders", steps }
 }
 
+/** `null` when a condition or a reason is there and not readable: the row is then not shown as a plain rule. */
+function conditionOf(o: Obj): { condition?: string; rejected?: string } | null {
+  const out: { condition?: string; rejected?: string } = {}
+  if (o.when !== undefined) {
+    if (obj(o.when) === undefined) return null
+    out.condition = cleanText(JSON.stringify(o.when), CONDITION_MAX)
+  }
+  if (o.rejected !== undefined) {
+    const reason = text(o.rejected, CONDITION_MAX)
+    if (reason === undefined) return null
+    out.rejected = reason
+  }
+  return out
+}
+
 function ruleOf(v: unknown): RuleLine | undefined {
   const o = obj(v)
   const layer = obj(o?.layer)
@@ -88,9 +111,10 @@ function ruleOf(v: unknown): RuleLine | undefined {
   if (id === undefined || target === undefined || name === undefined || kind === undefined || verdict === undefined || typeof o.understood !== "boolean") return undefined
   const responders = stepsOf(o.responders)
   const exception = exceptionOf(o.exception)
-  if (responders === null || exception === null) return undefined
+  const conditional = conditionOf(o)
+  if (responders === null || exception === null || conditional === null) return undefined
   return {
-    id, layer: name, layerKind: kind, target, understood: o.understood, verdict, legacy: o.legacy === true,
+    id, layer: name, layerKind: kind, target, understood: o.understood, verdict, legacy: o.legacy === true, listed: o.listed === true, ...conditional,
     ...(responders !== undefined ? { responders } : {}), ...(exception !== undefined ? { exception } : {}),
     ...(typeof o.timeoutMs === "number" && Number.isFinite(o.timeoutMs) ? { timeoutMs: o.timeoutMs } : {}),
   }
@@ -114,7 +138,9 @@ function handOf(v: unknown): HandLine | undefined {
   if (!o || !layer) return undefined
   const id = text(o.id, ID_MAX), target = text(o.target), name = text(layer.name, 120), verdict = verdictOf(o.verdict), effect = text(o.effect, 400)
   if (id === undefined || target === undefined || name === undefined || verdict === undefined || effect === undefined || typeof o.understood !== "boolean") return undefined
-  return { id, layer: name, target, understood: o.understood, verdict, legacy: o.legacy === true, effect }
+  const conditional = conditionOf(o)
+  if (conditional === null) return undefined
+  return { id, layer: name, target, understood: o.understood, verdict, legacy: o.legacy === true, effect, ...conditional }
 }
 
 function provenanceOf(v: unknown): Provenance | undefined {

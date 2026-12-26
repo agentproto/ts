@@ -761,6 +761,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       title: input.title, category: classified.category, categoryVerified: classified.categoryVerified, requester,
       ...(input.target !== undefined ? { target: input.target } : {}),
       ...(input.facts?.reason ? { reason: input.facts.reason } : {}),
+      ...(input.facts?.noticeUnwritable ? { noticeUnwritable: true as const } : {}),
       ...(input.facts?.reading ? { readAs: readingText(input.facts.reading) } : {}),
       ...(control ? { control } : {}),
       ...(source ? { source } : {}),
