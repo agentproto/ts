@@ -1,6 +1,7 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { afterEach, describe, expect, it } from "vitest"
 import type { AppCatalogEntry } from "../../catalog.js"
@@ -132,6 +133,28 @@ describe("app_install_plan tool", () => {
       await writeFile(join(dir, ".agentproto", "APP.md"), header)
       return (await setup().call({ dir })).body
     }
+
+    it("an optional entry naming the app itself is installable, with the app alone in the plan", async () => {
+      const body = await planOf("---\nid: '@acme/local'\nversion: 1.0.0\nrequires:\n  apps:\n    - id: '@acme/local'\n      optional: true\n      tools: [acme_write]\n---\n# App\n")
+      expect(body.problems).toEqual([])
+      expect(body.installable).toBe(true)
+      expect(body.steps.map((s: { appId: string }) => s.appId)).toEqual(["@acme/local"])
+      expect(body.optional).toEqual([])
+    })
+
+    it("a non-optional entry naming the app itself stays a cycle", async () => {
+      const body = await planOf("---\nid: '@acme/local'\nversion: 1.0.0\nrequires:\n  apps:\n    - id: '@acme/local'\n---\n# App\n")
+      expect(body.installable).toBe(false)
+      expect(body.problems[0].code).toBe("cycle")
+    })
+
+    it("the plan computed from Mail Triage's real APP.md is installable, with that app alone", async () => {
+      const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..", "apps", "mail-triage")
+      const body = (await setup().call({ dir })).body
+      expect(body.problems).toEqual([])
+      expect(body.installable).toBe(true)
+      expect(body.steps.map((s: { appId: string }) => s.appId)).toEqual(["@agentproto/mail-triage"])
+    })
 
     it("a malformed requires is a problem, and the plan is not installable", async () => {
       for (const requires of [

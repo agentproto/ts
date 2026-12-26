@@ -11,7 +11,7 @@ import { exposedToolName, type AppExposedTool } from "@agentproto/app"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { createAppRegistry } from "../apps/registry.js"
 import { APP_AGENT_META_KEY } from "../sessions/contract.js"
-import { exposedToolGrantKey, exposedToolGrantsFor, exposedToolVisible, requiredToolGrants } from "../tools/exposed-tools-policy.js"
+import { exposedToolGrantKey, exposedToolGrantsFor, exposedToolVisible, requiredToolGrants, unmetRequires } from "../tools/exposed-tools-policy.js"
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "apps", "mail-triage")
 const front = (path: string) => readFrontMatter(readFileSync(path, "utf8")).data as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -59,6 +59,11 @@ describe("mail-triage grants its own exposed write tools to its agents", () => {
       expect(exposedToolVisible("read", tool(name), { grants: exposedToolGrantsFor(reg, { [APP_AGENT_META_KEY]: OTHER }) }), name).toBe(false)
     }
     expect(exposedToolVisible("read", tool("mailtriage_rules_get"), undefined)).toBe(true)
+  })
+
+  it("the self entry is not an unmet requirement once the app is installed", () => {
+    const reg = registry()
+    expect(unmetRequires(reg, reg.getApp(APP_ID)?.requiresApps)).toEqual([])
   })
 
   it("does not grant the tools nobody asked for", () => {

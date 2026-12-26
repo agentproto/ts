@@ -63,9 +63,10 @@ export interface AppCatalogDependency {
  * The catalog `dependencies` of an app from its APP.md `requires`, either the
  * direct list of ids or the object form with `apps`: each entry is a bare id or an object; only `id`, `version` and `optional` are
  * published (never the workflows or tools it may call). Empty or absent
- * gives `undefined`, so the entry carries no field.
+ * gives `undefined`, so the entry carries no field. With `appId`, an optional entry naming the app itself
+ * (a grant to its own agents, not a dependency) is left out.
  */
-export function catalogDependencies(requires: unknown): AppCatalogDependency[] | undefined {
+export function catalogDependencies(requires: unknown, appId?: string): AppCatalogDependency[] | undefined {
   const requiresApps = Array.isArray(requires) ? requires : (requires as { apps?: unknown } | null | undefined)?.apps
   if (!Array.isArray(requiresApps)) return undefined
   const out: AppCatalogDependency[] = []
@@ -77,6 +78,7 @@ export function catalogDependencies(requires: unknown): AppCatalogDependency[] |
     if (raw === null || typeof raw !== "object") continue
     const e = raw as { id?: unknown; version?: unknown; optional?: unknown }
     if (typeof e.id !== "string" || e.id.trim() === "") continue
+    if (appId !== undefined && e.optional === true && e.id.trim() === appId.trim()) continue
     out.push({
       id: e.id,
       ...(typeof e.version === "string" && e.version.trim() !== "" ? { version: e.version } : {}),

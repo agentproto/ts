@@ -127,6 +127,14 @@ describe("catalogDependencies", () => {
     expect(catalogDependencies({ apps: ["@acme/a"], browser: true })).toEqual([{ id: "@acme/a" }])
   })
 
+  it("leaves out an optional entry naming the app itself, and only that one", () => {
+    const requires = { apps: [{ id: "@acme/me", optional: true, tools: ["acme_write"] }, { id: "@acme/base" }] }
+    expect(catalogDependencies(requires, "@acme/me")).toEqual([{ id: "@acme/base" }])
+    expect(catalogDependencies(requires)).toEqual([{ id: "@acme/me", optional: true }, { id: "@acme/base" }])
+    expect(catalogDependencies([{ id: "@acme/me" }], "@acme/me")).toEqual([{ id: "@acme/me" }])
+    expect(catalogDependencies({ apps: [{ id: "@acme/me", optional: true }] }, "@acme/me")).toBeUndefined()
+  })
+
   it("gives nothing for an absent or empty list", () => {
     expect(catalogDependencies(undefined)).toBeUndefined()
     expect(catalogDependencies([])).toBeUndefined()

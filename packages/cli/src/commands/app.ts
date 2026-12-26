@@ -1646,7 +1646,7 @@ export async function runAppPack(args: readonly string[]): Promise<number> {
       process.stderr.write(`agentproto app pack: invalid 'requires' in APP.md: ${err instanceof Error ? err.message : String(err)}\n`)
       return 1
     }
-    const dependencies = catalogDependencies(front.requires) // list form or `{ apps }`
+    const dependencies = catalogDependencies(front.requires, appId) // list form or `{ apps }`
     entryMeta = {
       appId,
       ...(typeof front.version === "string" && front.version.trim() !== "" ? { version: front.version.trim() } : {}),
