@@ -1,0 +1,136 @@
+/**
+ * The memory of the owner opening: proofs bound to their first app, single-use codes, session keys, and the rate limiter. Every map is
+ * bounded and held in the daemon's memory only (a restart cuts every code and key). A secret is never kept as given: codes and keys are
+ * looked up by their sha256.
+ */
+
+import { createHash, randomBytes } from "node:crypto"
+
+export const sha256hex = (s: string): string => createHash("sha256").update(s).digest("hex")
+
+/** `prefix` + 32 random bytes, base64url: unguessable, opaque, and of a kind no other token of the daemon has. */
+export const newSecret = (prefix: string): string => `${prefix}${randomBytes(32).toString("base64url")}`
+
+/** Proofs remembered until they expire: a proof opens the first app it is used for, and that one again, never another. */
+export class ProofBindings {
+  private readonly byProof = new Map<string, { appId: string; expiresAtMs: number }>()
+  constructor(private readonly max = 4096) {}
+
+  private sweep(nowMs: number): void {
+    for (const [hash, b] of this.byProof) if (b.expiresAtMs <= nowMs) this.byProof.delete(hash)
+  }
+
+  /**
+   * Binds the proof to `appId` unless it is bound to another one. Never evicts a live binding to make room: forgetting one would let its
+   * proof open a second app, so a full table refuses a new proof instead (`full`).
+   */
+  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number): "bound" | "other_app" | "full" {
+    const have = this.byProof.get(proofHash)
+    if (have && have.expiresAtMs > nowMs) return have.appId === appId ? "bound" : "other_app"
+    if (this.byProof.size >= this.max) this.sweep(nowMs)
+    if (this.byProof.size >= this.max) return "full"
+    this.byProof.set(proofHash, { appId, expiresAtMs })
+    return "bound"
+  }
+
+  get size(): number {
+    return this.byProof.size
+  }
+}
+
+export interface Grant {
+  appId: string
+  telegramUserId: string
+  expiresAtMs: number
+}
+
+/** A bounded table of secrets kept by hash. Past the bound the oldest goes: losing a code or a key only asks the owner to open again. */
+export class SecretTable {
+  private readonly byHash = new Map<string, Grant>()
+  constructor(private readonly max: number) {}
+
+  put(secret: string, grant: Grant, nowMs: number): void {
+    if (this.byHash.size >= this.max) {
+      for (const [hash, g] of this.byHash) if (g.expiresAtMs <= nowMs) this.byHash.delete(hash)
+      while (this.byHash.size >= this.max) {
+        const oldest = this.byHash.keys().next().value
+        if (oldest === undefined) break
+        this.byHash.delete(oldest)
+      }
+    }
+    this.byHash.set(sha256hex(secret), grant)
+  }
+
+  /** The grant, still valid, or undefined. An expired one is dropped. */
+  get(secret: string, nowMs: number): Grant | undefined {
+    const hash = sha256hex(secret)
+    const g = this.byHash.get(hash)
+    if (g === undefined) return undefined
+    if (g.expiresAtMs <= nowMs) {
+      this.byHash.delete(hash)
+      return undefined
+    }
+    return g
+  }
+
+  /** Takes the grant out (single use), valid or not. */
+  take(secret: string, nowMs: number): Grant | undefined {
+    const hash = sha256hex(secret)
+    const g = this.byHash.get(hash)
+    this.byHash.delete(hash)
+    return g !== undefined && g.expiresAtMs > nowMs ? g : undefined
+  }
+
+  get size(): number {
+    return this.byHash.size
+  }
+}
+
+/** A fixed-window limiter with a budget per client. Past the bound the oldest client is forgotten: a flood of identities never pushes the others into a shared budget. */
+export class RateLimiter {
+  private readonly clients = new Map<string, { start: number; count: number }>()
+  constructor(
+    private readonly perClient: number,
+    private readonly windowMs = 60_000,
+    private readonly maxClients = 4096,
+  ) {}
+
+  /** True when the call may go on. */
+  take(client: string, nowMs: number): boolean {
+    const key = client.slice(0, 64)
+    let w = this.clients.get(key)
+    if (w === undefined || nowMs - w.start >= this.windowMs) {
+      if (w === undefined && this.clients.size >= this.maxClients) {
+        for (const [k, c] of this.clients) if (nowMs - c.start >= this.windowMs) this.clients.delete(k)
+        while (this.clients.size >= this.maxClients) {
+          const oldest = this.clients.keys().next().value
+          if (oldest === undefined) break
+          this.clients.delete(oldest)
+        }
+      }
+      this.clients.delete(key)
+      w = { start: nowMs, count: 0 }
+      this.clients.set(key, w)
+    }
+    if (w.count >= this.perClient) return false
+    w.count += 1
+    return true
+  }
+}
+
+/** A count per window with a ceiling: charged for refused requests only, so it can never turn a valid request away. */
+export class WindowCounter {
+  private start = 0
+  private count = 0
+  constructor(private readonly max: number, private readonly windowMs = 60_000) {}
+
+  /** Charges one; false once the ceiling is passed in this window. */
+  charge(nowMs: number): boolean {
+    if (nowMs - this.start >= this.windowMs) {
+      this.start = nowMs
+      this.count = 0
+    }
+    this.count += 1
+    return this.count <= this.max
+  }
+}

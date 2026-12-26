@@ -662,7 +662,7 @@ export async function startHttpServer(
     if (path === "/health") return true
     if (opts.eventsMcp && path.startsWith("/mcp/events/")) return true
     if (/^\/inbound\/[^/]+$/.test(path)) return true
-    if (isAppUiShellRequest(method, path)) return true
+    if (isAppUiShellRequest(method, path) || ownerOpeningTunnelAllowed(opts, req, path, method)) return true // the owner opening: its three routes and a live session key on its own tool-call route (routes/owner-opening.ts)
     if (method === "POST" && /^\/apps\/(.+)\/link-auth$/.test(path)) return true
     // Device pairing (device-access-http.ts): the pairing routes authenticate
     // themselves (an offer plus a human confirmation, or a device token).
@@ -1280,7 +1280,7 @@ export async function startHttpServer(
   const identityObservations = opts.identity?.observations
   const identityBase = identityObservations ? loadIdentityObservations(identityObservations.path) : undefined
   const identityBootedAt = new Date().toISOString()
-  configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)), resolveCallerSessionId); configureOpenRoutes({ appLinkKeyPath: opts.appLinkKeyPath, sandbox: r => mcpSandbox.classifyHost(r.headers.host) !== null || mcpSandbox.isSandboxRequest(r) })
+  configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)), resolveCallerSessionId); configureOpenRoutes({ appLinkKeyPath: opts.appLinkKeyPath, ownerKeyLive: (r, p) => ownerKeyLiveFor(opts, r, p), sandbox: r => mcpSandbox.classifyHost(r.headers.host) !== null || mcpSandbox.isSandboxRequest(r) })
   if (opts.identity?.operatorCredential) ensureOperatorCredential() // set by a real daemon start; tests do not
   /** The first boot ever recorded (from the file), else this boot. */
   const identitySince = identityBase?.since ?? identityBootedAt
@@ -5288,7 +5288,7 @@ export async function startHttpServer(
             return
           }
           const sessionRunning = (id: string) => opts.sessions?.get(id)?.status === "running"
-          if (await handleAppDeviceGrant(req, res, path, opts.deviceGrants) || handleAppOperatorSession(req, res, path, servedAppId, isLoopback(req), sessionRunning) || (await handleSetupFieldRoute(req, res, path, { appRegistry: opts.appRegistry, frameAncestors: frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]), guardBrowserOrigin, servedAppId, ...(opts.telegramCreds ? { telegramCreds: opts.telegramCreds } : {}) }))) return
+          if (await handleOwnerOpening(opts, req, res, path) || await handleOwnerKeyToolCall(opts, req, res, path) || await handleAppDeviceGrant(req, res, path, opts.deviceGrants) || handleAppOperatorSession(req, res, path, servedAppId, isLoopback(req), sessionRunning) || (await handleSetupFieldRoute(req, res, path, { appRegistry: opts.appRegistry, frameAncestors: frameAncestorsFor(req, [...DEFAULT_FRAME_ANCESTORS, ...(opts.frameAncestors ?? [])]), guardBrowserOrigin, servedAppId, ...(opts.telegramCreds ? { telegramCreds: opts.telegramCreds } : {}) }))) return
           const toolCallMatch = path.match(/^\/apps\/(.+)\/tool-call$/)
           if (toolCallMatch && req.method === "POST") {
             const requestedAppId = decodeURIComponent(toolCallMatch[1]!)
@@ -8935,7 +8935,7 @@ import { handleNativeInbound, handleProviderInbound, journaledInbound } from "..
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
-import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"
+import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 
 /**
  * Map a `POST /sessions/:id/kill` body's optional `reason` field (the HTTP

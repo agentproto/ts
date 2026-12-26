@@ -1,0 +1,294 @@
+/**
+ * The HTTP side of the AIP-53 owner opening (`apps/owner-opening/service.ts`): the host's entry page and the two POSTs behind it, plus the
+ * one place a session key is read, `POST /apps/:appId/tool-call`.
+ *
+ *   GET  /apps/<appId>/open/telegram[/<page>]   the entry page. Public: it carries no secret and does not expire.
+ *   POST /apps/<appId>/open/telegram/exchange   { initData } -> { code }
+ *   POST /apps/<appId>/open/telegram/key        { code }     -> { key }
+ *
+ * These three are the only routes this feature adds to the tunnel gate's public exemptions (`ownerOpeningTunnelAllowed`). A request that
+ * carries a session key never takes any other way in: the key lives in its own header and the daemon reads it nowhere else.
+ */
+
+import { randomBytes } from "node:crypto"
+import type { IncomingMessage, ServerResponse } from "node:http"
+
+import { matchOwnerOpenRoute, OWNER_TOOL_CALL_RE as TOOL_CALL_RE } from "../owner-open-paths.js"
+import { OWNER_KEY_HEADER } from "../../apps/owner-opening/header.js"
+import { parseOpenSubpath } from "../../apps/ui-page-path.js"
+import {
+  createOwnerOpening,
+  ownerOpensTool,
+  type OwnerOpening,
+  type OwnerOpeningDeps,
+  type OwnerOpeningRegistry,
+} from "../../apps/owner-opening/service.js"
+import { resolvePublicBase } from "../../public-origins.js"
+import type { IsolationInput } from "../edge.js"
+import { readBoundedJson } from "../http-request-body.js"
+import { isSameOriginRequest } from "../../apps/link-gate.js"
+
+/** Largest body read on the two POSTs, and on a call made with a key. */
+export const MAX_OPEN_BODY_BYTES = 16 * 1024
+const MAX_CALL_BODY_BYTES = 256 * 1024
+/** The web clients of Telegram: the only pages that may frame the entry page. Never the daemon's own origin. */
+const TELEGRAM_FRAME_ANCESTORS = "https://web.telegram.org https://webk.telegram.org https://webz.telegram.org"
+
+/** What the server hands over: the registry and the isolation it already holds, and, for a test, how the service is built. */
+export interface OwnerOpeningHost {
+  appRegistry?: OwnerOpeningRegistry
+  appIsolation?: IsolationInput
+  ownerOpening?: Omit<OwnerOpeningDeps, "registry" | "isolation">
+}
+
+const services = new WeakMap<object, OwnerOpening>()
+/** The service of this server (built once, on first use). None without an app registry. */
+export function ownerOpeningFor(host: OwnerOpeningHost): OwnerOpening | undefined {
+  if (!host.appRegistry) return undefined
+  let svc = services.get(host)
+  if (!svc) {
+    svc = createOwnerOpening({ ...host.ownerOpening, registry: host.appRegistry, isolation: () => host.appIsolation })
+    services.set(host, svc)
+  }
+  return svc
+}
+
+const ADDRESS_RE = /^[0-9a-fA-F:.]{1,45}$/
+const isLoopbackPeer = (addr: string | undefined): boolean => addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1"
+/**
+ * The address of the client, for the limiter and the audit. Behind a tunnel the peer is loopback and the tunnel writes the headers: the
+ * connecting address it names, else the LAST value of `x-forwarded-for` (the one the tunnel appended; the first is the caller's own words).
+ * A peer that is not loopback is taken as it is, whatever it sends. Always plain address characters.
+ */
+const clientOf = (req: IncomingMessage): string => {
+  const peer = req.socket.remoteAddress
+  if (isLoopbackPeer(peer)) {
+    const cf = req.headers["cf-connecting-ip"]
+    const one = (Array.isArray(cf) ? cf[0] : cf)?.trim()
+    if (one && ADDRESS_RE.test(one)) return one
+    const fwd = req.headers["x-forwarded-for"]
+    const last = (Array.isArray(fwd) ? fwd[fwd.length - 1] : fwd)?.split(",").pop()?.trim()
+    if (last && ADDRESS_RE.test(last)) return last
+  }
+  return peer && ADDRESS_RE.test(peer) ? peer : "(unknown)"
+}
+const ipOf = clientOf
+
+const decode = (raw: string): string | undefined => {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return undefined
+  }
+}
+
+function json(res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): true {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "referrer-policy": "no-referrer", ...extra })
+  res.end(JSON.stringify(body))
+  return true
+}
+
+/** A tool call carrying a session key that is live for the app the path names. Synchronous. */
+export function ownerKeyLiveFor(host: OwnerOpeningHost, req: IncomingMessage, path: string): boolean {
+  const key = req.headers[OWNER_KEY_HEADER]
+  const m = typeof key === "string" ? TOOL_CALL_RE.exec(path) : null
+  const appId = m?.[1] === undefined ? undefined : decode(m[1])
+  return typeof key === "string" && appId !== undefined && ownerOpeningFor(host)?.keyLive(key, appId) === true
+}
+
+/** Whether the request is one of the three routes of the owner opening, or a tool call made with a live key for its own app. Synchronous: the tunnel gate cannot wait. */
+export function ownerOpeningTunnelAllowed(host: OwnerOpeningHost, req: IncomingMessage, path: string, method: string): boolean {
+  if (matchOwnerOpenRoute(method, path) !== undefined) return true
+  // The gate only lets a live key for THIS app reach the route; the route then re-checks everything and answers with its own codes.
+  return method === "POST" && ownerKeyLiveFor(host, req, path)
+}
+
+/** Serves the three routes. True when the request was answered here. */
+export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+  const svc = ownerOpeningFor(host)
+  const route = svc ? matchOwnerOpenRoute(req.method ?? "GET", path) : undefined
+  if (!svc || !route) return false
+  if (route.kind === "page") return pageRoute(svc, req, res, route.appId, route.rest, req.method === "HEAD")
+  return route.kind === "exchange" ? exchangeRoute(svc, req, res, route.appId) : keyRoute(svc, req, res, route.appId)
+}
+
+function pageRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string, rest: string | undefined, head: boolean): true {
+  if (!svc.pageLimiter.take(clientOf(req), svc.now())) {
+    svc.audit({ ok: false, route: "page", appId, reason: "rate_limited", ip: ipOf(req) })
+    return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
+  }
+  // The sub-path follows the segment rules of `ui.remote.page` (a percent-escape is never decoded, so it fails them); the page does not say whether the app exists.
+  const segments = parseOpenSubpath(rest)
+  if (segments === undefined) {
+    svc.audit({ ok: false, route: "page", appId, reason: "bad_page_path", ip: ipOf(req) })
+    return json(res, 400, { ok: false, error: "bad_page_path" })
+  }
+  const prefix = resolvePublicBase(req.headers).pathPrefix
+  const root = `${prefix}/apps/${appId}`
+  const config = {
+    exchange: `${root}/open/telegram/exchange`,
+    key: `${root}/open/telegram/key`,
+    app: `${root}/ui${segments.length > 0 ? `/${segments.join("/")}` : ""}`,
+  }
+  const nonce = randomBytes(16).toString("base64")
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "content-security-policy":
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; ` +
+      `frame-ancestors ${TELEGRAM_FRAME_ANCESTORS}`,
+  })
+  res.end(head ? undefined : entryPage(nonce, config))
+  return true
+}
+
+/** JSON inside a script element: nothing in it can close the element or start a comment. */
+const safeJson = (value: unknown): string => JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")
+
+/**
+ * The entry page. It reads the proof from the address fragment and erases it at once, keeps it nowhere (no storage, no cookie), does not load
+ * Telegram's script, and hands the app page a single-use code in the fragment. Plain words for each way it can end.
+ */
+function entryPage(nonce: string, config: { exchange: string; key: string; app: string }): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Opening</title>
+<style nonce="${nonce}">body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;color:#222}@media(prefers-color-scheme:dark){body{background:#111;color:#ddd}}</style></head>
+<body><p id="msg">Opening…</p><noscript><p>This page needs JavaScript.</p></noscript>
+<script type="application/json" id="cfg">${safeJson(config)}</script>
+<script nonce="${nonce}">
+(function () {
+  var cfg = JSON.parse(document.getElementById("cfg").textContent);
+  var msg = document.getElementById("msg");
+  var say = function (t) { msg.textContent = t; };
+  var fr = /^fr/i.test(navigator.language || "");
+  document.documentElement.lang = fr ? "fr" : "en";
+  var TEXT = fr ? {
+    opening: "Ouverture…",
+    no_proof: "Ouvrez cette page depuis la discussion dans Telegram.",
+    proof_invalid: "Cette ouverture n'a pas pu être vérifiée. Rouvrez l'app depuis la discussion.",
+    proof_bound: "Cette ouverture a déjà servi pour une autre app. Rouvrez cette app depuis la discussion.",
+    no_access: "Ce compte Telegram n'a pas accès à cette app.",
+    app_unknown: "Cette app n'est pas installée sur l'hôte.",
+    app_refused: "Cette app ne peut pas être ouverte depuis une discussion.",
+    rate_limited: "Trop de tentatives. Attendez une minute, puis rouvrez l'app depuis la discussion.",
+    down: "L'hôte ne répond pas. Réessayez dans un instant."
+  } : {
+    opening: "Opening…",
+    no_proof: "Open this page from the chat in Telegram.",
+    proof_invalid: "This opening could not be verified. Open the app again from the chat.",
+    proof_bound: "This opening was already used for another app. Open this app again from the chat.",
+    no_access: "This Telegram account has no access to this app.",
+    app_unknown: "This app is not installed on the host.",
+    app_refused: "This app cannot be opened from a chat.",
+    rate_limited: "Too many attempts. Wait a minute, then open the app again from the chat.",
+    down: "The host did not answer. Try again in a moment."
+  };
+  say(TEXT.opening);
+  var raw = location.hash.charAt(0) === "#" ? location.hash.slice(1) : location.hash;
+  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  var data = null;
+  try { data = new URLSearchParams(raw).get("tgWebAppData"); } catch (e) {}
+  raw = "";
+  if (!data) { say(TEXT.no_proof); return; }
+  var body = JSON.stringify({ initData: data });
+  data = null;
+  fetch(cfg.exchange, { method: "POST", headers: { "content-type": "application/json" }, body: body, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" })
+    .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }, function () { return { s: r.status, j: {} }; }); })
+    .then(function (o) {
+      if (o.s === 200 && typeof o.j.code === "string") { location.replace(cfg.app + "#ownerCode=" + encodeURIComponent(o.j.code)); return; }
+      say(o.s === 429 ? TEXT.rate_limited : (typeof o.j.error === "string" && TEXT[o.j.error]) || TEXT.down);
+    }, function () { say(TEXT.down); });
+})();
+</script></body></html>
+`
+}
+
+type PostGate = { ok: true; body: Record<string, unknown> } | { ok: false }
+
+/** What both POSTs check first: same origin, JSON, the rate limit, a body of at most 16 KB. Answers the refusal itself. */
+async function postGate(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, route: string, appId: string): Promise<PostGate> {
+  const refuse = (status: number, error: string, extra: Record<string, string> = {}): PostGate => {
+    svc.audit({ ok: false, route, appId, reason: error, ip: ipOf(req) })
+    json(res, status, { ok: false, error }, extra)
+    return { ok: false }
+  }
+  if (!isSameOriginRequest(req)) return refuse(403, "forbidden_origin")
+  if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return refuse(415, "unsupported_media_type")
+  if (!svc.postLimiter.take(clientOf(req), svc.now())) return refuse(429, "rate_limited", { "retry-after": "60" })
+  let body: unknown
+  try {
+    body = await readBoundedJson(req, MAX_OPEN_BODY_BYTES)
+  } catch {
+    return refuse(413, "payload_too_large")
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return refuse(400, "bad_request")
+  return { ok: true, body: body as Record<string, unknown> }
+}
+
+/** A refusal is charged to the overall budget; once it is spent the answer is a plain 429. A request that succeeded is never charged and never turned away. */
+function refused(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, status: number, body: unknown, appId: string): true {
+  if (svc.chargeRefusal()) return json(res, status, body)
+  svc.audit({ ok: false, route: "post", appId, reason: "rate_limited", ip: ipOf(req) })
+  return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
+}
+
+const EXCHANGE_STATUS = { proof_invalid: 401, no_access: 403, app_unknown: 404, app_refused: 403, proof_bound: 403, busy: 503 } as const
+
+async function exchangeRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
+  const gate = await postGate(svc, req, res, "exchange", appId)
+  if (!gate.ok) return true
+  if (typeof gate.body.initData !== "string") {
+    svc.audit({ ok: false, route: "exchange", appId, reason: "bad_request", ip: ipOf(req) })
+    return json(res, 400, { ok: false, error: "bad_request" })
+  }
+  const out = await svc.exchange(gate.body.initData, appId, ipOf(req))
+  if (!out.ok) return refused(svc, req, res, EXCHANGE_STATUS[out.error], { ok: false, error: out.error }, appId)
+  return json(res, 200, { ok: true, code: out.code, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
+}
+
+async function keyRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
+  const gate = await postGate(svc, req, res, "key", appId)
+  if (!gate.ok) return true
+  if (typeof gate.body.code !== "string") {
+    svc.audit({ ok: false, route: "key", appId, reason: "bad_request", ip: ipOf(req) })
+    return json(res, 400, { ok: false, error: "bad_request" })
+  }
+  const out = await svc.redeem(gate.body.code, appId, ipOf(req))
+  if (!out.ok) return refused(svc, req, res, out.error === "code_invalid" ? 401 : 403, { ok: false, error: out.error }, appId)
+  return json(res, 200, { ok: true, key: out.key, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
+}
+
+/**
+ * `POST /apps/:appId/tool-call` when the request carries a session key. True when it was answered here: a request with a key never goes on
+ * to the other credentials of that route. The key is checked again in full (switch, listed id, app installed and not closed, `access.remote`,
+ * not isolated); then `ownerOpensTool` decides, and in this version it opens nothing, so the call is refused with the stable code `host_only`.
+ */
+export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+  const raw = req.headers[OWNER_KEY_HEADER]
+  const match = req.method === "POST" && raw !== undefined ? TOOL_CALL_RE.exec(path) : null
+  if (!match) return false
+  const appId = decode(match[1]!)
+  if (appId === undefined) return json(res, 400, { ok: false, error: "bad_request" })
+  const svc = ownerOpeningFor(host)
+  const refuse = (status: number, error: string, appIdForLog: string): true => {
+    svc?.audit({ ok: false, route: "call", appId: appIdForLog, reason: error, ip: ipOf(req) })
+    return json(res, status, { ok: false, error })
+  }
+  if (!svc || typeof raw !== "string") return refuse(401, "owner_key_expired", appId)
+  let body: unknown
+  try {
+    body = await readBoundedJson(req, MAX_CALL_BODY_BYTES)
+  } catch {
+    return refuse(413, "payload_too_large", appId)
+  }
+  const checked = await svc.checkKey(raw, appId)
+  if (!checked.ok) return refuse(checked.status, checked.error, appId)
+  const call = body !== null && typeof body === "object" ? (body as { tool?: unknown; args?: unknown }) : {}
+  const tool = typeof call.tool === "string" ? call.tool : ""
+  const args = call.args !== null && typeof call.args === "object" && !Array.isArray(call.args) ? (call.args as Record<string, unknown>) : {}
+  if (!ownerOpensTool(checked.appId, tool, args)) return refuse(403, "host_only", checked.appId)
+  // A tool the owner may call is dispatched by the next change; until then nothing reaches here.
+  return refuse(501, "not_implemented", checked.appId)
+}

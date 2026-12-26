@@ -69,6 +69,15 @@ describe("the four cases", () => {
     c.note(req({ referer: ref }), "/sessions")
     expect((await c.read()).totals.other).toBe(3)
   })
+  it("the two POSTs of the owner opening are doors too, and its entry page is not", async () => {
+    const c = counter()
+    const ref = page("@acme/front")
+    c.note(req({ referer: ref }), `/apps/${enc("@acme/ledger")}/open/telegram/exchange`)
+    c.note(req({ referer: ref }), `/apps/@acme/ledger/open/telegram/key`)
+    c.note(req({ method: "GET", referer: ref }), `/apps/${enc("@acme/ledger")}/open/telegram`)
+    c.note(req({ referer: ref }), `/apps/${enc("@acme/ledger")}/open/telegram/other`)
+    expect((await c.read()).totals.other).toBe(2)
+  })
   it("the app is read from the encoded or the literal spelling of a scoped id", async () => {
     const c = counter()
     c.note(req({ referer: `http://${HOST}/apps/@acme/front/ui/` }), "/apps/@acme/ledger/tool-call")

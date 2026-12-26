@@ -1,0 +1,273 @@
+import { describe, expect, it } from "vitest"
+
+import { createOwnerOpening, KEY_TTL_MS, CODE_TTL_MS, type OwnerAuditEntry, type OwnerOpening, type OwnerOpeningRegistry } from "../service.js"
+import type { OwnerOpeningSetting } from "../settings.js"
+import { newTestTelegramKeys, proofFields, signProof } from "../../../__tests__/helpers/telegram-ed25519-fixture.js"
+import type { IsolationInput } from "../../../http/edge.js"
+
+const BOT = "7000000001"
+const OWNER = "42"
+const keys = newTestTelegramKeys()
+const A = "@acme/notes"
+const B = "@acme/ledger"
+
+interface Rig {
+  svc: OwnerOpening
+  audit: OwnerAuditEntry[]
+  setting: { value: OwnerOpeningSetting | "throws" }
+  apps: Map<string, { access?: { remote?: boolean } }>
+  clock: { ms: number }
+  isolation: { value: IsolationInput | undefined }
+  proof(over?: { userId?: number; ageS?: number; bot?: string }): string
+}
+
+const on = (over: Partial<Extract<OwnerOpeningSetting, { state: "on" }>> = {}): OwnerOpeningSetting => ({
+  state: "on",
+  telegramIds: [OWNER],
+  telegramBotIds: [BOT],
+  closedApps: [],
+  ...over,
+})
+
+let seq = 0
+function rig(): Rig {
+  const audit: OwnerAuditEntry[] = []
+  const setting: Rig["setting"] = { value: on() }
+  const apps: Rig["apps"] = new Map([[A, {}], [B, {}]])
+  const clock = { ms: 1_800_000_000_000 }
+  const isolation: Rig["isolation"] = { value: undefined }
+  const registry: OwnerOpeningRegistry = { getApp: id => apps.get(id) }
+  const svc = createOwnerOpening({
+    registry,
+    isolation: () => isolation.value,
+    readSetting: async () => {
+      if (setting.value === "throws") throw new Error("unreadable")
+      return setting.value
+    },
+    now: () => clock.ms,
+    audit: e => audit.push(e),
+    telegramPublicKey: keys.publicKey,
+  })
+  return {
+    svc, audit, setting, apps, clock, isolation,
+    // A fresh query id each time: two proofs are two proofs (Ed25519 is deterministic, so equal fields would be the very same proof).
+    proof: (over = {}) => signProof({ ...proofFields({ authDate: Math.floor(clock.ms / 1000) - (over.ageS ?? 1), userId: over.userId ?? 42 }), query_id: `q${++seq}` }, over.bot ?? BOT, keys),
+  }
+}
+
+async function open(r: Rig, app = A): Promise<string> {
+  const ex = await r.svc.exchange(r.proof(), app, "203.0.113.7")
+  if (!ex.ok) throw new Error(`exchange refused: ${ex.error}`)
+  const key = await r.svc.redeem(ex.code, app, "203.0.113.7")
+  if (!key.ok) throw new Error(`redeem refused: ${key.error}`)
+  return key.key
+}
+
+describe("owner opening: proof to code", () => {
+  it("gives a single-use code of at most 60 s for the first app, and audits the opening", async () => {
+    const r = rig()
+    const ex = await r.svc.exchange(r.proof(), A, "203.0.113.7")
+    expect(ex).toMatchObject({ ok: true, appId: A })
+    expect(ex.ok && ex.code).toMatch(/^aoc_[A-Za-z0-9_-]{43}$/)
+    expect(ex.ok && ex.expiresAtMs - r.clock.ms).toBeLessThanOrEqual(CODE_TTL_MS)
+    expect(r.audit).toEqual([{ ok: true, route: "exchange", appId: A, telegramUserId: OWNER, ip: "203.0.113.7" }])
+  })
+
+  it("refuses every opening with the switch off, an empty list, no bot, or a setting that is wrong or unreadable: the same answer whatever the proof and the app", async () => {
+    const r = rig()
+    for (const value of [{ state: "off" }, { state: "invalid", reason: "x" }, on({ telegramIds: [] }), on({ telegramBotIds: [] }), "throws"] as const) {
+      r.setting.value = value as never
+      for (const app of [A, "@acme/not-installed"]) {
+        for (const proof of [r.proof(), "garbage"]) {
+          expect(await r.svc.exchange(proof, app, undefined), `${JSON.stringify(value)} ${app}`).toEqual({ ok: false, error: "no_access" })
+        }
+      }
+    }
+  })
+
+  it("refuses a forged, altered, old, future and wrong-bot proof before it says anything about the app", async () => {
+    const r = rig()
+    const good = r.proof()
+    const altered = new URLSearchParams(good)
+    altered.set("user", JSON.stringify({ id: 43 }))
+    const forged = new URLSearchParams(good)
+    forged.set("signature", Buffer.alloc(64, 1).toString("base64url"))
+    for (const proof of [altered.toString(), forged.toString(), r.proof({ ageS: 301 }), r.proof({ ageS: -120 }), r.proof({ bot: "7000000009" })]) {
+      for (const app of [A, "@acme/not-installed"]) expect(await r.svc.exchange(proof, app, undefined)).toEqual({ ok: false, error: "proof_invalid" })
+    }
+    expect(r.audit.every(e => !e.ok && e.telegramUserId === undefined)).toBe(true)
+  })
+
+  it("refuses an account that is not on the list with the same answer for an app that exists and one that does not", async () => {
+    const r = rig()
+    const stranger = r.proof({ userId: 77 })
+    expect(await r.svc.exchange(stranger, A, undefined)).toEqual({ ok: false, error: "no_access" })
+    expect(await r.svc.exchange(stranger, "@acme/not-installed", undefined)).toEqual({ ok: false, error: "no_access" })
+  })
+
+  it("tells an unknown app from a refused one only for an accepted account", async () => {
+    const r = rig()
+    expect(await r.svc.exchange(r.proof(), "@acme/not-installed", undefined)).toEqual({ ok: false, error: "app_unknown" })
+    r.setting.value = on({ closedApps: [A] })
+    expect(await r.svc.exchange(r.proof(), A, undefined)).toEqual({ ok: false, error: "app_refused" })
+    r.setting.value = on()
+    r.apps.set(A, { access: { remote: false } })
+    expect(await r.svc.exchange(r.proof(), A, undefined)).toEqual({ ok: false, error: "app_refused" })
+    r.apps.set(A, {})
+    r.isolation.value = { setting: { state: "ok", ids: [A] } }
+    expect(await r.svc.exchange(r.proof(), A, undefined)).toEqual({ ok: false, error: "app_refused" })
+    r.isolation.value = { setting: { state: "invalid", reason: "x" } }
+    expect(await r.svc.exchange(r.proof(), A, undefined)).toEqual({ ok: false, error: "app_refused" })
+  })
+
+  it("binds a proof to the first app: the same app again is allowed, another is refused", async () => {
+    const r = rig()
+    const proof = r.proof()
+    expect(await r.svc.exchange(proof, A, undefined)).toMatchObject({ ok: true })
+    expect(await r.svc.exchange(proof, A, undefined)).toMatchObject({ ok: true })
+    expect(await r.svc.exchange(proof, B, undefined)).toEqual({ ok: false, error: "proof_bound" })
+    // Until it expires; after that the proof is refused for its age anyway.
+    r.clock.ms += 301_000
+    expect(await r.svc.exchange(proof, B, undefined)).toEqual({ ok: false, error: "proof_invalid" })
+  })
+
+  it("lets exactly one of two concurrent exchanges for two apps win", async () => {
+    const r = rig()
+    const proof = r.proof()
+    const [x, y] = await Promise.all([r.svc.exchange(proof, A, undefined), r.svc.exchange(proof, B, undefined)])
+    expect([x.ok, y.ok].filter(Boolean)).toHaveLength(1)
+    const lost = x.ok ? y : x
+    expect(lost).toEqual({ ok: false, error: "proof_bound" })
+  })
+
+  it("does not bind a proof that was refused", async () => {
+    const r = rig()
+    const proof = r.proof()
+    r.apps.delete(A)
+    expect(await r.svc.exchange(proof, A, undefined)).toEqual({ ok: false, error: "app_unknown" })
+    expect(await r.svc.exchange(proof, B, undefined)).toMatchObject({ ok: true })
+  })
+})
+
+describe("owner opening: code to key", () => {
+  it("gives an opaque key of at most 12 h, once per code", async () => {
+    const r = rig()
+    const ex = await r.svc.exchange(r.proof(), A, undefined)
+    if (!ex.ok) throw new Error("exchange")
+    const key = await r.svc.redeem(ex.code, A, undefined)
+    expect(key).toMatchObject({ ok: true, appId: A })
+    expect(key.ok && key.key).toMatch(/^aok_[A-Za-z0-9_-]{43}$/)
+    expect(key.ok && key.expiresAtMs - r.clock.ms).toBeLessThanOrEqual(KEY_TTL_MS)
+    expect(await r.svc.redeem(ex.code, A, undefined)).toEqual({ ok: false, error: "code_invalid" })
+  })
+
+  it("refuses a code of another app, and burns it", async () => {
+    const r = rig()
+    const ex = await r.svc.exchange(r.proof(), A, undefined)
+    if (!ex.ok) throw new Error("exchange")
+    expect(await r.svc.redeem(ex.code, B, undefined)).toEqual({ ok: false, error: "code_invalid" })
+    expect(await r.svc.redeem(ex.code, A, undefined)).toEqual({ ok: false, error: "code_invalid" })
+  })
+
+  it("refuses an unknown, a made-up and an expired code", async () => {
+    const r = rig()
+    expect(await r.svc.redeem("aoc_" + "x".repeat(43), A, undefined)).toEqual({ ok: false, error: "code_invalid" })
+    const ex = await r.svc.exchange(r.proof(), A, undefined)
+    if (!ex.ok) throw new Error("exchange")
+    r.clock.ms += CODE_TTL_MS + 1
+    expect(await r.svc.redeem(ex.code, A, undefined)).toEqual({ ok: false, error: "code_invalid" })
+  })
+
+  it("checks access again at the swap", async () => {
+    const r = rig()
+    const ex = await r.svc.exchange(r.proof(), A, undefined)
+    if (!ex.ok) throw new Error("exchange")
+    r.setting.value = on({ telegramIds: ["1"] })
+    expect(await r.svc.redeem(ex.code, A, undefined)).toEqual({ ok: false, error: "access_withdrawn" })
+  })
+})
+
+describe("owner opening: the key, on every call", () => {
+  it("accepts a live key for its own app", async () => {
+    const r = rig()
+    const key = await open(r)
+    expect(r.svc.keyLive(key, A)).toBe(true)
+    expect(await r.svc.checkKey(key, A)).toEqual({ ok: true, appId: A, telegramUserId: OWNER })
+  })
+
+  it("refuses an unknown, made-up and expired key as expired, and a key on another app as such", async () => {
+    const r = rig()
+    const key = await open(r)
+    expect(await r.svc.checkKey("aok_" + "y".repeat(43), A)).toEqual({ ok: false, status: 401, error: "owner_key_expired" })
+    expect(await r.svc.checkKey(key, B)).toEqual({ ok: false, status: 403, error: "owner_key_wrong_app" })
+    expect(r.svc.keyLive(key, B)).toBe(false)
+    r.clock.ms += KEY_TTL_MS + 1
+    expect(r.svc.keyLive(key, A)).toBe(false)
+    expect(await r.svc.checkKey(key, A)).toEqual({ ok: false, status: 401, error: "owner_key_expired" })
+  })
+
+  it("a code is not a key and a key is not a code", async () => {
+    const r = rig()
+    const ex = await r.svc.exchange(r.proof(), A, undefined)
+    if (!ex.ok) throw new Error("exchange")
+    expect(r.svc.keyLive(ex.code, A)).toBe(false)
+    expect(await r.svc.checkKey(ex.code, A)).toMatchObject({ ok: false, error: "owner_key_expired" })
+    const key = await open(r, B)
+    expect(await r.svc.redeem(key, B, undefined)).toEqual({ ok: false, error: "code_invalid" })
+  })
+
+  it("withdraws access at once, with a code of its own, while the key is live: owner removed, switch off, app closed, access.remote false, isolated, setting unreadable", async () => {
+    const withdrawn: Array<[string, (r: Rig) => void]> = [
+      ["owner removed", r => { r.setting.value = on({ telegramIds: ["1"] }) }],
+      ["switch off", r => { r.setting.value = { state: "off" } }],
+      ["app closed", r => { r.setting.value = on({ closedApps: [A] }) }],
+      ["access.remote false", r => { r.apps.set(A, { access: { remote: false } }) }],
+      ["app removed", r => { r.apps.delete(A) }],
+      ["app isolated", r => { r.isolation.value = { setting: { state: "ok", ids: [A] } } }],
+      ["isolation setting unreadable", r => { r.isolation.value = { setting: { state: "invalid", reason: "x" } } }],
+      ["setting unreadable", r => { r.setting.value = "throws" }],
+      ["setting wrong", r => { r.setting.value = { state: "invalid", reason: "x" } }],
+    ]
+    for (const [name, change] of withdrawn) {
+      const r = rig()
+      const key = await open(r)
+      expect(await r.svc.checkKey(key, A), `${name}: before`).toMatchObject({ ok: true })
+      change(r)
+      expect(await r.svc.checkKey(key, A), name).toEqual({ ok: false, status: 403, error: "owner_access_withdrawn" })
+    }
+  })
+
+  it("a key of another account is not made by another account's proof, and each key keeps its own account", async () => {
+    const r = rig()
+    r.setting.value = on({ telegramIds: [OWNER, "99"] })
+    const ex = await r.svc.exchange(r.proof({ userId: 99 }), A, undefined)
+    if (!ex.ok) throw new Error("exchange")
+    const key = await r.svc.redeem(ex.code, A, undefined)
+    if (!key.ok) throw new Error("redeem")
+    expect(await r.svc.checkKey(key.key, A)).toMatchObject({ ok: true, telegramUserId: "99" })
+    r.setting.value = on({ telegramIds: [OWNER] })
+    expect(await r.svc.checkKey(key.key, A)).toMatchObject({ ok: false, error: "owner_access_withdrawn" })
+  })
+})
+
+describe("owner opening: the audit", () => {
+  it("writes one line per opening and per refusal, and none holds a proof, a code or a key", async () => {
+    const r = rig()
+    const proof = r.proof()
+    const ex = await r.svc.exchange(proof, A, "203.0.113.7")
+    if (!ex.ok) throw new Error("exchange")
+    const key = await r.svc.redeem(ex.code, A, "203.0.113.7")
+    if (!key.ok) throw new Error("redeem")
+    await r.svc.exchange("garbage", A, "203.0.113.7")
+    await r.svc.redeem(ex.code, A, "203.0.113.7")
+    expect(r.audit).toHaveLength(4)
+    expect(r.audit.map(e => e.ok)).toEqual([true, true, false, false])
+    const text = JSON.stringify(r.audit)
+    expect(text).not.toContain(ex.code)
+    expect(text).not.toContain(key.key)
+    expect(text).not.toContain(new URLSearchParams(proof).get("signature")!)
+    expect(text).not.toContain(proof)
+    // The reason is a fixed word.
+    for (const e of r.audit) if (e.reason) expect(e.reason).toMatch(/^[a-z_]+$/)
+  })
+})

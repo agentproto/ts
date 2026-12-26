@@ -780,6 +780,27 @@ describe("operator-only config keys (AIP-46 §Operator-only configuration)", () 
   })
 })
 
+describe("config_set and apps.ownerOpening", () => {
+  it("refuses the key, every field under it and the parent that would rewrite it, and writes nothing", async () => {
+    const deps = makeDeps({})
+    for (const key of ["apps.ownerOpening", "apps.ownerOpening.enabled", "apps.ownerOpening.telegramIds", "apps.ownerOpening.telegramIds.0", "apps.ownerOpening.telegramBotIds", "apps.ownerOpening.closedApps"]) {
+      for (const attempt of [{ value: true }, { value: { enabled: true, telegramIds: ["1"] } }, { unset: true }]) {
+        const out = await configSet({ key, ...attempt }, deps)
+        expect(out, `${key} ${JSON.stringify(attempt)}`).toMatchObject({ ok: false })
+      }
+    }
+    expect(await configSet({ key: "apps.ownerOpening", value: { enabled: true } }, deps)).toMatchObject({ ok: false, error: "not_writable" })
+    expect(await configSet({ key: "apps", value: { ownerOpening: { enabled: true, telegramIds: ["1"], telegramBotIds: ["2"] } } }, deps)).toMatchObject({ ok: false })
+    expect(await loadConfig(configPath)).toEqual({}) // no file was created
+  })
+
+  it("is a key of its own: approvals.humanTelegramIds does not stand for it", async () => {
+    const { findConfigKey } = await import("../config/config-schema.js")
+    expect(findConfigKey("apps.ownerOpening")).toMatchObject({ writable: false, path: "apps.ownerOpening" })
+    expect(findConfigKey("approvals.humanTelegramIds")).toMatchObject({ writable: false })
+  })
+})
+
 describe("config_set and apps.isolated", () => {
   it("refuses the key, the parent that would rewrite it and a deeper path, and keeps a wrong hand-edited value readable", async () => {
     const deps = makeDeps({})
