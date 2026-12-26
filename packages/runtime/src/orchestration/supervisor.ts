@@ -123,6 +123,7 @@ import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
 import type { SessionEventBus, JudgeVerdict } from "../sessions/event-bus.js"
 import { parseJsonVerdict, parseVerdict } from "./verdict-parse.js"
+import { runNudgeRound } from "./nudge-round.js"
 import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { CostBudget } from "@agentproto/auth"
@@ -1025,31 +1026,29 @@ export function createCompletionPolicySupervisor(opts: {
         const maxRetries = input.onFail.maxRetries ?? DEFAULT_MAX_RETRIES
         if (state.retries < maxRetries) {
           // Nudge every still-running member of the group (fan-in: WP4).
-          const running = group.filter(
-            id => registry.get(id)?.status === "running",
-          )
+          const running = group.filter(id => registry.get(id)?.status === "running")
           if (running.length > 0) {
             const template = input.onFail.nudge ?? DEFAULT_NUDGE_TEMPLATE
-            const nudgeMsg = template.replace("{code}", String(exitCode))
+            const message = template.replace("{code}", String(exitCode))
+            let done: Set<string>
             state.status = "nudging"
             schedulePersist()
+            pumpQueue() // WP6: nudging holds no slot — release it now
             try {
-              for (const id of running) {
-                await registry.sendPrompt(id, nudgeMsg)
-              }
+              done = await runNudgeRound({ registry, sessionEvents, sessionIds: running, message })
             } catch {
-              emitFailed(exitCode, "nudge prompt delivery failed")
+              if (!entry.cancelled) emitFailed(exitCode, "nudge prompt delivery failed")
               return
             }
+            if (entry.cancelled) return // cancelled during the nudged turn
             state.retries++
-            // Reset the fan-in set to the full group and return to watching —
-            // bus subscriptions remain active; the gate fires again only once
-            // every member has finished another turn.
-            entry.pending = new Set(group)
+            // Back to watching, awaiting every member whose turn did not already
+            // end during the round; the gate fires again once all have finished.
+            entry.pending = new Set(group.filter(id => !done.has(id)))
             syncPending()
             state.status = "watching"
             schedulePersist()
-            pumpQueue() // WP6: nudged back to watching — release the slot
+            if (entry.pending.size === 0) requestGate()
             return
           }
         }
