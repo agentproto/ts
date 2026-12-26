@@ -224,11 +224,50 @@ function setStatus(msg) {
 // envelopes and throws on the daemon's result-cap marker.
 var unwrapText = ${unwrapText.toString()};
 
+// app_tool_call wraps the mailbox tool's result: a failure comes back as a
+// nested {isError:true, content:[{text}]} shell inside a successful outer one,
+// and the shared unwrapText would hand its text over as data. This walks the
+// same shells and returns the text of the first error one (null when none);
+// the daemon's result-cap marker is left to unwrapText, which throws on it.
+function nestedErrorText(result) {
+  var cur = result;
+  for (var i = 0; i < 5; i++) {
+    if (typeof cur === "string") {
+      try { cur = JSON.parse(cur); continue; } catch (e) { return null; }
+    }
+    var env = cur;
+    if (env && typeof env === "object" && Array.isArray(env.content) && env.content[0] && typeof env.content[0].text === "string") {
+      var text = env.content[0].text;
+      if (env.isError === true) {
+        var parsed = null;
+        try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+        if (parsed && typeof parsed === "object" && parsed.truncated === true && typeof parsed.totalBytes === "number") return null;
+        return text;
+      }
+      cur = text;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+function isRateLimit(message) {
+  var m = String(message);
+  return /\\b429\\b/.test(m) || (/\\b403\\b/.test(m) && /quota|rateLimitExceeded/i.test(m));
+}
+
 function callApp(tool, args) {
   if (!callTool) {
     return Promise.reject(new Error("Not connected to host bridge (standalone mode)."));
   }
   return callTool("app_tool_call", { appId: APP_ID, tool: tool, args: args || {} }).then(function (result) {
+    var failure = nestedErrorText(result);
+    if (failure !== null) {
+      var err = new Error(failure);
+      err.rateLimited = isRateLimit(failure);
+      throw err;
+    }
     var value = unwrapText(result);
     if (value && typeof value === "object" && !Array.isArray(value) && typeof value.error === "string") {
       throw new Error(value.error);
@@ -576,6 +615,17 @@ function probeAliases() {
   });
 }
 
+// The results area says what went wrong; it never shows an empty list.
+function renderSearchError(err) {
+  var el = document.getElementById("search-results");
+  el.innerHTML = "";
+  var box = document.createElement("div");
+  box.className = "empty";
+  box.setAttribute("data-slot", "search-error");
+  box.textContent = err && err.rateLimited ? "The mailbox is limiting requests. Try again in a minute." : (err && err.message ? err.message : String(err));
+  el.appendChild(box);
+}
+
 function renderSearchResults(items, raw) {
   var el = document.getElementById("search-results");
   el.innerHTML = "";
@@ -829,6 +879,7 @@ document.getElementById("search-btn").addEventListener("click", function () {
   var mailbox = document.getElementById("mailbox-select").value;
   setBusy(btn, true);
   setStatus("Searching\\u2026");
+  document.getElementById("search-results").innerHTML = '<div class="empty">Searching\\u2026</div>';
   callApp(aliasTool("mailbox_search"), { mailbox: mailbox, query: query })
     .then(function (result) {
       renderSearchResults(asList(result, ["items", "messages", "results"]), result);
@@ -837,6 +888,7 @@ document.getElementById("search-btn").addEventListener("click", function () {
     })
     .catch(function (err) {
       setBusy(btn, false);
+      renderSearchError(err);
       setStatus("Search failed: " + err.message);
     });
 });

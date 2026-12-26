@@ -49,4 +49,17 @@ describe("search page", () => {
     await settle()
     expect(doc.querySelector("[data-slot=no-results]")?.textContent).toBe("Nothing matches this search.")
   })
+
+  it("shows an error state, not 'nothing matches', when the mailbox's error comes back nested in a successful result", async () => {
+    const boxes = [mailbox("box-one")]
+    const limited = "GmailProvider: Gmail API error 403: Quota exceeded for quota metric 'Queries' per minute per user"
+    const nested = { content: [{ type: "text" as const, text: JSON.stringify({ isError: true, content: [{ type: "text", text: limited }] }) }] }
+    const { doc, submit, type } = mount({ ...base({}, boxes), mcp_imported_call: args => (args.toolName === "mailbox_search" ? nested : ok({ mailboxes: boxes })) }, "/search")
+    await settle()
+    type("input[name=q]", "from:maya")
+    submit("form[data-action=search]")
+    await settle()
+    expect(doc.querySelector("[data-state='search.error.title']")).not.toBeNull()
+    expect(doc.querySelector("[data-slot=no-results]")).toBeNull()
+  })
 })

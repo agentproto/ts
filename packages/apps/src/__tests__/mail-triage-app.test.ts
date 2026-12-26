@@ -49,12 +49,15 @@ describe("mail-triage app", () => {
     ])
   })
 
-  it("lets the triager call the rules tool by the MCP name the app exposes", async () => {
+  it("lets the triager call the rules and pass-report tools by the MCP names the app exposes", async () => {
     const app = await loadAppHandle(APP_DIR)
     const exposes = (app as unknown as { exposes?: { prefix: string; tools: Array<{ id: string; mcpName?: string }> } }).exposes!
     const entry = exposes.tools.find(t => t.id === "mailtriage.rules.get")!
     const name = exposedToolName(exposes.prefix, entry)
     expect(name).toBe("mailtriage_rules_get")
-    expect(app.agents.find(a => a.agent.id === "@agentproto/triager")!.agent.tools).toEqual([name])
+    const nameOf = (id: string) => exposedToolName(exposes.prefix, exposes.tools.find(t => t.id === id)!)
+    const tools = app.agents.find(a => a.agent.id === "@agentproto/triager")!.agent.tools
+    expect(tools).toEqual([name, nameOf("mailtriage.run.open"), nameOf("mailtriage.run.record")])
+    expect(tools).toEqual(["mailtriage_rules_get", "mailtriage_run_open", "mailtriage_run_record"])
   })
 })
