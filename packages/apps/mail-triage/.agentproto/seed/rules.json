@@ -2,7 +2,7 @@
   "version": 1,
   "order": ["promotions", "social", "updates"],
   "guard": {
-    "terms": ["in:inbox", "-in:drafts", "-in:sent", "-is:starred", "-subject:(billing OR \"payment failed\" OR \"payment declined\" OR \"failed payment\" OR \"account closed\" OR \"account suspended\" OR \"subscription paused\" OR \"api key\" OR \"secret key\" OR facturation OR \"paiement échoué\" OR \"paiement refusé\" OR \"compte clôturé\" OR \"compte suspendu\" OR \"abonnement suspendu\" OR \"clé api\" OR \"clé secrète\")"]
+    "terms": ["in:inbox", "-in:drafts", "-in:sent", "-is:starred", "-subject:(billing OR \"payment failed\" OR \"payment declined\" OR \"failed payment\" OR \"account closed\" OR \"account suspended\" OR \"subscription paused\" OR \"api key\" OR \"secret key\" OR facturation OR \"paiement échoué\" OR \"paiement refusé\" OR \"compte clôturé\" OR \"compte suspendu\" OR \"abonnement suspendu\" OR \"clé api\" OR \"clé secrète\" OR \"has been paused\" OR \"has been suspended\" OR \"has been closed\" OR \"a été suspendu\" OR \"a été clôturé\" OR \"a été mis en pause\")"]
   },
   "never_file": ["is:important", "label:needs-reply"],
   "families": [
