@@ -42,11 +42,26 @@ function dl(rows: Array<[string, string]>): string {
   return `<dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`
 }
 
+function conditionRows(r: { condition?: string; rejected?: string }): Array<[string, string]> {
+  return [
+    ...(r.condition !== undefined ? [["Condition", r.condition] as [string, string]] : []),
+    ...(r.rejected !== undefined ? [["Cannot be read", r.rejected] as [string, string]] : []),
+  ]
+}
+
+/** The word on a rule's card: a conditional rule never reads as a plain verdict, and an unreadable one has none. */
+function tagOf(r: { verdict: string; condition?: string; rejected?: string }): string {
+  if (r.rejected !== undefined) return `<span class="tag">cannot be read</span>`
+  return `<span class="tag verdict-${esc(r.verdict)}">${esc(r.verdict)}${r.condition !== undefined ? " if" : ""}</span>`
+}
+
 export function renderRule(r: RuleLine): string {
   const rows: Array<[string, string]> = [["Layer", `${r.layer} (${r.layerKind})`]]
+  rows.push(...conditionRows(r))
   // Only an `ask` asks: an `allow` or a `notify` asks nobody, and a `deny` shows the responders only when some are written on it.
-  if (r.verdict === "ask" || (r.verdict === "deny" && r.responders !== undefined)) rows.push(["Asks", r.responders !== undefined ? stepsText(r.responders) : "no responder of its own: the layer's, or the default, answers"])
-  if (r.verdict === "notify") {
+  if (r.rejected !== undefined) rows.push(["Its calls", r.verdict === "deny" ? "are refused" : "ask the owner at least"])
+  else if (r.verdict === "ask" || (r.verdict === "deny" && r.responders !== undefined)) rows.push(["Asks", r.responders !== undefined ? stepsText(r.responders) : "no responder of its own: the layer's, or the default, answers"])
+  if (r.verdict === "notify" && r.rejected === undefined) {
     rows.push(["Notifies", `you, with a notice; nobody is asked. ${NOTIFY_UNSEEN_NOTE}`])
     if (r.responders !== undefined || r.exception !== undefined || r.timeoutMs !== undefined) rows.push(["No effect", "the responders, exception or timeout written on a notify"])
   } else {
@@ -56,8 +71,8 @@ export function renderRule(r: RuleLine): string {
   const flags = [...(r.legacy ? ["read from an older setting, not written as a rule"] : []), ...(!r.understood ? ["not understood: kept as written, never applied"] : [])]
   if (flags.length > 0) rows.push(["Note", flags.join("; ")])
   // A rule written as a rule (not read from an older setting) can be removed: this prepares a draft to read, and removes nothing.
-  const removal = r.understood && !r.legacy ? `<button type="button" class="tbtn prepare-removal" data-layer-kind="${esc(r.layerKind)}" data-layer="${esc(r.layer)}" data-target="${esc(r.target)}">Prepare the removal</button>` : ""
-  return `<article class="entry rule" data-rule="${esc(r.id)}"><h3>${esc(r.target)}</h3><span class="tag verdict-${esc(r.verdict)}">${esc(r.verdict)}</span>${dl(rows)}${removal}</article>`
+  const removal = r.understood && !r.legacy && !r.listed ? `<button type="button" class="tbtn prepare-removal" data-layer-kind="${esc(r.layerKind)}" data-layer="${esc(r.layer)}" data-target="${esc(r.target)}">Prepare the removal</button>` : ""
+  return `<article class="entry rule" data-rule="${esc(r.id)}"><h3>${esc(r.target)}</h3>${tagOf(r)}${dl(rows)}${removal}</article>`
 }
 
 export function renderLayer(l: LayerLine): string {
@@ -71,7 +86,7 @@ export function renderLayer(l: LayerLine): string {
 
 export function renderHand(h: HandLine): string {
   const flags = [...(h.legacy ? ["read from an older setting"] : []), ...(!h.understood ? ["not understood"] : [])]
-  return `<article class="entry hand"><h3>${esc(h.target)}</h3><span class="tag">${esc(h.verdict)}</span>${dl([["Layer", h.layer], ["What it does", h.effect], ...(flags.length > 0 ? [["Note", flags.join("; ")] as [string, string]] : [])])}</article>`
+  return `<article class="entry hand"><h3>${esc(h.target)}</h3>${tagOf(h)}${dl([["Layer", h.layer], ...conditionRows(h), ["What it does", h.effect], ...(flags.length > 0 ? [["Note", flags.join("; ")] as [string, string]] : [])])}</article>`
 }
 
 const note = (t: string, cls = "empty"): string => `<div class="${cls}">${esc(t)}</div>`

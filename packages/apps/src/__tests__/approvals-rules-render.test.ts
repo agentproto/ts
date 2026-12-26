@@ -214,3 +214,42 @@ describe("the notify verdict", () => {
     expect(gestureOfForm(form)).toEqual({ ok: true, gesture: { kind: "set", layer: { kind: "defaults" }, target: "app:crm/send_mail", verdict: "notify" } })
   })
 })
+
+describe("conditional and unreadable rules", () => {
+  const rows = rulesBody().rules as Array<Record<string, unknown>>
+  const when = { allOf: [{ field: "git.branch", contains: EVIL }, { not: { field: "git.push_protected", eq: true } }] }
+  const one = (over: Record<string, unknown>) => renderRules(readRules(rulesBody({ rules: [{ ...rows[0], verdict: "allow", ...over }], handWritten: { state: "none" } }))!)
+
+  it("shows the whole condition, escaped, and never as a plain verdict", () => {
+    const html = one({ listed: true, when })
+    noInjection(html)
+    expect(html).toContain("<dt>Condition</dt>")
+    expect(html).toContain("git.push_protected")
+    expect(html).toContain(">allow if</span>")
+    expect(html).not.toContain(">allow</span>")
+  })
+
+  it("says why a rule cannot be read, with no verdict of its own", () => {
+    const html = one({ verdict: "ask", rejected: `unknown fact ${EVIL}` })
+    noInjection(html)
+    expect(html).toContain("<dt>Cannot be read</dt>")
+    expect(html).toContain(">cannot be read</span>")
+    expect(html).not.toContain(">ask</span>")
+  })
+
+  it("prepares no removal for an entry of a list", () => {
+    expect(one({})).toContain("prepare-removal")
+    expect(one({ listed: true })).not.toContain("prepare-removal")
+  })
+
+  it("shows the condition and the reason of a hand-written rule too", () => {
+    const hand = { id: "defaults:x", layer: { name: "defaults", kind: "defaults" }, target: "x", understood: true, verdict: "ask", effect: "asks" }
+    const html = renderRules(readRules(rulesBody({ handWritten: { state: "rules", rules: [{ ...hand, when }, { ...hand, rejected: "an unknown verdict" }] } }))!)
+    expect(html).toContain("<dt>Condition</dt>")
+    expect(html).toContain("an unknown verdict")
+  })
+
+  it("counts a row whose condition is not one instead of showing it as plain", () => {
+    expect(readRules(rulesBody({ rules: [{ ...rows[0], when: "always" }] }))!.unreadableRules).toBe(1)
+  })
+})
