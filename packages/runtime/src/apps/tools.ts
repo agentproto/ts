@@ -6,6 +6,9 @@ import { errorResult, textResult } from "./install/tool-result.js"
 export { errorResult, textResult }
 import { createRemoteCatalogEntryLoader } from "./install/catalog-entries.js"
 import { registerInstallPlanTools } from "./install/plan-tools.js"
+import { stageCatalogEntry } from "./install/stage-entry.js"
+import { createInstallLicensing } from "./entitled/licensing.js"
+import type { EntitlementStore } from "./entitled/store.js"
 /**
  * MCP tools that install and run `@agentproto/app` apps — a bundle of
  * one or more AIP-42 agents plus the AIP-15 workflows they run, emitted
@@ -94,7 +97,7 @@ import { APP_DATA_DIR_ENV } from "../sessions/contract.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { appManifestMtime, resyncLocalApp, resyncStaleLocalApps, type LocalInstaller } from "./local-resync.js"
-import { createAppRegistry, type AppRegistry, type AppSource, type AppRunSession, type InstalledApp, type InstalledAppRef } from "./registry.js"
+import { createAppRegistry, type AppRegistry, type AppSource, type AppRunSession, type InstalledApp, type InstalledAppLicense, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
 import { pageToolsDaemonProblem, withoutPageTools, isPageOnly, pageOnlyIds, pageOnlyRefusal } from "./page-only/index.js"
@@ -1441,6 +1444,8 @@ export interface RegisterAppToolsOptions {
   remoteCatalog?: RemoteCatalogClient
   /** Loads the daemon config for `catalog.sources`. Defaults to `loadConfig`. */
   loadCatalogConfig?: () => Promise<{ catalog?: CatalogConfig }>
+  /** Where entitlements are kept and how a paid package is requested. Tests set both. */
+  entitlements?: { store?: EntitlementStore; fetchImpl?: typeof fetch }
   /** Disk cache for remote catalogs (last good copy per source). Defaults to
    *  `<dir of apps.json>/cache/catalog` (`~/.agentproto/cache/catalog`). */
   catalogCacheDir?: string
@@ -1527,6 +1532,8 @@ export interface PerformInstallOptions {
    *  recorded as `source.catalogId = {url, appId}` so `app_updates` /
    *  `app_resync` follow that catalog's entry. Ignored for a local source. */
   readonly catalogUrl?: string
+  /** The license a paid app was obtained under: recorded as it is. */
+  readonly license?: InstalledAppLicense
   /** Skip the two checks that need a running daemon — every `tool` step id is
    *  a registered daemon tool, and the default agent adapter resolves. For
    *  `agentproto app install <dir>` with no daemon up: the record written is
@@ -1919,6 +1926,7 @@ export async function performInstall(
             opts.catalogUrl !== undefined && opts.source.kind !== "local"
               ? { ...opts.source, catalogId: { url: opts.catalogUrl, appId: handle.id } }
               : opts.source,
+          ...(opts.license !== undefined ? { license: opts.license } : {}),
         }
       : {}),
   })
@@ -2648,7 +2656,8 @@ export function registerAppTools(
     ...(opts.serviceExposer ? { exposer: opts.serviceExposer } : {}),
   }); const importedTools = opts.listImportedTools ? importedToolLookup(opts.listImportedTools, opts.importStore) : undefined
 
-  const loadRemoteCatalogEntries = createRemoteCatalogEntryLoader({ remoteCatalog, loadCatalogConfig, fallbackCatalogEntries })
+  const licensing = createInstallLicensing({ remoteCatalog, ...(opts.entitlements ?? {}) })
+  const loadRemoteCatalogEntries = createRemoteCatalogEntryLoader({ remoteCatalog, loadCatalogConfig, fallbackCatalogEntries, publisherSources: licensing.publisherSources })
 
   const installLocal: LocalInstaller = (dir, o) => performInstall(dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, o)
   const wsOpts = opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}
@@ -2672,7 +2681,7 @@ export function registerAppTools(
     bindImportsAfterInstall,
     workspacesConfigPath: opts.workspacesConfigPath,
     onAppsChanged: opts.onAppsChanged,
-    performInstall, installPayload,
+    performInstall, installPayload, licensing,
     catalogEntries: async url => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries.filter(r => r.catalogUrl === url).map(r => r.entry),
   })
   const removeDeps: RemoveAppDeps = {
@@ -2689,7 +2698,7 @@ export function registerAppTools(
     appsDir,
     loadRemoteCatalogEntries,
     loadLocalCatalog: () => loadAppCatalogFile(opts.catalogPath),
-    preflightChecks: [], // where a check made before installing is registered
+    preflightChecks: [licensing.preflight],
     installDir,
     stageFromUrl,
     installStaged,
@@ -2701,7 +2710,7 @@ export function registerAppTools(
     },
     onAppsChanged: opts.onAppsChanged,
   })
-  registerAppProvisionTool(server, { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, workspacesConfigPath: opts.workspacesConfigPath, onAppsChanged: opts.onAppsChanged, performInstall, resolveInstallDataDir, installStaged, catalogEntries: async () => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries })
+  registerAppProvisionTool(server, { licensing, check: licensing.provisionCheck, appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, workspacesConfigPath: opts.workspacesConfigPath, onAppsChanged: opts.onAppsChanged, performInstall, resolveInstallDataDir, installStaged, catalogEntries: async () => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries })
 
   server.tool(
     "app_resync",
@@ -2736,21 +2745,7 @@ export function registerAppTools(
               return textResult({ appId: input.appId, changed: false, catalogUrl: tracked.catalogUrl })
             }
             const fromPin = source.kind === "git" ? source.sha : source.sha256
-            const es = tracked.entry.source
-            let catalogStaged: StagedApp
-            if (es.kind === "agentapp") {
-              catalogStaged = await stageAgentApp({ appsDir, url: es.url, expectedSha256: es.sha256, announced: { appId: tracked.entry.appId, version: es.version } })
-            } else if (es.kind === "git") {
-              catalogStaged = await stageGitApp({
-                appsDir,
-                url: es.url,
-                ...(es.ref !== undefined ? { ref: es.ref } : {}),
-                ...(es.subdir !== undefined ? { subdir: es.subdir } : {}),
-                expectedSha: es.sha,
-              })
-            } else {
-              return errorResult(`app_resync: catalog entry for "${input.appId}" has no remote source.`)
-            }
+            const catalogStaged = await stageCatalogEntry(tracked, { appsDir, licensing })
             const updated = await installStaged(
               catalogStaged,
               undefined,
@@ -2771,7 +2766,8 @@ export function registerAppTools(
               ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(updated.warnings !== undefined && updated.warnings.length > 0 ? { warnings: updated.warnings } : {}),
             })
           }
-          // Catalog unreachable/stale or entry gone: fall back to the pinned source below.
+          // Catalog unreachable/stale or entry gone: fall back to the pinned source below, which only a free app can download again.
+          if (app.license !== undefined) return errorResult(`app_resync: "${input.appId}" is installed under a license and its catalog ${catalogRef.url} ${tracked === undefined ? "does not list it now" : "cannot be reached"}; nothing was changed.`)
         }
         let staged: StagedApp
         let from: string
@@ -3895,7 +3891,7 @@ export function registerAppTools(
       "are appended after local entries, deduped by `appId` (first wins): the default public " +
       "catalog first (config `catalog.defaultSource`, `false` turns it off), then config " +
       "`catalog.sources` (else `sources` in the catalog file) — extra sources ADD to the default " +
-      "one. Remote entries carry `source` (for `app_install`), `origin` (default|config|file|" +
+      "one. Remote entries carry `source` (for `app_install`), `origin` (default|config|file|publisher|" +
       "embedded), `catalogUrl`, the optional v1 fields (version, tier, icon, publisher, publisherUrl, license, " +
       "requires, dependencies, minAgentprotoVersion, featured, replaces), and `stale: true` when served from the disk " +
       "cache (or, for the default catalog when it was never reachable, from the embedded " +

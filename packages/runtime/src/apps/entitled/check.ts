@@ -119,8 +119,8 @@ async function judge(
   return { verdict: trusted ? "trusted" : "unconfirmed", entitlement, known: retained.status !== "absent" }
 }
 
-const listed = (catalog: PublisherCatalog, appId: string): AppCatalogEntry | undefined =>
-  catalog.entries.find(e => isSameApp(e.appId, appId))
+const listed = (catalog: PublisherCatalog, appId: string, version?: string): AppCatalogEntry | undefined =>
+  catalog.entries.find(e => isSameApp(e.appId, appId) && (version === undefined || version === e.version || (e.source.kind === "agentapp" && version === e.source.version)))
 
 function refuse(appId: string, code: EntitlementRefusalCode, reason: string): { ok: false; refusal: AppEntitlementRefusal } {
   return { ok: false, refusal: { appId, code, reason } }
@@ -131,12 +131,14 @@ function refuse(appId: string, code: EntitlementRefusalCode, reason: string): { 
  * Reads the store, writes nothing.
  */
 export async function checkAppEntitlement(
-  input: { readonly appId: string; readonly catalog: PublisherCatalog },
+  input: { readonly appId: string; /** Default: the first version listed. */ readonly version?: string; readonly catalog: PublisherCatalog },
   store: EntitlementStore,
 ): Promise<EntitlementCheck> {
   const { appId, catalog } = input
-  const entry = listed(catalog, appId)
-  if (entry === undefined) return refuse(appId, "entitlement-invalid", "this catalog does not list the app")
+  const entry = listed(catalog, appId, input.version)
+  if (entry === undefined) {
+    return refuse(appId, "entitlement-invalid", input.version === undefined ? "this catalog does not list the app" : "this catalog does not list this version of the app")
+  }
   if (entry.entitlement === undefined) return { ok: true, entry }
 
   const stored = await store.readToken(appId)

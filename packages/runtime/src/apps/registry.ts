@@ -36,6 +36,12 @@ export type AppSource =
   | { kind: "git"; url: string; ref?: string; sha: string; subdir?: string; catalogId?: AppCatalogRef }
   | { kind: "agentapp"; url: string; sha256: string; version: string; size?: number; catalogId?: AppCatalogRef }
 
+/** Noted on an app installed under a license; the entitlement itself is kept
+ *  apart (`apps/entitled/store.ts`) and stays when the app is uninstalled. */
+export interface InstalledAppLicense {
+  readonly licenseId: string
+}
+
 export interface InstalledApp {
   readonly appId: string
   readonly dir: string
@@ -43,6 +49,7 @@ export interface InstalledApp {
    *  `app_install {url}` / `{file}` and kept current by `app_resync`.
    *  Absent = local dir install. */
   readonly source?: AppSource
+  readonly license?: InstalledAppLicense
   /** Absolute root of the app's durable data (the `app_data_*` plane).
    *  Resolved once at install time by `performInstall` — explicit
    *  `app_install {dataDir}` > the operator's `apps.dataDirs.<appId>` >

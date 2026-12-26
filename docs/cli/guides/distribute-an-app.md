@@ -206,9 +206,8 @@ validation is skipped with a warning, the rest of the catalog still loads.
 ### Paid apps in a catalog (experimental)
 
 > **Experimental.** These fields may change without a deprecation period.
-> Nothing in a catalog sells or downloads anything yet: it only describes a
-> paid app. Buying, downloading with an entitlement and refusing a version
-> come in later changes.
+> A catalog describes a paid app and agentproto installs it with an
+> entitlement; buying happens on the publisher's own page.
 
 A catalog document can announce, besides `entries`:
 
@@ -290,9 +289,8 @@ with a warning.
 
 **Publishing.** `agentproto app pack --release --entry --purchase-url <https-url> --released-at <date>` writes a paid entry (both options or neither; nothing is written otherwise); without them the entry is the free entry as before. `agentproto catalog build --base` carries the base's `keys`, `latestCoveredUrl` and showcases as written, and fails on a key it cannot read or that carries anything besides `keyId` and `publicKey` (a private key is never read or accepted). `catalog verify` downloads nothing for a showcase, and reports a reserved bundle that answers HTTP 401 or 403 as "not checked, entitlement required" with exit code 3 (1 stays "a check failed", 0 only when everything was checked); it sends no entitlement. `paidEntryProblems` is now called by `app pack --entry` and `catalog verify`. `app pack --entry` also writes `source.archiveSha256`, for every entry, free or paid; `catalog verify` checks it against the downloaded file before opening the archive, and a mismatch is a failure. `catalog build --base` also carries `entitlementRefreshUrl`, as written (https, normalised form, otherwise the build fails), and keeps each entry's `entitlement` fields and `source.archiveSha256` as written.
 
-**Presenting an entitlement.** No command or tool uses this yet. The package of
-a paid entry is requested with `Authorization: Bearer <entitlement>`, over
-https, and only at the exact origin (host and port) of the catalog that issued
+**Presenting an entitlement.** The package of a paid entry is requested with
+`Authorization: Bearer <entitlement>`, over https, and only at the exact origin (host and port) of the catalog that issued
 it: serve the package from there, or answer with a redirect. A redirect to
 another https origin is followed without the entitlement, so sign that address
 if it must stay private. Answer 401 or 403 to refuse. The first time a
@@ -300,6 +298,25 @@ publisher is met the user confirms the address of its catalog and its keys;
 a new or changed key counts only once the user confirms it, and a key you stop
 announcing stops counting. Keep the old key announced until the entitlements it
 signed have been replaced.
+
+**Installing.** `app_install`, `app_resync`, `app_provision` and
+`app_install_plan_apply` check the recorded entitlement before the first write, then download with it. Refusals
+have a code: `entitlement-required`, `entitlement-invalid`,
+`entitlement-unsupported`, `entitlement-version-not-covered`. The package
+is downloaded only when the entry gives `source.archiveSha256`, and the file is
+checked against it before it is opened. A refused update
+leaves the installed app and its data as they are. The install record notes the
+license id and nothing else; the entitlement is kept in
+`~/.agentproto/entitlements/`, and stays when the app is uninstalled or when the
+publisher answers 401 or 403. The catalog of a confirmed publisher is read like a
+configured one, so updates follow it; the question put to the user says so. `app_install` takes the path of a license
+file (`licenseFile`), never the entitlement, and never confirms a publisher in
+the user's place: the user does it with
+[`agentproto app license add`](../verbs/app.md). Give buyers a file, or an https
+address that answers with `{"entitlement": "..."}` or with the text of the
+entitlement alone, and publish the fingerprint of your keys where they can compare it. Do not make that
+address single-use: a buyer who stops to compare the fingerprint asks for it
+again.
 
 **What `app_catalog` reports.** A paid installable entry carries `entitlement`
 (`required`, `purchaseUrl`) and `releasedAt`. A showcase is a row with

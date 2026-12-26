@@ -1,4 +1,5 @@
 import { resolveCatalogSources, type AppCatalogEntry, type AppCatalogSource, type RemoteCatalogClient } from "../catalog.js"
+import { httpsUrl } from "../entitlement-keys.js"
 import type { CatalogConfig } from "../../config/config.js"
 import { catalogSourceListings, type CatalogSourceListing } from "../catalog-listing.js"
 
@@ -13,6 +14,8 @@ export interface RemoteCatalogEntryLoaderDeps {
   readonly remoteCatalog: RemoteCatalogClient
   readonly loadCatalogConfig: () => Promise<{ catalog?: CatalogConfig }>
   readonly fallbackCatalogEntries: readonly AppCatalogEntry[]
+  /** Sources read after the configured ones (confirmed publishers). */
+  readonly publisherSources?: () => Promise<readonly AppCatalogSource[]>
 }
 
 /** Every remote catalog entry (default source, then config/file sources),
@@ -33,7 +36,10 @@ export function createRemoteCatalogEntryLoader(
     } catch {
       // unreadable config → default source + the catalog file's sources
     }
-    const sources = resolveCatalogSources(fileSources, catalogConfig)
+    const configured = resolveCatalogSources(fileSources, catalogConfig)
+    const known = new Set(configured.map(s => httpsUrl(s.url) ?? s.url))
+    const publishers = ((await deps.publisherSources?.()) ?? []).filter(s => !known.has(s.url))
+    const sources = [...configured, ...publishers.map(s => ({ url: s.url, origin: "publisher" }))]
     const remote =
       sources.length > 0
         ? await remoteCatalog.fetchSources(sources, { refresh })

@@ -6,6 +6,9 @@ const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
  * nothing on the way can change what is read. Each hop is checked before it is
  * requested (an https end after an http hop is refused as well). An address
  * that is not https to begin with follows its redirects as `fetch` does.
+ *
+ * The same headers go to every hop, other hosts included: never give it an
+ * entitlement or any other secret header (see `entitled/credential.ts`).
  */
 export async function fetchHttpsAllTheWay(address: string, init: RequestInit, fetchImpl: typeof fetch = fetch): Promise<Response> {
   let url = new URL(address)

@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -409,7 +410,7 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
     catalogConfig = { defaultSource: false, sources: [{ url: catalogUrl }] }
     const v1 = await publishBundle(files, base, "1.0.0")
     const v2 = await publishBundle(files, base, "2.0.0")
-    const doc = (appId: string, source: typeof v1) => JSON.stringify({ schema: "app-catalog/v1", entries: [{ appId, version: source.version, source }] })
+    const doc = (appId: string, source: typeof v1 & { archiveSha256?: string }) => JSON.stringify({ schema: "app-catalog/v1", entries: [{ appId, version: source.version, source }] })
     const refresh = () => call("app_catalog", { refresh: true })
     const install = (s: typeof v1) => call("app_install", { url: s.url, sha256: s.sha256, catalogUrl })
 
@@ -422,7 +423,14 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
       expect(await appsDirEntries()).toEqual([])
     }
 
-    files.set("/catalog.json", doc("@test/remote-app", v1))
+    // Another file than the listed one, though its content is the listed one.
+    files.set("/catalog.json", doc("@test/remote-app", { ...v1, archiveSha256: "0".repeat(64) }))
+    await refresh()
+    expect(errText(await install(v1))).toMatch(/It was not opened, and nothing was installed/)
+    expect(await appsDirEntries()).toEqual([])
+
+    const archiveSha256 = createHash("sha256").update(files.get(new URL(v1.url).pathname) as Buffer).digest("hex")
+    files.set("/catalog.json", doc("@test/remote-app", { ...v1, archiveSha256 }))
     await refresh()
     const ok = await install(v1)
     expect(isError(ok), errText(ok)).toBe(false)
@@ -431,6 +439,8 @@ describe("app_install remote sources + app_resync", { timeout: 60_000 }, () => {
     files.set("/catalog.json", doc("@test/remote-app", { ...v2, version: "3.0.0" }))
     const res = await call("app_resync", { appId: "@test/remote-app" })
     expect(errText(res)).toContain("the catalog announces")
+    files.set("/catalog.json", doc("@test/remote-app", { ...v2, archiveSha256: "0".repeat(64) }))
+    expect(errText(await call("app_resync", { appId: "@test/remote-app" }))).toContain("It was not opened")
     files.set("/catalog.json", doc("@test/remote-app", v2))
     expect(parse(await call("app_resync", { appId: "@test/remote-app" }))).toMatchObject({ changed: true, from: v1.sha256, to: v2.sha256 })
   })

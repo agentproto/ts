@@ -11,7 +11,8 @@
  */
 
 import { execFile } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
+import { createReadStream } from "node:fs"
 import { copyFile, mkdir, mkdtemp, open, realpath, rename, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
@@ -19,7 +20,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { z } from "zod"
 import { safeId, unpackApp } from "@agentproto/app"
 import { isSameApp } from "@agentproto/apps"
-import type { AppSource } from "./registry.js"
+import type { AppCatalogPackageSource } from "./catalog.js"
+import type { AppSource, InstalledAppLicense } from "./registry.js"
 
 export const DOWNLOAD_TIMEOUT_MS = 30_000
 export const DOWNLOAD_MAX_BYTES = 200 * 1024 * 1024
@@ -58,6 +60,7 @@ export const appInstallInputSchema = z.preprocess(
       sha256: z.string().optional(),
       allowBuild: z.boolean().optional(),
       catalogUrl: z.string().optional(),
+      licenseFile: z.string().optional(),
       dataDir: dataDirField,
     })
     .strict(),
@@ -85,6 +88,8 @@ export interface StagedApp {
   /** Path of the app dir inside the staged tree (`subdir` for git, `""` otherwise). */
   readonly subdir: string
   readonly source: AppSource
+  /** Set when the package was obtained under a license. */
+  readonly license?: InstalledAppLicense
   /** Remove the staged tree (idempotent) — call when the stage is not swapped in. */
   discard(): Promise<void>
 }
@@ -216,8 +221,10 @@ export class DownloadRefusedError extends Error {
   constructor(
     readonly url: string,
     readonly status: 401 | 403,
+    /** What the user can do about it. */
+    readonly advice?: string,
   ) {
-    super(`download of ${url} failed: HTTP ${status}`)
+    super(`download of ${url} failed: HTTP ${status}${advice !== undefined ? `. ${advice}` : ""}`)
   }
 }
 
@@ -267,10 +274,18 @@ export async function downloadTo(url: string, destFile: string, request: Downloa
   }
 }
 
-/** The app a catalog entry announces for a package. */
+async function fileSha256(path: string): Promise<string> {
+  const hash = createHash("sha256")
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
+  return hash.digest("hex")
+}
+
+/** What a catalog entry announces for a package. */
 export interface AnnouncedPackage {
   readonly appId: string
   readonly version: string
+  /** SHA-256 of the whole `.agentapp` file, checked before it is opened. */
+  readonly archiveSha256?: string
 }
 
 /**
@@ -278,12 +293,14 @@ export interface AnnouncedPackage {
  * digest) announces, `undefined` when none does.
  */
 export function announcedPackage(
-  entries: readonly { readonly appId: string; readonly source: AppSource }[],
+  entries: readonly { readonly appId: string; readonly source: AppCatalogPackageSource }[],
   pkg: { readonly url: string; readonly sha256?: string },
 ): AnnouncedPackage | undefined {
   for (const { appId, source } of entries) {
     if (source.kind !== "agentapp" || source.url !== pkg.url) continue
-    if (source.sha256.toLowerCase() === pkg.sha256?.trim().toLowerCase()) return { appId, version: source.version }
+    if (source.sha256.toLowerCase() === pkg.sha256?.trim().toLowerCase()) {
+      return { appId, version: source.version, ...(source.archiveSha256 !== undefined ? { archiveSha256: source.archiveSha256 } : {}) }
+    }
   }
   return undefined
 }
@@ -300,7 +317,8 @@ export async function stageAgentApp(input: {
   expectedSha256?: string
   /** How a `url` is requested. Default: a plain GET that follows redirects. */
   request?: DownloadRequest
-  /** Refuse a package that is not this app at this version. */
+  /** Refuse a file that is not the announced one, before opening it, or a
+   *  package that is not this app at this version. */
   announced?: AnnouncedPackage
 }): Promise<StagedApp> {
   await mkdir(input.appsDir, { recursive: true })
@@ -323,6 +341,16 @@ export async function stageAgentApp(input: {
     } else {
       throw new Error("stageAgentApp needs a url or a file.")
     }
+    const { announced } = input
+    if (announced?.archiveSha256 !== undefined) {
+      const actual = await fileSha256(bundle)
+      if (actual !== announced.archiveSha256.toLowerCase()) {
+        throw new Error(
+          `the catalog announces a file with sha256 ${announced.archiveSha256} for ${url}, ` +
+            `but the file is ${actual}. It was not opened, and nothing was installed.`,
+        )
+      }
+    }
     const { manifest } = await unpackApp({ file: bundle, dest: tmpDir })
     if (
       input.expectedSha256 !== undefined &&
@@ -333,7 +361,6 @@ export async function stageAgentApp(input: {
           `bundle declares ${manifest.sha256}. Nothing was installed.`,
       )
     }
-    const { announced } = input
     if (announced !== undefined && (!isSameApp(manifest.id, announced.appId) || manifest.version !== announced.version)) {
       throw new Error(
         `the catalog announces "${announced.appId}" ${announced.version} for ${url}, ` +

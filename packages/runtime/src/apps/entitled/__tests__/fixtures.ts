@@ -41,7 +41,7 @@ export function paidEntry(over: Partial<AppCatalogEntry> = {}): AppCatalogEntry 
     version: "2.0.0",
     releasedAt: "2027-06-01",
     entitlement: { required: true, purchaseUrl: "https://apps.acme.example/buy" },
-    source: { kind: "agentapp", url: "https://apps.acme.example/reports.agentapp", sha256: "a".repeat(64), version: "2.0.0" },
+    source: { kind: "agentapp", url: "https://apps.acme.example/reports.agentapp", sha256: "a".repeat(64), version: "2.0.0", archiveSha256: "a".repeat(64) },
     ...over,
   }
 }

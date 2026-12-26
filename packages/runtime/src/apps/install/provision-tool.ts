@@ -1,12 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
-import { stageAgentApp, stageGitApp, type StagedApp } from "../remote-install.js"
+import type { StagedApp } from "../remote-install.js"
 import type { AppRegistry, InstalledApp } from "../registry.js"
-import type { AppCatalogEntry } from "../catalog.js"
 import type { PerformInstallOptions, performInstall as PerformInstall, resolveInstallDataDir as ResolveInstallDataDir } from "../tools.js"
 import { manifestIdentityOf } from "../isolated/reach.js"
 import { provisionApp, type ProvisionCatalogOffer, type ProvisionCheck } from "./provision.js"
+import type { InstallLicensing } from "../entitled/licensing.js"
+import { stageCatalogEntry } from "./stage-entry.js"
 import { errorResult, textResult } from "./tool-result.js"
 import type { ImportedToolLookup } from "./ui-tool-check.js"
 
@@ -28,25 +29,11 @@ export interface AppProvisionToolContext {
   readonly catalogEntries: () => Promise<readonly ProvisionCatalogOffer[]>
   /** A check run before anything is written (a usage right, for instance). Absent: none. */
   readonly check?: ProvisionCheck
+  readonly licensing: InstallLicensing
 }
 
 export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToolContext): void {
   const { appRegistry } = ctx
-  const stageEntry = (entry: AppCatalogEntry): Promise<StagedApp> => {
-    const s = entry.source
-    if (s.kind === "agentapp") return stageAgentApp({ appsDir: ctx.appsDir, url: s.url, expectedSha256: s.sha256 })
-    if (s.kind === "git") {
-      return stageGitApp({
-        appsDir: ctx.appsDir,
-        url: s.url,
-        ...(s.ref !== undefined ? { ref: s.ref } : {}),
-        ...(s.subdir !== undefined ? { subdir: s.subdir } : {}),
-        expectedSha: s.sha,
-      })
-    }
-    return Promise.reject(new Error(`the catalog entry for "${entry.appId}" has no remote source`))
-  }
-
   server.tool(
     "app_provision",
     "Install or update an app on the host's own initiative (startup, a bundled command), without ever taking over an app the user installed themselves. " +
@@ -94,7 +81,7 @@ export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToo
               })
               return r.ok ? { ok: true, record: r.record, ...(r.warnings !== undefined ? { warnings: r.warnings } : {}) } : r
             },
-            stageEntry: offer => stageEntry(offer.entry),
+            stageEntry: offer => stageCatalogEntry(offer, ctx),
             installStaged: async (staged, offer) => {
               // The rule of `app_resync`: a git app keeps building only if it was installed with consent, recorded as `ui.build` on its record. A new install never builds.
               const before = appRegistry.getApp(offer.entry.appId)
