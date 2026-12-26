@@ -186,12 +186,22 @@ describe("a rule that cannot be read", () => {
     ["an unknown verdict", "maybe"],
     ["an unknown field", { decision: "allow", unless: 1 }],
     ["two rules without a condition", ["allow", "allow"]],
-    ["an empty list", []],
   ])("rejects %s and asks the owner", (_name, value) => {
     const r = forAgent({ [PUSH]: value, "app:tickets/label": "allow" }, { defaults: { "*": "allow" } })
     expect(r.sealed.state === "ok" && r.sealed.rules.rejected.length).toBeGreaterThan(0)
     expect(run(r, "ls")).toMatchObject({ verdict: "ask", responders: [{ who: "owner" }], delegable: false })
     expect(resolvePolicy({ agent: shipper, rules: r, call: { target: "app:tickets/label" } }).verdict).toBe("allow")
+  })
+  it.each([
+    ["a malformed responder", { decision: "ask", approver: ["nobody"] }],
+    ["a malformed exception", { decision: "deny", exception: [] }],
+    ["a malformed timeout", { decision: "ask", timeoutMs: -1 }],
+    ["an empty list", []],
+    ["a verdict that is no word", { decision: 1 }],
+    ["an entry that is no rule", [1]],
+    ["a malformed responder in a list", [{ decision: "ask", approver: ["nobody"], when: onBranch }]],
+  ])("keeps the whole block unreadable with %s", (_name, value) => {
+    expect(parseRulesBlock({ defaults: { rules: { [PUSH]: value } } }).state).toBe("unreadable")
   })
   it("stays deny where a rejected entry says deny", () => {
     const r = forAgent({ [PUSH]: [{ decision: "deny", when: {} }, "allow"] })

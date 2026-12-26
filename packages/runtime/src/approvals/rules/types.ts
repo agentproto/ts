@@ -46,6 +46,8 @@ export interface ParsedPattern {
 }
 
 export interface Rule {
+  /** An entry of a list: the pattern holds several rules. */
+  listed?: true
   /** The condition over host facts: the rule applies only while it holds. */
   when?: Condition
   /** Why the rule was rejected. It never applies; `decision` is then only the floor of a call its pattern matches (`ask`, or `deny` when it says so). */

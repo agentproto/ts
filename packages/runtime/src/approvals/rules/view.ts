@@ -32,6 +32,8 @@ export interface RuleRow {
   timeoutMs?: number
   /** The condition of an entry of a list: every entry of a list is a row of its own, under the same id. */
   when?: Condition
+  /** An entry of a list: a draft gesture neither edits nor removes it. */
+  listed?: true
   /** Why the rule cannot be read; `verdict` is then only what its calls get at least. */
   rejected?: string
   /** Read from an older `tools.modes` setting, not written as a rule. */
@@ -90,6 +92,7 @@ function rowsOf(rules: ParsedRules): { layers: LayerRow[]; rules: Omit<RuleRow, 
         ...(r.exception !== undefined ? { exception: r.exception } : {}),
         ...(r.timeoutMs !== undefined ? { timeoutMs: r.timeoutMs } : {}),
         ...(r.legacy ? { legacy: true as const } : {}),
+        ...(r.listed ? { listed: true as const } : {}),
         ...(r.when !== undefined ? { when: r.when } : {}),
         ...(r.rejected !== undefined ? { rejected: r.rejected } : {}),
       })

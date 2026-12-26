@@ -697,12 +697,13 @@ a card).
   apply, a conditional `ask` or `deny` asks (the owner alone for a `deny`, which
   stays `deny` under `exception: none`). A harness is given a question for a
   conditional rule. The draft gestures do not edit or remove a pattern that holds a list.
-- **A rule that cannot be read** (an unknown fact, verdict or field, a `when`
-  outside a list, two entries without `when`, a malformed responder or timeout) is
+- **A rule that cannot be read** (an unknown fact, verdict or field, a malformed
+  `when`, a `when` outside a list, two entries without `when`) is
   rejected alone and reported (`rule_rejected`). A call its pattern matches asks the
   owner at least, or stays `deny` when the entry says `deny`. Proposing, sealing and
-  drafting refuse a block that holds one. A pattern that cannot be parsed still
-  makes the whole block unreadable.
+  drafting refuse a block that holds one. A pattern that cannot be parsed, a
+  malformed responder, exception or timeout, and an empty list still make the whole
+  block unreadable.
 - **Refusals** are stable: `rule_denied`, `hook_denied`, `refused_content` or
   `unknown_space`, with the rule, who may admit an exception (`exception`) and, when
   one can be asked for, `request`: the input to give `approval_request`

@@ -10,8 +10,10 @@
  *   rule  = verdict | { decision, approver?, exception?, timeoutMs? }
  *   entry = verdict | { decision, approver?, exception?, timeoutMs?, when? }
  *
- * A rule that cannot be read is rejected alone (`Rule.rejected`, `ParsedRules.rejected`); a pattern or a
- * layer that cannot be read still makes the whole block unreadable.
+ * Rejected alone (`Rule.rejected`, `ParsedRules.rejected`), as AIP-7 "A rule that cannot be read" lists them:
+ * an unknown fact, a malformed `when`, a `when` outside a list, a verdict or field the host does not know, two
+ * rules without `when` in one list. Every other fault (a responder, an exception, a timeout, an empty list, a
+ * pattern, a layer) makes the whole block unreadable.
  */
 
 import { canonicalOperatorRef } from "../../sessions/operator.js"
@@ -27,6 +29,8 @@ const VERDICTS: readonly string[] = Object.keys(VERDICT_RANK)
 const OPERATOR_REF = /^operator:\/\/[A-Za-z][A-Za-z0-9._@/-]*$/
 
 class Unreadable extends Error {}
+/** A fault that rejects one rule and leaves the rest of the block in force. */
+class Rejected extends Error {}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -35,6 +39,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function verdictOf(value: unknown, where: string): Verdict {
   if (typeof value !== "string" || !VERDICTS.includes(value)) throw new Unreadable(`${where}: not a verdict`)
   return value as Verdict
+}
+
+/** A verdict written as a word the host does not know rejects the rule; anything that is no word at all is unreadable. */
+function ruleVerdictOf(value: unknown, where: string): Verdict {
+  if (typeof value === "string" && !VERDICTS.includes(value)) throw new Rejected(`${where}: unknown verdict "${value}"`)
+  return verdictOf(value, where)
 }
 
 function timeoutOf(value: unknown, where: string): number {
@@ -86,14 +96,15 @@ function exceptionOf(value: unknown, where: string): ExceptionSpec {
 }
 
 function entryOf(pattern: ParsedPattern, raw: unknown, where: string, inList: boolean): Rule {
-  if (typeof raw === "string") return { pattern, decision: verdictOf(raw, where) }
+  if (typeof raw === "string") return { pattern, decision: ruleVerdictOf(raw, where), ...(inList ? { listed: true as const } : {}) }
   if (!isRecord(raw)) throw new Unreadable(`${where}: a rule is a verdict or an object`)
   const unknown = Object.keys(raw).find(k => !["decision", "approver", "exception", "timeoutMs", "when"].includes(k))
-  if (unknown !== undefined) throw new Unreadable(`${where}: unknown rule field "${unknown}"`)
-  if (Object.hasOwn(raw, "when") && !inList) throw new Unreadable(`${where}: a rule with \`when\` is written in a list`)
+  if (unknown !== undefined) throw new Rejected(`${where}: unknown rule field "${unknown}"`)
+  if (Object.hasOwn(raw, "when") && !inList) throw new Rejected(`${where}: a rule with \`when\` is written in a list`)
   return {
     pattern,
-    decision: verdictOf(raw.decision, where),
+    decision: ruleVerdictOf(raw.decision, where),
+    ...(inList ? { listed: true as const } : {}),
     ...(Object.hasOwn(raw, "when") ? { when: parseCondition(raw.when) } : {}),
     ...(raw.approver !== undefined ? { approver: stepsOf(raw.approver, `${where}.approver`) } : {}),
     ...(raw.exception !== undefined ? { exception: exceptionOf(raw.exception, `${where}.exception`) } : {}),
@@ -101,12 +112,13 @@ function entryOf(pattern: ParsedPattern, raw: unknown, where: string, inList: bo
   }
 }
 
-function rejectedRule(pattern: ParsedPattern, raw: unknown, reason: string): Rule {
+function rejectedRule(pattern: ParsedPattern, raw: unknown, reason: string, inList: boolean): Rule {
   const deny = raw === "deny" || (isRecord(raw) && raw.decision === "deny")
   return {
     pattern,
     decision: deny ? "deny" : "ask",
     rejected: reason,
+    ...(inList ? { listed: true as const } : {}),
     ...(deny && isRecord(raw) && raw.exception === "none" ? { exception: "none" as const } : {}),
   }
 }
@@ -123,17 +135,17 @@ function rulesOf(patternText: string, value: unknown, where: string): Rule[] {
     try {
       return entryOf(pattern, raw, at, inList)
     } catch (err) {
-      if (err instanceof Unreadable) return rejectedRule(pattern, raw, err.message)
-      if (err instanceof MalformedCondition) return rejectedRule(pattern, raw, `${at}.when: ${err.message}`)
+      if (err instanceof Rejected) return rejectedRule(pattern, raw, err.message, inList)
+      if (err instanceof MalformedCondition) return rejectedRule(pattern, raw, `${at}.when: ${err.message}`, inList)
       throw err
     }
   }
   if (!Array.isArray(value)) return [read(value, where, false)]
-  if (value.length === 0) return [rejectedRule(pattern, value, `${where}: an empty list`)]
+  if (value.length === 0) throw new Unreadable(`${where}: an empty list`)
   const rules = value.map((raw, i) => read(raw, `${where}[${i}]`, true))
   const unconditional = (raw: unknown): boolean => !isRecord(raw) || !Object.hasOwn(raw, "when")
   if (value.filter(unconditional).length < 2) return rules
-  return rules.map((rule, i) => (unconditional(value[i]) ? rejectedRule(pattern, value[i], `${where}: two rules without \`when\``) : rule))
+  return rules.map((rule, i) => (unconditional(value[i]) ? rejectedRule(pattern, value[i], `${where}: two rules without \`when\``, true) : rule))
 }
 
 function layerOf(name: string, kind: Layer["kind"], raw: unknown, where: string): Layer & { extendsRaw?: string } {
