@@ -89,4 +89,19 @@ describe("the triager keeps its record with the app's tools", () => {
     expect(body).toMatch(/nothing is zero/)
     expect(body).toMatch(/Never write a journal or report file/)
   })
+
+  it("names exactly the six mailbox tools filing needs, and no tool that drafts, sends or approves", () => {
+    const named = [...new Set(agent.match(/`mailbox_[a-z_]+`/g) ?? [])].map(n => n.slice(1, -1)).sort()
+    expect(named).toEqual(["mailbox_label_create", "mailbox_labels_list", "mailbox_list", "mailbox_search", "mailbox_triage_apply", "mailbox_triage_plan"])
+    expect(named.filter(n => /draft|send|approv|reply/.test(n))).toEqual([])
+    expect(body).toMatch(/never use a tool that drafts, sends or approves/)
+  })
+
+  it("never files billing, payment, account or key alerts, in the boundaries and in the pass step", () => {
+    for (const text of [front, body]) {
+      expect(text.replace(/\s+/g, " ")).toMatch(/Never file an alert about billing, a failed payment, a suspended or closed account, a paused subscription, or a created or deleted API or secret key, even when a rule matches/)
+    }
+    expect(body).toMatch(/add it to `waiting`/)
+    expect(body.replace(/\s+/g, " ")).toMatch(/more mails than its sample shows, look at the others before applying/)
+  })
 })
