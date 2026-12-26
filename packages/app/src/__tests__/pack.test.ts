@@ -10,6 +10,7 @@ import matter from "gray-matter"
 import {
   AgentAppPackError,
   aggregateSha256,
+  assertDistinctNames,
   assertOnlyListedFiles,
   packApp,
   RELEASE_DEFAULT_EXCLUDE,
@@ -379,6 +380,20 @@ describe("unpackApp: the archive holds what the manifest lists", () => {
       code: "malformed-manifest",
       message: expect.stringContaining("two files with the same name"),
     })
+  })
+
+  it("packApp refuses two files that are one name written differently, and writes no bundle", async ctx => {
+    expect(() => assertDistinctNames(["a.md", `notes/${composed}`, composed])).not.toThrow()
+    expect(() => assertDistinctNames([composed, "a.md", decomposed])).toThrow(expect.objectContaining({ code: "duplicate-name", message: expect.stringMatching(/two files with the same name/) }))
+    const root = await mktmp()
+    const appDir = await fixture(root)
+    await writeFile(join(appDir, "notes", composed), "x")
+    await writeFile(join(appDir, "notes", decomposed), "y")
+    // macOS keeps a single file for both spellings: such an app cannot exist there.
+    if ((await readdir(join(appDir, "notes"))).length === 2) return ctx.skip()
+    const out = join(root, "demo.agentapp")
+    await expect(packApp({ appDir, out })).rejects.toMatchObject({ code: "duplicate-name" })
+    expect(existsSync(out)).toBe(false)
   })
 
   it("deletes the macOS metadata files that are not listed", async () => {
