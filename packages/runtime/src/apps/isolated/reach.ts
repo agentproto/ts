@@ -262,6 +262,7 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   routine_list: { public: SCHEDULE }, routine_reconcile: { public: SCHEDULE }, routine_set_enabled: { apps: fromRoutineRef }, routine_trigger: { public: SCHEDULE },
   app_install: { public: "installs from a source and names no installed app; reserved to the operator" },
   app_install_plan: { public: "computes a list from catalog entries and, for a folder, the app header found there; it names apps that may not be installed and returns nothing of an installed app's data; installing is another tool" },
+  app_install_plan_apply: { public: "installs the apps of a plan and names no installed app; reserved to the operator" },
   app_provision: { apps: a => [...appId(a), ...fromDir(a)] },
   app_catalog: { public: READ }, app_list: { public: READ }, app_list_applied: { public: READ },
   app_session_events: { public: "reads a session of the daemon, not an app" },

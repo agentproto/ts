@@ -46,6 +46,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "app_external_read",
   "app_install",
   "app_install_plan",
+  "app_install_plan_apply",
   "app_link_mint",
   "app_list",
   "app_list_applied",

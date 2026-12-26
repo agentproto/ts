@@ -28,8 +28,8 @@ const remote: RemoteCatalogEntryRef[] = [entry("@acme/app", "1.0.0", [{ id: "@ac
   stale: false,
 }))
 
-function setup(preflightChecks: readonly InstallPreflightCheck[] = []) {
-  const appRegistry = createAppRegistry({})
+function setup(preflightChecks: readonly InstallPreflightCheck[] = [], shared?: { appRegistry?: ReturnType<typeof createAppRegistry>; stageFromUrl?: InstallPlanToolsDeps["stageFromUrl"] }) {
+  const appRegistry = shared?.appRegistry ?? createAppRegistry({})
   const handlers = new Map<string, (input: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>>()
   const server = { tool: (name: string, _d: string, _s: unknown, h: never) => void handlers.set(name, h) } as unknown as McpServer
   const deps: InstallPlanToolsDeps = {
@@ -37,13 +37,29 @@ function setup(preflightChecks: readonly InstallPreflightCheck[] = []) {
     loadRemoteCatalogEntries: async () => ({ remoteEntries: remote, warnings: [] }),
     loadLocalCatalog: async () => ({ apps: [] }),
     preflightChecks,
+    appsDir: "/nonexistent/apps",
+    installDir: async () => ({ ok: false, error: "not used" }),
+    stageFromUrl:
+      shared?.stageFromUrl ??
+      (async () => {
+        throw new Error("download refused")
+      }),
+    installStaged: async () => ({ ok: false, error: "not used" }),
+    bindImportsAfterInstall: async () => undefined,
+    removeApp: async appId => ({ ok: true, appId, services: [] }),
+    resolveDataDir: async () => undefined,
+    onAppsChanged: undefined,
   }
   registerInstallPlanTools(server, deps)
+  const apply = async (input: Record<string, unknown>) => {
+    const res = await (handlers.get("app_install_plan_apply") as (i: Record<string, unknown>) => ReturnType<NonNullable<ReturnType<typeof handlers.get>>>)(input)
+    return { isError: res.isError === true, body: JSON.parse(res.content[0]?.text ?? "null") }
+  }
   const call = async (input: Record<string, unknown>) => {
     const res = await (handlers.get("app_install_plan") as (i: Record<string, unknown>) => ReturnType<NonNullable<ReturnType<typeof handlers.get>>>)(input)
     return { isError: res.isError === true, body: JSON.parse(res.content[0]?.text ?? "null") }
   }
-  return { appRegistry, call }
+  return { appRegistry, call, apply }
 }
 
 describe("app_install_plan tool", () => {
@@ -134,5 +150,62 @@ describe("app_install_plan tool", () => {
       expect(none.installable).toBe(false)
       expect(none.problems[0].code).toBe("unreadable")
     })
+  })
+
+  it("an installable plan carries a planToken, a plan with a problem does not", async () => {
+    const { call } = setup()
+    expect((await call({ appId: "@acme/app" })).body.planToken).toMatch(/^[0-9a-f]{32}$/)
+    expect((await call({ appId: "@acme/lonely" })).body.planToken).toBeUndefined()
+  })
+
+  it("app_install_plan_apply: an unknown token is refused, and a spent token cannot be used again", async () => {
+    const { call, apply } = setup()
+    const unknown = await apply({ planToken: "0".repeat(32) })
+    expect(unknown.isError).toBe(true)
+    expect(unknown.body.error).toBe("app_install_plan_apply: unknown or expired plan token; call app_install_plan again.")
+    const { body } = await call({ appId: "@acme/app" })
+    const first = await apply({ planToken: body.planToken })
+    expect(first.isError).toBe(true)
+    expect(first.body.errorCode).toBe("step-failed")
+    expect(first.body.error).toContain('step 1 of 2 ("@acme/base") failed: download refused')
+    expect(first.body.rolledBack).toEqual([])
+    const again = await apply({ planToken: body.planToken })
+    expect(again.body.error).toBe("app_install_plan_apply: unknown or expired plan token; call app_install_plan again.")
+  })
+
+  it("a token issued on one server is consumed on another one built on the same registry", async () => {
+    const appRegistry = createAppRegistry({})
+    const { body } = await setup([], { appRegistry }).call({ appId: "@acme/app" })
+    const second = await setup([], { appRegistry }).apply({ planToken: body.planToken })
+    // The plan was found: the failure is the (refused) download of its first step, not an unknown token.
+    expect(second.body.errorCode).toBe("step-failed")
+    // And another registry does not know it.
+    const other = await setup([], { appRegistry: createAppRegistry({}) }).apply({ planToken: body.planToken })
+    expect(other.body.error).toContain("unknown or expired plan token")
+  })
+
+  it("two applications at the same time on two servers: the second is refused", async () => {
+    const appRegistry = createAppRegistry({})
+    let release: () => void = () => undefined
+    const gate = new Promise<void>(r => {
+      release = r
+    })
+    const a = setup([], {
+      appRegistry,
+      stageFromUrl: async () => {
+        await gate
+        throw new Error("stopped")
+      },
+    })
+    const b = setup([], { appRegistry })
+    const t1 = (await a.call({ appId: "@acme/app" })).body.planToken
+    const t2 = (await b.call({ appId: "@acme/app" })).body.planToken
+    const first = a.apply({ planToken: t1 })
+    const second = await b.apply({ planToken: t2 })
+    expect(second.body.error).toBe("app_install_plan_apply: another install is running.")
+    release()
+    expect((await first).body.errorCode).toBe("step-failed")
+    // The lock is released: the second plan can now be applied (its token was not spent by the refusal).
+    expect((await b.apply({ planToken: t2 })).body.errorCode).toBe("step-failed")
   })
 })

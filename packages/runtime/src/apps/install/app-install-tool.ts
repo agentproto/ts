@@ -48,6 +48,8 @@ export function registerAppInstallTool(
     catalogUrl?: string,
   ) => Promise<Awaited<ReturnType<typeof PerformInstall>>>
   stageFromUrl: (input: { url: string; ref?: string; subdir?: string; sha?: string; sha256?: string; catalogUrl?: string }) => Promise<StagedApp>
+  /** `app_install {dir}` without the tool around it. */
+  installDir: (dir: string) => Promise<Awaited<ReturnType<typeof PerformInstall>>>
 } {
   const { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, performInstall, installPayload } = ctx
   const opts = { workspacesConfigPath: ctx.workspacesConfigPath, onAppsChanged: ctx.onAppsChanged }
@@ -115,6 +117,12 @@ export function registerAppInstallTool(
       ...(announced !== undefined ? { announced } : {}),
     })
   }
+
+  const installDir = (dir: string): Promise<Awaited<ReturnType<typeof performInstall>>> =>
+    performInstall(dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
+      ...(opts.workspacesConfigPath !== undefined ? { workspacesConfigPath: opts.workspacesConfigPath } : {}),
+      ensureServices, ...(importedTools ? { importedTools } : {}),
+    })
 
   server.tool(
     "app_install",
@@ -236,5 +244,5 @@ export function registerAppInstallTool(
     },
   )
 
-  return { installStaged, stageFromUrl }
+  return { installStaged, stageFromUrl, installDir }
 }
