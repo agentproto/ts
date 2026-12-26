@@ -84,7 +84,7 @@ describe("buildBridgeScript", () => {
     const script = buildBridgeScript("/__agentproto/tool-call")
     expect(script).toContain('var ROUTE = "/__agentproto/tool-call"')
     expect(script).toContain('fetch(ROUTE')
-    expect(script).toContain('JSON.stringify({ name: name, args: args || {} })')
+    expect(script).toContain('JSON.stringify({ name: name, args: args || {}, requestId: newRequestId() })')
   })
 
   it("callAppTool rejects with a clear error and sends nothing (app serve cannot check a cross-app declaration)", () => {

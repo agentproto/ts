@@ -14,6 +14,8 @@ import { readJsonBody } from "../http-request-body.js"
 import { namesNoSession } from "../../apps/page-only/index.js"
 import { operatorProofMissing } from "../edge.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
+import { APP_OPERATOR_HEADER } from "../../apps/app-operator.js"
+import { fingerprintOf, MAX_REQUEST_ID_LENGTH, parseRequestId, toolCallDedupe } from "../tool-call-dedupe/store.js"
 import { crossAppCallRefusal, type CrossAppCall } from "./cross-app-call.js"
 
 export { crossAppCallRoute } from "./cross-app-call.js"
@@ -117,48 +119,80 @@ export async function handleAppUiToolCall(
     res.end(JSON.stringify({ error: "app_operator_required" }))
     return
   }
-  const abort = new AbortController()
-  const onClose = () => { if (!res.writableEnded) abort.abort() }
-  res.once("close", onClose)
-  if (res.destroyed) abort.abort()
+  // A page-minted id for this one call (not an argument of the tool). Absent: the call is not deduped.
+  const requestId = parseRequestId((body as { requestId?: unknown }).requestId)
+  if (requestId === null) {
+    badRequest(`"requestId" must be a string of 1 to ${MAX_REQUEST_ID_LENGTH} characters from A-Z a-z 0-9 _ . : -.`)
+    return
+  }
   // A paired device never reaches `exposes.tools`: the mode is removed here, not only left unset, because a host can
   // supply one through `appToolCallDeps`.
   // Only the page's own route, with no session named or proved, may call a tool the app reserves to its page.
   const pageCall = deps.caller === undefined && !deviceCall && !crossCall && linkClaims === undefined && anonymousOperator === undefined && namesNoSession(req)
-  const callDeps = { ...deps, signal: abort.signal }
-  // Set here or absent: a value a host supplied in `deps` never opens a page-only tool.
-  if (pageCall) callDeps.pageCall = true
-  else delete callDeps.pageCall
-  if (deviceCall) delete callDeps.exposedToolsMode
-  let result
+  const execute = async (signal: AbortSignal): Promise<{ status: number; body: unknown }> => {
+    const callDeps = { ...deps, signal }
+    // Set here or absent: a value a host supplied in `deps` never opens a page-only tool.
+    if (pageCall) callDeps.pageCall = true
+    else delete callDeps.pageCall
+    if (deviceCall) delete callDeps.exposedToolsMode
+    const result = installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
+      ? await performAppToolCall(
+          appRegistry,
+          { appId, tool, args },
+          { ...callDeps, ...(deviceCall ? {} : { exposedToolsMode: await resolveExposedToolsMode() }) },
+          linkClaims,
+        )
+      : await performBuiltinPanelToolCall(
+          resolveBuiltinPanelUi(appId, requestHttpBaseUrl(req))?.tools,
+          { appId, tool, args },
+          callDeps,
+          linkClaims,
+        )
+    if (crossCall) {
+      journalCrossAppCall({
+        originRouteApp: crossCall.originAppId,
+        targetApp: appId,
+        tool,
+        result: (result as { isError?: boolean }).isError === true ? "error" : "ok",
+      })
+    }
+    return { status: 200, body: result }
+  }
+  const clientGone = new AbortController()
+  const onClose = () => { if (!res.writableEnded) clientGone.abort() }
+  res.once("close", onClose)
+  if (res.destroyed) clientGone.abort()
   try {
-    result = installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
-    ? await performAppToolCall(
-        appRegistry,
-        { appId, tool, args },
-        { ...callDeps, ...(deviceCall ? {} : { exposedToolsMode: await resolveExposedToolsMode() }) },
-        linkClaims,
+    if (requestId !== undefined) {
+      // Who is asking: everything that proves it, so one caller's id never answers another caller.
+      const scope = JSON.stringify([
+        appId, crossCall?.originAppId ?? null, deps.caller?.sessionId ?? null, linkClaims ?? null, deviceCall === true, anonymousOperator ?? null,
+        req.headers.authorization ?? null, req.headers.cookie ?? null, req.headers[APP_OPERATOR_HEADER] ?? null, req.url ?? null,
+      ])
+      const outcome = await toolCallDedupe().run(
+        scope, requestId, fingerprintOf(tool, args, crossCall?.originAppId ?? null), clientGone.signal,
+        async signal => {
+          const out = await execute(signal)
+          return { status: out.status, body: JSON.stringify(out.body) }
+        },
       )
-    : await performBuiltinPanelToolCall(
-        resolveBuiltinPanelUi(appId, requestHttpBaseUrl(req))?.tools,
-        { appId, tool, args },
-        callDeps,
-        linkClaims,
-      )
+      if (clientGone.signal.aborted) return
+      if (outcome.kind === "conflict") {
+        res.writeHead(409, { "content-type": "application/json", "cache-control": "no-store" })
+        res.end(JSON.stringify({ error: "request_id_reused", message: "this requestId was already used for a different call; nothing was run." }))
+        return
+      }
+      res.writeHead(outcome.reply.status, { "content-type": "application/json" })
+      res.end(outcome.reply.body)
+      return
+    }
+    const out = await execute(clientGone.signal)
+    if (clientGone.signal.aborted) return
+    res.writeHead(out.status, { "content-type": "application/json" })
+    res.end(JSON.stringify(out.body))
   } finally {
     res.removeListener("close", onClose)
   }
-  if (crossCall) {
-    journalCrossAppCall({
-      originRouteApp: crossCall.originAppId,
-      targetApp: appId,
-      tool,
-      result: (result as { isError?: boolean }).isError === true ? "error" : "ok",
-    })
-  }
-  if (abort.signal.aborted) return
-  res.writeHead(200, { "content-type": "application/json" })
-  res.end(JSON.stringify(result))
 }
 
 /** `POST /apps/:appId/link-auth` `{ linkToken, initData }` — exchange an

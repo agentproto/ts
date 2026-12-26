@@ -148,8 +148,9 @@ describe("a screen and another app's exposed tool", () => {
       expect(target).toBeDefined()
       expect(JSON.parse(target!)).toMatch(/tool-call$/)
       expect(target).not.toContain("ledger")
-      // The bridge's callTool is `fetch(toolTarget, { body: { tool, args } })`: no app argument.
-      expect(html).toMatch(/JSON\.stringify\(\{ tool: name, args: args \|\| \{\} \}\)/)
+      // The bridge's callTool is `fetch(toolTarget, { body: { tool, args, requestId } })`: no app argument,
+      // and the request id is a sibling of `args`, never inside it.
+      expect(html).toMatch(/JSON\.stringify\(\{ tool: name, args: args \|\| \{\}, requestId: newRequestId\(\) \}\)/)
     })
   })
 

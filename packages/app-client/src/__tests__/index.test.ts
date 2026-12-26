@@ -218,9 +218,21 @@ describe("bridge → standalone downgrade", () => {
       "/__agentproto/tool-call",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ name: "get-count", args: {} }),
+        body: expect.stringMatching(/^\{"name":"get-count","args":\{\},"requestId":"[0-9a-f]{32}"\}$/),
       }),
     )
+  })
+
+  it("mints one requestId per call, outside the arguments: two calls carry two ids", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ structuredContent: {} }), { status: 200 }))
+    vi.stubGlobal("fetch", fetchMock)
+    const conn = await connectMcpApp()
+    await conn.callTool("get-count", { a: 1 })
+    await conn.callTool("get-count", { a: 1 })
+    const bodies = fetchMock.mock.calls.map(c => JSON.parse((c[1] as { body: string }).body) as { args: unknown; requestId: string })
+    expect(bodies[0]!.args).toEqual({ a: 1 })
+    expect(bodies[0]!.requestId).toMatch(/^[0-9a-f]{32}$/)
+    expect(bodies[0]!.requestId).not.toBe(bodies[1]!.requestId)
   })
 
   it("uses a custom bridgeRoute when given", async () => {
