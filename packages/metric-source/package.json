@@ -54,7 +54,6 @@
     "@agentproto/manifest": "workspace:*",
     "@agentproto/routine": "workspace:*",
     "@agentproto/tool": "workspace:*",
-    "gray-matter": "^4.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -25,7 +25,9 @@ export interface InstallPlanToolsDeps {
 /**
  * The id, name, version and `requires.apps` of an app directory's APP.md. Undefined when it cannot be read;
  * `{ problem }` when it can but its `requires` is one the manifest loader would refuse (the plan then says so,
- * instead of leaving the dependency out). Only YAML front matter is read.
+ * instead of leaving the dependency out). Only YAML front matter is read. Of `requires`, only the app
+ * requirements are read (see `parseRequiredApps`): its other fields are ignored here and still checked by the
+ * manifest loader at install.
  */
 export async function readLocalRequirements(dir: string): Promise<LocalRequirements | { problem: string } | undefined> {
   try {
