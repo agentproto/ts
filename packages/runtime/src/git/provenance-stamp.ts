@@ -197,7 +197,7 @@ export async function stampPrProvenance(input: StampPrInput): Promise<StampOutco
  * {@link footerSessionId}) is a distinct case from a body naming a DIFFERENT
  * session: same-session attribution is always safe, whether the existing
  * footer is a prior daemon stamp or the `gh` PATH shim's own thin one
- * (gh-provenance-shim.ts — session id + adapter + model + host + cwd only,
+ * (gh-provenance-shim.ts — session id + adapter + model + host only,
  * NEVER cost/tokens, since a bare `gh` subprocess can't know
  * any of that). Before this, an own-footer body other than "not yet stamped"
  * fell all the way through to the final no-op return with no

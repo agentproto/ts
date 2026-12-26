@@ -56,7 +56,7 @@ import { join, resolve } from "node:path"
 
 import { MARKER } from "./provenance.js"
 import { GH_BUCKET_TABLE } from "./buckets.js"
-import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "../sessions/contract.js"
+import { SESSION_ID_ENV } from "../sessions/contract.js"
 import { DEFAULT_WRAP_GH, GH_PROVENANCE_ENABLE_ENV, PROVENANCE_WRAP_GH_ENV } from "../config-constants/gh-provenance.js"
 import { assembleShimPath, defaultGhShimBaseDir } from "./shim-path.js"
 
@@ -78,7 +78,7 @@ export const GH_PROVENANCE_SKIP_REPOS_ENV = "AGENTPROTO_GH_PROVENANCE_SKIP_REPOS
 
 /** JSON array of GitHub owners (users/orgs) whose repos may carry the shim's
  *  footer, read from `defaults.prProvenance.footer.ownerOrgs` at spawn. The
- *  footer names the host, a local path and a session id, so the shim stamps
+ *  footer names the host and a session id, so the shim stamps
  *  (and restores) it only for these owners, never for a third party's repo. */
 export const GH_PROVENANCE_OWNERS_ENV = "AGENTPROTO_GH_PROVENANCE_OWNERS"
 
@@ -171,8 +171,8 @@ export interface GhShimEnvInput {
 /**
  * The env patch `session-spawn.ts` merges into a spawned session's env when
  * `provenance.wrapGh` is on: the shimmed PATH plus the footer's provenance the
- * shim reads back (session id + workspace slug already ride the daemon's own
- * identity vars, so only adapter/model are added here). Pure and testable.
+ * shim reads back (the session id already rides the daemon's own identity vars,
+ * so only adapter/model are added here). Pure and testable.
  */
 export function buildGhShimEnv(input: GhShimEnvInput): Record<string, string> {
   const env: Record<string, string> = {
@@ -224,7 +224,6 @@ function realOf(p) {
 
 const MARKER = ${JSON.stringify(MARKER)}
 const SESSION_ID_ENV = ${JSON.stringify(SESSION_ID_ENV)}
-const WORKSPACE_SLUG_ENV = ${JSON.stringify(WORKSPACE_SLUG_ENV)}
 const ADAPTER_ENV = ${JSON.stringify(GH_PROVENANCE_ADAPTER_ENV)}
 const MODEL_ENV = ${JSON.stringify(GH_PROVENANCE_MODEL_ENV)}
 const SKIP_REPOS_ENV = ${JSON.stringify(GH_PROVENANCE_SKIP_REPOS_ENV)}
@@ -252,7 +251,7 @@ function skipRepos() {
 }
 const SKIP_REPOS = skipRepos()
 // Owners (lowercased) whose repos may carry a footer. The footer names the
-// host, a local path and a session id: it goes only where we own the repo. An
+// host and a session id: it goes only where we own the repo. An
 // unset/empty list means no repo is ours, so no footer is ever written.
 function ownOwners() {
   const raw = process.env[OWNERS_ENV]
@@ -485,12 +484,6 @@ function parseCommentUrl(text) {
   return last
 }
 
-function cwdLabel(cwd, ws) {
-  const leaf = path.basename(cwd)
-  if (!ws || ws === leaf) return ws || leaf
-  return ws + "/" + leaf
-}
-
 function buildFooter(kind) {
   const parts = ["🤖 **" + MARKER + "** — " + (kind || "PR")]
   const sid = process.env[SESSION_ID_ENV]
@@ -501,7 +494,6 @@ function buildFooter(kind) {
   if (model) parts.push("model \`" + model + "\`")
   const host = (process.env.AGENTPROTO_PR_FOOTER_HOST || "").trim() || "local"
   if (host) parts.push("host \`" + host + "\`")
-  parts.push("cwd \`" + cwdLabel(process.cwd(), process.env[WORKSPACE_SLUG_ENV]) + "\`")
   return "\\n\\n---\\n<sub>" + parts.join(" · ") + "</sub>"
 }
 

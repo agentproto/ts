@@ -155,6 +155,8 @@ describe("renderGhShimScript", () => {
     // Self-contained: no import/require of this package (only node built-ins).
     expect(script).not.toMatch(/require\((?!"node:)/)
     expect(script).not.toContain("import ")
+    expect(script).not.toContain("WORKSPACE_SLUG_ENV")
+    expect(script).not.toContain("cwdLabel")
   })
 })
 
@@ -259,6 +261,20 @@ exit 0
     expect(l).toContain("body=Initial body")
   })
 
+  it("stamps local footers without cwd or the workspace slug", () => {
+    const r = runShim(["pr", "create", "--title", "t", "--body", "b"], {
+      FAKE_GH_BODY: "Initial body",
+      [WORKSPACE_SLUG_ENV]: "private-ws",
+    })
+    expect(r.status).toBe(0)
+    const l = log()
+    expect(l).toContain(MARKER)
+    expect(l).toContain("session `sess-1`")
+    expect(l).toContain("host `local`")
+    expect(l).not.toContain("cwd")
+    expect(l).not.toContain("private-ws")
+  })
+
   it("stamps host `local` by default and follows AGENTPROTO_PR_FOOTER_HOST", () => {
     const prior = process.env.AGENTPROTO_PR_FOOTER_HOST
     delete process.env.AGENTPROTO_PR_FOOTER_HOST
@@ -288,7 +304,7 @@ exit 0
     expect(log()).not.toContain("PATCH")
   })
 
-  it("writes no footer (no host, cwd or session id) on a repo outside our owners", () => {
+  it("writes no footer (no host or session id) on a repo outside our owners", () => {
     const r = runShim(["pr", "create", "--title", "t", "--body", "b"], {
       FAKE_GH_BODY: "Initial body",
       [OWNERS_ENV]: JSON.stringify(["someone-else"]),

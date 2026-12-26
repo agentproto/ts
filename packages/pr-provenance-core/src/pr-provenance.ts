@@ -41,6 +41,8 @@ export const fmtTokens = (n: unknown): string | null => {
  *  session registry's (see {@link sessionFooterProvenance} for the mapping). */
 export interface FooterProvenance {
   sessionId?: string
+  /** Kept for compatibility and local telemetry only; never rendered in the
+   *  public footer. */
   label?: string
   /** Adapter / harness slug that ran ("claude-code", "codex", …). */
   adapter?: string
@@ -53,16 +55,16 @@ export interface FooterProvenance {
   tokensIn?: number
   tokensOut?: number
   costUsd?: number
-  /** "adapter" | "local" | "daemon" — drives host/cwd vs run-link rendering. */
+  /** "adapter" | "local" | "daemon" — drives host vs run-link rendering;
+   *  kept for compatibility and telemetry. */
   source?: string
   host?: string
+  /** Kept for compatibility and local telemetry only; never rendered in the
+   *  public footer. */
   cwd?: string
   /** The session's registered workspace slug (`SessionDescriptor.workspaceSlug`,
-   *  e.g. "ts", "default"). Rendered alongside `cwd`'s leaf directory name so
-   *  the footer identifies WHICH workspace ran the command, not just an
-   *  arbitrary trailing path segment — a bare `basename(cwd)` reads as
-   *  meaningless (or actively misleading) when the session's cwd is a
-   *  workspace root rather than a per-branch worktree. */
+   *  e.g. "ts", "default"). Kept for compatibility and telemetry only; never
+   *  rendered in the public footer. */
   workspaceSlug?: string
   /** The sessions that committed to the PR's branch — every box session
    *  whose work landed on it (including several over successive rescues),
@@ -216,6 +218,8 @@ export interface SessionFooterOptions {
  * shape and the `authMode` the renderer takes separately. The adapter is the
  * canonical harness slug, falling back to `adapterSlug`. The bound auth
  * profile is the profile's human label (or its ref), never the credential.
+ * `label`, `cwd` and `workspaceSlug` stay on the provenance object for
+ * compatibility/telemetry but are not rendered by {@link buildFooter}.
  */
 export function sessionFooterProvenance(
   session: FooterSession,
@@ -378,7 +382,7 @@ function authorDetailsRicher(candidate: string, existing: string): boolean {
  * Used to decide whether replacing an already-posted footer with a fresh
  * daemon render is a genuine UPGRADE rather than a no-op re-render: the `gh`
  * PATH shim's thin footer (gh-provenance-shim.ts) can only ever render
- * session/adapter/model/host/cwd — never cost or tokens, since
+ * session id + adapter + model + host — never cost or tokens, since
  * those aren't known to a bare `gh` subprocess — so a shim-stamped body
  * always has ROOM for this kind of upgrade once the daemon knows more.
  *
