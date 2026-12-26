@@ -87,9 +87,15 @@ by at least one agent. A dangling ref or an orphan workflow throws
 `{ id }`), so a company, persona, or role rides along without app depending
 on each doctype package.
 
-An app may also declare `requires: ["@acme/shared", ...]` — app ids that must be
-applied to the same scope before this one can run. The runtime validates the
-graph when mounting apps via `app_apply`.
+An app may also declare what it needs from its host in `requires`. `agentproto`
+is the oldest agentproto release it runs on; `apps` lists other apps that must
+be applied to the same scope before this one can run. Each `apps` entry is a
+bare app id or an object `{ id, version?, workflows?, tools?, optional? }`:
+`version` is a semver range the provider's installed version must satisfy,
+`workflows` are provider workflows the app may call via `app_call`, `tools` are
+provider tool MCP names granted to the app's own agents, and `optional: true`
+never blocks install or apply. The runtime validates the graph when mounting
+apps via `app_apply`.
 
 ### Placement, requirements, and A2A exposure
 
@@ -102,11 +108,12 @@ differ from the default.
 ```yaml
 placement: any            # "local" | "box" | "any" | "split"   (default "any")
 requires:
+  agentproto: "2.1.0"     # oldest agentproto release the app runs on
   browser: false          # needs the user's real browser (Bureau / local-browser)
   fs: false               # needs the user's local filesystem beyond app data
   gpu: false
   secrets: []             # env/secret names the app needs
-  apps: []                # other app ids this app depends on
+  apps: []                # app ids, or { id, version?, workflows?, tools?, optional? } objects
 exposes:                  # A2A-visible surfaces (default: none exposed)
   agents: []              # ids from `agents:`
   workflows: []           # ids from `workflows:`
@@ -118,9 +125,13 @@ accepts:
   agents/workflows, is a validation error.
 - `requires` also still accepts the legacy flat array (`requires: ["@acme/shared"]`,
   equivalent to `requires: { apps: [...] }`).
+- `requires.agentproto` is a minimum release (`"2.1.0"` and every later one),
+  compared by the host at install, update and before the app or its workflows
+  run. Absent means no minimum.
 - On the handle: `placement`, `exposes`, `accepts` and `requirements` (every key
   resolved to its default) are always present. `handle.requires` stays the flat
-  list of app ids (absent when none) so existing dependency checks keep working.
+  list of app ids (absent when none) so existing dependency checks keep working;
+  `handle.appRequirements` carries the per-dependency objects.
 
 ## UI surfaces, artifacts, dev-launch, and the artifact surface
 

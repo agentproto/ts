@@ -382,20 +382,31 @@ build command from an untrusted source.
 
 ## 9. Apps using other apps
 
-An app can declare `requires: ["@acme/shared"]` (or the object form
-`{ apps: [...] }` alongside `browser`/`fs`/`gpu`/`secrets`). Today this is a
-**dependency gate, not a call mechanism**: `app_apply` refuses to activate
-an app in a scope until every id in `requires` is already applied there.
-There is no runtime "call another app's agent and get a typed result" verb
-yet, and no version pinning on `requires` (it's a flat list of app ids).
+An app declares what it needs from its host in `requires`. `requires.agentproto`
+is the oldest agentproto release it runs on (`"2.1.0"`): an older daemon refuses
+to install it, update to it or run it or its workflows, and says to update. An
+app can require another app with `requires: ["@acme/shared"]` or the object form
+`requires: { apps: [...] }`. Each `requires.apps` entry is a bare id or an object
+`{ id, version?, workflows?, tools?, optional? }`:
 
+- `version` is a semver range (exact, caret or tilde) the provider's installed
+  version must satisfy before this app may apply or call it. An unmet range
+  blocks apply/call and is reported in `unmetRequires` as `version-mismatch`.
+- `workflows` allowlists provider workflows callable through `app_call`; the
+  provider must also list them in `exposes.workflows`.
+- `tools` lists provider MCP tool names (for example `bureau_navigate`) granted
+  to this app's own agents, never to other callers.
+- `optional: true` makes the dependency non-blocking: an absent provider is not
+  reported and grants nothing; an installed provider outside the version range
+  or missing a listed tool grants nothing and is reported with `optional: true`.
+
+Required dependencies must be applied in the same scope before this app can run.
 The adjacent `exposes: { agents, workflows }` / `accepts: { tasks }` fields
 declare what an app offers over A2A. With `accepts.tasks: true`, every agent
 listed in `exposes.agents` can be called as an A2A task: see
-[Call an app's agents over A2A](a2a.md). Versioned app→app composition
-(`requires` gaining version ranges) is still being designed; for now build
-against `requires` as a same-scope activation order gate, which is what's
-actually enforced.
+[Call an app's agents over A2A](a2a.md). There is no runtime verb to call
+another app's agent and get a typed result; use `app_call` for an allowlisted
+workflow and `requires.apps[].tools` for exposed tools.
 
 ## 10. Pricing (AIP-55)
 

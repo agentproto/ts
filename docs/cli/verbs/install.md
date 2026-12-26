@@ -25,8 +25,10 @@ already-installed checks pass.
 
 `agentproto install claude-code` installs the Claude Code CLI when `claude`
 is missing. `agentproto install opencode` installs the OpenCode CLI version
-pinned by its adapter. After installing either harness, the CLI offers sign-in
-when run interactively and prints the commands for signing in later.
+pinned by its adapter. `agentproto install codex` installs the Codex CLI when
+`codex` is missing. After installing a harness with a known login command, the
+CLI offers sign-in when run interactively and prints the command for signing in
+later.
 
 ## Adapter install
 
@@ -84,15 +86,21 @@ to override the refusal.
 
 ### Idempotency
 
-If the adapter declares a `version_check.cmd` + `version_check.parse`
-regex, the CLI runs it before installing. When the binary answers,
-the install short-circuits:
+On macOS and Linux, "already installed" means what an app's session looks for:
+the exact npm package the adapter runs must be in an npm directory on PATH, and
+its program must start (`--version`; one still running after 15 s counts as
+started). Another version, or a copy from another installer, does not count, and
+a package whose program does not start is installed again. On Windows, a
+declared `version_check` (`version_check.cmd` + `version_check.parse`) decides.
+
+When the exact package is installed and starts, the install short-circuits:
 
 ```
 agentproto: 'claude-code' already installed (version 1.2.3). Pass --force to reinstall.
 ```
 
-`--force` skips the check and re-runs every step.
+Once the steps have run, the command fails if the exact package is still missing
+or does not start. `--force` skips the check and re-runs every step.
 
 ### Post-install setup
 
@@ -191,6 +199,7 @@ agentproto run claude-code -p "hello"   # needs a credential: see ../getting-sta
 # Multiple adapters
 agentproto install hermes
 agentproto install opencode
+agentproto install codex
 
 # Profile + swarm
 agentproto install runtime-profile/standard
