@@ -8,7 +8,9 @@
 import { describe, it, expect } from "vitest"
 import type { TerminalPreset } from "@agentproto/runtime/config"
 import {
+  pickTerminalSlug,
   resolveTerminalPreset,
+  startSlugFlag,
   validateTerminalPreset,
 } from "../terminal-preset.js"
 
@@ -218,5 +220,39 @@ describe("terminal preset accessProfile", () => {
   it("rejects an empty accessProfile", () => {
     const result = validateTerminalPreset({ argv: ["claude"], accessProfile: "" }, "bad")
     expect(result.ok).toBe(false)
+  })
+})
+
+describe("pickTerminalSlug", () => {
+  it("takes --slug", () => {
+    expect(pickTerminalSlug({ slug: "dev" })).toEqual({ ok: true, slug: "dev" })
+  })
+  it("keeps --name working as an alias", () => {
+    expect(pickTerminalSlug({ name: "dev" })).toEqual({ ok: true, slug: "dev" })
+  })
+  it("accepts both when they agree", () => {
+    expect(pickTerminalSlug({ slug: "dev", name: "dev" })).toEqual({ ok: true, slug: "dev" })
+  })
+  it("refuses both when they differ, naming both values", () => {
+    const r = pickTerminalSlug({ slug: "a", name: "b" })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toContain('"a"')
+    if (!r.ok) expect(r.error).toContain('"b"')
+  })
+  it("returns no slug when neither is given", () => {
+    expect(pickTerminalSlug({})).toEqual({ ok: true, slug: undefined })
+  })
+})
+
+describe("startSlugFlag", () => {
+  it("passes no slug through as none", () => {
+    expect(startSlugFlag(undefined)).toEqual({ ok: true, slug: undefined })
+  })
+  it("trims a slug", () => {
+    expect(startSlugFlag("  my-agent ")).toEqual({ ok: true, slug: "my-agent" })
+  })
+  it("refuses a blank slug", () => {
+    expect(startSlugFlag("   ").ok).toBe(false)
+    expect(startSlugFlag("").ok).toBe(false)
   })
 })

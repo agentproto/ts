@@ -47,7 +47,9 @@ import { loadConfig } from "@agentproto/runtime/config"
 import { resolveAttentionDelaySec } from "@agentproto/runtime/session-presence"
 import { fineStatusFor, presenceOf } from "@agentproto/runtime/session-status"
 import {
+  pickTerminalSlug,
   resolveTerminalPreset,
+  startSlugFlag,
   type TerminalPresetCliValues,
 } from "../terminal-preset.js"
 import {
@@ -184,7 +186,7 @@ Usage:
                                       [--options-json <json|@file>]
                                       [--prompt <text>]
                                       [--agent <id-or-path>]
-                                      [--label <text>] [--title <text>]
+                                      [--label <text>] [--title <text>] [--slug <slug>]
                                       [--attach] [--json]
                                       [--orchestrator | --orchestrator-json <json>]
                                       [--mcp-servers-json <json|@file>]
@@ -198,7 +200,7 @@ Usage:
                                       [--inference-force] [--inference-headroom-pct <n>]
                                       [--no-color]
   agentproto sessions terminal [--preset <name>] [-- <argv...>] [--cwd <dir>]
-                                            [--workspace <slug>] [--name <slug>]
+                                            [--workspace <slug>] [--slug <slug> (alias: --name)]
                                             [--label <text>] [--cols <n>] [--rows <n>]
                                             [--attach] [--json] [--no-color]
   agentproto sessions export <id-or-name> [--json] [-o|--output <file>]
@@ -1008,6 +1010,7 @@ async function runStart(args: readonly string[]): Promise<number> {
       agent: { type: "string" },
       label: { type: "string" },
       title: { type: "string" },
+      slug: { type: "string" },
       attach: { type: "boolean" },
       json: { type: "boolean" },
       "no-color": { type: "boolean" },
@@ -1410,6 +1413,14 @@ async function runStart(args: readonly string[]): Promise<number> {
     else body.agentId = ref
   }
   if (values.label) body.label = values.label
+  // Explicit slug: the addressable handle. A stopped holder's is reused, a live
+  // holder's makes this one `-2`, `-3` (the `sessions terminal` rule).
+  const startSlug = startSlugFlag(values.slug)
+  if (!startSlug.ok) {
+    process.stderr.write(`agentproto sessions start: ${startSlug.error}\n`)
+    return 2
+  }
+  if (startSlug.slug) body.slug = startSlug.slug
   // Explicit title (FIX C): overrides the first-sentence-of-prompt derivation
   // the daemon would otherwise apply. `label` still out-ranks it in the UI.
   if (values.title) body.title = values.title
@@ -2754,6 +2765,7 @@ async function runTerminal(args: readonly string[]): Promise<number> {
       preset: { type: "string" },
       cwd: { type: "string" },
       workspace: { type: "string" },
+      slug: { type: "string" },
       name: { type: "string" },
       label: { type: "string" },
       access: { type: "string" },
@@ -2777,7 +2789,12 @@ async function runTerminal(args: readonly string[]): Promise<number> {
   let presetEnv: Record<string, string> | undefined
   let resolvedCwd = values.cwd
   let resolvedWorkspace = values.workspace
-  let resolvedName = values.name
+  const picked = pickTerminalSlug(values)
+  if (!picked.ok) {
+    process.stderr.write(`agentproto sessions terminal: ${picked.error}\n`)
+    return 2
+  }
+  let resolvedName = picked.slug
   let resolvedLabel = values.label
   let resolvedAccess = values.access
 
@@ -2787,7 +2804,7 @@ async function runTerminal(args: readonly string[]): Promise<number> {
       argv: explicitArgv.length > 0 ? explicitArgv : undefined,
       cwd: values.cwd,
       workspace: values.workspace,
-      name: values.name,
+      name: picked.slug,
       label: values.label,
       accessProfile: values.access,
     }
@@ -2851,7 +2868,12 @@ async function runTerminal(args: readonly string[]): Promise<number> {
   }
   if (resolvedCwd) body.cwd = resolve(resolvedCwd)
   if (resolvedWorkspace) body.workspaceSlug = resolvedWorkspace
-  if (resolvedName) body.name = resolvedName
+  // `slug` is the handle; `name` is sent too, as the daemon's older spelling of it: a daemon that
+  // predates `slug` reads only `name`, and `--name` must keep working against it.
+  if (resolvedName) {
+    body.slug = resolvedName
+    body.name = resolvedName
+  }
   if (resolvedLabel) body.label = resolvedLabel
   if (presetEnv) body.env = presetEnv
   if (resolvedAccess) body.accessProfile = resolvedAccess

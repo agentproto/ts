@@ -190,3 +190,35 @@ export function validateTerminalPreset(
 
   return { ok: true, preset: out }
 }
+
+/**
+ * The slug a `sessions terminal` call asks for. `--slug` is the name of the
+ * flag; `--name` is its older alias. Giving both with different values is an
+ * error, never a silent pick of one of them.
+ */
+export function pickTerminalSlug(values: {
+  slug?: string | undefined
+  name?: string | undefined
+}): { ok: true; slug: string | undefined } | { ok: false; error: string } {
+  const { slug, name } = values
+  if (slug !== undefined && name !== undefined && slug !== name) {
+    return {
+      ok: false,
+      error: `--slug "${slug}" and --name "${name}" differ; --name is an alias of --slug, give only --slug.`,
+    }
+  }
+  return { ok: true, slug: slug ?? name }
+}
+
+/**
+ * The slug a `sessions start --slug` call asks for: trimmed, and a blank value
+ * is an error (a spawn cannot be left to guess what an empty handle meant).
+ */
+export function startSlugFlag(
+  raw: string | undefined,
+): { ok: true; slug: string | undefined } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, slug: undefined }
+  const slug = raw.trim()
+  if (slug === "") return { ok: false, error: "--slug needs a value with at least one letter or digit." }
+  return { ok: true, slug }
+}

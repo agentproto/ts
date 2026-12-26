@@ -61,6 +61,7 @@ import { ZodError } from "zod"
 import { isValidAppEmbedToken } from "../embed-tokens.js"
 import { checkSuccessorDeclaration, findLiveLabelHolder, findPermanentPredecessor, reserveOperatorLabel, handoverLineage } from "../orchestration/lineage-handover.js"
 import { promptCallerLabel } from "../sessions/owner.js"
+import { renameFailure } from "../sessions/slug-rename.js"
 
 import type { SessionsRegistry, SessionDescriptor } from "../sessions/types.js"
 import {
@@ -8012,10 +8013,9 @@ code { color: #9ad; }
   // Rename a session — set or clear its user-facing `title`/`label` (SPEC-3
   // FIX B write-path). The ONLY session mutation route that isn't a POST: it's
   // a partial update of the descriptor's display fields, so PATCH. Body:
-  // `{ title?: string | null, label?: string | null }` — a string sets (the
-  // registry trims + caps), `null` or `""` clears (reverts to derived/
-  // fallback), an omitted key leaves that field untouched. Persist + the
-  // `session:renamed` event are the registry's job. 404 on an unknown id.
+  // `{ title?, label?, slug?: string | null }`: a string sets, `null` or `""` clears,
+  // an omitted key leaves it; `slug` is the NEW slug (the target is in the URL) and a
+  // slug another session holds is a 409 `slug_taken`. 404 on an unknown id.
   const renameMatch = path.match(/^\/sessions\/([^/]+)$/)
   if (renameMatch && req.method === "PATCH") {
     const rawIdOrName = renameMatch[1]
@@ -8030,18 +8030,18 @@ code { color: #9ad; }
     // A present key with a string OR explicit null is honoured; any other
     // type (number, object) is ignored rather than 400 — a well-formed
     // rename should never fail because an unrelated stray field rode along.
-    const field = (v: unknown): string | null | undefined =>
-      typeof v === "string" ? v : v === null ? null : undefined
-    const patch: { title?: string | null; label?: string | null } = {
+    const field = (v: unknown): string | null | undefined => (typeof v === "string" ? v : v === null ? null : undefined)
+    const patch: { title?: string | null; label?: string | null; slug?: string | null } = {
       ...("title" in b ? { title: field(b.title) } : {}),
       ...("label" in b ? { label: field(b.label) } : {}),
+      ...("slug" in b ? { slug: field(b.slug) } : {}),
     }
     try {
       const desc = registry.renameSession(resolved.id, patch)
       json(200, sessionDescriptorForHttp(desc))
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      json(msg.includes("no session") ? 404 : 500, { error: "rename_failed", message: msg })
+      const failure = renameFailure(err)
+      json(failure.status, failure.body)
     }
     return true
   }

@@ -75,6 +75,7 @@ import { installedCallGate } from "../approvals/call-gate/installed.js"
 import { runShellGate } from "../orchestration/supervisor.js"
 import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
 import { mintSlug, resolveSessionRef } from "./ref.js"
+import { planSlugRename, reclaimDeadSlug } from "./slug-rename.js"
 import { AutonomousReopenHold } from "./autonomous-reopen-hold.js"
 import { regenerateActivitySummary, type SessionActivitySummary } from "./activity.js"
 import type {
@@ -7608,11 +7609,14 @@ export function createSessionsRegistry(opts?: {
       // every session the registry currently holds. `id` is the fallback tail
       // when the input slugifies to empty.
       // A restart / continue-fresh (`replaces`) keeps its predecessor's slug.
+      // An explicit `slug` follows the terminal rule: a stopped holder's handle
+      // is reused, a live holder's gets `-2`, `-3`, ….
       const inheritedSlug = slugInheritedFrom(input.replaces)
+      if (input.slug) reclaimDeadSlug(Array.from(sessions.values(), r => r.desc), input.slug, id)
       const slug =
         inheritedSlug ??
         mintSlug(
-          input.title || input.label || input.adapterSlug || "agent-cli",
+          input.slug || input.title || input.label || input.adapterSlug || "agent-cli",
           candidate => isSlugTaken(candidate),
           id,
         )
@@ -8303,14 +8307,7 @@ export function createSessionsRegistry(opts?: {
       // dead-holder reclaim below, which could otherwise clear it first.
       const inheritedSlug = slugInheritedFrom(input.replaces)
       const rawSlug = input.slug || input.name || input.label || conversationSlug || "terminal"
-      const baseSlug = mintSlug(rawSlug, () => false, id)
-      for (const rt of sessions.values()) {
-        if (getSlug(rt.desc) !== baseSlug) continue
-        const status = rt.desc.status
-        if (status === "running" || status === "starting") continue
-        rt.desc.slug = undefined
-        rt.desc.name = undefined
-      }
+      reclaimDeadSlug(Array.from(sessions.values(), r => r.desc), rawSlug, id)
       const slug = inheritedSlug ?? mintSlug(rawSlug, candidate => isSlugTaken(candidate), id)
       const desc: SessionDescriptor = {
         id,
@@ -10762,19 +10759,15 @@ export function createSessionsRegistry(opts?: {
         rt.desc[field] =
           points.length > TITLE_MAX_LENGTH ? points.slice(0, TITLE_MAX_LENGTH).join("") : trimmed
       }
+      // `slug` is an explicit choice: never bent to dodge a collision. Planned
+      // before anything is written, so a refusal leaves the whole patch unapplied.
+      const slugPlan =
+        patch.slug !== undefined
+          ? planSlugRename(rt.desc.id, patch.slug, Array.from(sessions.values(), r => r.desc))
+          : undefined
       apply("title")
       apply("label")
-      // `slug` is the addressable human handle, not a display field — set it
-      // through the shared minter so the override stays unique (a collision
-      // gets `-2`, never a throw). Clearing reverts to no slug (the legacy
-      // `name` alias, if any, still resolves via `getSlug`).
-      if (patch.slug !== undefined) {
-        const rawSlug = patch.slug === null ? "" : patch.slug.trim()
-        rt.desc.slug =
-          rawSlug === ""
-            ? undefined
-            : mintSlug(rawSlug, candidate => isSlugTaken(candidate, rt.desc.id), rt.desc.id)
-      }
+      slugPlan?.apply(rt.desc)
       // This IS the explicit-user-rename write-path (both callers —
       // `PATCH /sessions/:id` and the `session_rename` MCP verb — are
       // human-driven). Flag it so a user's `label` outranks the derived

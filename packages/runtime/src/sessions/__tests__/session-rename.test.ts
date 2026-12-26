@@ -11,6 +11,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+import { SessionSlugTakenError } from "../ref.js"
 import { createSessionEventBus, type SessionEvent } from "../event-bus.js"
 
 const fakeAgent: AgentSessionLike = {
@@ -190,5 +191,62 @@ describe("renameSession", () => {
     const reg2 = createSessionsRegistry({ persistPath })
     expect(reg2.get(desc.id)?.label).toBe("Persisted Name")
     reg2.shutdown()
+  })
+
+  describe("slug", () => {
+    it("sets the slugified handle exactly and leaves the display flag alone", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false })
+      const desc = spawn(reg)
+      const before = desc.renamedByUser
+      const renamed = reg.renameSession(desc.id, { slug: "  My Handle 2 " })
+      expect(renamed.slug).toBe("my-handle-2")
+      // Nothing set the flag, so it is still whatever it was (absent), not forced to false.
+      expect(renamed.renamedByUser).toBe(before)
+      expect(reg.findByIdOrName("my-handle-2")?.id).toBe(desc.id)
+      reg.shutdown()
+    })
+
+    it("refuses a slug a live session holds, with the holder named, and applies nothing", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false })
+      const a = spawn(reg)
+      const b = spawn(reg)
+      reg.renameSession(a.id, { slug: "taken" })
+      let caught: unknown
+      try {
+        reg.renameSession(b.id, { slug: "Taken", label: "should not land" })
+      } catch (err) {
+        caught = err
+      }
+      expect(caught).toBeInstanceOf(SessionSlugTakenError)
+      expect((caught as SessionSlugTakenError).heldBy).toBe(a.id)
+      expect((caught as Error).message).toContain("taken")
+      expect(reg.get(b.id)?.label).toBeUndefined()
+      expect(reg.get(b.id)?.slug).not.toBe("taken")
+      expect(reg.get(a.id)?.slug).toBe("taken")
+      reg.shutdown()
+    })
+
+    it("renaming a session to the slug it already has is a no-op, not a collision", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false })
+      const a = spawn(reg)
+      reg.renameSession(a.id, { slug: "mine" })
+      expect(reg.renameSession(a.id, { slug: "mine" }).slug).toBe("mine")
+      reg.shutdown()
+    })
+
+    it("refuses a slug with no letter or digit", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false })
+      const a = spawn(reg)
+      expect(() => reg.renameSession(a.id, { slug: "---" })).toThrow(/no letter or digit/)
+      reg.shutdown()
+    })
+
+    it("clears the slug on an empty string", () => {
+      const reg = createSessionsRegistry({ persistPath, persist: false })
+      const a = spawn(reg)
+      reg.renameSession(a.id, { slug: "temp" })
+      expect(reg.renameSession(a.id, { slug: "" }).slug).toBeUndefined()
+      reg.shutdown()
+    })
   })
 })

@@ -310,7 +310,7 @@ What `serve` exposes:
 | Send prompt       | `POST /sessions/:id/prompt`               | Message a running session — `?wait=false` to queue/fire-and-forget |
 | Interrupt turn    | `POST /sessions/:id/interrupt`            | Cancel the in-flight turn and leave the session alive |
 | Terminal input    | `POST /sessions/:id/terminal/input`       | Write raw input into a live PTY session               |
-| Rename session    | `PATCH /sessions/:id`                     | Set or clear the session's user-facing `title`/`label`|
+| Rename session    | `PATCH /sessions/:id`                     | Set or clear `title`/`label`; `slug` sets the new slug (409 `slug_taken` if held) |
 | **PTY spawn**     | **`POST /sessions/terminal`**             | Real PTY under node-pty (alt-screen, ANSI, raw input) |
 | **PTY attach**    | **`WS /sessions/:id/pty`**                | JSON-framed duplex; multi-subscriber                  |
 | SSE attach        | `GET /sessions/:id/stream`                | Line-by-line text events                              |
@@ -405,9 +405,9 @@ agentproto sessions start claude-code --workspace my-app --title "payments refac
 agentproto sessions start hermes --label "ops on-call"
 
 # Spawn a real PTY (raw bytes, ANSI escapes, alt-screen apps)
-agentproto sessions terminal --name claude-tui --attach -- claude
-agentproto sessions terminal --name shell --cwd /tmp -- bash -l
-agentproto sessions terminal --name htop --workspace my-project -- htop
+agentproto sessions terminal --slug claude-tui --attach -- claude
+agentproto sessions terminal --slug shell --cwd /tmp -- bash -l
+agentproto sessions terminal --slug htop --workspace my-project -- htop
 
 # Message an already-running session (default: fire-and-forget, queued
 # behind any in-flight turn — read the reply back with `sessions story`)
@@ -423,7 +423,7 @@ agentproto sessions unpin ses_abc12
 agentproto sessions stop claude-tui
 ```
 
-**Flag conventions for `sessions terminal`:** verb flags come **before** `--`; everything after `--` is argv passed verbatim to the spawned binary. So `--name my-shell -- bash --login` sets the session name and runs `bash --login`. The leading `--` is optional when no argv flag collides with verb flags.
+**Flag conventions for `sessions terminal`:** verb flags come **before** `--`; everything after `--` is argv passed verbatim to the spawned binary. So `--slug my-shell -- bash --login` sets the session slug (`--name` still works as an alias) and runs `bash --login`. The leading `--` is optional when no argv flag collides with verb flags.
 
 ### Attach modes
 
