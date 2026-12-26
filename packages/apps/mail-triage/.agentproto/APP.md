@@ -57,6 +57,13 @@ exposes:
       description: >-
         Patches the app's settings (connection, mailbox, connections link,
         default cap, stale-pass delay); unknown keys are refused.
+# The triager reads these two write tools by name; an app_run session sees an exposed
+# write tool only through its own app's requires.apps grant (optional: an older install lacks them).
+requires:
+  apps:
+    - id: '@agentproto/mail-triage'
+      optional: true
+      tools: [mailtriage_run_open, mailtriage_run_record]
 ui:
   path: .agentproto/ui/index.html
   title: Mail Triage

@@ -101,6 +101,8 @@ committed) on top of `@agentproto/app-shell`.
 An agent names these tools by their exposed MCP name: `mailtriage_run_open`,
 `mailtriage_run_record`, `mailtriage_run_undo_record`, `mailtriage_run_list`, `mailtriage_settings_set`.
 
+The write ones are hidden from a session unless its app grants them, so APP.md grants `mailtriage_run_open` and `mailtriage_run_record` to the app itself through `requires.apps` (`optional`, so an older install still reinstalls); without it the triager cannot record its pass.
+
 `mailtriage.settings.set` patches `settings.json` field by field (connection,
 mailbox, connections link, default cap, stale-pass delay) and refuses unknown
 keys.
