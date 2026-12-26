@@ -138,7 +138,7 @@ describe("resolution with conditions", () => {
       sealed: parseRulesBlock({ defaults: { rules: { [PUSH]: "allow" } } }),
       unsealed: parseRulesBlock({ defaults: { ...layer, rules: { [PUSH]: [entry] } } }),
     }
-    for (const agent of [shipper, {}]) expect(run(rules, "ls", undefined, agent).verdict).toBe("deny")
+    for (const agent of [shipper, {}]) expect(run(rules, "ls", undefined, agent)).toMatchObject({ verdict: "deny", exception: "none" })
   })
   it("an unidentified agent reads the exception none a layer extends", () => {
     const r = sealed({ groups: { closed: { exception: "none" } }, agents: { shipper: { extends: "closed", rules: { [PUSH]: [{ decision: "deny", when: onBranch }] } } } })

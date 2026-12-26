@@ -702,6 +702,8 @@ a card).
   first. When another answer is also `ask` with other responders, the owner
   answers. In a compound command, the `git.*` and `review.*` facts are unknown
   from the second part on, and from the first when there is a `|` or `&`.
+  `git.push_protected` is never read as `false` in a compound command, the first
+  part included.
 - **A rule that cannot be read** (an unknown fact, verdict or field, a malformed
   `when`, a `when` outside a list, two entries without `when`) is
   rejected alone and reported (`rule_rejected`). A call its pattern matches asks the

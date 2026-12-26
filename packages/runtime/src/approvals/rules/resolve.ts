@@ -278,7 +278,7 @@ function floorOf(c: Candidate, chain: Layer[], mode: Mode, ownKey?: string): Ans
   }
   // An unknown `ask` keeps its own responders; an unknown `deny` asks the owner alone, unless its exception is `none`.
   if (c.rule.decision !== "deny") return { ...written, floor: true }
-  return none ? { ...written, floor: true } : owner
+  return none ? { ...written, exception: "none", floor: true } : owner
 }
 
 /** The stricter of the result without the doubtful rules and what one of them asks. */
