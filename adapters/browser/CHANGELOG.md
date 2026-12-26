@@ -1,5 +1,15 @@
 # @agentproto/adapter-browser
 
+## 0.9.13
+
+### Patch Changes
+
+- Updated dependencies [c8d215e]
+  - @agentproto/adapter-browser-chrome@0.8.13
+  - @agentproto/driver-browser@0.4.11
+  - @agentproto/adapter-browser-camofox@0.2.16
+  - @agentproto/adapter-browser-chromium@0.2.16
+
 ## 0.9.12
 
 ### Patch Changes

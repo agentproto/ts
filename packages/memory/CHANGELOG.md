@@ -1,5 +1,22 @@
 # @agentproto/memory
 
+## 0.2.0
+
+### Minor Changes
+
+- 1c0c88a: Sync the generated schema with agentproto/agentproto@ea90c5701deb32fc7449a787ccc26de419fc5157.
+- d900260: AIP-72 recall. A feedback item can carry `recall`: it is shown again, in a
+  bounded block, at the moments it lists, and each hand-over is journalled in
+  the store. New `memory_recall` tool; `memory_list` and `memory_read` take
+  `stats: true`. An item with `recall` is committed, superseded or archived only
+  by the operator calling directly. A native memory
+  capture no longer proposes a change that would drop an item's `recall`.
+
+### Patch Changes
+
+- Updated dependencies [16ee026]
+  - @agentproto/doctype@0.4.0
+
 ## 0.1.5
 
 ### Patch Changes

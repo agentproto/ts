@@ -1,5 +1,12 @@
 # @agentproto/wallet
 
+## 0.5.3
+
+### Patch Changes
+
+- Updated dependencies [16ee026]
+  - @agentproto/doctype@0.4.0
+
 ## 0.5.2
 
 ### Patch Changes

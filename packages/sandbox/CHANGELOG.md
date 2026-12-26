@@ -1,5 +1,23 @@
 # @agentproto/sandbox
 
+## 1.0.20
+
+### Patch Changes
+
+- 5c6e629: Documentation sync with the latest release: root/package READMEs and CLI docs aligned with the published CHANGELOG entries. No runtime change.
+- fae136d: Remove the unused `gray-matter` dependency from packages that no longer import it. No behavior change.
+- 16ee026: Read and write front matter through the shared YAML-only reader: `@agentproto/doctype/front-matter` (re-exported as `@agentproto/manifest/front-matter`). A header in another language is refused with an error. Generated packages from `scaffold-aip` use it too.
+- Updated dependencies [fae136d]
+- Updated dependencies [1ba82aa]
+- Updated dependencies [179b4ed]
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/secrets@2.6.4
+  - @agentproto/workflow-runtime@0.26.0
+  - @agentproto/worktree@0.30.2
+  - @agentproto/doctype@0.4.0
+  - @agentproto/manifest@0.5.0
+
 ## 1.0.19
 
 ### Patch Changes

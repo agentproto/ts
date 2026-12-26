@@ -1,5 +1,13 @@
 # @agentproto/secrets-broker-local
 
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/secrets@2.6.4
+
 ## 0.3.1
 
 ### Patch Changes

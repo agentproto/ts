@@ -1,5 +1,17 @@
 # @agentproto/worktree
 
+## 0.30.2
+
+### Patch Changes
+
+- 179b4ed: Maintenance never touches `canary/*` branches: `branch gc` does not list them, `worktree gc` holds a worktree on one (`canary-branch`, at plan and apply time, prunable ones included), and `resolveLeftovers` refuses to park or publish them. The CLI labels the new hold reason. Canary branches and their PRs are read-only evidence for full-main CI runs.
+- Updated dependencies [fae136d]
+- Updated dependencies [1ba82aa]
+- Updated dependencies [16ee026]
+  - @agentproto/driver@0.6.2
+  - @agentproto/tool@0.9.4
+  - @agentproto/workflow-runtime@0.26.0
+
 ## 0.30.1
 
 ### Patch Changes

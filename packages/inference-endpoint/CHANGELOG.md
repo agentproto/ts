@@ -1,5 +1,14 @@
 # @agentproto/llm-endpoint
 
+## 1.0.23
+
+### Patch Changes
+
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/auth@2.3.1
+  - @agentproto/providers-store@0.4.23
+
 ## 1.0.22
 
 ### Patch Changes

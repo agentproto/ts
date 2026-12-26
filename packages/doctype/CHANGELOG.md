@@ -1,5 +1,11 @@
 # @agentproto/define-doctype
 
+## 0.4.0
+
+### Minor Changes
+
+- 16ee026: Read and write front matter through the shared YAML-only reader: `@agentproto/doctype/front-matter` (re-exported as `@agentproto/manifest/front-matter`). A header in another language is refused with an error. Generated packages from `scaffold-aip` use it too.
+
 ## 0.3.0
 
 ### Minor Changes

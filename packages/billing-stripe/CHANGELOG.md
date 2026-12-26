@@ -1,5 +1,14 @@
 # @agentproto/billing-stripe
 
+## 0.1.10
+
+### Patch Changes
+
+- 849279b: README: record the last run of the opt-in test-mode suite, and what it did not exercise. No code change.
+- 05ace92: Add an opt-in suite (`test:live`) that replays the adapter against your own Stripe account in test mode, and document how to set up the webhook endpoint. No change to the adapter.
+- Updated dependencies [16ee026]
+  - @agentproto/billing@1.0.4
+
 ## 0.1.9
 
 ### Patch Changes

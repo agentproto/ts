@@ -1,5 +1,16 @@
 # @agentproto/skill-pack-agentproto
 
+## 0.13.2
+
+### Patch Changes
+
+- d900260: AIP-72 recall. A feedback item can carry `recall`: it is shown again, in a
+  bounded block, at the moments it lists, and each hand-over is journalled in
+  the store. New `memory_recall` tool; `memory_list` and `memory_read` take
+  `stats: true`. An item with `recall` is committed, superseded or archived only
+  by the operator calling directly. A native memory
+  capture no longer proposes a change that would drop an item's `recall`.
+
 ## 0.13.1
 
 ### Patch Changes

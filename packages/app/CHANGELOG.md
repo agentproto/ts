@@ -1,5 +1,35 @@
 # @agentproto/app-kit
 
+## 2.14.0
+
+### Minor Changes
+
+- addf7ad: Add `app_install_plan`: lists everything installing an app would install (the app, the apps it requires and those they require, in install order, each with its version, pinned source and catalog), plus what is already installed, what is optional and every problem that makes the plan not installable. Nothing is installed. A new extension point lets a check refuse an app before anything is installed. `app_catalog` entries now carry `dependencies`. `app pack --entry` now refuses a malformed `requires.apps` entry with the manifest loader's own message instead of leaving it out of `dependencies`; `@agentproto/app` exports `parseRequiredApps`.
+
+### Patch Changes
+
+- 65762ed: Opening a `.agentapp` is stricter: the archive must hold exactly the files its manifest lists, each listed once, with no link and no directory without a listed file, and the manifest's id and version must be those of the app's APP.md. The metadata files macOS may add to an archive (`._name`) are left out instead of being installed.
+
+  A package that is not the app and version its catalog entry announces is refused, for `.agentapp` packages only (a git source is not checked). `app_install` does this check when it gets a `url`, its `sha256` and a `catalogUrl`, and that configured catalog has an entry with the same address and digest; without `sha256`, without such an entry, or with `file`, nothing is compared. `app_resync` does it for an app installed from a catalog's `.agentapp` entry. `@agentproto/runtime/app-remote-install` exports `announcedPackage` and its `AnnouncedPackage` type, and `stageAgentApp` accepts `announced`.
+
+- 5c6e629: Documentation sync with the latest release: root/package READMEs and CLI docs aligned with the published CHANGELOG entries. No runtime change.
+- fae136d: Remove the unused `gray-matter` dependency from packages that no longer import it. No behavior change.
+- e2a04bc: `packApp` refuses two files whose names differ only by how an accent is written (Unicode NFC and NFD), with the new code `duplicate-name`. Such a bundle could be made on Linux, and was then refused when opened.
+- 470041a: Parse front matter as YAML only. `@agentproto/manifest/front-matter` is now the one reader and writer of front matter: a header in another language is refused with an error. `@agentproto/app`, `@agentproto/runtime` and `@agentproto/cli` use it instead of calling the parser directly.
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/agent@0.7.2
+  - @agentproto/driver@0.6.2
+  - @agentproto/tool@0.9.4
+  - @agentproto/workspace@2.0.7
+  - @agentproto/manifest@0.5.0
+  - @agentproto/workflow@0.9.1
+  - @agentproto/workflow-loader@0.2.17
+  - @agentproto/bridge@0.3.12
+  - @agentproto/driver-cli@0.4.1
+  - @agentproto/driver-http@0.3.9
+
 ## 2.13.0
 
 ### Minor Changes

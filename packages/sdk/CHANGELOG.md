@@ -1,5 +1,13 @@
 # @agentproto/sdk
 
+## 0.1.3
+
+### Patch Changes
+
+- Release the packages that carry another released package.
+
+  - `@agentproto/sdk` (patch): it bundles @agentproto/acp, @agentproto/adapter-browser-chrome, @agentproto/agent, @agentproto/agent-runtime, @agentproto/app, @agentproto/app-client, @agentproto/apps, @agentproto/auth, @agentproto/cli, @agentproto/collection, @agentproto/command-sandbox, @agentproto/corpus, @agentproto/doctype, @agentproto/driver, @agentproto/harness, @agentproto/identity, @agentproto/knowledge, @agentproto/manifest, @agentproto/memory, @agentproto/model-catalog, @agentproto/operator, @agentproto/persona, @agentproto/playbook, @agentproto/policy, @agentproto/role, @agentproto/routine, @agentproto/sandbox, @agentproto/secrets, @agentproto/skill, @agentproto/tool, @agentproto/work, @agentproto/workflow, @agentproto/workflow-loader, @agentproto/workflow-runtime, @agentproto/workspace, @agentproto/worktree.
+
 ## 0.1.2
 
 ### Patch Changes

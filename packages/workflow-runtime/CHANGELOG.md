@@ -1,5 +1,20 @@
 # @agentproto/workflow-runtime
 
+## 0.26.0
+
+### Minor Changes
+
+- 1ba82aa: A `kind: gate` step of a workflow an installed app owns now receives the same host environment as its tool steps, including `AGENTPROTO_APP_DATA_DIR`, merged over the inherited environment of its subprocess. A gate script no longer has to fall back to writing inside the app's code directory. A workflow no app owns runs its gates exactly as before.
+
+### Patch Changes
+
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/driver@0.6.2
+  - @agentproto/tool@0.9.4
+  - @agentproto/corpus@1.0.11
+  - @agentproto/workflow@0.9.1
+
 ## 0.25.0
 
 ### Minor Changes

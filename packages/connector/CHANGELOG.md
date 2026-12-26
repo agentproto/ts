@@ -1,5 +1,13 @@
 # @agentproto/connector
 
+## 0.1.39
+
+### Patch Changes
+
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/secrets@2.6.4
+
 ## 0.1.38
 
 ### Patch Changes

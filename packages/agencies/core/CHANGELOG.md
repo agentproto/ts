@@ -1,5 +1,16 @@
 # @agentproto/agencies
 
+## 1.0.5
+
+### Patch Changes
+
+- 16ee026: Read and write front matter through the shared YAML-only reader: `@agentproto/doctype/front-matter` (re-exported as `@agentproto/manifest/front-matter`). A header in another language is refused with an error. Generated packages from `scaffold-aip` use it too.
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+- Updated dependencies [470041a]
+  - @agentproto/governance@1.0.5
+  - @agentproto/manifest@0.5.0
+
 ## 1.0.4
 
 ### Patch Changes

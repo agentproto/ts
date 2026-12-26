@@ -1,5 +1,15 @@
 # @agentproto/adapter-browser-chrome
 
+## 0.8.13
+
+### Patch Changes
+
+- c8d215e: Launching Chrome with a fixed `port` no longer times out waiting for `DevToolsActivePort`, which Chrome only writes for port 0. The endpoint now comes from `http://127.0.0.1:<port>/json/version`. A port already held by another program is refused before anything starts, so the provider never attaches to a Chrome it did not launch. Port 0 is unchanged.
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/tool@0.9.4
+  - @agentproto/driver-browser@0.4.11
+
 ## 0.8.12
 
 ### Patch Changes

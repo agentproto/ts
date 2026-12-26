@@ -1,5 +1,14 @@
 # @agentproto/driver-http
 
+## 0.3.9
+
+### Patch Changes
+
+- Updated dependencies [fae136d]
+- Updated dependencies [16ee026]
+  - @agentproto/driver@0.6.2
+  - @agentproto/tool@0.9.4
+
 ## 0.3.8
 
 ### Patch Changes
