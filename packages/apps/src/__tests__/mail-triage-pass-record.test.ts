@@ -72,9 +72,17 @@ describe("the triager keeps its record with the app's tools", () => {
     expect(tools).toContain("mailtriage_run_record")
   })
 
-  it("is told to open first, record once at the end, say failed and unreached, and never write a file", () => {
+  it("is told one order: open, read the rules, do the pass, record once; a failed rules read is recorded as failed", () => {
+    const at = (needle: string) => body.indexOf(needle)
+    const open = at("`mailtriage_run_open`")
+    const rules = at("`mailtriage_rules_get`")
+    const record = at("`mailtriage_run_record`")
+    expect(open).toBeGreaterThan(-1)
+    expect(open).toBeLessThan(rules)
+    expect(rules).toBeLessThan(record)
+    expect(body).not.toMatch(/Call `mailtriage_rules_get` first/)
     expect(body).toMatch(/Before anything else call `mailtriage_run_open`/)
-    expect(body).toContain("`mailtriage_run_record`")
+    expect(body).toMatch(/If it\s+fails, go to step 4 with `status: "failed"`/)
     expect(body).toMatch(/exactly once/)
     expect(body).toContain('status: "failed"')
     expect(body).toContain("reached_mailbox: false")
