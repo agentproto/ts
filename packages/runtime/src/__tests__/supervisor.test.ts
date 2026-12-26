@@ -448,6 +448,95 @@ describe("WP2 — bounded nudge + escalate", () => {
     // sendPrompt called exactly once (only the first failure nudgeable)
     expect(registry.sendPrompt).toHaveBeenCalledTimes(1)
   })
+
+  // The real registry's sendPrompt resolves only once the prompted turn is
+  // over, so the nudged turn's own turn-end is emitted before it resolves.
+  it("(e) the nudged turn's own turn-end re-runs the gate", async () => {
+    const scriptPath = await addFailOnceScript(workspace)
+    const registry = makeMockRegistry(workspace)
+    const bus = createSessionEventBus()
+    vi.mocked(registry.sendPrompt).mockImplementation(async id => {
+      await wait(10)
+      fireTurnEnd(bus, id)
+    })
+    const supervisor = createCompletionPolicySupervisor({
+      registry,
+      sessionEvents: bus,
+      workspace,
+    })
+
+    const state = supervisor.attach({
+      sessionId: "sess_test",
+      gate: { command: scriptPath },
+      then: "emit",
+      onFail: { nudge: "try again", maxRetries: 2 },
+    })
+
+    // Only the first turn-end is fired by hand.
+    fireTurnEnd(bus)
+    await waitFor(() => state.status === "done")
+
+    expect(state.retries).toBe(1)
+    expect(state.lastGate?.exitCode).toBe(0)
+    expect(registry.sendPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it("(f) retries stay bounded when every nudged turn ends inside sendPrompt", async () => {
+    const registry = makeMockRegistry(workspace)
+    const bus = createSessionEventBus()
+    vi.mocked(registry.sendPrompt).mockImplementation(async id => {
+      fireTurnEnd(bus, id)
+    })
+    const supervisor = createCompletionPolicySupervisor({
+      registry,
+      sessionEvents: bus,
+      workspace,
+    })
+
+    const state = supervisor.attach({
+      sessionId: "sess_test",
+      gate: { command: "false" },
+      then: "emit",
+      onFail: { nudge: "try again", maxRetries: 2 },
+    })
+
+    fireTurnEnd(bus)
+    await waitFor(() => state.status === "blocked")
+
+    expect(state.retries).toBe(2)
+    expect(registry.sendPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it("(g) a cancel during the nudged turn is not overwritten", async () => {
+    const registry = makeMockRegistry(workspace)
+    const bus = createSessionEventBus()
+    let endTurn = () => {}
+    vi.mocked(registry.sendPrompt).mockImplementation(
+      () => new Promise<void>(resolve => { endTurn = resolve }),
+    )
+    const supervisor = createCompletionPolicySupervisor({
+      registry,
+      sessionEvents: bus,
+      workspace,
+    })
+
+    const state = supervisor.attach({
+      sessionId: "sess_test",
+      gate: { command: "false" },
+      then: "emit",
+      onFail: { nudge: "try again", maxRetries: 2 },
+    })
+
+    fireTurnEnd(bus)
+    await waitFor(() => vi.mocked(registry.sendPrompt).mock.calls.length === 1)
+    expect(state.status).toBe("nudging")
+    supervisor.cancel(state.policyId)
+    endTurn()
+    await wait(20)
+
+    expect(state.status).toBe("cancelled")
+    expect(state.retries).toBe(0)
+  })
 })
 
 // ── WP4: fan-in (all-of group) ───────────────────────────────────────
@@ -556,6 +645,36 @@ describe("WP4 — fan-in (all-turn-end group)", () => {
     fireTurnEnd(bus, "s3")
     await waitFor(() => state.status === "done")
     expect(passedAt).not.toBeNull()
+  })
+
+  it("(a2) after a nudge, a member that finished inside sendPrompt is not awaited again", async () => {
+    const ids = ["s1", "s2"]
+    const bus = createSessionEventBus()
+    const registry = makeMultiRegistry(workspace, ids)
+    // s1's nudged turn ends inside sendPrompt; s2's ends later.
+    vi.mocked(registry.sendPrompt).mockImplementation(async id => {
+      if (id === "s1") fireTurnEnd(bus, id)
+    })
+    const supervisor = createCompletionPolicySupervisor({
+      registry,
+      sessionEvents: bus,
+      workspace,
+    })
+
+    const state = supervisor.attach({
+      sessionIds: ids,
+      gate: { command: "false" },
+      then: "emit",
+      onFail: { nudge: "try again", maxRetries: 1 },
+    })
+    fireTurnEnd(bus, "s1")
+    fireTurnEnd(bus, "s2")
+    await waitFor(() => state.retries === 1)
+    expect(state.status).toBe("watching")
+    expect(state.pending).toEqual(["s2"])
+
+    fireTurnEnd(bus, "s2")
+    await waitFor(() => state.status === "blocked")
   })
 
   it("(b) repeated turn-end of one member does not trigger prematurely", async () => {
