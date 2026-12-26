@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { rename, rm } from "node:fs/promises"
-import { join, resolve, sep } from "node:path"
+import { join, resolve } from "node:path"
 import { versionSatisfies } from "@agentproto/app"
 import type { AppRegistry, InstalledApp } from "../registry.js"
-import { appHoldingFolder } from "./folder-holder.js"
+import { appHoldingFolder, inspectLeftoverFolder } from "./folder-holder.js"
 import type { StagedApp } from "../remote-install.js"
 import type { performInstall as PerformInstall } from "../tools.js"
 import type { InstallPlan, LocalRequirements, PlanStep } from "./dependency-plan.js"
@@ -216,20 +216,28 @@ export async function applyInstallPlan(
     // Checked after staging, right before the folder is set aside.
     let orphan = false
     if (existsSync(target)) {
-      const old = await deps.readLocalRequirements(appDir)
-      if (old === undefined || "problem" in old || old.appId !== step.appId) {
+      const found = await inspectLeftoverFolder({
+        folder,
+        appDir,
+        appId: step.appId,
+        dataDir,
+        readIdentity: async dir => {
+          const old = await deps.readLocalRequirements(dir)
+          return old === undefined || "problem" in old ? undefined : { id: old.appId }
+        },
+      })
+      if (found.kind === "foreign") {
         await staged.discard().catch(() => undefined)
         return {
           ok: false,
-          error: `the folder "${folder}" already exists and does not hold "${step.appId}" (its APP.md is missing, unreadable or names another app); it was left untouched and "${step.appId}" was not installed.`,
+          error: `the folder "${found.folder}" already exists and does not hold "${step.appId}" (its APP.md is missing, unreadable or names another app); it was left untouched and "${step.appId}" was not installed.`,
         }
       }
-      const data = dataDir === undefined ? undefined : resolve(dataDir)
-      if (data !== undefined && existsSync(data) && (data === folder || data.startsWith(folder + sep))) {
+      if (found.kind === "data-inside") {
         await staged.discard().catch(() => undefined)
         return {
           ok: false,
-          error: `the data folder "${data}" of "${step.appId}" lies inside the folder "${folder}" of an earlier installation; both were left untouched and "${step.appId}" was not installed. Move the data out of that folder first.`,
+          error: `the data folder "${found.data}" of "${step.appId}" lies inside the folder "${found.folder}" of an earlier installation; both were left untouched and "${step.appId}" was not installed. Move the data out of that folder first.`,
         }
       }
       orphan = true
