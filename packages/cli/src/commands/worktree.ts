@@ -674,6 +674,7 @@ function toGcPlanEntryView(entry: GcPlanEntry): WorktreeGcPlanEntryView {
       class: entry.class,
       prunable: true,
       ...(entry.reclaimReason ? { reclaimReason: entry.reclaimReason } : {}),
+      ...(entry.holdReason ? { holdReason: entry.holdReason } : {}),
       tree: "prunable",
       integration: { state: "prunable" },
       liveness: { state: "prunable", sessionCount: 0 },

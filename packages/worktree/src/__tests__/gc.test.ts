@@ -2371,4 +2371,16 @@ describe("worktree gc: canary branches", () => {
     await applyGc(plan, { ...input, memo: new InMemoryVerdictMemoStore() })
     expect(await headSha(repo, "canary/main-12-27")).toBeTruthy()
   })
+
+  it("apply refuses a forged prunable reclaim entry for a prunable canary worktree", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    const wtPath = `${repo}-canary-prunable-forged`
+    await addWorktree(repo, wtPath, ["-b", "canary/main-12-28"], "main")
+    await rm(wtPath, { recursive: true, force: true })
+    const forged = { path: wtPath, branch: "feat/x", head: "0".repeat(40), class: "reclaim", reclaimReason: "prunable", prunable: true } as unknown as Parameters<typeof applyGc>[0][number]
+    const out = await applyGc([forged], { repoRoot: repo, repoName: "test-repo", forge: new FakeForgeClient(), memo: new InMemoryVerdictMemoStore(), defaultBranchRef: "main", now: FROZEN_NOW })
+    expect(out[0]).toMatchObject({ result: "aborted-reclassified", holdReason: "canary-branch" })
+    expect((await listGitWorktrees(repo)).some((w) => w.path === wtPath)).toBe(true)
+  })
 })

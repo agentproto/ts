@@ -735,8 +735,9 @@ export interface GcPlanEntry {
    * `true` only for a linked worktree `git worktree list --porcelain` itself
    * already marked `prunable` — its working directory is gone, so none of
    * `classify`'s three axes were computed (no git command was ever run
-   * against the dead path). Always paired with `class: "reclaim"` and
-   * `reclaimReason: "prunable"` — see "prunable reclaim" below `toPlanEntry`.
+   * against the dead path). Paired with `class: "reclaim"` and
+   * `reclaimReason: "prunable"`, or with `class: "hold"` and a `holdReason`
+   * when the worktree is on a protected `canary/*` branch — see "prunable reclaim" below `toPlanEntry`.
    */
   prunable?: boolean
 }
@@ -1057,7 +1058,7 @@ function makePrunablePlanEntry(worktree: GitWorktreeRef, protectedPaths: readonl
     return { path: worktree.path, branch: worktree.branch, head: worktree.head, class: "hold", holdReason: "live-session-cwd" }
   }
   if (isCanaryBranch(worktree.branch)) {
-    return { path: worktree.path, branch: worktree.branch, head: worktree.head, class: "hold", holdReason: "canary-branch" }
+    return { path: worktree.path, branch: worktree.branch, head: worktree.head, class: "hold", holdReason: "canary-branch", prunable: true }
   }
   return {
     path: worktree.path,
@@ -1084,6 +1085,7 @@ function makePrunablePlanEntry(worktree: GitWorktreeRef, protectedPaths: readonl
 async function reclaimPrunable(entry: GcPlanEntry, options: ApplyGcOptions): Promise<GcApplyOutcome> {
   const fresh = await listGitWorktrees(options.repoRoot)
   const stillThere = fresh.find((w) => w.path === entry.path)
+  if (stillThere && isCanaryBranch(stillThere.branch)) return canaryRefusal({ ...entry, branch: stillThere.branch })
   if (stillThere && !stillThere.prunable) {
     return { path: entry.path, branch: stillThere.branch, result: "aborted-reclassified", from: "reclaim", to: "hold" }
   }
