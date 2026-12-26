@@ -5,13 +5,15 @@
  * the publisher. What the package is can only be checked once it is downloaded:
  * the whole file before it is opened, then its digest, app and version. A
  * package refused then is removed.
- * A refusal by the publisher's server is a `DownloadRefusedError`.
+ * A refusal by the publisher's server is a `DownloadRefusedError`, except for a
+ * repair released after the update window: the publisher decides who gets it, so
+ * its refusal reads as a version that is not covered.
  */
 
 import type { AppCatalogEntry } from "../catalog.js"
 import type { Entitlement } from "../entitlement.js"
 import { DownloadRefusedError, stageAgentApp, type StagedApp } from "../remote-install.js"
-import { checkAppEntitlement, type EntitlementCheck, type PublisherCatalog } from "./check.js"
+import { checkAppEntitlement, outsideWindow, type EntitlementCheck, type PublisherCatalog } from "./check.js"
 import { fetchWithEntitlement } from "./credential.js"
 import type { EntitlementStore } from "./store.js"
 
@@ -41,18 +43,33 @@ export async function stageEntitledApp(
   if (entry.entitlement !== undefined && archiveSha256 === undefined) {
     throw new Error(`the catalog gives no archiveSha256 for "${input.appId}": the package of a paid app is not downloaded when it cannot be checked before it is opened.`)
   }
-  const staged = await stageAgentApp({
-    appsDir: input.appsDir,
-    url,
-    // Always the digest the catalog announces, never the caller's.
-    expectedSha256: sha256,
-    announced: { appId: entry.appId, version, ...(archiveSha256 !== undefined ? { archiveSha256 } : {}) },
-    ...(credential !== undefined
-      ? { request: (target: string, signal: AbortSignal) => fetchWithEntitlement(target, signal, credential, deps.fetchImpl) }
-      : {}),
-  }).catch((err: unknown) => {
-    if (credential !== undefined && err instanceof DownloadRefusedError) throw new DownloadRefusedError(err.url, err.status, ENTITLEMENT_REFUSED)
-    throw err
-  })
+  let staged: StagedApp
+  try {
+    staged = await stageAgentApp({
+      appsDir: input.appsDir,
+      url,
+      // Always the digest the catalog announces, never the caller's.
+      expectedSha256: sha256,
+      announced: { appId: entry.appId, version, ...(archiveSha256 !== undefined ? { archiveSha256 } : {}) },
+      ...(credential !== undefined
+        ? { request: (target: string, signal: AbortSignal) => fetchWithEntitlement(target, signal, credential, deps.fetchImpl) }
+        : {}),
+    })
+  } catch (err) {
+    if (credential === undefined || entitlement === undefined || !(err instanceof DownloadRefusedError)) throw err
+    if (entry.entitlement?.fix === true && outsideWindow(entitlement, entry)) {
+      return {
+        ok: false,
+        refusal: {
+          appId: input.appId,
+          code: "entitlement-version-not-covered",
+          reason: `the publisher does not give this repair to the license recorded here; an installed version keeps working, and the license is renewed at ${entry.entitlement.purchaseUrl}`,
+          renewal: { url: entry.entitlement.purchaseUrl, licenseId: entitlement.licenseId },
+        },
+        held: { entry, entitlement, credential },
+      }
+    }
+    throw new DownloadRefusedError(err.url, err.status, ENTITLEMENT_REFUSED)
+  }
   return { ok: true, staged, entry, ...(entitlement !== undefined ? { entitlement } : {}) }
 }

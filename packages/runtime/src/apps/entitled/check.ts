@@ -146,7 +146,12 @@ export function listingProblem(entitlement: Entitlement, entry: AppCatalogEntry)
   if (editions !== undefined && !allowsEdition(entitlement, editions)) return "edition"
   if (fix === true) return undefined
   if (entry.releasedAt === undefined) return "no-release-date"
-  return coversRelease(entitlement, entry.releasedAt) ? undefined : "update-window"
+  return outsideWindow(entitlement, entry) ? "update-window" : undefined
+}
+
+/** Whether a version came out after the update window, a repair included. */
+export function outsideWindow(entitlement: Entitlement, entry: AppCatalogEntry): boolean {
+  return entry.releasedAt === undefined || !coversRelease(entitlement, entry.releasedAt)
 }
 
 const OTHER_EDITION = "the license is for another edition of the app than the one this catalog lists"

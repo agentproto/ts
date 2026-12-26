@@ -332,8 +332,10 @@ bought, with its license.
 
 A version marked `fix: true` is installed even when it was released after the
 update window. Its edition is still compared. Your server decides who gets the
-file: answer 401 or 403 to an entitlement the repair is not for. agentproto then
-stops there; it does not ask `latestCoveredUrl` for another version.
+file: answer 401 or 403 to an entitlement the repair is not for, because it was
+sold for an earlier series for instance. When that repair came out after the
+update window, agentproto then asks `latestCoveredUrl` once, as described below,
+so answer there with the repair of the series that was sold.
 
 #### When the update window is over
 

@@ -49,6 +49,8 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
   let outputs: string[]
   let latest: { status?: number; body?: string; location?: string } | undefined
   let latestAsked: (string | undefined)[]
+  /** A package the publisher refuses to everyone. */
+  let refusedPath: string | undefined
   /** Requests that left for another origin, with what they carried. */
   let elsewhere: { url: string; authorization: string | null }[]
   const logs: string[] = []
@@ -61,6 +63,7 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     downloads = []
     outputs = []
     latest = undefined
+    refusedPath = undefined
     latestAsked = []
     elsewhere = []
     catalogPath = "/catalog.json"
@@ -75,6 +78,10 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
       if (path === "/latest-covered") {
         latestAsked.push(req.headers.authorization)
         return void res.writeHead(latest?.status ?? (latest === undefined ? 404 : 200), latest?.location !== undefined ? { location: latest.location } : {}).end(latest?.body ?? "{}")
+      }
+      if (path === refusedPath) {
+        downloads.push({ path, authorization: req.headers.authorization })
+        return void res.writeHead(403).end("no")
       }
       const body = packages.get(path)
       if (body === undefined) return void res.writeHead(404).end()
@@ -441,6 +448,109 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
       expect((await call("app_updates", {})).body.updates).toEqual([expect.objectContaining({ covered: true })])
       expect((await call("app_resync", { appId: APP })).body).toMatchObject({ changed: true, version: "1.0.1" })
       expect(latestAsked).toHaveLength(1)
+    })
+
+    describe("a listed repair the publisher refuses to this license", () => {
+      /** 1.1.0 in place with a data file; the listed repair 3.0.1 answers 403, the other packages are served. */
+      const refusedRepair = async (installed: string | null = "1.1.0", releasedAt = "2028-06-01") => {
+        await licensed()
+        if (installed !== null) {
+          const v = await release(installed)
+          publish(v)
+          await install(v)
+        }
+        const before = appRegistry.getApp(APP)
+        if (before !== undefined) {
+          await mkdir(before.dataDir as string, { recursive: true })
+          await writeFile(join(before.dataDir as string, "note.txt"), "mine")
+        }
+        downloads.length = 0
+        const listed = await release("3.0.1", releasedAt)
+        packages.delete("/reports-3.0.1.agentapp")
+        refusedPath = "/reports-3.0.1.agentapp"
+        list(listed, { fix: true }, { latestCoveredUrl: `${HOME}/latest-covered` })
+        const untouched = async (): Promise<void> => {
+          expect(appRegistry.getApp(APP)).toEqual(before)
+          expect(await readFile(join(before?.dataDir as string, "note.txt"), "utf8")).toBe("mine")
+          expect(await readFile(join(before?.dir as string, ".agentproto", "APP.md"), "utf8")).toContain(`version: ${installed}`)
+        }
+        return { listed, untouched }
+      }
+
+      it("the repair of its own series is asked for once, and installed", async () => {
+        await refusedRepair()
+        const own = await release("1.1.1", "2028-07-01")
+        latest = { body: JSON.stringify(entryOf(own, { fix: true })) }
+        const res = await call("app_resync", { appId: APP })
+        expect(res.body, res.text).toMatchObject({ changed: true, version: "1.1.1", insteadOf: { version: "3.0.1" }, renewal: RENEWAL })
+        expect(latestAsked).toEqual([`Bearer ${token}`])
+        expect(downloads.map(d => d.path)).toEqual(["/reports-3.0.1.agentapp", "/reports-1.1.1.agentapp"])
+        expect(await readFile(join(appRegistry.getApp(APP)?.dataDir as string, "note.txt"), "utf8")).toBe("mine")
+      })
+
+      it("an app that is not there gets the covered version", async () => {
+        const { listed } = await refusedRepair(null)
+        latest = { body: JSON.stringify(entryOf(await release("1.1.1"))) }
+        expect((await install(listed)).body).toMatchObject({ version: "1.1.1", insteadOf: { version: "3.0.1" } })
+        expect(latestAsked).toHaveLength(1)
+      })
+
+      it("nothing is covered: the installed app stays, and the message says why", async () => {
+        const { untouched } = await refusedRepair()
+        const res = await call("app_resync", { appId: APP })
+        expect(res).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered", renewal: RENEWAL } })
+        expect(res.body.error).toMatch(/does not give this repair to the license recorded here; an installed version keeps working.*no version this entitlement covers/)
+        expect(latestAsked).toHaveLength(1)
+        await untouched()
+      })
+
+      it.each(["1.1.0", "1.0.9"])("a covered version that is not newer than the installed one (%s) is not installed", async version => {
+        const { untouched } = await refusedRepair()
+        const same = { version, releasedAt: "2027-06-01", url: `${HOME}/other.agentapp`, sha256: "c".repeat(64), archiveSha256: "c".repeat(64) }
+        latest = { body: JSON.stringify(entryOf(same)) }
+        expect(await call("app_resync", { appId: APP })).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered" } })
+        expect(downloads.map(d => d.path)).toEqual(["/reports-3.0.1.agentapp"])
+        await untouched()
+      })
+
+      it.each([
+        ["another file", { archiveSha256: "b".repeat(64) }, /It was not opened/],
+        ["no sum", { archiveSha256: undefined }, /archiveSha256/],
+        ["another digest", { sha256: "b".repeat(64) }, /digest mismatch/],
+        ["another version", { version: "1.1.2" }, /announces/],
+      ] as const)("the covered package is checked like any other: %s", async (_name, wrong, why) => {
+        const { untouched } = await refusedRepair()
+        latest = { body: JSON.stringify(entryOf({ ...(await release("1.1.1")), ...wrong } as Release)) }
+        const res = await call("app_resync", { appId: APP })
+        expect(res.isError).toBe(true)
+        expect(res.text).toMatch(why)
+        expect(latestAsked).toHaveLength(1)
+        await untouched()
+      })
+
+      it("an answer for another app is not used", async () => {
+        const { untouched } = await refusedRepair()
+        latest = { body: JSON.stringify({ ...entryOf(await release("1.1.1")), appId: "@acme/other" }) }
+        expect((await call("app_resync", { appId: APP })).text).toMatch(/cannot be used/)
+        await untouched()
+      })
+
+      it("the covered version refused as well: asked once, then it stops", async () => {
+        const { untouched } = await refusedRepair()
+        latest = { body: JSON.stringify(entryOf(await release("1.1.1", "2028-07-01"), { fix: true })) }
+        accepted = () => 403
+        expect(await call("app_resync", { appId: APP })).toMatchObject({ isError: true, body: { errorCode: "entitlement-version-not-covered" } })
+        expect(latestAsked).toHaveLength(1)
+        expect(downloads).toHaveLength(2)
+        await untouched()
+      })
+
+      it("a repair within the update window that is refused is an entitlement not accepted: nothing else is asked", async () => {
+        const { untouched } = await refusedRepair("1.1.0", "2027-06-01")
+        expect((await call("app_resync", { appId: APP })).text).toMatch(/did not accept the entitlement/)
+        expect(latestAsked).toEqual([])
+        await untouched()
+      })
     })
 
     it("the repair of an older version is found at the address of the publisher, unless it is for another edition", async () => {
