@@ -8,18 +8,18 @@ import type { AppCatalogDependency, AppCatalogFile } from "../catalog.js"
 import type { AppRegistry } from "../registry.js"
 import { errorResult, textResult } from "./tool-result.js"
 import type { RemoteCatalogEntryRef } from "./catalog-entries.js"
-import { computeInstallPlan, type LocalRequirements, type PlanProblem } from "./dependency-plan.js"
-import { runInstallPreflight, type InstallPreflightCheck } from "./preflight.js"
+import { applyInstallPlan, type ApplyInstallPlanDeps } from "./plan-apply.js"
+import { createPlanStore } from "./plan-store.js"
+import { computeInstallPlan, type InstallPlan, type LocalRequirements, type PlanProblem } from "./dependency-plan.js"
+import { runInstallPreflight } from "./preflight.js"
 
-export interface InstallPlanToolsDeps {
+export interface InstallPlanToolsDeps extends Omit<ApplyInstallPlanDeps, "readLocalRequirements"> {
   readonly appRegistry: AppRegistry
   readonly loadRemoteCatalogEntries: (
     refresh: boolean,
     fileSources: AppCatalogFile["sources"],
   ) => Promise<{ remoteEntries: RemoteCatalogEntryRef[]; warnings: string[] }>
   readonly loadLocalCatalog: () => Promise<AppCatalogFile>
-  /** Checks run on the whole list before anything is installed. Empty by default. */
-  readonly preflightChecks: readonly InstallPreflightCheck[]
 }
 
 /**
@@ -54,12 +54,32 @@ export async function readLocalRequirements(dir: string): Promise<LocalRequireme
   }
 }
 
+/**
+ * Plans waiting for their agreement and the one-at-a-time lock, per registry.
+ * The tools are registered again for every request to the daemon, so what must
+ * outlive a request (the token `app_install_plan` hands out, the lock) cannot
+ * live in the registration: it is kept here, as the install confirmations are.
+ */
+const planStates = new WeakMap<AppRegistry, { plans: ReturnType<typeof createPlanStore<InstallPlan>>; running: boolean }>()
+
+function planStateOf(registry: AppRegistry): { plans: ReturnType<typeof createPlanStore<InstallPlan>>; running: boolean } {
+  let state = planStates.get(registry)
+  if (state === undefined) {
+    state = { plans: createPlanStore<InstallPlan>(), running: false }
+    planStates.set(registry, state)
+  }
+  return state
+}
+
 export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToolsDeps): void {
+  const state = planStateOf(deps.appRegistry)
+  const { plans } = state
   server.tool(
     "app_install_plan",
     "List everything installing an app would install, without installing anything: the app, the apps it requires and the apps those require, " +
       "in install order, each with its version, pinned source and the catalog it comes from. Also lists required apps that are already installed, " +
-      "optional ones, and every problem that makes the plan not installable.",
+      "optional ones, and every problem that makes the plan not installable. When the plan is installable the result carries a single-use `planToken`, " +
+      "valid for 5 minutes, for `app_install_plan_apply`.",
     {
       appId: z.string().optional().describe("The app to install, as a catalog lists it. Give this or `dir`."),
       catalogUrl: z
@@ -100,7 +120,35 @@ export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToo
           plan.installable = false
         }
       }
-      return textResult({ ...plan, ...(warnings.length > 0 ? { warnings } : {}) })
+      const planToken = plan.installable ? plans.issue(plan) : undefined
+      return textResult({ ...plan, ...(warnings.length > 0 ? { warnings } : {}), ...(planToken !== undefined ? { planToken } : {}) })
+    },
+  )
+
+  server.tool(
+    "app_install_plan_apply",
+    "Install exactly the plan a previous `app_install_plan` call returned. Steps run in order. If one step fails, every app this call installed is removed again " +
+      "and the error names the failing step; apps that were installed before the call are never touched.",
+    {
+      planToken: z.string().describe("The `planToken` of an installable `app_install_plan` result. Single use, valid for 5 minutes."),
+      allowBuild: z
+        .boolean()
+        .optional()
+        .describe("Allow the requested app (never a dependency) to run its `ui.build` command when it comes from git. Default false."),
+    },
+    async input => {
+      if (state.running) return errorResult("app_install_plan_apply: another install is running.")
+      const plan = plans.consume(input.planToken)
+      if (plan === undefined) return errorResult("app_install_plan_apply: unknown or expired plan token; call app_install_plan again.")
+      state.running = true
+      try {
+        const result = await applyInstallPlan({ ...deps, readLocalRequirements }, plan, input.allowBuild === true ? { allowBuild: true } : {})
+        if (result.ok) return textResult({ installed: result.installed, skipped: result.skipped })
+        const { ok: _ok, error, code, ...rest } = result
+        return { content: [{ type: "text" as const, text: JSON.stringify({ error, errorCode: code, ...rest }) }], isError: true as const }
+      } finally {
+        state.running = false
+      }
     },
   )
 }

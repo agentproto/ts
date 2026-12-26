@@ -19,7 +19,7 @@ const each = (tools: readonly string[], why: string): Record<string, string> => 
 /** Tools no session of an app may call, whatever the arguments. */
 const NEVER: Readonly<Record<string, string>> = {
   config_set: "changes the daemon's own settings",
-  ...each(["app_install", "app_provision", "app_apply", "app_resync"], "installs or updates an app on this machine"),
+  ...each(["app_install", "app_install_plan_apply", "app_provision", "app_apply", "app_resync"], "installs or updates an app on this machine"),
   ...each(["app_unapply", "app_uninstall", "app_data_purge", "app_data_relocate"], "removes an installed app, or moves or deletes its data"),
   ...each(["harness_install", "adapter_install"], "installs a program on this machine"),
   ...each(["create", "delete", "import", "update", "set_enabled", "set_models", "refresh_models"].map(verb => `auth_profile_${verb}`), "changes the user's accounts"),

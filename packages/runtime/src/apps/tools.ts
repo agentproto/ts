@@ -1,6 +1,7 @@
 import { runBundledAppTool } from "./bundled-tool.js"
 import { installedUiRecord } from "./install/installed-ui.js"
 import { registerAppInstallTool } from "./install/app-install-tool.js"
+import { removeInstalledApp, type RemoveAppDeps } from "./install/remove-app.js"
 import { errorResult, textResult } from "./install/tool-result.js"
 export { errorResult, textResult }
 import { createRemoteCatalogEntryLoader } from "./install/catalog-entries.js"
@@ -29,7 +30,6 @@ import { registerInstallPlanTools } from "./install/plan-tools.js"
 import { resolveInstalledAppId } from "@agentproto/apps"
 import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
 import { executeWithSecrets, type AppSecretSource } from "./secret-resolution.js"
-import { getDeviceAccessStore } from "../devices/access.js"
 import { registerAppLinkMintTool } from "../tunnels/app-link-mint-tool.js"
 import type { AppShareDefaults } from "../tunnels/app-links.js"
 import { existsSync } from "node:fs"
@@ -63,14 +63,14 @@ import {
   appServiceLogPath, assessRecordedServicePid, isAppServicePendingRestart, isAppServiceSupervised,
 } from "./service-process.js"
 import { isOnDemandService, onDemandServiceState, startOnDemandService } from "./service-on-demand.js"
-import { applyAppImportBinding, releaseAppImportBinding, type ImportStore } from "./import-binding.js"
+import { applyAppImportBinding, type ImportStore } from "./import-binding.js"
 import { approvalsInstallError } from "./approval-manifest.js"
 import { keptRoutineState } from "./kept-routine-state.js"
 import { prefixPrompt, projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps } from "../agent-projection.js"
 import { declaredNativeTools } from "../tools/native-tools/declared.js"
 import { buildAppBoundary } from "./boundary.js"
 import type { AppReadGrantResolver } from "./read-grants.js"; import type { Grant } from "@agentproto/policy"
-import { ensureAppWorkspace, registerAppWorkspace, unregisterAppWorkspace } from "./workspace.js"
+import { ensureAppWorkspace, registerAppWorkspace } from "./workspace.js"
 import { resolveMainRepoPath, resolveWorktreeIdentity } from "../git/identity.js"
 import { loadWorkspacesConfig } from "../config/workspaces-config.js"
 import {
@@ -78,7 +78,6 @@ import {
   ensureAppServiceOwners,
   parseAppServices,
   reensureAppServiceOwners,
-  removeAppServiceOwners,
   serviceActivationMode,
   serviceDisplayEntry,
   serviceOwnerLabel,
@@ -2662,7 +2661,7 @@ export function registerAppTools(
     })().catch(() => {})
   }
 
-  const { installStaged, stageFromUrl } = registerAppInstallTool(server, {
+  const { installStaged, stageFromUrl, installDir } = registerAppInstallTool(server, {
     appRegistry,
     appsDir,
     listRegisteredToolIds,
@@ -2675,11 +2674,31 @@ export function registerAppTools(
     performInstall, installPayload,
     catalogEntries: async url => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries.filter(r => r.catalogUrl === url).map(r => r.entry),
   })
+  const removeDeps: RemoveAppDeps = {
+    appRegistry,
+    serviceStore,
+    killOwner: createServiceOwnerKiller(registry, opts.killServiceOwner),
+    serviceExposer: opts.serviceExposer,
+    workspacesConfigPath: opts.workspacesConfigPath,
+    importStore: opts.importStore,
+    onAppsChanged: opts.onAppsChanged,
+  }
   registerInstallPlanTools(server, {
     appRegistry,
+    appsDir,
     loadRemoteCatalogEntries,
     loadLocalCatalog: () => loadAppCatalogFile(opts.catalogPath),
     preflightChecks: [], // where a check made before installing is registered
+    installDir,
+    stageFromUrl,
+    installStaged,
+    bindImportsAfterInstall,
+    removeApp: appId => removeInstalledApp(removeDeps, appId),
+    resolveDataDir: async (appId, dir) => {
+      const r = await resolveInstallDataDir({ appId, dir })
+      return r.ok ? r.dataDir : undefined
+    },
+    onAppsChanged: opts.onAppsChanged,
   })
   registerAppProvisionTool(server, { appRegistry, appsDir, listRegisteredToolIds, resolveAgentAdapter, ensureServices, importedTools, bindImportsAfterInstall, workspacesConfigPath: opts.workspacesConfigPath, onAppsChanged: opts.onAppsChanged, performInstall, resolveInstallDataDir, installStaged, catalogEntries: async () => (await loadRemoteCatalogEntries(false, (await loadAppCatalogFile(opts.catalogPath)).sources)).remoteEntries })
 
@@ -3861,47 +3880,9 @@ export function registerAppTools(
       "(unapply first via app_unapply) or has a running app_run (stop it first via app_stop).",
     { appId: z.string() },
     async input => {
-      const applied = appRegistry.listApplied().filter(m => m.appId === input.appId)
-      if (applied.length > 0) {
-        return errorResult(
-          `app_uninstall: app "${input.appId}" is applied to scope(s) ` +
-            `${applied.map(m => m.scopeId).join(", ")} — unapply from scopes first.`,
-        )
-      }
-
-      const runningRuns = appRegistry
-        .listRuns()
-        .filter(r => r.appId === input.appId && r.status === "running")
-      if (runningRuns.length > 0) {
-        return errorResult(
-          `app_uninstall: app "${input.appId}" has running app_run(s) ` +
-            `${runningRuns.map(r => r.appRunId).join(", ")} — stop app runs first.`,
-        )
-      }
-
-      const removed = appRegistry.removeApp(input.appId)
-      if (!removed) {
-        return errorResult(`app_uninstall: no installed app "${input.appId}".`)
-      }
-      // Devices keep no access to a removed app (one left with nothing is revoked).
-      getDeviceAccessStore().dropApp(input.appId)
-      // Kill every service owner (session + recorded pid) and drop its
-      // ownership record — otherwise a reinstall spawns a second owner for a
-      // service still running from the old install.
-      const killedServices = await removeAppServiceOwners({
-        store: serviceStore,
-        appId: removed.appId,
-        killOwner: createServiceOwnerKiller(registry, opts.killServiceOwner),
-        ...(opts.serviceExposer ? { exposer: opts.serviceExposer } : {}),
-      })
-      await unregisterAppWorkspace(removed.appId, opts.workspacesConfigPath)
-      if (opts.importStore) {
-        await releaseAppImportBinding(opts.importStore, removed.appId).catch(err =>
-          console.warn(`[app-imports] could not release imports of "${removed.appId}": ${err instanceof Error ? err.message : String(err)}`),
-        )
-      }
-      opts.onAppsChanged?.()
-      return textResult({ appId: removed.appId, ...(killedServices.length > 0 ? { services: killedServices } : {}) })
+      const removed = await removeInstalledApp(removeDeps, input.appId)
+      if (!removed.ok) return errorResult(removed.error)
+      return textResult({ appId: removed.appId, ...(removed.services.length > 0 ? { services: removed.services } : {}) })
     },
   )
 

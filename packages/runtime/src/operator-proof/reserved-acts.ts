@@ -107,6 +107,7 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   mcp_import: "host_exec_and_auth",
   app_install: "host_exec_and_auth",
   app_provision: "host_exec_and_auth",
+  app_install_plan_apply: "host_exec_and_auth",
   remote_enable: "host_exec_and_auth",
   tunnel_create: "host_exec_and_auth",
   tunnel_login: "host_exec_and_auth",

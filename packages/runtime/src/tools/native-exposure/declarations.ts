@@ -23,6 +23,9 @@ export interface NativeToolDeclaration {
  */
 export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "app_install_plan", access: "read" },
+  // Reachable through `app_tool_call` on purpose: the App Store panel installs through it, and the single-use
+  // token the daemon issues for the plan it computed plays the part of the confirmation `app_install` asks for.
+  { name: "app_install_plan_apply", access: "write" },
   { name: "app_provision", access: "write" },
   { name: "app_setup_run", access: "write" },
   { name: "app_setup_status", access: "read" },

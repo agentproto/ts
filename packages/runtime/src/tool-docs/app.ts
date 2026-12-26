@@ -85,7 +85,7 @@ export const appToolDoc = defineToolFamilyDoc({
         { label: "See what installing an app would install", args: { appId: APP_ID }, outcome: "Returns `{ root, steps, alreadyInstalled, optional, problems, installable }`: `steps` in install order (dependencies first, the app last), each with its version, pinned `source` and the catalog it comes from. Nothing is installed." },
         { label: "Look in one catalog first", args: { appId: APP_ID, catalogUrl: "https://catalog.example/app-catalog.json" }, outcome: "A dependency missing from that catalog is looked up in the other catalogs, then in the local catalog file." },
       ],
-      returns: "`problems[]` with a `code` (`not-found`, `unreadable`, `refused`, `cycle`, `installed-version-mismatch`, `version-conflict`, `version-unknown`, `too-large`) and a `message`; `warnings` for a catalog source that could not be read.",
+      returns: "`problems[]` with a `code` (`not-found`, `unreadable`, `refused`, `cycle`, `installed-version-mismatch`, `version-conflict`, `version-unknown`, `too-large`) and a `message`; `warnings` for a catalog source that could not be read; `planToken` (single use, 5 minutes) when the plan is installable, for `app_install_plan_apply`.",
       pitfalls: [
         "An installed dependency is never updated or descended into; one outside the requested range is a problem, fixed with `app_resync`.",
         "Optional dependencies are listed under `optional`, never installed by the plan.",
@@ -108,6 +108,20 @@ export const appToolDoc = defineToolFamilyDoc({
         "A catalog that could only be read from an old copy (it was unreachable) is never installed from: an installed app is `kept` with `catalog-stale`, a missing one is an error. A catalog package is checked before anything is written: it must declare the id asked for and must not land in the folder of another installed app. With `catalogUrl`, only that catalog is read. A build runs only when updating a git app that was installed with its build agreed, as `app_resync` does; a new install never builds.",
       ],
       aip: [53],
+    },
+    app_install_plan_apply: {
+      effect: "write",
+      examples: [
+        { label: "Install a plan", args: { planToken: "<planToken of app_install_plan>" }, outcome: "Installs the plan's apps in order, dependencies first, and returns `{ installed, skipped }`." },
+      ],
+      returns: "`installed[]` (appId, version, dir, dataDir) and `skipped[]` (installed since the plan was computed, at the planned version). An error names the failing step and carries `rolledBack`; `rollbackIncomplete` (app and reason) when a removal itself failed, which lists that app and the apps left installed because of it; and `dataKept`, `stateKept` for folders left in place (a data folder is removed only when it was known not to exist before its step). `setAside` (on success or failure) lists folders of an earlier installation that were set aside and are still there, with their paths.",
+      pitfalls: [
+        "The token is single use and lasts 5 minutes; an unknown, used or expired token needs a new `app_install_plan`. An app installed in the meantime at another version makes the plan out of date (`plan-stale`) and nothing is installed.",
+        "A downloaded package whose folder under the apps folder already exists (`app_uninstall` leaves it) is set aside under a `.old-` name if its `APP.md` names the same app and no data lies inside it, and deleted only once the whole plan succeeded; if a step fails, it is put back. Another app's folder, an unreadable one, or one holding the data is refused untouched, with its path. A step whose `APP.md` needs a plan app outside the range it asks for fails.",
+        "If a step fails, the apps this call installed are removed again in reverse order, never an app installed before the call; a local directory step loses its record, never its folder. If one removal fails, the rollback stops there and the apps installed before it stay, since it may need them.",
+        "Only the requested app may build, and only from git with `allowBuild: true`. Setup, secrets and service exposure are separate steps with their own agreement. Not available to a session of an app.",
+        "The lock only serializes `app_install_plan_apply` calls: a concurrent `app_install`, `app_resync`, `app_uninstall` or `app_data_*` is not held off while a plan is applied or rolled back.",
+      ],
     },
     app_resync: {
       effect: "write",
