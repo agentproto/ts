@@ -676,6 +676,22 @@ async function withOrigin(repo: string): Promise<string> {
 }
 
 describe("branch gc — ref kinds and holds", () => {
+  it("canary/* branches (local, remote and orphan) are never planned", async () => {
+    const repo = await makeRepo()
+    await withOrigin(repo)
+    await branchWith(repo, "canary/main-12-26", { "c.txt": "c\n" })
+    await execGit(repo, ["merge", "-q", "--ff-only", "canary/main-12-26"])
+    await execGit(repo, ["push", "-q", "origin", "canary/main-12-26"])
+    await execGit(repo, ["fetch", "-q", "origin"])
+    await execGit(repo, ["update-ref", "refs/remotes/gone/canary/base-4b52ce7c27", await sha(repo, "main")])
+    await branchWith(repo, "feat/ordinary", { "o.txt": "o\n" })
+    await execGit(repo, ["merge", "-q", "--ff-only", "feat/ordinary"])
+
+    const p = await plan(repo, { base: "origin/main" })
+    expect(p.entries.some((e) => e.name.includes("canary/"))).toBe(false)
+    expect(p.entries.some((e) => e.name === "feat/ordinary")).toBe(true)
+  })
+
   it("orphan namespace: refs of a removed remote are classified; only-copy is reported", async () => {
     const repo = await makeRepo()
     const merged = await branchWith(repo, "tmp-merged", { "m.txt": "m\n" })

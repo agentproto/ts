@@ -80,7 +80,8 @@ export interface WorktreeGcPlanEntryView {
   reclaimReason?: WorktreeGcReclaimReason
   /**
    * Set only when `class === "hold"`: WHY it held — `live-session-cwd`
-   * (its path is or contains a live session's cwd), `recent-activity`
+   * (its path is or contains a live session's cwd), `canary-branch`
+   * (it is on a read-only `canary/*` CI branch, never touched), `recent-activity`
    * (its own git index was written within the active window, so someone is
    * working in it right now) or `classify-failed` (the plan could not read
    * it: a git/forge call failed or ran past the per-worktree deadline; see
@@ -151,7 +152,7 @@ export interface WorktreeGcOutcomeView {
   to?: WorktreeGcClass
   /**
    * Set when the entry was held (or refused at apply time) because of a
-   * specific hold reason — `live-session-cwd` or `recent-activity` (the
+   * specific hold reason — `live-session-cwd`, `canary-branch` or `recent-activity` (the
    * worktree's own git index was written within the active window).
    */
   holdReason?: string

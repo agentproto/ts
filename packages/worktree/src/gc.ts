@@ -59,6 +59,7 @@
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { runTool } from "@agentproto/driver"
+import { isCanaryBranch } from "./canary.js"
 import { classifyTipAgainstBase, type BranchVerdictStore } from "./branch-gc.js"
 import { execArgv, execGit, withExecDeadline } from "./exec.js"
 import { cleanupWorktreeTool } from "./tools/index.js"
@@ -261,7 +262,7 @@ export function resolveGcNoise(noisePaths: readonly string[] | undefined): {
  * `PlanGcInput.worktreeTimeoutMs`); `GcPlanEntry.holdDetail` says why. A
  * worktree nobody could classify is never removed.
  */
-export type GcHoldReason = "live-session-cwd" | "recent-activity" | "classify-failed"
+export type GcHoldReason = "live-session-cwd" | "canary-branch" | "recent-activity" | "classify-failed"
 
 /**
  * `true` iff `worktreePath` itself, or a subdirectory of it, is named by
@@ -734,8 +735,9 @@ export interface GcPlanEntry {
    * `true` only for a linked worktree `git worktree list --porcelain` itself
    * already marked `prunable` — its working directory is gone, so none of
    * `classify`'s three axes were computed (no git command was ever run
-   * against the dead path). Always paired with `class: "reclaim"` and
-   * `reclaimReason: "prunable"` — see "prunable reclaim" below `toPlanEntry`.
+   * against the dead path). Paired with `class: "reclaim"` and
+   * `reclaimReason: "prunable"`, or with `class: "hold"` and a `holdReason`
+   * when the worktree is on a protected `canary/*` branch — see "prunable reclaim" below `toPlanEntry`.
    */
   prunable?: boolean
 }
@@ -1055,6 +1057,9 @@ function makePrunablePlanEntry(worktree: GitWorktreeRef, protectedPaths: readonl
   if (isProtectedPath(worktree.path, protectedPaths)) {
     return { path: worktree.path, branch: worktree.branch, head: worktree.head, class: "hold", holdReason: "live-session-cwd" }
   }
+  if (isCanaryBranch(worktree.branch)) {
+    return { path: worktree.path, branch: worktree.branch, head: worktree.head, class: "hold", holdReason: "canary-branch", prunable: true }
+  }
   return {
     path: worktree.path,
     branch: worktree.branch,
@@ -1080,6 +1085,7 @@ function makePrunablePlanEntry(worktree: GitWorktreeRef, protectedPaths: readonl
 async function reclaimPrunable(entry: GcPlanEntry, options: ApplyGcOptions): Promise<GcApplyOutcome> {
   const fresh = await listGitWorktrees(options.repoRoot)
   const stillThere = fresh.find((w) => w.path === entry.path)
+  if (stillThere && isCanaryBranch(stillThere.branch)) return canaryRefusal({ ...entry, branch: stillThere.branch })
   if (stillThere && !stillThere.prunable) {
     return { path: entry.path, branch: stillThere.branch, result: "aborted-reclassified", from: "reclaim", to: "hold" }
   }
@@ -1123,6 +1129,8 @@ async function toPlanEntry(
   if (isProtectedPath(worktree.path, protectedPaths)) {
     return { ...entry, class: "hold", holdReason: "live-session-cwd" }
   }
+  // canary/* is read-only CI evidence: a worktree on it is never reclaimed.
+  if (isCanaryBranch(worktree.branch)) return { ...entry, class: "hold", holdReason: "canary-branch" }
   // Recent activity wins before classification even runs — it can only ever
   // hold, so there is no point paying the dep-bump/in-base git spawns for a
   // worktree that isn't leaving either way (same shape as the protectedPaths
@@ -1527,6 +1535,11 @@ function staleSincePlan(entry: Pick<GcPlanEntry, "branch" | "head" | "indexMtime
   return null
 }
 
+function canaryRefusal(entry: GcPlanEntry): GcApplyOutcome {
+  if (entry.class === "hold") return { path: entry.path, branch: entry.branch, result: "held", holdReason: "canary-branch" }
+  return { path: entry.path, branch: entry.branch, result: "aborted-reclassified", from: entry.class, to: "hold", holdReason: "canary-branch" }
+}
+
 async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<GcApplyOutcome> {
   // Layer 2's own layer 2: re-checked first, ahead of every other branch
   // below (orphan or linked, whatever the plan's stale `class` says) — a
@@ -1546,6 +1559,9 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
       holdReason: "live-session-cwd",
     }
   }
+  // canary/* is read-only CI evidence: whatever the (possibly stale or
+  // transported) plan says, apply never reclaims, salvages or removes it.
+  if (isCanaryBranch(entry.branch)) return canaryRefusal(entry)
   // Orphan entries never go through `findWorktree`/`computeWorktreeStatus`
   // below — those assume `git worktree list` still knows about the entry,
   // which is exactly what an orphan means it doesn't. See "orphan reclaim"
@@ -1590,6 +1606,8 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   if (!fresh) {
     return { path: entry.path, branch: entry.branch, result: "aborted-vanished" }
   }
+  // The worktree may have flipped onto a canary branch since the plan.
+  if (isCanaryBranch(fresh.branch)) return canaryRefusal({ ...entry, branch: fresh.branch })
   const status = await computeWorktreeStatus({
     repoRoot: options.repoRoot,
     repoName: options.repoName,

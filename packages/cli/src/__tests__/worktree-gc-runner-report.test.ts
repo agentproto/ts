@@ -233,4 +233,19 @@ describe("worktree_gc dry run → maintain report", () => {
       .find(e => e.path === path)
     expect(ungatedEntry?.class).toBe("reclaim")
   })
+
+  it("projects a prunable worktree on a canary/* branch as a hold instead of throwing", async () => {
+    const { repo } = await makeRepoWithLinkedWorktrees()
+    const pool = realpathSync(await mkdtemp(join(tmpdir(), "wt-gc-canary-pool-")))
+    cleanupPaths.push(pool)
+    const gone = join(pool, "canary-gone")
+    git(repo, "worktree", "add", "-q", "-b", "canary/main-12-26", gone)
+    await rm(gone, { recursive: true, force: true })
+
+    const result = await makeWorktreeGcRunner()({
+      repoRoot: repo, apply: false, salvageDirty: false, includeDetached: false, protectedPaths: [],
+    })
+    const plan = (result as { plan: Array<{ path: string; class: string; holdReason?: string; prunable?: boolean }> }).plan
+    expect(plan.find(e => e.path === gone)).toMatchObject({ class: "hold", holdReason: "canary-branch", prunable: true })
+  })
 })

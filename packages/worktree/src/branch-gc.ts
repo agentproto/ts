@@ -145,6 +145,7 @@ import semver from "semver"
 import { z } from "zod"
 import { execArgv, type ExecResult } from "./exec.js"
 import type { ForgeClient, ForgePullRequestFacts } from "./forge.js"
+import { isCanaryBranch } from "./canary.js"
 import { listGitWorktrees } from "./status.js"
 import { repoLabel } from "./services/context.js"
 
@@ -1184,6 +1185,8 @@ async function listBranchRefs(repoRoot: string, remote: string | null, remotes: 
       }
     }
     if (entry.name === "HEAD" || entry.name.endsWith("/HEAD")) continue
+    // canary/* is read-only CI evidence: never listed, so never planned or deleted.
+    if (isCanaryBranch(ref)) continue
     refs.push(entry)
   }
   return { refs, otherRemoteRefs }
@@ -4002,7 +4005,7 @@ async function refsNamed(repoRoot: string, name: string): Promise<Array<{ ref: s
       ref === `refs/heads/${name}` ||
       ref === `refs/remotes/${name}` ||
       (ref.startsWith("refs/remotes/") && ref.slice("refs/remotes/".length).replace(/^[^/]+\//, "") === name)
-    if (matches) hits.push({ ref, sha })
+    if (matches && !isCanaryBranch(ref)) hits.push({ ref, sha })
   }
   return hits
 }
