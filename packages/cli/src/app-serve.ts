@@ -1040,7 +1040,7 @@ export function buildBridgeScript(route: string): string {
 }
 
 /** The bridge policy from `--host` and `--allow-origin` (plus the host's `AGENTPROTO_PUBLIC_URL`). */
-function resolveBridgePolicy(listenHost: string, allowOrigin: readonly string[] | undefined): BridgeOriginPolicy | { error: string } {
+export function resolveBridgePolicy(listenHost: string, allowOrigin: readonly string[] | undefined): BridgeOriginPolicy | { error: string } {
   const parsed = parseAllowOrigins(allowOrigin ?? [])
   if ("error" in parsed) return parsed
   const pub = publicUrlOrigin()

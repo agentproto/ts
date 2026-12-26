@@ -13,6 +13,7 @@ import { describe, it, expect, afterEach, vi } from "vitest"
 import { mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
+import { request as httpRequest } from "node:http"
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { runAppDev, bindBridgeServer } from "../app-dev.js"
@@ -83,10 +84,28 @@ async function writeArgvRecordingDevScript(appDir: string, marker: string): Prom
   await writeUiPackage(appDir, { dev: `node ${JSON.stringify(scriptPath)}` })
 }
 
+/** A raw request, so the test sets Origin and Host like a browser would. */
+function rawRequest(
+  port: number,
+  method: string,
+  path: string,
+  headers: Record<string, string>,
+  body?: string,
+): Promise<{ status: number; headers: Record<string, string | string[] | undefined> }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const req = httpRequest({ host: "127.0.0.1", port, method, path, headers: { connection: "close", ...headers } }, res => {
+      res.resume()
+      res.on("end", () => resolvePromise({ status: res.statusCode ?? 0, headers: res.headers }))
+    })
+    req.on("error", rejectPromise)
+    req.end(body)
+  })
+}
+
 // ── bindBridgeServer: HTTP plumbing, no live daemon ────────────────────────
 
 describe("bindBridgeServer", () => {
-  it("forwards POST /__agentproto/tool-call through the client and sets CORS headers", async () => {
+  it("forwards POST /__agentproto/tool-call through the client (no Origin: a script, no CORS header)", async () => {
     const fakeClient = {
       callTool: (params: { name: string; arguments?: unknown }) =>
         Promise.resolve({ content: [{ type: "text", text: `ran ${params.name}` }] }),
@@ -100,7 +119,7 @@ describe("bindBridgeServer", () => {
         body: JSON.stringify({ name: "some_tool", args: {} }),
       })
       expect(res.status).toBe(200)
-      expect(res.headers.get("access-control-allow-origin")).toBe("*")
+      expect(res.headers.get("access-control-allow-origin")).toBeNull()
       const body = await res.json()
       expect(body).toEqual({ content: [{ type: "text", text: "ran some_tool" }] })
     } finally {
@@ -108,16 +127,66 @@ describe("bindBridgeServer", () => {
     }
   })
 
-  it("answers OPTIONS preflight with CORS headers and 204", async () => {
+  it("answers the preflight of a loopback page with its own origin and 204", async () => {
     const getClient = () => Promise.reject(new Error("unused"))
     const bridge = await bindBridgeServer(0, getClient)
     try {
-      const res = await fetch(`http://127.0.0.1:${bridge.port}${TOOL_CALL_PATH}`, {
-        method: "OPTIONS",
-      })
-      expect(res.status).toBe(204)
-      expect(res.headers.get("access-control-allow-origin")).toBe("*")
-      expect(res.headers.get("access-control-allow-methods")).toContain("POST")
+      const r = await rawRequest(bridge.port, "OPTIONS", TOOL_CALL_PATH, { origin: "http://localhost:5173" })
+      expect(r.status).toBe(204)
+      expect(r.headers["access-control-allow-origin"]).toBe("http://localhost:5173")
+      expect(String(r.headers["access-control-allow-methods"])).toContain("POST")
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it("accepts the Vite page (a loopback origin) and refuses any other origin, null included, without calling a tool", async () => {
+    let calls = 0
+    const getClient = () => {
+      calls += 1
+      return Promise.resolve({
+        callTool: () => Promise.resolve({ content: [{ type: "text", text: "ran" }] }),
+      } as unknown as Client)
+    }
+    const bridge = await bindBridgeServer(0, getClient)
+    const body = JSON.stringify({ name: "some_tool", args: {} })
+    try {
+      const ok = await rawRequest(bridge.port, "POST", TOOL_CALL_PATH, { origin: "http://localhost:5173", "content-type": "application/json" }, body)
+      expect(ok.status).toBe(200)
+      expect(ok.headers["access-control-allow-origin"]).toBe("http://localhost:5173")
+      expect(calls).toBe(1)
+      for (const origin of ["https://evil.example", "null", "file://", "http://127.0.0.1.evil.example"]) {
+        const r = await rawRequest(bridge.port, "POST", TOOL_CALL_PATH, { origin, "content-type": "application/json" }, body)
+        expect(r.status, origin).toBe(403)
+        expect(r.headers["access-control-allow-origin"], origin).toBeUndefined()
+        const pre = await rawRequest(bridge.port, "OPTIONS", TOOL_CALL_PATH, { origin })
+        expect(pre.status, origin).toBe(403)
+      }
+      const rebind = await rawRequest(bridge.port, "POST", TOOL_CALL_PATH, { host: "evil.example", origin: "http://evil.example", "content-type": "application/json" }, body)
+      expect(rebind.status).toBe(403)
+      expect(calls).toBe(1)
+    } finally {
+      await bridge.close()
+    }
+  })
+
+  it("an origin declared with --allow-origin (Vite opened by a network name) is accepted, with its Host", async () => {
+    let calls = 0
+    const getClient = () => {
+      calls += 1
+      return Promise.resolve({ callTool: () => Promise.resolve({ content: [] }) } as unknown as Client)
+    }
+    const bridge = await bindBridgeServer(0, getClient, { listenHost: "127.0.0.1", allowOrigins: ["http://192.168.1.20:5173"] })
+    try {
+      const r = await rawRequest(
+        bridge.port,
+        "POST",
+        TOOL_CALL_PATH,
+        { host: "192.168.1.20:5173", origin: "http://192.168.1.20:5173", "content-type": "application/json" },
+        JSON.stringify({ name: "some_tool" }),
+      )
+      expect(r.status).toBe(200)
+      expect(calls).toBe(1)
     } finally {
       await bridge.close()
     }

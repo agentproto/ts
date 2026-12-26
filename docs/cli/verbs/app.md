@@ -22,7 +22,7 @@ agentproto app serve  [appDir] [--port <n>] [--app <appId>] [--json]
                       [--remote-mcp-url <url>] [--remote-mcp-auth <token>]
                       [--remote-app-id <appId>]
 agentproto app build  <appDir> [--json]
-agentproto app dev    <appDir> [--port <n>] [--json] [-- <viteArgs...>]
+agentproto app dev    <appDir> [--port <n>] [--allow-origin <origin>] [--json] [-- <viteArgs...>]
 agentproto app init   <template> [dir]
 agentproto app validate [dir] [--json]
 ```
@@ -412,8 +412,8 @@ Any other `Origin`, `null` included (a page opened from `file://` sends it),
 is refused, and CORS headers are sent only to an accepted origin. While the
 server listens on loopback, a `Host` that is not a loopback name is refused
 too, unless it is the host of an `--allow-origin`: put a tunnel or a reverse
-proxy in front with `--allow-origin https://its-host`. `app dev` is not
-changed by this.
+proxy in front with `--allow-origin https://its-host`. `app dev` applies the
+same rules to its bridge (see below).
 
 **Beyond loopback, tool calls need a token.** With `--host` set to anything
 other than `127.0.0.1`, `::1` or `localhost`, the static page and its assets
@@ -611,6 +611,14 @@ bridge server's port (default: OS-assigned). The dev server child is spawned
 with `AGENTPROTO_BRIDGE_URL=http://127.0.0.1:<bridgePort>` in its
 environment, so a scaffolded `vite.config.ts` can proxy `/__agentproto` to
 it. Extra args after `--` are forwarded to `<pm> run dev`.
+
+The bridge listens on `127.0.0.1` only and answers the same pages as `app
+serve`: the Vite page is a loopback origin and needs no option, any other
+`Origin` (`null` included) gets 403 before the body is read, and CORS headers
+go to an accepted origin only. When Vite is opened through a network name
+(`-- --host 0.0.0.0` and the machine's address), declare that origin with
+`--allow-origin https://host:port` (repeatable, never `*`); it is then
+accepted as the `Origin` and as the `Host` of a proxied call.
 
 When APP.md declares `ui.port` (the same frontmatter `serve` reads) and no
 `-- <viteArgs>` were passed at all, `dev` appends `--port <declared>` to the
