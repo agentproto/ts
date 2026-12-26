@@ -23,6 +23,8 @@ import { deviceMaySessionRead, deviceRoute } from "../devices/access-http.js"
 import { extractDeviceToken } from "../devices/access.js"
 import { isAppUiShellRequest } from "../http/http-app-ui.js"
 import { CREDENTIAL_RELAY_PATH } from "../accounts/credential-relay.js"
+import { matchOwnerOpenRoute, OWNER_TOOL_CALL_RE } from "../http/owner-open-paths.js"
+import { OWNER_KEY_HEADER } from "../apps/owner-opening/header.js"
 import { PARENT_RELAY_PATH } from "../orchestration/parent-relay.js"
 
 export interface OpenRoute {
@@ -35,10 +37,12 @@ export interface OpenRoute {
 
 let linkKeyPath: string | undefined
 let sandboxRequest: ((req: IncomingMessage) => boolean) | undefined
+let ownerKeyLive: ((req: IncomingMessage, path: string) => boolean) | undefined
 
 /** The host's link-session key file, and the probe that tells a request of the MCP App sandbox origins. */
-export function configureOpenRoutes(opts: { appLinkKeyPath?: string | undefined; sandbox?: (req: IncomingMessage) => boolean }): void {
+export function configureOpenRoutes(opts: { appLinkKeyPath?: string | undefined; sandbox?: (req: IncomingMessage) => boolean; ownerKeyLive?: (req: IncomingMessage, path: string) => boolean }): void {
   linkKeyPath = opts.appLinkKeyPath
+  ownerKeyLive = opts.ownerKeyLive
   sandboxRequest = opts.sandbox
 }
 
@@ -112,6 +116,8 @@ export const OPEN_ROUTES: readonly OpenRoute[] = [
   { id: "panel-grant-read", reason: "the approvals panel's own-host reads of the rules and drafts: their handlers (rules-read/route.ts, rules-draft/route.ts) require the panel's read grant, checked here as valid and unspent", match: (r, m, p) => (m === "GET" || m === "HEAD") && (p === RULES_PATH || p === RULES_PREVIEW_PATH || p === RULES_DRAFT_PATH) && panelGrantValid(r, p === RULES_PATH) },
   { id: "panel-grant-post", reason: "the approvals panel's draft calls: the handler (rules-draft/route.ts) requires the panel's read token, checked here as valid", match: (r, m, p) => m === "POST" && RULES_DRAFT_PATHS.includes(p) && panelGrantValid(r, false) },
   { id: "link-session-approval-read", reason: "a link session reads one approval, or its files, when the id asked for is the one the link names (the approvals handler checks it again); the inbox and the rules are not this route", match: (r, m, p) => (m === "GET" || m === "HEAD") && approvalOfLink(r, m === "HEAD" ? "GET" : m, p) },
+  { id: "owner-opening-entry", reason: "the owner opening's entry page and its two POSTs: the page names no state and no secret; the POSTs check the same origin, the rate limit, a signed Telegram proof or a single-use code, and the owner list (routes/owner-opening.ts)", match: (_r, m, p) => matchOwnerOpenRoute(m, p) !== undefined },
+  { id: "owner-key-tool-call", reason: "an app tool call carrying an owner session key that is live for that very app (the route checks the key and the owner's access again on every call, and opens no tool yet)", match: (r, m, p) => m === "POST" && OWNER_TOOL_CALL_RE.test(p) && typeof r.headers[OWNER_KEY_HEADER] === "string" && ownerKeyLive?.(r, p) === true },
 ]
 
 /** The id of the open route this request is, when it is one. Never throws: a probe that fails leaves the route closed. */

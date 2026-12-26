@@ -23,6 +23,8 @@ export const APP_ROUTES: Readonly<Record<string, RouteClass>> = {
   "/apps/*/external-blob": { how: "edge", note: "the same rule, and a GET needs same-origin" },
   "/apps/*/(tool-call|link-auth|external-blob": { how: "edge", note: "the three acting routes named together where a device token is refused on them; each one is classified on its own above" },
   "/apps/*/device-grant/(request|exchange|revoke": { how: "edge", note: "the three device-grant POSTs: on the app's own host only, from its own origin; refused on the usual host, and for an app not served on its own origin" },
+  "/apps/*/open/telegram(?:/*": { how: "edge", note: "the entry page of the owner opening (GET): not a route the edge lists, so refused under an isolated app on both hosts; on the usual host it names no app's data and does not say whether the app exists" },
+  "/apps/*/open/telegram/(exchange|key": { how: "edge", note: "the two POSTs of the owner opening (proof to code, code to key): not routes the edge lists, so refused under an isolated app on both hosts; each judges the app itself, after the proof is accepted" },
   "/apps/*/apply": { how: "edge", note: "not a route the edge lists: refused under an isolated app on both hosts" },
   "/apps/[^/]+/apply": { how: "edge", note: "the same route, as the server matches it" },
   "/apps/*/setup/steps/*": { how: "edge", note: "the host-served field of a secret setup step: not a route the edge lists, so refused under an isolated app on both hosts; the value goes only to the slot the step declares" },

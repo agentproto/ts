@@ -1,0 +1,213 @@
+/**
+ * AIP-53 "Owner opening from a messaging client" — the identity part. The host proves WHO opens an app (a Telegram Mini App proof checked
+ * with Telegram's public key), checks that the account is on the owner list and the app may be opened, and hands out a key that is
+ * re-checked on every call. What a key may call is decided elsewhere (`ownerOpensTool`, which opens nothing yet).
+ *
+ * The flow, each step refusing on its own:
+ *   exchange: proof -> code   (single use, 60 s, bound to the app; the proof is bound to the first app it opens)
+ *   redeem:   code  -> key    (opaque, 12 h at most, memory only, one app and one account)
+ *   call:     key + tool-call -> the checks again, then `ownerOpensTool`
+ * The key is a kind of its own, carried in its own header (`OWNER_KEY_HEADER`), never as a bearer: it is not a link-session token, a device
+ * token or an operator bearer, and the one route that reads it is `POST /apps/:appId/tool-call`.
+ */
+
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import type { KeyObject } from "node:crypto"
+
+import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
+import { verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
+import { readOwnerOpeningFromConfig, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
+import { newSecret, ProofBindings, RateLimiter, SecretTable } from "./stores.js"
+
+export { OWNER_KEY_HEADER } from "./header.js"
+export const CODE_TTL_MS = 60_000
+export const KEY_TTL_MS = 12 * 60 * 60_000
+const CODE_PREFIX = "aoc_"
+const KEY_PREFIX = "aok_"
+
+/** Why an access is refused. Never shown as such to a caller that has not proved the account (see `publicExchangeError`). */
+export type AccessRefusal = "switch_off" | "not_listed" | "app_unknown" | "app_closed" | "remote_denied" | "app_isolated"
+
+export interface OwnerAuditEntry {
+  ok: boolean
+  /** `page`, `exchange`, `key`, `call`. */
+  route: string
+  appId?: string
+  telegramUserId?: string
+  /** A fixed word, never a proof, a code or a key. */
+  reason?: string
+  ip?: string
+}
+export type OwnerAuditLogger = (entry: OwnerAuditEntry) => void
+
+/** One structured line per opening and per refusal, like `defaultAppLinkAuthLogger`. The app id is printed only when it is a plain id (it comes from the URL). */
+export function defaultOwnerAuditLogger(entry: OwnerAuditEntry): void {
+  const appId = entry.appId !== undefined && /^[a-z0-9@][a-z0-9._/-]{0,127}$/.test(entry.appId) ? entry.appId : entry.appId === undefined ? "(none)" : "(unprintable)"
+  console.error(
+    `owner-opening: ${entry.ok ? "ok" : "denied"} route=${entry.route} appId=${appId} telegramUserId=${entry.telegramUserId ?? "(none)"} ` +
+      `ip=${/^[0-9a-fA-F:.]{1,45}$/.test(entry.ip ?? "") ? entry.ip : "(unknown)"}${entry.reason ? ` reason=${entry.reason}` : ""}`,
+  )
+}
+
+export interface OwnerOpeningRegistry {
+  getApp(appId: string): { access?: { remote?: boolean } } | undefined
+}
+
+export interface OwnerOpeningDeps {
+  registry: OwnerOpeningRegistry
+  /** The apps served on their own origin; read at each check. */
+  isolation?: () => IsolationInput | undefined
+  /** Default: the live configuration. */
+  readSetting?: OwnerOpeningReader
+  now?: () => number
+  audit?: OwnerAuditLogger
+  /** Test seam: only code that builds the service can set it; no setting or environment variable reaches it. */
+  telegramPublicKey?: KeyObject
+  /** Per client and overall, per minute. Default 20 and 120. */
+  postLimits?: { perClient: number; overall: number }
+}
+
+export type ExchangeResult =
+  | { ok: true; code: string; expiresAtMs: number; appId: string }
+  | { ok: false; error: "proof_invalid" | "no_access" | "app_unknown" | "app_refused" | "proof_bound" | "busy" }
+
+export type RedeemResult =
+  | { ok: true; key: string; expiresAtMs: number; appId: string }
+  | { ok: false; error: "code_invalid" | "access_withdrawn" }
+
+export type KeyCheck =
+  | { ok: true; appId: string; telegramUserId: string }
+  | { ok: false; status: 401 | 403; error: "owner_key_expired" | "owner_key_wrong_app" | "owner_access_withdrawn" }
+
+export interface OwnerOpening {
+  exchange(initData: string, appId: string, ip: string | undefined): Promise<ExchangeResult>
+  redeem(code: string, appId: string, ip: string | undefined): Promise<RedeemResult>
+  /** Synchronous: is this a key the daemon issued for this app and not expired? Used by the tunnel gate, which cannot wait. */
+  keyLive(key: string, appId: string): boolean
+  /** The full per-call check: the key, then everything that can withdraw access, read afresh. */
+  checkKey(key: string, appId: string): Promise<KeyCheck>
+  audit: OwnerAuditLogger
+  postLimiter: RateLimiter
+  pageLimiter: RateLimiter
+  now(): number
+}
+
+/** The ONE decision "is this tool open to the owner". Nothing is open yet: the next change fills it in. */
+export function ownerOpensTool(_appId: string, _tool: string, _args: Record<string, unknown>): boolean {
+  return false
+}
+
+export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
+  const now = deps.now ?? Date.now
+  const audit = deps.audit ?? defaultOwnerAuditLogger
+  const reader = deps.readSetting ?? readOwnerOpeningFromConfig
+  /** A reader that fails reads as "invalid", which closes every check. */
+  const readSetting = async (): Promise<OwnerOpeningSetting> => {
+    try {
+      return await reader()
+    } catch {
+      return { state: "invalid", reason: "the setting cannot be read" }
+    }
+  }
+  const bindings = new ProofBindings()
+  const codes = new SecretTable(512)
+  const keys = new SecretTable(1024)
+  const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20, deps.postLimits?.overall ?? 120)
+  const pageLimiter = new RateLimiter(120, 1200)
+
+  /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once the setting is read. */
+  function evaluate(setting: OwnerOpeningSetting, telegramUserId: string, appIdIn: string): { ok: true; appId: string } | { ok: false; refusal: AccessRefusal } {
+    if (setting.state !== "on" || setting.telegramIds.length === 0 || setting.telegramBotIds.length === 0) return { ok: false, refusal: "switch_off" }
+    if (!setting.telegramIds.includes(telegramUserId)) return { ok: false, refusal: "not_listed" }
+    const appId = resolveInstalledAppId(deps.registry, appIdIn)
+    const app = appId === undefined ? undefined : deps.registry.getApp(appId)
+    if (appId === undefined || app === undefined) return { ok: false, refusal: "app_unknown" }
+    if (setting.closedApps.some(closed => isSameApp(closed, appId))) return { ok: false, refusal: "app_closed" }
+    if (app.access?.remote === false) return { ok: false, refusal: "remote_denied" }
+    // An isolated app is served on this machine only; a setting that cannot be read closes every app.
+    if (isolatedTargetOf(deps.isolation?.(), appId) !== undefined) return { ok: false, refusal: "app_isolated" }
+    return { ok: true, appId }
+  }
+
+  async function exchange(initData: string, appIdIn: string, ip: string | undefined): Promise<ExchangeResult> {
+    const base = { route: "exchange", appId: appIdIn, ...(ip ? { ip } : {}) }
+    const refuse = (error: Extract<ExchangeResult, { ok: false }>["error"], reason: string, telegramUserId?: string): ExchangeResult => {
+      audit({ ok: false, ...base, ...(telegramUserId ? { telegramUserId } : {}), reason })
+      return { ok: false, error }
+    }
+    const setting = await readSetting()
+    // Switched off, empty or unreadable: the same answer for any proof and any app, whatever exists.
+    if (setting.state !== "on" || setting.telegramIds.length === 0 || setting.telegramBotIds.length === 0) return refuse("no_access", "switch_off")
+    const nowMs = now()
+    const proof = verifyTelegramProof(initData, { botIds: setting.telegramBotIds, nowMs, ...(deps.telegramPublicKey ? { publicKey: deps.telegramPublicKey } : {}) })
+    if (!proof.ok) return refuse("proof_invalid", `proof_${proof.error}`)
+    // From here to the code, nothing awaits: two exchanges for two apps cannot both win with one proof.
+    const verdict = evaluate(setting, proof.userId, appIdIn)
+    if (!verdict.ok) {
+      // The proof is accepted (authentic, fresh, for an accepted bot) once the account is listed: only then may the answer tell an unknown app from a refused one.
+      if (verdict.refusal === "switch_off" || verdict.refusal === "not_listed") return refuse("no_access", verdict.refusal, proof.userId)
+      return refuse(verdict.refusal === "app_unknown" ? "app_unknown" : "app_refused", verdict.refusal, proof.userId)
+    }
+    const bound = bindings.bind(proof.proofHash, verdict.appId, proof.expiresAtMs, nowMs)
+    if (bound === "other_app") return refuse("proof_bound", "proof_bound_to_other_app", proof.userId)
+    if (bound === "full") return refuse("busy", "binding_table_full", proof.userId)
+    const code = newSecret(CODE_PREFIX)
+    const expiresAtMs = nowMs + CODE_TTL_MS
+    codes.put(code, { appId: verdict.appId, telegramUserId: proof.userId, expiresAtMs }, nowMs)
+    audit({ ok: true, ...base, appId: verdict.appId, telegramUserId: proof.userId })
+    return { ok: true, code, expiresAtMs, appId: verdict.appId }
+  }
+
+  async function redeem(code: string, appIdIn: string, ip: string | undefined): Promise<RedeemResult> {
+    const base = { route: "key", appId: appIdIn, ...(ip ? { ip } : {}) }
+    const nowMs = now()
+    // Single use: taken out before anything else is judged, so a refused attempt burns the code too.
+    const grant = codes.take(code, nowMs)
+    if (grant === undefined) {
+      audit({ ok: false, ...base, reason: "code_unknown_or_used_or_expired" })
+      return { ok: false, error: "code_invalid" }
+    }
+    const resolved = resolveInstalledAppId(deps.registry, appIdIn)
+    if (resolved === undefined || !isSameApp(resolved, grant.appId)) {
+      audit({ ok: false, ...base, telegramUserId: grant.telegramUserId, reason: "code_for_another_app" })
+      return { ok: false, error: "code_invalid" }
+    }
+    const setting = await readSetting()
+    const verdict = evaluate(setting, grant.telegramUserId, grant.appId)
+    if (!verdict.ok) {
+      audit({ ok: false, ...base, telegramUserId: grant.telegramUserId, reason: verdict.refusal })
+      return { ok: false, error: "access_withdrawn" }
+    }
+    const key = newSecret(KEY_PREFIX)
+    const expiresAtMs = now() + KEY_TTL_MS
+    keys.put(key, { appId: verdict.appId, telegramUserId: grant.telegramUserId, expiresAtMs }, nowMs)
+    audit({ ok: true, ...base, appId: verdict.appId, telegramUserId: grant.telegramUserId })
+    return { ok: true, key, expiresAtMs, appId: verdict.appId }
+  }
+
+  const sameAppAs = (granted: string, routeApp: string): boolean => {
+    const resolved = resolveInstalledAppId(deps.registry, routeApp)
+    return resolved !== undefined ? isSameApp(granted, resolved) : isSameApp(granted, routeApp)
+  }
+
+  return {
+    exchange,
+    redeem,
+    keyLive: (key, appId) => {
+      const g = keys.get(key, now())
+      return g !== undefined && sameAppAs(g.appId, appId)
+    },
+    async checkKey(key, appId) {
+      const grant = keys.get(key, now())
+      if (grant === undefined) return { ok: false, status: 401, error: "owner_key_expired" }
+      if (!sameAppAs(grant.appId, appId)) return { ok: false, status: 403, error: "owner_key_wrong_app" }
+      const verdict = evaluate(await readSetting(), grant.telegramUserId, grant.appId)
+      if (!verdict.ok) return { ok: false, status: 403, error: "owner_access_withdrawn" }
+      return { ok: true, appId: verdict.appId, telegramUserId: grant.telegramUserId }
+    },
+    audit,
+    postLimiter,
+    pageLimiter,
+    now,
+  }
+}

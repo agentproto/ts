@@ -15,6 +15,7 @@
  *     on the app's own host only); its tool routes refuse any `Origin` but its own
  *     and, with no `Origin`, accept only a proven operator (`kind === "operator"` of `operator-proof/caller.ts`: not a claim, an anonymous call,
  *     a session, a scope or a paired device); from a tunnel or a proxy nothing of it is served;
+ *     (`/open/telegram…`, the owner opening, is not in that list: for an isolated app it is refused on both hosts, as the owner opening refuses an isolated app);
  *  6. anything else goes on to CORS, then `validateHost`, then `guardBrowserOrigin`, exactly as before.
  * `validateHost`, `guardBrowserOrigin` and `approvals.webOrigins` are not widened: the origin of such an app is never allowlisted, so it cannot
  * sign a decision, and a host that is not in the table is still refused by `validateHost`.
@@ -306,7 +307,7 @@ export function serveEdge(req: IncomingMessage, res: ServerResponse, mcpSandbox:
   const url = req.url ?? "/"
   const path = url.split("?")[0] ?? "/"
   const prefixes = appPrefixes(path)
-  const appRoute = prefixes.length > 0 && /\/(ui|manifest\.webmanifest|icons|tool-call|link-auth|external-blob|device-grant)(\/|$)/.test(path)
+  const appRoute = prefixes.length > 0 && /\/(ui|manifest\.webmanifest|icons|tool-call|link-auth|external-blob|device-grant|open)(\/|$)/.test(path)
   // The read a panel makes on its own host is refused the same way while the setting cannot be read (only on a `*.localhost` name: the usual host is not asked).
   if (iso.invalid !== undefined && (appRoute || (onLocalhostName(req) && isPanelReadPath(iso, path)))) {
     return refuse(res, 503, "apps_isolated_setting_invalid", `the setting apps.isolated is not valid, so apps are not served: ${iso.invalid}`, { setting: "apps.isolated" })

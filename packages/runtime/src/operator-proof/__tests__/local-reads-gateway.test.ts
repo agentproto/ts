@@ -71,7 +71,7 @@ describe("what is a read, what is unclassified", () => {
     expect(OPEN_ROUTES.map(r => r.id)).toEqual([
       "health", "app-ui-shell", "inbound-endpoint", "device-pairing", "link-auth", "device-grant", "parent-relay", "credential-relay",
       "device-token-tool-call", "link-session-tool-call", "app-operator-right", "device-token-session-read", "link-session-read", "mcp-sandbox-origin", "panel-grant-read", "panel-grant-post",
-      "link-session-approval-read",
+      "link-session-approval-read", "owner-opening-entry", "owner-key-tool-call",
     ])
     for (const r of OPEN_ROUTES) expect(r.reason.length, r.id).toBeGreaterThan(20)
   })

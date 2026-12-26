@@ -76,6 +76,7 @@ export interface PageCallCounter {
 const DOORS: ReadonlyArray<{ re: RegExp; method: string }> = [
   { re: /^\/apps\/(.+)\/tool-call$/, method: "POST" },
   { re: /^\/apps\/(.+)\/link-auth$/, method: "POST" },
+  { re: /^\/apps\/(.+?)\/open\/telegram\/(?:exchange|key)$/, method: "POST" },
   { re: /^\/apps\/(.+)\/external-blob$/, method: "GET" },
 ]
 const emptyTotals = (): Record<PageCallKind, number> => ({ same: 0, other: 0, unknown: 0, "non-browser": 0 })

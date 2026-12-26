@@ -256,6 +256,30 @@ daemon log. Not settable through `config_set`. Other operator `apps.*` keys are
 documented with the pages they affect, such as [`agentproto app`](../verbs/app.md)
 and [`agentproto mcp-app`](../verbs/mcp-app.md).
 
+### `apps.ownerOpening: object`
+
+Operator-only: hand-edit this file. Applied hot: the daemon reads it again at
+every check, so removing an id or switching it off acts at once, even on a page
+that is already open. It decides who may open an installed app's screen from a
+messaging client (AIP-53, "Owner opening from a messaging client"):
+
+| Field            | Type     | Meaning                                                                              |
+| ---------------- | -------- | ------------------------------------------------------------------------------------ |
+| `enabled`        | boolean  | The one switch. Off unless it is `true`.                                             |
+| `telegramIds`    | string[] | Telegram account ids (digits) that may open. Empty: nobody.                          |
+| `telegramBotIds` | string[] | Ids of the bots whose Mini App proof is accepted (digits, not secret).               |
+| `closedApps`     | string[] | App ids that are never opened this way.                                              |
+
+The proof is the Ed25519 `signature` of the Mini App `initData`, checked with
+Telegram's public key and the bot id: no bot token is stored or needed. The
+list is apart from `approvals.humanTelegramIds`: being able to answer approvals
+does not let anyone read the apps. An app with `access.remote: false`, an app
+served on its own origin (`apps.isolated`) and an app that is not installed are
+refused. A value that is wrong or unreadable closes the opening. Not settable
+through `config_set`, so an agent cannot widen who reads the apps. In this
+version the opening proves who the owner is and opens no tool yet: a call made
+with the session key is refused with the code `host_only`.
+
 ### `daemon: object`
 
 Defaults for `agentproto daemon` and `agentproto serve`:

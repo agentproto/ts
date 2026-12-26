@@ -91,3 +91,14 @@ export function appUiBridgeTarget(path: string): string | undefined {
   const hops = parsed.subpath.length + (path.endsWith("/") ? 1 : 0)
   return hops === 0 ? undefined : `${"../".repeat(hops)}tool-call`
 }
+
+/**
+ * The sub-path of an owner-opening address (`/apps/<id>/open/telegram/<page>`): the same segment rules as a page below `/ui`, which are
+ * those of `ui.remote.page`. Empty list for no sub-path; `undefined` when a segment is not allowed or there are too many.
+ */
+export function parseOpenSubpath(rest: string | undefined): readonly string[] | undefined {
+  if (rest === undefined || rest === "") return []
+  const segments = rest.split("/")
+  if (segments.length > MAX_SUBPATH_SEGMENTS || !segments.every(segmentAllowed)) return undefined
+  return segments
+}

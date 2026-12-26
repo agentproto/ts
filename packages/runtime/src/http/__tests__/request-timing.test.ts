@@ -380,3 +380,10 @@ describe("emitForwardedRequestDiagnostic", () => {
     expect(events).toEqual([])
   })
 })
+
+describe("routeTemplate of the owner opening", () => {
+  it("keeps the words of its routes and hides the app id", () => {
+    expect(routeTemplate("/apps/@acme/notes/open/telegram/exchange")).toBe("/apps/:id/:id/open/:id/exchange")
+    expect(routeTemplate("/apps/@acme/notes/open/telegram/key")).toBe("/apps/:id/:id/open/:id/key")
+  })
+})
