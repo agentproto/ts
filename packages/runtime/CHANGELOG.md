@@ -1,5 +1,25 @@
 # @agentproto/runtime
 
+## 7.3.0
+
+### Minor Changes
+
+- 3624731: Owner opening from a messaging client (AIP-53), identity part. A new operator setting `apps.ownerOpening` (`enabled`, `telegramIds`, `telegramBotIds`, `closedApps`; off by default, read again at every check, never written by `config_set`) lets a listed Telegram account open an installed app from the bot. The host serves the entry page `GET /apps/:appId/open/telegram[/<page>]`, which reads the Mini App proof from the address fragment and erases it at once, and two POSTs: `.../exchange` checks the Ed25519 `signature` with Telegram's public key (no bot token, 300 s, no duplicate parameters) and returns a single-use code of at most 60 s, and `.../key` swaps the code for an opaque session key of at most 12 h, kept in memory only. A proof opens the first app it is used for and no other. The key travels in its own header, reaches only `POST /apps/:appId/tool-call`, and is checked again on every call (switch, listed id, app installed and not closed, `access.remote`, not isolated). No tool opens yet: a call made with the key is refused with the stable code `host_only`. Each opening and each refusal writes one audit line that never holds a proof, a code or a key.
+
+### Patch Changes
+
+- a11b55a: Mail Triage grants its own pass-report tools (`mailtriage_run_open`, `mailtriage_run_record`) to its agents through `requires.apps`, so an `app_run` session can see them and the triager can record its pass.
+
+  The triager now names the six mailbox tools filing needs and never files billing, payment, account or API-key alerts; the starting rules gain a guard term for them. Existing installs keep their own `rules.json`: add the guard term there by hand.
+
+  The install planner and the catalog entry builder no longer treat an optional `requires.apps` entry that names the app itself as a dependency (it is a grant to the app's own agents): `app_install_plan` accepts such an app, and a packed catalog entry does not list the app as depending on itself. A non-optional self entry is still a cycle.
+
+- Updated dependencies [a11b55a]
+- Updated dependencies [e67181b]
+- Updated dependencies [c64c8aa]
+  - @agentproto/apps@0.33.1
+  - @agentproto/mcp-app-host@0.3.0
+
 ## 7.2.0
 
 ### Minor Changes
