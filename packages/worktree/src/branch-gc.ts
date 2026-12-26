@@ -1186,7 +1186,7 @@ async function listBranchRefs(repoRoot: string, remote: string | null, remotes: 
     }
     if (entry.name === "HEAD" || entry.name.endsWith("/HEAD")) continue
     // canary/* is read-only CI evidence: never listed, so never planned or deleted.
-    if (isCanaryBranch(entry.name)) continue
+    if (isCanaryBranch(ref) || (entry.kind === "orphan" && isCanaryBranch(entry.name.replace(/^[^/]+\//, "")))) continue
     refs.push(entry)
   }
   return { refs, otherRemoteRefs }
@@ -4005,7 +4005,7 @@ async function refsNamed(repoRoot: string, name: string): Promise<Array<{ ref: s
       ref === `refs/heads/${name}` ||
       ref === `refs/remotes/${name}` ||
       (ref.startsWith("refs/remotes/") && ref.slice("refs/remotes/".length).replace(/^[^/]+\//, "") === name)
-    if (matches && !isCanaryBranch(name)) hits.push({ ref, sha })
+    if (matches && !isCanaryBranch(ref)) hits.push({ ref, sha })
   }
   return hits
 }

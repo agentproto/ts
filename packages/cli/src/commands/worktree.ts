@@ -1661,6 +1661,7 @@ function gcPlanAction(entry: GcPlanEntry, salvageDirty: boolean): string {
   }
   if (entry.class === "salvage") return salvageDirty ? "salvage (archive)" : "salvage (skip: needs --salvage-dirty)"
   if (entry.holdReason === "classify-failed") return `hold (classify failed: ${entry.holdDetail ?? "unknown error"})`
+  if (entry.holdReason === "canary-branch") return "hold (canary branch)"
   return entry.holdReason === "recent-activity" ? "hold (recent activity)" : "hold (never touched)"
 }
 
@@ -1694,16 +1695,19 @@ function formatGcOutcomeRow(outcome: GcApplyOutcome): string {
       detail = `salvaged (${outcome.salvageDir})`
       break
     case "held":
-      detail = outcome.holdReason === "recent-activity" ? "held (recent activity)" : "held"
+      detail =
+        outcome.holdReason === "canary-branch" ? "held (canary branch)" : outcome.holdReason === "recent-activity" ? "held (recent activity)" : "held"
       break
     case "skipped-dirty":
       detail = "skipped (needs --salvage-dirty)"
       break
     case "aborted-reclassified":
       detail =
-        outcome.holdReason === "recent-activity"
-          ? `aborted: reclassified ${outcome.from} → ${outcome.to} (recent activity) since the plan was made`
-          : `aborted: reclassified ${outcome.from} → ${outcome.to} since the plan was made`
+        outcome.holdReason === "canary-branch"
+          ? `aborted: reclassified ${outcome.from} → ${outcome.to} (canary branch) since the plan was made`
+          : outcome.holdReason === "recent-activity"
+            ? `aborted: reclassified ${outcome.from} → ${outcome.to} (recent activity) since the plan was made`
+            : `aborted: reclassified ${outcome.from} → ${outcome.to} since the plan was made`
       break
     case "aborted-vanished":
       detail = "aborted: worktree no longer exists"

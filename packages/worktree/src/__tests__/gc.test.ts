@@ -2331,4 +2331,44 @@ describe("worktree gc: canary branches", () => {
     expect((await listGitWorktrees(repo)).some((w) => w.path === wtPath)).toBe(true)
     expect(await headSha(repo, "canary/main-12-26")).toBe(await headSha(repo, "main"))
   })
+
+  it("apply refuses a stale or transported reclaim entry for a canary/* worktree", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    const wtPath = `${repo}-canary-apply`
+    cleanupPaths.push(wtPath)
+    await addWorktree(repo, wtPath, ["-b", "canary/base-4b52ce7c27"], "main")
+    const head = await headSha(repo, "canary/base-4b52ce7c27")
+    const forged = { path: wtPath, branch: "canary/base-4b52ce7c27", head, class: "reclaim", reclaimReason: "merged" } as unknown as Parameters<typeof applyGc>[0][number]
+    const out = await applyGc([forged], { repoRoot: repo, repoName: "test-repo", forge: new FakeForgeClient(), memo: new InMemoryVerdictMemoStore(), defaultBranchRef: "main", now: FROZEN_NOW })
+    expect(out[0]).toMatchObject({ result: "aborted-reclassified", to: "hold", holdReason: "canary-branch" })
+    expect((await listGitWorktrees(repo)).some((w) => w.path === wtPath)).toBe(true)
+    expect(await headSha(repo, "canary/base-4b52ce7c27")).toBe(head)
+  })
+
+  it("apply refuses a plan entry whose branch is stale but whose worktree is now on canary/*", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    const wtPath = `${repo}-canary-flip`
+    cleanupPaths.push(wtPath)
+    await addWorktree(repo, wtPath, ["-b", "canary/main-12-26"], "main")
+    const head = await headSha(repo, "canary/main-12-26")
+    const forged = { path: wtPath, branch: "feat/old", head, class: "reclaim", reclaimReason: "merged" } as unknown as Parameters<typeof applyGc>[0][number]
+    const out = await applyGc([forged], { repoRoot: repo, repoName: "test-repo", forge: new FakeForgeClient(), memo: new InMemoryVerdictMemoStore(), defaultBranchRef: "main", now: FROZEN_NOW })
+    expect(out[0]).toMatchObject({ result: "aborted-reclassified", holdReason: "canary-branch" })
+    expect((await listGitWorktrees(repo)).some((w) => w.path === wtPath)).toBe(true)
+  })
+
+  it("a prunable worktree on canary/* is held", async () => {
+    const repo = await makeRepo()
+    cleanupPaths.push(repo)
+    const wtPath = `${repo}-canary-prunable`
+    await addWorktree(repo, wtPath, ["-b", "canary/main-12-27"], "main")
+    await rm(wtPath, { recursive: true, force: true })
+    const input = { repoRoot: repo, repoName: "test-repo", forge: new FakeForgeClient(), memo: new InMemoryVerdictMemoStore(), defaultBranchRef: "main", now: FROZEN_NOW }
+    const plan = await planGc(input)
+    expect(plan.find((e) => e.path === wtPath)).toMatchObject({ class: "hold", holdReason: "canary-branch" })
+    await applyGc(plan, { ...input, memo: new InMemoryVerdictMemoStore() })
+    expect(await headSha(repo, "canary/main-12-27")).toBeTruthy()
+  })
 })

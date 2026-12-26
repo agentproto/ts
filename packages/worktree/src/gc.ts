@@ -1056,6 +1056,9 @@ function makePrunablePlanEntry(worktree: GitWorktreeRef, protectedPaths: readonl
   if (isProtectedPath(worktree.path, protectedPaths)) {
     return { path: worktree.path, branch: worktree.branch, head: worktree.head, class: "hold", holdReason: "live-session-cwd" }
   }
+  if (isCanaryBranch(worktree.branch)) {
+    return { path: worktree.path, branch: worktree.branch, head: worktree.head, class: "hold", holdReason: "canary-branch" }
+  }
   return {
     path: worktree.path,
     branch: worktree.branch,
@@ -1530,6 +1533,11 @@ function staleSincePlan(entry: Pick<GcPlanEntry, "branch" | "head" | "indexMtime
   return null
 }
 
+function canaryRefusal(entry: GcPlanEntry): GcApplyOutcome {
+  if (entry.class === "hold") return { path: entry.path, branch: entry.branch, result: "held", holdReason: "canary-branch" }
+  return { path: entry.path, branch: entry.branch, result: "aborted-reclassified", from: entry.class, to: "hold", holdReason: "canary-branch" }
+}
+
 async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<GcApplyOutcome> {
   // Layer 2's own layer 2: re-checked first, ahead of every other branch
   // below (orphan or linked, whatever the plan's stale `class` says) — a
@@ -1549,6 +1557,9 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
       holdReason: "live-session-cwd",
     }
   }
+  // canary/* is read-only CI evidence: whatever the (possibly stale or
+  // transported) plan says, apply never reclaims, salvages or removes it.
+  if (isCanaryBranch(entry.branch)) return canaryRefusal(entry)
   // Orphan entries never go through `findWorktree`/`computeWorktreeStatus`
   // below — those assume `git worktree list` still knows about the entry,
   // which is exactly what an orphan means it doesn't. See "orphan reclaim"
@@ -1593,6 +1604,8 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   if (!fresh) {
     return { path: entry.path, branch: entry.branch, result: "aborted-vanished" }
   }
+  // The worktree may have flipped onto a canary branch since the plan.
+  if (isCanaryBranch(fresh.branch)) return canaryRefusal({ ...entry, branch: fresh.branch })
   const status = await computeWorktreeStatus({
     repoRoot: options.repoRoot,
     repoName: options.repoName,
