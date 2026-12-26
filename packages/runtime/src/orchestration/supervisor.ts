@@ -1033,6 +1033,7 @@ export function createCompletionPolicySupervisor(opts: {
             let done: Set<string>
             state.status = "nudging"
             schedulePersist()
+            pumpQueue() // WP6: nudging holds no slot — release it now
             try {
               done = await runNudgeRound({ registry, sessionEvents, sessionIds: running, message })
             } catch {
@@ -1047,7 +1048,6 @@ export function createCompletionPolicySupervisor(opts: {
             syncPending()
             state.status = "watching"
             schedulePersist()
-            pumpQueue() // WP6: nudged back to watching — release the slot
             if (entry.pending.size === 0) requestGate()
             return
           }

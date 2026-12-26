@@ -677,6 +677,68 @@ describe("WP4 — fan-in (all-turn-end group)", () => {
     await waitFor(() => state.status === "blocked")
   })
 
+  it("(a3) a turn that ended before a member's nudge does not count as its nudged turn", async () => {
+    const ids = ["s1", "s2"]
+    const bus = createSessionEventBus()
+    const registry = makeMultiRegistry(workspace, ids)
+    // While s1 is being nudged, an earlier turn of s2 ends. s2's own nudged
+    // turn is still running when its sendPrompt resolves.
+    vi.mocked(registry.sendPrompt).mockImplementation(async id => {
+      if (id !== "s1") return
+      fireTurnEnd(bus, "s2")
+      fireTurnEnd(bus, "s1")
+    })
+    const supervisor = createCompletionPolicySupervisor({
+      registry,
+      sessionEvents: bus,
+      workspace,
+    })
+
+    const state = supervisor.attach({
+      sessionIds: ids,
+      gate: { command: "false" },
+      then: "emit",
+      onFail: { nudge: "try again", maxRetries: 1 },
+    })
+    fireTurnEnd(bus, "s1")
+    fireTurnEnd(bus, "s2")
+    await waitFor(() => state.retries === 1)
+    expect(state.status).toBe("watching")
+    expect(state.pending).toEqual(["s2"])
+  })
+
+  it("(a4) a queued policy gets the slot as soon as the active one is nudging", async () => {
+    const ids = ["s1", "s2"]
+    const bus = createSessionEventBus()
+    const registry = makeMultiRegistry(workspace, ids)
+    // s1's nudged turn never ends.
+    vi.mocked(registry.sendPrompt).mockImplementation(() => new Promise<void>(() => {}))
+    const supervisor = createCompletionPolicySupervisor({
+      registry,
+      sessionEvents: bus,
+      workspace,
+      concurrencyCap: 1,
+    })
+
+    const nudged = supervisor.attach({
+      sessionId: "s1",
+      gate: { command: "false" },
+      then: "emit",
+      onFail: { nudge: "try again", maxRetries: 1 },
+    })
+    const queued = supervisor.attach({
+      sessionId: "s2",
+      gate: { command: "true" },
+      then: "emit",
+    })
+    fireTurnEnd(bus, "s1")
+    fireTurnEnd(bus, "s2")
+    expect(queued.status).toBe("queued")
+
+    await waitFor(() => queued.status === "done")
+    expect(nudged.status).toBe("nudging")
+  })
+
   it("(b) repeated turn-end of one member does not trigger prematurely", async () => {
     const ids = ["s1", "s2", "s3"]
     const bus = createSessionEventBus()

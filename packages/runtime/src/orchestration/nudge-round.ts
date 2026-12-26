@@ -28,7 +28,10 @@ export async function runNudgeRound(opts: {
     opts.sessionEvents.on("session:exited", onDone),
   ]
   try {
-    for (const id of opts.sessionIds) await opts.registry.sendPrompt(id, opts.message)
+    for (const id of opts.sessionIds) {
+      done.delete(id) // a turn that ended before this nudge is not the nudged one
+      await opts.registry.sendPrompt(id, opts.message)
+    }
   } finally {
     for (const unsubscribe of unsubscribes) unsubscribe()
   }
