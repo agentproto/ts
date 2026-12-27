@@ -486,11 +486,12 @@ describe("projectSessionSpeed", () => {
     // A harness that keeps reasoning in its own bucket already reports visible
     // output, so the whole count is the denominator.
     expect(projectSessionSpeed({ ...measured, outputIncludesReasoning: false })?.textCoverage).toBe(0.5)
-    // Undeclared: no visible-output denominator, so no coverage — the rate
-    // itself still stands.
+    // Undeclared: no visible-output denominator, so no text coverage — the
+    // rate itself still stands, and reasoning coverage needs no inclusion flag
+    // (it divides reasoning tokens by the reasoning wall).
     const undeclared = projectSessionSpeed(measured)
     expect(undeclared).not.toHaveProperty("textCoverage")
-    expect(undeclared).not.toHaveProperty("reasoningCoverage")
+    expect(undeclared?.reasoningCoverage).toBe(1)
     expect(undeclared?.outputTokensPerSec).toBe(150)
   })
 
