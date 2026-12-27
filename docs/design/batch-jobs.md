@@ -1,0 +1,147 @@
+# Batch jobs: a durable batch service in the daemon
+
+Date: 2026-12-27
+
+Status: **implemented without MCP tools yet.** The service is wired into the
+daemon; the `batch_*` tools, the cost guard and wake-up delivery follow in
+their own changes. Scope: agentproto daemon (`packages/runtime`), English docs.
+
+## 0. Why
+
+`@agentproto/batch` already speaks the provider batch APIs and has a durable
+item store (`BatchStore`). What the daemon lacked is an orchestrator: a place
+that accepts a group of Messages-shaped requests on an API-key auth profile,
+keeps the job's identity and state across daemon restarts, polls the provider
+on the caller's behalf, and closes the job with counters and a results path.
+
+A batch is a job, not a boolean on a synchronous call. It can take hours, so
+it must not depend on the process or session that submitted it.
+
+## 1. Contract
+
+`BatchService.submit(input)` takes:
+
+- `requests` (inline `BatchRequest[]`) or `requestsFile` (a JSONL file of
+  `BatchRequest`, one per line — the form an agent uses for thousands of
+  items). The file is capped (20 MB / 100 000 lines by default) and, when the
+  daemon configures `requestsFileRoots` (the workspace and the agentproto home
+  in the gateway), it must resolve inside one of those directories;
+- `profileRef`: an API-key auth profile id (or `slot:<name>`), resolved like
+  `model_complete`. Subscription (`oauth-bearer`) profiles are refused with
+  `unsupported_for_batch`: their token is bound to its harness and provider
+  batch APIs do not accept it. The profile's model allow-list is enforced per
+  distinct request model;
+- `onComplete`: the completion sink recorded on the job. Only `inbox` and
+  `task` are accepted today; the other sink kinds are refused at submit until
+  a delivery path exists;
+- `maxCostUsd` (optional until the cost guard lands; the guard will make it
+  mandatory), `label`, `idempotencyKey`, `resubmitExpired` (0 or 1, default 1)
+  and `allowEmulation` (default false).
+
+The driver is chosen from the profile endpoint: `anthropic` → Anthropic,
+`openrouter` → OpenRouter, `openai` → OpenAI, `google`/`gemini` → Gemini,
+`mistral` → Mistral. Any other endpoint is refused with
+`unsupported_for_batch` unless `allowEmulation: true`, which runs through the
+local queue at full price — never as a silent fallback pretending to be a
+batch discount. The emulation still requires a stored credential at submit,
+accepts only the text subset it can carry faithfully (no tools, non-text
+blocks or output-altering fields: they are rejected as `invalid_input`), runs
+in the background so `submit` returns immediately, and exposes `resume()` so
+the service continues an interrupted emulated batch after a restart.
+
+`submit` never throws: validation, profile/credential, driver and persistence
+failures all return an explicit failure result, and a provider batch whose
+record cannot be persisted after submit is cancelled and removed.
+
+The result of a successful submit is a job id plus `requestCount`,
+`estimatedCostUsd` (once the guard exists), `deadlineAt`, `createdAt`, `state`
+and `created` (false when an idempotency key returned an existing job).
+
+## 2. Durability and layout
+
+Under `<agentprotoHome>/batches/`:
+
+- `<jobId>.json` — the job record (`BatchStore.registry()`): profile, driver,
+  models, request count and customIds, deadline, resubmission budget, batch
+  handles, counts, completion sink and results path;
+- `<jobId>/manifest.json`, `requests.jsonl`, `results.jsonl` — the primary
+  batch's item store (`BatchStore`). Every result, including results of a
+  child resubmission batch, is appended to this one `results.jsonl`; the store
+  dedupes by `customId` last-write-wins, so a resubmitted item's final result
+  replaces its earlier `expired` line;
+- `<childHandleId>/…` — the child batch's manifest and requests are kept too
+  so the provider handle is inspectable, but the job's result stream is the
+  primary `results.jsonl`.
+
+The handle id minted by the driver is the job id. The record is persisted
+before `submit()` returns it to the caller. At daemon boot, `BatchService.start()`
+reads every open job and resumes polling it; a daemon restart loses nothing,
+unlike a tool job. A resumable driver (the local-queue emulation) gets
+`resume()` called for its open batches after a restart; the OpenRouter driver
+persists each provider sub-batch's `customIds` on `handle.provider.groups` so
+a fresh process can still map a terminal batch without inline results to its
+items.
+
+`idempotencyKey` is scoped to the resolved profile and to a fingerprint of
+the requests and completion sink; it is checked against stored jobs and
+in-flight submissions. A replay with the same inputs returns the existing job
+without another provider call; a reused key with another profile, requests or
+sink is refused as `invalid_input`.
+
+## 3. Polling, expiry and deadline
+
+One `BatchPoller` serves the whole daemon and only runs while an open job
+exists (default tick 15 s; ticks never overlap). A provider/network error on a
+tick leaves the job state untouched and is retried on the next tick; a
+transient error on the deadline tick also leaves the job open for one more
+poll instead of failing it. Poller activity updates are generation-guarded so
+a stale open-jobs snapshot cannot stop the poller after a concurrent submit
+saved a new job.
+
+Mutations of one job are serialized by a per-job lock taken before the fresh
+record is loaded: a poll tick and `cancel()` cannot interleave, and a canceled
+job stays terminal. Idempotent submissions are serialized from the synchronous
+entry (before any await), so concurrent replays with the same key reach the
+provider once. The emulation driver keeps a cancellation token per run: cancel
+marks it and appends the canceled results, workers check it before starting an
+item and before appending a completed result, so late results cannot overwrite
+the canceled state.
+
+When a provider batch ends:
+
+- results are drained and appended to the job's `results.jsonl`;
+- items with outcome `expired` are resubmitted once (`resubmitExpired`,
+  default 1) as a child batch attached to the same job, using the original
+  request bodies; if persisting the child fails after the provider accepted
+  it, the child is cancelled and its partial record removed, and the next tick
+  retries;
+- after the budget is spent, whatever expired remains stays counted as
+  `expired` and the job closes `completed` with `missingCustomIds` listing
+  those items.
+
+The deadline is the provider window from `driver.capabilities.windowMs`
+(24 h when the driver does not publish one) times `1 + resubmitExpired` — 48 h
+by default. The deadline is applied only after a final poll/drain of the open
+batches: a batch that settled at the deadline closes with its results, and
+only items still unsettled close `failed` with `failureReason: "deadline"` and
+`missingCustomIds`; results already received stay readable.
+
+`cancel` asks the driver to cancel each open batch. A driver whose provider
+does not support cancellation (OpenRouter) answers `unsupported` without
+changing the job. A successful cancel closes the job `canceled` and records
+cancelled results for items the provider had not settled.
+
+## 4. Costs (next change)
+
+The cost guard is the next change on top of this service: an upfront high
+estimate from request text size and `max_tokens` priced through
+`calculateLLMCost(modelId, usage, { billing: "batch" })`, a mandatory
+`maxCostUsd`, refusal of unpriced routes unless `allowUnpriced: true`, the
+expired-resubmit check against the remaining ceiling, and the real cost from
+returned usage journaled with `billing: "batch"`.
+
+## 5. Wake-up delivery (next change)
+
+`onComplete` is persisted now and executed later: inbox/task delivery through
+the existing report delivery path (`enqueuePrompt`). Until that lands, the
+tools that will expose this service are not registered.

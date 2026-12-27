@@ -129,6 +129,36 @@ describe("openrouterBatchDriver.results", () => {
   })
 })
 
+
+  it("survives a restart for a terminal provider batch without inline results", async () => {
+    let submitCall = 0
+    const { fetch } = fakeFetch(url => {
+      if (url.endsWith("/batches")) {
+        submitCall += 1
+        return { body: { id: submitCall === 1 ? "batch-a" : "batch-b", status: "validating" } }
+      }
+      if (url.endsWith("/batch-a")) return { body: { id: "batch-a", status: "expired" } }
+      return { body: { id: "batch-b", status: "cancelled" } }
+    })
+    const first = openrouterBatchDriver({ apiKey: "or-key", fetch })
+    const handle = await first.submit([req("a1", "model-a"), req("b1", "model-b")])
+    expect(handle.provider.groups).toEqual([
+      { batchId: "batch-a", customIds: ["a1"] },
+      { batchId: "batch-b", customIds: ["b1"] },
+    ])
+
+    // A fresh driver instance has no in-memory cache; the handle carries the mapping.
+    const second = openrouterBatchDriver({ apiKey: "or-key", fetch })
+    const status = await second.status(handle)
+    expect(status.counts).toMatchObject({ processing: 0, expired: 1, canceled: 1 })
+    const results = []
+    for await (const result of second.results(handle)) results.push(result)
+    expect(results).toEqual([
+      { customId: "a1", outcome: "expired" },
+      { customId: "b1", outcome: "canceled" },
+    ])
+  })
+
 describe("openrouterBatchDriver.cancel", () => {
   it("throws BatchUnsupportedError — cancel is undocumented for openrouter batches", async () => {
     const { fetch } = fakeFetch(() => ({ body: {} }))

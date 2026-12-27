@@ -312,6 +312,7 @@
     "@agentproto/app-shell": "workspace:*",
     "@agentproto/apps": "workspace:*",
     "@agentproto/auth": "workspace:*",
+    "@agentproto/batch": "workspace:*",
     "@agentproto/billing": "workspace:*",
     "@agentproto/clerk": "workspace:*",
     "@agentproto/cloud-agent": "workspace:*",

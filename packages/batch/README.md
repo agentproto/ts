@@ -106,9 +106,10 @@ works — OpenRouter's beta docs don't document one.
 
 Status/count aggregation across a submit's provider batches is exact when
 the driver instance that submitted is still resident (its per-group
-`customId` lists are cached in memory); across a process restart with no
-cache, `status()` still sums to the handle's total request count but can't
-attribute partial progress to a specific still-running group.
+`customId` lists are cached in memory); across a process restart the handle
+carries the same per-group `customId` map in `provider.groups`, so `status()`
+and `results()` still map terminal batches without inline results to their
+items.
 
 ### `openaiBatchDriver({ apiKey, baseUrl?, fetch?, outputExpiresAfterSeconds? })`
 
