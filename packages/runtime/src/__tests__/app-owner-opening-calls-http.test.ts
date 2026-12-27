@@ -469,7 +469,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       await withServer(async () => {
         const res = await performAppToolCall(registry, { appId: NOTES, tool: "daemon_health", args: {} }, { dispatchTool: async (t, a) => { dispatched.push({ tool: t, args: a }); return {} }, pinnedRunner: "app" })
         expect((res as { isError?: boolean }).isError).toBe(true)
-        expect((res as { code?: string }).code).toBe("runner_changed")
+        expect(JSON.stringify(res)).toContain("runner_changed")
         expect(JSON.stringify(res)).toMatch(/is not bundled by app/)
         expect(dispatched).toEqual([])
       })

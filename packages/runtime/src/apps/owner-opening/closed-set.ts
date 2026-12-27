@@ -7,12 +7,14 @@
  * `ui.remote.open` say. It is closed by NAME even for a tool of an app that bears the same name: a deliberate, stricter choice than the spec asks
  * for (the spec says the name decides nothing for an app tool), so the names of the host's own tools are not the apps' to reuse.
  *
- * The default is the spec's: a host read an app lists is open unless rule 8 closes it. Each open read below was opened after reading the code that
- * builds its output (see the table in the pull request): no field carries a credential, a token, an env value, a signed or tokenised link, or a host
- * file read by a path the caller chooses. A few reads are open only for certain arguments (`hostReadArgsProblem`).
+ * The open list is explicit: a host read is open only if it is in `OPEN_HOST_READS` (and the app lists it in its own `ui.tools`). A host tool
+ * in neither list is closed too. Each open read was opened after reading the code that builds its output (see the table in the pull request):
+ * no field carries a credential, a token, an env value, a signed or tokenised link, or a host file read by a path the caller chooses, and each
+ * takes only the arguments of `OPEN_READ_ARGS`. Some open reads describe the whole host, not only the app (the lists of apps, sessions, tasks,
+ * workflows, schedules and activities): rule 8 does not close them, and what the owner reads there is what the host's agents wrote or did.
  *
- * A host read that no screen uses and rule 8 does not close stays closed, in its own group, `NOT_OPENED_YET`: it is not "closed by rule 8",
- * it simply has not been read yet. `closed-set.test.ts` freezes the open list and fails for a host read in none of the three lists.
+ * A host read that rule 8 does not close and that is not open stays closed, in its own group, `NOT_OPENED_YET`: it is not "closed by rule 8",
+ * it simply has not been opened. `closed-set.test.ts` freezes the open list and fails for a host read in none of the three lists.
  */
 
 export interface ClosedEntry {
@@ -22,7 +24,7 @@ export interface ClosedEntry {
 
 const group = (reason: string, tools: readonly string[]): ClosedEntry[] => tools.map(tool => ({ tool, reason }))
 
-/** Host reads the owner's key may call, when the app lists them in its own `ui.tools`. Each one returns nothing secret, nothing about another app and no signed link. */
+/** Host reads the owner's key may call, when the app lists them in its own `ui.tools`. None returns a secret or a signed link; several (the lists) describe the whole host, not only the app. */
 export const OPEN_HOST_READS: readonly string[] = [
   // Lists, in their compact shape only (see `OPEN_READ_ARGS` and `project.ts`).
   "app_list",

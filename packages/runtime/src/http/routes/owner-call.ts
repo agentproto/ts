@@ -63,14 +63,24 @@ export function scrubOwnerResult<T>(result: T): T {
 /** What a failed call tells the caller: a stable code, never the message (it can hold a host path, a driver's stderr or a stack). */
 const FAILED_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] }
 const NEEDS_APPROVAL_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "approval_required" }) }] }
-/** The structured marker `dispatchAllowlistedAppTool` sets when the decided runner is no longer the one that could run the tool. */
+/** `authorizeAppTool` ends every refusal with this stable suffix: the call needed a yes it could not get, or was stopped. */
 const NEEDS_APPROVAL_RE = /; tool was not executed$/
+/** The `error` and `errorCode` of an error result (the body of `errorResult` is JSON in its one text block). */
+function errorBodyOf(result: unknown): { error: string; errorCode: string | undefined } {
+  const first = (result as { content?: Array<{ text?: unknown }> }).content?.[0]?.text
+  try {
+    const body = JSON.parse(typeof first === "string" ? first : "") as { error?: unknown; errorCode?: unknown }
+    return { error: typeof body.error === "string" ? body.error : "", errorCode: typeof body.errorCode === "string" ? body.errorCode : undefined }
+  } catch {
+    return { error: typeof first === "string" ? first : "", errorCode: undefined }
+  }
+}
 function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { kind: "changed" } | undefined {
   if ((result as { isError?: boolean } | undefined)?.isError !== true) return undefined
-  if ((result as { code?: unknown }).code === "runner_changed") return { kind: "changed" }
-  // `authorizeAppTool` ends every refusal with this stable suffix: the call needed a yes it could not get, or was stopped.
-  const text = (result as { content?: Array<{ text?: unknown }> }).content?.map(c => (typeof c.text === "string" ? c.text : "")).join(" ") ?? ""
-  return { kind: "failed", body: NEEDS_APPROVAL_RE.test(text.trim()) ? NEEDS_APPROVAL_BODY : FAILED_BODY }
+  const { error, errorCode } = errorBodyOf(result)
+  // The structured code `dispatchAllowlistedAppTool` sets when the decided runner is no longer the one that could run the tool.
+  if (errorCode === "runner_changed") return { kind: "changed" }
+  return { kind: "failed", body: NEEDS_APPROVAL_RE.test(error.trim()) ? NEEDS_APPROVAL_BODY : FAILED_BODY }
 }
 
 async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targetId: string } | { closed: string }> {

@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 
+import type { OwnerAppFacts, OwnerToolCard } from "../../owner-opening/decide.js"
 import { ownerOpensNote, ownerOpensOf, ownerOpensOfFrontMatter, remoteOpenWarnings } from "../owner-opens.js"
 
-const card = { approval: "auto", riskLevel: 0, cost: "trivial", mutates: [] } as never
-const facts = (over: Record<string, unknown> = {}) => ({
+const readCard: OwnerToolCard = { riskLevel: 0, costClass: "trivial", approval: "auto", mutates: [], tags: [] }
+const writeCard: OwnerToolCard = { riskLevel: 1, costClass: "trivial", approval: "auto", mutates: ["notes"], tags: [] }
+type Facts = Pick<OwnerAppFacts, "uiTools" | "cards" | "exposes" | "cardsReadable">
+const facts = (over: Partial<Facts> = {}): Facts => ({
   uiTools: ["note_pin", "note_list"],
-  cards: new Map([["note_pin", { approval: "auto", riskLevel: 1, cost: "trivial", mutates: ["notes"] } as never], ["note_list", card]]),
+  cards: new Map([["note_pin", writeCard], ["note_list", readCard]]),
   exposes: new Map(),
   cardsReadable: true,
   ...over,
