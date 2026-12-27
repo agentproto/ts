@@ -103,6 +103,22 @@ required when present (omit it to allow every tool). `bundle_update` replaces
 `toolFilters` wholesale; pass `{}` to clear. Patterns work only on
 `/mcp/imported/<id>`; the plain `/mcp` gateway still takes exact names.
 
+To say what a bundle is FOR, add `provides`: one entry per capability, each
+with the widest right the bundle grants on it (`read`, `write` or `approve`).
+
+```json
+"provides": [{ "capability": "mail", "access": "read" }]
+```
+
+`provides` is a label, not a gate: the bundle's `toolFilters` still decide what
+an agent can call, and nothing refuses a tool because of it. It exists so a
+caller can find the right bundle instead of guessing ids —
+`GET /bundles?capability=mail` (or `bundle_list({ capability: "mail" })`)
+returns every bundle that declares `mail`, at any level, and nothing for a
+capability no bundle declares yet. Capability ids are lowercase kebab-case; the
+same capability twice in one bundle is refused. An existing `bundles.json`
+without the field keeps loading unchanged.
+
 Attach the bundle when you start an agent:
 
 ```bash

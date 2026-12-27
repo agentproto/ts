@@ -256,12 +256,10 @@ import {
   type UserPreset,
 } from "../user-presets.js"
 import {
-  loadBundles,
   createBundle,
   updateBundle,
   deleteBundle,
-  danglingImports,
-  effectiveBundles,
+  readBundleRows,
   BundleValidationError,
   type Bundle,
 } from "../bundles.js"
@@ -4712,24 +4710,13 @@ export async function startHttpServer(
 
         // Capability bundles (PLAN D phase 1) — HTTP twins of the
         // bundle_list/bundle_create/bundle_update/bundle_delete MCP tools.
-        // GET /bundles → { bundles: (Bundle & { dangling: string[] })[] }
+        // GET /bundles → { bundles: (Bundle & { dangling: string[] })[] };
+        // ?capability=mail keeps the bundles whose `provides` names it.
         if (path === "/bundles" && req.method === "GET") {
-          const [bundlesFile, importedConfig, config] = await Promise.all([
-            loadBundles(),
-            loadImportedMcps(),
-            loadConfig(),
-          ])
-          const importedIds = new Set(importedConfig.imports.map(e => e.id))
+          const capability = new URL(url, "http://localhost").searchParams.get("capability")
+          const bundles = await readBundleRows(capability === null ? {} : { capability })
           res.writeHead(200, { "content-type": "application/json" })
-          res.end(
-            JSON.stringify({
-              bundles: effectiveBundles(
-                bundlesFile.bundles,
-                config.defaults?.browser?.proxyImport,
-                importedConfig,
-              ).map(b => ({ ...b, dangling: danglingImports(b, importedIds) })),
-            }),
-          )
+          res.end(JSON.stringify({ bundles }))
           return
         }
         // POST /bundles — create. Token-gated like POST /user-presets: a
@@ -4750,6 +4737,7 @@ export async function startHttpServer(
               ...(body?.includeDaemon !== undefined ? { includeDaemon: body.includeDaemon } : {}),
               ...(body?.toolFilters !== undefined ? { toolFilters: body.toolFilters } : {}),
               skills: Array.isArray(body?.skills) ? body.skills : [],
+              ...(Array.isArray(body?.provides) ? { provides: body.provides } : {}),
             })
             res.writeHead(201, { "content-type": "application/json" })
             res.end(JSON.stringify({ bundle }))

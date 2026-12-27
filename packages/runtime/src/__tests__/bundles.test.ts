@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   BUNDLES_PATH,
   BundleValidationError,
+  bundlesProviding,
   createBundle,
   danglingImports,
   deleteBundle,
   getBundle,
   listBundles,
   loadBundles,
+  providedAccess,
   updateBundle,
 } from "../bundles.js"
 import { addImport, saveImportedMcps, type ImportedMcpsConfig } from "../mcp/imports.js"
@@ -202,5 +204,111 @@ describe('bundle mcpImports "*" wildcard', () => {
     await createBundle({ id: "b1", label: "B", mcpImports: ["x"], skills: [] })
     await expect(updateBundle("b1", { mcpImports: "*" })).resolves.toMatchObject({ mcpImports: "*" })
     await expect(updateBundle("b1", { mcpImports: "all" as never })).rejects.toThrow()
+  })
+})
+
+describe("bundle provides (capability + access level)", () => {
+  it("round-trips through create and update", async () => {
+    const created = await createBundle({
+      id: "mail-read",
+      label: "Mail (read-only)",
+      mcpImports: [],
+      skills: ["mail"],
+      provides: [{ capability: "mail", access: "read" }],
+    })
+    expect(created.provides).toEqual([{ capability: "mail", access: "read" }])
+    expect((await getBundle("mail-read"))?.provides).toEqual([{ capability: "mail", access: "read" }])
+
+    const updated = await updateBundle("mail-read", { provides: [{ capability: "mail", access: "write" }] })
+    expect(updated.provides).toEqual([{ capability: "mail", access: "write" }])
+    // ...and clearing it is a wholesale replace, like every other array
+    expect((await updateBundle("mail-read", { provides: [] })).provides).toEqual([])
+  })
+
+  it("rejects the same capability twice, a bad id and an unknown access level", async () => {
+    await expect(
+      createBundle({
+        id: "twice",
+        label: "Twice",
+        mcpImports: [],
+        skills: [],
+        provides: [
+          { capability: "mail", access: "read" },
+          { capability: "mail", access: "write" },
+        ],
+      }),
+    ).rejects.toThrow(/capability "mail" twice/)
+
+    await expect(
+      createBundle({
+        id: "spaced",
+        label: "Spaced",
+        mcpImports: [],
+        skills: [],
+        provides: [{ capability: "mail box", access: "read" }],
+      }),
+    ).rejects.toThrow(/lowercase kebab-case/)
+
+    await expect(
+      createBundle({
+        id: "wrong-level",
+        label: "Wrong level",
+        mcpImports: [],
+        skills: [],
+        provides: [{ capability: "mail", access: "send" as never }],
+      }),
+    ).rejects.toThrow()
+  })
+
+  it("a bundles.json written before the field existed still loads", async () => {
+    await mkdir(dirname(BUNDLES_PATH()), { recursive: true })
+    await writeFile(
+      BUNDLES_PATH(),
+      JSON.stringify({
+        version: 1,
+        bundles: [{ id: "legacy", label: "Legacy", mcpImports: [], skills: ["dataviz"] }],
+      }),
+      "utf8",
+    )
+    const file = await loadBundles()
+    expect(file.bundles).toEqual([{ id: "legacy", label: "Legacy", mcpImports: [], skills: ["dataviz"] }])
+    expect(file.bundles[0]?.provides).toBeUndefined()
+    // A settled legacy bundle keeps saving without the field.
+    const updated = await updateBundle("legacy", { label: "Legacy 2" })
+    expect(updated.provides).toBeUndefined()
+  })
+
+  it("filters by capability across two bundles at two access levels", () => {
+    const read = {
+      id: "mail-read",
+      label: "Read",
+      mcpImports: [],
+      skills: [],
+      provides: [{ capability: "mail", access: "read" as const }],
+    }
+    const draft = {
+      id: "mail-draft",
+      label: "Draft",
+      mcpImports: [],
+      skills: [],
+      provides: [{ capability: "mail", access: "write" as const }],
+    }
+    const calendar = {
+      id: "cal",
+      label: "Cal",
+      mcpImports: [],
+      skills: [],
+      provides: [{ capability: "google-calendar", access: "read" as const }],
+    }
+    const unlabelled = { id: "legacy", label: "Legacy", mcpImports: [], skills: [] }
+
+    expect(bundlesProviding([read, draft, calendar, unlabelled], "mail").map(b => b.id)).toEqual(["mail-read", "mail-draft"])
+    expect(bundlesProviding([read, draft, calendar], "google-calendar").map(b => b.id)).toEqual(["cal"])
+    expect(bundlesProviding([read, draft, calendar], "files")).toEqual([])
+    // typed by a caller: trimmed and case-insensitive, and a blank request matches nothing
+    expect(bundlesProviding([read], " MAIL ").map(b => b.id)).toEqual(["mail-read"])
+    expect(bundlesProviding([read, unlabelled], "")).toEqual([])
+    expect(providedAccess(read, "mail")).toBe("read")
+    expect(providedAccess(unlabelled, "mail")).toBeUndefined()
   })
 })
