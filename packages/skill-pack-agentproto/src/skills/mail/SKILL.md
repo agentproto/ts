@@ -60,16 +60,18 @@ The bundle is attached at spawn; your own session may have no mail tool at all.
 
 Then `agent_output` for the reply. Name the narrowest bundle the job needs: a `read` bundle to read, a `write` one to draft. A wider bundle hands a child tools it will never be asked to use, sending among them.
 
-To read a skill the bundle carries without spawning anything:
+To read a skill the registry holds, without spawning anything:
 
 ```json
 {
   "tool": "skill_get",
   "args": {
-    "name": "<a name from findings[].skills>"
+    "name": "<a finding id, or an entry of findings[].skills>"
   }
 }
 ```
+
+A `kind: "skill"` finding is `{ kind, id, description }`: `skill_get` takes that `id` as `name`. A bundle finding carries `skills`, the same registry ids, for the skills it delivers to the session it is attached to.
 
 ## Drafting, and the one rule about sending
 
@@ -79,7 +81,7 @@ When a draft exists, say which mailbox holds it, who it is addressed to and what
 
 ## Nothing serves mail: say so, then connect
 
-`next` present, or no `bundle` finding at all, means this daemon has no mail provider mounted. Do not invent a tool name, and do not fall back to reading the person's mail client for them.
+`next` in the answer means no bundle claims `mail` through `provides` — not that nothing is mounted: a bundle that mounts a mail server but was reached by its name or by a skill produces `next` too. Read every `bundle` finding in the answer first, and only then go down the import path. Do not invent a tool name, and do not fall back to reading the person's mail client for them.
 
 1. What is on this machine to import?
 
@@ -102,7 +104,7 @@ When a draft exists, say which mailbox holds it, who it is addressed to and what
 }
 ```
 
-3. Label what it serves, at the level it really grants, so the next caller finds it without guessing:
+3. Label what it serves, at the level it really grants, so the next caller finds it without guessing. `mcpImports` and the `toolFilters` keys take the `id` that `mcp_import` returned — not the `alias`, which only names `mcp_imported_*` calls. An alias there fails with `unknown mcpImports id(s)`:
 
 ```json
 {
@@ -110,9 +112,9 @@ When a draft exists, say which mailbox holds it, who it is addressed to and what
   "args": {
     "id": "mail-read",
     "label": "Mail (read-only)",
-    "mcpImports": ["mail"],
+    "mcpImports": ["<the id mcp_import returned>"],
     "toolFilters": {
-      "mail": {
+      "<the id mcp_import returned>": {
         "allow": ["list_*", "get_*", "search_*", "read_*"]
       }
     },
@@ -140,5 +142,5 @@ When a draft exists, say which mailbox holds it, who it is addressed to and what
 
 - ap-import-mcp — import, inspect and call an imported server.
 - ap-spawn-agent — the spawn call, and how to read a child's answer.
-- bundles — what a bundle is, what `provides` records, and how `toolFilters` limits a child.
 - ap-approvals — how a decision a person must make is presented to them.
+- The daemon's own `bundles` tool family, through `tool_help` on `bundle_list`: what a bundle is, what `provides` records, and how `toolFilters` limits a child.
