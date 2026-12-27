@@ -391,11 +391,29 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
           isError: true,
         }
       }
+      // The path is judged on its RAW segments, before any URI is built:
+      // `new URL()` would fold `..` and `.` away and hand the catalog a
+      // different, perfectly valid file (`../SKILL.md` → `SKILL.md`). Encoded
+      // forms (`%2e%2e`, `..%2F`) survive the URL and are refused by the
+      // catalog itself, which decodes and checks every segment.
+      if (!relative.split("/").every(part => part !== "" && part !== "." && part !== ".." && !part.includes("\\") && !part.includes("\0"))) {
+        return {
+          content: [{ type: "text", text: `skill_get: not a path inside the skill: ${relative}.` }],
+          isError: true,
+        }
+      }
       try {
         // A refused skill fails here, with the absent skill's own message.
         const view = await catalog.get({ uri: skillUri(input.name, SKILL_FILE) })
         const file = await catalog.read(new URL(skillUri(input.name, relative)))
         const name = view.skill.frontmatter.name
+        // What was read is what was asked for: never a file the URL rewrote.
+        if (file.uri !== skillUri(name, relative)) {
+          return {
+            content: [{ type: "text", text: `skill_get: not a path inside the skill: ${relative}.` }],
+            isError: true,
+          }
+        }
         if (relative !== SKILL_FILE) {
           const out =
             "text" in file
