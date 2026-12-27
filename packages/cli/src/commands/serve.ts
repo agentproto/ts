@@ -167,6 +167,7 @@ import {
 import { installAdapter } from "../registry/install-driver.js"
 import { createIsolatedDiscovery } from "../registry/isolated-discovery.js"
 import { cliInstallSource, resolveCliEntry } from "../registry/install-source.js"
+import { readVibeUsage } from "../registry/vibe-usage.js"
 import WebSocket from "ws"
 
 interface ServeOpts {
@@ -687,6 +688,15 @@ export async function runServe(args: readonly string[]): Promise<number> {
           ? {
               readUsage: (sid: string, ctx?: { cwd?: string; configDir?: string }) =>
                 readClaudeCodeUsage(sid, ctx),
+            }
+          : {}),
+        // Vibe's ACP frames carry cumulative turn-end tokens and no reasoning
+        // at all; its own journal has one usage block per completion,
+        // reasoning included, written as each one lands.
+        ...(slug === "mistral-vibe"
+          ? {
+              readUsage: (sid: string, ctx?: { cwd?: string; configDir?: string }) =>
+                readVibeUsage(sid, ctx),
             }
           : {}),
         declaredOptions: (adapter.handle.options ?? []).map(o => ({
