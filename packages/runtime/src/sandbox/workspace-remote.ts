@@ -336,12 +336,19 @@ export function planSandboxWorkspace(req: SandboxWorkspaceRequest): SandboxWorks
       timeoutMs: STEP_TIMEOUT_MS,
     })
   }
+  // Depth-1 clone: a fresh box per run must not pay a full history download.
+  // `--no-single-branch` keeps every branch head fetched (also at depth 1), so
+  // `origin/<branch>` still resolves for a stacked-PR base (`resolve-base`),
+  // `checkout -b --track` and `worktree add`. The reuse path re-fetches with
+  // an explicit all-heads refspec and `--depth 1` so a shallow clone stays
+  // shallow (no implicit unshallow, no deep history for newly seen branches).
+  const fetchCmd = `git -C ${baseDirQuoted} fetch --prune --depth 1 origin '+refs/heads/*:refs/remotes/origin/*'`
   steps.push(
     {
       label: "git-clone",
       command:
-        `if [ -d ${shellQuote(`${homeBaseDir}/.git`)} ]; then ${shared ? flocked(lockPath, `git -C ${baseDirQuoted} fetch --prune origin`) : `git -C ${baseDirQuoted} fetch --prune origin`}; ` +
-        `else git clone -- ${shellQuote(req.remote.url)} ${baseDirQuoted}; fi`,
+        `if [ -d ${shellQuote(`${homeBaseDir}/.git`)} ]; then ${shared ? flocked(lockPath, fetchCmd) : fetchCmd}; ` +
+        `else git clone --depth 1 --no-single-branch -- ${shellQuote(req.remote.url)} ${baseDirQuoted}; fi`,
       timeoutMs: CLONE_TIMEOUT_MS,
     },
   )

@@ -372,3 +372,25 @@ describe("resolveBoxCwdRequest", () => {
     }
   })
 })
+
+describe("planSandboxWorkspace shallow clone", () => {
+  const cloneCmd = (r: SandboxWorkspaceRequest) =>
+    planSandboxWorkspace(r).steps.find(s => s.label === "git-clone")?.command ?? ""
+
+  it("clones at depth 1 across all branches so origin/<branch> (stacked base, --track, worktree add) resolves", () => {
+    const cmd = cloneCmd({ ...request, worktree: { slug: "x", base: "origin/feat/stack" } })
+    expect(cmd).toContain("git clone --depth 1 --no-single-branch -- 'https://github.com/acme/agentproto.git'")
+    expect(cmd).not.toContain("--single-branch ")
+    const resolve = planSandboxWorkspace({ ...request, worktree: { slug: "x", base: "origin/feat/stack" } })
+      .steps.find(s => s.label === "resolve-base")?.command ?? ""
+    expect(resolve).toContain("rev-parse --verify --quiet 'origin/feat/stack^{commit}'")
+  })
+
+  it("keeps the reuse path shallow: explicit depth and all-heads refspec, never --unshallow", () => {
+    for (const sharedBox of [false, true]) {
+      const cmd = cloneCmd({ ...request, worktree: { slug: "x" }, sharedBox })
+      expect(cmd).toContain("fetch --prune --depth 1 origin '+refs/heads/*:refs/remotes/origin/*'")
+      expect(cmd).not.toContain("--unshallow")
+    }
+  })
+})
