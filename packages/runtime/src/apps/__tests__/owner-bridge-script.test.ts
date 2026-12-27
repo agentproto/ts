@@ -1,0 +1,381 @@
+/**
+ * The owner-opening part of the page bridge, run for real (`vm`) in a fake window: the code leaves the address, the key lives only in the
+ * header of a call, a failed exchange has no fallback, a page with no code is unchanged, the plain messages, the chat window events.
+ */
+import { runInNewContext } from "node:vm"
+import { describe, expect, it } from "vitest"
+import { STANDALONE_REST_BRIDGE_SCRIPT } from "../ui-apps.js"
+
+const ORIGIN = "https://h.example"
+const KEY = "aok_secret-key-value"
+const CODE = "aoc_one-time-code"
+const tick = () => new Promise<void>(r => setImmediate(r))
+
+interface Reply { status: number; body?: unknown; headers?: Record<string, string>; reject?: boolean }
+interface Seen { url: string; init: { method?: string; headers?: Record<string, string>; redirect?: string; body?: string } }
+
+function el(): any {
+  const e: any = {
+    children: [], attrs: {}, style: { cssText: "" }, nodeType: 1,
+    setAttribute(k: string, v: string) { e.attrs[k] = v },
+    hasAttribute: (k: string) => k in e.attrs,
+    appendChild(c: any) { e.children.push(c); c.parentNode = e; return c },
+    removeChild(c: any) { e.children = e.children.filter((x: any) => x !== c); c.parentNode = null },
+    attachShadow() { const s = el(); e.shadow = s; return s },
+  }
+  return e
+}
+
+function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string } = {}) {
+  const seen: Seen[] = []
+  const replies = [...(opts.replies ?? [])]
+  let releaseExchange: (() => void) | undefined
+  const events: Array<[string, any]> = []
+  const listeners: Record<string, Array<(e: any) => void>> = {}
+  const docListeners: Record<string, Array<(e: any) => void>> = {}
+  const timers: Array<{ f: () => void; ms: number }> = []
+  const replaced: string[] = []
+  const assigned: string[] = []
+  const backs: number[] = []
+  const loc: any = {
+    hash: opts.hash ?? "", pathname: "/apps/x/ui", search: "", href: `${ORIGIN}/apps/x/ui`, origin: ORIGIN,
+    hostname: opts.hostname ?? "h.example", protocol: "https:", assign: (u: string) => assigned.push(u),
+  }
+  const history: any = {
+    state: null,
+    replaceState: (_s: unknown, _t: string, url: string) => { replaced.push(url); loc.hash = url.includes("#") ? url.slice(url.indexOf("#")) : "" },
+    pushState: () => {}, back: () => { backs.push(1) }, go: () => {},
+  }
+  const body = el()
+  const root = el()
+  root.style = { props: {} as Record<string, string>, setProperty(k: string, v: string) { this.props[k] = v } }
+  const win: any = {}
+  win.parent = win
+  win.history = history
+  if (opts.proxy !== false) win.TelegramWebviewProxy = { postEvent: (t: string, d: string) => events.push([t, d ? JSON.parse(d) : undefined]) }
+  const sandbox: Record<string, unknown> = {
+    window: win, location: loc, history, navigator: { language: opts.language ?? "en-US" },
+    document: { documentElement: root, body, createElement: () => el(), addEventListener: (n: string, f: any) => (docListeners[n] ??= []).push(f) },
+    addEventListener: (n: string, f: any) => (listeners[n] ??= []).push(f),
+    setTimeout: (f: () => void, ms = 0) => timers.push({ f, ms }), clearTimeout: () => {},
+    URL, URLSearchParams, Promise, JSON, Error, encodeURIComponent, decodeURIComponent,
+    fetch: (url: unknown, init: Seen["init"]) => {
+      seen.push({ url: String(url), init })
+      const isKey = String(url).endsWith("/open/telegram/key")
+      if (isKey && opts.hold) return new Promise(r => { releaseExchange = () => r(res({ status: 200, body: { ok: true, key: KEY } })) })
+      const r = replies.shift() ?? (isKey ? { status: 200, body: { ok: true, key: KEY } } : { status: 200, body: { ok: true } })
+      return r.reject ? Promise.reject(new Error("network")) : Promise.resolve(res(r))
+    },
+  }
+  const res = (r: Reply) => ({
+    ok: r.status >= 200 && r.status < 300, status: r.status, headers: { get: (k: string) => r.headers?.[k] ?? null },
+    json: () => Promise.resolve(r.body ?? {}),
+  })
+  let js = STANDALONE_REST_BRIDGE_SCRIPT.replace("<script>", "").replace("</script>", "")
+  if (opts.operator) js = js.replace("/* app operator */ false", "true")
+  runInNewContext(js, sandbox)
+  const fire = (n: string, e: any = {}) => (listeners[n] ?? []).forEach(f => f(e))
+  const click = (href: string, extra: Record<string, unknown> = {}) => {
+    const a: any = { ...el(), tagName: "A", href }
+    a.attrs.href = href
+    const ev: any = { defaultPrevented: false, button: 0, target: a, preventDefault() { ev.defaultPrevented = true }, ...extra }
+    ;(docListeners.click ?? []).forEach(f => f(ev))
+    return ev
+  }
+  // Runs the short timers (settling, a retry pause); the notice's own 8 s timer stays.
+  const flushTimers = () => { for (const t of timers.splice(0)) if (t.ms < 8000) t.f(); else timers.push(t) }
+  return {
+    win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
+    release: () => releaseExchange?.(),
+    types: () => events.map(e => e[0]),
+    conn: () => win.McpApp.connect() as Promise<any>,
+    notice: () => {
+      const host = body.children[0]
+      const box = host?.shadow?.children[0]
+      return box ? { role: box.attrs.role as string, text: box.children[0].textContent as string, close: box.children[1] } : undefined
+    },
+  }
+}
+
+const hashOf = (more = "") => `#ownerCode=${CODE}${more}`
+const toolCalls = (h: { seen: Seen[] }) => h.seen.filter(s => s.url.endsWith("tool-call") || s.url.includes("tool-call?"))
+
+describe("owner code in the address", () => {
+  it("leaves the address at once, keeping what belongs to the app, and the key is only ever in the header", async () => {
+    const h = load({ hash: `#view=2&ownerCode=${CODE}&tgVersion=8.0&tgPlatform=ios&tgBg=%2317212b&x=1` })
+    expect(h.replaced).toEqual(["/apps/x/ui#view=2&x=1"])
+    expect(h.loc.hash).toBe("#view=2&x=1")
+    const conn = await h.conn()
+    await conn.callTool("list_things", { a: 1 })
+    await conn.callAppTool("@o/other", "read_it", {})
+    const [exchange, own, cross] = h.seen
+    expect(exchange!.url).toBe(`${ORIGIN}/apps/x/open/telegram/key`)
+    expect(JSON.parse(exchange!.init.body!)).toEqual({ code: CODE })
+    expect(own!.url).toBe(`${ORIGIN}/apps/x/tool-call`)
+    expect(own!.init.headers!["x-agentproto-owner-key"]).toBe(KEY)
+    expect(own!.init.redirect).toBe("error")
+    expect(cross!.url).toBe(`${ORIGIN}/apps/x/tool-call?crossApp=%40o%2Fother`)
+    expect(cross!.init.headers!["x-agentproto-owner-key"]).toBe(KEY)
+    expect(cross!.init.redirect).toBe("error")
+    // Found nowhere else: not in an url, a body, the address, the window, a notice.
+    for (const s of h.seen) {
+      expect(s.url).not.toContain(KEY)
+      expect(s.init.body ?? "").not.toContain(KEY)
+    }
+    expect(JSON.stringify(h.replaced)).not.toContain(CODE)
+    expect(JSON.stringify(h.seen.slice(1).map(s => s.init.body))).not.toContain(CODE)
+    for (const k of Object.keys(h.win)) if (k !== "parent" && k !== "history") expect(JSON.stringify(h.win[k] ?? null), k).not.toContain(KEY)
+  })
+
+  it("makes a call wait for the exchange", async () => {
+    const h = load({ hash: hashOf(), hold: true })
+    const conn = await h.conn()
+    const p = conn.callTool("list_things", {})
+    await tick()
+    expect(h.seen).toHaveLength(1)
+    h.release()
+    await p
+    expect(h.seen).toHaveLength(2)
+    expect(h.seen[1]!.init.headers!["x-agentproto-owner-key"]).toBe(KEY)
+  })
+
+  it("has no operator fallback, before or after a failed exchange", async () => {
+    const operator = "A".repeat(43)
+    const h = load({ hash: `#ownerCode=${CODE}&operator=${operator}`, operator: true, hostname: "127.0.0.1", replies: [{ status: 401, body: { ok: false, error: "code_invalid" } }] })
+    const conn = await h.conn()
+    expect(conn.operatorSession).toBe(false)
+    await expect(conn.callTool("list_things", {})).rejects.toMatchObject({ code: "owner_key_expired" })
+    // One request only: the exchange. No operator session, no plain call.
+    expect(h.seen).toHaveLength(1)
+    expect(h.notice()!.text).toBe("Open the app again from the chat.")
+  })
+
+  it("says withdrawn access when the exchange finds it withdrawn", async () => {
+    const h = load({ hash: hashOf(), replies: [{ status: 403, body: { ok: false, error: "access_withdrawn" } }] })
+    const conn = await h.conn()
+    await expect(conn.callTool("list_things", {})).rejects.toMatchObject({ code: "owner_access_withdrawn" })
+    expect(h.notice()!.text).toBe("This account no longer has access.")
+    expect(h.seen).toHaveLength(1)
+  })
+})
+
+describe("a page opened with no owner code", () => {
+  it("is as before: no exchange, no change of the address, plain call, nothing sent to a chat window", async () => {
+    const h = load({ hash: "#view=2" })
+    expect(h.replaced).toEqual([])
+    const conn = await h.conn()
+    await conn.callTool("list_things", {})
+    expect(h.seen).toHaveLength(1)
+    expect(h.seen[0]!.url).toBe("./tool-call")
+    expect(Object.keys(h.seen[0]!.init.headers!)).toEqual(["content-type"])
+    expect(h.seen[0]!.init.redirect).toBe("follow")
+    expect(h.events).toEqual([])
+    expect(h.win.Telegram).toBeUndefined()
+    expect(Object.keys(h.listeners)).toEqual([])
+  })
+
+  it("only hints to open again after a refusal inside a chat window (a reloaded page has no key by design)", async () => {
+    const inChat = load({ replies: [{ status: 401, body: { error: "unauthorized" } }] })
+    await expect((await inChat.conn()).callTool("t", {})).rejects.toThrow("unauthorized")
+    expect(inChat.notice()!.text).toBe("Open the app again from the chat.")
+    const plain = load({ proxy: false, replies: [{ status: 401, body: { error: "unauthorized" } }] })
+    await expect((await plain.conn()).callTool("t", {})).rejects.toThrow("unauthorized")
+    expect(plain.notice()).toBeUndefined()
+  })
+})
+
+describe("plain messages", () => {
+  const refuse = (status: number, error: string, extra: Partial<Reply> = {}): Reply => ({ status, body: { ok: false, error }, ...extra })
+
+  it("host_only rejects with its code; silent while loading, shown after a tap, once for a burst, in French on a French browser", async () => {
+    const h = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, refuse(403, "host_only"), refuse(403, "host_only"), refuse(403, "host_only"), refuse(403, "host_only")] })
+    const conn = await h.conn()
+    await expect(conn.callTool("send_it", {})).rejects.toMatchObject({ code: "host_only", status: 403 })
+    expect(h.notice()).toBeUndefined() // before any tap or key press
+    h.fire("pointerdown")
+    await expect(conn.callTool("send_it", {})).rejects.toMatchObject({ code: "host_only" })
+    expect(h.notice()).toMatchObject({ role: "status", text: "This action is done on your computer." })
+    await expect(conn.callTool("send_it", {})).rejects.toMatchObject({ code: "host_only" })
+    expect(h.body.children).toHaveLength(1) // never twice at once
+    h.notice()!.close.onclick()
+    expect(h.body.children).toHaveLength(0) // dismissible
+
+    const f = load({ hash: hashOf(), language: "fr-FR", replies: [{ status: 200, body: { ok: true, key: KEY } }, refuse(403, "host_only")] })
+    f.fire("keydown")
+    await expect((await f.conn()).callTool("send_it", {})).rejects.toMatchObject({ code: "host_only" })
+    expect(f.notice()!.text).toBe("Cette action se fait sur ton ordinateur.")
+  })
+
+  it("expired, wrong-app and withdrawn keys, and a host that does not answer", async () => {
+    const cases: Array<[Reply, string, string]> = [
+      [refuse(401, "owner_key_expired"), "owner_key_expired", "Open the app again from the chat."],
+      [refuse(403, "owner_key_wrong_app"), "owner_key_wrong_app", "Open the app again from the chat."],
+      [refuse(403, "owner_access_withdrawn"), "owner_access_withdrawn", "This account no longer has access."],
+      [{ status: 200, reject: true }, "host_unreachable", "The host is not answering. Try again in a moment."],
+      [refuse(503, "busy"), "busy", "The host is not answering. Try again in a moment."],
+    ]
+    for (const [reply, code, text] of cases) {
+      const h = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, reply] })
+      await expect((await h.conn()).callTool("send_it", {})).rejects.toMatchObject({ code })
+      expect(h.notice()!.text, code).toBe(text)
+    }
+    const fr = load({ hash: hashOf(), language: "fr", replies: [{ status: 200, body: { ok: true, key: KEY } }, refuse(403, "owner_access_withdrawn")] })
+    await expect((await fr.conn()).callTool("send_it", {})).rejects.toMatchObject({ code: "owner_access_withdrawn" })
+    expect(fr.notice()!.text).toBe("Ce compte n'a plus accès.")
+  })
+
+  it("retries a read once after a 429, and never a write", async () => {
+    const limited = refuse(429, "rate_limited", { headers: { "retry-after": "1" } })
+    const read = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, limited, limited] })
+    const rc = await read.conn()
+    const p = rc.callTool("list_things", {}).catch((e: Error) => e)
+    for (let i = 0; i < 6; i++) { await tick(); read.flushTimers() }
+    expect(await p).toMatchObject({ code: "rate_limited" })
+    expect(toolCalls(read)).toHaveLength(2) // once, then one retry, with the same request id
+    expect(JSON.parse(toolCalls(read)[0]!.init.body!).requestId).toBe(JSON.parse(toolCalls(read)[1]!.init.body!).requestId)
+    expect(read.notice()!.text).toBe("Too many requests. Try again in a moment.")
+
+    const write = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, limited, limited] })
+    await expect((await write.conn()).callTool("send_it", {})).rejects.toMatchObject({ code: "rate_limited" })
+    expect(toolCalls(write)).toHaveLength(1)
+  })
+})
+
+describe("the chat window", () => {
+  it("announces itself, goes full screen on a phone that allows it, asks for safe areas, disables the swipe", () => {
+    const h = load({ hash: hashOf("&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b&tgHeader=%23ffffff") })
+    expect(h.types()).toEqual([
+      "web_app_ready", "web_app_expand", "web_app_request_fullscreen", "web_app_setup_swipe_behavior",
+      "web_app_request_safe_area", "web_app_request_content_safe_area", "web_app_set_background_color", "web_app_set_header_color",
+    ])
+    expect(h.events.find(e => e[0] === "web_app_setup_swipe_behavior")![1]).toEqual({ allow_vertical_swipe: false })
+    expect(h.events.find(e => e[0] === "web_app_set_header_color")![1]).toEqual({ color: "#ffffff" })
+    expect(h.root.attrs["data-color-scheme"]).toBe("dark")
+    expect(h.root.style.colorScheme).toBe("dark")
+    expect(h.root.style.paddingTop).toContain("--tg-safe-area-inset-top")
+  })
+
+  it("sends no event an old client does not know, and no full screen outside a phone", () => {
+    const old = load({ hash: hashOf("&tgPlatform=ios&tgVersion=6.0&tgBg=%2317212b") })
+    expect(old.types()).toEqual(["web_app_ready", "web_app_expand"])
+    const mid = load({ hash: hashOf("&tgPlatform=android&tgVersion=7.7") })
+    expect(mid.types()).toEqual(["web_app_ready", "web_app_expand", "web_app_setup_swipe_behavior"])
+    const desktop = load({ hash: hashOf("&tgPlatform=macos&tgVersion=8.1") })
+    expect(desktop.types()).not.toContain("web_app_request_fullscreen")
+    const none = load({ hash: hashOf() })
+    expect(none.types()).toEqual(["web_app_ready", "web_app_expand"])
+  })
+
+  it("ignores hostile launch parameters", () => {
+    const h = load({ hash: hashOf("&tgPlatform=ios%26x&tgVersion=99%3Cb%3E&tgBg=red&tgHeader=%23zzzzzz&tgText=url(x)&extra=1") })
+    expect(h.types()).toEqual(["web_app_ready", "web_app_expand"])
+    expect(h.root.attrs["data-color-scheme"]).toBeUndefined()
+  })
+
+  it("applies safe areas and theme, keeps an app's own receiver, falls back to expand when full screen is refused", () => {
+    const h = load({ hash: hashOf("&tgPlatform=ios&tgVersion=8.0") })
+    const seen: string[] = []
+    h.win.Telegram.WebView.receiveEvent = (t: string) => seen.push(t)
+    h.events.length = 0
+    h.win.Telegram.WebView.receiveEvent("safe_area_changed", { top: 47, bottom: 34, left: 0, right: 0 })
+    h.win.Telegram.WebView.receiveEvent("content_safe_area_changed", JSON.stringify({ top: 44, bottom: 0, left: 0, right: 0 }))
+    h.win.Telegram.WebView.receiveEvent("theme_changed", { theme_params: { bg_color: "#ffffff", header_bg_color: "#eeeeee" } })
+    h.win.Telegram.WebView.receiveEvent("fullscreen_failed", { error: "UNSUPPORTED" })
+    expect(h.root.style.props["--tg-safe-area-inset-top"]).toBe("47px")
+    expect(h.root.style.props["--tg-content-safe-area-inset-top"]).toBe("44px")
+    expect(h.root.attrs["data-color-scheme"]).toBe("light")
+    expect(h.types()).toEqual(["web_app_set_background_color", "web_app_set_header_color", "web_app_expand"])
+    expect(seen).toEqual(["safe_area_changed", "content_safe_area_changed", "theme_changed", "fullscreen_failed"])
+  })
+
+  it("accepts a message from a Telegram web origin only", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    const parent: any = { postMessage() {} }
+    const msg = (origin: string) => h.fire("message", { source: h.win.parent, origin, data: JSON.stringify({ eventType: "safe_area_changed", eventData: { top: 9, bottom: 0, left: 0, right: 0 } }) })
+    msg("https://evil.example")
+    expect(h.root.style.props["--tg-safe-area-inset-top"]).toBe("0px")
+    msg("https://web.telegram.org")
+    expect(h.root.style.props["--tg-safe-area-inset-top"]).toBe("9px")
+    void parent
+  })
+
+  it("posts to the exact Telegram web origins from a frame, and to the notify interface when that is what the client offers", () => {
+    const h = load({ hash: hashOf(), proxy: false })
+    const posted: Array<[string, string]> = []
+    h.win.parent = { postMessage: (d: string, o: string) => posted.push([d, o]) }
+    h.win.Telegram.WebView.receiveEvent("fullscreen_failed", {})
+    expect(posted.map(p => p[1])).toEqual(["https://web.telegram.org", "https://webk.telegram.org", "https://webz.telegram.org"])
+    expect(JSON.parse(posted[0]![0])).toEqual({ eventType: "web_app_expand", eventData: null })
+
+    const n = load({ hash: hashOf(), proxy: false })
+    const notified: string[] = []
+    n.win.external = { notify: (d: string) => notified.push(d) }
+    n.win.Telegram.WebView.receiveEvent("fullscreen_failed", {})
+    expect(notified.map(d => JSON.parse(d).eventType)).toEqual(["web_app_expand"])
+  })
+})
+
+describe("back button", () => {
+  it("shows after two steps, goes back one step at a time, hides on the first page, never goes before it", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0&tgPlatform=macos") })
+    h.events.length = 0
+    const back = () => h.win.Telegram.WebView.receiveEvent("back_button_pressed", "")
+    back()
+    expect(h.backs).toHaveLength(0) // first page: nothing to go back to
+    h.fire("hashchange")
+    expect(h.events).toEqual([["web_app_setup_back_button", { is_visible: true }]])
+    h.fire("hashchange")
+    expect(h.events).toHaveLength(1) // already shown
+    back()
+    expect(h.backs).toHaveLength(1)
+    h.fire("popstate"); h.fire("hashchange"); h.flushTimers()
+    back()
+    expect(h.backs).toHaveLength(2)
+    h.fire("popstate"); h.fire("hashchange"); h.flushTimers()
+    expect(h.events.at(-1)).toEqual(["web_app_setup_back_button", { is_visible: false }])
+    back()
+    expect(h.backs).toHaveLength(2)
+  })
+
+  it("follows pushState too", () => {
+    const h = load({ hash: hashOf("&tgVersion=7.0") })
+    h.events.length = 0
+    h.win.history.pushState({}, "", "/next")
+    expect(h.events).toEqual([["web_app_setup_back_button", { is_visible: true }]])
+  })
+})
+
+describe("links", () => {
+  const sent = (h: ReturnType<typeof load>) => h.events.filter(e => e[0].startsWith("web_app_open"))
+
+  it("sends other origins outside, t.me through its own event, and keeps same-origin links in the page", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    expect(h.click("https://example.com/a?b=1").defaultPrevented).toBe(true)
+    expect(sent(h)).toEqual([["web_app_open_link", { url: "https://example.com/a?b=1" }]])
+    h.click("https://t.me/somebot?start=x")
+    expect(sent(h).at(-1)).toEqual(["web_app_open_tg_link", { path_full: "/somebot?start=x" }])
+    const same = h.click(`${ORIGIN}/apps/x/ui/page2`)
+    expect(same.defaultPrevented).toBe(false)
+    expect(sent(h)).toHaveLength(2)
+  })
+
+  it("never forwards another scheme, and lets a page's own handler win", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    for (const href of ["javascript:alert(1)", "data:text/html,x", "mailto:a@b.c", "tg://resolve?domain=x", "file:///etc/passwd", "ftp://x/y"]) {
+      expect(h.click(href).defaultPrevented, href).toBe(false)
+    }
+    expect(h.click("https://example.com/", { defaultPrevented: true }).defaultPrevented).toBe(true)
+    expect(sent(h)).toEqual([])
+  })
+
+  it("routes openLink the same way and refuses a scheme that is not http(s)", async () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    const conn = await h.conn()
+    await conn.openLink("https://example.com/z")
+    expect(sent(h)).toEqual([["web_app_open_link", { url: "https://example.com/z" }]])
+    await conn.openLink("/apps/x/ui/other")
+    expect(h.assigned).toEqual([`${ORIGIN}/apps/x/ui/other`])
+    await expect(conn.openLink("javascript:alert(1)")).rejects.toThrow("only http(s)")
+    expect(sent(h)).toHaveLength(1)
+  })
+})

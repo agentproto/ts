@@ -206,8 +206,21 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
   say(TEXT.opening);
   var raw = location.hash.charAt(0) === "#" ? location.hash.slice(1) : location.hash;
   try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
-  var data = null;
-  try { data = new URLSearchParams(raw).get("tgWebAppData"); } catch (e) {}
+  var data = null, launch = "";
+  try {
+    var q = new URLSearchParams(raw);
+    data = q.get("tgWebAppData");
+    // Only the non-secret launch parameters travel on, each checked: the proof, the user and the hash never do.
+    var plat = q.get("tgWebAppPlatform"), ver = q.get("tgWebAppVersion"), th = {};
+    try { th = JSON.parse(q.get("tgWebAppThemeParams") || "{}") || {}; } catch (e) {}
+    var col = function (c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : ""; };
+    var put = function (k, v) { if (v) launch += "&" + k + "=" + encodeURIComponent(v); };
+    put("tgPlatform", /^[a-z][a-z0-9_]{1,15}$/.test(plat || "") ? plat : "");
+    put("tgVersion", /^\\d{1,3}(\\.\\d{1,3}){0,2}$/.test(ver || "") ? ver : "");
+    put("tgBg", col(th.bg_color));
+    put("tgHeader", col(th.header_bg_color));
+    put("tgText", col(th.text_color));
+  } catch (e) {}
   raw = "";
   if (!data) { say(TEXT.no_proof); return; }
   var body = JSON.stringify({ initData: data });
@@ -215,7 +228,7 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
   fetch(cfg.exchange, { method: "POST", headers: { "content-type": "application/json" }, body: body, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" })
     .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }, function () { return { s: r.status, j: {} }; }); })
     .then(function (o) {
-      if (o.s === 200 && typeof o.j.code === "string") { location.replace(cfg.app + "#ownerCode=" + encodeURIComponent(o.j.code)); return; }
+      if (o.s === 200 && typeof o.j.code === "string") { location.replace(cfg.app + "#ownerCode=" + encodeURIComponent(o.j.code) + launch); return; }
       say(o.s === 429 ? TEXT.rate_limited : (typeof o.j.error === "string" && TEXT[o.j.error]) || TEXT.down);
     }, function () { say(TEXT.down); });
 })();
