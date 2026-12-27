@@ -481,6 +481,15 @@ describe("injectMcpAppBridge", () => {
     expect(out).toContain(pageScript)
   })
 
+  it("still places the bridge after a self-closing <head/>", () => {
+    // HTML ignores the slash on a non-void element, so `<head/>` opens a real
+    // head; skipping it would push the bridge to `<html>` and reorder it
+    // after the page's own scripts.
+    const out = injectMcpAppBridge("<html><head/><script>var a = 1;</script></html>")
+    expect(out.indexOf("window.McpApp")).toBeGreaterThan(out.indexOf("<head/>"))
+    expect(out.indexOf("window.McpApp")).toBeLessThan(out.indexOf("var a = 1"))
+  })
+
   it("is idempotent: a no-op when the html already defines window.McpApp AND window.AgentprotoUI", () => {
     const html =
       "<html><head><script>window.McpApp = {}; window.AgentprotoUI = {};</script></head><body>Panel</body></html>"

@@ -237,10 +237,12 @@ export const MCP_APP_BRIDGE_SCRIPT = `<script>
  *  also matches `<header>` for `head` (and any `<head…>`-prefixed element or
  *  `<header>` string inside an inline script), which lands the bridge inside
  *  that element — or inside a JS string literal when the page has no real
- *  `<head>`, breaking the script and spilling its source into the page. */
+ *  `<head>`, breaking the script and spilling its source into the page. A
+ *  trailing `/` is still accepted (`<head/>`): HTML ignores it on a non-void
+ *  element, so it opens a real head. */
 function injectAfterStructuralTag(html: string, script: string): string {
   for (const tag of ["head", "body", "html"]) {
-    const match = html.match(new RegExp(`<${tag}(?:\\s[^>]*)?>`, "i"))
+    const match = html.match(new RegExp(`<${tag}(?:\\s[^>]*)?/?>`, "i"))
     if (match?.index !== undefined) {
       const insertAt = match.index + match[0].length
       return html.slice(0, insertAt) + script + html.slice(insertAt)

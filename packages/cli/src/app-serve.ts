@@ -1022,7 +1022,7 @@ function htmlRepresentation(html: string): EncodedRepresentation {
  */
 export function injectBridge(html: string, bridgeScript: string): string {
   for (const tag of ["head", "body", "html"]) {
-    const match = html.match(new RegExp(`<${tag}(?:\\s[^>]*)?>`, "i"))
+    const match = html.match(new RegExp(`<${tag}(?:\\s[^>]*)?/?>`, "i"))
     if (match?.index !== undefined) {
       const insertAt = match.index + match[0].length
       return html.slice(0, insertAt) + bridgeScript + html.slice(insertAt)

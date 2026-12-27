@@ -66,6 +66,15 @@ describe("injectRunnerSelect", () => {
     expect(out).toContain(pageScript)
   })
 
+  it("still places the script after a self-closing <head/>", () => {
+    // HTML ignores the slash on a non-void element, so `<head/>` opens a real
+    // head; skipping it would push the script to `<html>` and reorder it
+    // after the page's own scripts.
+    const out = injectRunnerSelect("<html><head/><script>var a = 1;</script></html>")
+    expect(out.indexOf("AgentprotoUI")).toBeGreaterThan(out.indexOf("<head/>"))
+    expect(out.indexOf("AgentprotoUI")).toBeLessThan(out.indexOf("var a = 1"))
+  })
+
   it("falls back to <html> when there is neither <head> nor <body>", () => {
     const html = "<html>Panel</html>"
     const out = injectRunnerSelect(html)

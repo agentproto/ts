@@ -74,6 +74,22 @@ describe("blobEmbedScript / transformChatHtmlForBlob", () => {
     expect(out.endsWith("<div>bare</div>")).toBe(true)
   })
 
+  it("does not mistake <header> for <head>", () => {
+    // A bare /<head[^>]*>/ also matches `<header …>`, which would splice the
+    // base and the token shim into the header element instead of ahead of the
+    // app's scripts.
+    const out = transform('<html><body><header class="top">Panel</header></body></html>', URL_, TOKEN)
+    expect(out.indexOf("<base")).toBeLessThan(out.indexOf("<header"))
+  })
+
+  it("still uses a self-closing <head/>", () => {
+    // HTML ignores the slash on a non-void element, so `<head/>` opens a real
+    // head: the base belongs right after it.
+    const out = transform("<html><head/><script>var a = 1;</script></html>", URL_, TOKEN)
+    expect(out.indexOf("<base")).toBeGreaterThan(out.indexOf("<head/>"))
+    expect(out.indexOf("<base")).toBeLessThan(out.indexOf("var a = 1"))
+  })
+
   it("adds no CSP meta — the blob document inherits its creator's CSP regardless", () => {
     expect(transform(SERVED_HTML, URL_, TOKEN)).not.toMatch(/http-equiv=["']?Content-Security-Policy/i)
   })

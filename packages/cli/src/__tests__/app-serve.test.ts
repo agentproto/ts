@@ -179,6 +179,16 @@ describe("injectBridge", () => {
     expect(out.indexOf(script)).toBeLessThan(out.indexOf("insertAdjacentHTML"))
     expect(out).toContain(pageScript)
   })
+
+  it("still places the bridge after a self-closing <head/>", () => {
+    // HTML ignores the slash on a non-void element, so `<head/>` opens a real
+    // head; skipping it would push the bridge to `<html>` and reorder it
+    // after the page's own scripts.
+    const script = "<script>/* bridge */</script>"
+    const out = injectBridge("<html><head/><script>var a = 1;</script></html>", script)
+    expect(out.indexOf(script)).toBeGreaterThan(out.indexOf("<head/>"))
+    expect(out.indexOf(script)).toBeLessThan(out.indexOf("var a = 1"))
+  })
 })
 
 describe("readDeclaredUIPort", () => {
