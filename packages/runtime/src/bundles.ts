@@ -87,6 +87,11 @@ const bundleCapabilitySchema = z.object({
   access: z.enum(["read", "write", "approve"]),
 })
 
+/** The `provides` shape, for the tools that accept it from a caller: one
+ *  entry per capability. Shared so tool validation and stored validation
+ *  cannot drift apart. */
+export const bundleCapabilitiesSchema = z.array(bundleCapabilitySchema)
+
 const bundleSchema = z.object({
   id: bundleIdSchema,
   label: z.string().min(1),

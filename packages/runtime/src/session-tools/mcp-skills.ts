@@ -4,7 +4,7 @@ import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecre
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { loadConfig } from "../config/config.js"
-import { loadBundles, createBundle, updateBundle, deleteBundle, bundlesProviding, danglingImports, effectiveBundles, BundleValidationError, type Bundle } from "../bundles.js"
+import { loadBundles, bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, bundlesProviding, danglingImports, effectiveBundles, BundleValidationError, type Bundle } from "../bundles.js"
 import type { ProxyToolDescriptor } from "../mcp/proxy.js"
 import type { SessionToolsContext } from "./context.js"
 import { callTimeoutMsSchema, compactImportedSkillEntry, compactProxyTool } from "./helpers.js"
@@ -547,21 +547,13 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
   })
 
   // ── bundle_create ──────────────────────────────────────────────
-  const providesSchema = z
-    .array(
-      z.object({
-        capability: z
-          .string()
-          .regex(/^[a-z0-9][a-z0-9-]*$/, "capability must be lowercase kebab-case (letters, digits, hyphens)")
-          .describe("Capability id, e.g. 'mail' or 'google-calendar'."),
-        access: z
-          .enum(["read", "write", "approve"])
-          .describe("Widest right this bundle grants on the capability: read observes, write changes, approve changes only behind a person's approval."),
-      }),
-    )
+  // Optional on both write tools: a bundle saved without `provides` keeps
+  // working, and an existing caller that never sends it is not broken.
+  const providesSchema = bundleCapabilitiesSchema
     .describe(
-      "What this bundle provides, one entry per capability: {capability, access}. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it.",
+      "What this bundle provides, one entry per capability: {capability, access} with access one of read, write, approve. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it.",
     )
+    .optional()
   server.tool(
     "bundle_create",
     "Create a capability bundle. Fails if `id` already exists (use " +

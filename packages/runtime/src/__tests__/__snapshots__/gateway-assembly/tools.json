@@ -4600,10 +4600,15 @@
   },
   {
     "name": "bundle_list",
-    "description": "List capability bundles — named sets of imported MCPs + skills (+ optionally the daemon's own /mcp) attachable to ANY harness in one `agent_start({bundles:[...]})` call. Imported MCPs reach the harness as their own MCP server with native tool names (via the daemon's /mcp/imported/<id> passthrough) — never the two-step mcp_imported_tool_list/mcp_imported_call indirection. `dangling` flags mcpImports ids whose underlying import was removed (mcp_imported_remove) since the bundle was saved; a spawn naming this bundle skips those entries with a warning.",
+    "description": "List capability bundles — named sets of imported MCPs + skills (+ optionally the daemon's own /mcp) attachable to ANY harness in one `agent_start({bundles:[...]})` call. Imported MCPs reach the harness as their own MCP server with native tool names (via the daemon's /mcp/imported/<id> passthrough) — never the two-step mcp_imported_tool_list/mcp_imported_call indirection. Pass `capability` to keep only the bundles that declare they provide it (`provides`). `dangling` flags mcpImports ids whose underlying import was removed (mcp_imported_remove) since the bundle was saved; a spawn naming this bundle skips those entries with a warning.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "capability": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only bundles whose `provides` names this capability (e.g. 'mail'), whatever their access level. Omit for every bundle."
+        },
         "limit": {
           "description": "Max items per page. Default 50.",
           "type": "integer",
@@ -4635,7 +4640,7 @@
   },
   {
     "name": "bundle_create",
-    "description": "Create a capability bundle. Fails if `id` already exists (use bundle_update) or if `mcpImports` names an id not in `mcp_imported_list`.",
+    "description": "Create a capability bundle. Fails if `id` already exists (use bundle_update) or if `mcpImports` names an id not in `mcp_imported_list`. `provides` records what the bundle is for (`{capability, access}`), so `bundle_list {capability}` can find it later; nothing is gated on it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4707,6 +4712,31 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "provides": {
+          "description": "What this bundle provides, one entry per capability: {capability, access} with access one of read, write, approve. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "capability": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "access": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write",
+                  "approve"
+                ]
+              }
+            },
+            "required": [
+              "capability",
+              "access"
+            ]
           }
         }
       },
@@ -4787,6 +4817,31 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "provides": {
+          "description": "What this bundle provides, one entry per capability: {capability, access} with access one of read, write, approve. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "capability": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "access": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write",
+                  "approve"
+                ]
+              }
+            },
+            "required": [
+              "capability",
+              "access"
+            ]
           }
         }
       },
