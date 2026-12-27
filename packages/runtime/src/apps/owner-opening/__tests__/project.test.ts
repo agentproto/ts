@@ -13,6 +13,12 @@ describe("owner projections of host reads", () => {
     expect(stripUrlSecrets("https://user:p@ss@host.example/x")).toBe("https://host.example/x")
   })
 
+  it("stripUrlSecrets cleans every URL of a string, and drops the query of each (a URL inside a query goes with it)", () => {
+    expect(stripUrlSecrets("https://a.example/x,https://u:p@b.example/y?token=1")).toBe("https://a.example/x,https://b.example/y")
+    expect(stripUrlSecrets("https://u:p@a.example/x;https://b.example/y?q=1")).toBe("https://a.example/x;https://b.example/y")
+    expect(stripUrlSecrets("https://a.example/go?to=https://u:p@b.example/y")).toBe("https://a.example/go")
+  })
+
   it("app_list / app_catalog: every URL in the answer is cleaned", () => {
     const out = projectAppUrls([{ appId: "@a/b", source: { url: "https://u:p@h.example/x.git?access_token=1" }, catalogUrl: "https://c.example/cat.json?sig=2" }])
     expect(JSON.stringify(out)).not.toMatch(/u:p@|access_token|sig=/)

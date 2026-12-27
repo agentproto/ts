@@ -6,7 +6,8 @@
 
 type Json = unknown
 
-const URL_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^\s"'\\<>]*)/gi
+const SCHEME_RE = /\b[a-z][a-z0-9+.-]*:\/\//gi
+const STOP_RE = /[\s"'\\<>]/
 /** Names of query parameters that carry a credential: they contain one of these words, or are one of these names (`-` and `_` alike, any case). */
 const SECRET_WORDS = /token|secret|signature|password|passwd|credential/i
 const SECRET_NAMES = /^(?:x-amz-)?(?:key|sig|auth|api[-_]?key)$/i
@@ -28,22 +29,52 @@ function cleanUrl(scheme: string, rest: string): string {
     const eq = pair.indexOf("=")
     let name = eq === -1 ? pair : pair.slice(0, eq)
     try { name = decodeURIComponent(name) } catch { /* keep the raw name */ }
-    return eq !== -1 && isSecretParam(name) ? `${pair.slice(0, eq)}=[removed]` : pair
+    if (eq === -1) return pair
+    if (isSecretParam(name)) return `${pair.slice(0, eq)}=[removed]`
+    // A URL carried percent-encoded in a value (`?next=https%3A%2F%2Fu%3Ap%40h%2Fy`) is decoded, cleaned like any URL and encoded again.
+    try {
+      const value = decodeURIComponent(pair.slice(eq + 1))
+      if (/[a-z][a-z0-9+.-]*:\/\//i.test(value) && value !== pair.slice(eq + 1)) return `${pair.slice(0, eq)}=${encodeURIComponent(scrubUrlsIn(value))}`
+    } catch { /* not encoded text: kept as it is */ }
+    return pair
   })
   return `${scheme}${host}${path}?${kept.join("&")}${hash === -1 ? "" : tail.slice(hash)}`
 }
 
+/**
+ * Every URL in a text, each cleaned on its own: the text is cut at every `scheme://` start, whatever separates two URLs (a comma, a semicolon, a
+ * pipe, nothing at all). A scheme start inside the query of the URL before it is a URL carried in a value: it is cleaned too (`dropQuery` removes it with the query).
+ */
+function scrubAll(text: string, dropQuery: boolean): string {
+  const starts = [...text.matchAll(SCHEME_RE)]
+  let out = ""
+  let pos = 0
+  for (let i = 0; i < starts.length; i++) {
+    const m = starts[i]!
+    const begin = m.index ?? 0
+    if (begin < pos) continue
+    const bodyStart = begin + m[0].length
+    const stop = text.slice(bodyStart).search(STOP_RE)
+    const terminator = stop === -1 ? text.length : bodyStart + stop
+    let end = terminator
+    const next = starts.slice(i + 1).find(n => (n.index ?? 0) >= bodyStart)
+    if (next !== undefined && (next.index ?? 0) < terminator) {
+      const inQuery = text.slice(bodyStart, next.index ?? 0).search(/[?#]/) !== -1
+      if (!(dropQuery && inQuery)) end = next.index ?? 0
+    }
+    const cleaned = cleanUrl(m[0], text.slice(bodyStart, end))
+    const cut = dropQuery ? cleaned.search(/[?#]/) : -1
+    out += text.slice(pos, begin) + (cut === -1 ? cleaned : cleaned.slice(0, cut))
+    pos = end
+  }
+  return out + text.slice(pos)
+}
+
 /** Every URL in a text, cleaned. Any other text is returned as it is. */
-export const scrubUrlsIn = (text: string): string => text.replace(URL_RE, (_m, scheme: string, rest: string) => cleanUrl(scheme, rest))
+export const scrubUrlsIn = (text: string): string => scrubAll(text, false)
 
 /** A URL string without its user-info and its query (a source or a catalog URL may carry a credential in either). Any other string is returned as is. */
-export function stripUrlSecrets(value: string): string {
-  return value.replace(URL_RE, (_m, scheme: string, rest: string) => {
-    const cleaned = cleanUrl(scheme, rest)
-    const q = cleaned.search(/[?#]/)
-    return q === -1 ? cleaned : cleaned.slice(0, q)
-  })
-}
+export const stripUrlSecrets = (value: string): string => scrubAll(value, true)
 
 function walk(value: Json, onString: ((s: string) => string) | undefined, dropKeys: ReadonlySet<string>): Json {
   if (typeof value === "string") return onString ? onString(value) : value
