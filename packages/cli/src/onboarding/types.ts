@@ -49,7 +49,7 @@ export interface OnboardingStep {
    * to do. `previous` holds the latest checks of the steps that already ran
    * this wizard pass, keyed by step id. Never called by `doctor`.
    */
-  plan?(checks: StepCheck[], ctx: StepContext, previous: ReadonlyMap<string, StepCheck[]>): Promise<SetupAction[]>
+  plan?(checks: StepCheck[], ctx: StepContext, previous: ReadonlyMap<string, StepCheck[]>, options?: SetupPlanOptions): Promise<SetupAction[]>
   /** Why `plan` proposed nothing, with the command to run, printed by the
    *  wizard instead of its generic "nothing to change" line. `null` keeps
    *  the generic line. Never called by `doctor`. */
@@ -62,6 +62,11 @@ export interface OnboardingStep {
 }
 
 // ── setup (the wizard's side: these DO change things) ─────────────────────
+
+/** Wizard flags a step's plan may honour (e.g. `--install-agent opencode`). */
+export interface SetupPlanOptions {
+  installAgents?: readonly string[]
+}
 
 export interface SetupChoice {
   value: string
@@ -311,7 +316,7 @@ export interface StepContext {
   cwd: string
   platform: NodeJS.Platform
   arch: string
-  /** `process.version` shape, e.g. "v22.1.0". */
+  /** `process.version` shape, e.g. "v22.19.0". */
   nodeVersion: string
   /** `process.getuid()`, `null` where unsupported. */
   uid: number | null

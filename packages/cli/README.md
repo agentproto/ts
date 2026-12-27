@@ -10,7 +10,7 @@ This installs the `agentproto` executable on your `PATH`.
 
 ## Quick start
 
-Before you start: Node.js 20.9 or newer. `agentproto install <harness>`
+Before you start: Node.js 22.19 or newer. `agentproto install <harness>`
 installs that harness's CLI when missing — `claude-code` when `claude` is
 absent, `opencode` at the version its adapter pins — then the agentproto
 adapter and its ACP bridge; when run interactively it offers to sign you in.

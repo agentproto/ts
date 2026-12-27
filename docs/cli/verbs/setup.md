@@ -26,7 +26,7 @@ re-implementation), then re-checks the step and shows the result.
 | `preflight` | Node too old ⇒ **stops** with the fix. Outdated CLI ⇒ update. **Workspace/local build** (running from a monorepo checkout rather than the npm install) ⇒ replace it with the published CLI | no | `npm i -g @agentproto/cli@latest` |
 | `workspace` | No workspace ⇒ register the cwd (slug from the dir name, editable) | yes | `workspace add` |
 | `daemon` | macOS: install the launchd service, then start it. Linux: install the systemd --user service and start it (falls back to a detached `serve` with a pidfile when the box has no usable systemd user session). Windows: register the logon task. Installed but down ⇒ start. Stale PATH / other version ⇒ restart | yes (restart: no) | `daemon install` + `daemon start` / `daemon restart` / `install-mcp`'s serve fallback |
-| `agents` | Multiselect of the catalog harnesses that can be installed (none pre-selected; `--yes` installs none). One that is installed but does not load is left out. Windows setup also offers to install the Claude Code CLI | no | `install <slug>` |
+| `agents` | Multiselect of the catalog harnesses that can be installed (nothing pre-selected; `--yes` installs only the harnesses named with `--install-agent <slug>`). One that is installed but does not load is left out. With no harness installed, the check is a warning with the exact `agentproto install opencode` next command — a plain `--yes` still exits 0. Windows setup also offers to install the Claude Code CLI | no | `install <slug>` |
 | `connect-machines` | Skipped if any device is already paired. Otherwise asks where the agent should run. The computer that runs the agent makes the offer and the computer that starts it accepts. Default choice is skip | skip | Prints the exact pairing commands for the chosen direction — never runs `pair offer`/`accept` itself; also names the `pair confirm` step the offering side must run once the client connects |
 | `auth` | Multiselect of discovered, not-imported credentials (none pre-selected; `--yes` imports none). Windows can reuse an existing Claude subscription login or open sign-in. An optional API key uses provider selection and masked input. Prints runnable models per harness | no | `auth profile import` / `auth provider set` |
 | `clients` | Multiselect of detected clients without the MCP server (pre-selected). Wrong port ⇒ update | yes | `install-mcp --agent … --yes` / `install-mcp --update` |
@@ -50,6 +50,7 @@ remote tunnel.
 | `--dry-run` | Show what would be proposed, with defaults; change nothing (no ledger write either). |
 | `--json` | Print the final report on stdout: the doctor JSON after setup plus `applied` (`{ step, action, title, status, detail?, selected? }`). The UI goes to stderr. |
 | `--only <step>` / `--skip <step>` | Repeatable step filters. |
+| `--install-agent <slug>` | Install this agent harness (repeatable; e.g. `opencode`, `claude-code`, `codex`). Pre-selected for the prompt and applied under `--yes`. Unknown slugs exit `2`. |
 
 Without a terminal, `--yes` or `--dry-run` is required; otherwise the
 wizard exits `78` with a hint.
@@ -122,6 +123,7 @@ wizard moves on; it never aborts later steps.
 agentproto setup                          # guided
 agentproto setup --dry-run                # what would it do?
 agentproto setup --yes --skip first-run   # unattended, no test session
+agentproto setup --yes --install-agent opencode   # unattended, with an agent harness
 agentproto setup --only clients --only skills
 ```
 

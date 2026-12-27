@@ -8,8 +8,8 @@
 
 $ErrorActionPreference = "Stop"
 
-$MinNodeMajor = 20
-$MinNodeMinor = 9
+$MinNodeMajor = 22
+$MinNodeMinor = 19
 
 # npm and agentproto are ALWAYS invoked through their .cmd shims (never the
 # bare name): on Windows PowerShell a bare `npm` / `agentproto` resolves to the

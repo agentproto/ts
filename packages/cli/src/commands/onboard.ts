@@ -15,11 +15,13 @@ const USAGE = `agentproto onboard — alias of \`agentproto setup\` (the onboard
 
 Usage:
   agentproto onboard [--yes] [--no-skills] [--skills <slug>] [--agent <name>...]
+                     [--install-agent <slug>...]
 
   --yes              apply the wizard's defaults without prompting
   --no-skills        skip the skills step
   --skills <slug>    install this skill instead of the full pack (e.g. ap-spawn-agent)
   --agent <name>...  register the MCP server with these clients only
+  --install-agent <slug>...  install these agent harnesses during the run
 
 See \`agentproto setup --help\` for the full wizard.
 `
@@ -35,6 +37,7 @@ export function mapOnboardArgs(args: readonly string[]): string[] {
       "no-skills": { type: "boolean" },
       skills: { type: "string" },
       agent: { type: "string", multiple: true },
+      "install-agent": { type: "string", multiple: true },
     },
   })
   return [
@@ -42,6 +45,7 @@ export function mapOnboardArgs(args: readonly string[]): string[] {
     ...(values["no-skills"] ? ["--skip", "skills"] : []),
     ...(values.skills ? ["--skills", values.skills] : []),
     ...(values.agent ?? []).flatMap((a) => ["--agent", a]),
+    ...((values["install-agent"] ?? []) as string[]).flatMap((a) => ["--install-agent", a]),
   ]
 }
 

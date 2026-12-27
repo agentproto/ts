@@ -202,7 +202,8 @@ its path. Exit `0` when the tree has no errors, `1` when it has any
 ## Where workspaces are used
 
 - [`agentproto sessions`](./sessions.md) — `start` and `terminal`
-  accept `--workspace <slug>` to set the spawned process's `cwd`.
+  accept `--workspace <slug|path>` (a registered slug or a path inside that
+  workspace) to set the spawned process's `cwd`.
 - [`agentproto serve`](./serve.md) — the daemon's session APIs
   resolve workspace slugs sent from the tunnel host.
 - [`agentproto run`](./run.md) — `--cwd` accepts either an absolute
