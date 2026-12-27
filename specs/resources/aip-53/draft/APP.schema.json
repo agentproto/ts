@@ -151,6 +151,22 @@
       },
       "description": "Who may open the app from another device."
     },
+    "moduleSlots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/moduleSlot"
+      },
+      "description": "Places this app opens for another app (a module) to fill. A slot names a contract — a version, a JSON Schema for the filler's descriptor, and the roles a filler must offer — and never an app. Two slots sharing an `id` are refused (loader rule). See the AIP-53 section `Module slots and modules`."
+    },
+    "moduleOf": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/moduleBinding"
+      },
+      "description": "Slots this app fills in other apps, the reverse declaration of `moduleSlots`. Two bindings naming the same (app, slot) pair are refused, and every `app` must also be declared in `requires.apps` (loader rule). Whether a binding actually binds needs the installed host."
+    },
     "ui": {
       "type": "object",
       "required": [
@@ -193,10 +209,59 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["app", "tools"],
+            "required": [
+              "app",
+              "tools"
+            ],
             "properties": {
-              "app": { "type": "string", "minLength": 1 },
-              "tools": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+              "app": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tools": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the host's owner may do from a messaging client (see \"Owner opening from a messaging client\"). Absent = reads only. A tool in `open` must also be in ui.tools; the host refuses one in its closed set or with an approval, a non-trivial cost or a risk_level above 1.",
+          "properties": {
+            "open": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$"
+              },
+              "description": "Writes this app opens to the owner."
+            },
+            "close": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$"
+              },
+              "description": "Reads this app closes to the owner. Wins over open."
+            },
+            "page": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$",
+              "not": {
+                "pattern": "(^|/)\\.\\.?(/|$)"
+              },
+              "description": "Landing sub-path: plain segments, no `.` or `..`, no query, no fragment."
             }
           }
         },
@@ -1060,6 +1125,142 @@
         }
       ]
     },
+    "moduleSlot": {
+      "type": "object",
+      "required": [
+        "id",
+        "version",
+        "schema",
+        "roles"
+      ],
+      "additionalProperties": false,
+      "description": "One `moduleSlots` entry: a place this app opens for a module to fill. Rules JSON Schema cannot express (two slots sharing an `id`, `schema` resolving to no bundled file, two bindings of one module naming the same (app, slot) pair, a `roles` value naming one of the module's own exposes entries, and every host check — descriptor validation against `schema`, required roles filled, declared roles, kind match, access ceiling) are enforced by the loader or by the host. See the AIP-53 section `Module slots and modules`.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,31}$",
+          "description": "Slot id: lowercase, kebab-case, 2 to 32 characters, unique within `moduleSlots`. A `moduleOf` binding names it."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+          "description": "The slot's own contract version, a full major.minor.patch release with no suffix and no leading zero — the shape `requires.agentproto` takes. A module's `moduleOf[].version` range is compared against it, never against this app's own `version`."
+        },
+        "schema": {
+          "type": "string",
+          "pattern": "^(?!.*(?:^|\\/)\\.\\.?(?:\\/|$))[A-Za-z0-9._~-]+(?:\\/[A-Za-z0-9._~-]+)*\\.json$",
+          "description": "Relative path in the bundle to the JSON Schema a module's descriptor must satisfy: plain segments (letters, digits, `.`, `_`, `~`, `-`), no empty segment, no `.` or `..` segment, ending in `.json`, and it must resolve to a file the bundle carries (loader rule). Whether a given descriptor validates is the host's check."
+        },
+        "roles": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^\\S([\\s\\S]{0,62}\\S)?$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/moduleSlotRole"
+          },
+          "description": "Roles a filler must be able to answer, by name: non-blank, at most 64 characters, no surrounding whitespace. A role is a call path a host page or host agent uses; it declares only what a module provides, never which app provides it."
+        }
+      }
+    },
+    "moduleSlotRole": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "One role of a slot. `access` is for `tool` roles only and excludes `approve`: deciding an approval never goes through a slot.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "tool",
+            "workflow"
+          ],
+          "description": "What fills the role: an `exposes.tools` entry of the module, or an `exposes.workflows` entry."
+        },
+        "access": {
+          "enum": [
+            "read",
+            "write"
+          ],
+          "description": "The widest access the filling tool may carry: a `read` role needs a `read` tool, a `write` role a `read` or `write` one. Never `approve`. Not allowed on a `workflow` role. Omitted on a `tool` role, it means `read`."
+        },
+        "required": {
+          "type": "boolean",
+          "default": false,
+          "description": "true: a module that does not fill this role is not bound. A binding that leaves a required role unfilled is refused with `role-missing`."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "workflow"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "access"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "moduleBinding": {
+      "type": "object",
+      "required": [
+        "app",
+        "slot",
+        "descriptor",
+        "roles"
+      ],
+      "additionalProperties": false,
+      "description": "One `moduleOf` entry: a slot this app fills in another app. Rules JSON Schema cannot express (two bindings naming the same (app, slot) pair, `app` also appearing in `requires.apps`, `descriptor` resolving to no bundled file) are enforced by the loader; every check that needs the installed host (the slot exists, the slot version satisfies `version`, the descriptor validates against the slot's `schema`, required roles filled, declared roles, kind match, access ceiling) is enforced by the host.",
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "The host app id. It must also be declared in this app's `requires.apps`: `moduleOf` sharpens a dependency and never replaces one (loader rule)."
+        },
+        "slot": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,31}$",
+          "description": "A slot id the host declares. Which slots a given host declares is the host's check."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(?:[\\^~]\\d+(?:\\.\\d+(?:\\.\\d+)?)?|\\d+\\.\\d+\\.\\d+(?:[-+][\\w.\\-]+)?)$",
+          "description": "Range the host's slot `version` must satisfy: an exact version (`1.0.0`), a caret (`^1`, `^1.0`, `^1.0.0`) or a tilde (`~1`, `~1.0`, `~1.0.0`). Omitted means any slot version."
+        },
+        "descriptor": {
+          "type": "string",
+          "pattern": "^(?!.*(?:^|\\/)\\.\\.?(?:\\/|$))[A-Za-z0-9._~-]+(?:\\/[A-Za-z0-9._~-]+)*$",
+          "description": "Relative path in this app's bundle to its descriptor for the slot: plain segments (letters, digits, `.`, `_`, `~`, `-`), no empty segment, no `.` or `..` segment, and it must resolve to a file the bundle carries, or the loader refuses the manifest. Whether it satisfies the host's slot `schema` is the host's check, because the schema lives in the host's bundle."
+        },
+        "roles": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^\\S([\\s\\S]{0,62}\\S)?$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "description": "Slot role name to the id of one of this app's own `exposes.tools` or `exposes.workflows` entries: at least one, and one role filled by only one entry. The loader checks that the id is one of the app's own exposes entries; the host checks the kind, the required roles, the declared roles and the access ceiling."
+        }
+      }
+    },
     "exposedTool": {
       "type": "object",
       "required": [
@@ -1355,18 +1556,6 @@
               "minLength": 1
             },
             "default": {},
-            "guide": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 12,
-              "description": "Ordered short instructions for the person filling the field, shown as a numbered list by a host that serves the field itself. Plain text only: a host renders each item as text, never as markup or a link. Each item holds at least one non-whitespace character, and no HTML tag nor markdown link.",
-              "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 280,
-                "pattern": "^(?![\\s\\S]*(?:<\\/?[A-Za-z!][^>]*>|\\]\\())[\\s\\S]*\\S"
-              }
-            },
             "options": {
               "type": "array",
               "items": {
@@ -1378,6 +1567,18 @@
             },
             "persist": {
               "$ref": "#/$defs/persist"
+            },
+            "guide": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "description": "Ordered short instructions for the person filling the field, shown as a numbered list by a host that serves the field itself. Plain text only: a host renders each item as text, never as markup or a link. Each item holds at least one non-whitespace character, and no HTML tag nor markdown link.",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 280,
+                "pattern": "^(?![\\s\\S]*(?:<\\/?[A-Za-z!][^>]*>|\\]\\())[\\s\\S]*\\S"
+              }
             }
           }
         },
