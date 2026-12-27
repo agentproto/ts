@@ -74,19 +74,29 @@ test("a lane-only change stays that lane when the PR is marked ready", () => {
   assert.deepEqual(ready.adapters, ["opencode"])
 })
 
-test("only the conformance label re-plans a PR", () => {
+test("an added label never narrows an in-scope tree", () => {
+  // Regression: narrowing here cancelled the in-scope run (same concurrency
+  // group) and left a green `gate` on a head whose matrix never ran.
   const changed = ["packages/harness/src/define-agent-cli.ts"]
-  const other = planScope({ changed, action: "labeled", labelAdded: "agentflow-approved" })
-  assert.equal(other.inScope, false)
-  assert.deepEqual(other.adapters, [])
-  assert.match(other.reason, /does not re-plan/)
-  const forced = planScope({ changed, action: "labeled", labelAdded: "conformance", labels: ["conformance"] })
-  assert.equal(forced.inScope, true)
-  assert.deepEqual(forced.adapters, LANES)
+  for (const labelAdded of ["agentflow-approved", "docs", "agentflow:ack"]) {
+    const r = planScope({ changed, action: "labeled", labelAdded, draft: false })
+    assert.equal(r.inScope, true, labelAdded)
+    assert.deepEqual(r.adapters, LANES, labelAdded)
+  }
+})
+
+test("an added label does not widen a conformance-labelled PR either", () => {
+  // The label arm must not fire for someone else's label: the tree decides.
+  const unrelated = ["packages/voice/src/index.ts"]
+  assert.equal(planScope({ changed: unrelated, labels: ["conformance"], action: "labeled", labelAdded: "docs" }).inScope, false)
+  const relevant = ["adapters/opencode/src/index.ts"]
+  assert.deepEqual(planScope({ changed: relevant, labels: ["conformance"], action: "labeled", labelAdded: "docs" }).adapters, ["opencode"])
+  // ...while the label itself, on any other event, still forces every lane.
+  assert.deepEqual(planScope({ changed: unrelated, labels: ["conformance"], action: "synchronize" }).adapters, LANES)
 })
 
 test("the conformance label still runs the matrix on a draft", () => {
-  const r = planScope({ changed: [], labels: ["conformance"], draft: true, action: "labeled", labelAdded: "conformance" })
+  const r = planScope({ changed: [], labels: ["conformance"], draft: true, action: "synchronize" })
   assert.equal(r.inScope, true)
   assert.deepEqual(r.adapters, LANES)
 })

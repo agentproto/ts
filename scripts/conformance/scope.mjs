@@ -26,11 +26,16 @@
  * Tests and Markdown never put a PR in scope by themselves.
  *
  * Out of scope whatever the tree says:
- *   - a draft PR, unless the `conformance` label is on it;
- *   - a `labeled` event for any label other than `conformance`. A label does
- *     not change the tree, so the plan the head already carries still holds;
- *     a bot adds two labels right after `opened`, and each used to launch a
- *     full matrix on a head already planned, cancelled by the next event.
+ *   - a draft PR, unless the `conformance` label is on it.
+ *
+ * A `labeled` event never decides anything on its own. The workflow does not
+ * trigger on `labeled` any more, and `planScope` refuses to narrow the plan
+ * for one even if that trigger comes back: every run on a head posts the same
+ * `gate` check and the concurrency group cancels the run it replaces, so
+ * answering "not in scope" for an added label would cancel the in-scope run
+ * and then leave a green `gate` on a head whose matrix never ran — masking an
+ * earlier failure too. The tree decides; adding an unrelated label may only
+ * stop the `conformance` label from widening the plan, never narrow it.
  *
  * Usage (workflow): node scripts/conformance/scope.mjs --changed <file>
  *   --bumped a,b --labels x,y [--draft true] [--action labeled] [--label x]
@@ -74,10 +79,14 @@ export const SHARED_SCOPE = [
  */
 export function planScope({ changed = [], bumped = [], labels = [], manual = false, draft = false, action = "", labelAdded = "" }) {
   if (manual) return { inScope: true, adapters: LANES, reason: "manual dispatch" }
+  // A `labeled` event that adds some OTHER label only stops the `conformance`
+  // label from widening the plan; it never narrows it. Narrowing here would
+  // cancel the in-scope run (same concurrency group) and post a green `gate`
+  // on a head whose matrix never ran, masking an earlier failure with it.
+  const otherLabelAdded = action === "labeled" && labelAdded !== SCOPE_LABEL
   // The label is the explicit override, so it outranks the draft rule.
-  if (labels.includes(SCOPE_LABEL)) return { inScope: true, adapters: LANES, reason: `label "${SCOPE_LABEL}"` }
-  if (action === "labeled") {
-    return { inScope: false, adapters: [], reason: `label "${labelAdded}" does not re-plan; only "${SCOPE_LABEL}" does` }
+  if (labels.includes(SCOPE_LABEL) && !otherLabelAdded) {
+    return { inScope: true, adapters: LANES, reason: `label "${SCOPE_LABEL}"` }
   }
   if (draft) return { inScope: false, adapters: [], reason: "draft pull request — the suite is not run on drafts" }
   const relevant = changed.filter((f) => f && !IGNORED.some((re) => re.test(f)))

@@ -27,9 +27,10 @@ name: Harness conformance
 # "Harness conformance / gate". It is NOT a required check today: main's
 # "Require approved PR on main" ruleset requires `Agentic review` only. Add
 # `gate` to that ruleset to make a green conformance verdict a merge
-# requirement. That is safe to add: `plan` then `gate` report a verdict on
-# every head (out of scope and fork PRs report an explicit success), so a PR
-# can never be left pending by it.
+# requirement. That is safe to add on the heads that can merge: `plan` then
+# `gate` report a verdict on every non-draft head (out of scope and fork PRs
+# report an explicit success), so no mergeable head is ever left pending. A
+# draft head carries no `gate` verdict at all — see below.
 
 # No workflow-level `paths` filter: `gate` is meant to be a REQUIRED check,
 # and a required check whose workflow never starts stays pending forever. The
@@ -41,20 +42,27 @@ name: Harness conformance
 # workflow), the `conformance` label, or a manual dispatch.
 #
 # Two rules keep the box bill down without costing coverage:
-#   - a DRAFT pull request is out of scope, and `gate` does not even start
+#   - a DRAFT pull request is out of scope, and `gate` does not start either
 #     (a draft cannot merge; the boxes would test a head nobody keeps). The
 #     check then reports "skipped", never a green that reads as if it tested.
 #     Marking the PR ready fires `ready_for_review`, which re-plans and runs
-#     the matrix once, on the head that can merge.
-#   - a `labeled` event re-plans only for the `conformance` label. Any other
-#     label does not change the tree, so the plan the head already carries
-#     still holds; a bot adds two labels right after `opened`, and each used
-#     to launch a full matrix on a head already planned, cancelled by the
-#     next event. The `conformance` label is the manual override, drafts
-#     included.
+#     the matrix once, on the head that can merge. A draft that carries the
+#     `conformance` label is the exception: the label is an explicit request,
+#     so both the matrix and `gate` run for it.
+#   - this workflow does not trigger on `labeled` at all. A bot adds two
+#     labels right after `opened`, and each used to enter the concurrency
+#     group and cancel the run that was booting boxes. A label changes
+#     nothing about the tree, so there is nothing to re-plan; an on-demand
+#     run is a `workflow_dispatch`, and a PR carrying the `conformance`
+#     label is in scope for any run that does happen.
+#
+# `plan` still receives the action and the added label, and `planScope`
+# refuses to narrow the plan for a label: every run on a head posts the same
+# `gate` check, so a "not in scope" answer for an added label would cancel
+# the in-scope run and leave a green `gate` on a head whose matrix never ran.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       adapters:
@@ -138,7 +146,7 @@ jobs:
             require("fs").appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n")
             const md = s.inScope
               ? `## Harness conformance plan\n\n- in scope: ${s.reason}\n- adapters: ${s.adapters.join(", ")}\n- bumped (must pass at least one scenario): ${bumped.join(", ") || "none"}\n`
-              : `## Harness conformance: ${s.reason.startsWith("draft") ? "not run on drafts" : "not in scope"}\n\n${s.reason}. No box was booted. Add the conformance label to force a run.\n`
+              : `## Harness conformance: ${s.reason.startsWith("draft") ? "not run on drafts" : "not in scope"}\n\n${s.reason}. No box was booted. Force a run with a workflow_dispatch, or add the conformance label, which the next run on this PR honours.\n`
             require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, md)
           ' "$BUMPED"
 
@@ -334,8 +342,10 @@ jobs:
     # A DRAFT PR gets no verdict at all: the job is skipped, so the check
     # reads "skipped", never a green that suggests the head was tested.
     # `ready_for_review` starts a new run whose `gate` does carry the verdict
-    # on that same head.
-    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
+    # on that same head. A draft carrying the `conformance` label is the
+    # exception: the label is an explicit request, and running the matrix
+    # without judging it would spend the boxes for nothing.
+    if: ${{ !cancelled() && (github.event.pull_request.draft != true || contains(github.event.pull_request.labels.*.name, 'conformance')) }}
     runs-on: ubuntu-latest
     steps:
       - name: Verdict
