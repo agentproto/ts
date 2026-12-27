@@ -49,7 +49,7 @@ export const discoveryToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`findings` (`kind`, and for a bundle `capability`, `access`, `servers[].state` with `connected`/`error`/`pending`/`unknown`/`missing`, `skills`; for a skill `id` and `description`), plus `total` and `truncated` (true past 10 findings) and, when nothing provides the capability, `next`.",
+        "`query` (echoed), `findings` — per bundle `id`, `label`, `capability`, `access`, `matchedOn` (`capability`, `skill` or `name`), `mountsEveryImport` (true for `mcpImports: \"*\"`), `servers[]` (`import`, `state` one of `connected`/`error`/`pending`/`unknown`/`missing`, `toolCount`) and `skills`; per skill `id` and `description` — plus `total` and `truncated` (true past 10 findings) and, when no bundle claims the capability, `next`.",
       pitfalls: [
         "It is a shortlist, not a filter: `bundle_list {capability}` is the exact one, and `bundle_list` also pages.",
         "No tool definition is ever returned — only bundle ids, capability ids and skill names. Read one tool's arguments with `tool_help`.",

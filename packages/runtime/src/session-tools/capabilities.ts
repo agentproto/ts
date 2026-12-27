@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { providedAccess, readBundleRows, type BundleCapabilityAccess } from "../bundles.js"
+import { CAPABILITY_ID_PATTERN, providedAccess, readBundleRows, type BundleCapabilityAccess } from "../bundles.js"
 import { aip53SkillFilter, createSkillsCatalog, type ServedSkillView } from "../mcp-modern/skills.js"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { denyGrantsWithInherited } from "../tools/tool-deny-gate.js"
@@ -207,6 +207,12 @@ export function registerCapabilityTools(ctx: SessionToolsContext): void {
 
         const total = findings.length
         const capped = findings.slice(0, MAX_FINDINGS)
+        // A capability id has a shape — the one `bundles.ts` enforces — and a
+        // sentence does not. The first word of a request is not an id, so the
+        // suggestion names a placeholder, and the prose stops short of calling
+        // the sentence a declared capability.
+        const askedIsCapabilityId = CAPABILITY_ID_PATTERN.test(requested)
+        const suggestedCapability = askedIsCapabilityId ? requested : "<capability>"
 
         return {
           content: [
@@ -219,11 +225,13 @@ export function registerCapabilityTools(ctx: SessionToolsContext): void {
                   ? {}
                   : {
                       next:
-                        `No bundle on this daemon declares "${requested}" through \`provides\` yet. ` +
+                        (askedIsCapabilityId
+                          ? `No bundle on this daemon declares "${requested}" through \`provides\` yet. `
+                          : `No capability on this daemon matches "${requested}" yet. `) +
                         "To serve it: `mcp_discovered_list` lists a server already named in a " +
                         "harness config, `mcp_import {sourceMcpId}` brings it in with the daemon's " +
                         "own credentials, then `bundle_create` (or `bundle_update`) with " +
-                        `mcpImports: [id] and provides: [{capability: "${asked[0] ?? "the-capability"}"` +
+                        `mcpImports: [id] and provides: [{capability: "${suggestedCapability}"` +
                         ', access: "read"}] names what it provides. For a skill folder instead: ' +
                         "`skill_import {path}`. `bundle_list` shows what already exists.",
                     }),
