@@ -18,15 +18,17 @@ import { OWNER_KEY_HEADER } from "../../apps/owner-opening/header.js"
 import { parseOpenSubpath } from "../../apps/ui-page-path.js"
 import {
   createOwnerOpening,
-  ownerOpensTool,
   type OwnerOpening,
+  type OwnerAuditEntry,
   type OwnerOpeningDeps,
-  type OwnerOpeningRegistry,
 } from "../../apps/owner-opening/service.js"
 import { resolvePublicBase } from "../../public-origins.js"
 import type { IsolationInput } from "../edge.js"
 import { readBoundedJson } from "../http-request-body.js"
 import { isSameOriginRequest } from "../../apps/link-gate.js"
+import type { AppRegistry } from "../../apps/registry.js"
+import type { AppToolCallDeps } from "../../apps/tools.js"
+import { runOwnerCall } from "./owner-call.js"
 
 /** Largest body read on the two POSTs, and on a call made with a key. */
 export const MAX_OPEN_BODY_BYTES = 16 * 1024
@@ -36,8 +38,10 @@ const TELEGRAM_FRAME_ANCESTORS = "https://web.telegram.org https://webk.telegram
 
 /** What the server hands over: the registry and the isolation it already holds, and, for a test, how the service is built. */
 export interface OwnerOpeningHost {
-  appRegistry?: OwnerOpeningRegistry
+  appRegistry?: AppRegistry
   appIsolation?: IsolationInput
+  /** What a page call runs with: the call a key opens goes through the same dispatch, with every way of naming a caller removed. */
+  appToolCallDeps?: AppToolCallDeps
   ownerOpening?: Omit<OwnerOpeningDeps, "registry" | "isolation">
 }
 
@@ -263,7 +267,8 @@ async function keyRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResp
 /**
  * `POST /apps/:appId/tool-call` when the request carries a session key. True when it was answered here: a request with a key never goes on
  * to the other credentials of that route. The key is checked again in full (switch, listed id, app installed and not closed, `access.remote`,
- * not isolated); then `ownerOpensTool` decides, and in this version it opens nothing, so the call is refused with the stable code `host_only`.
+ * not isolated); then `runOwnerCall` decides (`apps/owner-opening/decide.ts`) and, for a tool that is open, runs it through the same path as a
+ * page call. Whatever is closed is refused with the stable code `host_only`, whatever the reason; the audit line holds the reason.
  */
 export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
   const raw = req.headers[OWNER_KEY_HEADER]
@@ -272,11 +277,11 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   const appId = decode(match[1]!)
   if (appId === undefined) return json(res, 400, { ok: false, error: "bad_request" })
   const svc = ownerOpeningFor(host)
-  const refuse = (status: number, error: string, appIdForLog: string): true => {
-    svc?.audit({ ok: false, route: "call", appId: appIdForLog, reason: error, ip: ipOf(req) })
+  const refuse = (status: number, error: string, appIdForLog: string, extra: Partial<OwnerAuditEntry> = {}): true => {
+    svc?.audit({ ok: false, route: "call", appId: appIdForLog, reason: error, ip: ipOf(req), ...extra })
     return json(res, status, { ok: false, error })
   }
-  if (!svc || typeof raw !== "string") return refuse(401, "owner_key_expired", appId)
+  if (!svc || typeof raw !== "string" || !host.appRegistry) return refuse(401, "owner_key_expired", appId)
   let body: unknown
   try {
     body = await readBoundedJson(req, MAX_CALL_BODY_BYTES)
@@ -288,7 +293,13 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   const call = body !== null && typeof body === "object" ? (body as { tool?: unknown; args?: unknown }) : {}
   const tool = typeof call.tool === "string" ? call.tool : ""
   const args = call.args !== null && typeof call.args === "object" && !Array.isArray(call.args) ? (call.args as Record<string, unknown>) : {}
-  if (!ownerOpensTool(checked.appId, tool, args)) return refuse(403, "host_only", checked.appId)
-  // A tool the owner may call is dispatched by the next change; until then nothing reaches here.
-  return refuse(501, "not_implemented", checked.appId)
+  let crossApp: string | null = null
+  try {
+    crossApp = new URL(req.url ?? "", "http://daemon.invalid").searchParams.get("crossApp")
+  } catch {
+    crossApp = null
+  }
+  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, tool, args, crossApp })
+  if (outcome.kind === "closed") return refuse(403, "host_only", checked.appId, { telegramUserId: checked.telegramUserId, reason: `host_only:${outcome.reason}`, tool: outcome.tool })
+  return json(res, outcome.status, outcome.body)
 }

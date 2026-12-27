@@ -9,6 +9,7 @@ import type { registerAppInstallTool } from "./app-install-tool.js"
 import type { createRemoteCatalogEntryLoader, RemoteCatalogEntryRef } from "./catalog-entries.js"
 import { stageCatalogEntry } from "./stage-entry.js"
 import { errorResult, insteadOfPayload, textResult } from "./tool-result.js"
+import { ownerOpensNote } from "./owner-opens.js"
 
 /** What the update tools read from the registration closure of `registerAppTools`. */
 export interface AppUpdateToolsContext {
@@ -87,6 +88,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
               catalogUrl: tracked.catalogUrl,
               ...(updated.record.version !== undefined ? { version: updated.record.version } : {}),
               ...insteadOfPayload(catalogStaged),
+              ...ownerOpensNote(app, updated.record),
               ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(updated.warnings !== undefined && updated.warnings.length > 0 ? { warnings: updated.warnings } : {}),
             })
           }
@@ -132,6 +134,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
           changed: true,
           from,
           to,
+          ...ownerOpensNote(app, result.record),
           ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
         })
       } catch (err) {

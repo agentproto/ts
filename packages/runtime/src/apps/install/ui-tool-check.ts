@@ -8,6 +8,8 @@
 
 import { DAEMON_TOOL_NAMES } from "../../tools/daemon-tool-names.generated.js"
 import type { ImportStore } from "../import-binding.js"
+import { cardOf } from "../owner-opening/facts.js"
+import { remoteOpenWarnings } from "./owner-opens.js"
 
 /** How the check reaches imported MCP servers. */
 export interface ImportedToolLookup {
@@ -120,7 +122,12 @@ export async function uiToolWarnings(input: UiToolCheckInput): Promise<string[]>
 
 /** `performInstall`'s call: the warnings for the install result, each also written to the daemon log. */
 export async function installUiToolWarnings(
-  app: { id?: string; tools: readonly { id: string }[]; ui?: { tools?: readonly string[] }; exposes: { tools?: readonly { id: string }[] } },
+  app: {
+    id?: string
+    tools: readonly { id: string; riskLevel: number; costClass: string; approval: string; mutates: readonly string[]; tags: readonly string[] }[]
+    ui?: { tools?: readonly string[]; remote?: { open?: readonly string[] } }
+    exposes: { tools?: readonly { id: string; access: "read" | "write" | "approve" }[] }
+  },
   daemonToolIds: ReadonlySet<string> | undefined,
   imported: ImportedToolLookup | undefined,
 ): Promise<string[]> {
@@ -133,6 +140,15 @@ export async function installUiToolWarnings(
     declaredImportedIds: (app.exposes.tools ?? []).map(t => t.id),
     ...(imported ? { imported } : {}),
   })
+  // The host's check of `ui.remote.open` (AIP-53), made again on every call: a tool it cannot check will never open.
+  warnings.push(
+    ...remoteOpenWarnings(app, {
+      uiTools: app.ui?.tools ?? [],
+      cards: new Map(app.tools.map(t => [t.id, cardOf(t)])),
+      exposes: new Map((app.exposes.tools ?? []).map(t => [t.id, t.access])),
+      cardsReadable: true,
+    }),
+  )
   for (const warning of warnings) console.warn(`app_install: ${app.id ?? "(no id)"}: ${warning}`)
   return warnings
 }

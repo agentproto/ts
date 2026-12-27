@@ -12,6 +12,7 @@ import { applyInstallPlan, type ApplyInstallPlanDeps } from "./plan-apply.js"
 import { createPlanStore } from "./plan-store.js"
 import { computeInstallPlan, type InstallPlan, type LocalRequirements, type PlanProblem } from "./dependency-plan.js"
 import { runInstallPreflight } from "./preflight.js"
+import { ownerOpensOfFrontMatter } from "./owner-opens.js"
 
 export interface InstallPlanToolsDeps extends Omit<ApplyInstallPlanDeps, "readLocalRequirements"> {
   readonly appRegistry: AppRegistry
@@ -45,10 +46,12 @@ export async function readLocalRequirements(dir: string): Promise<LocalRequireme
     } catch (err) {
       return { problem: err instanceof Error ? err.message : String(err) }
     }
+    const ownerOpens = ownerOpensOfFrontMatter(data)
     return {
       appId: id,
       ...(typeof data.name === "string" ? { name: data.name } : {}),
       ...(typeof data.version === "string" ? { version: data.version } : {}),
+      ...(ownerOpens.length > 0 ? { ownerOpens } : {}),
       dependencies,
     }
   } catch {

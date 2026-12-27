@@ -160,6 +160,9 @@ export interface InstalledApp {
     /** `ui.crossApp`: tools of other apps this screen may call through the
      *  bridge's `callAppTool`. Nothing here reaches the app's agent. */
     readonly crossApp?: readonly { readonly app: string; readonly tools: readonly string[] }[]
+    /** `ui.remote`: what the owner may do with this app from a messaging client (AIP-53). `open` lists writes the app opens, `close` reads it
+     *  closes (it wins), `page` is the landing sub-path. Absent = reads only. */
+    readonly remote?: { readonly open?: readonly string[]; readonly close?: readonly string[]; readonly page?: string }
     /** AIP-53 link-token scoping (app-link-token.ts): argument-level
      *  refinement of `tools`, keyed by tool id, enforced only for calls
      *  made under a valid scoped link/session token. See

@@ -45,6 +45,7 @@ import { refKey } from "./refs.js"
 import { boundariesError } from "./boundaries.js"
 import { emitApp } from "./emit.js"
 import { crossAppError } from "./cross-app.js"
+import { remoteError } from "./remote.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
 import { dataDefinitionError } from "./data-definition.js"
 import { validateExposedToolsAgainstBundle } from "./exposed-tools.js"
@@ -214,6 +215,10 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
   }
   if (def.ui?.crossApp !== undefined) {
     const problem = crossAppError(def.ui.crossApp)
+    if (problem !== undefined) throw new AppDefinitionError(problem)
+  }
+  if (def.ui?.remote !== undefined) {
+    const problem = remoteError(def.ui.remote, def.ui.tools ?? [])
     if (problem !== undefined) throw new AppDefinitionError(problem)
   }
   if (def.ui?.toolScope !== undefined) {
