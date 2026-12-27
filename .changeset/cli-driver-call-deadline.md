@@ -1,0 +1,33 @@
+---
+"@agentproto/driver-cli": minor
+"@agentproto/driver": minor
+"@agentproto/runtime": patch
+---
+
+A tool call served by a CLI driver is now bounded by a deadline the driver owns,
+and a call that reaches it says so.
+
+A bundled tool runs through its DRIVER.md's CLI driver, which had no deadline of
+its own: `runTool` aborted the signal at the tool contract's `timeout_ms` (30 s
+by default) and the driver answered with the stopped child's exit code, so the
+caller read `exit code 1` — not the tool, not the delay, not the child's last
+words. A provider that never watched its signal could hold its caller forever,
+since `runTool` awaited the dispatch without racing the abort.
+
+- `@agentproto/driver-cli`: new `DEFAULT_CLI_CALL_TIMEOUT_MS` (60 s, the
+  documented default AIP-53's "Call timeout" asks a host to have). One call gets
+  one deadline — the one `runTool` computes and hands over as `deadlineMs`, or
+  the driver's own `timeoutOverrideMs`, or the constant. At the deadline the
+  whole process group is stopped (SIGTERM, then SIGKILL for a survivor) and the
+  call rejects with a `CliDriverError` of code `timeout` naming the tool, the
+  delay and the child's last few lines of output. A tool that declares a longer
+  `timeout_ms` is not cut.
+- `@agentproto/driver`: `runTool` enforces the ceiling itself instead of
+  trusting the provider to honour its abort — a provider that ignores the signal
+  still answers its caller with `tool '<id>' timed out after <ms> ms`. New
+  optional `timeoutMs` on `runTool` (the host's per-call decision) and
+  `deadlineMs` on `ExecuteArgs`. `timeout_override_ms` now narrows the contract
+  ceiling instead of replacing it, as AIP-30 states.
+- `@agentproto/runtime`: an app's bundled tool call that may detach into a
+  background job keeps the raised ceiling a detachable call gets everywhere else,
+  instead of being cut at its contract's `timeout_ms` once nobody waits on it.
