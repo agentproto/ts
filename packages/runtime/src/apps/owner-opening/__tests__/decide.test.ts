@@ -129,7 +129,7 @@ describe("decideOwnerTool: one row per rule", () => {
   it("table: every built-in host tool is closed unless it is an open read the app lists", () => {
     const all = [...DAEMON_TOOL_NAMES] as string[]
     const f = facts({ uiTools: all })
-    const open = all.filter(name => decideOwnerTool(f, name, { appId: APP }).open || decideOwnerTool(f, name, { window: "7d", groupBy: ["model"] }).open)
+    const open = all.filter(name => [{}, { appId: APP }, { window: "7d", groupBy: ["model"] }].some(args => decideOwnerTool(f, name, args).open))
     expect(open.sort()).toEqual([...OPEN_HOST_READS].sort())
   })
 
