@@ -1,0 +1,5 @@
+---
+"@agentproto/runtime": minor
+---
+
+`skill_get` reads one skill of the imported-skills registry back out of the daemon, the way `app_skill_get` does for an installed app. `skill_get({ name })` returns the SKILL.md text, its description and the list of its annex files (`{ path, size }`); `skill_get({ name, path })` returns one of those files as text, or `{ binary: true }` with its mime type when the file is not text. It reads the durable copy under `~/.agentproto/skills` at call time, so an edit outside the registry shows up only after `skill_resync`. Visibility is the served `/mcp` skills extension's, unchanged: the same catalog, the same AIP-53 filter and the same confined paths, so a skill the caller may not see (a `write`/`approve` skill without its `skill.<id>` opt-in, or one its session is refused) answers exactly like a name that does not exist, and only the files listed in the answer can be read. Declared as a `read` tool; it belongs to the `full` MCP profile, next to the rest of the registry family.

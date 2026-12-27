@@ -1,16 +1,19 @@
 import { z } from "zod"
 import { discoverMcps } from "../mcp/discovery.js"
 import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, removeImport, sessionsUsingMcpImport } from "../mcp/imports.js"
-import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, type ImportedSkillEntry } from "../skill-imports.js"
+import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, SKILL_FILE, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, readBundleRows, BundleValidationError, type Bundle } from "../bundles.js"
+import { aip53SkillFilter, createSkillsCatalog, skillUri } from "../mcp-modern/skills.js"
+import { effectiveCallerSessionId } from "../sessions/owner.js"
+import { denyGrantsWithInherited } from "../tools/tool-deny-gate.js"
 import type { ProxyToolDescriptor } from "../mcp/proxy.js"
 import type { SessionToolsContext } from "./context.js"
 import { callTimeoutMsSchema, compactImportedSkillEntry, compactProxyTool } from "./helpers.js"
 
 /** Registers this family's tools (moved verbatim out of the former single registrar; order is preserved by the caller). */
 export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
-  const { server, registry, mcpProxy, callerScope, callerSessionId, registerPaginatedListTool } = ctx
+  const { server, registry, mcpProxy, callerScope, callerSessionId, opts, registerPaginatedListTool } = ctx
   // ── mcp_import ─────────────────────────────────────────────────
   server.tool(
     "mcp_import",
@@ -334,6 +337,102 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
         }
       }
     }
+  )
+
+  // ── skill_get ───────────────────────────────────────────────────
+  // Reads one skill of the registry back out of the daemon (the model of
+  // `app_skill_get`): the SKILL.md text plus the list of its annex files,
+  // then any one of those files on a second call. Visibility is the Skills
+  // extension's, unchanged: the same catalog, the same AIP-53 filter and the
+  // same confined paths, so a skill this caller may not see answers exactly
+  // like a name that does not exist.
+  server.tool(
+    "skill_get",
+    "Return the text of one skill from the daemon's imported-skills registry " +
+      "(`skill_imported_list`), plus the list of its annex files; pass `path` " +
+      "to read one of those files. Read-only. Reads the durable copy under " +
+      "~/.agentproto/skills, at call time. Visibility matches the MCP skills " +
+      "extension: a skill above the caller's access class, or one its session " +
+      "is refused, answers exactly as an unknown name.",
+    {
+      name: z
+        .string()
+        .min(1)
+        .describe("Registry skill id — the `id` from `skill_imported_list`."),
+      path: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "One of the skill's `files[].path` (relative to the skill folder, e.g. `references/guide.md`). Omit to read SKILL.md and get the list.",
+        ),
+    },
+    async input => {
+      const callerSession = effectiveCallerSessionId(callerScope, callerSessionId) ?? opts.credentialSessionId
+      const row = callerSession === undefined ? undefined : registry.get(callerSession)
+      const catalog = createSkillsCatalog({
+        callerFilter: aip53SkillFilter,
+        caller: {
+          ...(callerSession !== undefined ? { sessionId: callerSession } : {}),
+          ...(row?.exposedToolOptIn !== undefined ? { optIn: row.exposedToolOptIn } : {}),
+          ...(row !== undefined
+            ? { denyGrants: await denyGrantsWithInherited(row.toolDenyGrants, registry, callerSession) }
+            : {}),
+        },
+      })
+      const relative = input.path ?? SKILL_FILE
+      // A name that cannot be one `skill://` segment (a slash, a space) answers
+      // as an absent one, exactly like the catalog's own failure.
+      if (!/^[^/?#\s]+$/.test(input.name)) {
+        return {
+          content: [{ type: "text", text: `skill_get: unknown skill: ${input.name}.` }],
+          isError: true,
+        }
+      }
+      try {
+        // A refused skill fails here, with the absent skill's own message.
+        const view = await catalog.get({ uri: skillUri(input.name, SKILL_FILE) })
+        const file = await catalog.read(new URL(skillUri(input.name, relative)))
+        const name = view.skill.frontmatter.name
+        if (relative !== SKILL_FILE) {
+          const out =
+            "text" in file
+              ? { name, path: relative, mimeType: file.mimeType, text: file.text }
+              : { name, path: relative, mimeType: file.mimeType, binary: true }
+          return { content: [{ type: "text", text: JSON.stringify(out) }] }
+        }
+        const prefix = skillUri(name, "")
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                name,
+                description: view.skill.frontmatter.description,
+                text: "text" in file ? file.text : "",
+                // The annex files, addressed the way `path` expects them.
+                files: view.skill.resources
+                  .filter(resource => resource.uri !== view.skill.uri)
+                  .map(resource => ({
+                    path: resource.uri
+                      .slice(prefix.length)
+                      .split("/")
+                      .map(decodeURIComponent)
+                      .join("/"),
+                    size: resource.size,
+                  })),
+              }),
+            },
+          ],
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err)
+        return {
+          content: [{ type: "text", text: `skill_get: ${reason}.` }],
+          isError: true,
+        }
+      }
+    },
   )
 
   // ── mcp_imported_status ────────────────────────────────────────

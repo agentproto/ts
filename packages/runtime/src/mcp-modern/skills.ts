@@ -133,7 +133,10 @@ type Resolved =
 
 const invalidParams = (message: string): McpError => new McpError(ErrorCode.InvalidParams, message)
 
-const skillUri = (name: string, rel: string): string =>
+/** The `skill://` URI of one file of a skill: the id the registry serves it
+ *  under, then the file's path with each segment encoded. Exported so the
+ *  `skill_get` daemon tool addresses files exactly as the extension does. */
+export const skillUri = (name: string, rel: string): string =>
   `skill://${name}/${rel.split("/").map(encodeURIComponent).join("/")}`
 
 function contains(parent: string, child: string): boolean {

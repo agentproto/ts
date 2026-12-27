@@ -41,4 +41,6 @@ export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "cron_run", access: "write" },
   { name: "cron_runs", access: "read" },
   { name: "cron_update", access: "write" },
+  // Reads one skill of the registry under the same caller filter and confined paths as the served `/mcp` skills extension.
+  { name: "skill_get", access: "read" },
 ]

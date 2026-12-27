@@ -111,6 +111,7 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "session_tree",
   "session_usage",
   "session_wrapup_status",
+  "skill_get",
   "skill_imported_list",
   "summarize_session",
   "task_list",

@@ -549,6 +549,7 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "session_wrapup_plan",
   "session_wrapup_status",
   "sessions_report",
+  "skill_get",
   "skill_import",
   "skill_imported_list",
   "skill_imported_remove",

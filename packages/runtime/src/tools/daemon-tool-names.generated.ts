@@ -344,6 +344,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "setup_sentinel_provider",
   "setup_tunnel_provider",
   "setup_voice_provider",
+  "skill_get",
   "skill_import",
   "skill_imported_list",
   "skill_imported_remove",
