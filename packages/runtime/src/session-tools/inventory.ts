@@ -30,7 +30,11 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
       "The window's prompt-cache split is carried alongside: " +
       "`cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens` on the " +
       "buckets, omitted entirely when no session in the window reports them " +
-      "(never zero-filled). " +
+      "(never zero-filled). Each bucket also carries `speed` — the window's " +
+      "measured throughput, summing each session's tokens and wall time before " +
+      "dividing (never averaging rates) — with the same `tokensPerSec` rates and " +
+      "coverage fields `session_usage` reports; it is omitted for a bucket whose " +
+      "sessions were never timed. " +
       "Broken down by profile, model, harness, and session type " +
       "(`local` / `sandbox` / `ci`; the type is derived from persisted " +
       "origin/sandbox fields, never stored as its own field). On the scoped orchestrator " +

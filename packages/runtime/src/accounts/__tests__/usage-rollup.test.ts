@@ -486,3 +486,128 @@ describe("rollupUsage byDay", () => {
     ])
   })
 })
+
+describe("rollupUsage speed", () => {
+  it("sums tokens and wall time per bucket before dividing, never averaging rates", () => {
+    // Two sessions on the same model: 100 tok/s and 20 tok/s. Summed, they are
+    // 240 tokens over 3 s = 80 tok/s — an average of the two rates (60) would be
+    // wrong, because the fast session did most of the work.
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_fast",
+        profileRef: "team",
+        harness: "harness-a",
+        snapshots: [
+          snap(ago(1), {
+            costUsd: 1,
+            tokensOut: 200,
+            outputIncludesReasoning: true,
+            reasoningTokens: 100,
+            genWallTokens: 200,
+            genWallMs: 2_000,
+            textWallTokens: 100,
+            textWallMs: 1_000,
+            reasoningWallTokens: 100,
+            reasoningWallMs: 1_000,
+          }),
+        ],
+      },
+      {
+        sessionId: "ses_slow",
+        profileRef: "team",
+        harness: "harness-b",
+        snapshots: [
+          snap(ago(1), {
+            costUsd: 1,
+            tokensOut: 20,
+            outputIncludesReasoning: true,
+            reasoningTokens: 0,
+            genWallTokens: 20,
+            genWallMs: 1_000,
+            textWallTokens: 20,
+            textWallMs: 1_000,
+          }),
+        ],
+      },
+    ]
+
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    expect(out.total.speed).toMatchObject({
+      outputTokensPerSec: 73.3,
+      textTokensPerSec: 60,
+      reasoningTokensPerSec: 100,
+    })
+    expect(out.total.speed?.genWallMs).toBe(3_000)
+    // Visible output across both sessions: (200 − 100) + 20 = 120 tokens, so
+    // the text wall covers 120 of them.
+    expect(out.total.speed?.textCoverage).toBe(1)
+    expect(out.total.speed?.reasoningCoverage).toBe(1)
+
+    const byModel = out.byModel[0]!
+    expect(byModel.speed?.outputTokensPerSec).toBe(73.3)
+    // A per-harness bucket holds one session each, so its rate is that
+    // session's own.
+    expect(out.byHarness.find(h => h.harness === "harness-a")?.speed?.outputTokensPerSec).toBe(100)
+    expect(out.byHarness.find(h => h.harness === "harness-b")?.speed?.outputTokensPerSec).toBe(20)
+  })
+
+  it("only counts what happened inside the window, against the pre-window baseline", () => {
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_base",
+        snapshots: [
+          // Before the window: 1 000 tokens of prior work.
+          snap(ago(10), { costUsd: 1, tokensOut: 1_000, genWallTokens: 1_000, genWallMs: 10_000 }),
+          // Inside it: 500 more tokens over 5 s.
+          snap(ago(1), { costUsd: 2, tokensOut: 1_500, genWallTokens: 1_500, genWallMs: 15_000 }),
+        ],
+      },
+    ]
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    expect(out.total.speed?.outputTokensPerSec).toBe(100)
+    expect(out.total.speed?.genWallMs).toBe(5_000)
+  })
+
+  it("omits speed for a bucket whose sessions were never timed", () => {
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_untimed",
+        snapshots: [snap(ago(1), { costUsd: 0.5, tokensOut: 800 })],
+      },
+    ]
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    expect(out.total).not.toHaveProperty("speed")
+    expect(out.byModel[0]).not.toHaveProperty("speed")
+    expect(out.total.tokensOut).toBe(800)
+  })
+
+  it("keeps the per-day buckets summing to the window's throughput", () => {
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_two_days",
+        snapshots: [
+          snap("2026-07-23T10:00:00.000Z", {
+            costUsd: 1,
+            tokensOut: 100,
+            genWallTokens: 100,
+            genWallMs: 1_000,
+          }),
+          snap("2026-07-24T10:00:00.000Z", {
+            costUsd: 2,
+            tokensOut: 300,
+            genWallTokens: 300,
+            genWallMs: 2_000,
+          }),
+        ],
+      },
+    ]
+    const out = rollupUsage(sessions, { window: "7d", nowMs: NOW, byDay: true })
+    const days = out.byDay ?? []
+    expect(days.map(d => d.day)).toEqual(["2026-07-23", "2026-07-24"])
+    expect(days[0]?.speed?.genWallMs).toBe(1_000)
+    expect(days[1]?.speed?.genWallMs).toBe(1_000)
+    expect((days[0]?.speed?.genWallMs ?? 0) + (days[1]?.speed?.genWallMs ?? 0)).toBe(
+      out.total.speed?.genWallMs,
+    )
+  })
+})

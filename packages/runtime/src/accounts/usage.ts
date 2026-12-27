@@ -208,6 +208,11 @@ export interface SpeedCounters {
   /** Output tokens the text counters were accumulated against — the
    *  denominator of `textCoverage`. */
   tokensOut?: number
+  /** Visible output count (reasoning excluded) when the caller already knows
+   *  it. Wins over deriving it from `tokensOut` and the inclusion flag — the
+   *  usage rollup sums each session's own visible count, so a bucket mixing
+   *  harnesses that disagree on the split still divides correctly. */
+  textTokens?: number
   reasoningTokens?: number
   outputIncludesReasoning?: boolean
   /** Turn time over the same window — the denominator of `genShare`. */
@@ -398,8 +403,12 @@ export function speedFromCounters(c: SpeedCounters): SessionSpeed | undefined {
   const genShare = share(c.genWallMs, c.durationMs)
   // Visible-output denominator: reasoning is inside `tokensOut` for providers
   // that bill it as output (see `projectOutputComposition`), so coverage has to
-  // take it back out before dividing.
-  const textCoverage = share(c.textWallTokens, projectOutputComposition(c).textTokens)
+  // take it back out before dividing. A caller that already summed each
+  // session's own visible count passes it straight in.
+  const textCoverage = share(
+    c.textWallTokens,
+    c.textTokens ?? projectOutputComposition(c).textTokens,
+  )
   const reasoningCoverage = share(c.reasoningWallTokens, c.reasoningTokens)
   const speed: SessionSpeed = {
     ...(outputTokensPerSec !== undefined ? { outputTokensPerSec } : {}),
