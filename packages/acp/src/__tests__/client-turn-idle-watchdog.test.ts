@@ -180,6 +180,29 @@ describe("createAcpClient — turn-idle watchdog", () => {
     expect((await next).value).toEqual({ kind: "turn-end", sessionId: "sess-watchdog", reason: "completed" })
   })
 
+  it("keeps watchdog-timeout when a steered user message arrives after the text and is never answered", async () => {
+    mockPrompt.mockReturnValueOnce(new Promise(() => {}))
+    const client = await createAcpClient({ ...fakeStreams(), turnIdleTimeoutMs: 60_000 })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const handlers = capturedHandlersFactory!()
+
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    const first = iter.next()
+    await handlers.sessionUpdate({
+      sessionId: "sess-watchdog",
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done so far." } },
+    })
+    await first
+    // A steered user message maps to no StreamEvent but still needs an answer.
+    await handlers.sessionUpdate({
+      sessionId: "sess-watchdog",
+      update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "one more thing" } },
+    })
+    const next = iter.next()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect((await next).value).toEqual({ kind: "turn-end", sessionId: "sess-watchdog", reason: "watchdog-timeout" })
+  })
+
   it("does NOT fire when activity pulses arrive at intervals shorter than the timeout, even though total turn duration exceeds it", async () => {
     mockPrompt.mockReturnValueOnce(new Promise(() => {})) // never resolves
     const client = await createAcpClient({ ...fakeStreams(), turnIdleTimeoutMs: 1_000 })

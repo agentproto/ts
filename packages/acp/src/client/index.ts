@@ -44,6 +44,7 @@ import {
 import {
   newWatchdogTurnState,
   noteWatchdogTurnEvent,
+  noteWatchdogTurnUserMessage,
   watchdogTurnEndReason,
   type WatchdogTurnState,
 } from "./watchdog-turn.js"
@@ -254,13 +255,16 @@ export interface AcpClientOptions {
    * Turn-idle watchdog: if a `prompt()` call goes this many ms with NO
    * activity signal (see `onActivity` above — incoming `session/update`
    * notifications, outbound RPCs) and the underlying `connection.prompt()`
-   * promise still hasn't resolved, synthesize a `turn-end` event with
-   * `reason: "watchdog-timeout"` so the caller's async iterator completes
-   * instead of hanging forever. The timer resets on every activity signal
-   * observed DURING that turn, so a legitimately long tool-call chain
-   * (still producing activity, just no user-visible output) never
-   * false-positives — this is "N ms of true silence," not "N ms since the
-   * turn started."
+   * promise still hasn't resolved, synthesize a `turn-end` event so the
+   * caller's async iterator completes instead of hanging forever. The reason
+   * is `"completed"` when the last work frame was non-empty assistant text
+   * with no tool call still open (some agents send their final text and never
+   * resolve `session/prompt`), and `"watchdog-timeout"` for a real stall
+   * (no text, an open tool call, or a non-text last work frame). The timer
+   * resets on every activity signal observed DURING that turn, so a
+   * legitimately long tool-call chain (still producing activity, just no
+   * user-visible output) never false-positives — this is "N ms of true
+   * silence," not "N ms since the turn started."
    *
    * Undefined (the default) disables the watchdog entirely — existing
    * callers see no behavior change. If the real `connection.prompt()`
@@ -1157,6 +1161,7 @@ function buildSession(
           state.resetWatchdogTimer = undefined
           state.observeTurnUpdate = undefined
           state.onCancelRequested = undefined
+          state.watchdogTurn = undefined
           clearOrphanTimer()
           enqueue(state, { kind: "turn-end", sessionId, reason: "cancelled" })
           flush(state)
@@ -1901,6 +1906,11 @@ function buildClientHandlers(
         : translateSessionUpdate(sid, update)
     state.observeTurnUpdate?.(event)
     if (event) deliver(state, event)
+    else if (update.sessionUpdate === "user_message_chunk" && state.active && state.watchdogTurn) {
+      // A steered/echoed user message maps to no StreamEvent, but it is new
+      // input the agent still has to answer: the turn is not a finished text.
+      noteWatchdogTurnUserMessage(state.watchdogTurn)
+    }
   }
   return {
     // Spread the caller-supplied handlers FIRST so the named methods defined

@@ -46,6 +46,13 @@ export function noteWatchdogTurnEvent(turn: WatchdogTurnState, evt: StreamEvent)
   }
 }
 
+/** An incoming user message (steered text or an echo) is new input the agent
+ *  still has to answer; a silent stop after it is a stall, not a finished
+ *  final answer. */
+export function noteWatchdogTurnUserMessage(turn: WatchdogTurnState): void {
+  turn.lastWorkWasText = false
+}
+
 /** The reason the watchdog synthesizes for this turn. */
 export function watchdogTurnEndReason(turn: WatchdogTurnState): "completed" | "watchdog-timeout" {
   return turn.pendingToolCallIds.size === 0 && turn.lastWorkWasText
