@@ -345,6 +345,22 @@ describe("module roles from a page, and an approve tool across apps", () => {
       return out
     }
 
+    it("keeps one caller's requestId from answering another caller", async () => {
+      const registry = createAppRegistry()
+      const getApp = vi.spyOn(registry, "getApp")
+      const callAs = async (sessionId: string, requestId: string) => {
+        const { res } = fakeRes()
+        const before = getApp.mock.calls.length
+        await handleModuleRoleCall({ headers: {}, url: "/x" } as never, res as never, {
+          hostId: HOST, body: { moduleRole: { slot: "video-type", role: "projects" }, requestId }, appRegistry: registry, deps: { caller: { sessionId } } as never,
+        })
+        return getApp.mock.calls.length - before
+      }
+      expect(await callAs("sess-a", "same-id")).toBeGreaterThan(0)
+      expect(await callAs("sess-a", "same-id")).toBe(0) // the same caller replays the stored answer
+      expect(await callAs("sess-b", "same-id")).toBeGreaterThan(0) // another caller runs its own call
+    })
+
     it("refuses a link token, a device token, an operator session and a cross-app route, before looking at any app", async () => {
       expect(await refused({ linkClaims: { sessionId: "s" } })).toMatchObject({ status: 403 })
       expect(JSON.parse((await refused({ deviceCall: true })).body!)).toMatchObject({ code: "link_or_device_token" })

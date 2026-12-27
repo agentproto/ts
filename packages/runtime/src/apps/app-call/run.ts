@@ -48,7 +48,10 @@ export async function runProviderWorkflow(call: RunProviderWorkflowInput): Promi
     call.log(Date.now() - startedAt, false)
     return { ok: false, errorCode: "workflow-failed", error: `${label}: could not start workflow "${workflow}" on "${provider.appId}": ${err instanceof Error ? err.message : String(err)}` }
   }
-  if (call.wait === false) return { ok: true, runId: run.runId, status: "running", durationMs: Date.now() - startedAt }
+  if (call.wait === false) {
+    call.log(Date.now() - startedAt, true)
+    return { ok: true, runId: run.runId, status: "running", durationMs: Date.now() - startedAt }
+  }
   const timeoutMs = Math.min(Math.max(1, call.timeoutMs ?? DEFAULT_APP_CALL_TIMEOUT_MS), MAX_APP_CALL_TIMEOUT_MS)
   for (;;) {
     const status = runner.status(run.runId)

@@ -12,7 +12,7 @@ import type { AppExposedTool, AppModuleSlot, AppModuleSlotRole } from "@agentpro
 import type { WorkflowRunner } from "../../orchestration/workflow-runner.js"
 import { runProviderWorkflow, type RunCallResult } from "../app-call/run.js"
 import type { AppRegistry, InstalledApp } from "../registry.js"
-import { evaluateBinding, modulesBoundTo, type FilledRole } from "./binding.js"
+import { evaluateBinding, modulesBoundTo, type FilledRole, type ModuleBindingState } from "./binding.js"
 
 export type ModuleCallErrorCode =
   | "caller-not-installed"
@@ -56,16 +56,18 @@ export async function resolveModuleRole(registry: AppRegistry, input: ResolveRol
   const host = registry.getApp(input.hostId)
   if (!host) return fail("caller-not-installed", `${label}: caller app "${input.hostId}" is not installed.`)
   let module: InstalledApp
+  // The binding state discovery already computed, reused below so one call evaluates a binding once.
+  let discovered: ModuleBindingState | undefined
   if (input.moduleId !== undefined) {
     const found = registry.getApp(input.moduleId)
     if (!found) return fail("module-not-installed", `${label}: module app "${input.moduleId}" is not installed.`)
     module = found
   } else {
-    const bound: InstalledApp[] = []
+    const bound: { module: InstalledApp; state: ModuleBindingState }[] = []
     const refused: string[] = []
     for (const candidate of modulesBoundTo(registry, host.appId, input.slot)) {
       const state = await evaluateBinding(registry, candidate.module, candidate.binding)
-      if (state.bound) bound.push(candidate.module)
+      if (state.bound) bound.push({ module: candidate.module, state })
       else refused.push(`"${candidate.module.appId}" (${state.reason}): ${state.detail}`)
     }
     if (bound.length === 0) {
@@ -74,14 +76,15 @@ export async function resolveModuleRole(registry: AppRegistry, input: ResolveRol
         : fail("binding-refused", `${label}: no module is bound to slot "${input.slot}" of "${host.appId}": ${refused.join("; ")}`)
     }
     if (bound.length > 1) {
-      return fail("ambiguous-module", `${label}: ${bound.length} modules are bound to slot "${input.slot}" of "${host.appId}" (${bound.map(m => m.appId).join(", ")}); name the module.`)
+      return fail("ambiguous-module", `${label}: ${bound.length} modules are bound to slot "${input.slot}" of "${host.appId}" (${bound.map(b => b.module.appId).join(", ")}); name the module.`)
     }
-    module = bound[0]!
+    module = bound[0]!.module
+    discovered = bound[0]!.state
   }
   // The call reaches only modules bound to the caller's own app, for the slot it names.
   const binding = module.moduleOf?.find(b => b.slot === input.slot && isSameApp(b.app, host.appId))
   if (!binding) return fail("not-bound", `${label}: "${module.appId}" declares no binding to slot "${input.slot}" of "${host.appId}".`)
-  const state = await evaluateBinding(registry, module, binding)
+  const state = discovered ?? await evaluateBinding(registry, module, binding)
   if (!state.bound) return fail("binding-refused", `${label}: "${module.appId}" is not bound to slot "${input.slot}" of "${host.appId}" (${state.reason}): ${state.detail}`)
   const role = state.slot.roles[input.role]
   if (role === undefined) return fail("role-undeclared", `${label}: slot "${input.slot}" declares no role "${input.role}".`)

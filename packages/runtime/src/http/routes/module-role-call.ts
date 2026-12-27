@@ -93,7 +93,7 @@ export async function handleModuleRoleCall(req: IncomingMessage, res: ServerResp
   if (res.destroyed) clientGone.abort()
   try {
     if (requestId !== undefined) {
-      const scope = JSON.stringify([hostId, "module-role", req.headers.authorization ?? null, req.headers.cookie ?? null, req.headers[APP_OPERATOR_HEADER] ?? null, req.url ?? null])
+      const scope = JSON.stringify([hostId, "module-role", deps.caller?.sessionId ?? null, req.headers.authorization ?? null, req.headers.cookie ?? null, req.headers[APP_OPERATOR_HEADER] ?? null, req.url ?? null])
       const outcome = await toolCallDedupe().run(scope, requestId, fingerprintOf(`role:${slot}/${role}`, { moduleId: moduleId ?? null, input }, null), clientGone.signal, async signal => { const out = await execute(signal); return { status: out.status, body: JSON.stringify(out.body) } })
       if (clientGone.signal.aborted) return
       if (outcome.kind === "conflict") return json(res, 409, { error: "request_id_reused", message: "this requestId was already used for a different call; nothing was run." })

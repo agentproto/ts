@@ -132,6 +132,30 @@ describe("module slots on the host side", () => {
       expect(await state()).toMatchObject({ bound: false, reason: "descriptor-missing", detail: expect.stringContaining(".agentproto/gone.yaml") })
     })
 
+    it("validates twice in a row against a schema with a top-level $id, and still refuses a bad descriptor the second time", async () => {
+      await writeFile(
+        join(hostDir, SLOT.schema),
+        JSON.stringify({ $id: "https://example.test/slots/video-type.json", type: "object", required: ["label"], properties: { label: { type: "string", minLength: 1 } } }),
+      )
+      install()
+      expect(await state()).toMatchObject({ bound: true, descriptor: { label: "Promo" } })
+      expect(await state()).toMatchObject({ bound: true, descriptor: { label: "Promo" } })
+      await writeFile(join(moduleDir, BINDING.descriptor), "label: 3\n")
+      expect(await state()).toMatchObject({ bound: false, reason: "descriptor-invalid", detail: expect.stringContaining("does not satisfy") })
+      expect(await state()).toMatchObject({ bound: false, reason: "descriptor-invalid", detail: expect.stringContaining("does not satisfy") })
+    })
+
+    it("resolves the host through a renamed app's old id", async () => {
+      const OLD = "@agentik/session-chat"
+      registry.upsertApp({ appId: "@agentproto/session-chat", dir: hostDir, agents: [], workflows: [], unvalidatedAgentTools: [], moduleSlots: [SLOT] })
+      registry.upsertApp({
+        appId: MODULE, dir: moduleDir, agents: [], workflows: [], unvalidatedAgentTools: [], requires: [OLD],
+        exposes: { prefix: "promo", agents: [], workflows: [], tools: [tool("promo.projects", "read")] },
+        moduleOf: [{ ...BINDING, app: OLD, roles: { projects: "promo.projects" } }],
+      })
+      expect(await state()).toMatchObject({ bound: true })
+    })
+
     it("descriptor-invalid when the descriptor does not satisfy the slot's schema", async () => {
       await writeFile(join(moduleDir, BINDING.descriptor), "label: 3\n")
       install()
@@ -272,6 +296,18 @@ describe("module slots on the host side", () => {
       const r = await resolve({ role: "produce" })
       expect(r).toMatchObject({ ok: true, fill: { kind: "workflow", id: "make-video" } })
       expect(await resolve()).toMatchObject({ ok: true, fill: { kind: "tool", id: "promo.projects" } })
+    })
+
+    it("evaluates a binding once per call when the module is not named, as it does when it is", async () => {
+      install()
+      const spy = vi.spyOn(registry, "getApp")
+      const hostReads = async (over: Parameters<typeof resolve>[0]) => {
+        const before = spy.mock.calls.length
+        expect(await resolve(over)).toMatchObject({ ok: true, module: { appId: MODULE } })
+        return spy.mock.calls.slice(before).filter(c => c[0] === HOST).length
+      }
+      const named = await hostReads({})
+      expect(await hostReads({ moduleId: undefined })).toBe(named)
     })
 
     it.each<[string, () => Promise<unknown>, string]>([

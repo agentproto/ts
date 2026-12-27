@@ -1,5 +1,5 @@
 ---
-"@agentproto/runtime": minor
+"@agentproto/runtime": major
 ---
 
 AIP-53 1.6.0: the runtime reads module slots and modules, `app_call` without waiting, and an approve tool across apps.

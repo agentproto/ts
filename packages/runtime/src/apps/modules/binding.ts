@@ -10,7 +10,7 @@ import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import Ajv2020 from "ajv/dist/2020.js"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
-import { isSameApp } from "@agentproto/apps"
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import { moduleRoleAccess, moduleRoleRequired, versionSatisfies, type AppExposedTool, type AppModuleBinding, type AppModuleSlot, type AppModuleSlotRole } from "@agentproto/app"
 import type { AppRegistry, InstalledApp } from "../registry.js"
 import { isInside } from "../path-helpers.js"
@@ -38,7 +38,6 @@ export type FilledRole =
 
 const ACCESS_RANK = { read: 0, write: 1, approve: 2 } as const
 
-const ajv = new Ajv2020({ strict: false, allErrors: false })
 
 async function readInside(root: string, relative: string): Promise<string | undefined> {
   try {
@@ -70,7 +69,8 @@ export async function evaluateBinding(registry: AppRegistry, module: InstalledAp
     ...(slotVersion !== undefined ? { slotVersion } : {}),
   })
   // 1. The pair is real.
-  const host = registry.getApp(binding.app)
+  // The host may be installed under an old id of a renamed app, as `modulesBoundTo` already allows.
+  const host = registry.getApp(resolveInstalledAppId(registry, binding.app) ?? binding.app)
   if (!host) return refuse("not-installed", `host app "${binding.app}" is not installed.`)
   const slot = host.moduleSlots?.find(s => s.id === binding.slot)
   if (!slot) return refuse("slot-unknown", `app "${binding.app}" declares no slot "${binding.slot}".`)
@@ -91,7 +91,9 @@ export async function evaluateBinding(registry: AppRegistry, module: InstalledAp
     return refuse("descriptor-invalid", `the schema "${slot.schema}" of slot "${slot.id}" is not in the bundle of "${host.appId}", so the descriptor cannot be validated.`, slot.version)
   }
   try {
-    const validate = ajv.compile(JSON.parse(schemaText) as object)
+    // A fresh instance per validation: Ajv keeps every compiled schema and registers a top-level `$id`, so a shared one would
+    // refuse the same schema on the second call and grow for the life of the daemon.
+    const validate = new Ajv2020({ strict: false, allErrors: false }).compile(JSON.parse(schemaText) as object)
     if (!validate(descriptor)) {
       const first = validate.errors?.[0]
       return refuse("descriptor-invalid", `descriptor "${binding.descriptor}" does not satisfy schema "${slot.schema}": ${first ? `${first.instancePath || "/"} ${first.message ?? "is invalid"}` : "invalid"}.`, slot.version)
