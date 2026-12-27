@@ -12,8 +12,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { generationSpeedStats, type GenerationUsage } from "../accounts/usage.js"
-import { parseUsageGenerations, readUsageGenerations } from "../accounts/usage-generation-log.js"
+import { generationSpeedStats, type GenerationUsage } from "../usage.js"
+import { parseUsageGenerations, readUsageGenerations } from "../usage-generation-log.js"
 
 /** One generation with the boundaries the stats read. */
 const gen = (over: Partial<GenerationUsage>): GenerationUsage => ({ id: "g", ...over })

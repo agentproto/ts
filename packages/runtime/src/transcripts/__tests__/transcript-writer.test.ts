@@ -11,7 +11,22 @@ import {
   defaultTranscriptBaseDir,
   boundSentText,
   SENT_MESSAGE_TEXT_MAX,
+  type TranscriptWriter,
 } from "../transcript-writer.js"
+import type { GenerationUsage } from "../../accounts/usage.js"
+
+/** `recordUsageGeneration` is optional on SessionObserver — an observer that
+ *  does not count generations may omit it. The writer does implement it, so
+ *  this fails loudly rather than letting `?.` swallow a regression. */
+function recordUsage(
+  writer: TranscriptWriter,
+  sessionId: string,
+  generations: readonly GenerationUsage[],
+): void {
+  const record = writer.recordUsageGeneration
+  if (!record) throw new Error("createTranscriptWriter must implement recordUsageGeneration")
+  record.call(writer, sessionId, generations)
+}
 
 describe("default sessions base dir (sessions.eventsDir)", () => {
   let tmp: string
@@ -890,10 +905,10 @@ describe("recordUsageGeneration", () => {
       firstTextAtMs: 1_200,
       lastTextAtMs: 2_800,
     }
-    writer.recordUsageGeneration("sess_g", [first])
+    recordUsage(writer, "sess_g", [first])
     // A reader polls its journal every few seconds and hands back everything
     // it has ever seen: the same generation must not land twice.
-    writer.recordUsageGeneration("sess_g", [first, { id: "gen_2", tokensOut: 10 }])
+    recordUsage(writer, "sess_g", [first, { id: "gen_2", tokensOut: 10 }])
     await writer.close("sess_g")
 
     const records = readLines("sess_g")
@@ -911,9 +926,9 @@ describe("recordUsageGeneration", () => {
     // closed, with its boundaries and final tokens filled in. That row must
     // land: dedupe is on content, not on the id, and the reader of the log
     // keeps the last row per id.
-    writer.recordUsageGeneration("sess_c", [{ id: "gen_1", startedAtMs: 1_000, tokensOut: 40 }])
-    writer.recordUsageGeneration("sess_c", [{ id: "gen_1", startedAtMs: 1_000, tokensOut: 40 }])
-    writer.recordUsageGeneration("sess_c", [
+    recordUsage(writer, "sess_c", [{ id: "gen_1", startedAtMs: 1_000, tokensOut: 40 }])
+    recordUsage(writer, "sess_c", [{ id: "gen_1", startedAtMs: 1_000, tokensOut: 40 }])
+    recordUsage(writer, "sess_c", [
       { id: "gen_1", startedAtMs: 1_000, finishedAtMs: 2_400, tokensOut: 190, reasoningTokens: 60 },
     ])
     await writer.close("sess_c")
@@ -926,9 +941,9 @@ describe("recordUsageGeneration", () => {
 
   it("writes nothing for an empty batch, and keeps sessions apart", async () => {
     const writer = createTranscriptWriter({ baseDir: tmp })
-    writer.recordUsageGeneration("sess_a", [])
-    writer.recordUsageGeneration("sess_a", [{ id: "gen_1", tokensOut: 5 }])
-    writer.recordUsageGeneration("sess_b", [{ id: "gen_1", tokensOut: 7 }])
+    recordUsage(writer, "sess_a", [])
+    recordUsage(writer, "sess_a", [{ id: "gen_1", tokensOut: 5 }])
+    recordUsage(writer, "sess_b", [{ id: "gen_1", tokensOut: 7 }])
     await writer.close("sess_a")
     await writer.close("sess_b")
 
