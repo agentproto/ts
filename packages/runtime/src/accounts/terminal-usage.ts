@@ -20,9 +20,12 @@
  *     and for free models; absent when the billing mode is unknown.
  *
  * Per-harness status: claude-code, codex, opencode and hermes are read.
- * copilot and mistral-vibe write no per-session token journal we can
- * attribute to one PTY, and are not classified as conversation terminals
- * yet (no `CONVERSATION_STORES` entry), so they stay un-captured.
+ * copilot writes no per-session token journal we can attribute to one PTY.
+ * mistral-vibe does keep one (`<VIBE_HOME>/logs/session/unified/<session
+ * id>/journal`), but a Vibe session is driven over ACP, so the agent-cli
+ * `readUsage` hook already reads it (`packages/cli/src/registry/vibe-usage.ts`);
+ * a Vibe PTY would need a `CONVERSATION_STORES` entry to be captured here,
+ * which it does not have.
  */
 
 import { createReadStream, existsSync, readFileSync } from "node:fs"

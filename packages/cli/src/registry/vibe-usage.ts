@@ -18,15 +18,22 @@
  * The session id the daemon hands the reader (`adapterSessionId`) IS that
  * directory name.
  *
- * Two properties of the journal shape the reader:
+ * Three properties of the journal shape the reader:
  *
  *   - The counts are PER COMPLETION, so they are summed here. `input_tokens`
- *     of one completion is the whole prompt it sent, cached part included, and
- *     `total_tokens` is `input_tokens + output_tokens`.
+ *     of one completion is the whole prompt it sent, cache reads and cache
+ *     writes INCLUDED (`total_tokens` is `input_tokens + output_tokens`), so
+ *     `tokensIn` is reported net of both — the convention every other reader
+ *     follows, and what keeps a cached prompt from being priced as fresh
+ *     input twice.
  *   - `output_tokens` INCLUDES `reasoning_tokens` (no completion in a corpus of
  *     38k observed across 1.3k sessions has reasoning above output), so the
  *     reader reports `outputIncludesReasoning: true` and the runtime can take
  *     the visible-output count as `output − reasoning`.
+ *   - Only `completion_succeeded` rows carry usage — the 124
+ *     `completion_failed` rows in that corpus carry none — so only those count.
+ *     Counting any `action_result` with a `usage` object would let a future
+ *     variant of a different shape read as tokens.
  *
  * Reads are incremental, like the claude-code reader: the daemon polls this
  * every few seconds, so each journal file keeps a byte offset and its own
@@ -36,6 +43,14 @@
  * `vanished` total instead of vanishing with it. That total is in-memory: a
  * daemon restarted after a rotation starts from the files that are still
  * there.
+ *
+ * Two reads CAN overlap in practice: the daemon's 5 s live poller can already
+ * be awaiting this reader when a turn ends and the turn-end refresh reads
+ * again. So a refresh never mutates the state another call is holding — it
+ * derives a new one from the previous and commits it only if nobody committed
+ * in between — and the same bytes are therefore never folded twice. An
+ * overlapped call returns whatever the winner committed; anything appended
+ * after the winner's read is picked up by the next poll.
  */
 import { open, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -65,6 +80,8 @@ interface FileState {
   /** Whether any completion here carried the field at all: a count the
    *  provider never reports must stay absent, and one it reports as 0 is a
    *  measured zero. */
+  hasInput?: boolean
+  hasOutput?: boolean
   hasCached?: boolean
   hasCacheWrite?: boolean
   hasReasoning?: boolean
@@ -72,7 +89,7 @@ interface FileState {
 
 /** Everything known about one session's journal directory. */
 interface SessionState {
-  /** Live journal files, by absolute path. */
+  /** Live journal files, by absolute path. Never mutated once committed. */
   files: Map<string, FileState>
   /** Sums of files that were rotated away after this process read them. */
   vanished: Omit<FileState, "offset">
@@ -81,14 +98,26 @@ interface SessionState {
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined
 
+function emptySums(): Omit<FileState, "offset"> {
+  return {
+    input: 0,
+    cached: 0,
+    cacheWrite: 0,
+    output: 0,
+    reasoning: 0,
+    completions: 0,
+  }
+}
+
 function emptyFileState(offset = 0): FileState {
-  return { offset, input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0, completions: 0 }
+  return { offset, ...emptySums() }
 }
 
 /**
- * Fold one journal line into `state`. Records that are not a completion
- * result with a usage object are ignored — the journal also carries intents,
- * projections, tool results and hooks, none of which report tokens.
+ * Fold one journal line into `state`. Only a `completion_succeeded` result
+ * with a recognised usage object counts — the journal also carries intents,
+ * projections, tool results, hooks and failed completions, none of which
+ * report tokens.
  */
 function foldLine(state: FileState, line: string): void {
   const trimmed = line.trim()
@@ -102,10 +131,11 @@ function foldLine(state: FileState, line: string): void {
   if (!record || typeof record !== "object") return
   const r = record as {
     type?: unknown
-    payload?: { result?: { result?: { usage?: unknown } } }
+    payload?: { result?: { type?: unknown; result?: { usage?: unknown } } }
   }
   if (r.type !== "action_result") return
-  const usage = r.payload?.result?.result?.usage
+  if (r.payload?.result?.type !== "completion_succeeded") return
+  const usage = r.payload.result.result?.usage
   if (!usage || typeof usage !== "object") return
   const u = usage as Record<string, unknown>
   const input = num(u.input_tokens)
@@ -122,14 +152,21 @@ function foldLine(state: FileState, line: string): void {
   state.reasoning += reasoning ?? 0
   state.cached += cached ?? 0
   state.cacheWrite += cacheWrite ?? 0
+  if (input !== undefined) state.hasInput = true
+  if (output !== undefined) state.hasOutput = true
   if (cached !== undefined) state.hasCached = true
   if (cacheWrite !== undefined) state.hasCacheWrite = true
   if (reasoning !== undefined) state.hasReasoning = true
 }
 
-/** Bring one file's state up to date with the file on disk. Returns
- *  undefined when the file is gone. */
-async function refreshFile(path: string, previous: FileState | undefined): Promise<FileState | undefined> {
+/** Bring one file's state up to date with the file on disk, WITHOUT mutating
+ *  the state the caller passed: an overlapped read still holding `previous`
+ *  must not see its own cursor move under it. Returns undefined when the file
+ *  is gone. */
+async function refreshFile(
+  path: string,
+  previous: FileState | undefined,
+): Promise<FileState | undefined> {
   let size: number
   try {
     size = (await stat(path)).size
@@ -138,7 +175,7 @@ async function refreshFile(path: string, previous: FileState | undefined): Promi
   }
   // Shrunk = rewritten, start over (Vibe rotates by creating a new file, so
   // this is the belt-and-braces path, not the rotation path).
-  let state = !previous || size < previous.offset ? emptyFileState() : previous
+  let state = !previous || size < previous.offset ? emptyFileState() : { ...previous }
   if (size === state.offset) return state
   const start = state.offset
   const fh = await open(path, "r")
@@ -162,6 +199,14 @@ async function refreshFile(path: string, previous: FileState | undefined): Promi
 /** Incremental state, keyed by journal directory. */
 const sessionStates = new Map<string, SessionState>()
 
+/**
+ * Read one session's journal directory and commit the new state. Derives a
+ * fresh {@link SessionState} (so a concurrent caller's copy is untouched) and
+ * commits it only when the map still holds the state this call started from:
+ * an overlapped read (the live poller, the turn-end refresh) then returns the
+ * committed state instead of overwriting a newer cursor with an older one —
+ * which is what would make the same bytes fold twice.
+ */
 async function refreshJournalDir(
   dir: string,
   previous: SessionState | undefined,
@@ -171,78 +216,74 @@ async function refreshJournalDir(
     names = (await readdir(dir)).filter(n => n.endsWith(".jsonl")).sort()
   } catch {
     // No journal (yet, or ever): nothing to report, and the caller must not
-    // keep a stale offset for a directory that may come back later.
-    sessionStates.delete(dir)
+    // keep a stale cursor for a directory that may come back later.
+    if ((sessionStates.get(dir) ?? undefined) === previous) sessionStates.delete(dir)
     return undefined
   }
-  const state: SessionState = previous ?? {
-    files: new Map(),
-    vanished: { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0, completions: 0 },
-  }
   const live = new Set(names.map(n => join(dir, n)))
+  const vanished = { ...(previous?.vanished ?? emptySums()) }
   // Rotation: a file we had already read is gone. Its tokens were real, so
   // keep them rather than letting the session's total drop.
-  for (const [path, file] of [...state.files]) {
+  for (const [path, file] of previous?.files ?? new Map<string, FileState>()) {
     if (live.has(path)) continue
-    state.vanished.input += file.input
-    state.vanished.cached += file.cached
-    state.vanished.cacheWrite += file.cacheWrite
-    state.vanished.output += file.output
-    state.vanished.reasoning += file.reasoning
-    state.vanished.completions += file.completions
-    if (file.hasCached) state.vanished.hasCached = true
-    if (file.hasCacheWrite) state.vanished.hasCacheWrite = true
-    if (file.hasReasoning) state.vanished.hasReasoning = true
-    state.files.delete(path)
+    vanished.input += file.input
+    vanished.cached += file.cached
+    vanished.cacheWrite += file.cacheWrite
+    vanished.output += file.output
+    vanished.reasoning += file.reasoning
+    vanished.completions += file.completions
+    if (file.hasInput) vanished.hasInput = true
+    if (file.hasOutput) vanished.hasOutput = true
+    if (file.hasCached) vanished.hasCached = true
+    if (file.hasCacheWrite) vanished.hasCacheWrite = true
+    if (file.hasReasoning) vanished.hasReasoning = true
   }
+  const files = new Map<string, FileState>()
   for (const path of live) {
-    const file = await refreshFile(path, state.files.get(path))
-    if (file) state.files.set(path, file)
+    const file = await refreshFile(path, previous?.files.get(path))
+    if (file) files.set(path, file)
   }
-  sessionStates.set(dir, state)
-  return state
+  const next: SessionState = { files, vanished }
+  if ((sessionStates.get(dir) ?? undefined) === previous) sessionStates.set(dir, next)
+  return sessionStates.get(dir) ?? next
 }
 
 /** Sum every file still present plus everything rotated away. */
 function project(state: SessionState): VibeUsage | null {
-  let input = state.vanished.input
-  let cached = state.vanished.cached
-  let cacheWrite = state.vanished.cacheWrite
-  let output = state.vanished.output
-  let reasoning = state.vanished.reasoning
-  let completions = state.vanished.completions
-  let hasCached = state.vanished.hasCached === true
-  let hasCacheWrite = state.vanished.hasCacheWrite === true
-  let hasReasoning = state.vanished.hasReasoning === true
+  const sums = { ...state.vanished }
   for (const file of state.files.values()) {
-    input += file.input
-    cached += file.cached
-    cacheWrite += file.cacheWrite
-    output += file.output
-    reasoning += file.reasoning
-    completions += file.completions
-    if (file.hasCached) hasCached = true
-    if (file.hasCacheWrite) hasCacheWrite = true
-    if (file.hasReasoning) hasReasoning = true
+    sums.input += file.input
+    sums.cached += file.cached
+    sums.cacheWrite += file.cacheWrite
+    sums.output += file.output
+    sums.reasoning += file.reasoning
+    sums.completions += file.completions
+    if (file.hasInput) sums.hasInput = true
+    if (file.hasOutput) sums.hasOutput = true
+    if (file.hasCached) sums.hasCached = true
+    if (file.hasCacheWrite) sums.hasCacheWrite = true
+    if (file.hasReasoning) sums.hasReasoning = true
   }
   // Nothing recognised: the caller must see "no usage", not a block of zeros.
-  if (completions === 0) return null
+  if (sums.completions === 0) return null
   const out: VibeUsage = {}
-  // `input_tokens` is the whole prompt of the completion, cache included;
-  // `tokensIn` is uncached input, the same convention every other reader
-  // follows (see `UsageReadResult`).
-  if (hasCached) {
-    out.tokensIn = Math.max(0, input - cached)
-    out.cacheReadTokens = cached
-  } else {
-    out.tokensIn = input
+  if (sums.hasInput) {
+    // `input_tokens` is the whole prompt of the completion, cache reads and
+    // cache writes included; `tokensIn` is uncached input, so both are taken
+    // back out (each only if the provider reported it at all).
+    const cached = sums.hasCached ? sums.cached : 0
+    const cacheWrite = sums.hasCacheWrite ? sums.cacheWrite : 0
+    out.tokensIn = Math.max(0, sums.input - cached - cacheWrite)
   }
-  if (hasCacheWrite) out.cacheWriteTokens = cacheWrite
-  out.tokensOut = output
-  if (hasReasoning) out.reasoningTokens = reasoning
-  // Observed on every completion in a large corpus: reasoning is billed and
-  // counted inside the output count.
-  out.outputIncludesReasoning = true
+  if (sums.hasCached) out.cacheReadTokens = sums.cached
+  if (sums.hasCacheWrite) out.cacheWriteTokens = sums.cacheWrite
+  if (sums.hasOutput) {
+    out.tokensOut = sums.output
+    // Observed on every completion in a large corpus: reasoning is billed and
+    // counted inside the output count.
+    out.outputIncludesReasoning = true
+  }
+  if (sums.hasReasoning) out.reasoningTokens = sums.reasoning
   return out
 }
 

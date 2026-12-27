@@ -61,7 +61,7 @@ describe("readVibeUsage", () => {
         output_tokens: 100,
         reasoning_tokens: 40,
         cached_input_tokens: 800,
-        cache_write_tokens: 0,
+        cache_write_tokens: 50,
         total_tokens: 1_100,
       }),
       // A tool-calling completion: its arguments are output tokens too.
@@ -71,21 +71,67 @@ describe("readVibeUsage", () => {
           output_tokens: 50,
           reasoning_tokens: 10,
           cached_input_tokens: 900,
-          cache_write_tokens: 0,
+          cache_write_tokens: 100,
           total_tokens: 1_250,
         },
         "tool_call",
       ),
     ])
     expect(await read()).toEqual({
-      // 2200 prompt tokens sent, 1700 of them served from the prompt cache.
-      tokensIn: 500,
+      // 2 200 prompt tokens sent, of which 1 700 were cache reads and 150 cache
+      // writes: only the remaining 350 are uncached input, priced as such.
+      tokensIn: 350,
       cacheReadTokens: 1_700,
-      cacheWriteTokens: 0,
+      cacheWriteTokens: 150,
       tokensOut: 150,
       reasoningTokens: 50,
       outputIncludesReasoning: true,
     })
+  })
+
+  it("omits a side no completion reported instead of fabricating a 0", async () => {
+    write("0000000000000001.jsonl", [completion({ input_tokens: 900, output_tokens: 20 })])
+    // Only reasoning, then only output: neither side may appear as a 0 the
+    // provider never measured.
+    write("0000000000000009.jsonl", [
+      completion({ reasoning_tokens: 5 }),
+      completion({ output_tokens: 7 }),
+    ])
+    const usage = await read()
+    expect(usage).toEqual({
+      tokensIn: 900,
+      tokensOut: 27,
+      reasoningTokens: 5,
+      outputIncludesReasoning: true,
+    })
+  })
+
+  it("counts only completion_succeeded rows, not every action_result carrying usage", async () => {
+    write("0000000000000001.jsonl", [
+      // A different action_result variant with a usage object: not a
+      // completion, so it must not read as tokens.
+      JSON.stringify({
+        type: "action_result",
+        payload: { result: { type: "tool_succeeded", result: { usage: { input_tokens: 999 } } } },
+      }),
+      completion({ input_tokens: 10, output_tokens: 5 }),
+    ])
+    expect(await read()).toEqual({
+      tokensIn: 10,
+      tokensOut: 5,
+      outputIncludesReasoning: true,
+    })
+  })
+
+  it("does not double-count when two reads overlap on the same journal", async () => {
+    write("0000000000000001.jsonl", [completion({ input_tokens: 100, output_tokens: 10 })])
+    // The daemon's live poller can already be awaiting a read when the
+    // turn-end refresh reads again: both start from the same cursor.
+    const [first, second] = await Promise.all([read(), read()])
+    expect(first).toEqual({ tokensIn: 100, tokensOut: 10, outputIncludesReasoning: true })
+    expect(second).toEqual(first)
+    // And a later read still sees each byte once.
+    expect(await read()).toEqual(first)
   })
 
   it("omits the cache split entirely when the provider reported none", async () => {
