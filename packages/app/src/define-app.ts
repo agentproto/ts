@@ -30,6 +30,7 @@ import type {
   AgentEntry,
   AppDefinition,
   AppHandle,
+  AppModuleSlot,
   AppRequirement,
   AppService,
   AppSetupPersist,
@@ -145,6 +146,8 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
       routines: def.routines,
       events: def.events,
       approvals: def.approvals,
+      moduleSlots: def.moduleSlots,
+      moduleOf: def.moduleOf,
     },
     { agents: agents.map(e => e.agent.id), workflows: workflows.map(w => w.id) },
     msg => new AppDefinitionError(msg),
@@ -303,6 +306,12 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
   const setup: readonly AppSetupStep[] | undefined = fields.setup
     ? (Object.freeze(fields.setup.map(s => freezeDeep(s))) as readonly AppSetupStep[])
     : undefined
+  const moduleSlots = fields.moduleSlots
+    ? Object.freeze(fields.moduleSlots.map(s => Object.freeze({ ...s, roles: freezeDeep(s.roles) as AppModuleSlot["roles"] })))
+    : undefined
+  const moduleOf = fields.moduleOf
+    ? Object.freeze(fields.moduleOf.map(b => Object.freeze({ ...b, roles: Object.freeze({ ...b.roles }) })))
+    : undefined
   const externalReadRoots = def.externalReadRoots ? Object.freeze([...def.externalReadRoots]) : undefined
   const data = def.data
     ? (Object.freeze({
@@ -371,6 +380,8 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
     ...(fields.routines !== undefined ? { routines: fields.routines } : {}),
     ...(fields.events !== undefined ? { events: fields.events } : {}),
     ...(fields.approvals !== undefined ? { approvals: fields.approvals } : {}),
+    ...(moduleSlots !== undefined ? { moduleSlots } : {}),
+    ...(moduleOf !== undefined ? { moduleOf } : {}),
     ...(setup !== undefined ? { setup } : {}),
     ...(data !== undefined ? { data } : {}),
     ...(externalReadRoots !== undefined ? { externalReadRoots } : {}),
@@ -425,6 +436,8 @@ if (def.artifact !== undefined && (typeof def.artifact.path !== "string" || def.
           ...(fields.routines !== undefined ? { routines: fields.routines } : {}),
           ...(fields.events !== undefined ? { events: fields.events } : {}),
           ...(fields.approvals !== undefined ? { approvals: fields.approvals } : {}),
+          ...(moduleSlots !== undefined ? { moduleSlots } : {}),
+          ...(moduleOf !== undefined ? { moduleOf } : {}),
           ...(setup !== undefined ? { setup } : {}),
           ...(data !== undefined ? { data } : {}),
           ...(externalReadRoots !== undefined ? { externalReadRoots } : {}),

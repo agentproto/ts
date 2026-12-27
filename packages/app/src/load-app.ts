@@ -34,7 +34,7 @@
  * the spec would break that forward compatibility for no conformance gain.
  */
 
-import { readFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { dirname, isAbsolute, join } from "node:path"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { agentFromManifest, parseAgentManifest } from "@agentproto/agent/manifest"
@@ -58,6 +58,7 @@ import { boundariesError } from "./boundaries.js"
 import { AppLoadError } from "./errors.js"
 import { loadAppBundledTools } from "./load-app-tools.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
+import { bundledModulePaths } from "./module-slots.js"
 import { validateDataBundle } from "./data-bundle.js"
 import { dataDefinitionError } from "./data-definition.js"
 
@@ -131,6 +132,8 @@ interface AppFrontmatter {
   readonly routines?: AppDefinition["routines"]
   readonly events?: AppDefinition["events"]
   readonly approvals?: AppDefinition["approvals"]
+  readonly moduleSlots?: AppDefinition["moduleSlots"]
+  readonly moduleOf?: AppDefinition["moduleOf"]
   readonly data?: AppDataDefinition
   readonly externalReadRoots?: readonly string[]
   readonly boundaries?: AppBoundariesDefinition
@@ -382,7 +385,12 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
   } catch (error) {
     throw new AppLoadError(`${appPath}: ${error instanceof Error ? error.message : String(error)}`)
   }
-
+  for (const { field, path } of bundledModulePaths(fm)) {
+    const file = join(dir, path)
+    if (!(await stat(file).then(s => s.isFile(), () => false))) {
+      throw new AppLoadError(`'${appPath}': frontmatter '${field}' names '${path}', which the bundle does not carry.`)
+    }
+  }
 
   const agents: AgentEntry[] = []
   for (const ref of fm.agents) {
@@ -488,6 +496,8 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
     ...(fm.routines !== undefined ? { routines: fm.routines } : {}),
     ...(fm.events !== undefined ? { events: fm.events } : {}),
     ...(fm.approvals !== undefined ? { approvals: fm.approvals } : {}),
+    ...(fm.moduleSlots !== undefined ? { moduleSlots: fm.moduleSlots } : {}),
+    ...(fm.moduleOf !== undefined ? { moduleOf: fm.moduleOf } : {}),
     ...(fm.data !== undefined ? { data: fm.data } : {}),
     ...(fm.externalReadRoots !== undefined ? { externalReadRoots: fm.externalReadRoots } : {}),
     ...(fm.boundaries !== undefined ? { boundaries: fm.boundaries } : {}),
