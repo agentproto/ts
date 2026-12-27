@@ -3,6 +3,14 @@
 **Open-source runtime that runs and supervises coding agents, locally or in
 cloud sandboxes.**
 
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash -s -- --min-node 22.19 && export PATH="$HOME/.agentproto/bin:$HOME/.agentproto/npm/bin:$PATH" && agentproto setup
+```
+
+The full walkthrough, with the manual steps and other clients, is at <https://agentproto.sh/start>.
+
 agentproto is a local daemon plus a CLI. It starts coding agents such as Claude
 Code, Codex and opencode as background sessions, lists them in one place, and
 lets you attach a check (your tests, or a reviewer agent) that runs when an
