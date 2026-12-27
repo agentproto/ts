@@ -21,8 +21,14 @@ only applies to agent sessions (`agent-cli`), not PTY terminals.
 ## 2. Preview with `--dry-run`
 
 ```bash
-agentproto sessions handoff ses_abc12 --to codex --dry-run
+agentproto sessions handoff ses_abc12 --to codex \
+  --profile codex-openai --model gpt-5.6-sol --dry-run
 ```
+
+Going from Claude Code to Codex, name a Codex access profile and model: the
+source session's ones would otherwise be carried over, and Codex can't use
+them (see step 3). `codex-openai` is the profile created by
+`agentproto auth profile import codex openai`.
 
 Prints the checkpoint prompt Codex **would** receive. Nothing is written to
 disk, nothing is spawned, and `ses_abc12` is not modified, so it is safe to run
@@ -39,6 +45,7 @@ real handoff. The output says so (`approximate content: ...`). The real handoff
 
 ```bash
 agentproto sessions handoff ses_abc12 --to codex \
+  --profile codex-openai --model gpt-5.6-sol \
   --note "decision: keep the zod schema; the migration in 0042 is already applied"
 ```
 
@@ -130,8 +137,9 @@ Two limits worth knowing:
   the same harness; moving to a *different* one (`--to codex`) is always an
   explicit `sessions handoff` (or the `session_continue_fresh` MCP tool with
   `harness`). agentproto only suggests it — see below.
-- **The old session is not stopped**, and its working tree is shared — see
-  step 3.
+- **The working tree is shared.** A handoff stops the old session once the new
+  one is running; if you pass `--keep-source`, both can edit the same files —
+  see step 3.
 
 **Cold-wake guard (opt-in).** A prompt that reaches a session after a long
 idle stretch replays its whole history on a cold provider prompt cache. With
