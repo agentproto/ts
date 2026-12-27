@@ -12,7 +12,12 @@
 import { readdir, stat } from "node:fs/promises"
 import { KeychainStore, listAuthProfiles, type AuthProfile } from "@agentproto/auth"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
-import { coldSessionRows, isForgottenSession, sessionDescriptorFromIndexEntry } from "../sessions/cold-list.js"
+import {
+  COLD_TTL_MS,
+  coldSessionRows,
+  isForgottenSession,
+  sessionDescriptorFromIndexEntry,
+} from "../sessions/cold-list.js"
 import { deriveIndexFromTranscript, readSessionIndex } from "../sessions/index-store.js"
 import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { deriveSessionType, type SessionSnapshots, type UsageRollup, type UsageSnapshotRecord } from "./usage-rollup.js"
@@ -50,12 +55,14 @@ import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
  * The disk side depends on the caller. Without `sinceMs` (the supervisor cost
  * gate) it rides on the cold-list scan, which caches its one directory walk
  * for `COLD_TTL_MS` (30 s). With `sinceMs` (`usage_rollup` and
- * `GET /usage/rollup`, which pass their window start) it bypasses that scan: one
- * `readdir` plus one `stat` of each transcript per call, and only the sidecars
- * of recently modified sessions are parsed. Snapshots are then read per session
- * through the SAME `usage_snapshot` reader either way — an index's cumulative
- * `costUsd` is never substituted for the real snapshots, because it carries no
- * baseline and would report a session's lifetime spend as in-window.
+ * `GET /usage/rollup`, which pass their window start) it takes the swept
+ * transcript mtimes, kept for the same `COLD_TTL_MS`: one `readdir` plus one
+ * `stat` per session directory fills it, and every call inside the window reads
+ * no directory at all. Only the sidecars of recently modified sessions are
+ * parsed. Snapshots are then read per session through the SAME
+ * `usage_snapshot` reader either way — an index's cumulative `costUsd` is never
+ * substituted for the real snapshots, because it carries no baseline and would
+ * report a session's lifetime spend as in-window.
  *
  * - `opts.onlyIds` — when set, keep only descriptors whose `id` is in the set
  *   (subtree scoping for a scoped orchestrator). Applied to the union, so disk
@@ -91,11 +98,19 @@ export async function collectTranscriptSnapshots(
     // session replaces reading every sidecar on the host.
     const baseDir = registry.transcriptBaseDir ?? defaultTranscriptBaseDir()
     const since = opts.sinceMs
-    const touched = await mapWithConcurrency(live, STAT_CONCURRENCY, desc =>
-      touchedSince(sessionEventsPath(desc.id, baseDir), since),
-    )
-    live = live.filter((_, i) => touched[i])
-    durable = await recentDiskDescriptors(baseDir, liveIds, since, opts.onlyIds)
+    // A session-scoped caller (the supervisor's cost gate, one transcript) stays
+    // targeted: it must never pay for a sweep of every session on the host.
+    if (opts.onlyIds) {
+      const touched = await mapWithConcurrency(live, STAT_CONCURRENCY, desc =>
+        touchedSince(sessionEventsPath(desc.id, baseDir), since),
+      )
+      live = live.filter((_, i) => touched[i])
+      durable = await recentDiskDescriptors(baseDir, liveIds, since, opts.onlyIds)
+    } else {
+      const sweep = await transcriptSweep(baseDir)
+      live = await touchedLive(live, sweep, since, baseDir)
+      durable = await recentDiskDescriptors(baseDir, liveIds, since, undefined, sweep)
+    }
   } else {
     // Disk-only rows: cached per `COLD_TTL_MS` by `coldSessionRows`, whose own
     // filter already drops `.forgotten` sidecars (a forgotten session must not
@@ -272,14 +287,22 @@ async function recentDiskDescriptors(
   liveIds: ReadonlySet<string>,
   sinceMs: number,
   onlyIds?: ReadonlySet<string>,
+  sweep?: TranscriptSweep,
 ): Promise<SessionDescriptor[]> {
   let names: string[]
-  try {
-    names = (await readdir(baseDir, { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name)
-  } catch {
-    return []
+  if (sweep) {
+    names = sweep.names
+  } else {
+    try {
+      names = (await readdir(baseDir, { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name)
+    } catch {
+      return []
+    }
   }
   const candidates = names.filter(id => !liveIds.has(id) && (!onlyIds || onlyIds.has(id)))
+  if (sweep) {
+    return recentFromSweep(candidates, sinceMs, sweep, baseDir)
+  }
   const recent = await mapWithConcurrency(candidates, STAT_CONCURRENCY, id =>
     touchedSince(sessionEventsPath(id, baseDir), sinceMs),
   )
@@ -290,6 +313,121 @@ async function recentDiskDescriptors(
     if (!entry) return
     const desc = sessionDescriptorFromIndexEntry(entry)
     if (desc.kind === "agent-cli") out.push(desc)
+  })
+  return out
+}
+
+/** The last step of the `stat` version above, over mtimes the sweep already
+ *  collected: only sessions touched in the window get their sidecar read, and
+ *  `.forgotten` ones stay out. */
+function recentFromSweep(
+  candidates: readonly string[],
+  sinceMs: number,
+  sweep: TranscriptSweep,
+  baseDir: string,
+): SessionDescriptor[] {
+  const out: SessionDescriptor[] = []
+  for (const id of candidates) {
+    if (!touchedIn(sweep, id, sinceMs) || isForgottenSession(id, baseDir)) continue
+    const entry = readSessionIndex(id, baseDir) ?? deriveIndexFromTranscript(id, baseDir)
+    if (!entry) continue
+    const desc = sessionDescriptorFromIndexEntry(entry)
+    if (desc.kind === "agent-cli") out.push(desc)
+  }
+  return out
+}
+
+/** One store-wide `readdir` plus one `stat` per session directory, kept for
+ *  {@link COLD_TTL_MS}. */
+interface TranscriptSweep {
+  baseDir: string
+  at: number
+  /** Session directory names, as listed. */
+  names: string[]
+  /** `events.jsonl` mtime (epoch ms) per session id; a session with no
+   *  transcript has no entry. */
+  mtimes: Map<string, number>
+}
+
+let sweepCache: TranscriptSweep | undefined
+
+/** Drop the swept mtimes — tests, and a caller that just rewrote the store. */
+export function resetTranscriptSweepCache(): void {
+  sweepCache = undefined
+}
+
+/**
+ * The modification time of every session's transcript on this store, reused
+ * for `COLD_TTL_MS`.
+ *
+ * A windowed rollup only needs one thing from the filesystem: which sessions
+ * were appended to since the window start. Answering that costs a `readdir` of
+ * the base directory plus a `stat` per session directory — on a store with six
+ * figures of sessions, the dominant cost of the call, and a dashboard polls the
+ * rollup far more often than a transcript is appended to (a session writes one
+ * snapshot per turn, not per second). Same staleness budget as
+ * `coldSessionRows`, which already decides the disk-only half on a 30 s window:
+ * a transcript appended to inside that window is picked up by the next sweep.
+ */
+async function transcriptSweep(baseDir: string): Promise<TranscriptSweep> {
+  const now = Date.now()
+  if (sweepCache && sweepCache.baseDir === baseDir && now - sweepCache.at < COLD_TTL_MS) return sweepCache
+  let names: string[]
+  try {
+    names = (await readdir(baseDir, { withFileTypes: true })).filter(e => e.isDirectory()).map(e => e.name)
+  } catch {
+    names = []
+  }
+  const mtimes = new Map<string, number>()
+  await mapWithConcurrency(names, STAT_CONCURRENCY, async id => {
+    try {
+      mtimes.set(id, (await stat(sessionEventsPath(id, baseDir))).mtimeMs)
+    } catch {
+      // No transcript for this directory: it cannot contribute a snapshot.
+    }
+  })
+  sweepCache = { baseDir, at: now, names, mtimes }
+  return sweepCache
+}
+
+/** Was the session's transcript swept as modified at or after `sinceMs`? A
+ *  session the sweep did not see (no transcript yet) is "no". */
+function touchedIn(sweep: TranscriptSweep, id: string, sinceMs: number): boolean {
+  const mtimeMs = sweep.mtimes.get(id)
+  return mtimeMs !== undefined && mtimeMs >= sinceMs
+}
+
+/**
+ * The registry's live sessions that the sweep says were appended to inside the
+ * window — plus the ones the sweep has never seen, which are `stat`-ed
+ * directly.
+ *
+ * That fallback is what keeps a session started AFTER the sweep visible: the
+ * sweep holds no mtime for it (no directory then, or no transcript yet), so the
+ * cached verdicts say nothing about it and the dashboard must not lose it for
+ * `COLD_TTL_MS`. The targeted `stat`s are bounded by the registry, not by the
+ * store.
+ */
+async function touchedLive(
+  live: readonly SessionDescriptor[],
+  sweep: TranscriptSweep,
+  sinceMs: number,
+  baseDir: string,
+): Promise<SessionDescriptor[]> {
+  const out: SessionDescriptor[] = []
+  const unknown: SessionDescriptor[] = []
+  for (const desc of live) {
+    if (sweep.mtimes.has(desc.id)) {
+      if (touchedIn(sweep, desc.id, sinceMs)) out.push(desc)
+    } else {
+      unknown.push(desc)
+    }
+  }
+  const appeared = await mapWithConcurrency(unknown, STAT_CONCURRENCY, desc =>
+    touchedSince(sessionEventsPath(desc.id, baseDir), sinceMs),
+  )
+  unknown.forEach((desc, i) => {
+    if (appeared[i]) out.push(desc)
   })
   return out
 }
