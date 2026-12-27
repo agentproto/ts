@@ -23,6 +23,21 @@ export interface BundleToolFilter {
   deny?: string[]
 }
 
+/** The right a bundle claims on a capability — the same three access classes
+ *  AIP-53 names for exposed tools: `read` observes, `write` changes,
+ *  `approve` changes only through a person's approval. */
+export type BundleCapabilityAccess = "read" | "write" | "approve"
+
+/** One capability a bundle claims to provide, at one access level. Metadata
+ *  only: the daemon gates no tool on it. `bundle_list {capability}` filters on
+ *  it, and a caller reads it to find which bundles serve a need. */
+export interface BundleCapability {
+  /** Capability id, lowercase kebab-case, e.g. `mail` or `google-calendar`. */
+  capability: string
+  /** Widest right this bundle grants on `capability`. */
+  access: BundleCapabilityAccess
+}
+
 export interface Bundle {
   /** Stable machine-local id, e.g. `research`. */
   id: string
@@ -43,6 +58,10 @@ export interface Bundle {
   includeDaemon?: boolean
   /** Skills unioned into the spawn's resolved skill list. */
   skills: string[]
+  /** Capabilities this bundle claims to provide, one entry per capability
+   *  (the same capability twice is refused). Absent when the bundle declares
+   *  none, so a `bundles.json` written before this field existed still loads. */
+  provides?: BundleCapability[]
 }
 
 const bundleIdSchema = z
@@ -59,6 +78,15 @@ const toolFilterSchema = z.object({
   deny: z.array(toolPatternSchema).optional(),
 })
 
+const capabilityIdSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "capability must be lowercase kebab-case (letters, digits, hyphens)")
+
+const bundleCapabilitySchema = z.object({
+  capability: capabilityIdSchema,
+  access: z.enum(["read", "write", "approve"]),
+})
+
 const bundleSchema = z.object({
   id: bundleIdSchema,
   label: z.string().min(1),
@@ -67,6 +95,7 @@ const bundleSchema = z.object({
   toolFilters: z.record(z.string().min(1), toolFilterSchema).optional(),
   includeDaemon: z.boolean().optional(),
   skills: z.array(z.string().min(1)),
+  provides: z.array(bundleCapabilitySchema).optional(),
 }) satisfies z.ZodType<Bundle>
 
 const bundlesFileSchema = z.object({
@@ -219,6 +248,21 @@ export function danglingImports(bundle: Bundle, importedIds: ReadonlySet<string>
   return bundle.mcpImports.filter(id => !importedIds.has(id))
 }
 
+/** The access level `bundle` claims on `capability`, or `undefined` when it
+ *  claims nothing on it. Lookup is case-insensitive and trims, since the
+ *  filter is typed by a caller, not validated like a stored id. */
+export function providedAccess(bundle: Bundle, capability: string): BundleCapabilityAccess | undefined {
+  const wanted = capability.trim().toLowerCase()
+  if (wanted === "") return undefined
+  return bundle.provides?.find(entry => entry.capability === wanted)?.access
+}
+
+/** The bundles that claim `capability`, in their original order. An empty or
+ *  blank request matches nothing rather than everything. */
+export function bundlesProviding(bundles: readonly Bundle[], capability: string): Bundle[] {
+  return bundles.filter(bundle => providedAccess(bundle, capability) !== undefined)
+}
+
 async function assertImportsKnown(mcpImports: string[] | "*"): Promise<void> {
   if (mcpImports === "*" || mcpImports.length === 0) return
   const imported = await loadImportedMcps()
@@ -247,6 +291,20 @@ function assertToolFiltersKnown(bundle: Pick<Bundle, "mcpImports" | "toolFilters
   }
 }
 
+/** One entry per capability: two levels for the same capability would leave
+ *  "what does this bundle grant on `mail`?" with two answers. */
+function assertOneEntryPerCapability(bundle: Pick<Bundle, "provides">): void {
+  const seen = new Set<string>()
+  for (const entry of bundle.provides ?? []) {
+    if (seen.has(entry.capability)) {
+      throw new BundleValidationError(
+        `provides lists capability "${entry.capability}" twice — keep one entry per capability.`,
+      )
+    }
+    seen.add(entry.capability)
+  }
+}
+
 /** Create a new bundle. Throws (Zod) on a malformed shape, or
  *  `BundleValidationError` when `mcpImports` names an unknown import id.
  *  Rejects when `id` already exists — use `updateBundle` to modify one. */
@@ -254,6 +312,7 @@ export async function createBundle(bundle: Bundle): Promise<Bundle> {
   const validated = bundleSchema.parse(bundle)
   await assertImportsKnown(validated.mcpImports)
   assertToolFiltersKnown(validated)
+  assertOneEntryPerCapability(validated)
   const file = await loadBundles()
   if (file.bundles.some(b => b.id === validated.id)) {
     throw new BundleValidationError(`bundle "${validated.id}" already exists — use bundle_update.`)
@@ -279,6 +338,7 @@ export async function updateBundle(
   const merged = bundleSchema.parse({ ...existing, ...patch, id })
   await assertImportsKnown(merged.mcpImports)
   assertToolFiltersKnown(merged)
+  assertOneEntryPerCapability(merged)
   file.bundles[index] = merged
   await writeBundles(file)
   return merged

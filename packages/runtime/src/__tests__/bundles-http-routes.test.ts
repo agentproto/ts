@@ -147,6 +147,65 @@ describe("capability bundles — REST routes", () => {
     })
   })
 
+  it("POST /bundles stores provides, and GET ?capability= keeps both bundles that declare it", async () => {
+    await withServer(async base => {
+      for (const body of [
+        { id: "mail-read", label: "Mail (read-only)", provides: [{ capability: "mail", access: "read" }] },
+        { id: "mail-draft", label: "Mail (drafts)", provides: [{ capability: "mail", access: "write" }] },
+        { id: "legacy", label: "Legacy" },
+      ]) {
+        const res = await fetch(`${base}/bundles`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+        expect(res.status, body.id).toBe(201)
+      }
+
+      const created = (await (
+        await fetch(`${base}/bundles`)
+      ).json()) as { bundles: Array<BundleShape & { provides?: Array<{ capability: string; access: string }> }> }
+      expect(created.bundles.find(b => b.id === "mail-draft")?.provides).toEqual([{ capability: "mail", access: "write" }])
+      expect(created.bundles.find(b => b.id === "legacy")?.provides).toBeUndefined()
+
+      const filtered = (await (await fetch(`${base}/bundles?capability=mail`)).json()) as {
+        bundles: Array<BundleShape & { provides?: Array<{ capability: string; access: string }> }>
+      }
+      expect(filtered.bundles.map(b => b.id)).toEqual(["mail-read", "mail-draft"])
+
+      const none = (await (await fetch(`${base}/bundles?capability=files`)).json()) as { bundles: BundleShape[] }
+      expect(none.bundles).toEqual([])
+    })
+  })
+
+  it("PUT /bundles/:id replaces provides wholesale, and a duplicate capability is refused with 400", async () => {
+    await withServer(async base => {
+      await fetch(`${base}/bundles`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "mail-read", label: "Mail", provides: [{ capability: "mail", access: "read" }] }),
+      })
+      const putRes = await fetch(`${base}/bundles/mail-read`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provides: [
+            { capability: "mail", access: "read" },
+            { capability: "mail", access: "write" },
+          ],
+        }),
+      })
+      expect(putRes.status).toBe(400)
+      expect((await putRes.json()) as { error: string }).toMatchObject({ error: "invalid_input" })
+
+      // The refused update left the stored bundle alone.
+      const listed = (await (await fetch(`${base}/bundles`)).json()) as {
+        bundles: Array<BundleShape & { provides?: Array<{ capability: string; access: string }> }>
+      }
+      expect(listed.bundles[0]?.provides).toEqual([{ capability: "mail", access: "read" }])
+    })
+  })
+
   it("DELETE /bundles/:id removes a bundle; 404s on an unknown id", async () => {
     await withServer(async base => {
       await fetch(`${base}/bundles`, {

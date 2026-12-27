@@ -4,7 +4,7 @@ import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecre
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { loadConfig } from "../config/config.js"
-import { loadBundles, createBundle, updateBundle, deleteBundle, danglingImports, effectiveBundles, BundleValidationError, type Bundle } from "../bundles.js"
+import { loadBundles, createBundle, updateBundle, deleteBundle, bundlesProviding, danglingImports, effectiveBundles, BundleValidationError, type Bundle } from "../bundles.js"
 import type { ProxyToolDescriptor } from "../mcp/proxy.js"
 import type { SessionToolsContext } from "./context.js"
 import { callTimeoutMsSchema, compactImportedSkillEntry, compactProxyTool } from "./helpers.js"
@@ -503,8 +503,16 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
   // split here — `project` is the identity function and every field is
   // always returned. `dangling` is computed fresh against the live
   // imported-MCP set on every call, not persisted on the bundle itself.
-  const bundleListSchema = z.object({})
-  registerPaginatedListTool<Record<string, never>, Bundle & { dangling: string[] }>({
+  const bundleListSchema = z.object({
+    capability: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Only bundles whose `provides` names this capability (e.g. 'mail'), whatever their access level. Omit for every bundle.",
+      ),
+  })
+  registerPaginatedListTool<{ capability?: string }, Bundle & { dangling: string[] }>({
     id: "bundle_list",
     description:
       "List capability bundles — named sets of imported MCPs + skills (+ " +
@@ -512,23 +520,26 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
       "`agent_start({bundles:[...]})` call. Imported MCPs reach the harness " +
       "as their own MCP server with native tool names (via the daemon's " +
       "/mcp/imported/<id> passthrough) — never the two-step " +
-      "mcp_imported_tool_list/mcp_imported_call indirection. `dangling` " +
-      "flags mcpImports ids whose underlying import was removed " +
-      "(mcp_imported_remove) since the bundle was saved; a spawn naming " +
-      "this bundle skips those entries with a warning.",
+      "mcp_imported_tool_list/mcp_imported_call indirection. Pass " +
+      "`capability` to keep only the bundles that declare they provide it " +
+      "(`provides`). `dangling` flags mcpImports ids whose underlying import " +
+      "was removed (mcp_imported_remove) since the bundle was saved; a spawn " +
+      "naming this bundle skips those entries with a warning.",
     schema: bundleListSchema,
-    body: async () => {
+    body: async input => {
       const [bundlesFile, importedConfig, config] = await Promise.all([
         loadBundles(),
         loadImportedMcps(),
         loadConfig(),
       ])
       const importedIds = new Set(importedConfig.imports.map(e => e.id))
-      return effectiveBundles(
+      const all = effectiveBundles(
         bundlesFile.bundles,
         config.defaults?.browser?.proxyImport,
         importedConfig,
-      ).map(b => ({ ...b, dangling: danglingImports(b, importedIds) }))
+      )
+      const selected = input.capability === undefined ? all : bundlesProviding(all, input.capability)
+      return selected.map(b => ({ ...b, dangling: danglingImports(b, importedIds) }))
     },
     project: item => item,
     keyOf: b => b.id,
@@ -536,10 +547,27 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
   })
 
   // ── bundle_create ──────────────────────────────────────────────
+  const providesSchema = z
+    .array(
+      z.object({
+        capability: z
+          .string()
+          .regex(/^[a-z0-9][a-z0-9-]*$/, "capability must be lowercase kebab-case (letters, digits, hyphens)")
+          .describe("Capability id, e.g. 'mail' or 'google-calendar'."),
+        access: z
+          .enum(["read", "write", "approve"])
+          .describe("Widest right this bundle grants on the capability: read observes, write changes, approve changes only behind a person's approval."),
+      }),
+    )
+    .describe(
+      "What this bundle provides, one entry per capability: {capability, access}. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it.",
+    )
   server.tool(
     "bundle_create",
     "Create a capability bundle. Fails if `id` already exists (use " +
-      "bundle_update) or if `mcpImports` names an id not in `mcp_imported_list`.",
+      "bundle_update) or if `mcpImports` names an id not in `mcp_imported_list`. " +
+      "`provides` records what the bundle is for (`{capability, access}`), so " +
+      "`bundle_list {capability}` can find it later; nothing is gated on it.",
     {
       id: z
         .string()
@@ -573,6 +601,7 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
         .array(z.string().min(1))
         .optional()
         .describe("Skill ids unioned into a spawn's resolved skill list. Default []."),
+      provides: providesSchema,
     },
     async input => {
       try {
@@ -584,6 +613,7 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
           ...(input.toolFilters ? { toolFilters: input.toolFilters } : {}),
           ...(input.includeDaemon !== undefined ? { includeDaemon: input.includeDaemon } : {}),
           skills: input.skills ?? [],
+          ...(input.provides ? { provides: input.provides } : {}),
         })
         return { content: [{ type: "text", text: JSON.stringify(bundle) }] }
       } catch (err) {
@@ -626,6 +656,7 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
       ),
       includeDaemon: z.boolean().optional(),
       skills: z.array(z.string().min(1)).optional(),
+      provides: providesSchema,
     },
     async input => {
       try {

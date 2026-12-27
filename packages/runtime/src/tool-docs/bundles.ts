@@ -13,10 +13,12 @@ export const bundlesToolDoc = defineToolFamilyDoc({
     "Give a spawned agent the same set of imported MCPs and skills every time without repeating the list.",
     "Limit an imported MCP to some of its tools for one kind of task.",
     "Find out why a bundle is skipped at spawn (`dangling` import).",
+    "Find which bundle serves a capability (`bundle_list { capability }`).",
   ],
   workflow: [
     "Import the MCP servers first (`mcp_import`, listed by `mcp_imported_list`); a bundle can only name existing import ids.",
     "Create the bundle with `bundle_create`, then check it with `bundle_list`: `dangling` shows imports that were removed since.",
+    "Record what the bundle is for in `provides` (`{ capability, access }`), then find it again with `bundle_list { capability }` instead of guessing ids.",
     "Spawn with `agent_start` and `bundles: [<id>]`; adjust later with `bundle_update`, retire with `bundle_delete`.",
   ],
   cliCommands: [],
@@ -30,11 +32,17 @@ export const bundlesToolDoc = defineToolFamilyDoc({
           args: {},
           outcome: "Returns `{ bundles }`; each row carries its definition plus a freshly computed `dangling` array.",
         },
+        {
+          label: "Only the bundles that provide a capability",
+          args: { capability: "mail" },
+          outcome: "The bundles whose `provides` names `mail`, at any access level.",
+        },
       ],
-      returns: "`bundles[].id` (the value for `agent_start.bundles`) and `dangling`.",
+      returns: "`bundles[].id` (the value for `agent_start.bundles`), `provides`, and `dangling`.",
       pitfalls: [
         "A built-in `browser` bundle appears only when `defaults.browser.proxyImport` names an import, unless a bundle with that id is saved.",
         "A spawn that names a bundle with `dangling` imports skips those entries with a warning instead of failing.",
+        "`capability` matches the bundle's own `provides` entries, case-insensitively; a bundle that declares none never matches, so an empty result means nobody labelled it yet, not that nothing serves it.",
       ],
     },
     bundle_create: {
@@ -52,6 +60,16 @@ export const bundlesToolDoc = defineToolFamilyDoc({
           outcome: "Returns the stored bundle.",
         },
         {
+          label: "A read-only mail bundle that says what it provides",
+          args: {
+            id: "mail-read",
+            label: "Mail (read-only)",
+            mcpImports: ["mail-server"],
+            provides: [{ capability: "mail", access: "read" }],
+          },
+          outcome: "Returns the stored bundle; `bundle_list { capability: \"mail\" }` now finds it.",
+        },
+        {
           label: "Mount every import and the daemon's own MCP",
           args: { id: "everything", label: "Everything", mcpImports: "*", includeDaemon: true },
           outcome: "Returns the stored bundle; `*` is resolved at spawn time.",
@@ -62,6 +80,7 @@ export const bundlesToolDoc = defineToolFamilyDoc({
         "Fails when `id` exists (use `bundle_update`) or when `mcpImports` names an id missing from `mcp_imported_list`. `id` is lowercase kebab-case.",
         "`\"*\"` mounts every import present at spawn time and can flood the agent's tool list.",
         "In `toolFilters` each key must also be in `mcpImports`; entries are exact names or `*` patterns, `deny` wins, and `allow` must be non-empty when present.",
+        "`provides` is metadata: `{ capability, access }` with `access` one of `read`, `write`, `approve`, and one entry per capability (`mail` twice is refused). Nothing is gated on it — the bundle's `toolFilters` still decide what an agent can call.",
       ],
     },
     bundle_update: {

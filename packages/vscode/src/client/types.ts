@@ -1801,6 +1801,7 @@ export interface CapabilityBundle {
   toolFilters?: Record<string, { allow?: string[]; deny?: string[] }>
   includeDaemon?: boolean
   skills: string[]
+  provides?: Array<{ capability: string; access: "read" | "write" | "approve" }>
   dangling: string[]
 }
 
