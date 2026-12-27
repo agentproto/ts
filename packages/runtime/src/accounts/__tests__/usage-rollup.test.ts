@@ -805,6 +805,42 @@ describe("rollupUsage speed, coverage denominator at the upgrade boundary", () =
     expect(out.total.speed?.textCoverage).toBeUndefined()
   })
 
+  it("refuses a declared split whose record carries no output count", () => {
+    // `outputIncludesReasoning: false` says the whole output is visible, but
+    // only says HOW MUCH when `tokensOut` is there. The writer records no
+    // `textTokens` for such a record (see projectOutputComposition), so reading
+    // it as 0 here would divide the window by the session's lifetime count —
+    // the exact denominator bug this baseline exists to avoid.
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_split_without_output",
+        snapshots: [
+          snap(ago(10), {
+            costUsd: 1,
+            outputIncludesReasoning: false,
+            genWallTokens: 400,
+            genWallMs: 4_000,
+          }),
+          snap(ago(1), {
+            costUsd: 2,
+            tokensOut: 600,
+            textTokens: 450,
+            genWallTokens: 600,
+            genWallMs: 6_000,
+            textWallTokens: 450,
+            textWallMs: 4_500,
+          }),
+        ],
+      },
+    ]
+
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    // Rates with their own deltas stay measured; only coverage is refused.
+    expect(out.total.speed?.textTokensPerSec).toBe(100)
+    expect(out.total.speed?.outputTokensPerSec).toBe(100)
+    expect(out.total.speed?.textCoverage).toBeUndefined()
+  })
+
   it("keeps a bucket's coverage unmeasured when one member cannot say and another can", () => {
     // Summing only the members that can say would shrink the denominator and
     // overstate the coverage of the whole bucket, so unknown wins.

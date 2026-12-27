@@ -427,14 +427,19 @@ type SpeedCounterKey =
 function visibleTokensOf(record: UsageSnapshotRecord | undefined): number | undefined {
   if (record === undefined) return undefined
   if (record.textTokens !== undefined) return num(record.textTokens)
-  if (record.outputIncludesReasoning === false) return num(record.tokensOut)
+  // Both derived branches need the output count they derive from: the writer
+  // only records `textTokens` when `tokensOut` is present (see
+  // `projectOutputComposition`), so a record that declares a split without it
+  // is unmeasured there and must be unmeasured here — `num(undefined)` would
+  // hand back 0 and turn that baseline into the lifetime denominator again.
+  const tokensOut = record.tokensOut
+  if (tokensOut === undefined) return undefined
+  if (record.outputIncludesReasoning === false) return tokensOut
   if (record.outputIncludesReasoning === true && record.reasoningTokens !== undefined) {
-    const tokensOut = num(record.tokensOut)
-    const reasoningTokens = num(record.reasoningTokens)
     // Same rule as the writer: a split that claims more reasoning than output
     // is not a split, it is an unmeasured record.
-    if (reasoningTokens > tokensOut) return undefined
-    return tokensOut - reasoningTokens
+    if (record.reasoningTokens > tokensOut) return undefined
+    return tokensOut - record.reasoningTokens
   }
   return undefined
 }
