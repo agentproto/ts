@@ -351,7 +351,7 @@ import { buildWaitingOnIndex, type WaitingOnSources } from "./sessions/waiting-o
 import { sentinelWatchSources } from "./sessions/waiting-on-sources.js"
 import { createSubsessionMinter, wireSubsessionLifecycle } from "./subsession-minter.js"
 import { createPermissionTelegramBridge, DEFAULT_BRIDGED_TOOLS } from "@agentproto/reach-telegram"
-import { createCronAndRoutines, createWorkflowRunnerFor } from "./workflows/subsystem.js"
+import { createCronAndRoutines, createWorkflowRunnerFor, registerWorkflowDefinitionTools } from "./workflows/subsystem.js"
 import { createReviewRunner } from "./review/runner.js"
 import { createReviewLedger } from "./review/ledger.js"
 import { createDaemonReviewerHost } from "./review/reviewer-host.js"
@@ -5436,7 +5436,7 @@ export async function createGateway(
     // dir). No write/delete tool exists here by design; binary files are
     // never read into a tool response — see GET /apps/:appId/external-blob
     // in http-server.ts for that.
-    registerAppExternalTools(server, { appRegistry, callerScope }); registerAppSetupTools(server, { appRegistry, callerScope, dispatchTool, telegramCreds: telegramBotCreds })
+    registerAppExternalTools(server, { appRegistry, callerScope }); registerWorkflowDefinitionTools(server, { sources: { apps: () => appRegistry.listApps() }, ...(callerSessionId ? { callerSessionId } : {}) }); registerAppSetupTools(server, { appRegistry, callerScope, dispatchTool, telegramCreds: telegramBotCreds })
     registerTelegramBotTools(server, { telegramCreds: telegramBotCreds })
     // MCP Apps — agentproto_sessions panel via the AgnoMcpApp adapter.
     // Tool: agentproto_sessions  Resource: ui://agentproto_sessions/view

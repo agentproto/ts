@@ -108,6 +108,7 @@ registerAppDataTools: app_data_migrate, app_state_append, app_state_get, app_sta
 registerAppDataRelocateTools: app_data_relocate, app_data_purge
 registerAppExternalTools > registerBuiltinTool: app_external_list
 registerAppExternalTools: app_external_read
+registerWorkflowDefinitionTools > registerBuiltinTool: workflow_definition_list, workflow_definition_get
 registerAppSetupTools: app_setup_status, app_setup_run
 registerTelegramBotTools: telegram_bot_token_set, telegram_bot_token_status, telegram_bot_set_webhook
 registerAppPullTools: app_session_tree, app_session_events

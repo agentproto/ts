@@ -14166,6 +14166,76 @@
     }
   },
   {
+    "name": "workflow_definition_list",
+    "description": "List the WORKFLOW.md definitions the daemon knows (not runs: that is `workflow_list`): those of registered workspaces (`.workflows/`, `.agentproto/workflows/`), of installed apps and of the daemon home. Each row has a qualified `ref` (`ws:<slug>/<id>`, `app:<appId>/<id>`, `created:<id>`), its scope, status (`ok` or `error` with the reason) and the refs it `shadowed` (a bare id resolves workspace > app > created). Read-only; absolute paths only with `full: true`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "description": "Only the definitions of this scope.",
+          "type": "string",
+          "enum": [
+            "workspace",
+            "app",
+            "created"
+          ]
+        },
+        "limit": {
+          "description": "Max items per page. Default 50.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "cursor": {
+          "description": "Opaque token from a prior call's `nextCursor`.",
+          "type": "string"
+        },
+        "compact": {
+          "description": "Compact projection (fewer fields per item). Default true on tools that define a compact projection (session_list); a no-op elsewhere.",
+          "type": "boolean"
+        },
+        "full": {
+          "description": "Escape hatch — full, unprojected records (opts out of compact). Default false.",
+          "type": "boolean"
+        },
+        "fields": {
+          "description": "Keep only these fields per item.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "workflow_definition_get",
+    "description": "Read one workflow definition by `ref`: its summary, inputs, outputs, steps (id and kind), triggers and routines it declares (informational: the daemon does not activate them from here). An unknown ref is `not_found`, a bare id present twice in one scope is `ambiguous` with its `candidates`. `validate: true` builds the workflow and reports `loadError` instead of failing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A bare id or a qualified ref (`ws:<slug>/<id>`, `app:<appId>/<id>`, `created:<id>`)."
+        },
+        "validate": {
+          "description": "Also build the workflow from its manifest (no `entry` module is imported); a failure comes back as `loadError`, not as a tool error.",
+          "type": "boolean"
+        },
+        "full": {
+          "description": "Include the absolute path of the WORKFLOW.md.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "app_setup_status",
     "description": "Read where an installed app's setup stands (AIP-53 `setup[]`): per step its status (`done`, `skipped`, `declined`, `not-applicable`, `pending`, `failed`), what a pending step needs, and `state: ready | required`. Evaluates the ledger and the live probes without recording anything. A `check` step is evaluated live (a `cmd` check is not run here). Never returns a secret.",
     "inputSchema": {

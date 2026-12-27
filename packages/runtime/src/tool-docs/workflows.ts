@@ -15,6 +15,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
     "Resume a run that is parked on a human approval, a suspend step or an agent's question, or retry a failed run from the step that failed.",
   ],
   workflow: [
+    "To see which WORKFLOW.md definitions exist before running one, call `workflow_definition_list` and read one with `workflow_definition_get`; neither starts anything.",
     "Call `workflow_start` (inline `stages`) or `workflow_run_file` (a WORKFLOW.md `path`): it returns a `runId` at once. Its tool steps are judged for the session that started it (and any that retries it): what such a session is explicitly refused fails the step, naming the tool (docs/reference/approvals-aip7.md).",
     "The session that called `workflow_start` or `workflow_run_file` gets one notice when the run succeeds or fails, and it starts a turn if the session is idle (it queues behind a busy turn). An external session (a Desktop conversation the daemon cannot prompt) is not woken: the notice waits in its inbox, unless the host enabled the Claude socket or Codex Desktop wake. Approval and input pauses only land in its inbox. A cancelled run, and a run cut short by a daemon restart, send no outcome notice: read those with `workflow_status`. After `workflow_retry`, the session that called the retry is told about the new run; a retry with no calling session (HTTP, operator, automatic resume after a restart) tells the original caller.",
     "Do not loop on `workflow_status` to wait for the end: the caller is told about the outcome. Use `workflow_status` with that `runId` to look at progress or a parked run; read `awaitingApproval` or `awaitingSuspend` when the run is parked, or page `run_events` with `sinceSeq`.",
@@ -110,6 +111,34 @@ export const workflowsToolDoc = defineToolFamilyDoc({
       ],
       returns: "Rows and `nextCursor`; per-stage detail needs `full: true`.",
       pitfalls: ["Only active runs plus the newest finished ones are listed; read an older run by `runId` through `workflow_status`.", "A session of an app only sees the runs of that app."],
+    },
+    workflow_definition_list: {
+      effect: "read",
+      examples: [
+        {
+          label: "Definitions of every scope",
+          args: { limit: 20 },
+          outcome: "Rows with `ref`, `id`, `scope`, `owner`, `status`, `name`, `description`, `version`, and `shadowed` when a bare id hides another definition.",
+        },
+      ],
+      returns: "Rows and `nextCursor`; absolute paths only with `full: true`.",
+      pitfalls: [
+        "Lists definitions (WORKFLOW.md files), not runs: runs are `workflow_list`.",
+        "A file that cannot be parsed is listed with `status: \"error\"` and its reason, not left out.",
+        "A session of an app only sees the definitions of its own app.",
+      ],
+    },
+    workflow_definition_get: {
+      effect: "read",
+      examples: [
+        {
+          label: "Read a definition and check it builds",
+          args: { ref: "app:my-app/review", validate: true },
+          outcome: "The summary, `inputs`, `outputs`, `steps` (id and kind), the `triggers` and `routines` it declares, and `loadError` when it does not build.",
+        },
+      ],
+      returns: "The definition; a bare id present twice in one scope fails with `ambiguous` and its `candidates`, an unknown ref with `not_found`.",
+      pitfalls: ["The declared `triggers` and `routines` are informational: reading a definition schedules nothing.", "`validate` never imports an `entry` module."],
     },
     workflow_status: {
       effect: "read",

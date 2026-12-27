@@ -20,7 +20,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { join, sep } from "node:path"
+import { basename, dirname, join, sep } from "node:path"
 import { parseWorkflowManifest } from "../manifest/index.js"
 
 export type WorkflowScope = "workspace" | "app" | "created"
@@ -30,7 +30,11 @@ const SCOPE_RANK: Record<WorkflowScope, number> = { workspace: 0, app: 1, create
 export interface WorkflowScopeRoot {
   scope: WorkflowScope
   /** Folder holding one sub-folder per workflow. A missing folder is skipped. */
-  dir: string
+  dir?: string
+  /** Absolute WORKFLOW.md paths an owner declares one by one (an installed app's
+   *  `workflows`), used instead of `dir`. They may live anywhere, so no folder
+   *  containment applies; the owner vouches for them. */
+  files?: readonly string[]
   /** Workspace slug (`workspace`) or app id (`app`); absent for `created`. */
   owner?: string
 }
@@ -96,22 +100,29 @@ export function scanWorkflowScopes(
   let order = 0
 
   for (const root of roots) {
-    let realRoot: string
-    let names: string[]
-    try {
-      realRoot = realpathSync(root.dir)
-      names = readdirSync(root.dir).sort().slice(0, maxEntries)
-    } catch {
-      continue
+    let realRoot: string | undefined
+    let candidates: Array<{ file: string; fallbackId: string }> = []
+    if (root.files) {
+      candidates = root.files.slice(0, maxEntries).map(file => ({ file, fallbackId: basename(dirname(file)) }))
+    } else if (root.dir) {
+      try {
+        realRoot = realpathSync(root.dir)
+        const dir = root.dir
+        candidates = readdirSync(dir)
+          .sort()
+          .slice(0, maxEntries)
+          .map(name => ({ file: join(dir, name, "WORKFLOW.md"), fallbackId: name }))
+      } catch {
+        continue
+      }
     }
-    for (const name of names) {
-      const file = join(root.dir, name, "WORKFLOW.md")
+    for (const { file, fallbackId } of candidates) {
       if (!existsSync(file)) continue
       let real: string
       try {
         real = realpathSync(file)
         // A symlink that leaves the root is ignored, not followed.
-        if (!isInside(realRoot, real)) continue
+        if (realRoot !== undefined && !isInside(realRoot, real)) continue
         if (!statSync(real).isFile()) continue
       } catch {
         continue
@@ -134,8 +145,8 @@ export function scanWorkflowScopes(
       } catch (e) {
         def = {
           ...base,
-          id: name,
-          ref: qualifiedRef(root.scope, root.owner, name),
+          id: fallbackId,
+          ref: qualifiedRef(root.scope, root.owner, fallbackId),
           status: "error",
           error: e instanceof Error ? e.message : String(e),
         }

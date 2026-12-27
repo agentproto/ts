@@ -393,6 +393,8 @@ const DAEMON_TOOL_NAME_LIST = [
   "voice_transcribe",
   "workflow_artifact_get",
   "workflow_cancel",
+  "workflow_definition_get",
+  "workflow_definition_list",
   "workflow_escalation_resolve",
   "workflow_list",
   "workflow_publish",

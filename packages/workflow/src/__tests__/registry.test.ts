@@ -114,6 +114,22 @@ describe("scanWorkflowScopes", () => {
     expect(reg.definitions.every(d => d.shadowed.length === 0)).toBe(true)
   })
 
+  it("reads the files an owner declares one by one, wherever they live", () => {
+    put("elsewhere", "one", doc("one"))
+    put("elsewhere", "bad", "nothing")
+    const reg = scanWorkflowScopes([
+      {
+        scope: "app",
+        owner: "x",
+        files: [join(tmp, "elsewhere", "one", "WORKFLOW.md"), join(tmp, "elsewhere", "bad", "WORKFLOW.md"), join(tmp, "elsewhere", "gone", "WORKFLOW.md")],
+      },
+    ])
+    expect(reg.definitions.map(d => [d.ref, d.status])).toEqual([
+      ["app:x/one", "ok"],
+      ["app:x/bad", "error"],
+    ])
+  })
+
   it("lists a shadowed duplicate under the winner", () => {
     put("ws", "dup", doc("dup"))
     put("app", "dup", doc("dup"))
