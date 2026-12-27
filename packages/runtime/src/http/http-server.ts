@@ -256,13 +256,10 @@ import {
   type UserPreset,
 } from "../user-presets.js"
 import {
-  loadBundles,
   createBundle,
   updateBundle,
   deleteBundle,
-  bundlesProviding,
-  danglingImports,
-  effectiveBundles,
+  readBundleRows,
   BundleValidationError,
   type Bundle,
 } from "../bundles.js"
@@ -4713,29 +4710,13 @@ export async function startHttpServer(
 
         // Capability bundles (PLAN D phase 1) — HTTP twins of the
         // bundle_list/bundle_create/bundle_update/bundle_delete MCP tools.
-        // GET /bundles → { bundles: (Bundle & { dangling: string[] })[] }
-        // GET /bundles?capability=mail → only the bundles whose `provides`
-        // names that capability, whatever their access level.
+        // GET /bundles → { bundles: (Bundle & { dangling: string[] })[] };
+        // ?capability=mail keeps the bundles whose `provides` names it.
         if (path === "/bundles" && req.method === "GET") {
-          const [bundlesFile, importedConfig, config] = await Promise.all([
-            loadBundles(),
-            loadImportedMcps(),
-            loadConfig(),
-          ])
-          const importedIds = new Set(importedConfig.imports.map(e => e.id))
-          const all = effectiveBundles(
-            bundlesFile.bundles,
-            config.defaults?.browser?.proxyImport,
-            importedConfig,
-          )
           const capability = new URL(url, "http://localhost").searchParams.get("capability")
-          const selected = capability === null ? all : bundlesProviding(all, capability)
+          const bundles = await readBundleRows(capability === null ? {} : { capability })
           res.writeHead(200, { "content-type": "application/json" })
-          res.end(
-            JSON.stringify({
-              bundles: selected.map(b => ({ ...b, dangling: danglingImports(b, importedIds) })),
-            }),
-          )
+          res.end(JSON.stringify({ bundles }))
           return
         }
         // POST /bundles — create. Token-gated like POST /user-presets: a

@@ -12,6 +12,7 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { promises as fs } from "node:fs"
 import { dirname, resolve as resolvePath } from "node:path"
 import { z } from "zod"
+import { loadConfig } from "./config/config.js"
 import { loadImportedMcps, type ImportedMcpsConfig } from "./mcp/imports.js"
 
 /** Per-import tool filter, applied on the `/mcp/imported/<id>` mount as
@@ -266,6 +267,24 @@ export function providedAccess(bundle: Bundle, capability: string): BundleCapabi
  *  blank request matches nothing rather than everything. */
 export function bundlesProviding(bundles: readonly Bundle[], capability: string): Bundle[] {
   return bundles.filter(bundle => providedAccess(bundle, capability) !== undefined)
+}
+
+/** The rows a bundle read serves — `bundle_list` and `GET /bundles` share
+ *  this so the two cannot drift: user bundles plus the built-ins, optionally
+ *  narrowed to those that declare `capability`, each carrying its `dangling`
+ *  imports computed fresh against the live imported-MCP set. */
+export async function readBundleRows(
+  options: { capability?: string | undefined } = {},
+): Promise<Array<Bundle & { dangling: string[] }>> {
+  const [bundlesFile, importedConfig, config] = await Promise.all([
+    loadBundles(),
+    loadImportedMcps(),
+    loadConfig(),
+  ])
+  const importedIds = new Set(importedConfig.imports.map(e => e.id))
+  const all = effectiveBundles(bundlesFile.bundles, config.defaults?.browser?.proxyImport, importedConfig)
+  const selected = options.capability === undefined ? all : bundlesProviding(all, options.capability)
+  return selected.map(bundle => ({ ...bundle, dangling: danglingImports(bundle, importedIds) }))
 }
 
 async function assertImportsKnown(mcpImports: string[] | "*"): Promise<void> {

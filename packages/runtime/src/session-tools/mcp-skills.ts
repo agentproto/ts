@@ -3,8 +3,7 @@ import { discoverMcps } from "../mcp/discovery.js"
 import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, removeImport, sessionsUsingMcpImport } from "../mcp/imports.js"
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
-import { loadConfig } from "../config/config.js"
-import { loadBundles, bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, bundlesProviding, danglingImports, effectiveBundles, BundleValidationError, type Bundle } from "../bundles.js"
+import { bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, readBundleRows, BundleValidationError, type Bundle } from "../bundles.js"
 import type { ProxyToolDescriptor } from "../mcp/proxy.js"
 import type { SessionToolsContext } from "./context.js"
 import { callTimeoutMsSchema, compactImportedSkillEntry, compactProxyTool } from "./helpers.js"
@@ -526,21 +525,7 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
       "was removed (mcp_imported_remove) since the bundle was saved; a spawn " +
       "naming this bundle skips those entries with a warning.",
     schema: bundleListSchema,
-    body: async input => {
-      const [bundlesFile, importedConfig, config] = await Promise.all([
-        loadBundles(),
-        loadImportedMcps(),
-        loadConfig(),
-      ])
-      const importedIds = new Set(importedConfig.imports.map(e => e.id))
-      const all = effectiveBundles(
-        bundlesFile.bundles,
-        config.defaults?.browser?.proxyImport,
-        importedConfig,
-      )
-      const selected = input.capability === undefined ? all : bundlesProviding(all, input.capability)
-      return selected.map(b => ({ ...b, dangling: danglingImports(b, importedIds) }))
-    },
+    body: async input => readBundleRows({ capability: input.capability }),
     project: item => item,
     keyOf: b => b.id,
     itemKey: "bundles",

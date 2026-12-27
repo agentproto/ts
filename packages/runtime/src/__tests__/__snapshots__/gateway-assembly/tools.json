@@ -4605,9 +4605,9 @@
       "type": "object",
       "properties": {
         "capability": {
+          "description": "Only bundles whose `provides` names this capability (e.g. 'mail'), whatever their access level. Omit for every bundle.",
           "type": "string",
-          "minLength": 1,
-          "description": "Only bundles whose `provides` names this capability (e.g. 'mail'), whatever their access level. Omit for every bundle."
+          "minLength": 1
         },
         "limit": {
           "description": "Max items per page. Default 50.",
@@ -4715,7 +4715,6 @@
           }
         },
         "provides": {
-          "description": "What this bundle provides, one entry per capability: {capability, access} with access one of read, write, approve. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it.",
           "type": "array",
           "items": {
             "type": "object",
@@ -4737,7 +4736,8 @@
               "capability",
               "access"
             ]
-          }
+          },
+          "description": "What this bundle provides, one entry per capability: {capability, access} with access one of read, write, approve. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it."
         }
       },
       "required": [
@@ -4820,7 +4820,6 @@
           }
         },
         "provides": {
-          "description": "What this bundle provides, one entry per capability: {capability, access} with access one of read, write, approve. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it.",
           "type": "array",
           "items": {
             "type": "object",
@@ -4842,7 +4841,8 @@
               "capability",
               "access"
             ]
-          }
+          },
+          "description": "What this bundle provides, one entry per capability: {capability, access} with access one of read, write, approve. Metadata only — no tool is gated on it; `bundle_list {capability}` filters on it."
         }
       },
       "required": [
