@@ -529,6 +529,14 @@ read and written by the `memory_*` MCP tools and by the spawn digest.
 | `root` | `string` | Root of the reference-layout store (`items/<type>/<id>.md`, `proposals/<id>.md`). Absolute, `~/`, or relative to the home directory. Absent means `~/.agentproto/memory`. Read at daemon boot. An agent whose AGENT.md `memory.store` names a files root (`./memory`, `/abs/path`, `~/x`) uses that store instead, resolved against the session's workspace; a bare store id is not resolved yet and falls back to this root with a spawn warning. |
 | `captureRefusals` | `boolean` | When the owner refuses an approval and gives a reason, write it to the memory store as a `feedback` proposal, in force only once committed. Only a refusal proved to be the owner's counts (not a delegate's, a rule's, or an unverified click). Default `false`. Read at each refusal. |
 
+### `usage: object`
+
+Durability settings for the local usage journal.
+
+| Field | Type | Meaning |
+| ----- | ---- | ------- |
+| `journal.fsync` | `boolean` | When `true`, every append to the usage journal calls `fsync` before returning, so a record survives a machine crash and not only a process kill. Default `false`: the line is handed to the kernel synchronously (`O_APPEND`) but not flushed to disk. Read at daemon boot. |
+
 ### `features: object`
 
 Daemon feature toggles. All fields are optional; defaults are conservative

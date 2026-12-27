@@ -40,6 +40,7 @@ export type { FollowupsConfig, FollowupsLauncherConfig } from "../followups/conf
 import type { SentinelRoute, SentinelRoutingMode } from "@agentproto/sentinel"
 import { validateConfig } from "./config-schema.js"
 import type { DaemonServiceConfig } from "./daemon-service-keys.js"
+import type { UsageConfig } from "./usage-journal-config.js"
 
 export const CONFIG_VERSION = 1 as const
 
@@ -1178,6 +1179,8 @@ export interface AgentprotoConfig {
   agentsMd?: AgentsMdConfig
   /** The default AIP-72 memory store. See {@link MemoryStoreConfig}. */
   memory?: MemoryStoreConfig
+  /** Usage journal durability (`usage.journal.fsync`). */
+  usage?: UsageConfig
   /** Model roles: ROLE → model id (or `{ model, route?, profile? }`), the
    *  one place reviewer/judge models are configured. Layer 3 of the
    *  precedence documented in `model-roles.ts` (input > workspace
