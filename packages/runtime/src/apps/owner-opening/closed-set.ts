@@ -189,7 +189,7 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
   ]),
   ...group("spending, starting an agent, installing, updating or removing: the owner's key adds no right to these", [
     "agent_export", "agent_interrupt", "agent_kill", "agent_prompt", "agent_set_effort", "agent_set_model", "agent_set_operator_label", "agent_set_posture",
-    "agent_set_prompt_policy", "agent_start", "agentproto_session_chat", "app_apply", "app_call", "app_install", "app_install_plan", "app_install_plan_apply",
+    "agent_set_prompt_policy", "agent_start", "agentproto_session_chat", "app_apply", "app_call", "app_module_call", "app_install", "app_install_plan", "app_install_plan_apply",
     "app_link_mint", "app_provision", "app_resync", "app_run", "app_setup_run", "app_stop", "app_tool_call", "app_unapply", "app_uninstall", "app_updates",
     "app_data_migrate", "app_data_purge", "app_data_relocate", "app_data_write", "app_state_append",
     "create_agent", "create_driver", "create_tool", "created_tool_call", "delete_driver", "delete_tool", "load_driver", "update_driver",
@@ -216,7 +216,7 @@ export const NOT_OPENED_YET: readonly ClosedEntry[] = group("not opened yet", [
   // Opened only for the run or session of the route's own app (a second change, once the host's record of which app a run or a session belongs to is read).
   "app_status", "workflow_status", "workflow_artifact_get", "app_session_events", "app_session_tree", "session_artifact_list", "agent_output",
   // Not opened yet: what they return has not been judged field by field.
-  "conversation_read", "session_evidence", "session_usage", "session_context_status", "session_capabilities", "session_queue_list", "agent_sessions_list", "cron_get",
+  "app_modules", "conversation_read", "session_evidence", "session_usage", "session_context_status", "session_capabilities", "session_queue_list", "agent_sessions_list", "cron_get",
 ])
 
 const CLOSED_BY_NAME: ReadonlyMap<string, string> = new Map(CLOSED_HOST_TOOLS.map(e => [e.tool, e.reason]))
