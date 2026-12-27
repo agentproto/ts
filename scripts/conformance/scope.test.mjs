@@ -85,13 +85,16 @@ test("an added label never narrows an in-scope tree", () => {
   }
 })
 
-test("an added label does not widen a conformance-labelled PR either", () => {
-  // The label arm must not fire for someone else's label: the tree decides.
+test("an added label never narrows a conformance-labelled PR", () => {
+  // The conformance label always widens to every lane, even on an unrelated
+  // labeled event and even when the tree alone would stay narrower.
   const unrelated = ["packages/voice/src/index.ts"]
-  assert.equal(planScope({ changed: unrelated, labels: ["conformance"], action: "labeled", labelAdded: "docs" }).inScope, false)
+  const labeled = planScope({ changed: unrelated, labels: ["conformance"], action: "labeled", labelAdded: "docs" })
+  assert.equal(labeled.inScope, true)
+  assert.deepEqual(labeled.adapters, LANES)
   const relevant = ["adapters/opencode/src/index.ts"]
-  assert.deepEqual(planScope({ changed: relevant, labels: ["conformance"], action: "labeled", labelAdded: "docs" }).adapters, ["opencode"])
-  // ...while the label itself, on any other event, still forces every lane.
+  assert.deepEqual(planScope({ changed: relevant, labels: ["conformance"], action: "labeled", labelAdded: "docs" }).adapters, LANES)
+  // ...and on any other event, the label still forces every lane.
   assert.deepEqual(planScope({ changed: unrelated, labels: ["conformance"], action: "synchronize" }).adapters, LANES)
 })
 

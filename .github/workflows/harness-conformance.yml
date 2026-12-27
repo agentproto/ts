@@ -30,7 +30,8 @@ name: Harness conformance
 # requirement. That is safe to add on the heads that can merge: `plan` then
 # `gate` report a verdict on every non-draft head (out of scope and fork PRs
 # report an explicit success), so no mergeable head is ever left pending. A
-# draft head carries no `gate` verdict at all — see below.
+# draft head without the `conformance` label carries no `gate` verdict at all
+# — see below.
 
 # No workflow-level `paths` filter: `gate` is meant to be a REQUIRED check,
 # and a required check whose workflow never starts stays pending forever. The
@@ -146,7 +147,7 @@ jobs:
             require("fs").appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n")
             const md = s.inScope
               ? `## Harness conformance plan\n\n- in scope: ${s.reason}\n- adapters: ${s.adapters.join(", ")}\n- bumped (must pass at least one scenario): ${bumped.join(", ") || "none"}\n`
-              : `## Harness conformance: ${s.reason.startsWith("draft") ? "not run on drafts" : "not in scope"}\n\n${s.reason}. No box was booted. Force a run with a workflow_dispatch, or add the conformance label, which the next run on this PR honours.\n`
+              : `## Harness conformance: ${s.reason.startsWith("draft") ? "not run on drafts" : "not in scope"}\n\n${s.reason}. No box was booted. Force a run with a workflow_dispatch. Adding the conformance label starts nothing on its own: it only widens the plan of the next run started on this PR (a push, reopening, or marking it ready).\n`
             require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, md)
           ' "$BUMPED"
 
