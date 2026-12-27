@@ -7,8 +7,19 @@
 /** Gateway verbs that are never listed in `ui.remote.open`. */
 const NEVER_OPEN_TOOLS: readonly string[] = ["app_tool_call", "app_link_mint"]
 
-/** A plain segment of `ui.remote.page`: letters, digits, `.`, `_`, `~`, `-`; never `.` or `..` alone. */
-const PAGE_SEGMENT_RE = /^[A-Za-z0-9._~-]+$/
+/**
+ * The grammar of a `ui.remote.page` segment is the one of the daemon's sub-path parser (`apps/ui-page-path.ts` of `@agentproto/runtime`, which a
+ * test keeps equal to this one): at most 4 segments, each `[A-Za-z0-9._-]{1,64}`, never dots only, and none of the names that own a route or
+ * a guard (`assets`, `tool-call`, `external-blob`, `ui`, `manifest*`, `icon*`).
+ */
+const PAGE_SEGMENT_RE = /^[A-Za-z0-9._-]{1,64}$/
+const PAGE_MAX_SEGMENTS = 4
+const PAGE_RESERVED = new Set(["assets", "tool-call", "external-blob", "ui"])
+const pageSegmentAllowed = (segment: string): boolean => {
+  if (!PAGE_SEGMENT_RE.test(segment) || /^\.+$/.test(segment)) return false
+  const lower = segment.toLowerCase()
+  return !PAGE_RESERVED.has(lower) && !lower.startsWith("manifest") && !lower.startsWith("icon")
+}
 
 function toolListError(where: string, list: unknown): string | undefined {
   if (!Array.isArray(list)) return `${where} must be a list of tool ids.`
@@ -45,10 +56,9 @@ export function remoteError(value: unknown, uiTools: readonly string[]): string 
   }
   if (page !== undefined) {
     if (typeof page !== "string" || page === "") return "`ui.remote.page` must be a non-empty relative path of plain segments."
-    for (const segment of page.split("/")) {
-      if (segment === "" || segment === "." || segment === ".." || !PAGE_SEGMENT_RE.test(segment)) {
-        return "`ui.remote.page` must be a relative path of plain segments (letters, digits, `.`, `_`, `~`, `-`), with no empty, `.` or `..` segment, no `?` and no `#`."
-      }
+    const segments = page.split("/")
+    if (segments.length > PAGE_MAX_SEGMENTS || !segments.every(pageSegmentAllowed)) {
+      return "`ui.remote.page` must be a relative path of at most 4 plain segments (letters, digits, `.`, `_`, `-`, up to 64 characters each), none of them `.`/`..`, `assets`, `tool-call`, `external-blob`, `ui`, `manifest*` or `icon*`."
     }
   }
   return undefined

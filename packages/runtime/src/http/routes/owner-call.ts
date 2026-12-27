@@ -14,6 +14,7 @@ import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
 import { decideOwnerCrossAppTool, decideOwnerTool, type OwnerDecision } from "../../apps/owner-opening/decide.js"
 import { ownerAppFacts } from "../../apps/owner-opening/facts.js"
 import { projectOwnerResult } from "../../apps/owner-opening/project.js"
+import { OWNER_DATA_PLANE_TOOLS } from "../../apps/owner-opening/closed-set.js"
 import { ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import type { OwnerOpening } from "../../apps/owner-opening/service.js"
 import type { AppRegistry } from "../../apps/registry.js"
@@ -53,8 +54,8 @@ function callDepsFor(call: OwnerCall, signal: AbortSignal, exposedToolsMode: App
 }
 
 /** A credential carried in a URL is never handed to the owner's page: the user-info part, and the usual secret query parameters. */
-const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/\s"'\\@]+@/gi
-const URL_SECRET_PARAM_RE = /([?&](?:access_token|token|key|api_key|apikey|secret|signature|sig|password|auth)=)[^&\s"'\\]+/gi
+const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/\s"'\\]*@/gi
+const URL_SECRET_PARAM_RE = /([?&][\w.-]*(?:token|key|secret|signature|sig|passw|auth|credential|session)[\w.-]*=)[^&\s"'\\]+/gi
 export function scrubOwnerResult<T>(result: T): T {
   const text = JSON.stringify(result)
   const cleaned = text.replace(URL_USERINFO_RE, "$1").replace(URL_SECRET_PARAM_RE, "$1[removed]")
@@ -65,7 +66,7 @@ export function scrubOwnerResult<T>(result: T): T {
 const FAILED_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] }
 const NEEDS_APPROVAL_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "approval_required" }) }] }
 /** The marker `dispatchAllowlistedAppTool` answers with when the decided runner is no longer the one that could run the tool. */
-const RUNNER_CHANGED_RE = /is not bundled by app/
+const RUNNER_CHANGED_RE = /^app_tool_call: tool "[^"\n]*" is not bundled by app "[^"\n]*"\.$/
 const NEEDS_APPROVAL_RE = /approval|not executed/i
 function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { kind: "changed" } | undefined {
   if ((result as { isError?: boolean } | undefined)?.isError !== true) return undefined
@@ -131,8 +132,8 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
     if (cross) journalCrossAppCall({ originRouteApp: call.appId, targetApp: targetId, tool: decision.tool, result: failure !== undefined ? "error" : "ok" })
     if (failure?.kind === "changed") return { kind: "closed", reason: "runner_changed", tool: call.tool }
     if (failure !== undefined) return { kind: "answer", status: 200, body: failure.body }
-    // An app's own answer is the app's data and is handed over as it is; only a host read is projected and scrubbed.
-    const clean = decision.runner === "host" ? scrubOwnerResult(projectOwnerResult(decision.tool, result)) : result
+    // An app's own answer, and the data plane of the app (run by the host, but the app's own data), are handed over as they are; any other host read is projected and scrubbed.
+    const clean = decision.runner === "host" && !OWNER_DATA_PLANE_TOOLS.includes(decision.tool) ? scrubOwnerResult(projectOwnerResult(decision.tool, result)) : result
     if (Buffer.byteLength(JSON.stringify(clean), "utf8") > OWNER_CALL_MAX_RESULT_BYTES) return { kind: "answer", status: 502, body: { ok: false, error: "result_too_large" } }
     return { kind: "answer", status: 200, body: clean }
   } catch {

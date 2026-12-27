@@ -366,6 +366,9 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       const host = await (await call(base, HOST, hostKey, "daemon_health")).text()
       expect(host).not.toMatch(/u:pw@|token=zzz/)
       expect(host).toContain("page=2")
+      // the data plane is run by the host but holds the app's own data: a saved link comes back as it was saved
+      const data = await (await call(base, HOST, hostKey, "app_data_read", { path: "a.json" })).text()
+      expect(data).toContain("u:pw@h.example/x?token=zzz")
     })
   })
 

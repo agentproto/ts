@@ -9,6 +9,10 @@ describe("owner projections of host reads", () => {
     expect(stripUrlSecrets("plain text, a@b.c")).toBe("plain text, a@b.c")
   })
 
+  it("keeps nothing of a password that holds an @", () => {
+    expect(stripUrlSecrets("https://user:p@ss@host.example/x")).toBe("https://host.example/x")
+  })
+
   it("app_list / app_catalog: every URL in the answer is cleaned", () => {
     const out = projectAppUrls([{ appId: "@a/b", source: { url: "https://u:p@h.example/x.git?access_token=1" }, catalogUrl: "https://c.example/cat.json?sig=2" }])
     expect(JSON.stringify(out)).not.toMatch(/u:p@|access_token|sig=/)

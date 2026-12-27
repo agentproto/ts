@@ -8,7 +8,7 @@ type Json = unknown
 
 /** A URL string without its user-info and its query (a source or a catalog URL may carry a credential in either). Any other string is returned as is. */
 export function stripUrlSecrets(value: string): string {
-  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^/\s"'\\@]*@)?([^\s"'\\?#]*)(?:[?#][^\s"'\\]*)?/gi, "$1$2")
+  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^/\s"'\\]*@)?([^\s"'\\?#]*)(?:[?#][^\s"'\\]*)?/gi, "$1$2")
 }
 
 function walk(value: Json, onString: ((s: string) => string) | undefined, dropKeys: ReadonlySet<string>): Json {

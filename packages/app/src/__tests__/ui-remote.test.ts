@@ -31,7 +31,7 @@ describe("ui.remote", () => {
   it("accepts an empty block and each key alone", () => {
     expect(build({}).ui?.remote).toEqual({})
     expect(build({ close: ["anything"] }).ui?.remote).toEqual({ close: ["anything"] })
-    expect(build({ page: "a.b_c~d-e" }).ui?.remote).toEqual({ page: "a.b_c~d-e" })
+    expect(build({ page: "a.b_c-e" }).ui?.remote).toEqual({ page: "a.b_c-e" })
   })
 
   it.each([
