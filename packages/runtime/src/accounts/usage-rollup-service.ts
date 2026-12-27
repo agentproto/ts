@@ -30,6 +30,7 @@ import {
   type CreditReadCtx,
 } from "./credits.js"
 import { usageJournalHealth } from "./usage-journal.js"
+import { readUsageJournalSessions } from "./usage-journal-read.js"
 import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
 
 /**
@@ -73,16 +74,18 @@ import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
  * snapshots (and thus skipped) — so one corrupt transcript can never throw the
  * whole rollup.
  */
-export async function collectSessionSnapshots(
+export async function collectTranscriptSnapshots(
   registry: SessionsRegistry,
-  opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number },
+  opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number; excludeIds?: ReadonlySet<string> },
 ): Promise<SessionSnapshots[]> {
   // Archived sessions still spent money → includeArchived. Subtree scoping
   // (onlyIds) is applied against this full list by the caller's collectSubtree.
-  let live = registry
+  const allLive = registry
     .list({ includeArchived: true })
     .filter(desc => desc.kind === "agent-cli")
-  const liveIds = new Set(live.map(desc => desc.id))
+  const liveIds = new Set(allLive.map(desc => desc.id))
+  const excluded = opts?.excludeIds
+  let live = excluded ? allLive.filter(desc => !excluded.has(desc.id)) : allLive
   let durable: SessionDescriptor[]
   if (opts?.sinceMs !== undefined) {
     // Windowed read: a transcript not appended to since the window start holds
@@ -104,6 +107,7 @@ export async function collectSessionSnapshots(
     )
   }
   let descriptors = [...live, ...durable]
+  if (excluded) descriptors = descriptors.filter(desc => !excluded.has(desc.id))
 
   if (opts?.onlyIds) {
     const ids = opts.onlyIds
@@ -146,6 +150,80 @@ export async function collectSessionSnapshots(
   return collected.filter(
     (s): s is SessionSnapshots => s !== undefined,
   )
+}
+
+/**
+ * Journal-backed collection: read the per-session snapshots from the local
+ * usage journal and join the descriptor attribution (profile, harness,
+ * session type) the journal does not carry. Sessions are keyed by id and
+ * deduplicated by eventId inside the reader. `coveredIds` is every session
+ * the journal mentions at all, so a mixed-state store (journal for recent
+ * snapshots, transcripts for unimported history) can fall back per session
+ * without double-counting one.
+ */
+async function collectJournalSessionSnapshots(
+  registry: SessionsRegistry,
+  opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number },
+): Promise<{ sessions: SessionSnapshots[]; coveredIds: Set<string> }> {
+  const journal = await readUsageJournalSessions()
+  const coveredIds = new Set(journal.keys())
+  if (journal.size === 0) return { sessions: [], coveredIds }
+  const baseDir = registry.transcriptBaseDir ?? defaultTranscriptBaseDir()
+  const liveById = new Map(
+    registry
+      .list({ includeArchived: true })
+      .filter(desc => desc.kind === "agent-cli")
+      .map(desc => [desc.id, desc] as const),
+  )
+  const sessions: SessionSnapshots[] = []
+  for (const [sessionId, session] of journal) {
+    if (opts?.onlyIds && !opts.onlyIds.has(sessionId)) continue
+    if (opts?.sinceMs !== undefined && session.latestTsMs < opts.sinceMs) continue
+    let desc = liveById.get(sessionId)
+    if (!desc) {
+      if (isForgottenSession(sessionId, baseDir)) continue
+      const entry = readSessionIndex(sessionId, baseDir)
+      if (entry) {
+        const fromIndex = sessionDescriptorFromIndexEntry(entry)
+        if (fromIndex.kind !== "agent-cli") continue
+        desc = fromIndex
+      }
+    }
+    const profileRef = desc ? desc.accessProfile?.profileRef : session.profileRef
+    if (opts?.profileRef && profileRef !== opts.profileRef) continue
+    const harness = desc ? desc.harness ?? desc.adapterSlug : session.harness
+    sessions.push({
+      sessionId,
+      ...(profileRef !== undefined ? { profileRef } : {}),
+      ...(harness !== undefined ? { harness } : {}),
+      // The journal has no origin/sandbox fields yet; a session without a
+      // descriptor can only be local.
+      type: desc ? deriveSessionType(desc) : "local",
+      snapshots: session.snapshots,
+    })
+  }
+  return { sessions, coveredIds }
+}
+
+/**
+ * Usage-rollup collection over the local usage journal, with a per-session
+ * fallback to the durable transcripts: a session the journal has never seen
+ * (history not imported yet, or a freshly reset home) still contributes the
+ * way it did before. Both sources feed the same `SessionSnapshots` shape, so
+ * the pure rollup reducer cannot tell them apart.
+ */
+export async function collectSessionSnapshots(
+  registry: SessionsRegistry,
+  opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number },
+): Promise<SessionSnapshots[]> {
+  const journal = await collectJournalSessionSnapshots(registry, opts)
+  const fallback = await collectTranscriptSnapshots(registry, {
+    ...(opts?.onlyIds ? { onlyIds: opts.onlyIds } : {}),
+    ...(opts?.profileRef ? { profileRef: opts.profileRef } : {}),
+    ...(opts?.sinceMs !== undefined ? { sinceMs: opts.sinceMs } : {}),
+    ...(journal.coveredIds.size > 0 ? { excludeIds: journal.coveredIds } : {}),
+  })
+  return [...journal.sessions, ...fallback]
 }
 
 /** `stat` calls in flight while filtering transcripts by modification time. */
@@ -193,7 +271,7 @@ async function recentDiskDescriptors(
   return out
 }
 
-/** Transcripts `collectSessionSnapshots` reads at the same time. */
+/** Transcripts `collectTranscriptSnapshots` reads at the same time. */
 export const COLLECT_SNAPSHOTS_CONCURRENCY = 8
 
 /** `Promise.all(items.map(fn))` with at most `limit` calls in flight; results
