@@ -1742,8 +1742,15 @@ async function runShow(args: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto sessions show: ${describeDaemonError(msg)}\n`)
     return 1
   }
+  // The descriptor route does not carry the throughput block (it is derived
+  // from the usage projection), but the text form prints it — so `--json`
+  // attaches it too, and a JSON consumer does not have to call the usage
+  // route itself to read what the human next to them just saw.
+  const usage = await fetchSessionUsage(endpoint.url, desc.id)
   if (values.json) {
-    process.stdout.write(JSON.stringify(desc, null, 2) + "\n")
+    process.stdout.write(
+      JSON.stringify({ ...desc, ...(usage?.speed ? { speed: usage.speed } : {}) }, null, 2) + "\n",
+    )
     return 0
   }
   const name = desc.name ?? desc.label ?? desc.title
@@ -1764,7 +1771,6 @@ async function runShow(args: readonly string[]): Promise<number> {
       : []),
   ]
   process.stdout.write(header.join("\n") + "\n")
-  const usage = await fetchSessionUsage(endpoint.url, desc.id)
   process.stdout.write(`  speed:    ${describeSessionSpeed(usage?.speed)}\n`)
   if (desc.outcome) process.stdout.write("\n" + formatOutcomeBlock(desc.outcome))
   return 0

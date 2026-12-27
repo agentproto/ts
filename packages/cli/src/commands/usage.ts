@@ -161,16 +161,20 @@ function usd(n: number): string {
 /**
  * The throughput segment of a bucket line: generation, text and reasoning rates
  * over the window, each `n.d.` when nothing was measured — a missing rate is
- * not a slow one. Empty for a bucket whose sessions were never timed, so a
- * rollup of pre-timing sessions reads exactly as it did before.
+ * not a slow one — with the coverage that says how much of the matching token
+ * count each rate was measured over (same wording as `sessions show`, so the
+ * two can be read side by side). Empty for a bucket whose sessions were never
+ * timed, so a rollup of pre-timing sessions reads exactly as it did before.
  */
-function speedSegment(speed: SessionSpeed | undefined): string {
+export function speedSegment(speed: SessionSpeed | undefined): string {
   if (speed === undefined) return ""
   const rate = (n: number | undefined): string => (n === undefined ? "n.d." : formatTokensPerSec(n))
+  const coverage = (c: number | undefined): string =>
+    c === undefined ? "" : ` (${Math.round(c * 100)}% covered)`
   return (
     ` · ${rate(speed.outputTokensPerSec)} out/s` +
-    ` · ${rate(speed.textTokensPerSec)} text/s` +
-    ` · ${rate(speed.reasoningTokensPerSec)} reas/s`
+    ` · ${rate(speed.textTokensPerSec)} text/s${coverage(speed.textCoverage)}` +
+    ` · ${rate(speed.reasoningTokensPerSec)} reas/s${coverage(speed.reasoningCoverage)}`
   )
 }
 
