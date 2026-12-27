@@ -383,10 +383,14 @@ interface WriterState {
    * around it (see flushBuffers).
    */
   toolUpdates: Map<string, Record<string, unknown>>
-  /** Generation ids already written for this session. The reader that
-   *  supplies them polls its harness journal every few seconds and re-reports
-   *  what it has already handed over; the log must hold each once. */
-  generationIds?: Set<string>
+  /** Fingerprint of the row last written per generation id. The reader that
+   *  supplies them polls its harness journal every few seconds, so it
+   *  re-reports what it already handed over — but it also reports a generation
+   *  once when it opens and again when it closes, and the closed row (final
+   *  boundaries, final tokens) is the one that must land. Dedupe is therefore
+   *  on content: identical rows write nothing, a changed one is appended and
+   *  the last row wins on read. */
+  generationRows?: Map<string, string>
   /**
    * Latest known {toolName, arguments} + announce time per in-flight
    * toolCallId, kept across BOTH the announcement and any enrichment
@@ -924,14 +928,12 @@ export function createTranscriptWriter(opts?: {
       if (sealed) return
       if (generations.length === 0) return
       const state = getState(sessionId)
-      const seen = (state.generationIds ??= new Set<string>())
+      const seen = (state.generationRows ??= new Map<string, string>())
       // After any buffered text/thought, so on-disk order matches wall-clock
       // order — same reason `recordUsageSnapshot` flushes first.
       flushBuffers(sessionId, state)
       for (const generation of generations) {
-        if (seen.has(generation.id)) continue
-        seen.add(generation.id)
-        writeRecord(sessionId, state, {
+        const row = {
           kind: "usage_generation",
           sessionId,
           id: generation.id,
@@ -954,7 +956,11 @@ export function createTranscriptWriter(opts?: {
           ...(generation.lastReasoningAtMs !== undefined
             ? { lastReasoningAtMs: generation.lastReasoningAtMs }
             : {}),
-        })
+        }
+        const fingerprint = JSON.stringify(row)
+        if (seen.get(generation.id) === fingerprint) continue
+        seen.set(generation.id, fingerprint)
+        writeRecord(sessionId, state, row)
       }
     },
     recordMcpAppToolCall(sessionId, record) {

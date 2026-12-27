@@ -4715,9 +4715,6 @@ export function createSessionsRegistry(opts?: {
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage, rt.desc)
   }
 
-  /** Adapter-reader usage: the shape `readUsage` hooks return (see `SessionRuntime.readUsage`). */
-  type AdapterUsageRead = UsageReadResult
-
   /**
    * Mirror one adapter-reader usage snapshot onto a session — the shared body
    * behind the turn-end cost refresh AND the live-usage poller
@@ -4735,7 +4732,7 @@ export function createSessionsRegistry(opts?: {
    */
   const applyUsageRead = (
     rt: SessionRuntime,
-    usage: AdapterUsageRead,
+    usage: UsageReadResult,
     opts?: { dedupe?: boolean; deferSnapshot?: boolean },
   ): void => {
     if (rt.desc.kind !== "agent-cli" && !rt.conversationTerminal) return
@@ -4750,6 +4747,10 @@ export function createSessionsRegistry(opts?: {
       usage.outputIncludesReasoning ?? "",
       usage.billing ?? "",
     ].join("|")
+    // Forwarded before the dedupe below: its key covers cumulative counters
+    // only, so a new generation appearing while those totals stand still would
+    // otherwise be skipped.
+    if (usage.generations !== undefined) transcriptWriter.recordUsageGeneration?.(rt.desc.id, usage.generations)
     if (opts?.dedupe && rt.lastUsageReadKey === key) return
     rt.lastUsageReadKey = key
 
@@ -4774,7 +4775,6 @@ export function createSessionsRegistry(opts?: {
     if (usage.cacheWriteTokens !== undefined) rt.desc.cacheWriteTokens = usage.cacheWriteTokens
     if (usage.reasoningTokens !== undefined) rt.desc.reasoningTokens = usage.reasoningTokens
     if (usage.outputIncludesReasoning !== undefined) rt.desc.outputIncludesReasoning = usage.outputIncludesReasoning
-    if (usage.generations !== undefined) transcriptWriter.recordUsageGeneration?.(rt.desc.id, usage.generations)
     const readerHasTokens =
       usage.tokensIn !== undefined ||
       usage.tokensOut !== undefined ||

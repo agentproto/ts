@@ -20,6 +20,7 @@
  * rather than aborting the read.
  */
 import { open } from "node:fs/promises"
+import { StringDecoder } from "node:string_decoder"
 import { sessionEventsPath } from "../transcripts/transcript-writer.js"
 import type { GenerationUsage } from "./usage.js"
 
@@ -99,14 +100,18 @@ export async function readUsageGenerations(
   const byId = new Map<string, GenerationUsage>()
   try {
     let carry = ""
+    // Boundary-safe decoding: a 1 MiB read can split a multi-byte character,
+    // and decoding each chunk on its own would turn half of it into U+FFFD
+    // before the line is reassembled.
+    const decoder = new StringDecoder("utf8")
     const buf = Buffer.alloc(READ_CHUNK_BYTES)
     for (;;) {
       const { bytesRead } = await fh.read(buf, 0, READ_CHUNK_BYTES, null)
       if (bytesRead === 0) break
-      const chunk = carry + buf.subarray(0, bytesRead).toString("utf8")
+      const chunk = carry + decoder.write(buf.subarray(0, bytesRead))
       const end = chunk.lastIndexOf("\n")
       // A line still being written: keep it for the next read rather than
-      // parsing half a record (or slicing a multi-byte character).
+      // parsing half a record.
       if (end < 0) {
         carry = chunk
         continue

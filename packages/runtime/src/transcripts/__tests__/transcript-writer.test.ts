@@ -878,7 +878,7 @@ describe("recordUsageGeneration", () => {
       .map((line) => JSON.parse(line) as Record<string, unknown>)
   }
 
-  it("writes one record per generation, once, however often a poller re-reports it", async () => {
+  it("writes one record per generation, once, however often a poller re-reports it unchanged", async () => {
     const writer = createTranscriptWriter({ baseDir: tmp })
     const first = {
       id: "gen_1",
@@ -903,6 +903,25 @@ describe("recordUsageGeneration", () => {
     expect(records[1]).not.toHaveProperty("startedAtMs")
     expect(records[1]).toMatchObject({ id: "gen_2", tokensOut: 10, sessionId: "sess_g" })
     expect(typeof records[1]?.seq).toBe("number")
+  })
+
+  it("appends a generation that changes after it opens, so the closed row lands", async () => {
+    const writer = createTranscriptWriter({ baseDir: tmp })
+    // A reader can see a generation open mid-stream and report it again once it
+    // closed, with its boundaries and final tokens filled in. That row must
+    // land: dedupe is on content, not on the id, and the reader of the log
+    // keeps the last row per id.
+    writer.recordUsageGeneration("sess_c", [{ id: "gen_1", startedAtMs: 1_000, tokensOut: 40 }])
+    writer.recordUsageGeneration("sess_c", [{ id: "gen_1", startedAtMs: 1_000, tokensOut: 40 }])
+    writer.recordUsageGeneration("sess_c", [
+      { id: "gen_1", startedAtMs: 1_000, finishedAtMs: 2_400, tokensOut: 190, reasoningTokens: 60 },
+    ])
+    await writer.close("sess_c")
+
+    const records = readLines("sess_c").filter((r) => r.kind === "usage_generation")
+    expect(records.map((r) => r.tokensOut)).toEqual([40, 190])
+    expect(records[0]).not.toHaveProperty("finishedAtMs")
+    expect(records[1]).toMatchObject({ id: "gen_1", finishedAtMs: 2_400, reasoningTokens: 60 })
   })
 
   it("writes nothing for an empty batch, and keeps sessions apart", async () => {
