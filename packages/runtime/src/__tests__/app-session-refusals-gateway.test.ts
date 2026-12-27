@@ -158,7 +158,7 @@ describe("the session of an app on a real daemon", () => {
       config_set: { key: "defaults.recap.enabled", value: true },
       app_install: { dir: join(outside, "some-app") }, app_apply: { appId: APP }, app_resync: { appId: APP }, app_unapply: { appId: APP }, app_install_plan_apply: { planToken: "x" }, app_uninstall: { appId: APP },
       app_data_purge: { path: join(outside, "some-data") }, app_data_relocate: { appId: APP },
-      harness_install: { slug: "x" }, adapter_install: { slug: "x" }, mcp_import: { sourceMcpId: "x:y" }, user_preset_save: { id: "x", label: "x" }, user_preset_delete: { id: "x" }, harness_preset_create: { harnessSlug: "x", id: "x", name: "x" }, harness_preset_delete: { id: "x" }, harness_preset_set_default: { harnessSlug: "x", presetId: "x" }, skill_import: { path: join(outside, "some-skill") },
+      harness_install: { slug: "x" }, adapter_install: { slug: "x" }, mcp_import: { sourceMcpId: "x:y" }, user_preset_save: { id: "x", label: "x" }, user_preset_delete: { id: "x" }, harness_preset_create: { harnessSlug: "x", id: "x", name: "x" }, harness_preset_delete: { id: "x" }, harness_preset_set_default: { harnessSlug: "x", presetId: "x" }, skill_import: { path: join(outside, "some-skill") }, skill_get: { name: "x" },
       sandbox_exec: { provider: "none", command: "true" }, review_run: { cwd: join(outside, "some-repo") }, decision_run_review: { policy: "x", select: {}, cwd: outside },
       policy_attach: { sessionId: "sess_x", then: "emit" }, policy_ack: { policyId: "x", approve: false }, terminal_start: { argv: ["true"] },
       created_tool_call: { id: "x" }, mcp_app_tool_call: { sessionId: "sess_x", server: "x", tool: "x", originToolCallId: "x" },

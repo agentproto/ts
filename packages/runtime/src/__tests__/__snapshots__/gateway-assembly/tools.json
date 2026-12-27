@@ -4526,9 +4526,9 @@
           "description": "Registry skill id — the `id` from `skill_imported_list`."
         },
         "path": {
+          "description": "One of the skill's `files[].path` (relative to the skill folder, e.g. `references/guide.md`). Omit to read SKILL.md and get the list.",
           "type": "string",
-          "minLength": 1,
-          "description": "One of the skill's `files[].path` (relative to the skill folder, e.g. `references/guide.md`). Omit to read SKILL.md and get the list."
+          "minLength": 1
         }
       },
       "required": [
