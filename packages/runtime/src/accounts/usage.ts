@@ -194,9 +194,9 @@ export interface SessionSpeed {
 }
 
 /**
- * Cumulative counters a rate is derived from. `session_usage` reads them off a
- * descriptor and the usage rollup sums them over a window — one shape, so both
- * surfaces divide the same way and never average ratios.
+ * Cumulative counters a rate is derived from: one shape, so a caller that holds
+ * a single session's counters and a caller that already summed them over a
+ * window divide the same way and never average ratios.
  */
 export interface SpeedCounters {
   genWallTokens?: number
@@ -389,8 +389,8 @@ function share(part: number | undefined, whole: number | undefined): number | un
 
 /**
  * Turn cumulative timing counters into the throughput block. The one place
- * that divides tokens by wall time — `session_usage` hands it a descriptor,
- * the usage rollup hands it a window's sums, so both agree by construction.
+ * that divides tokens by wall time, so a session's counters and a window's
+ * sums agree by construction.
  *
  * Returns `undefined` when nothing was measured: a rate needs both its tokens
  * and its wall, and a wall with no tokens behind it is an empty measurement,

@@ -487,8 +487,9 @@ describe("projectSessionSpeed", () => {
     // output, so the whole count is the denominator.
     expect(projectSessionSpeed({ ...measured, outputIncludesReasoning: false })?.textCoverage).toBe(0.5)
     // Undeclared: no visible-output denominator, so no text coverage — the
-    // rate itself still stands, and reasoning coverage needs no inclusion flag
-    // (it divides reasoning tokens by the reasoning wall).
+    // rate itself still stands, and reasoning coverage needs no inclusion flag:
+    // it is the share of reasoning tokens that fell inside reasoning walls
+    // (`reasoningWallTokens / reasoningTokens`), not a rate.
     const undeclared = projectSessionSpeed(measured)
     expect(undeclared).not.toHaveProperty("textCoverage")
     expect(undeclared?.reasoningCoverage).toBe(1)
