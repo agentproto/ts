@@ -63,24 +63,23 @@ export function scrubOwnerResult<T>(result: T): T {
 /** What a failed call tells the caller: a stable code, never the message (it can hold a host path, a driver's stderr or a stack). */
 const FAILED_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] }
 const NEEDS_APPROVAL_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "approval_required" }) }] }
-/** `authorizeAppTool` ends every refusal with this stable suffix: the call needed a yes it could not get, or was stopped. */
-const NEEDS_APPROVAL_RE = /; tool was not executed$/
-/** The `error` and `errorCode` of an error result (the body of `errorResult` is JSON in its one text block). */
-function errorBodyOf(result: unknown): { error: string; errorCode: string | undefined } {
+/** The `errorCode` of an error result (the body of `errorResult` is JSON in its one text block), or undefined. */
+function errorCodeOf(result: unknown): string | undefined {
   const first = (result as { content?: Array<{ text?: unknown }> }).content?.[0]?.text
   try {
-    const body = JSON.parse(typeof first === "string" ? first : "") as { error?: unknown; errorCode?: unknown }
-    return { error: typeof body.error === "string" ? body.error : "", errorCode: typeof body.errorCode === "string" ? body.errorCode : undefined }
+    const code = (JSON.parse(typeof first === "string" ? first : "") as { errorCode?: unknown }).errorCode
+    return typeof code === "string" ? code : undefined
   } catch {
-    return { error: typeof first === "string" ? first : "", errorCode: undefined }
+    return undefined
   }
 }
 function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { kind: "changed" } | undefined {
   if ((result as { isError?: boolean } | undefined)?.isError !== true) return undefined
-  const { error, errorCode } = errorBodyOf(result)
-  // The structured code `dispatchAllowlistedAppTool` sets when the decided runner is no longer the one that could run the tool.
-  if (errorCode === "runner_changed") return { kind: "changed" }
-  return { kind: "failed", body: NEEDS_APPROVAL_RE.test(error.trim()) ? NEEDS_APPROVAL_BODY : FAILED_BODY }
+  const code = errorCodeOf(result)
+  // Structured codes set where the refusal is made: the decided runner is no longer the one that could run the tool, or the authorization
+  // (a rule, the call gate, an approval that was not given or could not be asked) stopped the call.
+  if (code === "runner_changed") return { kind: "changed" }
+  return { kind: "failed", body: code === "approval_required" ? NEEDS_APPROVAL_BODY : FAILED_BODY }
 }
 
 async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targetId: string } | { closed: string }> {

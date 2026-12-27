@@ -653,7 +653,7 @@ async function dispatchAllowlistedAppTool(
     // recursively and depend on this shape — don't flatten it here.
     return textResult(result)
   } catch (err) {
-    return errorResult((err instanceof Error ? err.message : String(err)).replace(/^(?!app_tool_call:)/, "app_tool_call: ")) // an imported call's error already starts with the verb's name
+    return errorResult((err instanceof Error ? err.message : String(err)).replace(/^(?!app_tool_call:)/, "app_tool_call: "), deps.unidentifiedCaller !== undefined ? (err as { errorCode?: string }).errorCode : undefined) // only the owner opening reads the code; an imported call's error already starts with the verb's name
   }
 }
 

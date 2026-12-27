@@ -396,6 +396,25 @@ describe("AIP-53 owner opening: what a session key may call", () => {
     })
   })
 
+  it("answers a call the call gate refuses with the code approval_required, set where the refusal is made; a page call's answer carries no code", async () => {
+    await withServer(async base => {
+      installCallGate(createCallGate({
+        loadRules: async (): Promise<LoadedRules> => ({ input: { sealed: parseRulesBlock({ defaults: { rules: { [`app:${NOTES}/note_list`]: "deny" } } }), unsealed: { state: "absent" } }, sealMissing: false }),
+        chainOf: () => ({ agent: {}, launchers: [] }),
+        attestedOperatorOf: () => undefined,
+        findApprovalForCall: () => undefined,
+      }))
+      const key = await openKey(base)
+      const text = await (await call(base, NOTES, key, "note_list")).text()
+      expect(text).toContain("approval_required")
+      expect(text).not.toMatch(/nothing was run|refused by/)
+      // the same refusal for a page call keeps its message and gains no errorCode
+      const page = await performAppToolCall(registry, { appId: NOTES, tool: "note_list", args: {} }, {})
+      expect((page as { isError?: boolean }).isError).toBe(true)
+      expect(JSON.stringify(page)).not.toContain("errorCode")
+    })
+  })
+
   it("judges a host read for the owner's key on the real gate: a deny rule refuses it, no rule lets it run", async () => {
     await withServer(async base => {
       const key = await openKey(base, HOST)

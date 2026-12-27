@@ -47,6 +47,8 @@ export async function runBundledAppTool(
   // The app's own yes may be held for this call only when the app can consume it: its driver takes the token and the session is proved.
   const declaresToken = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV)
   const linkSession = declaresToken && callerSessionId !== undefined && sessionProvedForLaunch(callerSessionId) ? callerSessionId : undefined
+  // Whatever the authorization throws is a refusal or a stop (no yes, no engine, a rule, a timeout): it carries a code, so no caller has to read the text.
+  try {
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
     reachable: reachableNames(approvalContext?.installed, bundledTool.id, approvalContext?.appId ?? ""),
     approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, ...(approvalContext?.callerDenyGrants ? { callerDenyGrants: approvalContext.callerDenyGrants } : {}), ...(approvalContext?.callerInherited ? { callerInherited: approvalContext.callerInherited } : {}),
@@ -56,6 +58,9 @@ export async function runBundledAppTool(
     onGateCall: c => { gateCall = c },
     ...(linkSession !== undefined ? { linkSession, onHeld: (id: string) => { held = id } } : {}),
   })
+  } catch (err) {
+    throw err instanceof Error ? Object.assign(err, { errorCode: "approval_required" as const }) : err
+  }
   // Held for this call and given back if the tool never starts; once it starts, the yes is the call's (or lost).
   let started = false
   try {
