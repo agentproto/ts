@@ -2,6 +2,7 @@
 
 ```text
 agentproto onboard [--yes] [--no-skills] [--skills <slug>] [--agent <name>...]
+                    [--install-agent <slug>...]
 ```
 
 Alias of the onboarding wizard, [`agentproto setup`](./setup.md) with no
@@ -13,6 +14,7 @@ slug. Its original flags keep working, mapped onto the wizard:
 | `--no-skills` | `setup --skip skills`. |
 | `--skills <slug>` | The skills step installs this skill instead of the full pack. A bare slug is accepted — `--skills nested-orchestration` becomes `skill/nested-orchestration`. |
 | `--agent <name>` | MCP registration is limited to these clients; repeatable. Names as in [`install-mcp`](./install-mcp.md): `claude`, `cursor`, `codex`, `claude-desktop`, `aider`, `windsurf`, `hermes`. |
+| `--install-agent <slug>` | `setup --install-agent <slug>` — install this agent harness during the run (repeatable; e.g. `opencode`, `claude-code`, `codex`). |
 
 Exit codes and output are the wizard's — see [`setup.md`](./setup.md).
 

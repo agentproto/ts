@@ -44,12 +44,13 @@ import {
   describeDaemonError,
   DAEMON_ENTRY_PATH,
 } from "./_daemon-helpers.js"
+import { resolveWorkspaceFlag } from "../util/workspace-arg.js"
 import { classifyChatLine } from "./chat.js"
 
 const USAGE = `agentproto chat-tui — pi-tui TUI over a daemon agent session
 
 Usage:
-  agentproto chat-tui <adapter> [--model <id>] [--cwd <dir>] [--workspace <slug>]
+  agentproto chat-tui <adapter> [--model <id>] [--cwd <dir>] [--workspace <slug|path>]
                                 [--label <text>] [--system <text>] [--keep]
 
 Examples:
@@ -611,6 +612,16 @@ export async function runChatTui(args: readonly string[]): Promise<number> {
     return 2
   }
 
+  let workspaceSlug: string | undefined
+  if (values.workspace) {
+    const resolved = await resolveWorkspaceFlag(values.workspace, "chat-tui")
+    if (!resolved.ok) {
+      process.stderr.write(resolved.error + "\n")
+      return 2
+    }
+    workspaceSlug = resolved.slug
+  }
+
   const report = await discoverDaemon()
   if (!report.found) {
     printNoDaemonError(report, "agentproto chat-tui")
@@ -621,7 +632,7 @@ export async function runChatTui(args: readonly string[]): Promise<number> {
   // Spawn the session idle — we drive it turn by turn, so no initial prompt.
   const body: Record<string, string> = { adapter: slug }
   if (values.cwd) body.cwd = resolve(values.cwd)
-  if (values.workspace) body.workspaceSlug = values.workspace
+  if (workspaceSlug) body.workspaceSlug = workspaceSlug
   if (values.model) body.model = values.model
   body.label = values.label ?? "chat-tui"
 

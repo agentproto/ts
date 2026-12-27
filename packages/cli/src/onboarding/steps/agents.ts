@@ -251,7 +251,7 @@ export const agentsStep: OnboardingStep = {
       checks.push({
         id: "agents.none",
         title: "Agent harnesses",
-        status: "missing",
+        status: "warn",
         detail:
           "none installed yet: OpenCode has free models and needs no account, " +
           "Claude Code (`agentproto install claude-code`) uses your Claude login",
@@ -269,31 +269,45 @@ export const agentsStep: OnboardingStep = {
     }
     return checks
   },
-  async plan(checks, ctx, previous) {
+  async plan(checks, ctx, previous, options) {
     const windows = ctx.platform === "win32"
     const daemonRunning = previous.get("daemon")?.some(c => c.id === "daemon.health" && c.status === "ok")
     const claudeMissing = windows && checks.find(c => c.id === "agents.claude-code")?.fix === COMPANION_CLIS["claude-code"]?.install
     const summary = checks.find((c) => c.id === "agents.not-installed" || c.id === "agents.none")
     const notInstalled = stringList(summary?.data?.notInstalled)
     const unresolvable = new Set(stringList(summary?.data?.unresolvable))
+    const requested = new Set(options?.installAgents ?? [])
+    const alreadyUsable = new Set(
+      checks.filter((c) => c.id.startsWith("agents.") && c.status === "ok").map((c) => c.id.slice("agents.".length)),
+    )
     const candidates = catalogByType("agent-cli").filter(
-      (e) => (windows && e.slug === "claude-code" && (claudeMissing || summary?.id === "agents.none")) ||
-        (notInstalled.includes(e.slug) && !unresolvable.has(e.slug)),
+      (e) =>
+        !alreadyUsable.has(e.slug) &&
+        ((windows && e.slug === "claude-code" && (claudeMissing || summary?.id === "agents.none")) ||
+          (notInstalled.includes(e.slug) && !unresolvable.has(e.slug)) ||
+          requested.has(e.slug)),
     )
     if (candidates.length === 0) return []
-    // Nothing pre-selected: an agent is installed only when it is picked, so
-    // `--yes` installs none.
+    // Nothing pre-selected unless `--install-agent` named it: an agent is
+    // installed only when it is picked (or requested), so a plain `--yes`
+    // installs none and tells the next command.
     const choices = candidates.map((e) => {
       const hint = e.slug === "opencode" ? "free models, no account needed" : e.hint
-      return { value: e.slug, label: e.name, ...(hint ? { hint } : {}) }
+      return {
+        value: e.slug,
+        label: e.name,
+        ...(hint ? { hint } : {}),
+        ...(requested.has(e.slug) ? { default: true } : {}),
+      }
     })
+    const wantsRequested = choices.some((c) => c.default)
     return [
       {
         id: "agents.install",
         title: windows && daemonRunning
           ? "Install agent harnesses (Claude Code setup restarts the daemon and stops running sessions)"
           : "Install agent harnesses",
-        default: false,
+        default: wantsRequested,
         choices,
         streamsOutput: true,
         async apply(io, selected = []) {

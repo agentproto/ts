@@ -14,7 +14,7 @@ agentproto sessions [list] [--q <text>] [--exclude-noise] [--label <exact>] [--c
 agentproto sessions --stats[=full] [--verbose] [--json] [--no-color]
                                                    per-session RAM / CPU / process counts
 agentproto sessions board    [--json] [--watch] [--all]
-agentproto sessions start    <adapter> [--cwd <dir>] [--workspace <slug>]
+agentproto sessions start    <adapter> [--cwd <dir>] [--workspace <slug|path>]
                                         [--model <id>] [--base-url <url>]
                                         [--auth subscription|api-key]
                                         [--auth-token <token>]
@@ -35,7 +35,7 @@ agentproto sessions start    <adapter> [--cwd <dir>] [--workspace <slug>]
                                         [--turn-retry <spec>]
                                         [--attach] [--json] [--no-color]
 agentproto sessions terminal [--preset <name>] [-- <argv...>]
-                                           [--cwd <dir>] [--workspace <slug>]
+                                           [--cwd <dir>] [--workspace <slug|path>]
                                            [--slug <slug> (alias: --name)] [--label <text>]
                                            [--cols <n>] [--rows <n>]
                                            [--attach] [--json] [--no-color]
@@ -421,7 +421,7 @@ reattached later.
 | Flag | Purpose |
 |------|---------|
 | `--cwd <dir>` | Adapter working dir (absolute resolved). |
-| `--workspace <slug>` | Registered workspace to bind to (see [`workspace.md`](./workspace.md)). |
+| `--workspace <slug\|path>` | Registered workspace to bind to (see [`workspace.md`](./workspace.md)): its slug, or a path inside it — resolved locally to the workspace slug. |
 | `--model <id>` | Adapter model option. |
 | `--base-url <url>` | Manifest `base_url` option (claude-code/claude-sdk) — injected as `ANTHROPIC_BASE_URL`. |
 | `--auth-token <token>` | Manifest `auth_token` option — injected as `ANTHROPIC_AUTH_TOKEN`. |
@@ -676,7 +676,7 @@ otherwise be eaten by the verb's parser.
 | Flag | Purpose |
 |------|---------|
 | `--cwd <dir>` | Spawn cwd. |
-| `--workspace <slug>` | Registered workspace to bind to. |
+| `--workspace <slug\|path>` | Registered workspace slug, or a path inside one. |
 | `--slug <slug>` | Stable session slug (alphanumeric + `-`); used as an alias for attach/stop/restart. A slug held by a live session gets `-2`, `-3`, …; the handle of a stopped session is reused. |
 | `--name <slug>` | Older alias of `--slug`. Giving both with different values is an error. |
 | `--label <text>` | UI label. |

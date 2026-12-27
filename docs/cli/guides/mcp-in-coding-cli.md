@@ -16,7 +16,7 @@ events, and orchestrate multi-agent swarms — from within its own tool loop.
 
 | Requirement | Details |
 |-------------|---------|
-| Node.js | ≥ 20.9.0 |
+| Node.js | ≥ 22.19.0 |
 | `@agentproto/cli` | `npm i -g @agentproto/cli` |
 | Target CLI installed | Claude Code, Codex, or Hermes — see each section |
 

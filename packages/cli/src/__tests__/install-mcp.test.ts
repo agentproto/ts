@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 // ── mock node:os so homedir() returns a temp dir ─────────────────────────────
 
-const { FAKE_HOME, mockFs, spawnMock } = vi.hoisted(() => ({
+const { FAKE_HOME, mockFs, spawnMock, writtenFiles } = vi.hoisted(() => ({
   FAKE_HOME: { value: "/tmp/fake-home" },
   mockFs: {
     readFile: vi.fn(),
@@ -20,6 +20,7 @@ const { FAKE_HOME, mockFs, spawnMock } = vi.hoisted(() => ({
     mkdir: vi.fn(),
   },
   spawnMock: vi.fn(),
+  writtenFiles: new Map<string, string>(),
 }))
 
 vi.mock("node:os", async importOriginal => {
@@ -93,6 +94,7 @@ import {
   runInstallMcp,
   upsertHermesMcpServer,
   removeHermesMcpServer,
+  inspectMcpRegistration,
 } from "../commands/install-mcp.js"
 
 const helpers = await import("../commands/_daemon-helpers.js")
@@ -118,6 +120,7 @@ function mockFileExists(path: string, content?: string): void {
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
   })
   mockFs.readFile.mockImplementation(async (p: string) => {
+    if (writtenFiles.has(p)) return writtenFiles.get(p)!
     if (p === path && content !== undefined) return content
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
   })
@@ -176,6 +179,7 @@ function mockMultiPath(opts: {
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
   })
   mockFs.readFile.mockImplementation(async (p: string) => {
+    if (writtenFiles.has(p)) return writtenFiles.get(p)!
     if (p in files) return files[p]!
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
   })
@@ -204,11 +208,17 @@ function captureStderr(): { chunks: string[]; restore: () => void } {
 beforeEach(() => {
   FAKE_HOME.value = "/tmp/fake-home"
   vi.clearAllMocks()
-  mockFs.readFile.mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
+  writtenFiles.clear()
+  mockFs.readFile.mockImplementation(async (p: string) => {
+    if (writtenFiles.has(p)) return writtenFiles.get(p)!
+    throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
+  })
   mockFs.access.mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
   mockFs.stat.mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
   mockFs.mkdir.mockResolvedValue(undefined)
-  mockFs.writeFile.mockResolvedValue(undefined)
+  mockFs.writeFile.mockImplementation(async (p: string, data: string) => {
+    writtenFiles.set(p, String(data))
+  })
   mockLoadConfig.mockResolvedValue({ daemon: { port: 18790 } })
   discoverDaemon.mockResolvedValue({
     found: { url: "http://127.0.0.1:18790" },
@@ -631,25 +641,38 @@ describe("runInstallMcp — windsurf", () => {
 describe("runInstallMcp — opencode", () => {
   const opencodeConfigPath = "/tmp/fake-home/.config/opencode/opencode.json"
 
-  it("registers a remote MCP entry at ~/.config/opencode/opencode.json", async () => {
+  it("registers OpenCode 2.6.7's mcp.servers.agentproto entry (and legacy alias) at ~/.config/opencode/opencode.json", async () => {
     mockMultiPath({ dirs: ["/tmp/fake-home/.config/opencode"] })
 
+    const { chunks, restore } = captureStdout()
     const code = await runInstallMcp(["--agent", "opencode", "--yes"])
+    restore()
     expect(code).toBe(0)
 
     const configWrite = mockFs.writeFile.mock.calls.find(c => c[0] === opencodeConfigPath)
     expect(configWrite).toBeDefined()
     const written = JSON.parse(configWrite![1] as string)
+    expect(written.mcp.servers.agentproto).toEqual({ type: "remote", url: "http://127.0.0.1:18790/mcp" })
     expect(written.mcp.agentproto).toEqual({ type: "remote", url: "http://127.0.0.1:18790/mcp" })
+    // The exact command an agent can run to check what OpenCode sees.
+    expect(chunks.join("")).toContain("opencode mcp list")
   })
 
-  it("merges into an existing opencode.json without dropping other keys", async () => {
+  it("inspectMcpRegistration only accepts the canonical mcp.servers path OpenCode 2.x reads", () => {
+    expect(inspectMcpRegistration("opencode", JSON.stringify({ mcp: { agentproto: { type: "remote", url: "http://127.0.0.1:18790/mcp" } } }))).toEqual({ present: false })
+    expect(inspectMcpRegistration("opencode", JSON.stringify({ mcp: { servers: { agentproto: { type: "remote", url: "http://127.0.0.1:18790/mcp" } } } }))).toEqual({ present: true, url: "http://127.0.0.1:18790/mcp" })
+  })
+
+  it("merges into an existing opencode.json without dropping other keys or mcp.servers siblings", async () => {
     mockMultiPath({
       files: {
         [opencodeConfigPath]: JSON.stringify({
           $schema: "https://opencode.ai/config.json",
           provider: { openrouter: { api: "sk-or-v1-existing" } },
-          mcp: { jira: { type: "remote", url: "https://jira.example.com/mcp" } },
+          mcp: {
+            jira: { type: "remote", url: "https://jira.example.com/mcp" },
+            servers: { github: { type: "remote", url: "https://github.example.com/mcp" } },
+          },
         }),
       },
     })
@@ -664,8 +687,24 @@ describe("runInstallMcp — opencode", () => {
     expect(written.$schema).toBe("https://opencode.ai/config.json")
     expect(written.provider.openrouter.api).toBe("sk-or-v1-existing")
     expect(written.mcp.jira).toEqual({ type: "remote", url: "https://jira.example.com/mcp" })
-    // New entry is added alongside the survivors.
-    expect(written.mcp.agentproto).toEqual({ type: "remote", url: "http://127.0.0.1:18790/mcp" })
+    expect(written.mcp.servers.github).toEqual({ type: "remote", url: "https://github.example.com/mcp" })
+    // New entry is added where OpenCode 2.x reads it.
+    expect(written.mcp.servers.agentproto).toEqual({ type: "remote", url: "http://127.0.0.1:18790/mcp" })
+  })
+
+  it("fails the registration when the read-back config lacks mcp.servers.agentproto", async () => {
+    mockMultiPath({ dirs: ["/tmp/fake-home/.config/opencode"] })
+    // Simulate a write that silently loses the canonical entry (only the
+    // legacy alias lands): verification must reject it instead of ✓.
+    mockFs.writeFile.mockImplementation(async (p: string, data: string) => {
+      writtenFiles.set(p, String(data).replace('"servers": {', '"serversDropped": {'))
+    })
+    const { chunks, restore } = captureStdout()
+    const code = await runInstallMcp(["--agent", "opencode", "--yes"])
+    restore()
+    expect(code).toBe(0)
+    expect(chunks.join("")).toContain("✗ OpenCode")
+    expect(chunks.join("")).toContain("mcp.servers.agentproto")
   })
 
   it("is detected when only opencode.jsonc exists (not opencode.json)", async () => {
@@ -687,6 +726,10 @@ describe("runInstallMcp — opencode", () => {
           mcp: {
             jira: { type: "remote", url: "https://jira.example.com/mcp" },
             agentproto: { type: "remote", url: "http://127.0.0.1:18790/mcp" },
+            servers: {
+              agentproto: { type: "remote", url: "http://127.0.0.1:18790/mcp" },
+              other: { type: "remote", url: "https://other.example.com/mcp" },
+            },
           },
         }),
         "/tmp/fake-home/.agentproto/install-state.json": JSON.stringify({
@@ -709,6 +752,8 @@ describe("runInstallMcp — opencode", () => {
     expect(configWrite).toBeDefined()
     const written = JSON.parse(configWrite![1] as string)
     expect(written.mcp.agentproto).toBeUndefined()
+    expect(written.mcp.servers.agentproto).toBeUndefined()
+    expect(written.mcp.servers.other).toEqual({ type: "remote", url: "https://other.example.com/mcp" })
     expect(written.mcp.jira).toEqual({ type: "remote", url: "https://jira.example.com/mcp" })
   })
 })

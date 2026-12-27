@@ -214,6 +214,23 @@ describe("--only / --skip / --json / Next", () => {
     expect(json.applied).toEqual([{ step: "a", action: "a.go", title: "a.go", status: "applied", detail: "done" }])
   })
 
+  it("no agent harness: succeeds and Next names the exact install command", async () => {
+    const noAgent: OnboardingStep = {
+      id: "agents",
+      title: "Agent harnesses",
+      required: true,
+      detect: async () => [
+        { id: "agents.none", title: "Agent harnesses", status: "warn", detail: "none installed yet", fix: "agentproto install opencode" },
+      ],
+    }
+    const s = setup([noAgent])
+    const { code, report } = await runSetupWizard(YES, s.deps)
+    expect(code).toBe(0)
+    expect(report.summary).toMatchObject({ missing: 0, broken: 0 })
+    const next = s.logs.find((l) => l.startsWith("note Next:")) ?? ""
+    expect(next).toContain("agentproto install opencode")
+  })
+
   it("Next links to the Control Center, App Store, and phone setup", async () => {
     const s = setup([])
     await runSetupWizard(YES, s.deps)

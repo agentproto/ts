@@ -98,10 +98,10 @@ describe("agentproto doctor", () => {
           "checks": [
             {
               "data": {
-                "required": ">=20.9.0",
-                "version": "22.1.0",
+                "required": ">=22.19.0",
+                "version": "22.19.0",
               },
-              "detail": "v22.1.0 (>= 20.9.0)",
+              "detail": "v22.19.0 (>= 22.19.0)",
               "id": "preflight.node",
               "status": "ok",
               "title": "Node.js",

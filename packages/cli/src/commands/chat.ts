@@ -31,11 +31,12 @@ import {
   describeDaemonError,
   DAEMON_ENTRY_PATH,
 } from "./_daemon-helpers.js"
+import { resolveWorkspaceFlag } from "../util/workspace-arg.js"
 
 const USAGE = `agentproto chat — interactive REPL on a daemon agent session
 
 Usage:
-  agentproto chat <adapter> [--model <id>] [--cwd <dir>] [--workspace <slug>]
+  agentproto chat <adapter> [--model <id>] [--cwd <dir>] [--workspace <slug|path>]
                             [--label <text>] [--keep] [--no-color]
 
 Examples:
@@ -134,6 +135,16 @@ export async function runChat(args: readonly string[]): Promise<number> {
     return 2
   }
 
+  let workspaceSlug: string | undefined
+  if (values.workspace) {
+    const resolved = await resolveWorkspaceFlag(values.workspace, "chat")
+    if (!resolved.ok) {
+      process.stderr.write(resolved.error + "\n")
+      return 2
+    }
+    workspaceSlug = resolved.slug
+  }
+
   const report = await discoverDaemon()
   if (!report.found) {
     printNoDaemonError(report, "agentproto chat")
@@ -145,7 +156,7 @@ export async function runChat(args: readonly string[]): Promise<number> {
   // Spawn the session idle — we drive it turn by turn, so no initial prompt.
   const body: Record<string, string> = { adapter: slug }
   if (values.cwd) body.cwd = resolve(values.cwd)
-  if (values.workspace) body.workspaceSlug = values.workspace
+  if (workspaceSlug) body.workspaceSlug = workspaceSlug
   if (values.model) body.model = values.model
   body.label = values.label ?? "chat"
 

@@ -11,7 +11,7 @@ import { findKnownBadNodeVersion, KNOWN_BAD_NODE_FIX } from "../../node-version-
 import { pathExists, tildify } from "./_util.js"
 
 /** `engines.node` of `@agentproto/cli`. */
-export const MIN_NODE_VERSION = "20.9.0"
+export const MIN_NODE_VERSION = "22.19.0"
 
 const SUPPORTED_PLATFORMS: readonly NodeJS.Platform[] = ["darwin", "linux"]
 
@@ -35,7 +35,7 @@ function checkNode(ctx: StepContext): StepCheck {
         title: "Node.js",
         status: "broken",
         detail: `v${version} is older than the required ${MIN_NODE_VERSION}`,
-        fix: `install Node.js 20.9 or newer (Node 22 LTS is the known-good choice: https://nodejs.org)`,
+        fix: `install Node.js 22.19 or newer (Node 22 LTS is the known-good choice: https://nodejs.org)`,
         data,
       }
 }

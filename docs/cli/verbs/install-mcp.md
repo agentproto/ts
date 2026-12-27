@@ -26,7 +26,7 @@ never clobber MCP servers you added yourself.
 | `aider` | Aider | stdio | `mcp_servers` in `~/.aider.conf.yml` |
 | `windsurf` | Windsurf | stdio | `~/.codeium/windsurf/mcp_config.json` |
 | `hermes` | Hermes | HTTP | `mcp_servers.agentproto` in `~/.hermes/config.yaml` |
-| `opencode` | OpenCode | HTTP (`remote`) | `mcp.agentproto` in `~/.config/opencode/opencode.json` |
+| `opencode` | OpenCode | HTTP (`remote`) | `mcp.servers.agentproto` in `~/.config/opencode/opencode.json` (plus the legacy `mcp.agentproto` alias) |
 
 An agent counts as detected when its binary is on `PATH` **or** its config
 file/dir exists (windsurf, like cursor, has no relevant CLI binary — detection
@@ -46,12 +46,16 @@ up to `config.yaml.bak` first. If `~/.hermes/config.yaml` doesn't exist yet,
 the step is skipped rather than synthesised: run hermes once, then re-run.
 
 OpenCode is registered as a `"remote"` MCP entry (`{type: "remote", url}`)
-under the top-level `mcp` map of `~/.config/opencode/opencode.json` — a
-merge, never a truncate, so any other config (provider keys, other `mcp`
-entries) survives. OpenCode merges every config source it loads rather than
-picking one exclusively (opencode.ai/docs/config/), so this is written even
-when a hand-maintained `opencode.jsonc` already exists alongside it; the two
-are additive.
+under `mcp.servers.agentproto` in `~/.config/opencode/opencode.json` — the
+path OpenCode 2.x reads (what `opencode mcp add` writes); the legacy
+top-level `mcp.agentproto` alias is written too for older releases. It is a
+merge, never a truncate, so any other config (provider keys, other `mcp` /
+`mcp.servers` entries) survives. OpenCode merges every config source it
+loads rather than picking one exclusively (opencode.ai/docs/config/), so
+this is written even when a hand-maintained `opencode.jsonc` already exists
+alongside it; the two are additive. The config is read back after writing to
+verify `mcp.servers.agentproto` landed; the summary then prints the exact
+`opencode mcp list` check to run after restarting OpenCode.
 
 ## `--app <appId>`: scoped registration for a book/library app
 

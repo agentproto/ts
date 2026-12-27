@@ -131,6 +131,6 @@ when a newer version is published; it prints nothing extra when already
 current or offline. `--version` alone stays instant and offline — safe in
 scripts and CI.
 
-Node ≥ 20.9.0. Optional `node-pty` for terminal sessions —
+Node ≥ 22.19.0. Optional `node-pty` for terminal sessions —
 `npm i -g node-pty` if you want `agentproto sessions terminal` and
 PTY-backed agent attach.

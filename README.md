@@ -58,7 +58,7 @@ The [getting started guide](./docs/cli/getting-started.md) goes on from there,
 including a [first session on a free model](./docs/cli/getting-started.md#try-it-for-free),
 with no account.
 
-With npm instead, you need Node.js 20.9 or newer. `agentproto install <harness>`
+With npm instead, you need Node.js 22.19 or newer. `agentproto install <harness>`
 installs that harness's CLI when missing — `claude-code` when `claude` is
 absent, `opencode` at the version its adapter pins — then the agentproto
 adapter and its ACP bridge; when run interactively it offers to sign you in.
