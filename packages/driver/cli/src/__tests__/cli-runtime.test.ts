@@ -86,6 +86,26 @@ describe("expandArgv", () => {
     ).toEqual([])
   })
 
+  it("drops the value of an absent ${input.X} and keeps a sibling flag literal", () => {
+    // Pinned, not endorsed: a template that spells a flag as its own argument
+    // cannot drop it along with the missing value, so the binary is left with
+    // a bare `--limit`. This stays the behaviour (a token expanded to the
+    // string "undefined" would be worse, and a trailing positional has
+    // nothing to drop with it); `optional()` is the shape that drops the
+    // pair. Documented in the package README under "Absent inputs".
+    expect(expandArgv(["--limit", "${input.limit}"], { input: {}, secrets: {} })).toEqual([
+      "--limit",
+    ])
+  })
+
+  it("optional filter drops the flag and the value together for null or absent", () => {
+    for (const input of [{}, { head: null }]) {
+      expect(
+        expandArgv(["${input.head | optional('--head', input.head)}"], { input, secrets: {} })
+      ).toEqual([])
+    }
+  })
+
   it("supports multi-substitution literals", () => {
     expect(
       expandArgv(["release-${input.version}"], {
@@ -157,6 +177,65 @@ describe("defineCliDriver — end-to-end via runTool", () => {
     await expect(
       runTool({ tool, candidates: [provider], input: {} })
     ).rejects.toMatchObject({ code: "auth_required" })
+  })
+})
+
+describe("defineCliDriver — a failing call explains itself", () => {
+  /** Run `script` as a one-shot node subprocess through the driver, and
+   *  return the error it raised (or null if it unexpectedly resolved). */
+  async function failureOf(script: string): Promise<Error | null> {
+    const tool = defineTool({
+      id: "fail-tool",
+      description: "always fails",
+      inputSchema: z.object({}),
+      outputSchema: z.unknown(),
+    })
+    const provider = defineCliDriver({
+      id: "fail-cli",
+      name: "node -e",
+      description: "x",
+      kind: "cli",
+      bin: process.execPath,
+      output: { exitCodes: { 0: "ok" } },
+      implements: [
+        {
+          tool: "./tools/fail-tool/TOOL.md",
+          version: "^1",
+          metadata: { cli: { argv: ["-e", script] } },
+        },
+      ],
+    })
+    return runTool({ tool, candidates: [provider], input: {} }).then(
+      () => null,
+      (err: Error) => err
+    )
+  }
+
+  it("joins a stdout excerpt when the subprocess leaves stderr empty", async () => {
+    // The reported shape: a binary that writes its diagnosis on stdout and
+    // exits non-zero, so the call used to surface `exit code 3` alone.
+    const err = await failureOf(
+      'process.stdout.write("usage: create --title required"); process.exit(3)'
+    )
+    expect(err?.message).toBe("usage: create --title required")
+  })
+
+  it("bounds that excerpt", async () => {
+    const err = await failureOf('process.stdout.write("x".repeat(5000)); process.exit(1)')
+    expect(err?.message.length).toBeLessThan(700)
+    expect(err?.message).toContain("[truncated, 5000 chars]")
+  })
+
+  it("still prefers stderr when the subprocess writes to both", async () => {
+    const err = await failureOf(
+      'process.stderr.write("fatal: bad ref"); process.stdout.write("noise"); process.exit(1)'
+    )
+    expect(err?.message).toBe("fatal: bad ref")
+  })
+
+  it("keeps the bare exit code when the subprocess says nothing at all", async () => {
+    const err = await failureOf("process.exit(2)")
+    expect(err?.message).toBe("exit code 2")
   })
 })
 

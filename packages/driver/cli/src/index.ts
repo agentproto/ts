@@ -312,6 +312,10 @@ function parseOutput(args: {
 }): unknown {
   const exitCodes = args.output.exitCodes ?? { 0: "ok" }
   const semantic = exitCodes[args.exitCode]
+  // What the failing call has to say for itself: stderr first, its usual
+  // channel, then stdout — a binary that reports "not found" or a usage line
+  // there exits non-zero with nothing on stderr.
+  const detail = args.stderr.trim() || stdoutExcerpt(args.stdout)
 
   if (semantic === "ok" || (args.exitCode === 0 && !semantic)) {
     const format = args.cliMeta.outputFormat ?? args.output.defaultFormat ?? "text"
@@ -329,16 +333,36 @@ function parseOutput(args: {
   }
 
   if (semantic === "auth_required") {
-    throw new CliDriverError("auth_required", args.stderr.trim() || "auth required")
+    throw new CliDriverError("auth_required", detail || "auth required")
   }
   if (semantic === "rate_limited" || semantic === "rate-limited") {
-    throw new CliDriverError("rate_limited", args.stderr.trim() || "rate limited", true)
+    throw new CliDriverError("rate_limited", detail || "rate limited", true)
   }
   throw new CliDriverError(
     semantic ?? "upstream_error",
-    args.stderr.trim() || `exit code ${args.exitCode}`,
+    detail || `exit code ${args.exitCode}`,
     args.exitCode >= 500
   )
+}
+
+/** Ceiling on the `stdout` excerpt carried by an error message: enough for
+ *  the CLI's own diagnosis (a usage line, a JSON error body), never a whole
+ *  dump. */
+const STDOUT_EXCERPT_MAX = 600
+
+/** The subprocess's `stdout`, trimmed and capped, for an error message. A
+ *  failing binary often explains itself there and leaves stderr empty —
+ *  `exit code 3` alone tells neither the caller nor the model what went
+ *  wrong. No secret scrubbing here: this package has none on `stderr`
+ *  either (only `@agentproto/driver-http` redacts, and it is not a
+ *  dependency), so the excerpt is no more revealing than what the driver
+ *  already surfaces. */
+function stdoutExcerpt(stdout: string): string {
+  const trimmed = stdout.trim()
+  if (!trimmed) return ""
+  return trimmed.length > STDOUT_EXCERPT_MAX
+    ? `${trimmed.slice(0, STDOUT_EXCERPT_MAX)}… [truncated, ${trimmed.length} chars]`
+    : trimmed
 }
 
 class CliDriverError extends Error {
