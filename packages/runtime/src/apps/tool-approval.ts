@@ -29,6 +29,14 @@ import { CallGateRefusal, factsOf, installedCallGate, intakeOf, logPass, type Ca
 import type { DeclaredDefault } from "../approvals/rules/types.js"
 import { appToolModeTarget, authorizeToolMode, declaredToolAction, toolModeForApprovalClass, type ToolExecutionMode, type ToolModeResolver } from "../tool-mode/index.js"
 
+/** The error `authorizeAppTool` throws when it stops a call: a rule, the call gate, a missing or refused yes, a timeout, a stop. Callers read the class, never the text. */
+export class ApprovalRefusal extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "ApprovalRefusal"
+  }
+}
+
 export type ToolPolicyDecision = "allow" | "deny" | "approve"
 export type ToolApprovalPolicy = (policy: string, tool: ToolHandle, args: Record<string, unknown>, appId: string) => Promise<ToolPolicyDecision> | ToolPolicyDecision
 
@@ -90,13 +98,13 @@ type AuthorizeOptions = { approvals?: AppToolApprovals; policy?: ToolApprovalPol
 export async function authorizeAppTool(tool: ToolHandle, appId: string, args: Record<string, unknown>, opts: AuthorizeOptions): Promise<void> {
   const launchers = opts.callerSessionId === undefined && opts.origin === undefined ? currentRunLaunchers() : undefined
   if (launchers === undefined || launchers.length === 0) return judgeAppTool(tool, appId, args, opts)
-  if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+  if (opts.signal?.aborted) throw new ApprovalRefusal("approval cancelled; tool was not executed")
   // The names an explicit refusal may use: the tool's real exposed name when the caller knows the installed app (then only it counts).
   const names = opts.reachable ?? reachableNames(undefined, tool.id, appId)
   const now = await launchersNow(launchers)
   for (const l of now.launchers) {
     const refusal = names.map(n => toolDenyRefusal(grantsJudgedFor(l, n, now.mode), n, l.sessionId)).find(r => r !== undefined)
-    if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
+    if (refusal) throw new ApprovalRefusal(`${refusal.reason}; tool was not executed`)
   }
   const units: Array<string | undefined> = launchers.filter(l => l.gone !== true).map(l => l.sessionId)
   const goneId = launchers.find(l => l.gone === true)?.sessionId
@@ -115,12 +123,12 @@ async function judgeAppTool(
   args: Record<string, unknown>,
   opts: AuthorizeOptions,
 ): Promise<void> {
-  if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+  if (opts.signal?.aborted) throw new ApprovalRefusal("approval cancelled; tool was not executed")
   // A tool the session is refused by any name it answers to is refused here, through every door, before any rule is read or any question asked.
   if (opts.callerSessionId !== undefined && ((opts.callerDenyGrants?.length ?? 0) > 0 || opts.callerInherited !== undefined)) {
     const caller = { denyGrants: opts.callerDenyGrants, inherited: opts.callerInherited }
     const refusal = (opts.reachable ?? reachableNames(undefined, tool.id, appId)).map(n => toolDenyRefusal(grantsOfCaller(caller, n, opts.callerSessionId), n, opts.callerSessionId)).find(r => r !== undefined)
-    if (refusal) throw new Error(`${refusal.reason}; tool was not executed`)
+    if (refusal) throw new ApprovalRefusal(`${refusal.reason}; tool was not executed`)
   }
   // A TOOL.md may declare the action it performs; register it (idempotent) so
   // the action gate classifies the call and a user setting can target the id.
@@ -138,7 +146,7 @@ async function judgeAppTool(
   const target = appToolModeTarget(appId, tool.id)
   const agentSession = opts.callerSessionId ?? opts.origin?.rootSessionId
   // An explicit deny verdict from the action gate is final, in every mode: it answers before any rule is read, and no rule or exception lifts it.
-  if (action?.verdict === "deny") throw new Error(`${action.reason}; tool was not executed`)
+  if (action?.verdict === "deny") throw new ApprovalRefusal(`${action.reason}; tool was not executed`)
   // One resolution for every site. No `approvals.rules` block: it says `path` and nothing below changes.
   const gated = await recordingGate(opts.callGate ?? installedCallGate(), opts.onGateCall)?.check({
     site: "app", target, payload,
@@ -160,7 +168,7 @@ async function judgeAppTool(
     : opts.callerSessionId ? { sessionId: opts.callerSessionId } : opts.unidentified !== undefined ? { sessionId: opts.unidentified } : { operator: true }
   if (gated?.kind === "approved") {
     // An approval the agent already holds for this very call (a voluntary request, an exception): used once.
-    if (!opts.approvals) throw new Error("approval engine is not available; tool was not executed")
+    if (!opts.approvals) throw new ApprovalRefusal("approval engine is not available; tool was not executed")
     opts.approvals.consume(gated.id, requester, payload)
     opts.onApproved?.(gated.id, gated.exception)
     return
@@ -209,15 +217,15 @@ async function judgeAppTool(
       if (tool.approval === "auto") return
       if (tool.approval === "on-mutate" && tool.mutates.length === 0) return
       if (tool.approval.startsWith("policy:")) {
-        if (!opts.policy) throw new Error(`approval policy '${tool.approval}' is not configured; tool was not executed`)
+        if (!opts.policy) throw new ApprovalRefusal(`approval policy '${tool.approval}' is not configured; tool was not executed`)
         decision = await opts.policy(tool.approval.slice(7), tool, args, appId)
-        if (opts.signal?.aborted) throw new Error("approval cancelled; tool was not executed")
+        if (opts.signal?.aborted) throw new ApprovalRefusal("approval cancelled; tool was not executed")
         if (decision === "allow") return
-        if (decision !== "approve") throw new Error(`approval policy '${tool.approval}' refused the call; tool was not executed`)
+        if (decision !== "approve") throw new ApprovalRefusal(`approval policy '${tool.approval}' refused the call; tool was not executed`)
       }
     }
   }
-  if (!opts.approvals) throw new Error("approval engine is not available; tool was not executed")
+  if (!opts.approvals) throw new ApprovalRefusal("approval engine is not available; tool was not executed")
   if (gated?.kind === "ask" && opts.linkSession !== undefined && declaresApprovalInput(tool)) {
     // The app already holds a yes for this tool and the call names it: hold it for this call, no second card.
     const held = holdGranted(opts.approvals, { named: args.approvalId, appId, target, sessionId: opts.linkSession, today: { policyRuleIds: gated.open.intake.policyRuleIds, responders: gated.open.facts.responders } })
@@ -225,7 +233,7 @@ async function judgeAppTool(
   }
   // Only a digest of the input is stored, never a copy of secret-bearing arguments (`payload`, above).
   const timeoutMs = opts.timeoutMs === undefined ? 45_000 : opts.timeoutMs
-  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new Error("invalid approval timeout; tool was not executed")
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new ApprovalRefusal("invalid approval timeout; tool was not executed")
   const deadline = Date.now() + timeoutMs
   // Preview redaction uses field names; callers must not put secrets under unrelated names.
   const argsPreview = maskedPreview(args)
@@ -252,10 +260,10 @@ async function judgeAppTool(
     payload,
     expiresAt: new Date(deadline).toISOString(),
   }, requester, { deadline, signal: opts.signal })
-  if (outcome.outcome === "expired") throw new Error("approval timed out; tool was not executed")
-  if (outcome.outcome === "cancelled") throw new Error("approval cancelled; tool was not executed")
-  if (outcome.outcome === "disappeared") throw new Error("approval disappeared; tool was not executed")
-  if (outcome.outcome === "decided" && outcome.status !== "approved") throw new Error(`approval ${outcome.status}; tool was not executed`)
+  if (outcome.outcome === "expired") throw new ApprovalRefusal("approval timed out; tool was not executed")
+  if (outcome.outcome === "cancelled") throw new ApprovalRefusal("approval cancelled; tool was not executed")
+  if (outcome.outcome === "disappeared") throw new ApprovalRefusal("approval disappeared; tool was not executed")
+  if (outcome.outcome === "decided" && outcome.status !== "approved") throw new ApprovalRefusal(`approval ${outcome.status}; tool was not executed`)
   // Recompute the digest from the arguments about to be passed to the driver.
   opts.approvals.consume(outcome.id, requester, { ...payload, inputHash: payloadSha256(args) })
   opts.onApproved?.(outcome.id)

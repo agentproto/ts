@@ -9,12 +9,12 @@ import { driversPassEnv, sessionProvedForLaunch } from "../approvals/app-calls/l
 import { scrubCallTokenError, scrubCallTokens } from "../approvals/app-calls/scrub.js"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
 import { APP_CALL_TOKEN_ENV, mintCallToken, revocationMark, revokedSince } from "../approvals/app-calls/tokens.js"
-import type { GateCall } from "../approvals/call-gate/index.js"
+import { CallGateRefusal, type GateCall } from "../approvals/call-gate/index.js"
 import { APP_DATA_BINDINGS_ENV, resolveToolBindings } from "./data-bindings.js"
 import type { InstalledApp } from "./registry.js"
 import { driverRequestedSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
 import { reachableNames } from "./reachable-names.js"
-import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
+import { ApprovalRefusal, authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 
 /**
  * Run one of the app's OWN bundled TOOL.md contracts through its DRIVER.md
@@ -47,7 +47,7 @@ export async function runBundledAppTool(
   // The app's own yes may be held for this call only when the app can consume it: its driver takes the token and the session is proved.
   const declaresToken = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV)
   const linkSession = declaresToken && callerSessionId !== undefined && sessionProvedForLaunch(callerSessionId) ? callerSessionId : undefined
-  // Whatever the authorization throws is a refusal or a stop (no yes, no engine, a rule, a timeout): it carries a code, so no caller has to read the text.
+  // A refusal or a stop of the authorization (no yes, no engine, a rule, a timeout) carries a code, so no caller has to read the text; any other error does not.
   try {
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
     reachable: reachableNames(approvalContext?.installed, bundledTool.id, approvalContext?.appId ?? ""),
@@ -59,7 +59,7 @@ export async function runBundledAppTool(
     ...(linkSession !== undefined ? { linkSession, onHeld: (id: string) => { held = id } } : {}),
   })
   } catch (err) {
-    throw err instanceof Error ? Object.assign(err, { errorCode: "approval_required" as const }) : err
+    throw err instanceof ApprovalRefusal || err instanceof CallGateRefusal ? Object.assign(err, { errorCode: "approval_required" as const }) : err
   }
   // Held for this call and given back if the tool never starts; once it starts, the yes is the call's (or lost).
   let started = false

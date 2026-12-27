@@ -20,5 +20,8 @@ export async function ownerHostToolRefusal(tool: string, args: Record<string, un
     ...(needsNativeApproval(tool) ? { alwaysAsk: true as const } : {}),
   }
   const verdict = await gate.check(call)
-  return verdict.kind === "pass" ? undefined : verdict.kind === "refuse" ? "host_gate_rule" : "host_gate_needs_approval"
+  // `pass`: a rule allows it. `path`: no rule speaks, the site follows its own path (a host read runs). `refuse`: a rule says no. `ask` and `approved`: a person
+  // would be asked (or an earlier yes would be used): the owner's key never asks and never spends a yes.
+  if (verdict.kind === "pass" || verdict.kind === "path") return undefined
+  return verdict.kind === "refuse" ? "host_gate_rule" : "host_gate_needs_approval"
 }

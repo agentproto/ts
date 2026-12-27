@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { projectAppUrls, projectOwnerResult, projectScheduled, projectSessionRows, stripUrlSecrets } from "../project.js"
+import { scrubUrlsIn, projectAppUrls, projectOwnerResult, projectScheduled, projectSessionRows, stripUrlSecrets } from "../project.js"
 
 describe("owner projections of host reads", () => {
   it("removes the user-info and the query of a URL, and nothing else", () => {
@@ -17,6 +17,15 @@ describe("owner projections of host reads", () => {
     expect(stripUrlSecrets("https://a.example/x,https://u:p@b.example/y?token=1")).toBe("https://a.example/x,https://b.example/y")
     expect(stripUrlSecrets("https://u:p@a.example/x;https://b.example/y?q=1")).toBe("https://a.example/x;https://b.example/y")
     expect(stripUrlSecrets("https://a.example/go?to=https://u:p@b.example/y")).toBe("https://a.example/go")
+  })
+
+  it("cleans an answer of 20 000 URLs in linear time", () => {
+    const text = JSON.stringify({ rows: Array.from({ length: 20_000 }, (_, i) => `https://u:p@h${i}.example/x?token=${i}&page=2`) })
+    const t0 = Date.now()
+    const out = scrubUrlsIn(text)
+    expect(Date.now() - t0).toBeLessThan(2000)
+    expect(out).not.toMatch(/u:p@|token=\d/)
+    expect(out).toContain("https://h19999.example/x?token=[removed]&page=2")
   })
 
   it("app_list / app_catalog: every URL in the answer is cleaned", () => {

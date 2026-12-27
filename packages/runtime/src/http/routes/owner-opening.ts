@@ -299,7 +299,9 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   }
   if (!svc || typeof raw !== "string" || !host.appRegistry) return refuse(401, "owner_key_expired", appId)
   // The cheap form of the key check comes first: a request with no live key for this app never has its body read.
-  if (!svc.keyShape(raw, appId)) return refuse(401, "owner_key_expired", appId)
+  const shape = svc.keyShape(raw, appId)
+  if (shape === "expired") return refuse(401, "owner_key_expired", appId)
+  if (shape === "wrong_app") return refuse(403, "owner_key_wrong_app", appId)
   let body: unknown
   try {
     body = await readBoundedJson(req, MAX_CALL_BODY_BYTES)

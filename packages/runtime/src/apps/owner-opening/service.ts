@@ -96,8 +96,8 @@ export interface OwnerOpening {
   /** The same withdrawal checks for ANOTHER app the key's holder reaches through `ui.crossApp`: switch, listed id, installed, not closed by the owner, `access.remote`, not isolated. */
   checkTargetApp(telegramUserId: string, appId: string): Promise<{ ok: true; appId: string } | { ok: false }>
   audit: OwnerAuditLogger
-  /** The key exists, is not expired and is for this app. Cheap and synchronous: nothing is read from the setting. Used before the body is read. */
-  keyShape(key: string, appId: string): boolean
+  /** The cheap form of the key check, before the body is read: `expired` (unknown or expired), `wrong_app`, or `ok`. Synchronous: nothing is read from the setting. */
+  keyShape(key: string, appId: string): "ok" | "expired" | "wrong_app"
   /** One of the calls a key may run at once (8). Undefined when they are all taken. The returned function gives the slot back; call it once, when the work really ended. */
   takeCallSlot(key: string): (() => void) | undefined
   /** Charges one refused POST to the overall budget; false once it is spent (the route then answers 429 for refusals only). */
@@ -231,7 +231,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     redeem,
     keyShape: (key, appId) => {
       const g = keys.get(key, now())
-      return g !== undefined && sameAppAs(g.appId, appId)
+      return g === undefined ? "expired" : sameAppAs(g.appId, appId) ? "ok" : "wrong_app"
     },
     takeCallSlot: key => {
       const n = running.get(key) ?? 0

@@ -415,6 +415,21 @@ describe("AIP-53 owner opening: what a session key may call", () => {
     })
   })
 
+  it("runs a plain read of the app whether the rules are absent or present but silent (the gate answers `path`, not `pass`)", async () => {
+    await withServer(async base => {
+      const key = await openKey(base)
+      for (const rules of [undefined, { "agentproto/another_tool": "deny" }]) {
+        installCallGate(createCallGate({
+          loadRules: async (): Promise<LoadedRules> => ({ input: { sealed: rules ? parseRulesBlock({ defaults: { rules } }) : { state: "absent" }, unsealed: { state: "absent" } }, sealMissing: false }),
+          chainOf: () => ({ agent: {}, launchers: [] }),
+          attestedOperatorOf: () => undefined,
+          findApprovalForCall: () => undefined,
+        }))
+        expect(await verdict(await call(base, NOTES, key, "note_list"))).toBe("ran:note_list")
+      }
+    })
+  })
+
   it("judges a host read for the owner's key on the real gate: a deny rule refuses it, no rule lets it run", async () => {
     await withServer(async base => {
       const key = await openKey(base, HOST)

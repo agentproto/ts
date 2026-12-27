@@ -7,7 +7,7 @@
 type Json = unknown
 
 const SCHEME_RE = /\b[a-z][a-z0-9+.-]*:\/\//gi
-const STOP_RE = /[\s"'\\<>]/
+const STOP_RE = /[\s"'\\<>]/g
 /** Names of query parameters that carry a credential: they contain one of these words, or are one of these names (`-` and `_` alike, any case). */
 const SECRET_WORDS = /token|secret|signature|password|passwd|credential/i
 const SECRET_NAMES = /^(?:x-amz-)?(?:key|sig|auth|api[-_]?key)$/i
@@ -54,10 +54,10 @@ function scrubAll(text: string, dropQuery: boolean): string {
     const begin = m.index ?? 0
     if (begin < pos) continue
     const bodyStart = begin + m[0].length
-    const stop = text.slice(bodyStart).search(STOP_RE)
-    const terminator = stop === -1 ? text.length : bodyStart + stop
+    STOP_RE.lastIndex = bodyStart
+    const terminator = STOP_RE.exec(text)?.index ?? text.length
     let end = terminator
-    const next = starts.slice(i + 1).find(n => (n.index ?? 0) >= bodyStart)
+    const next = starts[i + 1] // the matches never overlap: the next one starts at or after the end of this scheme
     if (next !== undefined && (next.index ?? 0) < terminator) {
       const inQuery = text.slice(bodyStart, next.index ?? 0).search(/[?#]/) !== -1
       if (!(dropQuery && inQuery)) end = next.index ?? 0
