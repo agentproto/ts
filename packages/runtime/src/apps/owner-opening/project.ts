@@ -100,6 +100,8 @@ export const PROJECTIONS: Readonly<Record<string, (value: Json) => Json>> = {
   app_list: projectAppUrls,
   app_catalog: projectAppUrls,
   session_list: projectSessionRows,
+  // `full` carries each session's whole descriptor.
+  app_status: projectSessionRows,
   cron_list: projectScheduled,
   routine_list: projectScheduled,
 }

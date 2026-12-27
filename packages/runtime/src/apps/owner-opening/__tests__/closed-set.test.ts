@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest"
 
 import { READ_ONLY_NATIVE_TOOLS } from "../../../permissions/default-action-declarations.js"
 import { DAEMON_TOOL_NAMES } from "../../../tools/daemon-tool-names.generated.js"
+import { OWN_APP_READS } from "../own-app.js"
 import { closedHostReason, CLOSED_HOST_TOOLS, hostReadArgs, hostReadArgsProblem, NOT_OPENED_YET, OPEN_HOST_READS, OPEN_READ_ARGS, OWNER_DATA_PLANE_TOOLS } from "../closed-set.js"
 
 describe("the host reads that are open to an owner's key", () => {
   // Frozen on purpose: a new host read must be classified by hand, in `closed-set.ts`, after reading what it returns. Adding a name here is that decision.
   it("is exactly this list", () => {
     expect([...OPEN_HOST_READS].sort()).toEqual([
-      "activities_list", "adapter_list", "adapter_models", "app_catalog", "app_data_list", "app_data_read", "app_list", "app_state_get", "app_state_list",
+      "activities_list", "adapter_list", "adapter_models", "agent_output", "app_catalog", "app_data_list", "app_data_read", "app_list", "app_session_events", "app_state_get", "app_state_list", "app_status",
       "catalog_models", "catalog_provider_models", "cron_list", "daemon_health", "harness_capabilities", "harness_list", "harness_models", "harness_preset_list",
-      "host_load", "routine_list", "session_list", "task_list", "tool_help", "usage_rollup", "user_preset_list", "workflow_list",
+      "host_load", "routine_list", "session_artifact_list", "session_list", "task_list", "tool_help", "usage_rollup", "user_preset_list", "workflow_artifact_get", "workflow_list", "workflow_status",
     ])
   })
 
@@ -57,10 +58,14 @@ describe("the closed set", () => {
     }
     const notOpened = NOT_OPENED_YET.map(e => e.tool)
     for (const name of ["conversation_read", "session_evidence", "session_usage", "session_context_status", "session_capabilities", "session_queue_list", "agent_sessions_list", "cron_get"]) expect(notOpened, name).toContain(name)
-    // opened for the route's own app only, in a second change
-    for (const name of ["app_status", "workflow_status", "workflow_artifact_get", "agent_output", "app_session_events", "app_session_tree", "session_artifact_list"]) expect(notOpened, name).toContain(name)
+    // takes no id and lists every session of the host: nothing ties it to the route's app
+    expect(notOpened).toContain("app_session_tree")
     // the reads the screens use are not closed by rule 8
     for (const name of ["session_list", "task_list", "app_list", "usage_rollup", "cron_list"]) expect(closedHostReason(name), name).toBeUndefined()
+  })
+
+  it("opens the reads of one run or session only through `OWN_APP_READS`, and every one of them is open", () => {
+    for (const name of Object.keys(OWN_APP_READS)) expect(OPEN_HOST_READS, name).toContain(name)
   })
 
   it("lists the allowed arguments of every list read it opens, in the same file", () => {

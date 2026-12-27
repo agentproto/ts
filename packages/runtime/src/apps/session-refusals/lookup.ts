@@ -125,7 +125,7 @@ export function appChainOf(sessionId: string): AppChain {
 }
 
 /** The gateway where this app is installed: a session that is only starting is in no registry yet. */
-function sourceWith(appId: string): AppSessionSource | undefined {
+export function sourceWith(appId: string): AppSessionSource | undefined {
   for (const ref of sources) {
     const source = ref.deref()
     if (source?.isInstalled(appId)) return source

@@ -12,6 +12,7 @@
  * no field carries a credential, a token, an env value, a signed or tokenised link, or a host file read by a path the caller chooses, and each
  * takes only the arguments of `OPEN_READ_ARGS`. Some open reads describe the whole host, not only the app (the lists of apps, sessions, tasks,
  * workflows, schedules and activities): rule 8 does not close them, and what the owner reads there is what the host's agents wrote or did.
+ * The reads of one run or one session are the exception: they are open only for the route's own app (`own-app.ts`).
  *
  * A host read that rule 8 does not close and that is not open stays closed, in its own group, `NOT_OPENED_YET`: it is not "closed by rule 8",
  * it simply has not been opened. `closed-set.test.ts` freezes the open list and fails for a host read in none of the three lists.
@@ -39,6 +40,13 @@ export const OPEN_HOST_READS: readonly string[] = [
   "usage_rollup",
   "catalog_provider_models",
   "user_preset_list",
+  // The reads of one run or one session of the route's own app (see `OWN_APP_READS`).
+  "app_status",
+  "workflow_status",
+  "workflow_artifact_get",
+  "agent_output",
+  "app_session_events",
+  "session_artifact_list",
   // The data plane of the app itself: the route's app id is forced on each (a value naming another app is refused).
   "app_data_list",
   "app_data_read",
@@ -91,6 +99,13 @@ export const OPEN_READ_ARGS: Readonly<Record<string, readonly string[]>> = {
   catalog_models: ["harness", "adapter", "vendor", "route", "runnableOnly", "limit", "cursor", "fields"],
   harness_capabilities: ["harness", "adapter"],
   harness_preset_list: ["harnessSlug"],
+  // The run or session of the route's OWN app only (`own-app.ts`): the id must belong to the app by the host's own record.
+  app_status: ["appRunId", "full"],
+  workflow_status: ["runId", "full"],
+  workflow_artifact_get: ["runId", "key"],
+  agent_output: ["sessionId", "lastN", "clean"],
+  app_session_events: ["sessionId", "since", "limit"],
+  session_artifact_list: ["sessionId"],
   // Status and help: `appPageCalls` adds counters only; `fresh` and `budgetMs` of host_load make the host sample again and are not allowed.
   daemon_health: ["appPageCalls"],
   host_load: ["detail"],
@@ -213,8 +228,8 @@ export const NOT_OPENED_YET: readonly ClosedEntry[] = group("not opened yet", [
   "session_artifact_get", "session_commands", "session_follows", "session_gc_status", "session_labels", "session_recap", "session_search", "session_stats",
   "session_transcript", "session_tree", "session_wrapup_status", "summarize_session", "tool_calls_list", "transcript_read", "transcript_search",
   "workspace_brain_status",
-  // Opened only for the run or session of the route's own app (a second change, once the host's record of which app a run or a session belongs to is read).
-  "app_status", "workflow_status", "workflow_artifact_get", "app_session_events", "app_session_tree", "session_artifact_list", "agent_output",
+  // Takes no id and lists every session of the host: nothing ties it to the route's app.
+  "app_session_tree",
   // Not opened yet: what they return has not been judged field by field.
   "app_modules", "conversation_read", "session_evidence", "session_usage", "session_context_status", "session_capabilities", "session_queue_list", "agent_sessions_list", "cron_get",
 ])

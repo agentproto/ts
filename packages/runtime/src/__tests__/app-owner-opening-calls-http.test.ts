@@ -161,7 +161,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       ] },
     })
     await install(BADPAGE, [], { ui: ui(["daemon_health"], { remote: { page: "a%2fb" } }) })
-    await install(HOST, [], { ui: ui(["app_data_read", "app_data_list", "app_state_get", "daemon_health", "session_list", "memory_read", "config_set", "file_read", "agent_output", "usage_rollup"]) })
+    await install(HOST, [], { ui: ui(["app_data_read", "app_data_list", "app_state_get", "daemon_health", "session_list", "memory_read", "config_set", "file_read", "agent_output", "workflow_status", "app_session_tree", "usage_rollup"]) })
     const sessions = createSessionsRegistry({ persist: false, spawnPty: fakePtyFactory() })
     const port = await freePort()
     const opts: RuntimeHttpServerOptions = {
@@ -262,7 +262,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
   it("closes the host's own tools that are not open reads, and the closed set, over a table", async () => {
     await withServer(async base => {
       const key = await openKey(base, HOST)
-      for (const tool of ["memory_read", "config_set", "file_read", "agent_output"]) expect(await verdict(await call(base, HOST, key, tool)), tool).toBe("host_only")
+      for (const tool of ["memory_read", "config_set", "file_read", "app_session_tree"]) expect(await verdict(await call(base, HOST, key, tool)), tool).toBe("host_only")
       // open reads of the screens, and the arguments that close them
       expect((await call(base, HOST, key, "daemon_health")).status).toBe(200)
       expect((await call(base, HOST, key, "session_list", { limit: 5 })).status).toBe(200)
@@ -343,6 +343,17 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       const res = await call(base, HOST, key, "daemon_health")
       expect(res.status).toBe(502)
       expect(await res.json()).toEqual({ ok: false, error: "result_too_large" })
+    })
+  })
+
+  it("opens the read of a run or a session only for the route's own app: an unknown id, or one of no app, is host_only", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      expect(await verdict(await call(base, HOST, key, "agent_output", { sessionId: "sess_unknown" }))).toBe("host_only")
+      expect(await verdict(await call(base, HOST, key, "workflow_status", { runId: "run_unknown" }))).toBe("host_only")
+      expect(await verdict(await call(base, HOST, key, "agent_output", {}))).toBe("host_only")
+      expect(audit.some(e => e.reason === "host_only:not_own_app")).toBe(true)
+      expect(dispatched).toEqual([])
     })
   })
 

@@ -112,7 +112,7 @@ describe("decideOwnerTool: one row per rule", () => {
     for (const kind of ["terminal", "command", "external"]) expect(reasonOf(decideOwnerTool(f, "session_list", { kind })), kind).toBe("host_read_args")
     expect(reasonOf(decideOwnerTool(f, "session_list", { kind: "command" }))).toBe("host_read_args")
     expect(reasonOf(decideOwnerTool(f, "memory_read", {}))).toBe("host_tool_not_open")
-    expect(reasonOf(decideOwnerTool(f, "agent_output", {}))).toBe("host_tool_not_open")
+    expect(decideOwnerTool(f, "agent_output", { sessionId: "s" })).toMatchObject({ open: true, runner: "host" }) // whose session it is, is the route's check (own-app.ts)
     expect(decideOwnerTool(f, "session_list", { full: true })).toEqual({ open: true, runner: "host", tool: "session_list", args: { kind: "agent-cli" } })
     expect(reasonOf(decideOwnerTool(f, "session_list", { includeCommands: true }))).toBe("host_read_args")
     expect(reasonOf(decideOwnerTool(f, "config_set", {}))).toBe("closed_set")

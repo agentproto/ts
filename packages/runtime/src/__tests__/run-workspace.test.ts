@@ -14,7 +14,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs"
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -220,6 +220,15 @@ steps:
       // Fetchable.
       const fetched = await runner.readArtifact(runA.runId, "brief")
       expect(fetched).toMatchObject({ ok: true, content: Buffer.from("https://example.com/pricing-a"), truncated: false })
+
+      // Containment: an artifact file turned into a link to a file outside the workspace is not served.
+      const outside = join(tmpDir, "outside-secret.txt") // tmpDir holds runsRoot, so it is outside every run workspace
+      writeFileSync(outside, "secret")
+      rmSync(artifactFileA)
+      symlinkSync(outside, artifactFileA)
+      expect(await runner.readArtifact(runA.runId, "brief")).toMatchObject({ ok: false, error: "artifact_not_found" })
+      rmSync(artifactFileA)
+      writeFileSync(artifactFileA, "https://example.com/pricing-a")
 
       // Explicit publish, no `to` — defaults from outputsFiles.brief.path.
       const published = await runner.publish(runB.runId, { artifactKey: "brief" })

@@ -15,6 +15,7 @@ import { decideOwnerCrossAppTool, decideOwnerTool, type OwnerDecision } from "..
 import { ownerAppFacts } from "../../apps/owner-opening/facts.js"
 import { projectOwnerResult, scrubUrlsIn } from "../../apps/owner-opening/project.js"
 import { OWNER_DATA_PLANE_TOOLS } from "../../apps/owner-opening/closed-set.js"
+import { ownAppProblem } from "../../apps/owner-opening/own-app.js"
 import { ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import type { OwnerOpening } from "../../apps/owner-opening/service.js"
 import type { AppRegistry } from "../../apps/registry.js"
@@ -113,6 +114,9 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
   const cross = targetId !== call.appId
   // A host tool is judged for this caller before it runs: deny rules and the action gate apply, and a call that would ask for a yes is refused.
   if (decision.runner === "host") {
+    // A read of one run or one session is open only when the host's own record ties it to the route's app.
+    const notOwn = ownAppProblem(decision.tool, decision.args, call.appId)
+    if (notOwn !== undefined) return { kind: "closed", reason: notOwn, tool: call.tool }
     const refusal = await ownerHostToolRefusal(decision.tool, decision.args, `owner-opening:${call.telegramUserId}`)
     if (refusal !== undefined) return { kind: "closed", reason: refusal, tool: call.tool }
   }
