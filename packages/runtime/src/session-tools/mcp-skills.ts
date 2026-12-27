@@ -4,7 +4,7 @@ import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecre
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, SKILL_FILE, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, readBundleRows, BundleValidationError, type Bundle } from "../bundles.js"
-import { aip53SkillFilter, createSkillsCatalog, skillUri, type ServedSkillView } from "../mcp-modern/skills.js"
+import { aip53SkillFilter, createSkillsCatalog, skillUri } from "../mcp-modern/skills.js"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { denyGrantsWithInherited } from "../tools/tool-deny-gate.js"
 import type { ProxyToolDescriptor } from "../mcp/proxy.js"
@@ -404,10 +404,11 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
       }
       try {
         // A refused skill fails here, with the absent skill's own message.
-        // `get` is the MCP method, so its result is a plain record.
-        const view = (await catalog.get({ uri: skillUri(input.name, SKILL_FILE) })) as { skill: ServedSkillView }
+        // `skillView` is the catalog's typed read: `get` answers a plain
+        // record because it is the MCP method.
+        const view = await catalog.skillView(input.name)
         const file = await catalog.read(new URL(skillUri(input.name, relative)))
-        const name = view.skill.frontmatter.name
+        const name = view.frontmatter.name
         // What was read is what was asked for: never a file the URL rewrote.
         if (file.uri !== skillUri(name, relative)) {
           return {
@@ -429,11 +430,11 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
               type: "text",
               text: JSON.stringify({
                 name,
-                description: view.skill.frontmatter.description,
+                description: view.frontmatter.description,
                 text: "text" in file ? file.text : "",
                 // The annex files, addressed the way `path` expects them.
-                files: view.skill.resources
-                  .filter(resource => resource.uri !== view.skill.uri)
+                files: view.resources
+                  .filter(resource => resource.uri !== view.uri)
                   .map(resource => ({
                     path: resource.uri
                       .slice(prefix.length)

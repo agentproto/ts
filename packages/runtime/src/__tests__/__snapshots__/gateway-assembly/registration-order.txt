@@ -41,6 +41,7 @@ registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > regi
 registerSessionTools > registerMcpSkillsTools: mcp_imported_call
 registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > registerBuiltinTool: bundle_list
 registerSessionTools > registerMcpSkillsTools: bundle_create, bundle_update, bundle_delete
+registerSessionTools > registerCapabilityTools: capability_discover
 registerSessionTools > registerTreeQueueTools: session_tree
 registerSessionTools > registerTreeQueueTools > registerPaginatedListTool > registerBuiltinTool: session_queue_list
 registerSessionTools > registerTreeQueueTools: session_queue_promote, session_queue_deliver, session_queue_drop, session_bg_task_tail
