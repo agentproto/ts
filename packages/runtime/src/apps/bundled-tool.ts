@@ -31,7 +31,7 @@ export async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
+  approvalContext?: { unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   // Taken before the first await: a session that retires while the manifest loads or the approval is awaited
   // must not be handed a token afterwards.
@@ -51,6 +51,7 @@ export async function runBundledAppTool(
     reachable: reachableNames(approvalContext?.installed, bundledTool.id, approvalContext?.appId ?? ""),
     approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, ...(approvalContext?.callerDenyGrants ? { callerDenyGrants: approvalContext.callerDenyGrants } : {}), ...(approvalContext?.callerInherited ? { callerInherited: approvalContext.callerInherited } : {}),
     signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
+    ...(approvalContext?.unidentified !== undefined ? { unidentified: approvalContext.unidentified } : {}),
     onApproved: (id, exception) => { approvalId = id; lifted = exception },
     onGateCall: c => { gateCall = c },
     ...(linkSession !== undefined ? { linkSession, onHeld: (id: string) => { held = id } } : {}),

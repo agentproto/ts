@@ -14,6 +14,7 @@ import { join } from "node:path"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import type { AppRegistry, InstalledApp } from "./registry.js"
 import type { PerformInstallOptions, performInstall } from "./tools.js"
+import { ownerOpensNote } from "./install/owner-opens.js"
 
 type InstallResult = Awaited<ReturnType<typeof performInstall>>
 export type LocalInstaller = (dir: string, opts: PerformInstallOptions) => Promise<InstallResult>
@@ -150,6 +151,9 @@ export async function resyncLocalApp(
     })
     if (!result.ok) return { ok: false, error: `app_resync: ${result.error}` }
     const importBinding = await bindImports(result.record)
+    const ownerOpens = ownerOpensNote(app, result.record)
+    // An update that opens one more tool to the owner says so, here and in the answer (the startup pass has no one to answer to).
+    if (ownerOpens.ownerOpensAdded !== undefined) console.warn(`app_resync: ${app.appId}: this update opens more tools to the owner from a messaging client (ui.remote.open): ${ownerOpens.ownerOpensAdded.join(", ")}.`)
     return {
       ok: true,
       payload: {
@@ -160,6 +164,7 @@ export async function resyncLocalApp(
         ...(result.unmetRequires !== undefined ? { unmetRequires: result.unmetRequires } : {}),
         ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
         ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}),
+        ...ownerOpens,
       },
     }
   } catch (err) {

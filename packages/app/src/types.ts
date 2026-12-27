@@ -118,6 +118,19 @@ export interface AppCrossAppDeclaration {
 }
 
 /**
+ * What the owner may do with this app from a messaging client (AIP-53, "Owner opening from a messaging client"). Absent, the owner
+ * reaches the reads of the app and nothing else. Closed block: no other key.
+ */
+export interface AppUiRemote {
+  /** Writes this app opens to the owner. Each is in `ui.tools`, outside the host's closed set, with no approval, a trivial cost and a risk level of at most 1. */
+  readonly open?: readonly string[]
+  /** Reads this app closes to the owner. Wins over `open`. */
+  readonly close?: readonly string[]
+  /** The landing sub-path when the address names none: plain segments, no `..`, no query, no fragment. */
+  readonly page?: string
+}
+
+/**
  * A single HTML surface an app ships alongside its agents — the artifact a
  * host renders (e.g. an embedded panel). `html` is the full document; `emit`
  * writes it to `.agentproto/ui/index.html` rather than inlining it into the
@@ -183,6 +196,8 @@ export interface AppUiDefinition {
    * a screen cannot target another app.
    */
   readonly crossApp?: readonly AppCrossAppDeclaration[]
+  /** What the owner may do from a messaging client; see {@link AppUiRemote}. */
+  readonly remote?: AppUiRemote
   readonly csp?: {
     readonly connectDomains?: readonly string[]
     readonly resourceDomains?: readonly string[]

@@ -158,6 +158,7 @@ export async function emitApp(app: EmitInput, dir: string): Promise<EmittedApp> 
       ...(app.ui.port !== undefined ? { port: app.ui.port } : {}),
       ...(app.ui.hidden !== undefined ? { hidden: app.ui.hidden } : {}),
       ...(app.ui.crossApp !== undefined ? { crossApp: app.ui.crossApp } : {}),
+      ...(app.ui.remote !== undefined ? { remote: app.ui.remote } : {}),
       ...(app.ui.csp !== undefined ? { csp: app.ui.csp } : {}),
       ...(app.ui.build !== undefined ? { build: app.ui.build } : {}),
       ...(app.ui.install !== undefined ? { install: app.ui.install } : {}),

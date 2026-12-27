@@ -129,6 +129,7 @@ export type {
   WorkspaceInput,
   AppUiDefinition,
   AppCrossAppDeclaration,
+  AppUiRemote,
   AppUiBuildConfig,
   AppUiInstall,
   AppUiInstallIcon,

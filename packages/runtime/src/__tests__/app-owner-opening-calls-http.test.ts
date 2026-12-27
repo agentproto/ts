@@ -1,0 +1,340 @@
+/**
+ * AIP-53 owner opening, what a session key may call (rules 7 to 11 and 13), over the real HTTP surface: the same route and dispatch as a page call.
+ * Apps are installed with real TOOL.md cards and a small CLI driver, so a call that is open really runs through `runBundledAppTool`.
+ */
+
+import { afterEach, describe, expect, it } from "vitest"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import matter from "gray-matter"
+import { createMcpServer } from "@agentproto/mcp-server"
+
+import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
+import { createRuntimeEvents } from "../events.js"
+import { createSessionsRegistry } from "../sessions/sessions.js"
+import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
+import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
+import type { ConversationStore } from "../conversations/conversations.js"
+import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import type { OwnerAuditEntry } from "../apps/owner-opening/service.js"
+import type { OwnerOpeningSetting } from "../apps/owner-opening/settings.js"
+import { newTestTelegramKeys, proofFields, signProof } from "./helpers/telegram-ed25519-fixture.js"
+
+const BOT = "7000000001"
+const OWNER = "42"
+const NOTES = "@acme/notes"
+const LEDGER = "@acme/ledger"
+const HOST = "@acme/hostview"
+const FORWARDED = { "x-forwarded-for": "203.0.113.7" }
+const keys = newTestTelegramKeys()
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as AddressInfo).port
+      srv.close(() => resolve(port))
+    })
+  })
+}
+const noopConversations = (): ConversationStore => ({ async open() {}, async appendTurn() {}, async read() { return { meta: {} as never, turns: [] } }, async list() { return [] }, pathFor: (id: string) => id })
+const noopHeartbeat = (): HeartbeatRunner => ({ start() {}, stop() {}, async fireNow() {} })
+async function mcpServerFactory() { return (await createMcpServer({ specs: [], name: "main", version: "0" })).server }
+const fakePtyFactory = (): PtyFactory => (): PtyProcess => ({ pid: 1, write: () => {}, resize: () => {}, kill: () => {}, onData: () => {}, onExit: () => {} })
+
+const on = (over: Partial<Extract<OwnerOpeningSetting, { state: "on" }>> = {}): OwnerOpeningSetting => ({ state: "on", telegramIds: [OWNER], telegramBotIds: [BOT], closedApps: [], ...over })
+let seq = 0
+const proof = (): string => signProof({ ...proofFields({ userId: 42 }), query_id: `calls${++seq}` }, BOT, keys)
+
+interface Card { id: string; approval?: string; risk?: number; cost?: string; mutates?: string[] }
+const READ: Omit<Card, "id"> = { approval: "auto", risk: 0, cost: "trivial", mutates: [] }
+const WRITE: Omit<Card, "id"> = { approval: "auto", risk: 1, cost: "trivial", mutates: ["notes"] }
+
+/** Writes the TOOL.md of each card and one driver that implements them all (it prints which tool ran). */
+async function writeCards(dir: string, cards: Card[]): Promise<void> {
+  for (const c of cards) {
+    const toolPath = join(dir, ".agentproto", "tools", c.id, "TOOL.md")
+    await mkdir(join(toolPath, ".."), { recursive: true })
+    await writeFile(
+      toolPath,
+      matter.stringify("", {
+        schema: "agentproto/tool/v1", id: c.id, name: c.id, description: `The ${c.id} tool.`, version: "1.0.0",
+        approval: c.approval ?? "auto", risk_level: c.risk ?? 0, cost_class: c.cost ?? "trivial", mutates: c.mutates ?? [],
+        inputs: { type: "object", properties: {} },
+        outputs: { type: "object", required: ["ran"], properties: { ran: { type: "string" } } },
+      }),
+      "utf8",
+    )
+  }
+  if (cards.length === 0) return
+  const driverPath = join(dir, ".agentproto", "drivers", "echo-cli", "DRIVER.md")
+  await mkdir(join(driverPath, ".."), { recursive: true })
+  await writeFile(
+    driverPath,
+    matter.stringify("", {
+      schema: "agentproto/driver/v1", id: "echo-cli", name: "Echo driver", description: "Prints the tool that ran.", version: "1.0.0", kind: "cli",
+      implements: cards.map(c => ({ tool: c.id, version: "*", metadata: { cli: { argv: ["-e", `console.log(JSON.stringify({ ran: ${JSON.stringify(c.id)} }))`], outputFormat: "json" } } })),
+      metadata: { cli: { bin: process.execPath, sandbox: { env: { pass: [] } } } },
+    }),
+    "utf8",
+  )
+}
+
+describe("AIP-53 owner opening: what a session key may call", () => {
+  const roots: string[] = []
+  let registry: AppRegistry
+  const setting: { value: OwnerOpeningSetting } = { value: on() }
+  let audit: OwnerAuditEntry[]
+  let dispatched: Array<{ tool: string; args: Record<string, unknown> }>
+  let big = false
+
+  afterEach(async () => {
+    for (const d of roots.splice(0)) await rm(d, { recursive: true, force: true })
+  })
+
+  async function install(appId: string, cards: Card[], rec: Record<string, unknown>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-owner-calls-"))
+    roots.push(dir)
+    await writeFile(join(dir, "ui.html"), "<!doctype html><html><body>app</body></html>")
+    await writeCards(dir, cards)
+    const ui = rec.ui as { path: string } | undefined
+    registry.upsertApp({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ...rec, ...(ui ? { ui: { ...ui, path: join(dir, ui.path) } } : {}) } as never)
+  }
+
+  async function withServer(fn: (base: string) => Promise<void>, notesExtra: Record<string, unknown> = {}): Promise<void> {
+    setting.value = on()
+    audit = []
+    dispatched = []
+    big = false
+    registry = createAppRegistry()
+    const ui = (tools: string[], extra: Record<string, unknown> = {}) => ({ path: "ui.html", tools, ...extra })
+    await install(NOTES, [
+      { id: "note_list", ...READ },
+      { id: "note_pin", ...WRITE },
+      { id: "note_risky", ...READ, risk: 2 },
+      { id: "note_metered", ...READ, cost: "metered" },
+      { id: "note_contradict", ...READ, approval: "always" },
+      { id: "note_closed", ...READ },
+      { id: "note_unlisted", ...READ },
+      { id: "adapter_list", ...READ },
+      { id: "harness_list", ...READ, risk: 2 },
+    ], {
+      ui: ui(["note_list", "note_pin", "note_risky", "note_metered", "note_contradict", "note_closed", "adapter_list", "harness_list", "config_set", "app_data_read", "daemon_health"], {
+        crossApp: [{ app: LEDGER, tools: ["ledger_read", "ledger_post", "ledger_secret"] }],
+        remote: { open: ["note_pin", "config_set"], close: ["note_closed"] },
+      }),
+      exposes: { agents: [], workflows: [], prefix: "notes", tools: [
+        { id: "note_list", access: "read", description: "Lists notes." },
+        { id: "note_contradict", access: "read", description: "Says read, but its card asks for approval." },
+        { id: "note_unlisted", access: "read", description: "Not in ui.tools." },
+      ] },
+      ...notesExtra,
+    })
+    await install(LEDGER, [
+      { id: "ledger_read", ...READ },
+      { id: "ledger_post", ...WRITE },
+      { id: "ledger_secret", ...READ, approval: "always" },
+    ], {
+      ui: ui(["ledger_post"]),
+      exposes: { agents: [], workflows: [], prefix: "ledger", tools: [
+        { id: "ledger_read", access: "read", description: "Reads the ledger." },
+        { id: "ledger_post", access: "write", description: "Posts to the ledger." },
+        { id: "ledger_secret", access: "read", description: "Says read, but its card asks for approval." },
+      ] },
+    })
+    await install(HOST, [], { ui: ui(["app_data_read", "app_data_list", "app_state_get", "daemon_health", "session_list", "config_set", "file_read"]) })
+    const sessions = createSessionsRegistry({ persist: false, spawnPty: fakePtyFactory() })
+    const port = await freePort()
+    const opts: RuntimeHttpServerOptions = {
+      port,
+      auth: { mode: "bearer", token: "tunnel-bearer-secret" },
+      mcpServerFactory,
+      conversations: noopConversations(),
+      events: createRuntimeEvents(),
+      heartbeat: noopHeartbeat(),
+      meta: { workspace: process.cwd(), registered: [] },
+      sessions,
+      resolveAgentAdapter: (async () => { throw new Error("not used") }) as never,
+      ptyEnabled: true,
+      appRegistry: registry,
+      appToolCallDeps: { dispatchTool: async (tool: string, args: Record<string, unknown>) => { dispatched.push({ tool, args }); return big ? { blob: "x".repeat(3 * 1024 * 1024) } : { ok: true } } },
+      ownerOpening: { readSetting: async () => setting.value, telegramPublicKey: keys.publicKey, audit: e => audit.push(e), postLimits: { perClient: 1000, refusedOverall: 100000 } },
+    }
+    const http = await startHttpServer(opts)
+    try {
+      await fn(`http://127.0.0.1:${port}`)
+    } finally {
+      await http.stop()
+      sessions.shutdown()
+    }
+  }
+
+  const post = (base: string, path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { ...FORWARDED, origin: base, "content-type": "application/json" }, body: JSON.stringify(body) })
+  async function openKey(base: string, app = NOTES): Promise<string> {
+    const ex = (await (await post(base, `/apps/${app}/open/telegram/exchange`, { initData: proof() })).json()) as { code: string }
+    return ((await (await post(base, `/apps/${app}/open/telegram/key`, { code: ex.code })).json()) as { key: string }).key
+  }
+  const call = (base: string, app: string, key: string, tool: string, args: Record<string, unknown> = {}, query = "") =>
+    fetch(`${base}/apps/${app}/tool-call${query}`, {
+      method: "POST",
+      headers: { ...FORWARDED, "content-type": "application/json", "x-agentproto-owner-key": key },
+      body: JSON.stringify({ tool, args }),
+    })
+  const crossQuery = `?crossApp=${encodeURIComponent(LEDGER)}`
+  async function verdict(res: Response): Promise<string> {
+    const text = await res.text()
+    if (res.status === 403) return (JSON.parse(text) as { error: string }).error
+    return res.status === 200 ? `ran:${(/\\"ran\\":\\"([a-z_]+)\\"/.exec(text) ?? [])[1] ?? text.slice(0, 120)}` : `${res.status}:${text.slice(0, 120)}`
+  }
+
+  it("runs a read of the app through the page path: its card says read, so the driver runs", async () => {
+    await withServer(async base => {
+      const key = await openKey(base)
+      expect(await verdict(await call(base, NOTES, key, "note_list"))).toBe("ran:note_list")
+      expect(dispatched).toEqual([])
+    })
+  })
+
+  it("refuses with host_only a tool that is not a read, whatever exposes says, and says nothing else", async () => {
+    await withServer(async base => {
+      const key = await openKey(base)
+      for (const tool of ["note_risky", "note_metered", "note_contradict", "note_unlisted", "nope", "app_link_mint"]) {
+        const res = await call(base, NOTES, key, tool)
+        expect(res.status, tool).toBe(403)
+        expect(await res.json(), tool).toEqual({ ok: false, error: "host_only" })
+      }
+      expect(dispatched).toEqual([])
+      // The reason is in the audit line, never in the answer.
+      expect(audit.some(e => e.reason === "host_only:closed_not_a_read" && e.tool === "note_risky")).toBe(true)
+    })
+  })
+
+  it("ui.remote.open opens a small write; close wins; a closed tool named in open stays closed", async () => {
+    await withServer(async base => {
+      const key = await openKey(base)
+      expect(await verdict(await call(base, NOTES, key, "note_pin"))).toBe("ran:note_pin")
+      expect(await verdict(await call(base, NOTES, key, "note_closed"))).toBe("host_only")
+      expect(await verdict(await call(base, NOTES, key, "config_set", { key: "x" }))).toBe("host_only")
+      expect(dispatched).toEqual([])
+    })
+    // The same write with no ui.remote.open is closed.
+    await withServer(async base => {
+      const key = await openKey(base)
+      expect(await verdict(await call(base, NOTES, key, "note_pin"))).toBe("host_only")
+    }, { ui: { path: "ui.html", tools: ["note_pin"] } })
+  })
+
+  it("a host read the app lists runs with the route's own app forced, and another app's data is refused, not rewritten", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      expect((await call(base, HOST, key, "app_data_read", { path: "a.json" })).status).toBe(200)
+      expect(dispatched).toEqual([{ tool: "app_data_read", args: { path: "a.json", appId: HOST } }])
+      dispatched.length = 0
+      expect((await call(base, HOST, key, "app_state_get", { appId: HOST })).status).toBe(200)
+      for (const tool of ["app_data_read", "app_data_list", "app_state_get"]) {
+        expect(await verdict(await call(base, HOST, key, tool, { appId: NOTES })), tool).toBe("host_only")
+        expect(await verdict(await call(base, HOST, key, "app_tool_call", { tool, args: { appId: NOTES } })), `${tool} in an envelope`).toBe("host_only")
+      }
+      expect(dispatched).toEqual([{ tool: "app_state_get", args: { appId: HOST } }])
+    })
+  })
+
+  it("closes the host's own tools that are not open reads, and the closed set, over a table", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      for (const tool of ["session_list", "config_set", "file_read"]) expect(await verdict(await call(base, HOST, key, tool)), tool).toBe("host_only")
+      expect((await call(base, HOST, key, "daemon_health")).status).toBe(200)
+      expect(dispatched.map(d => d.tool)).toEqual(["daemon_health"])
+    })
+  })
+
+  it("name collision: an app tool bearing a host read's name is judged as the app's tool", async () => {
+    await withServer(async base => {
+      const key = await openKey(base)
+      // benign card: the APP's tool runs (the host's adapter_list is never dispatched)
+      expect(await verdict(await call(base, NOTES, key, "adapter_list"))).toBe("ran:adapter_list")
+      // risky card on a name that is a host read: closed, not rescued by the host's list
+      expect(await verdict(await call(base, NOTES, key, "harness_list"))).toBe("host_only")
+      expect(dispatched).toEqual([])
+    })
+  })
+
+  it("an envelope tool: the inner tool is judged, at any depth, and the bound holds", async () => {
+    await withServer(async base => {
+      const key = await openKey(base)
+      expect(await verdict(await call(base, NOTES, key, "app_tool_call", { tool: "note_list", args: {} }))).toBe("ran:note_list")
+      expect(await verdict(await call(base, NOTES, key, "app_tool_call", { tool: "config_set", args: {} }))).toBe("host_only")
+      expect(await verdict(await call(base, NOTES, key, "app_tool_call", { appId: LEDGER, tool: "note_list" }))).toBe("host_only")
+      const deep = (inner: Record<string, unknown>, levels: number): Record<string, unknown> => (levels === 0 ? inner : deep({ tool: "app_tool_call", args: inner }, levels - 1))
+      expect(await verdict(await call(base, NOTES, key, "app_tool_call", deep({ tool: "note_risky", args: {} }, 2)))).toBe("host_only")
+      expect(await verdict(await call(base, NOTES, key, "app_tool_call", deep({ tool: "note_list", args: {} }, 9)))).toBe("host_only")
+      expect(dispatched).toEqual([])
+    })
+  })
+
+  describe("ui.crossApp with the owner's key", () => {
+    it("runs a read of another app and refuses a write, an undeclared tool, a card that disagrees and a closed target", async () => {
+      await withServer(async base => {
+        const key = await openKey(base)
+        expect(await verdict(await call(base, NOTES, key, "ledger_read", {}, crossQuery))).toBe("ran:ledger_read")
+        for (const tool of ["ledger_post", "ledger_secret", "ledger_other", "config_get"]) expect(await verdict(await call(base, NOTES, key, tool, {}, crossQuery)), tool).toBe("host_only")
+        setting.value = on({ closedApps: [LEDGER] })
+        expect(await verdict(await call(base, NOTES, key, "ledger_read", {}, crossQuery))).toBe("host_only")
+        setting.value = on()
+        registry.upsertApp({ ...registry.getApp(LEDGER)!, access: { remote: false } } as never)
+        expect(await verdict(await call(base, NOTES, key, "ledger_read", {}, crossQuery))).toBe("host_only")
+        expect(dispatched).toEqual([])
+      })
+    })
+
+    it("a target that closes the read, or an origin that does not declare the target, stays closed", async () => {
+      await withServer(async base => {
+        const key = await openKey(base)
+        const ledger = registry.getApp(LEDGER)!
+        registry.upsertApp({ ...ledger, ui: { ...ledger.ui!, remote: { close: ["ledger_read"] } } } as never)
+        expect(await verdict(await call(base, NOTES, key, "ledger_read", {}, crossQuery))).toBe("host_only")
+        const hostKey = await openKey(base, HOST)
+        expect(await verdict(await call(base, HOST, hostKey, "ledger_read", {}, crossQuery))).toBe("host_only")
+        expect(await verdict(await call(base, NOTES, key, "note_list", {}, `?crossApp=${encodeURIComponent(NOTES)}`))).toBe("host_only")
+      })
+    })
+  })
+
+  it("withdrawal while a page is open still cuts: the very next call is refused, for an open tool too", async () => {
+    await withServer(async base => {
+      const key = await openKey(base)
+      expect(await verdict(await call(base, NOTES, key, "note_list"))).toBe("ran:note_list")
+      setting.value = { state: "off" }
+      const res = await call(base, NOTES, key, "note_list")
+      expect(res.status).toBe(403)
+      expect(((await res.json()) as { error: string }).error).toBe("owner_access_withdrawn")
+    })
+  })
+
+  it("bounds the size of an answer", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      big = true
+      const res = await call(base, HOST, key, "daemon_health")
+      expect(res.status).toBe(502)
+      expect(await res.json()).toEqual({ ok: false, error: "result_too_large" })
+    })
+  })
+
+  it("leaves a call with no key as it was: the page path runs the same card under the daemon bearer", async () => {
+    await withServer(async base => {
+      const res = await fetch(`${base}/apps/${NOTES}/tool-call`, {
+        method: "POST",
+        headers: { ...FORWARDED, authorization: "Bearer tunnel-bearer-secret", "content-type": "application/json" },
+        body: JSON.stringify({ tool: "note_risky", args: {} }),
+      })
+      // A page may call every tool of its ui.tools: no owner rule applies without a key.
+      expect(await verdict(res)).toBe("ran:note_risky")
+    })
+  })
+})
