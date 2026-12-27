@@ -21,19 +21,37 @@ name: Harness conformance
 # Gate: any scenario `fail` (except a known failure tracked by an issue in
 # scripts/conformance/known-failures.json), or a bumped adapter with zero
 # `pass`, fails the job. Matrix in the job summary, conformance-result.json
-# as an artifact. Mark "Harness conformance / gate" required in the branch
-# protection to make it a merge requirement.
+# as an artifact.
+#
+# The check is named after the `gate` job, so it appears as "gate" — not
+# "Harness conformance / gate". It is NOT a required check today: main's
+# "Require approved PR on main" ruleset requires `Agentic review` only. Add
+# `gate` to that ruleset to make a green conformance verdict a merge
+# requirement. That is safe to add: `plan` then `gate` report a verdict on
+# every head (out of scope and fork PRs report an explicit success), so a PR
+# can never be left pending by it.
 
-# No workflow-level `paths` filter: "Harness conformance / gate" is meant to
-# be a REQUIRED check, and a required check whose workflow never starts stays
-# pending forever. The `plan` job decides the scope instead
-# (scripts/conformance/scope.mjs): out of scope, `gate` reports success with
-# a "not in scope" summary; in scope, it runs the matrix. In scope = a harness
-# pin moved, a lane adapter changed, harness integration code changed (ACP,
-# harness runtime, sandbox providers, the runtime session/turn code the suite
-# exercises, the suite, this workflow), the `conformance` label, or a manual
-# dispatch. A label event re-plans the PR (any newer run's `gate` replaces the
-# older one on the head commit, so it must carry the real verdict).
+# No workflow-level `paths` filter: `gate` is meant to be a REQUIRED check,
+# and a required check whose workflow never starts stays pending forever. The
+# `plan` job decides the scope instead (scripts/conformance/scope.mjs): out of
+# scope, `gate` reports success with a "not in scope" summary; in scope, it
+# runs the matrix. In scope = a harness pin moved, a lane adapter changed,
+# harness integration code changed (ACP, harness runtime, sandbox providers,
+# the runtime session/turn code the suite exercises, the suite, this
+# workflow), the `conformance` label, or a manual dispatch.
+#
+# Two rules keep the box bill down without costing coverage:
+#   - a DRAFT pull request is out of scope, and `gate` does not even start
+#     (a draft cannot merge; the boxes would test a head nobody keeps). The
+#     check then reports "skipped", never a green that reads as if it tested.
+#     Marking the PR ready fires `ready_for_review`, which re-plans and runs
+#     the matrix once, on the head that can merge.
+#   - a `labeled` event re-plans only for the `conformance` label. Any other
+#     label does not change the tree, so the plan the head already carries
+#     still holds; a bot adds two labels right after `opened`, and each used
+#     to launch a full matrix on a head already planned, cancelled by the
+#     next event. The `conformance` label is the manual override, drafts
+#     included.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
@@ -90,6 +108,9 @@ jobs:
           BASE_REF: ${{ github.base_ref || 'main' }}
           MANUAL: ${{ inputs.adapters }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          ACTION: ${{ github.event.action }}
+          LABEL_ADDED: ${{ github.event.label.name }}
         run: |
           if [ "$EVENT" = "workflow_dispatch" ]; then
             {
@@ -108,7 +129,8 @@ jobs:
             console.log(plan.include.map((r) => r.adapter).join(","))
           ')
           git diff --name-only "origin/$BASE_REF"...HEAD > /tmp/changed.txt
-          node scripts/conformance/scope.mjs --changed /tmp/changed.txt --bumped "$BUMPED" --labels "$LABELS" > /tmp/scope.json
+          node scripts/conformance/scope.mjs --changed /tmp/changed.txt --bumped "$BUMPED" --labels "$LABELS" \
+            --draft "${DRAFT:-false}" --action "${ACTION:-}" --label "${LABEL_ADDED:-}" > /tmp/scope.json
           node -e '
             const s = JSON.parse(require("fs").readFileSync("/tmp/scope.json", "utf8"))
             const bumped = process.argv[1].split(",").filter((a) => s.adapters.includes(a))
@@ -116,7 +138,7 @@ jobs:
             require("fs").appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n")
             const md = s.inScope
               ? `## Harness conformance plan\n\n- in scope: ${s.reason}\n- adapters: ${s.adapters.join(", ")}\n- bumped (must pass at least one scenario): ${bumped.join(", ") || "none"}\n`
-              : `## Harness conformance: not in scope\n\n${s.reason}. The gate passes without running the matrix. Add the \`conformance\` label to run it anyway.\n`
+              : `## Harness conformance: ${s.reason.startsWith("draft") ? "not run on drafts" : "not in scope"}\n\n${s.reason}. No box was booted. Add the conformance label to force a run.\n`
             require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, md)
           ' "$BUMPED"
 
@@ -308,7 +330,12 @@ jobs:
     # commit for a run nobody asked to judge. A cancelled run now reports no
     # verdict; the newer run's `gate` carries it. A real plan/conformance
     # failure still reaches the verdict (`!cancelled()` runs after failures).
-    if: ${{ !cancelled() }}
+    #
+    # A DRAFT PR gets no verdict at all: the job is skipped, so the check
+    # reads "skipped", never a green that suggests the head was tested.
+    # `ready_for_review` starts a new run whose `gate` does carry the verdict
+    # on that same head.
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     steps:
       - name: Verdict
