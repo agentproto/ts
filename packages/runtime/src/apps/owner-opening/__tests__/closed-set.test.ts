@@ -105,7 +105,7 @@ describe("the closed set", () => {
     ["user_preset_list", {}, false],
     ["user_preset_list", { includeRecent: true }, true],
     ["cron_list", { limit: 10, cursor: "c" }, false],
-    ["cron_list", { fields: "command" }, true],
+    ["cron_list", { command: "x" }, true],
     ["task_list", { boardId: "b", includeClosed: true }, false],
     ["daemon_health", { appPageCalls: true }, false],
     ["daemon_health", { anything: 1 }, true],
@@ -125,7 +125,7 @@ describe("the closed set", () => {
   })
 
   it("drops `full` so the compact answer is served, and nothing else", () => {
-    expect(hostReadArgs("session_list", { full: true, limit: 5 })).toEqual({ limit: 5 })
+    expect(hostReadArgs("session_list", { full: true, limit: 5 })).toEqual({ limit: 5, kind: "agent-cli" })
     expect(hostReadArgs("app_list", { full: false })).toEqual({})
     expect(hostReadArgs("catalog_provider_models", { full: true, endpoint: "openai" })).toEqual({ full: true, endpoint: "openai" })
     const untouched = { x: 1 }

@@ -469,12 +469,19 @@ describe("AIP-53 owner opening: what a session key may call", () => {
     })
   })
 
-  it("checks the key before reading the body: no live key for the app, no body read, and the refusal is charged", async () => {
+  it("checks the key before reading the body: no live key for the app is refused at once, the two cases told apart, and each refusal is audited", async () => {
     await withServer(async base => {
-      const res = await call(base, HOST, "aok_not_a_key", "daemon_health")
-      expect(res.status).toBe(401)
-      expect(((await res.json()) as { error: string }).error).toBe("owner_key_expired")
-      expect(audit.at(-1)).toMatchObject({ route: "call", reason: "owner_key_expired" })
+      // over a tunnel the gate itself turns a call with no live key for the app away; on this machine the route answers
+      const local = (app: string, key: string) =>
+        fetch(`${base}/apps/${app}/tool-call`, { method: "POST", headers: { "content-type": "application/json", "x-agentproto-owner-key": key }, body: "not json, never read" })
+      const expired = await local(HOST, "aok_not_a_key")
+      expect(expired.status).toBe(401)
+      expect(((await expired.json()) as { error: string }).error).toBe("owner_key_expired")
+      const key = await openKey(base, HOST)
+      const wrong = await local(NOTES, key)
+      expect(wrong.status).toBe(403)
+      expect(((await wrong.json()) as { error: string }).error).toBe("owner_key_wrong_app")
+      expect(audit.filter(e => e.route === "call").map(e => e.reason)).toEqual(["owner_key_expired", "owner_key_wrong_app"])
     })
   })
 
