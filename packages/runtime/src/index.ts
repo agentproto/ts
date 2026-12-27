@@ -1337,7 +1337,7 @@ import { syncDeviceMirror } from "./devices/mirror.js"
 import { registerDaemonHealthTools } from "./daemon-health-tools.js"; import { pageCallCounterFor, pageCallsRefused } from "./apps/cross-app-count.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerAccountTools } from "./accounts/account-tools.js"
-import { openGatewayBatchService, stopGatewayBatchService } from "./batch/service.js"
+import { openGatewayBatchService, stopGatewayBatchService } from "./batch/service.js"; import { registerBatchTools } from "./batch/tools.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory/stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./apps/data-plan.js"
@@ -5010,7 +5010,7 @@ export async function createGateway(
       currentProfileRef: callerSessionId
         ? () => sessions.get(callerSessionId)?.accessProfile?.profileRef
         : undefined,
-    })
+    }); registerBatchTools(server, { service: batchService, ...(callerSessionId ? { callerSessionId } : {}) })
     // Occasional/admin tool (deliberately NOT in DEFAULT_ALWAYS_ON_TOOLS):
     // diffs the LLM pricing catalog against the last call's stored baseline
     // and re-records "now" as the new baseline.

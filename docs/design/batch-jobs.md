@@ -207,8 +207,22 @@ so totals are never doubled and the file can simply hold two identical lines.
 Writing the flag first would lose the line on a crash, which is worse than a
 duplicate the reader folds away.
 
-## 5. Wake-up delivery (next change)
+## 5. Tools
+
+`batch_submit`, `batch_status`, `batch_results`, `batch_cancel` and
+`batch_list` are registered on the `/mcp` surface and belong to the `full`
+profile (classified full-only, like `model_complete`). `batch_submit` is in
+the detach floor (`job-submit`): it answers quickly with an id, so it is
+never detached itself. Inline `requests` are capped at 200 items or 1 MB;
+above that the tool requires `requestsFile`. `onComplete` defaults to the
+calling session's inbox; only `inbox` and `task` are accepted. The hint tells
+the caller not to poll and to finish its turn. Tools return named errors
+(`invalid_input`, `profile_not_found`, `unsupported_for_batch`,
+`credential_missing`, `cost_ceiling`, `unpriced_route`, `upstream_error`,
+`unsupported` for cancellation). Existing tools, `model_complete` included,
+gain no argument and change no behaviour.
+
+## 6. Wake-up delivery (next change)
 
 `onComplete` is persisted now and executed later: inbox/task delivery through
-the existing report delivery path (`enqueuePrompt`). Until that lands, the
-tools that will expose this service are not registered.
+the existing report delivery path (`enqueuePrompt`).

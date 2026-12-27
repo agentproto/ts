@@ -59,6 +59,8 @@ export type DetachFloorReason =
   | "no-caller"
   | "tool-job-tool"
   | "approval-resolution"
+  /** A job-launcher tool that answers at once with an id (never detached itself). */
+  | "job-submit"
   | "agent-task"
   | "input-required"
   | "ui-resource"

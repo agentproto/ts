@@ -7,6 +7,7 @@ registerToolHelpTool: tool_help
 registerJobTools > registerToolJobTools: tool_job_get, tool_job_list, tool_job_cancel
 registerAccountTools > registerQuotaStatusTool: quota_status
 registerAccountTools > registerModelCompleteTool: model_complete
+registerBatchTools: batch_submit, batch_status, batch_results, batch_cancel, batch_list
 registerCatalogDiffTool: catalog_diff
 registerMemoryTools > registerMemoryRecallTool > registerBuiltinTool: memory_recall
 registerMemoryTools > registerBuiltinTool: memory_search, memory_list, memory_read, memory_write, memory_supersede, memory_archive, memory_dismiss

@@ -33,6 +33,9 @@ export const FLOOR_TOOL_NAMES: ReadonlySet<string> = new Set([
   "permissions_respond",
 ])
 
+/** Job-launcher tools that answer quickly with an id and must stay synchronous. */
+export const FLOOR_JOB_SUBMIT_TOOL_NAMES: ReadonlySet<string> = new Set(["batch_submit"])
+
 /** Native tools answered as an MCP task when the Tasks extension applies. */
 export const TASK_TOOL_NAMES: ReadonlySet<string> = new Set(["agent_start", "agent_prompt"])
 
@@ -53,6 +56,7 @@ export function floorReason(input: DetachResolveInput): DetachFloorReason | unde
   if (native !== undefined) {
     if (native.startsWith("tool_job_")) return "tool-job-tool"
     if (FLOOR_TOOL_NAMES.has(native)) return "approval-resolution"
+    if (FLOOR_JOB_SUBMIT_TOOL_NAMES.has(native)) return "job-submit"
     if (input.answeredAsTask === true && TASK_TOOL_NAMES.has(native)) return "agent-task"
   }
   if (input.callerWakeable === false) return "unwakeable-caller"
