@@ -182,9 +182,10 @@ export function applyMapping(
  *  looks at its signal cannot hold the caller past the ceiling.
  *
  *  It sits above a CLI driver's own worst case — SIGTERM at the deadline, SIGKILL for a
- *  child that traps it after 2 s, and its report right there (4 s) — or the generic
- *  error would win the race against the descriptive one for exactly those children. */
-const DEADLINE_STOP_GRACE_MS = 4_000
+ *  child that traps it at +2 s, then its drain ceiling, so a report by +4 s — or the
+ *  generic error would win the race against the descriptive one for exactly those
+ *  children. */
+const DEADLINE_STOP_GRACE_MS = 5_000
 
 /**
  * Run one dispatch under the call's ceiling. The ceiling is enforced here, not only

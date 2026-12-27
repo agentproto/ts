@@ -294,9 +294,11 @@ async function runSubprocess(args: {
       if (timedOut) return
       timedOut = true
       stopGroup()
-      // At the escalation, not after a drain nobody needs: a child that traps
-      // SIGTERM is gone by then, and its `exit` reports first when it comes.
-      hardTimer = setTimeout(() => finish(exited ?? { exitCode: 137 }), KILL_GRACE_MS)
+      // Above the SIGKILL *and* above the drain, so a child that traps SIGTERM still
+      // gets its `exit` event and its pipes read before the call answers with the
+      // timeout — its last words are the point of that answer. Still under `runTool`'s
+      // own grace (`DEADLINE_STOP_GRACE_MS` in `@agentproto/driver`).
+      hardTimer = setTimeout(() => finish(exited ?? { exitCode: 137 }), KILL_GRACE_MS + STDIO_DRAIN_MS)
     }
     const onAbort = () => {
       // `runTool` arms the same ceiling from its side and aborts with a timeout
@@ -357,9 +359,8 @@ async function runSubprocess(args: {
     child.on("error", err => finish({ error: err }))
     child.on("exit", (code, signal) => {
       exited = { exitCode: code ?? (signal ? 1 : 0) }
-      // A stopped call has nothing left to say: report it instead of waiting
-      // out a drain window for a grandchild that is about to be killed anyway.
-      if (timedOut) return finish(exited)
+      // Same path for a stopped call as for any other: a killed child's last writes
+      // may still be in the pipe, and they are exactly what its timeout has to show.
       drainTimer = setTimeout(() => finish(exited!), STDIO_DRAIN_MS).unref()
       maybeFinish()
     })
