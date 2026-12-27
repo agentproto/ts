@@ -1,12 +1,12 @@
 /**
  * AIP-53 "Owner opening from a messaging client" — the identity part. The host proves WHO opens an app (a Telegram Mini App proof checked
  * with Telegram's public key), checks that the account is on the owner list and the app may be opened, and hands out a key that is
- * re-checked on every call. What a key may call is decided elsewhere (`ownerOpensTool`, which opens nothing yet).
+ * re-checked on every call. What a key may call is decided elsewhere (`decide.ts`, with the closed set of `closed-set.ts`).
  *
  * The flow, each step refusing on its own:
  *   exchange: proof -> code   (single use, 60 s, bound to the app; the proof is bound to the first app it opens)
  *   redeem:   code  -> key    (opaque, 12 h at most, memory only, one app and one account)
- *   call:     key + tool-call -> the checks again, then `ownerOpensTool`
+ *   call:     key + tool-call -> the checks again, then `decideOwnerTool`
  * The key is a kind of its own, carried in its own header (`OWNER_KEY_HEADER`), never as a bearer: it is not a link-session token, a device
  * token or an operator bearer, and the one route that reads it is `POST /apps/:appId/tool-call`.
  */
@@ -38,6 +38,8 @@ export interface OwnerAuditEntry {
   reason?: string
   /** The client's address (behind a tunnel, the one the tunnel reports), sanitized. */
   ip?: string
+  /** On a refused call: the tool id it named, printed only when it is plain characters (it comes from the caller). */
+  tool?: string
   /** Only on the summary line: how many refusal lines were left out. */
   count?: number
 }
@@ -48,7 +50,7 @@ export function defaultOwnerAuditLogger(entry: OwnerAuditEntry): void {
   const appId = entry.appId !== undefined && /^[a-z0-9@][a-z0-9._/-]{0,127}$/.test(entry.appId) ? entry.appId : entry.appId === undefined ? "(none)" : "(unprintable)"
   console.error(
     `owner-opening: ${entry.ok ? "ok" : "denied"} route=${entry.route} appId=${appId} telegramUserId=${entry.telegramUserId ?? "(none)"} ` +
-      `ip=${/^[0-9a-fA-F:.]{1,45}$/.test(entry.ip ?? "") ? entry.ip : "(unknown)"}${entry.reason ? ` reason=${entry.reason}` : ""}${entry.count !== undefined ? ` count=${entry.count}` : ""}`,
+      `ip=${/^[0-9a-fA-F:.]{1,45}$/.test(entry.ip ?? "") ? entry.ip : "(unknown)"}${entry.reason ? ` reason=${entry.reason}` : ""}${entry.tool !== undefined ? ` tool=${/^[A-Za-z0-9_.:@\/-]{1,80}$/.test(entry.tool) ? entry.tool : "(unprintable)"}` : ""}${entry.count !== undefined ? ` count=${entry.count}` : ""}`,
   )
 }
 
@@ -68,6 +70,8 @@ export interface OwnerOpeningDeps {
   telegramPublicKey?: KeyObject
   /** Per minute: the POSTs per client (default 20), and the refused POSTs overall (default 3000), a cost guard that never turns a valid request away. */
   postLimits?: { perClient: number; refusedOverall: number }
+  /** Calls running at once per key (default 8). */
+  callSlotsPerKey?: number
 }
 
 export type ExchangeResult =
@@ -89,17 +93,18 @@ export interface OwnerOpening {
   keyLive(key: string, appId: string): boolean
   /** The full per-call check: the key, then everything that can withdraw access, read afresh. */
   checkKey(key: string, appId: string): Promise<KeyCheck>
+  /** The same withdrawal checks for ANOTHER app the key's holder reaches through `ui.crossApp`: switch, listed id, installed, not closed by the owner, `access.remote`, not isolated. */
+  checkTargetApp(telegramUserId: string, appId: string): Promise<{ ok: true; appId: string } | { ok: false }>
   audit: OwnerAuditLogger
+  /** The cheap form of the key check, before the body is read: `expired` (unknown or expired), `wrong_app`, or `ok`. Synchronous: nothing is read from the setting. */
+  keyShape(key: string, appId: string): "ok" | "expired" | "wrong_app"
+  /** One of the calls a key may run at once (8). Undefined when they are all taken. The returned function gives the slot back; call it once, when the work really ended. */
+  takeCallSlot(key: string): (() => void) | undefined
   /** Charges one refused POST to the overall budget; false once it is spent (the route then answers 429 for refusals only). */
   chargeRefusal(): boolean
   postLimiter: RateLimiter
   pageLimiter: RateLimiter
   now(): number
-}
-
-/** The ONE decision "is this tool open to the owner". Nothing is open yet: the next change fills it in. */
-export function ownerOpensTool(_appId: string, _tool: string, _args: Record<string, unknown>): boolean {
-  return false
 }
 
 export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
@@ -142,6 +147,8 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const keys = new SecretTable(1024)
   const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20)
   const pageLimiter = new RateLimiter(120)
+  const running = new Map<string, number>()
+  const maxRunning = deps.callSlotsPerKey ?? 8
   const refusals = new WindowCounter(deps.postLimits?.refusedOverall ?? 3000)
 
   /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once the setting is read. */
@@ -222,6 +229,23 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   return {
     exchange,
     redeem,
+    keyShape: (key, appId) => {
+      const g = keys.get(key, now())
+      return g === undefined ? "expired" : sameAppAs(g.appId, appId) ? "ok" : "wrong_app"
+    },
+    takeCallSlot: key => {
+      const n = running.get(key) ?? 0
+      if (n >= maxRunning) return undefined
+      running.set(key, n + 1)
+      let given = false
+      return () => {
+        if (given) return
+        given = true
+        const left = (running.get(key) ?? 1) - 1
+        if (left <= 0) running.delete(key)
+        else running.set(key, left)
+      }
+    },
     keyLive: (key, appId) => {
       const g = keys.get(key, now())
       return g !== undefined && sameAppAs(g.appId, appId)
@@ -233,6 +257,10 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       const verdict = evaluate(await readSetting(), grant.telegramUserId, grant.appId)
       if (!verdict.ok) return { ok: false, status: 403, error: "owner_access_withdrawn" }
       return { ok: true, appId: verdict.appId, telegramUserId: grant.telegramUserId }
+    },
+    async checkTargetApp(telegramUserId, appId) {
+      const verdict = evaluate(await readSetting(), telegramUserId, appId)
+      return verdict.ok ? { ok: true, appId: verdict.appId } : { ok: false }
     },
     audit,
     chargeRefusal: () => refusals.charge(now()),

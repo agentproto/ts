@@ -142,6 +142,13 @@ describe("app_install_plan tool", () => {
       expect(body.optional).toEqual([])
     })
 
+    it("a step carries the tools the app opens to its owner from a messaging client (ui.remote.open), and only then", async () => {
+      const opens = await planOf("---\nid: '@acme/local'\nversion: 1.0.0\nui:\n  tools: [note_pin]\n  remote:\n    open: [note_pin]\n---\n# App\n")
+      expect(opens.steps).toEqual([expect.objectContaining({ appId: "@acme/local", ownerOpens: ["note_pin"] })])
+      const none = await planOf("---\nid: '@acme/local'\nversion: 1.0.0\n---\n# App\n")
+      expect(none.steps[0]).not.toHaveProperty("ownerOpens")
+    })
+
     it("a non-optional entry naming the app itself stays a cycle", async () => {
       const body = await planOf("---\nid: '@acme/local'\nversion: 1.0.0\nrequires:\n  apps:\n    - id: '@acme/local'\n---\n# App\n")
       expect(body.installable).toBe(false)

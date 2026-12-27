@@ -18,6 +18,8 @@ export interface PlanStep {
   catalogUrl?: string
   /** The resolved remote catalog entry, whole (`license` included). */
   entry?: AppCatalogEntry
+  /** `ui.remote.open` of the app: the writes it opens to its owner from a messaging client. Shown because a TOOL.md can be wrong. Only known for a step read from a directory. */
+  ownerOpens?: string[]
   requiredBy: string[]
   /** The version ranges the requesters declared. */
   ranges: { by: string; range: string }[]
@@ -78,6 +80,8 @@ export interface LocalRequirements {
   appId: string
   name?: string
   version?: string
+  /** `ui.remote.open`. */
+  ownerOpens?: readonly string[]
   dependencies: readonly AppCatalogDependency[]
 }
 
@@ -101,6 +105,7 @@ interface Found {
   origin: string
   catalogUrl?: string
   entry?: AppCatalogEntry
+  ownerOpens?: readonly string[]
   dependencies: readonly AppCatalogDependency[]
 }
 
@@ -172,6 +177,7 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
       ...(req.version !== undefined ? { version: req.version } : {}),
       source: { kind: "dir", dir },
       origin,
+      ...(req.ownerOpens !== undefined && req.ownerOpens.length > 0 ? { ownerOpens: req.ownerOpens } : {}),
       dependencies: req.dependencies,
     }
   }
@@ -268,6 +274,7 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
       origin: found.origin,
       ...(found.catalogUrl !== undefined ? { catalogUrl: found.catalogUrl } : {}),
       ...(found.entry !== undefined ? { entry: found.entry } : {}),
+      ...(found.ownerOpens !== undefined ? { ownerOpens: [...found.ownerOpens] } : {}),
       requiredBy: [],
       ranges: [],
     }

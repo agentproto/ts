@@ -285,6 +285,41 @@
             }
           },
           "description": "Argument-level refinement of `tools`, keyed by tool id (which MUST also be in `tools`): argName -> \"$link.<claim>\" reference into a scoped app-link token's claims. Enforced only for calls made under a valid link/session token (AIP-53 link-token scoping); unaffected otherwise."
+        },
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the host's owner may do from a messaging client (see \"Owner opening from a messaging client\"). Absent = reads only. A tool in `open` must also be in ui.tools; the host refuses one in its closed set or with an approval, a non-trivial cost or a risk_level above 1.",
+          "properties": {
+            "open": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$"
+              },
+              "description": "Writes this app opens to the owner."
+            },
+            "close": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$"
+              },
+              "description": "Reads this app closes to the owner. Wins over open."
+            },
+            "page": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$",
+              "not": {
+                "pattern": "(^|/)\\.\\.?(/|$)"
+              },
+              "description": "Landing sub-path: plain segments, no `.` or `..`, no query, no fragment."
+            }
+          }
         }
       },
       "description": "The UI surface. `html` (the full document) is required on the in-memory AppDefinition at defineApp time and is NOT carried in APP.md frontmatter — it is emitted to `ui.path`. Its non-emptiness is enforced by defineApp (conformance rule 5)."

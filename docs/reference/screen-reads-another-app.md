@@ -128,3 +128,7 @@ Surfaces that read it: the installed-panel list the daemon mounts as
 `app_ui_<slug>` MCP panels (`makeInstalledAppUiApps`) and the editor
 extension's open-panel pickers (`appsWithUi`). The extension's installed-apps
 tree still shows the app.
+
+## With an owner's session key
+
+A page opened by the owner from a messaging client calls another app the same way and with the same declaration, but only a read goes through: the target must expose it as `access: read`, its TOOL.md must agree, and it must be outside the host's closed set and the target's `ui.remote.close`. A write is refused. See [owner-opening-tools.md](owner-opening-tools.md).

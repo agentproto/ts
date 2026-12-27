@@ -134,6 +134,7 @@ GET|HEAD /^\/sessions\/([^/]+)\/live\/([^/]+)\/replay\.mp4$/
 GET|HEAD /^\/v\/[A-Za-z0-9_-]{8,512}$/
 GET|HEAD /apps/*
 GET|HEAD|OPTIONS /mcp/*
+GET|HEAD|POST /^\/apps\/(.+)\/tool-call$/
 GET|OPTIONS /device/me
 GET|PATCH /^\/tasks\/([^/]+)$/
 GET|PATCH /config
@@ -178,7 +179,6 @@ POST /^\/approvals\/rules\/request\/[^/]+\/decision$/
 POST /^\/apps\/(.+)\/(tool-call|link-auth|external-blob)(\/|$)/
 POST /^\/apps\/(.+)\/link-auth$/
 POST /^\/apps\/(.+)\/operator-session$/
-POST /^\/apps\/(.+)\/tool-call$/
 POST /^\/apps\/([^/]+)\/apply$/
 POST /^\/auth\/profiles$/
 POST /^\/cron\/([^/]+)\/run$/

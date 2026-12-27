@@ -454,7 +454,7 @@ export interface AppToolCallDeps {
     toolId: string,
     appId: string,
   ) => Promise<Record<string, string> | undefined> | Record<string, string> | undefined
-  appSecrets?: AppSecretSource // declared-secret source + audit sink; absent = keychain + JSONL audit
+  appSecrets?: AppSecretSource; unidentifiedCaller?: string; pinnedRunner?: "app" | "host" // pinnedRunner: who the owner opening decided runs the tool (an "app" tool never falls through to a daemon tool, a "host" tool never runs a bundled one); secret source + audit sink (absent = keychain + JSONL audit); who an app tool is judged for when no session made the call and it is not the operator: the owner opening, `owner-opening:<account>`
 }
 
 /**
@@ -631,7 +631,7 @@ async function dispatchAllowlistedAppTool(
     // runTool), the same pair `resolveAppToolsForWorkflow` hands workflows.
     // Re-read from disk per call, like the workflow path: the compiled
     // handles are not persisted on the InstalledApp record.
-    if (appDir !== undefined) {
+    if (appDir !== undefined && deps.pinnedRunner !== "host") {
       const resolvedSecrets = deps.resolveSecrets ? await deps.resolveSecrets(input.tool, input.appId) : deps.secrets
       const bundled = await runBundledAppTool(
         appDir,
@@ -640,11 +640,11 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
       )
       if (bundled.found) return textResult(bundled.output)
     }
-    if (pageOnly) return errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`)
+    if (pageOnly || deps.pinnedRunner === "app") return errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`, pageOnly ? undefined : "runner_changed") // `errorCode` runner_changed only when the owner opening pinned the runner: it reads the code, never the text
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
     const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs, deps.dispatchToolHint) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
@@ -653,7 +653,7 @@ async function dispatchAllowlistedAppTool(
     // recursively and depend on this shape — don't flatten it here.
     return textResult(result)
   } catch (err) {
-    return errorResult((err instanceof Error ? err.message : String(err)).replace(/^(?!app_tool_call:)/, "app_tool_call: ")) // an imported call's error already starts with the verb's name
+    return errorResult((err instanceof Error ? err.message : String(err)).replace(/^(?!app_tool_call:)/, "app_tool_call: "), deps.unidentifiedCaller !== undefined ? (err as { errorCode?: string }).errorCode : undefined) // only the owner opening reads the code; an imported call's error already starts with the verb's name
   }
 }
 
@@ -731,7 +731,7 @@ export async function performAppToolCall(
 export async function performExposedToolCall(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets">,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller">,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult> | CallToolResult> {
   const out = await dispatchExposedEntry(appRegistry, input, deps)
   if (!("imported" in out)) return out.result
@@ -762,7 +762,7 @@ function argsDeclaredBy(
 async function dispatchExposedEntry(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets">,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller">,
 ): Promise<{ result: ReturnType<typeof textResult> | ReturnType<typeof errorResult> } | { imported: unknown }> {
   const installed = appRegistry.getApp(input.appId)
   const entry = installed?.exposes?.tools?.find(t => t.id === input.id)
@@ -794,7 +794,7 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }

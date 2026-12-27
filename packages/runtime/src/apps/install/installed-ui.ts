@@ -22,6 +22,7 @@ export function installedUiRecord(
     ...(ui?.toolScope !== undefined ? { toolScope: ui.toolScope } : {}),
     ...(ui?.hidden !== undefined ? { hidden: ui.hidden } : {}),
     ...(ui?.crossApp !== undefined ? { crossApp: ui.crossApp } : {}),
+    ...(ui?.remote !== undefined ? { remote: ui.remote } : {}),
     ...(ui?.csp !== undefined ? { csp: ui.csp } : {}),
     ...(ui?.install !== undefined ? { install: ui.install } : {}),
     ...(ui?.build !== undefined && allowUiBuild ? { build: ui.build } : {}),
