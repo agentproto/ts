@@ -36,7 +36,7 @@ registerSessionTools > registerInventoryTools > registerPaginatedListTool > regi
 registerSessionTools > registerInventoryTools: capabilities_inventory
 registerSessionTools > registerMcpSkillsTools: mcp_import, mcp_imported_remove
 registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > registerBuiltinTool: skill_imported_list
-registerSessionTools > registerMcpSkillsTools: skill_import, skill_imported_remove, skill_resync, mcp_imported_status
+registerSessionTools > registerMcpSkillsTools: skill_import, skill_imported_remove, skill_resync, skill_get, mcp_imported_status
 registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > registerBuiltinTool: mcp_imported_tool_list
 registerSessionTools > registerMcpSkillsTools: mcp_imported_call
 registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > registerBuiltinTool: bundle_list
