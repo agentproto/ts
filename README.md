@@ -6,7 +6,10 @@ cloud sandboxes.**
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash -s -- --min-node 22.19 && export PATH="$HOME/.agentproto/bin:$HOME/.agentproto/npm/bin:$PATH" && agentproto setup
+curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh \
+  | bash -s -- --min-node 22.19 \
+  && export PATH="$HOME/.agentproto/bin:$HOME/.agentproto/npm/bin:$PATH" \
+  && agentproto setup
 ```
 
 The full walkthrough, with the manual steps and other clients, is at <https://agentproto.sh/start>.
@@ -55,18 +58,15 @@ early; see "What's live vs. roadmap" below.
 
 ## Quick start
 
-On a machine with nothing installed (macOS or Linux, no Homebrew or sudo
-needed; on Windows use [`install.ps1`](./scripts/bootstrap/install.ps1)):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
-```
+The [Install](#install) command above bootstraps a machine with nothing
+installed on macOS or Linux (no Homebrew or sudo needed); on Windows use
+[`install.ps1`](./scripts/bootstrap/install.ps1).
 
 The [getting started guide](./docs/cli/getting-started.md) goes on from there,
 including a [first session on a free model](./docs/cli/getting-started.md#try-it-for-free),
 with no account.
 
-With npm instead, you need Node.js 20.9 or newer. `agentproto install <harness>`
+With npm instead, you need Node.js 22.19 or newer. `agentproto install <harness>`
 installs that harness's CLI when missing — `claude-code` when `claude` is
 absent, `opencode` at the version its adapter pins — then the agentproto
 adapter and its ACP bridge; when run interactively it offers to sign you in.
