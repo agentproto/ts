@@ -1213,8 +1213,8 @@ export {
 } from "./tools/tool-schema-measure.js"
 export { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tools/tool-help.js"
 export { getToolFamilyHelp, isKnownDaemonTool, suggestToolNames, unknownToolHelpMessage } from "./tools/tool-help-family.js"
-export { deriveSessionUsage, pickUsageDetail, projectSessionSpeed, projectSessionUsage, speedFromCounters } from "./accounts/usage.js"
-export type { UsageBilling } from "./accounts/usage.js"
+export { deriveSessionUsage, generationSpeedStats, pickUsageDetail, projectSessionSpeed, projectSessionUsage, speedFromCounters } from "./accounts/usage.js"
+export type { GenerationSpeedStats, GenerationUsage, UsageBilling } from "./accounts/usage.js"
 export {
   createTerminalUsageReaders,
   parseCodexRolloutUsage,
@@ -1282,8 +1282,7 @@ export type {
   UsageBucket, UsageBucketEntry,
   UsageRollup,
 } from "./accounts/usage-rollup.js"
-export { projectRemoteUsage } from "./sandbox/usage.js"
-export type { RemoteUsageSnapshot } from "./sandbox/usage.js"
+export { projectRemoteUsage, type RemoteUsageSnapshot } from "./sandbox/usage.js"
 // Phase-2: best-effort per-provider live remaining-quota enrichment.
 export {
   AnthropicRemainingQuotaReader,
@@ -1306,6 +1305,7 @@ export {
   enrichRollupWithProviderQuota,
 } from "./accounts/usage-rollup-service.js"
 export { readUsageSnapshots } from "./accounts/usage-snapshot-log.js"
+export { readUsageGenerations } from "./accounts/usage-generation-log.js"
 export { buildSessionReport } from "./sessions/report.js"
 export type {
   SessionReport,

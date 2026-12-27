@@ -35,7 +35,7 @@ import type { SessionMessage } from "../messaging/session-message.js"
 import type { AgentStreamEvent } from "../sessions/types.js"
 import { extractCommandArgs } from "../tools/tool-call-record.js"
 import { detectShellPrCreate, detectShellWorkflowDispatch } from "../git/provenance.js"
-import { pickUsageDetail, type SessionUsage } from "../accounts/usage.js"
+import { pickUsageDetail, type GenerationUsage, type SessionUsage } from "../accounts/usage.js"
 import { appendUsageJournal } from "../accounts/usage-journal.js"
 import type { SessionDescriptor } from "../sessions/descriptor.js"
 import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
@@ -383,6 +383,14 @@ interface WriterState {
    * around it (see flushBuffers).
    */
   toolUpdates: Map<string, Record<string, unknown>>
+  /** Fingerprint of the row last written per generation id. The reader that
+   *  supplies them polls its harness journal every few seconds, so it
+   *  re-reports what it already handed over — but it also reports a generation
+   *  once when it opens and again when it closes, and the closed row (final
+   *  boundaries, final tokens) is the one that must land. Dedupe is therefore
+   *  on content: identical rows write nothing, a changed one is appended and
+   *  the last row wins on read. */
+  generationRows?: Map<string, string>
   /**
    * Latest known {toolName, arguments} + announce time per in-flight
    * toolCallId, kept across BOTH the announcement and any enrichment
@@ -915,6 +923,45 @@ export function createTranscriptWriter(opts?: {
       // Synchronous append — a caller that returns has handed the kernel its
       // bytes. Failures are counted inside, never thrown at the turn.
       appendUsageJournal({ sessionId, transcriptSeq: written.seq, ts: written.ts, usage, ...(desc ? { descriptor: desc } : {}) })
+    },
+    recordUsageGeneration(sessionId, generations) {
+      if (sealed) return
+      if (generations.length === 0) return
+      const state = getState(sessionId)
+      const seen = (state.generationRows ??= new Map<string, string>())
+      // After any buffered text/thought, so on-disk order matches wall-clock
+      // order — same reason `recordUsageSnapshot` flushes first.
+      flushBuffers(sessionId, state)
+      for (const generation of generations) {
+        const row = {
+          kind: "usage_generation",
+          sessionId,
+          id: generation.id,
+          // Omit absent fields: a boundary this harness could not see must not
+          // read as a 0-width generation.
+          ...(generation.startedAtMs !== undefined ? { startedAtMs: generation.startedAtMs } : {}),
+          ...(generation.finishedAtMs !== undefined ? { finishedAtMs: generation.finishedAtMs } : {}),
+          ...(generation.tokensOut !== undefined ? { tokensOut: generation.tokensOut } : {}),
+          ...(generation.reasoningTokens !== undefined
+            ? { reasoningTokens: generation.reasoningTokens }
+            : {}),
+          ...(generation.outputIncludesReasoning !== undefined
+            ? { outputIncludesReasoning: generation.outputIncludesReasoning }
+            : {}),
+          ...(generation.firstTextAtMs !== undefined ? { firstTextAtMs: generation.firstTextAtMs } : {}),
+          ...(generation.lastTextAtMs !== undefined ? { lastTextAtMs: generation.lastTextAtMs } : {}),
+          ...(generation.firstReasoningAtMs !== undefined
+            ? { firstReasoningAtMs: generation.firstReasoningAtMs }
+            : {}),
+          ...(generation.lastReasoningAtMs !== undefined
+            ? { lastReasoningAtMs: generation.lastReasoningAtMs }
+            : {}),
+        }
+        const fingerprint = JSON.stringify(row)
+        if (seen.get(generation.id) === fingerprint) continue
+        seen.set(generation.id, fingerprint)
+        writeRecord(sessionId, state, row)
+      }
     },
     recordMcpAppToolCall(sessionId, record) {
       if (sealed) return
