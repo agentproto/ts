@@ -37,7 +37,7 @@ agentproto install claude-code
 agentproto install hermes
 agentproto install opencode --force          # reinstall ignoring version_check
 agentproto install antigravity --dry-run     # print would-be steps
-agentproto install goose --skip-setup        # install binary, skip post-install pipeline
+agentproto install hermes --skip-setup       # install binary, skip post-install pipeline
 ```
 
 Resolution: `<slug>` → `@agentproto/harness-<slug>` (the canonical AIP-70

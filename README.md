@@ -42,7 +42,7 @@ TypeScript runtime that loads and runs them and projects them into hosts (CLI,
 HTTP, MCP, Mastra, Vercel AI SDK). Most of the specs beyond the daemon are
 early; see "What's live vs. roadmap" below.
 
-> **Status: 1.x, APIs stabilising.** Expect minor breaking changes between
+> **Status: 2.x, APIs stabilising.** Expect minor breaking changes between
 > releases.
 
 ## Quick start
@@ -105,7 +105,7 @@ agentproto sessions --watch
 step, the other credential options (a `claude setup-token` token, an auth
 profile), and what to do with the messages you may see on the way.
 
-Tested on a clean HOME and npm prefix with `@agentproto/cli` 1.42.0 from
+Last tested on a clean HOME and npm prefix with `@agentproto/cli` 1.42.0 from
 npm (macOS arm64, Node 24): `npm i -g`, `agentproto install claude-code`,
 `agentproto serve`, `agentproto doctor` and `agentproto sessions terminal`.
 A first turn with a model was not replayed (no credential on the test
@@ -147,7 +147,7 @@ This repo ships two very different things under one name:
   surface on the daemon itself. Adapters: Claude Code, Codex and opencode are
   the ones used and tested hands-on; the other adapters in `adapters/` are of
   varying maturity.
-- **Tier 2 — the wider AIP spec family:** 72 numbered specs live in
+- **Tier 2 — the wider AIP spec family:** the numbered AIP specs live in
   [agentproto/agentproto](https://github.com/agentproto/agentproto). Most
   reference-implementation packages beyond Tier 1 are `0.1.0-alpha`
   scaffolding — real schemas, real intent, not yet operational software.
