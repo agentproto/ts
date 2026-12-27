@@ -31,7 +31,7 @@ describe("ui.remote", () => {
   it("accepts an empty block and each key alone", () => {
     expect(build({}).ui?.remote).toEqual({})
     expect(build({ close: ["anything"] }).ui?.remote).toEqual({ close: ["anything"] })
-    expect(build({ page: "a.b_c-e" }).ui?.remote).toEqual({ page: "a.b_c-e" })
+    expect(build({ page: "a.b_c~d-e" }).ui?.remote).toEqual({ page: "a.b_c~d-e" })
   })
 
   it.each([
@@ -57,6 +57,10 @@ describe("ui.remote", () => {
     ["a page with a dot segment", { page: "a/./b" }],
     ["a page with a parent segment", { page: "../a" }],
     ["a page with a query", { page: "a?x=1" }],
+    ["a page with 5 segments (a host rule)", { page: "a/b/c/d/e" }],
+    ["a segment over 64 characters (a host rule)", { page: "x".repeat(65) }],
+    ["a reserved segment (a host rule)", { page: "assets" }],
+    ["a reserved prefix (a host rule)", { page: "manifest.json" }],
     ["a page with a fragment", { page: "a#top" }],
     ["a page with an escape", { page: "a%2e%2e" }],
   ])("refuses %s", (_label, value) => {

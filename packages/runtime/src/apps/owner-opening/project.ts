@@ -6,9 +6,43 @@
 
 type Json = unknown
 
+const URL_RE = /\b([a-z][a-z0-9+.-]*:\/\/)([^\s"'\\<>]*)/gi
+/** Names of query parameters that carry a credential: they contain one of these words, or are one of these names (`-` and `_` alike, any case). */
+const SECRET_WORDS = /token|secret|signature|password|passwd|credential/i
+const SECRET_NAMES = /^(?:x-amz-)?(?:key|sig|auth|api[-_]?key)$/i
+const isSecretParam = (name: string): boolean => SECRET_WORDS.test(name) || SECRET_NAMES.test(name)
+
+/** One URL without its user-info (everything before the last `@` of the authority, up to the first `/`, `?` or `#`) and with the value of each credential parameter replaced. */
+function cleanUrl(scheme: string, rest: string): string {
+  const end = rest.search(/[/?#]/)
+  const authority = end === -1 ? rest : rest.slice(0, end)
+  const tail = end === -1 ? "" : rest.slice(end)
+  const at = authority.lastIndexOf("@")
+  const host = at === -1 ? authority : authority.slice(at + 1)
+  const q = tail.indexOf("?")
+  if (q === -1) return `${scheme}${host}${tail}`
+  const hash = tail.indexOf("#", q)
+  const path = tail.slice(0, q)
+  const query = hash === -1 ? tail.slice(q + 1) : tail.slice(q + 1, hash)
+  const kept = query.split("&").map(pair => {
+    const eq = pair.indexOf("=")
+    let name = eq === -1 ? pair : pair.slice(0, eq)
+    try { name = decodeURIComponent(name) } catch { /* keep the raw name */ }
+    return eq !== -1 && isSecretParam(name) ? `${pair.slice(0, eq)}=[removed]` : pair
+  })
+  return `${scheme}${host}${path}?${kept.join("&")}${hash === -1 ? "" : tail.slice(hash)}`
+}
+
+/** Every URL in a text, cleaned. Any other text is returned as it is. */
+export const scrubUrlsIn = (text: string): string => text.replace(URL_RE, (_m, scheme: string, rest: string) => cleanUrl(scheme, rest))
+
 /** A URL string without its user-info and its query (a source or a catalog URL may carry a credential in either). Any other string is returned as is. */
 export function stripUrlSecrets(value: string): string {
-  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^/\s"'\\]*@)?([^\s"'\\?#]*)(?:[?#][^\s"'\\]*)?/gi, "$1$2")
+  return value.replace(URL_RE, (_m, scheme: string, rest: string) => {
+    const cleaned = cleanUrl(scheme, rest)
+    const q = cleaned.search(/[?#]/)
+    return q === -1 ? cleaned : cleaned.slice(0, q)
+  })
 }
 
 function walk(value: Json, onString: ((s: string) => string) | undefined, dropKeys: ReadonlySet<string>): Json {

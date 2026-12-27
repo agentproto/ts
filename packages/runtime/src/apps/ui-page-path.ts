@@ -10,14 +10,14 @@
  * same headers and the same access control as `/ui`.
  *
  * The sub-path grammar is deliberately narrow: at most `MAX_SUBPATH_SEGMENTS`
- * segments, each `[A-Za-z0-9._-]{1,64}`, no `.`/`..`-only segment, and none of
+ * segments, each `[A-Za-z0-9._~-]{1,64}`, no `.`/`..`-only segment, and none of
  * the names that own a route or a guard (`assets`, `tool-call`,
  * `external-blob`, `manifest*`, `icon*`, `ui`). Percent-escapes are never
  * decoded inside a sub-path, so `%2e%2e` and `%2f` simply fail the grammar.
  */
 
 export const MAX_SUBPATH_SEGMENTS = 4
-const SEGMENT_RE = /^[A-Za-z0-9._-]{1,64}$/
+const SEGMENT_RE = /^[A-Za-z0-9._~-]{1,64}$/
 const RESERVED_SEGMENTS = new Set(["assets", "tool-call", "external-blob", "ui"])
 
 /** Legacy exact page route: `(.+)` (not `[^/]+`) because appIds are

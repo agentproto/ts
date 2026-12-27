@@ -13,7 +13,7 @@ import { decideCrossAppCall } from "../../apps/cross-app/decide.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
 import { decideOwnerCrossAppTool, decideOwnerTool, type OwnerDecision } from "../../apps/owner-opening/decide.js"
 import { ownerAppFacts } from "../../apps/owner-opening/facts.js"
-import { projectOwnerResult } from "../../apps/owner-opening/project.js"
+import { projectOwnerResult, scrubUrlsIn } from "../../apps/owner-opening/project.js"
 import { OWNER_DATA_PLANE_TOOLS } from "../../apps/owner-opening/closed-set.js"
 import { ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import type { OwnerOpening } from "../../apps/owner-opening/service.js"
@@ -54,25 +54,23 @@ function callDepsFor(call: OwnerCall, signal: AbortSignal, exposedToolsMode: App
 }
 
 /** A credential carried in a URL is never handed to the owner's page: the user-info part, and the usual secret query parameters. */
-const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/\s"'\\]*@/gi
-const URL_SECRET_PARAM_RE = /([?&][\w.-]*(?:token|key|secret|signature|sig|passw|auth|credential|session)[\w.-]*=)[^&\s"'\\]+/gi
 export function scrubOwnerResult<T>(result: T): T {
   const text = JSON.stringify(result)
-  const cleaned = text.replace(URL_USERINFO_RE, "$1").replace(URL_SECRET_PARAM_RE, "$1[removed]")
+  const cleaned = scrubUrlsIn(text)
   return cleaned === text ? result : (JSON.parse(cleaned) as T)
 }
 
 /** What a failed call tells the caller: a stable code, never the message (it can hold a host path, a driver's stderr or a stack). */
 const FAILED_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] }
 const NEEDS_APPROVAL_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "approval_required" }) }] }
-/** The marker `dispatchAllowlistedAppTool` answers with when the decided runner is no longer the one that could run the tool. */
-const RUNNER_CHANGED_RE = /^app_tool_call: tool "[^"\n]*" is not bundled by app "[^"\n]*"\.$/
-const NEEDS_APPROVAL_RE = /approval|not executed/i
+/** The structured marker `dispatchAllowlistedAppTool` sets when the decided runner is no longer the one that could run the tool. */
+const NEEDS_APPROVAL_RE = /; tool was not executed$/
 function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { kind: "changed" } | undefined {
   if ((result as { isError?: boolean } | undefined)?.isError !== true) return undefined
+  if ((result as { code?: unknown }).code === "runner_changed") return { kind: "changed" }
+  // `authorizeAppTool` ends every refusal with this stable suffix: the call needed a yes it could not get, or was stopped.
   const text = (result as { content?: Array<{ text?: unknown }> }).content?.map(c => (typeof c.text === "string" ? c.text : "")).join(" ") ?? ""
-  if (RUNNER_CHANGED_RE.test(text)) return { kind: "changed" }
-  return { kind: "failed", body: NEEDS_APPROVAL_RE.test(text) ? NEEDS_APPROVAL_BODY : FAILED_BODY }
+  return { kind: "failed", body: NEEDS_APPROVAL_RE.test(text.trim()) ? NEEDS_APPROVAL_BODY : FAILED_BODY }
 }
 
 async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targetId: string } | { closed: string }> {

@@ -8,17 +8,26 @@
 const NEVER_OPEN_TOOLS: readonly string[] = ["app_tool_call", "app_link_mint"]
 
 /**
- * The grammar of a `ui.remote.page` segment is the one of the daemon's sub-path parser (`apps/ui-page-path.ts` of `@agentproto/runtime`, which a
- * test keeps equal to this one): at most 4 segments, each `[A-Za-z0-9._-]{1,64}`, never dots only, and none of the names that own a route or
- * a guard (`assets`, `tool-call`, `external-blob`, `ui`, `manifest*`, `icon*`).
+ * The grammar of `ui.remote.page` is the one of the daemon's sub-path parser (`apps/ui-page-path.ts` of `@agentproto/runtime`; a test there
+ * keeps the two equal). The characters are the spec's (letters, digits, `.`, `_`, `~`, `-`); the length, the number of segments and the
+ * reserved names are host rules, and a value that breaks one is refused here, with the rule named.
  */
-const PAGE_SEGMENT_RE = /^[A-Za-z0-9._-]{1,64}$/
+const PAGE_SEGMENT_RE = /^[A-Za-z0-9._~-]+$/
 const PAGE_MAX_SEGMENTS = 4
+const PAGE_MAX_SEGMENT_LENGTH = 64
 const PAGE_RESERVED = new Set(["assets", "tool-call", "external-blob", "ui"])
-const pageSegmentAllowed = (segment: string): boolean => {
-  if (!PAGE_SEGMENT_RE.test(segment) || /^\.+$/.test(segment)) return false
+
+/** Why one segment of `ui.remote.page` is refused, or undefined. */
+function pageSegmentProblem(segment: string): string | undefined {
+  if (segment === "" || /^\.+$/.test(segment) || !PAGE_SEGMENT_RE.test(segment)) {
+    return `segment "${segment.slice(0, 40)}" is not plain: use letters, digits, \`.\`, \`_\`, \`~\`, \`-\`, with no empty segment and no \`.\`/\`..\`, \`?\` or \`#\``
+  }
+  if (segment.length > PAGE_MAX_SEGMENT_LENGTH) return `segment "${segment.slice(0, 40)}…" is longer than ${PAGE_MAX_SEGMENT_LENGTH} characters (a host rule)`
   const lower = segment.toLowerCase()
-  return !PAGE_RESERVED.has(lower) && !lower.startsWith("manifest") && !lower.startsWith("icon")
+  if (PAGE_RESERVED.has(lower) || lower.startsWith("manifest") || lower.startsWith("icon")) {
+    return `segment "${segment}" is reserved by the host (\`assets\`, \`tool-call\`, \`external-blob\`, \`ui\`, \`manifest*\`, \`icon*\`)`
+  }
+  return undefined
 }
 
 function toolListError(where: string, list: unknown): string | undefined {
@@ -57,8 +66,10 @@ export function remoteError(value: unknown, uiTools: readonly string[]): string 
   if (page !== undefined) {
     if (typeof page !== "string" || page === "") return "`ui.remote.page` must be a non-empty relative path of plain segments."
     const segments = page.split("/")
-    if (segments.length > PAGE_MAX_SEGMENTS || !segments.every(pageSegmentAllowed)) {
-      return "`ui.remote.page` must be a relative path of at most 4 plain segments (letters, digits, `.`, `_`, `-`, up to 64 characters each), none of them `.`/`..`, `assets`, `tool-call`, `external-blob`, `ui`, `manifest*` or `icon*`."
+    if (segments.length > PAGE_MAX_SEGMENTS) return `\`ui.remote.page\` has more than ${PAGE_MAX_SEGMENTS} segments (a host rule).`
+    for (const segment of segments) {
+      const problem = pageSegmentProblem(segment)
+      if (problem !== undefined) return `\`ui.remote.page\`: ${problem}.`
     }
   }
   return undefined

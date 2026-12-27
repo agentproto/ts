@@ -16,7 +16,7 @@ const accepted = (page: string): boolean => {
 describe("ui.remote.page: the validator and the runtime parser agree", () => {
   it.each([
     "inbox", "inbox/today", "a.b_c-d", "a/b/c/d", "a/b/c/d/e", "assets", "tool-call", "external-blob", "ui", "a/ui", "manifest.json", "iconset", "Icon-1",
-    "a~b", "x".repeat(64), "x".repeat(65), ".", "..", "a/./b", "a//b", "a/", "/a", "a?x=1", "a#x", "a%2fb", "a b", "..hidden", "...",
+    "a~b", "~", "x".repeat(64), "x".repeat(65), ".", "..", "a/./b", "a//b", "a/", "/a", "a?x=1", "a#x", "a%2fb", "a b", "..hidden", "...",
   ])("%j", page => {
     expect(accepted(page)).toBe(parseOpenSubpath(page) !== undefined && page !== "")
   })

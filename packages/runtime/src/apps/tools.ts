@@ -644,7 +644,7 @@ async function dispatchAllowlistedAppTool(
       )
       if (bundled.found) return textResult(bundled.output)
     }
-    if (pageOnly || deps.pinnedRunner === "app") return errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`)
+    if (pageOnly || deps.pinnedRunner === "app") return { ...errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`), code: "runner_changed" } // `code`: the owner opening reads it, never the text
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
     const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs, deps.dispatchToolHint) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
