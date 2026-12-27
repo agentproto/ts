@@ -627,3 +627,42 @@ describe("links", () => {
     expect(sent(h)).toHaveLength(1)
   })
 })
+
+describe("window.open fallback", () => {
+  it("opens another origin with noopener when no channel takes the link", async () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0"), proxy: false })
+    const opened: unknown[][] = []
+    h.win.open = (...a: unknown[]) => opened.push(a)
+    await (await h.conn()).openLink("https://example.com/z")
+    expect(opened).toEqual([["https://example.com/z", "_blank", "noopener"]])
+  })
+})
+
+describe("every code the host answers a call with", () => {
+  const body = (status: number, error: string): Reply => ({ status, body: { ok: false, error } })
+  // [reply, code on the promise (or "resolves"), notice text or undefined for a deliberate silence]
+  const cases: Array<[string, Reply, string, string | undefined]> = [
+    ["owner_key_expired", body(401, "owner_key_expired"), "owner_key_expired", "Open the app again from the chat."],
+    ["owner_key_wrong_app", body(403, "owner_key_wrong_app"), "owner_key_wrong_app", "Open the app again from the chat."],
+    ["owner_access_withdrawn", body(403, "owner_access_withdrawn"), "owner_access_withdrawn", "This account no longer has access."],
+    ["host_only", body(403, "host_only"), "host_only", "This action is done on your computer."],
+    ["too_many_calls", { ...body(429, "too_many_calls"), headers: { "retry-after": "1" } }, "too_many_calls", "Too many requests. Try again in a moment."],
+    ["call_timeout", body(504, "call_timeout"), "call_timeout", "The host is not answering. Try again in a moment."],
+    ["result_too_large", body(502, "result_too_large"), "result_too_large", undefined],
+    ["payload_too_large", body(413, "payload_too_large"), "payload_too_large", undefined],
+    ["bad_target", body(400, "bad_target"), "bad_target", "This app cannot read the other app."],
+    ["call_failed", { status: 200, body: { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] } }, "resolves", undefined],
+    ["approval_required", { status: 200, body: { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "approval_required" }) }] } }, "resolves", "This action is done on your computer."],
+  ]
+  for (const [name, reply, outcome, text] of cases) {
+    it(`${name}: ${outcome === "resolves" ? "resolves as a tool error" : "rejects with its code"}, ${text ? "with a notice" : "silent on purpose"}`, async () => {
+      const h = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, reply, reply] })
+      h.tap()
+      // A write name, so a 429 is not retried and the test needs no timer.
+      const p = (await h.conn()).callTool("send_it", {})
+      if (outcome === "resolves") await expect(p).resolves.toMatchObject({ isError: true })
+      else await expect(p).rejects.toMatchObject({ code: outcome })
+      expect(h.notice()?.text).toBe(text)
+    })
+  }
+})

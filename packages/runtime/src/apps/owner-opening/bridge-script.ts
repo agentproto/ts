@@ -21,12 +21,14 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     host_only: "Cette action se fait sur ton ordinateur.",
     reopen: "Rouvre l'app depuis la discussion.",
     withdrawn: "Ce compte n'a plus accès.",
+    target: "Cette app n'a pas accès à l'autre app.",
     busy: "Trop de requêtes. Réessaie dans un instant.",
     down: "L'hôte ne répond pas. Réessaie dans un instant."
     } : {
     host_only: "This action is done on your computer.",
     reopen: "Open the app again from the chat.",
     withdrawn: "This account no longer has access.",
+    target: "This app cannot read the other app.",
     busy: "Too many requests. Try again in a moment.",
     down: "The host is not answering. Try again in a moment."
     };
@@ -92,7 +94,10 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     ["pointerdown", "keydown", "touchstart"].forEach(function (n) { addEventListener(n, function () { tapAt = Date.now(); shownSinceTap = false; }, { capture: true, passive: true }); });
     var fail = function (slug, message, status) { var e = new Error(message || slug); e.code = slug; if (status) e.status = status; return e; };
     var kindOf = function (slug, status) {
-      if (slug === "host_only") return "host_only";
+      if (slug === "host_only" || slug === "approval_required") return "host_only";
+      if (slug === "bad_target") return "target";
+      // Deliberate silences: the app gets the code and handles it (a result too large, a body too large, a call that failed).
+      if (slug === "result_too_large" || slug === "payload_too_large" || slug === "call_failed") return "";
       if (slug === "owner_access_withdrawn" || slug === "access_withdrawn") return "withdrawn";
       if (slug === "owner_key_expired" || slug === "owner_key_wrong_app" || slug === "code_invalid") return "reopen";
       if (status === 429) return "busy";
@@ -139,7 +144,13 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
         }).then(function (o) {
           var res = o.res;
           return Promise.resolve(o.b).then(function (b) {
-            if (res.ok) return b;
+            if (res.ok) {
+              // A call that ran and failed, or needs a yes on the host, is a 200 with an error result: it resolves as any tool error does.
+              var inner = null;
+              try { inner = b && b.isError && b.content && JSON.parse(b.content[0].text).error; } catch (e) {}
+              if (inner === "approval_required") ownerNotice("host_only", madeAt);
+              return b;
+            }
             var slug = b && typeof b.error === "string" ? b.error : "http_" + res.status;
             if (res.status === 429 && read && !again) {
               var ra = Number(res.headers && res.headers.get && res.headers.get("retry-after"));
