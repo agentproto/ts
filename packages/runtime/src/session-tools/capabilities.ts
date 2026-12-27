@@ -10,6 +10,9 @@ import type { SessionToolsContext } from "./context.js"
  *  better served by `bundle_list`. */
 const MAX_FINDINGS = 10
 
+/** The shape of a capability id (`bundles.ts` refuses anything else). */
+const CAPABILITY_ID = /^[a-z0-9][a-z0-9-]*$/
+
 /** Words too common in a plain-language request to tell capabilities apart. */
 const STOPWORDS = new Set([
   "the", "and", "for", "with", "some", "any", "all", "that", "this", "these", "those",
@@ -207,6 +210,10 @@ export function registerCapabilityTools(ctx: SessionToolsContext): void {
 
         const total = findings.length
         const capped = findings.slice(0, MAX_FINDINGS)
+        // A capability id has a shape — the same one `bundles.ts` enforces —
+        // and a sentence does not. The first word of a request is not an id, so
+        // the suggestion names a placeholder rather than inventing one.
+        const suggestedCapability = CAPABILITY_ID.test(requested) ? requested : "<capability>"
 
         return {
           content: [
@@ -223,7 +230,7 @@ export function registerCapabilityTools(ctx: SessionToolsContext): void {
                         "To serve it: `mcp_discovered_list` lists a server already named in a " +
                         "harness config, `mcp_import {sourceMcpId}` brings it in with the daemon's " +
                         "own credentials, then `bundle_create` (or `bundle_update`) with " +
-                        `mcpImports: [id] and provides: [{capability: "${asked[0] ?? "the-capability"}"` +
+                        `mcpImports: [id] and provides: [{capability: "${suggestedCapability}"` +
                         ', access: "read"}] names what it provides. For a skill folder instead: ' +
                         "`skill_import {path}`. `bundle_list` shows what already exists.",
                     }),

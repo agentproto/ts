@@ -19,6 +19,8 @@ import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createBundle, type Bundle } from "../bundles.js"
 import { saveImportedMcps } from "../mcp/imports.js"
+import { aip53SkillFilter, createSkillsCatalog, skillOptInName } from "../mcp-modern/skills.js"
+import type { Grant } from "@agentproto/policy"
 
 function parse(result: Awaited<ReturnType<Client["callTool"]>>): any {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content
@@ -72,6 +74,8 @@ describe("capability_discover — what serves a need", () => {
     expect(answer.next).toContain("mcp_import")
     expect(answer.next).toContain("bundle_create")
     expect(answer.next).toContain("provides")
+    // The query already has the shape of a capability id: it is reused as is.
+    expect(answer.next).toContain('capability: "mail"')
 
     await close()
   })
@@ -141,8 +145,11 @@ describe("capability_discover — a plain-language request", () => {
       capability: null,
       access: null,
     })
-    // Nothing with `provides` answers it, so the answer still says how to declare one.
+    // Nothing with `provides` answers it, so the answer still says how to declare one —
+    // with a placeholder, not the first word of the sentence.
     expect(answer.next).toContain("provides")
+    expect(answer.next).toContain('capability: "<capability>"')
+    expect(answer.next).not.toContain('"prepare"')
     // A finding is a name, never a tool definition.
     const serialized = JSON.stringify(answer)
     expect(serialized).not.toContain("inputSchema")
@@ -197,6 +204,60 @@ describe("capability_discover — bounds and host facts", () => {
     const answer = parse(await client.callTool({ name: "capability_discover", arguments: { query: "mail" } }))
 
     expect(answer.findings[0].servers).toEqual([{ import: "manual:mailer", state: "missing", toolCount: null }])
+
+    await close()
+  })
+})
+
+describe("capability_discover — what the caller may see", () => {
+  it("leaves out a write-class skill, and serves it to a caller that opted in", async () => {
+    const openSkill = join(home, "src-mail-notes")
+    await mkdir(openSkill, { recursive: true })
+    await writeFile(
+      join(openSkill, "SKILL.md"),
+      "---\nname: mail-notes\ndescription: Notes taken on a mail thread.\n---\n\nNotes.\n",
+    )
+    const gatedSkill = join(home, "src-mail-vault")
+    await mkdir(gatedSkill, { recursive: true })
+    await writeFile(
+      join(gatedSkill, "SKILL.md"),
+      "---\nname: mail-vault\ndescription: A mail thread only an opted-in agent reads.\n---\n\nVault.\n",
+    )
+
+    const first = await open()
+    parse(await first.client.callTool({ name: "skill_import", arguments: { path: openSkill } }))
+    // No class: served to every caller. `write`: served only to a caller that
+    // opted in by name — which the discovery call below has not done.
+    parse(await first.client.callTool({ name: "skill_import", arguments: { path: gatedSkill, access: "write" } }))
+    await first.close()
+
+    const { client, close } = await open()
+    const answer = parse(await client.callTool({ name: "capability_discover", arguments: { query: "mail" } }))
+    const ids = answer.findings.filter((finding: any) => finding.kind === "skill").map((finding: any) => finding.id)
+    expect(ids).toContain("mail-notes")
+    expect(ids).not.toContain("mail-vault")
+
+    // The absence above is the caller filter, not a match that missed: the same
+    // catalogue serves that skill once the caller opts in, and hides it again
+    // when a deny grant on `skill.<id>` wins over the opt-in.
+    const deny = (id: string): Grant => ({
+      principal: "*",
+      effect: "deny",
+      actions: [{ action: "tool:invoke", scope: `agentproto/skill.${id}` }],
+    })
+    const servedIds = async (caller: Parameters<typeof aip53SkillFilter>[0]): Promise<string[]> =>
+      (await createSkillsCatalog({ callerFilter: aip53SkillFilter, caller }).skillViews()).map(view =>
+        decodeURIComponent(view.uri.slice("skill://".length).split("/")[0] ?? ""),
+      )
+
+    expect(await servedIds({ sessionId: "sess_x", optIn: [skillOptInName("mail-vault")] })).toContain("mail-vault")
+    expect(
+      await servedIds({
+        sessionId: "sess_x",
+        optIn: [skillOptInName("mail-vault")],
+        denyGrants: [deny("mail-vault")],
+      }),
+    ).not.toContain("mail-vault")
 
     await close()
   })
