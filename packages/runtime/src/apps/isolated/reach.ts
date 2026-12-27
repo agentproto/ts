@@ -236,6 +236,8 @@ const READ = "lists or describes apps; the existence of an app is not a secret a
 export const APP_DOORS: Readonly<Record<string, Door>> = {
   app_tool_call: { apps: appId },
   app_call: { apps: a => [...appId(a), ...str(a.callerAppId)] },
+  app_modules: { apps: appId },
+  app_module_call: { apps: a => [...appId(a), ...str(a.callerAppId)] },
   app_data_list: { apps: appId }, app_data_read: { apps: appId }, app_data_write: { apps: appId },
   app_data_migrate: { apps: appId }, app_data_relocate: { apps: appId },
   // The retired folder belongs to the app its marker names. A folder with none, or one that is not readable, is refused to a page while any app is isolated.

@@ -5353,7 +5353,7 @@ export async function startHttpServer(
                   : {}),
                 toolLists,
               },
-              linkAuth?.claims, anonymousOperator, deviceAuth.kind === "ok", crossCall,
+              linkAuth?.claims, anonymousOperator, deviceAuth.kind === "ok", crossCall, opts.workflowRunner,
             )
             return
           }

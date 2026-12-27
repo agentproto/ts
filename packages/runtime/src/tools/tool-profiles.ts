@@ -195,6 +195,8 @@ export const APPS_PROFILE_TOOLS: readonly string[] = [
   "app_link_mint",
   "app_list",
   "app_list_applied",
+  "app_module_call",
+  "app_modules",
   "app_provision",
   "app_resync",
   "app_run",

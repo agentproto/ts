@@ -30,7 +30,7 @@ export type CrossAppRefusalCode =
   | "page_only"
 
 export type CrossAppDecision =
-  | { readonly ok: true; readonly access: "read" | "write" }
+  | { readonly ok: true; readonly access: "read" | "write" | "approve" }
   | { readonly ok: false; readonly code: CrossAppRefusalCode; readonly message: string }
 
 const refuse = (code: CrossAppRefusalCode, message: string): CrossAppDecision => ({ ok: false, code, message })
@@ -45,6 +45,8 @@ export function decideCrossAppCall(
   originId: string,
   targetId: string,
   tool: string,
+  /** The host can keep an approval request for the human who decides (`cross-app/approval.ts`). Without it an `approve` tool is refused. */
+  canKeepApproval = false,
 ): CrossAppDecision {
   if (tool === "app_tool_call" || tool === "app_link_mint") {
     return refuse("gateway_verb", `"${tool}" is a gateway verb and is never a cross-app target.`)
@@ -63,10 +65,13 @@ export function decideCrossAppCall(
   const entry = target.exposes?.tools?.find(t => t.id === tool)
   if (!entry) return refuse("not_exposed", `app "${targetId}" does not expose tool "${tool}" in exposes.tools.`)
   if (entry.access === "approve") {
-    return refuse(
-      "approve_unsupported",
-      `tool "${tool}" of app "${targetId}" is exposed as access: approve; a screen cannot call an approve tool across apps in this version.`,
-    )
+    if (!canKeepApproval) {
+      return refuse(
+        "approve_unsupported",
+        `tool "${tool}" of app "${targetId}" is exposed as access: approve, and this host cannot keep the approval request for the human who decides.`,
+      )
+    }
+    return { ok: true, access: "approve" }
   }
   if (entry.access === "write" && !(target.ui?.tools ?? []).includes(tool)) {
     return refuse(

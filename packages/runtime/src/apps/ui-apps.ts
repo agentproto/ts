@@ -202,6 +202,7 @@ export const MCP_APP_BRIDGE_SCRIPT = `<script>
         return {
           callTool: function (name, args) { return request("tools/call", { name: name, arguments: args || {} }); },
           callAppTool: function () { return Promise.reject(new Error("callAppTool: a cross-app call is only available on a screen the daemon serves at /apps/:appId/ui, where the daemon checks the declaration; this host cannot, so nothing is sent.")); },
+          callModuleRole: function () { return Promise.reject(new Error("callModuleRole: a role call is only available on a screen the daemon serves at /apps/:appId/ui, where the daemon checks the binding; this host cannot, so nothing is sent.")); },
           sendMessage: function (p) {
             var params = typeof p === "string" ? { content: p } : (p || {});
             var content = typeof params.content === "string" ? [{ type: "text", text: params.content }] : (params.content || []);
@@ -416,6 +417,21 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ tool: name, args: args || {}, requestId: newRequestId() })
+          }).then(readReply);
+        },
+        // A role of a module bound to THIS app's slot, by slot and role name: never a tool or workflow id. The daemon
+        // re-evaluates the binding on each call. options.module names the module when several are bound to the slot.
+        // No operator header is sent: this app's operator grant is not the module's.
+        callModuleRole: function (slot, role, args, options) {
+          if (typeof slot !== "string" || !slot || typeof role !== "string" || !role) {
+            return Promise.reject(new Error("callModuleRole(slot, role, args): slot and role are required."));
+          }
+          var moduleRole = { slot: slot, role: role };
+          if (options && typeof options.module === "string" && options.module) moduleRole.module = options.module;
+          return fetch(new URL(toolTarget, location.href).href, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ moduleRole: moduleRole, args: args || {}, requestId: newRequestId() })
           }).then(readReply);
         },
         sendMessage: function () {

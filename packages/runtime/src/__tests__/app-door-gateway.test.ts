@@ -433,8 +433,13 @@ describe.each([[true], [false]])("the tools of apps served on their own address,
       refused(await as(o, "app_call", callOf(OTHER)), "app_isolated", who)
       refused(await as(o, "app_call", callOf(MINE, "other")), who === "child" ? "app_isolated" : "workflow-not-allowed", who)
       if (door || who === "child") return refused(await as(o, "app_call", callOf(MINE)), "app_isolated", who)
-      // The workflow starts: its agent never ends its turn here, and is at home in its own app.
-      const theirs = await next(async () => refused(await as(o, "app_call", callOf(MINE)), "timeout", who))
+      // The workflow starts: its agent never ends its turn here, and is at home in its own app. The bound is reached with the run
+      // still going, so the call returns the run reference (AIP-53 `app_call`), not an error.
+      const theirs = await next(async () => {
+        const started = await as(o, "app_call", callOf(MINE))
+        expect(started.isError, `${who}: ${started.text}`).toBe(false)
+        expect(started.text, who).toContain('"status":"running"')
+      })
       expect(sessionIdOf(theirs)).not.toBe(sessionIdOf(o))
       const id = sessionIdOf(theirs)
       await withClient(`${gateway.url}/mcp?callerSessionId=${id}`, { [SESSION_TOKEN_HEADER]: mintSessionToken(id) }, async c => {

@@ -57,6 +57,7 @@ export function crossAppCallRefusal(
   appRegistry: AppRegistry,
   call: CrossAppCall,
   tool: string,
+  canKeepApproval = false,
 ): { code: CrossAppRefusalCode; message: string } | undefined {
   let refusal: { code: CrossAppRefusalCode; message: string } | undefined
   if (call.tokenPresented) {
@@ -65,7 +66,7 @@ export function crossAppCallRefusal(
       message: "a link-session or device token opens only its own app; it cannot make a cross-app call.",
     }
   } else {
-    const decision = decideCrossAppCall(appRegistry, call.originAppId, call.targetAppId, tool)
+    const decision = decideCrossAppCall(appRegistry, call.originAppId, call.targetAppId, tool, canKeepApproval)
     if (!decision.ok) refusal = { code: decision.code, message: decision.message }
   }
   if (refusal) {

@@ -22,6 +22,19 @@ export interface InstallPlanToolsDeps extends Omit<ApplyInstallPlanDeps, "readLo
   readonly loadLocalCatalog: () => Promise<AppCatalogFile>
 }
 
+/** A `moduleOf[].app` is a hard dependency even when `requires.apps` lists it as optional: the module needs the host. */
+function withModuleHosts(dependencies: AppCatalogDependency[], moduleOf: unknown): AppCatalogDependency[] {
+  if (!Array.isArray(moduleOf)) return dependencies
+  const hosts = new Set<string>()
+  for (const b of moduleOf) {
+    const app = (b as { app?: unknown } | null)?.app
+    if (typeof app === "string" && app.trim() !== "") hosts.add(app)
+  }
+  const out = dependencies.map(({ optional: _optional, ...rest }) => (hosts.has(rest.id) ? rest : { ...rest, ...(_optional === true ? { optional: true as const } : {}) }))
+  for (const host of hosts) if (!out.some(d => d.id === host)) out.push({ id: host })
+  return out
+}
+
 /**
  * The id, name, version and `requires.apps` of an app directory's APP.md. Undefined when it cannot be read;
  * `{ problem }` when it can but its `requires` is one the manifest loader would refuse (the plan then says so,
@@ -45,6 +58,7 @@ export async function readLocalRequirements(dir: string): Promise<LocalRequireme
     } catch (err) {
       return { problem: err instanceof Error ? err.message : String(err) }
     }
+    dependencies = withModuleHosts(dependencies, data.moduleOf)
     return {
       appId: id,
       ...(typeof data.name === "string" ? { name: data.name } : {}),

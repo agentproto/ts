@@ -264,6 +264,20 @@ describe("AIP-53 owner opening — HTTP surface", () => {
       })
     })
 
+    it("refuses a module role call under the key, whatever the slot and role: ui.remote opens tools of the app, never a slot", async () => {
+      await withServer(async base => {
+        const key = await openKey(base)
+        const res = await fetch(`${base}/apps/${A}/tool-call`, {
+          method: "POST",
+          headers: { ...FORWARDED, "content-type": "application/json", "x-agentproto-owner-key": key },
+          body: JSON.stringify({ moduleRole: { slot: "video-type", role: "projects" }, args: {}, requestId: "r1" }),
+        })
+        expect(res.status).toBe(403)
+        expect(((await res.json()) as { error: string }).error).toBe("host_only")
+        expect(dispatched).toEqual([])
+      })
+    })
+
     it("uses the key on a cross-app call without dispatching anything", async () => {
       await withServer(async base => {
         const key = await openKey(base)
