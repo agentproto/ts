@@ -26,7 +26,7 @@ function el(): any {
   return e
 }
 
-function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean; toolTarget?: string } = {}) {
+function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean; toolTarget?: string; ancestor?: string } = {}) {
   const seen: Seen[] = []
   const replies = [...(opts.replies ?? [])]
   let releaseExchange: (() => void) | undefined
@@ -34,13 +34,15 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   const clock = { now: 1_000_000 }
   const listeners: Record<string, Array<(e: any) => void>> = {}
   const docListeners: Record<string, Array<(e: any) => void>> = {}
-  const timers: Array<{ f: () => void; ms: number }> = []
+  const timers: Array<{ f: () => void; ms: number; id: number }> = []
+  let timerId = 0
+  const aborts: number[] = []
   const replaced: string[] = []
   const assigned: string[] = []
   const backs: number[] = []
   const loc: any = {
     hash: opts.hash ?? "", pathname: "/apps/x/ui", search: "", href: `${ORIGIN}/apps/x/ui`, origin: ORIGIN,
-    hostname: opts.hostname ?? "h.example", protocol: "https:", assign: (u: string) => assigned.push(u),
+    hostname: opts.hostname ?? "h.example", protocol: "https:", ancestorOrigins: opts.ancestor === undefined ? undefined : [opts.ancestor], assign: (u: string) => assigned.push(u),
   }
   const history: any = {
     state: null, length: 1,
@@ -61,7 +63,9 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
     window: win, location: loc, history, navigator: { language: opts.language ?? "en-US" },
     document: { documentElement: root, body, createElement: () => el(), addEventListener: (n: string, f: any) => (docListeners[n] ??= []).push(f) },
     addEventListener: (n: string, f: any) => (listeners[n] ??= []).push(f),
-    setTimeout: (f: () => void, ms = 0) => timers.push({ f, ms }), clearTimeout: () => {},
+    setTimeout: (f: () => void, ms = 0) => { timers.push({ f, ms, id: ++timerId }); return timerId },
+    clearTimeout: (id: number) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1) },
+    AbortController: class { signal = {}; abort() { aborts.push(1) } },
     Date: { now: () => clock.now }, URL, URLSearchParams, Promise, JSON, Error, encodeURIComponent, decodeURIComponent,
     fetch: (url: unknown, init: Seen["init"]) => (fetchRef.impl ?? fetchRef.base)(String(url), init),
   }
@@ -82,8 +86,8 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   if (opts.operator) js = js.replace("/* app operator */ false", "true")
   runInNewContext(js, sandbox)
   const fire = (n: string, e: any = {}) => (listeners[n] ?? []).forEach(f => f(e))
-  const click = (href: string, extra: Record<string, unknown> = {}) => {
-    const a: any = { ...el(), tagName: "A", href }
+  const click = (href: string, extra: Record<string, unknown> = {}, anchor: Record<string, unknown> = {}) => {
+    const a: any = { ...el(), tagName: "A", href, ...anchor }
     a.attrs.href = href
     const ev: any = { defaultPrevented: false, button: 0, target: a, preventDefault() { ev.defaultPrevented = true }, ...extra }
     ;(docListeners.click ?? []).forEach(f => f(ev))
@@ -91,10 +95,12 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   }
   // Runs the short timers (settling, a retry pause); the notice's own 8 s timer stays.
   const flushTimers = () => { for (const t of timers.splice(0)) if (t.ms < 8000) t.f(); else timers.push(t) }
+  // Runs the timers set for exactly ms (a request's own time limit).
+  const expire = (ms: number) => { for (const t of timers.filter(x => x.ms === ms)) { timers.splice(timers.indexOf(t), 1); t.f() } }
   const navTo = (i: number) => { nav.currentEntry.index = i; navListeners.forEach(f => f()) }
   const tap = () => fire("pointerdown")
   return {
-    fetchRef, clock, history, navTo, tap, win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
+    fetchRef, aborts, expire, clock, history, navTo, tap, win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
     release: () => releaseExchange?.(),
     types: () => events.map(e => e[0]),
     conn: () => win.McpApp.connect() as Promise<any>,
@@ -176,11 +182,50 @@ describe("other cases of the key exchange and the retry", () => {
     expect(h.notice()!.text).toBe("Open the app again from the chat.")
   })
 
-  it("hints to open again inside a web frame too", async () => {
-    const h = load({ proxy: false, replies: [{ status: 401, body: { error: "unauthorized" } }] })
-    h.win.parent = {}
-    await expect((await h.conn()).callTool("t", {})).rejects.toThrow("unauthorized")
-    expect(h.notice()!.text).toBe("Open the app again from the chat.")
+  it("hints to open again inside a Telegram web frame, and not inside any other frame", async () => {
+    const hint = async (ancestor: string | undefined) => {
+      const h = load({ proxy: false, ancestor, replies: [{ status: 401, body: { error: "unauthorized" } }] })
+      h.win.parent = {}
+      await expect((await h.conn()).callTool("t", {})).rejects.toThrow("unauthorized")
+      return h.notice()?.text
+    }
+    expect(await hint("https://web.telegram.org")).toBe("Open the app again from the chat.")
+    expect(await hint("https://evil.example")).toBeUndefined()
+    expect(await hint(undefined)).toBeUndefined() // no way to tell who the parent is
+  })
+
+  it("aborts a key exchange that never answers after 15 s, and every call then says the host is down", async () => {
+    const h = load({ hash: hashOf(), hold: true })
+    const conn = await h.conn()
+    const p = conn.callTool("list_things", {}).catch((e: any) => e)
+    await tick()
+    h.expire(15000)
+    expect(await p).toMatchObject({ code: "host_unreachable" })
+    expect(h.aborts).toHaveLength(1)
+    expect(h.notice()!.text).toBe("The host is not answering. Try again in a moment.")
+    expect(h.seen).toHaveLength(1)
+  })
+
+  it("aborts a call that never answers after 65 s, frees its place and never retries it", async () => {
+    const h = load({ hash: hashOf() })
+    let started = 0
+    h.fetchRef.impl = (url: string, init: Seen["init"]) => {
+      if (url.endsWith("/open/telegram/key")) return h.fetchRef.base(url, init)
+      started++
+      return new Promise(() => {}) // never answers
+    }
+    const conn = await h.conn()
+    const results = Array.from({ length: 7 }, (_, n) => conn.callTool("list_things", { n }).catch((e: any) => e))
+    await tick()
+    expect(started).toBe(6) // the 7th waits for a place
+    h.expire(65000)
+    await tick()
+    expect(started).toBe(7) // the seventh started once the first six were freed
+    h.expire(65000)
+    const all = await Promise.all(results)
+    expect(all.every((r: any) => r.code === "host_unreachable")).toBe(true)
+    expect(started).toBe(7) // none retried
+    expect(h.aborts).toHaveLength(7)
   })
 
   it("does not retry a name that reads and writes", async () => {
@@ -555,6 +600,20 @@ describe("links", () => {
     const h = load({ hash: hashOf("&tgVersion=8.0") })
     for (const key of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) expect(h.click("https://example.com/", { [key]: true }).defaultPrevented, key).toBe(false)
     expect(sent(h)).toEqual([])
+  })
+
+  it("handles an SVG anchor and an area like an anchor, and a t.me address with a port like any other link", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    const svg = h.click("https://example.com/s", {}, { tagName: "a", href: { baseVal: "https://example.com/s" } })
+    expect(svg.defaultPrevented).toBe(true)
+    const area = h.click("https://example.com/area", {}, { tagName: "AREA" })
+    expect(area.defaultPrevented).toBe(true)
+    h.click("https://t.me:8443/somebot")
+    expect(sent(h)).toEqual([
+      ["web_app_open_link", { url: "https://example.com/s" }],
+      ["web_app_open_link", { url: "https://example.com/area" }],
+      ["web_app_open_link", { url: "https://t.me:8443/somebot" }],
+    ])
   })
 
   it("routes openLink the same way and refuses a scheme that is not http(s)", async () => {

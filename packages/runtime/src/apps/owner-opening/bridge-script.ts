@@ -58,7 +58,13 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       noteTimer = setTimeout(close, 8000);
     } catch (e) { noteHost = null; }
   }
-  var inChat = function () { return !!(window.TelegramWebviewProxy || (window.external && typeof window.external.notify === "function") || (window.parent && window.parent !== window)); };
+  var ORIGINS = ["https://web.telegram.org", "https://webk.telegram.org", "https://webz.telegram.org"];
+  // Inside a frame only when the direct parent is a Telegram web client (and only where the browser says who that is).
+  var inChat = function () {
+    if (window.TelegramWebviewProxy || (window.external && typeof window.external.notify === "function")) return true;
+    var ao = window.parent && window.parent !== window ? location.ancestorOrigins : null;
+    return !!(ao && ORIGINS.indexOf(ao[0]) >= 0);
+  };
   // A page reloaded inside a chat window has no key by design: a refused call there says how to get back in.
   function ownerHint(status) { if ((status === 401 || status === 403) && inChat()) ownerNotice("reopen", Date.now()); }
 
@@ -95,8 +101,18 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     var keyUrl = null;
     try { var ku = new URL(toolTarget, location.href); if (ku.origin === location.origin && /tool-call$/.test(ku.pathname)) { ku.pathname = ku.pathname.replace(/tool-call$/, "open/telegram/key"); keyUrl = ku.href; } } catch (e) {}
     if (!keyUrl) { failure = "bad_target"; ownerNotice("reopen", Date.now()); }
-    var ready = (keyUrl ? fetch(keyUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: code }), redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" })
-      .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b || {} }; }, function () { return { s: r.status, b: {} }; }); })
+    // No wait is endless: after ms the request is aborted and the promise rejects, so its place is freed. Covers the body read too.
+    var timed = function (ms, run) {
+      var c = typeof AbortController === "function" ? new AbortController() : null;
+      return new Promise(function (ok, no) {
+        var t = setTimeout(function () { if (c) { try { c.abort(); } catch (e) {} } no(new Error("timeout")); }, ms);
+        run(c ? c.signal : undefined).then(function (v) { clearTimeout(t); ok(v); }, function (e) { clearTimeout(t); no(e); });
+      });
+    };
+    var ready = (keyUrl ? timed(15000, function (signal) {
+      return fetch(keyUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: code }), redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", signal: signal })
+        .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b || {} }; }, function () { return { s: r.status, b: {} }; }); });
+    })
       .then(function (o) {
         if (o.s === 200 && typeof o.b.key === "string") { key = o.b.key; return; }
         var slug = o.b.error === "access_withdrawn" ? "owner_access_withdrawn" : o.s === 429 ? "rate_limited" : o.s >= 500 ? "host_unreachable" : "owner_key_expired";
@@ -115,9 +131,14 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
           if (u.origin !== location.origin) throw fail("bad_target");
           var h = { "content-type": "application/json" };
           h[${JSON.stringify(OWNER_KEY_HEADER)}] = key;
-          return fetch(u.href, { method: "POST", headers: h, redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", body: JSON.stringify({ tool: name, args: args || {}, requestId: id }) });
-        }).then(function (res) {
-          return res.json().then(function (b) { return b; }, function () { return null; }).then(function (b) {
+          // The host answers at 60 s; an aborted call is never retried.
+          return timed(65000, function (signal) {
+            return fetch(u.href, { method: "POST", headers: h, redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", body: JSON.stringify({ tool: name, args: args || {}, requestId: id }), signal: signal })
+              .then(function (res) { return res.json().then(function (b) { return { res: res, b: b }; }, function () { return { res: res, b: null }; }); });
+          });
+        }).then(function (o) {
+          var res = o.res;
+          return Promise.resolve(o.b).then(function (b) {
             if (res.ok) return b;
             var slug = b && typeof b.error === "string" ? b.error : "http_" + res.status;
             if (res.status === 429 && read && !again) {
@@ -152,7 +173,6 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
 
   // The chat window: its native interface only, no remote script.
   function chatWindow(f) {
-    var ORIGINS = ["https://web.telegram.org", "https://webk.telegram.org", "https://webz.telegram.org"];
     var version = /^\d{1,3}(\.\d{1,3}){0,2}$/.test(f.tgVersion || "") ? f.tgVersion : "";
     var colour = function (c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : ""; };
     var atLeast = function (v) {
@@ -248,13 +268,16 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       if ((u.protocol !== "http:" && u.protocol !== "https:") || u.origin === location.origin) return false;
       // Only when the client knows the event and a channel took it; otherwise the browser does what it does.
       if (!atLeast("6.1")) return false;
-      return u.protocol === "https:" && u.hostname === "t.me" ? send("web_app_open_tg_link", { path_full: u.pathname + u.search }) : send("web_app_open_link", { url: u.href });
+      return u.protocol === "https:" && u.host === "t.me" ? send("web_app_open_tg_link", { path_full: u.pathname + u.search }) : send("web_app_open_link", { url: u.href });
     };
     document.addEventListener("click", function (ev) {
       if (ev.defaultPrevented || ev.button > 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
       var n = ev.target;
-      while (n && n.nodeType === 1 && !(n.tagName === "A" && n.hasAttribute("href"))) n = n.parentNode;
-      if (n && n.nodeType === 1 && outside(n.href)) ev.preventDefault();
+      // a[href] and area[href], HTML or SVG (an SVG anchor's href is an SVGAnimatedString).
+      while (n && n.nodeType === 1 && !(/^(a|area)$/i.test(n.tagName) && n.hasAttribute("href"))) n = n.parentNode;
+      var href = n && n.nodeType === 1 ? n.href : null;
+      if (href && typeof href === "object") href = href.baseVal;
+      if (typeof href === "string" && outside(href)) ev.preventDefault();
     });
     send("web_app_ready");
     send("web_app_expand");
