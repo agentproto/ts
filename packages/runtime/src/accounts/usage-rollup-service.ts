@@ -15,7 +15,7 @@ import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import { coldSessionRows, isForgottenSession, sessionDescriptorFromIndexEntry } from "../sessions/cold-list.js"
 import { deriveIndexFromTranscript, readSessionIndex } from "../sessions/index-store.js"
 import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
-import { deriveSessionType, type SessionSnapshots, type UsageRollup } from "./usage-rollup.js"
+import { deriveSessionType, type SessionSnapshots, type UsageRollup, type UsageSnapshotRecord } from "./usage-rollup.js"
 import {
   AnthropicRemainingQuotaReader,
   type QuotaReadableProfile,
@@ -30,6 +30,7 @@ import {
   type CreditReadCtx,
 } from "./credits.js"
 import { usageJournalHealth } from "./usage-journal.js"
+import { readUsageJournalSessions } from "./usage-journal-read.js"
 import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
 
 /**
@@ -73,7 +74,7 @@ import { flushUsageSnapshotCache } from "./usage-snapshot-log.js"
  * snapshots (and thus skipped) — so one corrupt transcript can never throw the
  * whole rollup.
  */
-export async function collectSessionSnapshots(
+export async function collectTranscriptSnapshots(
   registry: SessionsRegistry,
   opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number },
 ): Promise<SessionSnapshots[]> {
@@ -148,6 +149,106 @@ export async function collectSessionSnapshots(
   )
 }
 
+/**
+ * Journal-backed collection: read the per-session snapshots from the local
+ * usage journal and join the descriptor attribution (profile, harness,
+ * session type) the journal does not carry. Sessions are keyed by id and
+ * deduplicated by eventId inside the reader. A session with no descriptor
+ * keeps no `profileRef`: the journal's `account` may be an access-slot name,
+ * not a profile, so it is never guessed as one.
+ */
+async function collectJournalSessionSnapshots(
+  registry: SessionsRegistry,
+  opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number },
+): Promise<SessionSnapshots[]> {
+  const journal = await readUsageJournalSessions()
+  if (journal.size === 0) return []
+  const baseDir = registry.transcriptBaseDir ?? defaultTranscriptBaseDir()
+  const liveById = new Map(
+    registry
+      .list({ includeArchived: true })
+      .filter(desc => desc.kind === "agent-cli")
+      .map(desc => [desc.id, desc] as const),
+  )
+  const sessions: SessionSnapshots[] = []
+  for (const [sessionId, session] of journal) {
+    if (opts?.onlyIds && !opts.onlyIds.has(sessionId)) continue
+    if (opts?.sinceMs !== undefined && session.latestTsMs < opts.sinceMs) continue
+    let desc = liveById.get(sessionId)
+    if (!desc) {
+      if (isForgottenSession(sessionId, baseDir)) continue
+      const entry = readSessionIndex(sessionId, baseDir)
+      if (entry) {
+        const fromIndex = sessionDescriptorFromIndexEntry(entry)
+        if (fromIndex.kind !== "agent-cli") continue
+        desc = fromIndex
+      }
+    }
+    const profileRef = desc ? desc.accessProfile?.profileRef : undefined
+    if (opts?.profileRef && profileRef !== opts.profileRef) continue
+    const harness = desc ? desc.harness ?? desc.adapterSlug : session.harness
+    sessions.push({
+      sessionId,
+      ...(profileRef !== undefined ? { profileRef } : {}),
+      ...(harness !== undefined ? { harness } : {}),
+      // The journal has no origin/sandbox fields yet; a session without a
+      // descriptor can only be local.
+      type: desc ? deriveSessionType(desc) : "local",
+      snapshots: session.snapshots,
+    })
+  }
+  return sessions
+}
+
+/** Union one session's transcript and journal snapshots, one entry per `ts`
+ *  (the journal mirrors each transcript line with the same `ts`). The
+ *  transcript copy wins when both carry the same instant: it is the complete
+ *  record, while a journal line can predate a field being mirrored. */
+function mergeSnapshotsByTimestamp(
+  transcript: readonly UsageSnapshotRecord[],
+  journal: readonly UsageSnapshotRecord[],
+): UsageSnapshotRecord[] {
+  if (journal.length === 0) return [...transcript]
+  if (transcript.length === 0) return [...journal]
+  const byTs = new Map<string, UsageSnapshotRecord>()
+  for (const snapshot of transcript) byTs.set(snapshot.ts, snapshot)
+  for (const snapshot of journal) if (!byTs.has(snapshot.ts)) byTs.set(snapshot.ts, snapshot)
+  return [...byTs.values()]
+}
+
+/**
+ * Usage-rollup collection over BOTH sources: the transcript history and the
+ * local usage journal, merged per session and deduplicated by snapshot `ts`.
+ * A session the journal has never seen still contributes its transcript; a
+ * session that spans the journal's introduction keeps both its pre-journal
+ * baseline (from the transcript) and any journal-only snapshot, so a window
+ * never mistakes lifetime cumulative spend for an in-window delta. Both
+ * sources feed the same `SessionSnapshots` shape, so the pure rollup reducer
+ * cannot tell them apart.
+ */
+export async function collectSessionSnapshots(
+  registry: SessionsRegistry,
+  opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number },
+): Promise<SessionSnapshots[]> {
+  const journalSessions = await collectJournalSessionSnapshots(registry, opts)
+  const transcriptSessions = await collectTranscriptSnapshots(registry, opts)
+  if (journalSessions.length === 0) return transcriptSessions
+  const byId = new Map<string, SessionSnapshots>()
+  for (const session of transcriptSessions) byId.set(session.sessionId, session)
+  for (const session of journalSessions) {
+    const fromTranscript = byId.get(session.sessionId)
+    if (!fromTranscript) {
+      byId.set(session.sessionId, session)
+      continue
+    }
+    byId.set(session.sessionId, {
+      ...fromTranscript,
+      snapshots: mergeSnapshotsByTimestamp(fromTranscript.snapshots, session.snapshots),
+    })
+  }
+  return [...byId.values()]
+}
+
 /** `stat` calls in flight while filtering transcripts by modification time. */
 const STAT_CONCURRENCY = 64
 
@@ -193,7 +294,7 @@ async function recentDiskDescriptors(
   return out
 }
 
-/** Transcripts `collectSessionSnapshots` reads at the same time. */
+/** Transcripts `collectTranscriptSnapshots` reads at the same time. */
 export const COLLECT_SNAPSHOTS_CONCURRENCY = 8
 
 /** `Promise.all(items.map(fn))` with at most `limit` calls in flight; results
