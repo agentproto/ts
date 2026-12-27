@@ -76,6 +76,17 @@ export interface UsageJournalUsage {
   reasoningTokens?: number
   outputIncludesReasoning?: boolean
   textTokens?: number
+  genWallTokens?: number
+  genWallMs?: number
+  textWallTokens?: number
+  textWallMs?: number
+  reasoningWallTokens?: number
+  reasoningWallMs?: number
+  turns?: number
+  toolCalls?: number
+  durationMs?: number
+  contextSize?: number
+  contextUsed?: number
 }
 
 /** One journal line. */
@@ -287,6 +298,17 @@ function usageBlock(usage: SessionUsage): UsageJournalUsage {
   if (usage.reasoningTokens !== undefined) block.reasoningTokens = usage.reasoningTokens
   if (usage.outputIncludesReasoning !== undefined) block.outputIncludesReasoning = usage.outputIncludesReasoning
   if (usage.textTokens !== undefined) block.textTokens = usage.textTokens
+  if (usage.genWallTokens !== undefined) block.genWallTokens = usage.genWallTokens
+  if (usage.genWallMs !== undefined) block.genWallMs = usage.genWallMs
+  if (usage.textWallTokens !== undefined) block.textWallTokens = usage.textWallTokens
+  if (usage.textWallMs !== undefined) block.textWallMs = usage.textWallMs
+  if (usage.reasoningWallTokens !== undefined) block.reasoningWallTokens = usage.reasoningWallTokens
+  if (usage.reasoningWallMs !== undefined) block.reasoningWallMs = usage.reasoningWallMs
+  if (usage.turns !== undefined) block.turns = usage.turns
+  if (usage.toolCalls !== undefined) block.toolCalls = usage.toolCalls
+  if (usage.durationMs !== undefined) block.durationMs = usage.durationMs
+  if (usage.contextSize !== undefined) block.contextSize = usage.contextSize
+  if (usage.contextUsed !== undefined) block.contextUsed = usage.contextUsed
   return block
 }
 

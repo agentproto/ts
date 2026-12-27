@@ -121,6 +121,51 @@ describe("usage journal", () => {
     expect(record.usage.costUsd).not.toContain("e")
   })
 
+  it("keeps the full cumulative activity, context and timing block", () => {
+    appendUsageJournal({
+      sessionId: "sess_full",
+      transcriptSeq: 3,
+      ts: TS,
+      usage: usage({
+        outputIncludesReasoning: true,
+        textTokens: 350_000,
+        genWallTokens: 120_000,
+        genWallMs: 4_500,
+        textWallTokens: 100_000,
+        textWallMs: 3_000,
+        reasoningWallTokens: 20_000,
+        reasoningWallMs: 1_500,
+        turns: 4,
+        toolCalls: 9,
+        durationMs: 60_000,
+        contextSize: 200_000,
+        contextUsed: 42_000,
+      }),
+    })
+
+    const record = JSON.parse(lines()[0]!) as { usage: Record<string, unknown> }
+    expect(record.usage).toMatchObject({
+      costUsd: "18.421",
+      paidCostUsd: "0.0",
+      tokensIn: 1_200_000,
+      tokensOut: 400_000,
+      cacheReadTokens: 90_000,
+      outputIncludesReasoning: true,
+      textTokens: 350_000,
+      genWallTokens: 120_000,
+      genWallMs: 4_500,
+      textWallTokens: 100_000,
+      textWallMs: 3_000,
+      reasoningWallTokens: 20_000,
+      reasoningWallMs: 1_500,
+      turns: 4,
+      toolCalls: 9,
+      durationMs: 60_000,
+      contextSize: 200_000,
+      contextUsed: 42_000,
+    })
+  })
+
   it("carries no text, no prompt and no key", () => {
     appendUsageJournal({
       sessionId: "sess_a",

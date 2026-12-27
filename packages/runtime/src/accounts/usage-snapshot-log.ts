@@ -61,8 +61,10 @@ const READ_CHUNK_BYTES = 1024 * 1024
 const USAGE_SNAPSHOT_BYTES = Buffer.from("usage_snapshot")
 /** File (inside the transcript base dir) holding the persisted entry cache. */
 export const USAGE_SNAPSHOT_CACHE_FILE = ".usage-snapshot-cache.json"
-/** Bump when the persisted entry shape or projection changes. */
-const CACHE_VERSION = 2
+/** Bump when the persisted entry shape or projection changes.
+ *  v3: activity (`turns`, `toolCalls`, `durationMs`) and context
+ *  (`contextSize`, `contextUsed`) counters survive the projection. */
+const CACHE_VERSION = 3
 /** Coalesce direct-reader writes; a long-lived daemon keeps the file warm. */
 const PERSIST_DEBOUNCE_MS = 150
 /** Ignore an absurd persisted file rather than loading it into heap. The file
@@ -463,6 +465,12 @@ function projectUsageSnapshotRecord(rec: Record<string, unknown>): UsageSnapshot
   if (typeof rec.textWallMs === "number") record.textWallMs = rec.textWallMs
   if (typeof rec.reasoningWallTokens === "number") record.reasoningWallTokens = rec.reasoningWallTokens
   if (typeof rec.reasoningWallMs === "number") record.reasoningWallMs = rec.reasoningWallMs
+  // Activity and context counters (cumulative, omitted when unreported).
+  if (typeof rec.turns === "number") record.turns = rec.turns
+  if (typeof rec.toolCalls === "number") record.toolCalls = rec.toolCalls
+  if (typeof rec.durationMs === "number") record.durationMs = rec.durationMs
+  if (typeof rec.contextSize === "number") record.contextSize = rec.contextSize
+  if (typeof rec.contextUsed === "number") record.contextUsed = rec.contextUsed
   if (typeof rec.model === "string") record.model = rec.model
   if (
     rec.billing === "subscription" ||
