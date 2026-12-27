@@ -69,7 +69,7 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
           outcome: "Full descriptors for exactly those ids.",
         },
       ],
-      returns: "Rows with `id`, label, status, cwd and times; the `id` goes to every other session tool. A session bound to an operator also carries `operator` and `operatorProved` (false when the launch did not prove it, or the row predates the proof). `nextCursor` pages through the rest.",
+      returns: "Rows with `id`, label, status, cwd and times; the `id` goes to every other session tool. A session bound to an operator also carries `operator` and `operatorProved` (false when the launch did not prove it, or the row predates the proof). A session the daemon timed carries `speed` (tokens per second of generation, text and reasoning, plus `genShare`); it is also reachable through an explicit `fields` list. `nextCursor` pages through the rest.",
       pitfalls: [
         "Archived sessions and `command` rows are hidden unless `includeArchived` or `includeCommands` is set.",
         "Claude Desktop conversations (`kind: \"external\"`: the shared `claude-desktop` row and `cc:<id>` rows) are hidden unless `includeExternal: true` (or `kind: \"external\"`); they carry `externalHost`, `lastSeenAt` and, for `cc:<id>` rows, `desktop` = the title Claude Desktop shows, `cwd`, `repo`, `lastActivityAt` and a `lastMessage` snippet (newest rows only).",
@@ -123,7 +123,7 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
         {
           label: "Cost and tokens of one session",
           args: { sessionId: "sess_abc123" },
-          outcome: "Model, `costUsd` with its `source`, input and output tokens, reasoning inclusion and text tokens when known, context size, `turns`, `toolCalls`, `durationMs`; absent fields are omitted.",
+          outcome: "Model, `costUsd` with its `source`, input and output tokens, reasoning inclusion and text tokens when known, context size, `turns`, `toolCalls`, `durationMs`, and a `speed` block of tokens per second when the daemon timed its turns; absent fields are omitted.",
         },
         {
           label: "Including everything it spawned",
@@ -131,8 +131,12 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
           outcome: "Returns `{ sessionId, self, subtree, children }` instead.",
         },
       ],
-      returns: "`costUsd` and `source` (`adapter`, `computed`, `no-pricing` or `none`), plus cumulative wall time and matching token counters when measured.",
-      pitfalls: ["A `no-pricing` source means the model is not in the catalog: cost is left out, not zero."],
+      returns: "`costUsd` and `source` (`adapter`, `computed`, `no-pricing` or `none`), plus cumulative wall time and matching token counters when measured, and a `speed` block dividing those tokens by that wall time.",
+      pitfalls: [
+        "A `no-pricing` source means the model is not in the catalog: cost is left out, not zero.",
+        "A rate whose tokens or wall time was never measured is omitted from `speed` — read the coverage fields to see how much of the output they cover, and never read an absent rate as 0.",
+        "`speed.textTokensPerSec` is an upper bound while tokens are attributed per turn: tool arguments are output tokens the text stream never shows.",
+      ],
     },
     session_context_status: {
       effect: "read",
@@ -159,7 +163,7 @@ export const sessionObserveToolDoc = defineToolFamilyDoc({
           outcome: "Adds pid, command, RSS, CPU and elapsed time per process.",
         },
       ],
-      returns: "`totals` and per-session rows with the `label`.",
+      returns: "`totals` and per-session rows with the `label`, plus each session's measured `speed` when its descriptor carries timing counters.",
       pitfalls: ["Cached about 3 seconds; `fresh: true` samples again. `orphans` are only reported, never killed. A scoped caller sees only its own sessions."],
     },
     sessions_report: {

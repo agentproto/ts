@@ -77,7 +77,11 @@ export function registerSessionStateTools(ctx: SessionToolsContext): void {
       "`reasoningTokens` where the adapter exposes them, `outputIncludesReasoning` and " +
       "`textTokens` when known, plus `turns`, " +
       "`toolCalls`, `durationMs` (time inside turns), and cumulative generation, text, " +
-      "and reasoning wall times with matching token counters when measured. Absent fields are " +
+      "and reasoning wall times with matching token counters when measured. A `speed` block " +
+      "turns those counters into tokens per second (`outputTokensPerSec`, `textTokensPerSec`, " +
+      "`reasoningTokensPerSec`) plus `genShare` (the share of turn time spent generating, the " +
+      "rest being tools and waiting) and the coverage of each rate; a rate whose tokens or wall " +
+      "was never measured is omitted — never reported as 0. Absent fields are " +
       "omitted rather than zeroed. `includeSubtree: true` returns " +
       "`{ sessionId, self, subtree, children }` instead: `subtree` sums cost + " +
       "tokens (including the cache / reasoning split) over this session and " +

@@ -551,3 +551,82 @@ describe("session list pagination (PR-2, additive)", () => {
     }
   })
 })
+
+describe("session_list speed", () => {
+  let workspace: string
+
+  beforeEach(() => {
+    workspace = mkdtempSync(join(tmpdir(), "session-list-speed-"))
+  })
+
+  afterEach(() => {
+    rmSync(workspace, { recursive: true, force: true })
+  })
+
+  it("carries the measured throughput on the compact row, and omits it when nothing was timed", async () => {
+    const { client, registry, close } = await buildHarness()
+    const timed = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: workspace,
+      agentSession: fakeAgentSession("agent"),
+      adapterSlug: "fake",
+    })
+    const untimed = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: workspace,
+      agentSession: fakeAgentSession("agent"),
+      adapterSlug: "fake",
+    })
+    Object.assign(registry.get(timed.id)!, {
+      genWallTokens: 600,
+      genWallMs: 4_000,
+      textWallTokens: 300,
+      textWallMs: 3_000,
+    })
+    try {
+      const result = await client.callTool({ name: "session_list", arguments: {} })
+      const page = JSON.parse(textOf(result)) as {
+        sessions: Array<Record<string, unknown>>
+      }
+      const timedRow = page.sessions.find(s => s.id === timed.id)
+      expect(timedRow?.speed).toEqual({
+        outputTokensPerSec: 150,
+        textTokensPerSec: 100,
+        genWallMs: 4_000,
+        textWallMs: 3_000,
+      })
+      const untimedRow = page.sessions.find(s => s.id === untimed.id)
+      expect(untimedRow).not.toHaveProperty("speed")
+    } finally {
+      await close()
+      registry.shutdown()
+    }
+  })
+
+  it("an explicit fields list reaches speed, which is not a descriptor field", async () => {
+    const { client, registry, close } = await buildHarness()
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: workspace,
+      agentSession: fakeAgentSession("agent"),
+      adapterSlug: "fake",
+    })
+    Object.assign(registry.get(desc.id)!, { genWallTokens: 250, genWallMs: 2_000 })
+    try {
+      const result = await client.callTool({
+        name: "session_list",
+        arguments: { limit: 1, fields: ["id", "speed"] },
+      })
+      const page = JSON.parse(textOf(result)) as {
+        items: Array<Record<string, unknown>>
+      }
+      expect(page.items[0]).toEqual({
+        id: desc.id,
+        speed: { outputTokensPerSec: 125, genWallMs: 2_000 },
+      })
+    } finally {
+      await close()
+      registry.shutdown()
+    }
+  })
+})

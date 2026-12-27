@@ -166,6 +166,54 @@ export interface UsageComputeInput extends UsageDetail {
   billing?: UsageBilling
 }
 
+/**
+ * Measured throughput of one session: the tokens a model produced divided by
+ * the wall time it spent producing them. Every rate comes from counters the
+ * daemon already records (see `sessions/turn-timing.ts`) — a missing counter
+ * omits its rate instead of reading as a measured zero, so a session that
+ * never reported timing carries no `speed` block at all.
+ */
+export interface SessionSpeed {
+  /** Output tokens (tool arguments included) per second of generation time. */
+  outputTokensPerSec?: number
+  /** Text tokens per second of text wall time. Only measurable once the
+   *  harness says whether reasoning is inside the output count. */
+  textTokensPerSec?: number
+  /** Reasoning tokens per second of reasoning wall time. Absent when the
+   *  session emitted reasoning tokens but no reasoning deltas to time. */
+  reasoningTokensPerSec?: number
+  /** Share of turn time spent generating; the remainder is tools and waits. */
+  genShare?: number
+  genWallMs?: number
+  textWallMs?: number
+  reasoningWallMs?: number
+  /** Share of the visible output tokens the text wall accounts for. */
+  textCoverage?: number
+  /** Share of the reasoning tokens the reasoning wall accounts for. */
+  reasoningCoverage?: number
+}
+
+/**
+ * Cumulative counters a rate is derived from. `session_usage` reads them off a
+ * descriptor and the usage rollup sums them over a window — one shape, so both
+ * surfaces divide the same way and never average ratios.
+ */
+export interface SpeedCounters {
+  genWallTokens?: number
+  genWallMs?: number
+  textWallTokens?: number
+  textWallMs?: number
+  reasoningWallTokens?: number
+  reasoningWallMs?: number
+  /** Output tokens the text counters were accumulated against — the
+   *  denominator of `textCoverage`. */
+  tokensOut?: number
+  reasoningTokens?: number
+  outputIncludesReasoning?: boolean
+  /** Turn time over the same window — the denominator of `genShare`. */
+  durationMs?: number
+}
+
 /** The resolved usage snapshot — the shape `session_usage` returns and the
  *  durable `usage_snapshot` transcript record carries. Cost/token fields are
  *  omitted when absent so a missing value never reads as a measured zero. */
@@ -177,6 +225,8 @@ export interface SessionUsage extends UsageDetail {
   outputIncludesReasoning?: boolean
   /** Output tokens excluding reasoning, when the split is known. */
   textTokens?: number
+  /** Throughput block, present only for a session with timing counters. */
+  speed?: SessionSpeed
   contextSize?: number
   contextUsed?: number
   source: UsageSource
@@ -314,6 +364,56 @@ function projectOutputComposition(input: {
   }
 }
 
+/** `tokens` per second over `wallMs`, rounded to one decimal. Undefined when
+ *  either side is missing or empty: an unmeasurable rate is omitted, never 0. */
+function perSecond(tokens: number | undefined, wallMs: number | undefined): number | undefined {
+  if (tokens === undefined || wallMs === undefined) return undefined
+  if (!(tokens > 0) || !(wallMs > 0)) return undefined
+  return Math.round((tokens * 1000) / wallMs * 10) / 10
+}
+
+/** `part` as a share of `whole`, rounded to three decimals. Undefined when
+ *  `whole` is missing or zero (a share of nothing is not 0%). */
+function share(part: number | undefined, whole: number | undefined): number | undefined {
+  if (part === undefined || whole === undefined || !(whole > 0)) return undefined
+  return Math.round((part / whole) * 1000) / 1000
+}
+
+/**
+ * Turn cumulative timing counters into the throughput block. The one place
+ * that divides tokens by wall time — `session_usage` hands it a descriptor,
+ * the usage rollup hands it a window's sums, so both agree by construction.
+ *
+ * Returns `undefined` when nothing was measured: a rate needs both its tokens
+ * and its wall, and a wall with no tokens behind it is an empty measurement,
+ * not a slow one.
+ */
+export function speedFromCounters(c: SpeedCounters): SessionSpeed | undefined {
+  const outputTokensPerSec = perSecond(c.genWallTokens, c.genWallMs)
+  const textTokensPerSec = perSecond(c.textWallTokens, c.textWallMs)
+  const reasoningTokensPerSec = perSecond(c.reasoningWallTokens, c.reasoningWallMs)
+  const genShare = share(c.genWallMs, c.durationMs)
+  // Visible-output denominator: reasoning is inside `tokensOut` for providers
+  // that bill it as output (see `projectOutputComposition`), so coverage has to
+  // take it back out before dividing.
+  const textCoverage = share(c.textWallTokens, projectOutputComposition(c).textTokens)
+  const reasoningCoverage = share(c.reasoningWallTokens, c.reasoningTokens)
+  const speed: SessionSpeed = {
+    ...(outputTokensPerSec !== undefined ? { outputTokensPerSec } : {}),
+    ...(textTokensPerSec !== undefined ? { textTokensPerSec } : {}),
+    ...(reasoningTokensPerSec !== undefined ? { reasoningTokensPerSec } : {}),
+    ...(genShare !== undefined ? { genShare } : {}),
+    ...(c.genWallMs !== undefined && c.genWallMs > 0 ? { genWallMs: c.genWallMs } : {}),
+    ...(c.textWallMs !== undefined && c.textWallMs > 0 ? { textWallMs: c.textWallMs } : {}),
+    ...(c.reasoningWallMs !== undefined && c.reasoningWallMs > 0
+      ? { reasoningWallMs: c.reasoningWallMs }
+      : {}),
+    ...(textCoverage !== undefined ? { textCoverage } : {}),
+    ...(reasoningCoverage !== undefined ? { reasoningCoverage } : {}),
+  }
+  return Object.keys(speed).length > 0 ? speed : undefined
+}
+
 /**
  * Decide a session's usage snapshot + cost source from the raw signals.
  *
@@ -421,6 +521,7 @@ export function projectSessionUsage(desc: UsageDescriptorFields): SessionUsage {
   // that's already dead never gets a fresh usage_update to self-correct
   // it, so a stale out-of-window value would otherwise surface forever.
   const contextUsed = plausibleContextUsed(desc.contextSize, desc.contextUsed)
+  const speed = projectSessionSpeed(desc)
   return {
     ...(desc.model !== undefined ? { model: desc.model } : {}),
     ...(desc.costUsd !== undefined ? { costUsd: desc.costUsd } : {}),
@@ -428,10 +529,21 @@ export function projectSessionUsage(desc: UsageDescriptorFields): SessionUsage {
     ...(desc.tokensOut !== undefined ? { tokensOut: desc.tokensOut } : {}),
     ...projectOutputComposition(desc),
     ...pickUsageDetail({ ...desc, turns: desc.turnsCompleted }),
+    ...(speed !== undefined ? { speed } : {}),
     ...(desc.contextSize !== undefined ? { contextSize: desc.contextSize } : {}),
     ...(contextUsed !== undefined ? { contextUsed } : {}),
     source: desc.usageSource ?? "none",
     ...(desc.billing !== undefined ? { billing: desc.billing } : {}),
     ...(desc.paidCostUsd !== undefined ? { paidCostUsd: desc.paidCostUsd } : {}),
   }
+}
+
+/**
+ * The `speed` block of a session descriptor: how fast its model generated, and
+ * how much of the turn it spent generating rather than running tools or
+ * waiting. Sessions recorded before the daemon timed its turns carry no
+ * counters, so they get no block — never a zero rate.
+ */
+export function projectSessionSpeed(desc: UsageDescriptorFields): SessionSpeed | undefined {
+  return speedFromCounters(desc)
 }

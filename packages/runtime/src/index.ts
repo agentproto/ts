@@ -1213,7 +1213,7 @@ export {
 } from "./tools/tool-schema-measure.js"
 export { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tools/tool-help.js"
 export { getToolFamilyHelp, isKnownDaemonTool, suggestToolNames, unknownToolHelpMessage } from "./tools/tool-help-family.js"
-export { deriveSessionUsage, pickUsageDetail, projectSessionUsage } from "./accounts/usage.js"
+export { deriveSessionUsage, pickUsageDetail, projectSessionSpeed, projectSessionUsage, speedFromCounters } from "./accounts/usage.js"
 export type { UsageBilling } from "./accounts/usage.js"
 export {
   createTerminalUsageReaders,
@@ -1267,7 +1267,7 @@ export {
 } from "./mcp/credential-deps.js"
 export type {
   UsageSource,
-  SessionUsage,
+  SessionUsage, SessionSpeed, SpeedCounters,
   UsageComputeInput,
   PricingResolver,
   TokenPricing,
