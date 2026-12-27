@@ -77,6 +77,18 @@ describe("the closed set", () => {
     ["session_list", { full: true }, false],
     ["session_list", { kind: "command" }, true],
     ["session_list", { kind: "terminal" }, true],
+    ["session_list", { kind: "external" }, true],
+    ["session_list", { kind: "all", fields: ["id"], cwd: "/w", excludeKinds: "command" }, false],
+    ["app_list", { limit: 5, cursor: "c", fields: ["appId"] }, false],
+    ["app_catalog", { limit: 5, fields: ["appId"] }, false],
+    ["catalog_provider_models", { endpoint: "openai", full: true }, false],
+    ["workflow_list", { fields: ["runId"] }, false],
+    ["host_load", { detail: "summary" }, false],
+    ["host_load", { detail: "full" }, true],
+    ["host_load", { fresh: true }, true],
+    ["app_data_read", { appId: "a", path: "x.json" }, false],
+    ["app_data_read", { appId: "a", path: "x.json", raw: true }, true],
+    ["tool_help", { name: "x", topic: "y" }, false],
     ["session_list", { includeCommands: true }, true],
     ["session_list", { includeExternal: true }, true],
     ["session_list", { stats: true }, true],
@@ -95,16 +107,29 @@ describe("the closed set", () => {
     ["cron_list", { limit: 10, cursor: "c" }, false],
     ["cron_list", { fields: "command" }, true],
     ["task_list", { boardId: "b", includeClosed: true }, false],
-    ["daemon_health", { anything: 1 }, false],
+    ["daemon_health", { appPageCalls: true }, false],
+    ["daemon_health", { anything: 1 }, true],
   ])("arguments of %s %j are refused: %s", (tool, args, refused) => {
     expect(hostReadArgsProblem(tool, args) !== undefined).toBe(refused)
+  })
+
+  it("pins `fields` to the compact columns, and narrows session_list to agent sessions in the three cases", () => {
+    expect(hostReadArgs("app_list", { fields: ["appId"] })).toEqual({ fields: ["appId"], compact: true })
+    expect(hostReadArgs("session_list", {})).toEqual({ kind: "agent-cli" })
+    expect(hostReadArgs("session_list", { kind: "all" })).toEqual({ kind: "agent-cli" })
+    expect(hostReadArgs("session_list", { kind: "agent-cli", fields: ["id", "command"] })).toEqual({ kind: "agent-cli", fields: ["id", "command"], compact: true })
+  })
+
+  it("gives every open read an explicit list of arguments", () => {
+    for (const name of OPEN_HOST_READS) expect(OPEN_READ_ARGS[name], name).toBeDefined()
   })
 
   it("drops `full` so the compact answer is served, and nothing else", () => {
     expect(hostReadArgs("session_list", { full: true, limit: 5 })).toEqual({ limit: 5 })
     expect(hostReadArgs("app_list", { full: false })).toEqual({})
-    const same = { full: true }
-    expect(hostReadArgs("daemon_health", same)).toBe(same)
+    expect(hostReadArgs("catalog_provider_models", { full: true, endpoint: "openai" })).toEqual({ full: true, endpoint: "openai" })
+    const untouched = { x: 1 }
+    expect(hostReadArgs("not_an_open_read", untouched)).toBe(untouched)
   })
 
   it.each([

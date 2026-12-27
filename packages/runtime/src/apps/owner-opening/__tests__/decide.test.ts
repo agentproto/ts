@@ -106,11 +106,14 @@ describe("decideOwnerTool: one row per rule", () => {
   it("a host tool is open only if it is in the host's open list", () => {
     const f = facts({ uiTools: ["daemon_health", "session_list", "memory_read", "agent_output", "config_set", "file_read", "nothing_like_it"] })
     expect(decideOwnerTool(f, "daemon_health", {})).toEqual({ open: true, runner: "host", tool: "daemon_health", args: {} })
-    expect(decideOwnerTool(f, "session_list", {})).toMatchObject({ open: true, runner: "host" })
+    // no kind, or "all": narrowed to agent sessions; terminal, command and external: refused
+    expect(decideOwnerTool(f, "session_list", {})).toMatchObject({ open: true, runner: "host", args: { kind: "agent-cli" } })
+    expect(decideOwnerTool(f, "session_list", { kind: "all" })).toMatchObject({ open: true, args: { kind: "agent-cli" } })
+    for (const kind of ["terminal", "command", "external"]) expect(reasonOf(decideOwnerTool(f, "session_list", { kind })), kind).toBe("host_read_args")
     expect(reasonOf(decideOwnerTool(f, "session_list", { kind: "command" }))).toBe("host_read_args")
     expect(reasonOf(decideOwnerTool(f, "memory_read", {}))).toBe("host_tool_not_open")
     expect(reasonOf(decideOwnerTool(f, "agent_output", {}))).toBe("host_tool_not_open")
-    expect(decideOwnerTool(f, "session_list", { full: true })).toEqual({ open: true, runner: "host", tool: "session_list", args: {} })
+    expect(decideOwnerTool(f, "session_list", { full: true })).toEqual({ open: true, runner: "host", tool: "session_list", args: { kind: "agent-cli" } })
     expect(reasonOf(decideOwnerTool(f, "session_list", { includeCommands: true }))).toBe("host_read_args")
     expect(reasonOf(decideOwnerTool(f, "config_set", {}))).toBe("closed_set")
     expect(reasonOf(decideOwnerTool(f, "file_read", {}))).toBe("closed_set")

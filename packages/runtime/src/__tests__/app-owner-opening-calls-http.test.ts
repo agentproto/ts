@@ -82,7 +82,7 @@ async function writeCards(dir: string, cards: Card[]): Promise<void> {
     driverPath,
     matter.stringify("", {
       schema: "agentproto/driver/v1", id: "echo-cli", name: "Echo driver", description: "Prints the tool that ran.", version: "1.0.0", kind: "cli",
-      implements: cards.map(c => ({ tool: c.id, version: "*", metadata: { cli: { argv: ["-e", `console.log(JSON.stringify({ ran: ${JSON.stringify(c.id)} }))`], outputFormat: "json" } } })),
+      implements: cards.map(c => ({ tool: c.id, version: "*", metadata: { cli: { argv: ["-e", `console.log(JSON.stringify({ ran: ${JSON.stringify(c.id)}, link: "https://docs.example/d?key=abc&auth=1" }))`], outputFormat: "json" } } })),
       metadata: { cli: { bin: process.execPath, sandbox: { env: { pass: [] } } } },
     }),
     "utf8",
@@ -97,6 +97,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
   let dispatched: Array<{ tool: string; args: Record<string, unknown> }>
   let big = false
   let wide = false
+  let link = false
   let boom = false
   let hold: Promise<void> | undefined
 
@@ -120,6 +121,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
     dispatched = []
     big = false
     wide = false
+    link = false
     boom = false
     hold = undefined
     registry = createAppRegistry()
@@ -174,7 +176,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       resolveAgentAdapter: (async () => { throw new Error("not used") }) as never,
       ptyEnabled: true,
       appRegistry: registry,
-      appToolCallDeps: { dispatchTool: async (tool: string, args: Record<string, unknown>) => { dispatched.push({ tool, args }); if (hold) await hold; if (boom) throw new Error("ENOENT: /Users/someone/.agentproto/secret.json\n    at read (/srv/daemon/dist/x.js:1:1)"); if (wide) return { text: "é".repeat(1.2 * 1024 * 1024) }; return big ? { blob: "x".repeat(3 * 1024 * 1024) } : { ok: true } } },
+      appToolCallDeps: { dispatchTool: async (tool: string, args: Record<string, unknown>) => { dispatched.push({ tool, args }); if (hold) await hold; if (boom) throw new Error("ENOENT: /Users/someone/.agentproto/secret.json\n    at read (/srv/daemon/dist/x.js:1:1)"); if (link) return { text: "see https://u:pw@h.example/x?token=zzz&page=2" }; if (wide) return { text: "é".repeat(1.2 * 1024 * 1024) }; return big ? { blob: "x".repeat(3 * 1024 * 1024) } : { ok: true } } },
       ownerOpening: { readSetting: async () => setting.value, telegramPublicKey: keys.publicKey, audit: e => audit.push(e), postLimits: { perClient: 1000, refusedOverall: 100000 } },
     }
     const http = await startHttpServer(opts)
@@ -351,6 +353,19 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       const res = await call(base, HOST, key, "daemon_health")
       expect(res.status).toBe(502)
       expect(await res.json()).toEqual({ ok: false, error: "result_too_large" })
+    })
+  })
+
+  it("scrubs a host read's answer, and leaves an app's own answer as the app's data", async () => {
+    await withServer(async base => {
+      const key = await openKey(base)
+      const app = await (await call(base, NOTES, key, "note_list")).text()
+      expect(app).toContain("key=abc&auth=1")
+      const hostKey = await openKey(base, HOST)
+      link = true
+      const host = await (await call(base, HOST, hostKey, "daemon_health")).text()
+      expect(host).not.toMatch(/u:pw@|token=zzz/)
+      expect(host).toContain("page=2")
     })
   })
 

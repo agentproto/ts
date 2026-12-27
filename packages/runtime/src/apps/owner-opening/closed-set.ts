@@ -57,23 +57,46 @@ export const OPEN_HOST_READS: readonly string[] = [
 ]
 
 /**
- * The arguments each list read accepts for this caller. Any other argument is refused (`host_only`, reason `host_read_args` in the audit line),
- * except `full`, which is dropped so the compact answer is served. A list that is not here takes the arguments of its own tool unchecked
- * (the data plane, which forces the route's app id, and the pickers).
+ * The arguments each open read accepts for this caller. Any other argument is refused (`host_only`, reason `host_read_args` in the audit line),
+ * except `full`, which is dropped so the compact answer is served (`catalog_provider_models` takes it: a static catalogue, no host state).
+ * Only what filters, sorts, pages or picks columns is allowed; never what widens to raw content, probes or calls out. `fields` only picks among
+ * the compact columns (`hostReadArgs` sets `compact`), and the projection of `project.ts` runs after it.
  */
 export const OPEN_READ_ARGS: Readonly<Record<string, readonly string[]>> = {
-  app_list: [],
-  app_catalog: [],
-  workflow_list: ["limit", "cursor"],
-  routine_list: ["limit", "cursor"],
-  cron_list: ["limit", "cursor"],
-  task_list: ["boardId", "status", "includeClosed", "view", "staleDays", "limit", "cursor"],
-  activities_list: ["sessionId", "state", "kind", "source", "includeTerminal", "limit", "cursor"],
-  session_list: ["kind", "onlyAlive", "status", "includeArchived", "collapseLineage", "ids", "q", "label", "excludeLabelPrefix", "excludeLabels", "rootOnly", "parentSessionId", "updatedSince", "startedSince", "excludeNoise", "limit", "cursor"],
-  catalog_provider_models: ["endpoint", "route", "limit", "cursor"],
+  // Lists. `fields` picks columns; `limit` and `cursor` page.
+  app_list: ["limit", "cursor", "fields"],
+  app_catalog: ["limit", "cursor", "fields"],
+  workflow_list: ["limit", "cursor", "fields"],
+  routine_list: ["limit", "cursor", "fields"],
+  cron_list: ["limit", "cursor", "fields"],
+  task_list: ["boardId", "status", "includeClosed", "view", "staleDays", "limit", "cursor", "fields"],
+  activities_list: ["sessionId", "state", "kind", "source", "includeTerminal", "limit", "cursor", "fields"],
+  // Not here, on purpose: includeCommands, includeExternal, includeCold, withMemory, stats, operatorDigests, compact (each widens or costs).
+  session_list: ["kind", "onlyAlive", "status", "includeArchived", "collapseLineage", "ids", "q", "label", "cwd", "excludeLabelPrefix", "excludeLabels", "excludeKinds", "rootOnly", "parentSessionId", "updatedSince", "startedSince", "excludeNoise", "limit", "cursor", "fields"],
+  catalog_provider_models: ["endpoint", "route", "limit", "cursor", "fields", "full"],
   user_preset_list: [],
   usage_rollup: ["window", "groupBy"],
+  // The data plane of the app itself: the route's app id is forced; a path is the app's own (the tool refuses a traversal and a marker file).
+  app_data_list: ["appId", "dir"],
+  app_data_read: ["appId", "path"],
+  app_state_get: ["appId", "tail"],
+  app_state_list: ["appId", "stage", "item", "kinds", "since", "limit"],
+  // Pickers: filters and pages over static or installed-adapter listings.
+  adapter_list: ["adapter", "limit", "cursor", "fields"],
+  harness_list: ["harness", "adapter", "limit", "cursor", "fields"],
+  adapter_models: ["harness", "adapter", "limit", "cursor"],
+  harness_models: ["harness", "adapter", "limit", "cursor"],
+  catalog_models: ["harness", "adapter", "vendor", "route", "runnableOnly", "limit", "cursor", "fields"],
+  harness_capabilities: ["harness", "adapter"],
+  harness_preset_list: ["harnessSlug"],
+  // Status and help: `appPageCalls` adds counters only; `fresh` and `budgetMs` of host_load make the host sample again and are not allowed.
+  daemon_health: ["appPageCalls"],
+  host_load: ["detail"],
+  tool_help: ["name", "topic"],
 }
+
+/** The open reads that take the page parameters, where `fields` must pick among the compact columns only. */
+const COMPACT_WITH_FIELDS: ReadonlySet<string> = new Set(Object.entries(OPEN_READ_ARGS).filter(([, a]) => a.includes("fields")).map(([t]) => t))
 
 /**
  * Why the arguments of an open read are not accepted, or undefined when they are. A call with an argument outside `OPEN_READ_ARGS[tool]` is
@@ -85,23 +108,31 @@ export function hostReadArgsProblem(tool: string, args: Record<string, unknown>)
   for (const key of Object.keys(args)) if (key !== "full" && !allowed.includes(key)) return `argument "${key.slice(0, 40)}" is not allowed for ${tool}`
   switch (tool) {
     case "session_list":
-      // Terminal and command rows are outside what an agent wrote or said.
-      if (args.kind !== undefined && args.kind !== "agent-cli") return "only kind agent-cli is open"
+      // Terminal, command and external rows are outside what an agent wrote or said; "all" is narrowed to agent sessions (see `hostReadArgs`).
+      if (args.kind !== undefined && args.kind !== "agent-cli" && args.kind !== "all") return "only agent sessions are open"
       return undefined
     case "usage_rollup":
       // `byProfile` names the accounts: pass `groupBy` without `profile`.
       if (!Array.isArray(args.groupBy) || args.groupBy.includes("profile")) return "`groupBy` is needed and must not name `profile`"
       return undefined
+    case "host_load":
+      return args.detail !== undefined && args.detail !== "summary" ? "only the summary is open" : undefined
     default:
       return undefined
   }
 }
 
-/** The arguments that run: `full` dropped, so a list answers in its compact shape. */
+/**
+ * The arguments that run: `full` dropped (so a list answers in its compact shape, except where it is allowed), `fields` pinned to the compact
+ * columns, and `session_list` narrowed to agent sessions whether the caller named a kind or not (the tool's own default includes terminals).
+ */
 export function hostReadArgs(tool: string, args: Record<string, unknown>): Record<string, unknown> {
-  if (OPEN_READ_ARGS[tool] === undefined || !("full" in args)) return args
-  const { full: _full, ...rest } = args
-  return rest
+  if (OPEN_READ_ARGS[tool] === undefined) return args
+  const { full, ...rest } = args
+  const out: Record<string, unknown> = OPEN_READ_ARGS[tool]!.includes("full") && full !== undefined ? { ...rest, full } : rest
+  if (COMPACT_WITH_FIELDS.has(tool) && out.fields !== undefined) out.compact = true
+  if (tool === "session_list") out.kind = "agent-cli"
+  return out
 }
 
 /** Host tools that take the app id of the route forced on them. */

@@ -33,6 +33,13 @@ describe("owner projections of host reads", () => {
     expect(text).toContain("s1")
   })
 
+  it("a `fields` selection cannot bring a removed field back: the projection runs after it", () => {
+    // what `fields: ["id","command"]` returns from a compact session row, and `fields: ["appId","source"]` from an app row
+    expect(projectSessionRows([{ id: "s1", command: "claude --x" }])).toEqual([{ id: "s1" }])
+    expect(JSON.stringify(projectOwnerResult("app_list", { content: [{ type: "text", text: JSON.stringify([{ appId: "@a/b", source: "https://u:p@h.example/x.git?token=1" }]) }] }))).not.toMatch(/u:p@|token=/)
+    expect(JSON.stringify(projectOwnerResult("session_list", { content: [{ type: "text", text: JSON.stringify([{ id: "s1", command: "sh" }]) }] }))).not.toMatch(/command|sh\b/)
+  })
+
   it("leaves the answer of a read with no projection as it is", () => {
     const value = { command: "kept" }
     expect(projectOwnerResult("daemon_health", value)).toBe(value)

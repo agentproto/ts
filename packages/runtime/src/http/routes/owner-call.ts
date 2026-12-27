@@ -131,7 +131,8 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
     if (cross) journalCrossAppCall({ originRouteApp: call.appId, targetApp: targetId, tool: decision.tool, result: failure !== undefined ? "error" : "ok" })
     if (failure?.kind === "changed") return { kind: "closed", reason: "runner_changed", tool: call.tool }
     if (failure !== undefined) return { kind: "answer", status: 200, body: failure.body }
-    const clean = scrubOwnerResult(decision.runner === "host" ? projectOwnerResult(decision.tool, result) : result)
+    // An app's own answer is the app's data and is handed over as it is; only a host read is projected and scrubbed.
+    const clean = decision.runner === "host" ? scrubOwnerResult(projectOwnerResult(decision.tool, result)) : result
     if (Buffer.byteLength(JSON.stringify(clean), "utf8") > OWNER_CALL_MAX_RESULT_BYTES) return { kind: "answer", status: 502, body: { ok: false, error: "result_too_large" } }
     return { kind: "answer", status: 200, body: clean }
   } catch {
