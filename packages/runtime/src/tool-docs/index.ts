@@ -55,6 +55,7 @@ import { sessionObserveToolDoc } from "./session-observe.js"
 import { mcpAppsToolDoc } from "./mcp-apps.js"
 import { mcpImportToolDoc } from "./mcp-import.js"
 import { skillImportToolDoc } from "./skill-import.js"
+import { discoveryToolDoc } from "./discovery.js"
 import { toolAuthoringToolDoc } from "./tool-authoring.js"
 import { decisionToolDoc } from "./decision.js"
 import { llmEndpointToolDoc } from "./llm-endpoint.js"
@@ -113,6 +114,7 @@ export const TOOL_FAMILY_DOCS: readonly ToolFamilyDoc[] = [
   mcpAppsToolDoc,
   mcpImportToolDoc,
   skillImportToolDoc,
+  discoveryToolDoc,
   toolAuthoringToolDoc,
   accountHealthToolDoc,
   accountSlotsToolDoc,

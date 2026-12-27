@@ -199,6 +199,14 @@ function parseSkillUri(raw: string): { name: string; segments: string[] } {
 export interface SkillsCatalog extends SkillsMethodsHandlers {
   /** The skills that cannot be served, and why (not listed; `skills/get` reports the reason). */
   unservable(): Promise<Array<{ id: string; reason: string }>>
+  /** One skill's served view, typed. `get` answers a plain record because it
+   *  is the wire method; an in-process caller that wants the shape reads it
+   *  here instead of casting the record back. Resolved exactly as `get`
+   *  resolves it: a refused skill fails as an absent one. */
+  skillView(name: string): Promise<ServedSkillView>
+  /** Every served skill's view, typed, in `list` order and under the same
+   *  caller filter. Unpaginated: for a caller that has to look through them. */
+  skillViews(): Promise<ServedSkillView[]>
 }
 
 export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsCatalog {
@@ -365,6 +373,17 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
       const skill = await resolveByName(name)
       return { skill: skill.view }
     },
+
+    async skillView(name) {
+      return (await resolveByName(name)).view
+    },
+
+    async skillViews() {
+      return (await resolveAll())
+        .filter((resolved): resolved is Extract<Resolved, { ok: true }> => resolved.ok)
+        .map(resolved => resolved.view)
+    },
+
 
     async read(uri: URL): Promise<SkillFileContent> {
       const { name, segments } = parseSkillUri(uri.href)

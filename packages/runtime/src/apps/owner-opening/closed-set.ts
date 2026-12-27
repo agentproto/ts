@@ -173,7 +173,7 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
     "tunnel_add_hostname", "tunnel_create", "tunnel_delete", "tunnel_list", "tunnel_login", "tunnel_remove_hostname", "tunnel_revoke", "tunnel_status", "tunnel_stop",
   ]),
   ...group("host configuration: settings, modes, bundles and providers of the host", [
-    "config_get", "config_set", "tool_modes_get", "tool_modes_set", "bundle_create", "bundle_delete", "bundle_list", "bundle_update",
+    "config_get", "config_set", "tool_modes_get", "tool_modes_set", "bundle_create", "bundle_delete", "bundle_list", "bundle_update", "capability_discover",
     "harness_install", "adapter_install", "harness_preset_create", "harness_preset_delete", "harness_preset_set_default",
     "model_list_delete", "model_list_list", "model_list_resolve", "model_list_save", "user_preset_delete", "user_preset_resolve", "user_preset_save",
     "setup_eval_reporter", "setup_sandbox_provider", "setup_sentinel_provider", "setup_voice_provider", "role_list", "capabilities_inventory", "self_inspect",

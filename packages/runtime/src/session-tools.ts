@@ -15,6 +15,7 @@ import { registerTranscriptsTools } from "./session-tools/transcripts.js"
 import { registerContinuationTools } from "./session-tools/continuation.js"
 import { registerInventoryTools } from "./session-tools/inventory.js"
 import { registerMcpSkillsTools } from "./session-tools/mcp-skills.js"
+import { registerCapabilityTools } from "./session-tools/capabilities.js"
 import { registerTreeQueueTools } from "./session-tools/tree-queue.js"
 import { registerWorktreeGcTools } from "./session-tools/worktree-gc.js"
 import { registerTerminalRestartTools } from "./session-tools/terminal-restart.js"
@@ -84,6 +85,7 @@ export function registerSessionTools(
   registerContinuationTools(ctx)
   registerInventoryTools(ctx)
   registerMcpSkillsTools(ctx)
+  registerCapabilityTools(ctx)
   registerTreeQueueTools(ctx)
   registerWorktreeGcTools(ctx)
   registerTerminalRestartTools(ctx)
