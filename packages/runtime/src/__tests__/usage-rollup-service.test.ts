@@ -13,7 +13,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { UsageRollup, UsageSnapshotRecord } from "../accounts/usage-rollup.js"
-import { collectSessionSnapshots, enrichWithRemainingQuota } from "../accounts/usage-rollup-service.js"
+import {
+  collectSessionSnapshots,
+  enrichWithRemainingQuota,
+  resetTranscriptSweepCache,
+} from "../accounts/usage-rollup-service.js"
 import type {
   QuotaReadableProfile,
   RemainingQuota,
@@ -342,6 +346,58 @@ describe("collectSessionSnapshots — sinceMs (windowed read)", () => {
       const registry = registryOver(base, [], { diskRecent: [snap(1)], diskOld: [snap(2)], forgotten: [snap(3)] })
       const out = await collectSessionSnapshots(registry, { sinceMs: NOW - 5 * HOUR })
       expect(out.map(s => s.sessionId)).toEqual(["diskRecent"])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("reuses one sweep for COLD_TTL_MS, and resetTranscriptSweepCache re-reads the store", async () => {
+    const base = transcripts({ a: HOUR })
+    try {
+      const registry = registryOver(base, ["a"], { a: [snap(1)] })
+      expect((await collectSessionSnapshots(registry, { sinceMs: NOW - 5 * HOUR })).map(s => s.sessionId)).toEqual([
+        "a",
+      ])
+      // Age the transcript out of the window. A second call inside the TTL is
+      // served by the swept mtimes, so it still sees the session...
+      const when = new Date(NOW - 10 * HOUR)
+      utimesSync(join(base, "a", "events.jsonl"), when, when)
+      expect((await collectSessionSnapshots(registry, { sinceMs: NOW - 5 * HOUR })).map(s => s.sessionId)).toEqual([
+        "a",
+      ])
+      // ...and a fresh sweep, which is what the next TTL window does, drops it.
+      resetTranscriptSweepCache()
+      expect(await collectSessionSnapshots(registry, { sinceMs: NOW - 5 * HOUR })).toEqual([])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("sees a session started after the sweep without waiting for the next one", async () => {
+    const base = transcripts({ first: HOUR })
+    try {
+      const live = ["first"]
+      const registry = {
+        list: () => live.map(id => ({ id, kind: "agent-cli", adapterSlug: "claude-code" })),
+        readUsageSnapshots: async (id: string) => ({ first: [snap(1)], second: [snap(2)] })[id] ?? [],
+        transcriptBaseDir: base,
+      } as unknown as SessionsRegistry
+      const sinceMs = NOW - 5 * HOUR
+      expect((await collectSessionSnapshots(registry, { sinceMs })).map(s => s.sessionId)).toEqual(["first"])
+
+      // A session that did not exist when the store was swept: no directory in
+      // the cached listing, so the collector `stat`s it directly instead of
+      // reporting nothing until the sweep expires.
+      mkdirSync(join(base, "second"), { recursive: true })
+      const events = join(base, "second", "events.jsonl")
+      writeFileSync(events, "")
+      const when = new Date(NOW - HOUR)
+      utimesSync(events, when, when)
+      live.push("second")
+      expect((await collectSessionSnapshots(registry, { sinceMs })).map(s => s.sessionId).sort()).toEqual([
+        "first",
+        "second",
+      ])
     } finally {
       rmSync(base, { recursive: true, force: true })
     }
