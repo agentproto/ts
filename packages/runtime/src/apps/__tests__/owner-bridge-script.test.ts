@@ -346,6 +346,27 @@ describe("the chat window", () => {
     expect(seen).toEqual(["wv:theme_changed", "gp:x", "gpe:y"])
   })
 
+  it("survives a page that chains the receiver the usual way: no recursion, the page's function once, ours once", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    const calls: string[] = []
+    const chain = (owner: any, key: string, label: string) => {
+      const old = owner[key]
+      owner[key] = function (t: string, d: unknown) { calls.push(label); old(t, d) }
+    }
+    chain(h.win.Telegram.WebView, "receiveEvent", "wv")
+    chain(h.win.TelegramGameProxy, "receiveEvent", "gp")
+    chain(h.win, "TelegramGameProxy_receiveEvent", "gpe")
+    const ev = { theme_params: { bg_color: "#ffffff" } }
+    for (const [fn, label] of [[() => h.win.Telegram.WebView.receiveEvent("theme_changed", ev), "wv"], [() => h.win.TelegramGameProxy.receiveEvent("theme_changed", ev), "gp"], [() => h.win.TelegramGameProxy_receiveEvent("theme_changed", ev), "gpe"]] as const) {
+      calls.length = 0
+      h.events.length = 0
+      h.flushTimers()
+      fn()
+      expect(calls, label).toEqual([label])
+      expect(h.types().filter(t => t === "web_app_set_background_color"), label).toHaveLength(1)
+    }
+  })
+
   it("keeps working when the client's own script later replaces the receiver objects wholesale", () => {
     const h = load({ hash: hashOf("&tgVersion=8.0") })
     const seen: string[] = []

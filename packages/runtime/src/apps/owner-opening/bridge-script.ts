@@ -133,11 +133,11 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
           throw fail("host_unreachable", "tool-call failed: host unreachable");
         });
       };
-      return slot(function () { return send(false); });
+      return inFlight(function () { return send(false); });
     }
     // At most 6 calls in flight (the host refuses the 9th at once); the rest wait their turn, in order, and a settled call frees its place.
     var active = 0, queue = [];
-    function slot(run) {
+    function inFlight(run) {
       return new Promise(function (ok, no) {
         var go = function () {
           active++;
@@ -218,20 +218,20 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     // The receivers the client's own script registers (Telegram.WebView.receiveEvent, TelegramGameProxy.receiveEvent,
     // TelegramGameProxy_receiveEvent). A receiver an app sets later, or an object it swaps in, is kept and still called.
     var ours = function (t, d) { try { onEvent(t, d); } catch (e) {} };
-    var slot = function (o, name) {
+    var hookReceiver = function (o, name) {
       var prev = o[name];
-      Object.defineProperty(o, name, { configurable: true, enumerable: true, get: function () { return function () { ours.apply(this, arguments); if (typeof prev === "function") return prev.apply(this, arguments); }; }, set: function (fn) { prev = fn; } });
+      Object.defineProperty(o, name, { configurable: true, enumerable: true, get: function () { var p = prev; return function () { ours.apply(this, arguments); if (typeof p === "function") return p.apply(this, arguments); }; }, set: function (fn) { prev = fn; } });
     };
     var holder = function (o, prop, name) {
       var cur = o[prop] && typeof o[prop] === "object" ? o[prop] : (o[prop] = {});
-      slot(cur, name);
-      Object.defineProperty(o, prop, { configurable: true, enumerable: true, get: function () { return cur; }, set: function (v) { cur = v; if (v && typeof v === "object") { try { slot(v, name); } catch (e) {} } } });
+      hookReceiver(cur, name);
+      Object.defineProperty(o, prop, { configurable: true, enumerable: true, get: function () { return cur; }, set: function (v) { cur = v; if (v && typeof v === "object") { try { hookReceiver(v, name); } catch (e) {} } } });
     };
     try {
       window.Telegram = window.Telegram || {};
       holder(window.Telegram, "WebView", "receiveEvent");
       holder(window, "TelegramGameProxy", "receiveEvent");
-      slot(window, "TelegramGameProxy_receiveEvent");
+      hookReceiver(window, "TelegramGameProxy_receiveEvent");
     } catch (e) {}
     addEventListener("message", function (ev) {
       if (ev.source !== window.parent || ORIGINS.indexOf(ev.origin) < 0 || typeof ev.data !== "string") return;
