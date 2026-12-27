@@ -4715,8 +4715,7 @@ export function createSessionsRegistry(opts?: {
     transcriptWriter.recordUsageSnapshot(rt.desc.id, usage, rt.desc)
   }
 
-  /** Adapter-reader usage: the shape `readUsage` hooks return, modulo the doc
-   *  on `SessionRuntime.readUsage`. */
+  /** Adapter-reader usage: the shape `readUsage` hooks return (see `SessionRuntime.readUsage`). */
   type AdapterUsageRead = UsageReadResult
 
   /**
@@ -4775,6 +4774,7 @@ export function createSessionsRegistry(opts?: {
     if (usage.cacheWriteTokens !== undefined) rt.desc.cacheWriteTokens = usage.cacheWriteTokens
     if (usage.reasoningTokens !== undefined) rt.desc.reasoningTokens = usage.reasoningTokens
     if (usage.outputIncludesReasoning !== undefined) rt.desc.outputIncludesReasoning = usage.outputIncludesReasoning
+    if (usage.generations !== undefined) transcriptWriter.recordUsageGeneration?.(rt.desc.id, usage.generations)
     const readerHasTokens =
       usage.tokensIn !== undefined ||
       usage.tokensOut !== undefined ||

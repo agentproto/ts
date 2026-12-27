@@ -857,3 +857,63 @@ describe("recordPrompt — content-block attachments", () => {
     expect(path1).toBe(path2)
   })
 })
+
+describe("recordUsageGeneration", () => {
+  let tmp: string
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "transcript-usage-generation-"))
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  function readLines(sessionId: string): Array<Record<string, unknown>> {
+    const path = sessionEventsPath(sessionId, tmp)
+    if (!existsSync(path)) return []
+    return readFileSync(path, "utf8")
+      .split("\n")
+      .filter((line) => line.trim().length > 0)
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+  }
+
+  it("writes one record per generation, once, however often a poller re-reports it", async () => {
+    const writer = createTranscriptWriter({ baseDir: tmp })
+    const first = {
+      id: "gen_1",
+      startedAtMs: 1_000,
+      finishedAtMs: 3_000,
+      tokensOut: 200,
+      reasoningTokens: 50,
+      outputIncludesReasoning: true,
+      firstTextAtMs: 1_200,
+      lastTextAtMs: 2_800,
+    }
+    writer.recordUsageGeneration("sess_g", [first])
+    // A reader polls its journal every few seconds and hands back everything
+    // it has ever seen: the same generation must not land twice.
+    writer.recordUsageGeneration("sess_g", [first, { id: "gen_2", tokensOut: 10 }])
+    await writer.close("sess_g")
+
+    const records = readLines("sess_g")
+    expect(records.map((r) => r.kind)).toEqual(["usage_generation", "usage_generation"])
+    expect(records.map((r) => r.id)).toEqual(["gen_1", "gen_2"])
+    // Fields the harness did not report are omitted, never zero-filled.
+    expect(records[1]).not.toHaveProperty("startedAtMs")
+    expect(records[1]).toMatchObject({ id: "gen_2", tokensOut: 10, sessionId: "sess_g" })
+    expect(typeof records[1]?.seq).toBe("number")
+  })
+
+  it("writes nothing for an empty batch, and keeps sessions apart", async () => {
+    const writer = createTranscriptWriter({ baseDir: tmp })
+    writer.recordUsageGeneration("sess_a", [])
+    writer.recordUsageGeneration("sess_a", [{ id: "gen_1", tokensOut: 5 }])
+    writer.recordUsageGeneration("sess_b", [{ id: "gen_1", tokensOut: 7 }])
+    await writer.close("sess_a")
+    await writer.close("sess_b")
+
+    expect(readLines("sess_a").map((r) => r.tokensOut)).toEqual([5])
+    expect(readLines("sess_b").map((r) => r.tokensOut)).toEqual([7])
+  })
+})

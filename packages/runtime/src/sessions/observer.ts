@@ -10,7 +10,10 @@
  */
 
 import type { AgentStreamEvent } from "./types.js"
-import type { SessionUsage } from "../accounts/usage.js"
+import type {
+  GenerationUsage,
+  SessionUsage,
+} from "../accounts/usage.js"
 import type { SessionDescriptor } from "./descriptor.js"
 import type { MessageKind, MessageUrgency, SessionMessage } from "../messaging/session-message.js"
 
@@ -67,6 +70,12 @@ export interface SessionObserver {
   recordEvent(sessionId: string, evt: AgentStreamEvent): void
   /** Record the durable turn-boundary / exit usage snapshot. */
   recordUsageSnapshot(sessionId: string, usage: SessionUsage, descriptor?: SessionDescriptor): void
+  /** Record the model generations the harness reported, one
+   *  `kind: "usage_generation"` record per native id (`id` is the dedupe
+   *  key, so a reader that re-reports its journal every few seconds writes
+   *  nothing twice). Optional — an observer with no per-generation view
+   *  skips it. */
+  recordUsageGeneration?(sessionId: string, generations: readonly GenerationUsage[]): void
   /** Attach descriptive metadata (origin, harness, model, account, parent
    *  session) to this session's trace. Optional — observers without a trace
    *  skip it. Called before the session's first prompt. */
@@ -133,6 +142,9 @@ export function composeSessionObservers(
     },
     recordUsageSnapshot(sessionId, usage, descriptor) {
       forEachSafe((o) => o.recordUsageSnapshot(sessionId, usage, descriptor))
+    },
+    recordUsageGeneration(sessionId, generations) {
+      forEachSafe((o) => o.recordUsageGeneration?.(sessionId, generations))
     },
     setSessionMetadata(sessionId, meta) {
       forEachSafe((o) => o.setSessionMetadata?.(sessionId, meta))
@@ -203,6 +215,14 @@ export function filterSessionObserver(
       if (!shouldObserve(sessionId)) return
       try {
         inner.recordUsageSnapshot(sessionId, usage, descriptor)
+      } catch {
+        // isolate: a failing observer must not break the turn loop
+      }
+    },
+    recordUsageGeneration(sessionId, generations) {
+      if (!shouldObserve(sessionId)) return
+      try {
+        inner.recordUsageGeneration?.(sessionId, generations)
       } catch {
         // isolate: a failing observer must not break the turn loop
       }

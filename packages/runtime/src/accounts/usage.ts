@@ -136,6 +136,44 @@ export interface UsageReadResult {
   outputIncludesReasoning?: boolean
   /** Billing mode, when the reader can tell (native-TUI terminals). */
   billing?: UsageBilling
+  /** Per-generation records, when the harness keeps one per completion
+   *  (Vibe's journal, Claude Code's transcript, OpenCode's `session_message`,
+   *  Codex's rollout). Cumulative counters alone cannot say how a session's
+   *  speed VARIED; these can. See {@link GenerationUsage}. */
+  generations?: readonly GenerationUsage[]
+}
+
+/**
+ * One model generation — a single completion, tool-calling rounds included —
+ * as a harness's own native record describes it.
+ *
+ * The point of reading them is the distribution: a session that alternates
+ * 5 tok/s and 200 tok/s has the same cumulative average as one that runs at
+ * 100 throughout, and only per-generation boundaries can tell the two apart.
+ * They are also the only place a text/reasoning split is EXACT rather than
+ * apportioned across a whole turn: each generation knows its own chunks.
+ *
+ * Every field is optional and never zero-filled. An adapter that cannot see a
+ * boundary leaves it out — a missing start is "not measured", not "instant".
+ */
+export interface GenerationUsage {
+  /** The harness's own id for this generation. It is the dedupe key: a reader
+   *  that re-reads its journal every few seconds re-reports generations it has
+   *  already handed over, and the same one must never be recorded twice. */
+  id: string
+  /** Start and end of the generation, epoch ms. */
+  startedAtMs?: number
+  finishedAtMs?: number
+  tokensOut?: number
+  reasoningTokens?: number
+  /** Whether `tokensOut` includes `reasoningTokens` in this harness. */
+  outputIncludesReasoning?: boolean
+  /** First and last text chunk the generation emitted, epoch ms. */
+  firstTextAtMs?: number
+  lastTextAtMs?: number
+  /** First and last reasoning chunk, epoch ms. */
+  firstReasoningAtMs?: number
+  lastReasoningAtMs?: number
 }
 
 /** Where a reader should look for the session's native store — the spawn's
@@ -191,6 +229,30 @@ export interface SessionSpeed {
   textCoverage?: number
   /** Share of the reasoning tokens the reasoning wall accounts for. */
   reasoningCoverage?: number
+  /** How the per-generation rates are distributed, when the harness records
+   *  one row per generation — the median and p90 behind the cumulative
+   *  averages above. */
+  perGeneration?: GenerationSpeedStats
+}
+
+/**
+ * A session's per-generation rates, cut into a shape a reader can act on: a
+ * median says what a typical generation felt like, the p90 how bad the slow
+ * ones get. Both are the same unit as `SessionSpeed`'s rates (tokens per
+ * second, one decimal).
+ *
+ * Rates, not durations: a long generation is not a slow one, and a median of
+ * durations would say which way the session writes, not how fast.
+ */
+export interface GenerationSpeedStats {
+  /** How many generations the figures were taken over. */
+  generations: number
+  outputTokensPerSecMedian?: number
+  outputTokensPerSecP90?: number
+  textTokensPerSecMedian?: number
+  textTokensPerSecP90?: number
+  reasoningTokensPerSecMedian?: number
+  reasoningTokensPerSecP90?: number
 }
 
 /**
@@ -424,6 +486,86 @@ export function speedFromCounters(c: SpeedCounters): SessionSpeed | undefined {
     ...(reasoningCoverage !== undefined ? { reasoningCoverage } : {}),
   }
   return Object.keys(speed).length > 0 ? speed : undefined
+}
+
+/** Tokens per second over one generation's own boundaries. Undefined when a
+ *  boundary or the token count is missing, or the gap is empty: a rate that
+ *  was not measured must not read as 0. */
+function generationRate(
+  tokens: number | undefined,
+  from: number | undefined,
+  to: number | undefined,
+): number | undefined {
+  if (tokens === undefined || from === undefined || to === undefined) return undefined
+  const width = to - from
+  if (!(tokens > 0) || !(width > 0)) return undefined
+  return Math.round((tokens * 1000) / width * 10) / 10
+}
+
+/** The visible-output count of one generation, by the same rule the writer
+ *  records `textTokens` with. Undefined when the generation cannot say. */
+function visibleTokensOfGeneration(g: GenerationUsage): number | undefined {
+  if (g.outputIncludesReasoning === false) return g.tokensOut
+  if (g.outputIncludesReasoning === true && g.reasoningTokens !== undefined && g.tokensOut !== undefined) {
+    if (g.reasoningTokens > g.tokensOut) return undefined
+    return g.tokensOut - g.reasoningTokens
+  }
+  return undefined
+}
+
+function medianOf(values: readonly number[]): number | undefined {
+  if (values.length === 0) return undefined
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  const value =
+    sorted.length % 2 === 1 ? sorted[mid]! : ((sorted[mid - 1]! + sorted[mid]!) / 2)
+  return Math.round(value * 10) / 10
+}
+
+/** Nearest-rank p90: the smallest value at or above the 90th percentile. No
+ *  interpolation — an interpolated p90 invents a rate no generation ran at. */
+function p90Of(values: readonly number[]): number | undefined {
+  if (values.length === 0) return undefined
+  const sorted = [...values].sort((a, b) => a - b)
+  const rank = Math.min(sorted.length, Math.max(1, Math.ceil(sorted.length * 0.9)))
+  return sorted[rank - 1]
+}
+
+/**
+ * Median and p90 of the per-generation rates, from a harness's own generation
+ * records. Returns `undefined` when no generation could be timed at all, and
+ * omits a rate no generation measured — never a 0.
+ */
+export function generationSpeedStats(
+  generations: readonly GenerationUsage[] | undefined,
+): GenerationSpeedStats | undefined {
+  if (generations === undefined || generations.length === 0) return undefined
+  const output: number[] = []
+  const text: number[] = []
+  const reasoning: number[] = []
+  for (const g of generations) {
+    const out = generationRate(g.tokensOut, g.startedAtMs, g.finishedAtMs)
+    if (out !== undefined) output.push(out)
+    const visible = visibleTokensOfGeneration(g)
+    const t = generationRate(visible, g.firstTextAtMs, g.lastTextAtMs)
+    if (t !== undefined) text.push(t)
+    const r = generationRate(g.reasoningTokens, g.firstReasoningAtMs, g.lastReasoningAtMs)
+    if (r !== undefined) reasoning.push(r)
+  }
+  const stats: GenerationSpeedStats = { generations: generations.length }
+  const outputMedian = medianOf(output)
+  const outputP90 = p90Of(output)
+  const textMedian = medianOf(text)
+  const textP90 = p90Of(text)
+  const reasoningMedian = medianOf(reasoning)
+  const reasoningP90 = p90Of(reasoning)
+  if (outputMedian !== undefined) stats.outputTokensPerSecMedian = outputMedian
+  if (outputP90 !== undefined) stats.outputTokensPerSecP90 = outputP90
+  if (textMedian !== undefined) stats.textTokensPerSecMedian = textMedian
+  if (textP90 !== undefined) stats.textTokensPerSecP90 = textP90
+  if (reasoningMedian !== undefined) stats.reasoningTokensPerSecMedian = reasoningMedian
+  if (reasoningP90 !== undefined) stats.reasoningTokensPerSecP90 = reasoningP90
+  return stats
 }
 
 /**
