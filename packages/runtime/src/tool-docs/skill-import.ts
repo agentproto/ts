@@ -1,22 +1,25 @@
 import { defineToolFamilyDoc } from "./types.js"
 
 /**
- * Sources: `session-tools.ts` (the four tools), `skill-imports.ts`
- * (registry, hash), `session-spawn.ts` (delivery at spawn).
+ * Sources: `session-tools.ts` (the five tools), `skill-imports.ts`
+ * (registry, hash), `session-spawn.ts` (delivery at spawn),
+ * `mcp-modern/skills.ts` (the catalog `skill_get` reads through).
  */
 export const skillImportToolDoc = defineToolFamilyDoc({
   family: "skill-import",
   title: "Imported skills",
   summary:
-    "Copy a skill folder into the daemon's curated set so spawned sessions can receive it, keep the copy in step with its source, and remove it.",
+    "Copy a skill folder into the daemon's curated set so spawned sessions can receive it, read one back, keep the copy in step with its source, and remove it.",
   whenToUse: [
     "A `SKILL.md` folder on disk should be delivered to the sessions you spawn.",
+    "A skill already in the registry should be read by the current session, without spawning one that has it in its `skills`.",
     "The source of an imported skill changed and the daemon's copy must catch up.",
     "See which skills the daemon holds, or remove one.",
   ],
   workflow: [
     "Call `skill_import {path}` with the folder that holds `SKILL.md`; the entry's `id` defaults to the frontmatter `name`.",
     "Spawn a session with that id in its `skills` list (for example `agent_start {skills: [id]}`); on an adapter that delivers session skills the copy is placed in its config.",
+    "To read one yourself, call `skill_get {name}` (SKILL.md and the annex list), then `skill_get {name, path}` for a file; no spawn needed.",
     "After editing the source, call `skill_resync {id}`; `changed` says whether anything was copied.",
   ],
   cliCommands: [],
@@ -44,6 +47,28 @@ export const skillImportToolDoc = defineToolFamilyDoc({
         { label: "With source paths", args: { full: true }, outcome: "Adds `sourcePath`." },
       ],
       returns: "`imports[].id`.",
+    },
+    skill_get: {
+      effect: "read",
+      examples: [
+        {
+          label: "Read a skill",
+          args: { name: "code-review" },
+          outcome: "Returns `{ name, description, text, files }` — the SKILL.md text and the annex files as `{path, size}`.",
+        },
+        {
+          label: "Then one of its annex files",
+          args: { name: "code-review", path: "references/checklist.md" },
+          outcome: "Returns `{ name, path, mimeType, text }`; a binary file answers `{ binary: true }` with its mime type and no content.",
+        },
+      ],
+      returns: "`text` (the whole file), and for SKILL.md the `files[].path` values `path` accepts.",
+      pitfalls: [
+        "It reads the daemon's copy under `~/.agentproto/skills`, not the source folder: an edit outside the registry shows up only after `skill_resync`.",
+        "Visibility is the `/mcp` skills extension's, decided by the caller: a `write`/`approve` skill without the caller's `skill.<id>` opt-in is invisible, and a skill the caller's session is refused is invisible to it too. Either way the answer is the unknown-name error — the two cases cannot be told apart.",
+        "Paths are confined to the skill folder: only the files listed in the answer can be read, and a path outside them is refused.",
+        "Not available to a session of an app.",
+      ],
     },
     skill_resync: {
       effect: "write",

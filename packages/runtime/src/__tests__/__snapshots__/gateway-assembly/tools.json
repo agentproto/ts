@@ -4515,6 +4515,29 @@
     }
   },
   {
+    "name": "skill_get",
+    "description": "Return the text of one skill from the daemon's imported-skills registry (`skill_imported_list`), plus the list of its annex files; pass `path` to read one of those files. Read-only. Reads the durable copy under ~/.agentproto/skills, at call time. Visibility matches the MCP skills extension: a skill above the caller's access class, or one its session is refused, answers exactly as an unknown name.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registry skill id — the `id` from `skill_imported_list`."
+        },
+        "path": {
+          "description": "One of the skill's `files[].path` (relative to the skill folder, e.g. `references/guide.md`). Omit to read SKILL.md and get the list.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "mcp_imported_status",
     "description": "Snapshot every imported MCP server with its connection status, transport type, and tool count. Use this first when an operator wonders 'what MCPs do I actually have access to right now?' — the answer covers both 'imported but not yet connected' and 'connected with N tools'. Errors during connect surface in `lastError`.",
     "inputSchema": {

@@ -201,3 +201,96 @@ describe("skill_resync", () => {
     await close()
   })
 })
+
+describe("skill_get", () => {
+  /** A skill folder with an annex file inside a subdirectory, imported into the registry. */
+  async function importSkillWithAnnex(name: string, access?: "read" | "write" | "approve"): Promise<void> {
+    const dir = join(home, `src-${name}`)
+    await mkdir(join(dir, "references"), { recursive: true })
+    await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: how to ${name}\n---\n\nbody of ${name}\n`)
+    await writeFile(join(dir, "references", "guide.md"), `annex of ${name}\n`)
+    const { client, close } = await open()
+    const imported = await client.callTool({ name: "skill_import", arguments: { path: dir, ...(access ? { access } : {}) } })
+    expect((imported as { isError?: boolean }).isError, JSON.stringify(imported)).toBeFalsy()
+    await close()
+  }
+
+  /** A registry with one spawned session, and `skill_get` answered as that session. */
+  async function openAsSession(options: {
+    toolDenyGrants?: unknown[]
+    exposedToolOptIn?: string[]
+  }): Promise<{ client: Client; close: () => Promise<void>; sessionId: string }> {
+    const registry = createSessionsRegistry({ persist: false })
+    const sessionId = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: home,
+      agentSession: { sessionId: "acp_test", async *send() {}, async cancel() {}, async close() {} } as never,
+      adapterSlug: "mock",
+      ...(options.toolDenyGrants ? { toolDenyGrants: options.toolDenyGrants as never } : {}),
+    }).id
+    if (options.exposedToolOptIn) registry.setExposedToolOptIn(sessionId, options.exposedToolOptIn)
+    const { client, close } = await connect(server => registerSessionTools(server, { registry, workspace: home, callerSessionId: sessionId }))
+    return { client, close, sessionId }
+  }
+
+  const denySkill = (name: string) => [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: `agentproto/skill.${name}` }] }]
+
+  it("returns SKILL.md and its annex files, then one annex file on demand", async () => {
+    await importSkillWithAnnex("ap-writing")
+    const { client, close } = await open()
+
+    const first = parse(await client.callTool({ name: "skill_get", arguments: { name: "ap-writing" } }))
+    expect(first.name).toBe("ap-writing")
+    expect(first.description).toBe("how to ap-writing")
+    expect(first.text).toContain("body of ap-writing")
+    expect(first.text.startsWith("---")).toBe(true)
+    expect(first.files.map((f: { path: string }) => f.path)).toEqual(["references/guide.md"])
+    expect(first.files[0].size).toBeGreaterThan(0)
+
+    const annex = parse(await client.callTool({ name: "skill_get", arguments: { name: "ap-writing", path: "references/guide.md" } }))
+    expect(annex).toMatchObject({ name: "ap-writing", path: "references/guide.md", mimeType: "text/markdown" })
+    expect(annex.text).toBe("annex of ap-writing\n")
+
+    await close()
+  })
+
+  it("refuses a path that is not listed, and one that leaves the skill folder", async () => {
+    await importSkillWithAnnex("ap-guarded")
+    const { client, close } = await open()
+
+    for (const path of ["missing.md", "../SKILL.md", "references/../SKILL.md", "/etc/passwd"]) {
+      const result = await client.callTool({ name: "skill_get", arguments: { name: "ap-guarded", path } })
+      expect((result as { isError?: boolean }).isError, path).toBe(true)
+    }
+
+    await close()
+  })
+
+  it("reads a write-class skill only for a caller that opted in to it", async () => {
+    await importSkillWithAnnex("ap-secret", "write")
+
+    const anonymous = await open()
+    const anonResult = await anonymous.client.callTool({ name: "skill_get", arguments: { name: "ap-secret" } })
+    expect((anonResult as { isError?: boolean }).isError).toBe(true)
+    await anonymous.close()
+
+    const optedIn = await openAsSession({ exposedToolOptIn: ["skill.ap-secret"] })
+    const read = parse(await optedIn.client.callTool({ name: "skill_get", arguments: { name: "ap-secret" } }))
+    expect(read.text).toContain("body of ap-secret")
+    await optedIn.close()
+  })
+
+  it("answers a skill its session is refused exactly like a name that does not exist", async () => {
+    await importSkillWithAnnex("ap-open")
+    const { client, close } = await openAsSession({ toolDenyGrants: denySkill("ap-open") })
+
+    const refused = await client.callTool({ name: "skill_get", arguments: { name: "ap-open" } })
+    const unknown = await client.callTool({ name: "skill_get", arguments: { name: "ap-ghost" } })
+    expect((refused as { isError?: boolean }).isError).toBe(true)
+    expect((unknown as { isError?: boolean }).isError).toBe(true)
+    const text = (r: unknown) => (r as { content: Array<{ text: string }> }).content[0]!.text
+    expect(text(refused).replace("ap-open", "X")).toBe(text(unknown).replace("ap-ghost", "X"))
+
+    await close()
+  })
+})

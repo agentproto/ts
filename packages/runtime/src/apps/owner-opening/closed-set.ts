@@ -195,7 +195,7 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
   ]),
   ...group("imported MCP servers: their lists and status, and what they can run", [
     "mcp_app_tool_call", "mcp_app_ui_index", "mcp_app_ui_read", "mcp_discovered_list", "mcp_import", "mcp_imported_call", "mcp_imported_list",
-    "mcp_imported_remove", "mcp_imported_status", "mcp_imported_tool_list", "skill_import", "skill_imported_list", "skill_imported_remove", "skill_resync",
+    "mcp_imported_remove", "mcp_imported_status", "mcp_imported_tool_list", "skill_import", "skill_imported_list", "skill_imported_remove", "skill_get", "skill_resync",
   ]),
   ...group("approvals and permissions: they keep their own page", [
     "approval_cancel", "approval_consume", "approval_get", "approval_request", "approval_routing_explain", "approval_rules_propose", "approval_wait",
