@@ -8,6 +8,7 @@ export default createTsupConfig({
   entry: {
     index: "src/index.ts",
     "manifest/index": "src/manifest/index.ts",
+    "registry/index": "src/registry/index.ts",
   },
   format: ["esm"],
   splitting: true,
