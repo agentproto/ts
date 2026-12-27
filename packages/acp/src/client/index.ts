@@ -41,6 +41,12 @@ import {
   resolutionToElicitationResponse,
   type ElicitationResponse,
 } from "./elicitation.js"
+import {
+  newWatchdogTurnState,
+  noteWatchdogTurnEvent,
+  watchdogTurnEndReason,
+  type WatchdogTurnState,
+} from "./watchdog-turn.js"
 
 export type { SessionConfigOption, SessionMode }
 
@@ -661,6 +667,8 @@ interface SessionState {
    * notification is liveness evidence for.
    */
   resetWatchdogTimer?: () => void
+  /** Work state of the in-flight prompt turn, for the watchdog's end reason. */
+  watchdogTurn?: WatchdogTurnState
   /** Snapshot of `AcpClientSession.availableConfigOptions` — see there. */
   configOptions: SessionConfigOption[]
   /** Snapshot of `AcpClientSession.availableModes` — see there. */
@@ -1125,6 +1133,7 @@ function buildSession(
       state.active = true
       state.done = false
       state.events.length = 0
+      state.watchdogTurn = newWatchdogTurnState()
       const turnId = (state.turnSeq = (state.turnSeq ?? 0) + 1)
       let cancelGraceTimer: ReturnType<typeof setTimeout> | undefined
       let cancelGraceFired = false
@@ -1174,7 +1183,9 @@ function buildSession(
         watchdogTimer = setTimeout(() => {
           watchdogFired = true
           state.done = true
-          enqueue(state, { kind: "turn-end", sessionId, reason: "watchdog-timeout" })
+          state.resetWatchdogTimer = undefined
+          const reason = state.watchdogTurn ? watchdogTurnEndReason(state.watchdogTurn) : "watchdog-timeout"
+          enqueue(state, { kind: "turn-end", sessionId, reason })
         }, turnIdleTimeoutMs)
       }
       state.resetWatchdogTimer = armWatchdogTimer
@@ -1365,6 +1376,7 @@ function buildSession(
           state.resetWatchdogTimer = undefined
           state.observeTurnUpdate = undefined
           state.onCancelRequested = undefined
+          state.watchdogTurn = undefined
           clearWatchdogTimer()
           clearOrphanTimer()
           flush(state)
@@ -1594,6 +1606,7 @@ function makeIterator(state: SessionState): AsyncIterable<StreamEvent> {
  */
 function deliver(state: SessionState, event: StreamEvent) {
   if (state.active) {
+    if (state.watchdogTurn) noteWatchdogTurnEvent(state.watchdogTurn, event)
     enqueue(state, event)
     return
   }
