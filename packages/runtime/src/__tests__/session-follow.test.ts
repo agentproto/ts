@@ -7,6 +7,8 @@ import { createSessionsRegistry, SessionNotAliveError, type AgentSessionLike, ty
 import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import type { SessionMessage } from "../messaging/session-message.js"
 import { createSessionFollowStore, type SessionFollowInput } from "../orchestration/session-follow-store.js"
+import { defaultFollowTriageConfig } from "../orchestration/follow-triage.js"
+import type { FollowSilentTurnsInput } from "../orchestration/follow-silent-turns.js"
 import {
   excerptOf,
   followCoversSession,
@@ -308,10 +310,14 @@ describe("session-follow", () => {
       emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "error" })
       await handle!.flush()
       expect(perFollow.sent).toHaveLength(4)
-      emitTurnEnd(bus, "a", { lastMessage: "RIEN", awaitingInput: true, question: { text: "On déploie ?", source: "heuristic" } })
+      // a question alone (even without awaitingInput) is never silent
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "completed", question: { text: "On déploie ?", source: "heuristic" } })
       await handle!.flush()
       expect(perFollow.sent).toHaveLength(5)
-      expect(perFollow.sent[4]!.text).toContain("On déploie ?")
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", awaitingInput: true, question: { text: "On déploie ?", source: "heuristic" } })
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(6)
+      expect(perFollow.sent[5]!.text).toContain("On déploie ?")
       // PR events stay independent of the silent-turn filter
       bus.emit({
         type: "activity:changed",
@@ -319,8 +325,49 @@ describe("session-follow", () => {
         activity: { id: "pr:a:9", kind: "pr", sessionId: "a", state: "pending", title: "PR #9 open", sourceRef: "u", source: "code-host", startedAt: NOW },
       } as never)
       await handle!.flush()
-      expect(perFollow.sent).toHaveLength(6)
-      expect(perFollow.sent[5]!.text).toMatch(/pr-opened/)
+      expect(perFollow.sent).toHaveLength(7)
+      expect(perFollow.sent[6]!.text).toMatch(/pr-opened/)
+    })
+
+    it("unions daemon and per-follow silent-turn markers", async () => {
+      const union = setup(
+        [running("chief"), running("a")],
+        { selector: { all: true }, silentTurns: { tools: ["skip_turn"] } },
+        { silentTurns: { texts: ["RIEN"] } },
+      )
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "completed" })
+      await handle!.flush()
+      expect(union.sent).toHaveLength(0)
+      bus.emit({ type: "session:turn-end", sessionId: "a", awaitingInput: false, ts: NOW, reason: "completed", toolCalls: ["skip_turn"] } as never)
+      await handle!.flush()
+      expect(union.sent).toHaveLength(0)
+    })
+
+    it("reads daemon silent-turn markers fresh at each flush (hot add, hot removal, no event lost)", async () => {
+      let fileConfig: FollowSilentTurnsInput | undefined
+      let liveConfig: FollowSilentTurnsInput | undefined
+      const { sent } = setup([running("chief"), running("a")], { selector: { all: true } }, {
+        silentTurns: () => liveConfig,
+        // Mirrors index.ts: the triage resolver reloads the daemon config before
+        // every digest, which refreshes the silent-turn markers read at flush.
+        triage: async () => {
+          liveConfig = fileConfig
+          return defaultFollowTriageConfig()
+        },
+      })
+
+      fileConfig = { texts: ["RIEN"] }
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "completed" })
+      await handle!.flush()
+      expect(sent).toHaveLength(0)
+      expect(liveConfig).toEqual({ texts: ["RIEN"] })
+
+      // Removal: the very next matching turn-end is delivered, not lost to a stale marker.
+      fileConfig = undefined
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "completed" })
+      await handle!.flush()
+      expect(sent).toHaveLength(1)
+      expect(liveConfig).toBeUndefined()
     })
 
     it("a turn-end that left the session awaiting input reads as awaiting-input, once", async () => {

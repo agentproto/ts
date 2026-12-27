@@ -50,7 +50,7 @@ import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import { createFollowTurnMemory, supersededByNewTurn } from "./follow-turn-memory.js"
-import { isSilentTurn, resolveFollowSilentTurns, type FollowSilentTurnsInput } from "./follow-silent-turns.js"
+import { filterSilentEntries, silentTurnFieldsOf, type FollowSilentTurnsInput } from "./follow-silent-turns.js"
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
 import { taskSignalOf } from "./task-follow-signal.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"
@@ -204,7 +204,7 @@ export interface Signal {
   taskId?: string
   /** The turn-end / exit reason (`cancelled`, `error`, `operator-stopped`, …). */
   reason?: string
-  error?: string; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
+  error?: string; question?: unknown; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
   /** The delivery envelope this signal produces, with `floor` pinned. */
   envelope: Envelope
 }
@@ -269,7 +269,7 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
         ...(detail ? { detail } : {}),
         ...(ev.reason ? { reason: ev.reason } : {}),
         ...(ev.error !== undefined ? { error: ev.error } : {}), ...(ev.interrupted ? { interrupted: true } : {}),
-        ...(ev.lastMessage ? { lastMessage: ev.lastMessage } : {}), ...(ev.toolCalls?.length ? { toolCalls: ev.toolCalls } : {}),
+        ...(ev.question !== undefined ? { question: ev.question } : {}), ...(ev.lastMessage ? { lastMessage: ev.lastMessage } : {}), ...(ev.toolCalls?.length ? { toolCalls: ev.toolCalls } : {}),
       }
     }
     case "session:awaiting-input":
@@ -380,14 +380,13 @@ function selectorCoversFollower(
 
 /** The event kind `follow` would deliver for `signal`, or undefined when its
  *  event filter / empty-turn rule drops it. */
-function followWants(follow: SessionFollow, signal: Signal, daemonSilent?: FollowSilentTurnsInput): FollowEvent | undefined {
+function followWants(follow: SessionFollow, signal: Signal): FollowEvent | undefined {
   const wants = (e: FollowEvent): boolean => follow.events.includes(e)
   if (signal.event === "turn-end") {
     if (signal.awaitingInput && wants("awaiting-input")) return "awaiting-input"
     if (!wants("turn-end")) return undefined
     if (signal.empty && follow.skipEmptyTurns && !signal.awaitingInput) return undefined
     if (signal.silent && follow.skipEmptyTurns && !signal.awaitingInput) return undefined
-    if (follow.skipEmptyTurns && isSilentTurn(signal, resolveFollowSilentTurns(daemonSilent, follow.silentTurns))) return undefined
     return "turn-end"
   }
   return wants(signal.event) ? signal.event : undefined
@@ -426,6 +425,7 @@ interface BatchEntry {
   fyi?: boolean
   /** The turn-end / exit reason. */
   reason?: string
+  error?: string; question?: unknown; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
   /** The follow this entry came from, when one is known. */
   followId?: string
   /** From a one-shot follow: triage never drops or downgrades it. */
@@ -600,8 +600,6 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   const clearTimer =
     opts.clearTimer ?? ((h: unknown): void => clearTimeout(h as ReturnType<typeof setTimeout>))
   const nowMs = opts.now ?? ((): number => Date.now())
-  const daemonSilentTurns = (): FollowSilentTurnsInput | undefined =>
-    typeof opts.silentTurns === "function" ? opts.silentTurns() : opts.silentTurns
   const staleEventMs = opts.staleEventMs ?? FOLLOW_STALE_EVENT_MS
   const parkedPath = opts.parkedPath ?? resolve(agentprotoHome(), "follows-parked.jsonl")
   const ledgerPath = opts.ledgerPath ?? resolve(agentprotoHome(), DELIVERY_LEDGER_FILE)
@@ -1156,8 +1154,9 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     clearTimer(batch.timer)
     if (batch.entries.length === 0) return
     await refreshDaemonTriage()
-    const entries = batch.entries
     const follows = [...batch.followIds].map(id => store.get(id)).filter((f): f is SessionFollow => f !== undefined)
+    const entries = filterSilentEntries(batch.entries, follows, opts.silentTurns)
+    if (entries.length === 0) return
     const triage = triageConfigFor(follows)
     let text: string
     let deliveredEntries: BatchEntry[] = entries
@@ -1406,7 +1405,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       for (const follow of ordered) {
         // A one-shot follow neither claims an event from a standing follow nor loses it to one.
         const alreadyClaimed = follow.once !== true && claimed.has(follow.follower)
-        const event = followWants(follow, signal, daemonSilentTurns())
+        const event = followWants(follow, signal)
         if (!event) continue
         const triageOn =
           follow.triage?.enabled === true ||
@@ -1459,6 +1458,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           ...(sourceFyi && !follow.once ? { fyi: true } : {}),
           ...(follow.once ? { once: true } : {}),
           ...(signal.reason ? { reason: signal.reason } : {}),
+          ...silentTurnFieldsOf(signal),
         })
       }
       // A follow that wanted no exit event (or whose digest was already

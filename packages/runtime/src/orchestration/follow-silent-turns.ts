@@ -27,13 +27,15 @@ export interface FollowSilentTurnsInput {
 
 export interface FollowSilentTurnFields {
   awaitingInput?: boolean
+  /** A question carried by the turn-end (never silent). */
+  question?: unknown
   error?: string
   interrupted?: boolean
   reason?: string
   /** The turn's final assistant message. */
   lastMessage?: string
   /** Tool names the turn called. */
-  toolCalls?: readonly string[]
+  toolCalls?: string[]
 }
 
 export interface ResolvedFollowSilentTurns {
@@ -72,7 +74,7 @@ export function isSilentTurn(
   markers: ResolvedFollowSilentTurns,
 ): boolean {
   if (markers.texts.size === 0 && markers.tools.size === 0) return false
-  if (fields.awaitingInput) return false
+  if (fields.awaitingInput || fields.question !== undefined) return false
   if (fields.error !== undefined || fields.interrupted === true) return false
   if (fields.reason !== undefined && fields.reason !== "completed") return false
   if (markers.texts.size > 0 && fields.lastMessage !== undefined && markers.texts.has(normalize(fields.lastMessage))) {
@@ -82,4 +84,39 @@ export function isSilentTurn(
     return true
   }
   return false
+}
+
+/** Does this follow skip `entry` as a silent turn under the given daemon
+ *  markers? Only a `turn-end` can be skipped; a follow without
+ *  `skipEmptyTurns` never drops it. */
+export function followSkipsSilentTurn(
+  follow: { skipEmptyTurns: boolean; silentTurns?: FollowSilentTurnsInput } | undefined,
+  entry: FollowSilentTurnFields & { event?: string },
+  daemon?: FollowSilentTurnsInput,
+): boolean {
+  if (!follow?.skipEmptyTurns) return false
+  if (entry.event !== undefined && entry.event !== "turn-end") return false
+  return isSilentTurn(entry, resolveFollowSilentTurns(daemon, follow.silentTurns))
+}
+
+/** Keep only the entries no contributing follow skips as a silent turn. The
+ *  daemon markers may be a getter so a hot config change is read at flush. */
+export function filterSilentEntries<E extends FollowSilentTurnFields & { event?: string; followId?: string }>(
+  entries: readonly E[],
+  follows: readonly { id: string; skipEmptyTurns: boolean; silentTurns?: FollowSilentTurnsInput }[],
+  daemon: FollowSilentTurnsInput | (() => FollowSilentTurnsInput | undefined) | undefined,
+): E[] {
+  const markers = typeof daemon === "function" ? daemon() : daemon
+  return entries.filter(entry => !followSkipsSilentTurn(follows.find(f => f.id === entry.followId), entry, markers))
+}
+
+/** The silent-turn fields a batch entry carries over from its signal. */
+export function silentTurnFieldsOf(signal: FollowSilentTurnFields): FollowSilentTurnFields {
+  return {
+    ...(signal.error !== undefined ? { error: signal.error } : {}),
+    ...(signal.question !== undefined ? { question: signal.question } : {}),
+    ...(signal.interrupted ? { interrupted: true } : {}),
+    ...(signal.lastMessage ? { lastMessage: signal.lastMessage } : {}),
+    ...(signal.toolCalls?.length ? { toolCalls: signal.toolCalls } : {}),
+  }
 }
