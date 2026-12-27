@@ -38,9 +38,9 @@
  * cost a turn.
  */
 
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { randomUUID } from "node:crypto"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
 import type { SessionUsage } from "./usage.js"
@@ -116,9 +116,10 @@ export interface UsageJournalRecord {
 
 /** How the journal is doing, as last seen by this process. */
 export interface UsageJournalHealth {
-  /** Records successfully appended since the process started. */
+  /** Records whose full line was written to the day file since the process started. */
   written: number
-  /** Appends that threw; each one also set `lastError`. */
+  /** Append attempts that threw; each one also set `lastError`. A throw after
+   *  the line reached the file (a failed `fsync` or close) increments both. */
   failed: number
   lastError?: string
   lastErrorAt?: string
@@ -269,15 +270,37 @@ function lastSeqIn(file: string): number | undefined {
 }
 
 /** Drop the process-local caches and counters. Tests, and a caller that just
- *  rewrote the store. */
+ *  rewrote the store. Leaves the configured `fsync` knob alone. */
 export function resetUsageJournalState(): void {
   cachedJournalId = undefined
   nextSeq = undefined
-  fsyncEnabled = false
   health.written = 0
   health.failed = 0
   delete health.lastError
   delete health.lastErrorAt
+}
+
+/** Directory fsync is unsupported on some platforms/filesystems (Windows);
+ *  those report EINVAL/EPERM/EISDIR and the file fsync is the best available
+ *  guarantee there. */
+function isDirSyncUnsupported(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code
+  return code === "EINVAL" || code === "EPERM" || code === "EISDIR" || code === "ENOTSUP"
+}
+
+/** Fsync the parent directory so a newly created day file's entry survives a
+ *  machine crash. */
+function fsyncParentDirectory(filePath: string): void {
+  try {
+    const dfd = openSync(dirname(filePath), "r")
+    try {
+      fsyncSync(dfd)
+    } finally {
+      closeSync(dfd)
+    }
+  } catch (error) {
+    if (!isDirSyncUnsupported(error)) throw error
+  }
 }
 
 /**
@@ -355,13 +378,26 @@ export function appendUsageJournal(input: {
     // burn a number, or "dense and increasing" would be a lie after any error.
     const seq = nextSeq
     const record = buildRecord(input, journalId, seq)
-    const fd = openSync(usageJournalPath(input.ts), "a")
+    const filePath = usageJournalPath(input.ts)
+    const existed = existsSync(filePath)
+    const line = Buffer.from(JSON.stringify(record) + "\n", "utf8")
+    const fd = openSync(filePath, "a")
     try {
-      writeSync(fd, JSON.stringify(record) + "\n")
-      // The bytes are in the file now: the seq is spent even if fsync fails.
+      // `writeSync` may return a short count; loop until the whole line is in.
+      let offset = 0
+      while (offset < line.length) {
+        const written = writeSync(fd, line, offset, line.length - offset)
+        if (written <= 0) throw new Error("short write to usage journal")
+        offset += written
+      }
+      // The full line is in the file now: the seq is spent and the record is
+      // counted even if a later fsync or close throws.
       nextSeq = seq + 1
-      if (fsyncEnabled) fsyncSync(fd)
       health.written += 1
+      if (fsyncEnabled) {
+        fsyncSync(fd)
+        if (!existed) fsyncParentDirectory(filePath)
+      }
     } finally {
       closeSync(fd)
     }

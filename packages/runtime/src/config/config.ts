@@ -39,7 +39,8 @@ import type { FollowupsConfig } from "../followups/config.js"
 export type { FollowupsConfig, FollowupsLauncherConfig } from "../followups/config.js"
 import type { SentinelRoute, SentinelRoutingMode } from "@agentproto/sentinel"
 import { validateConfig } from "./config-schema.js"
-import type { DaemonServiceConfig } from "./daemon-service-keys.js"; import type { UsageConfig } from "./usage-journal-config.js"
+import type { DaemonServiceConfig } from "./daemon-service-keys.js"
+import type { UsageConfig } from "./usage-journal-config.js"
 
 export const CONFIG_VERSION = 1 as const
 

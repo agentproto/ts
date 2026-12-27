@@ -5,7 +5,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -27,6 +29,18 @@ import {
   resetUsageJournalState,
   setUsageJournalFsync,
 } from "../accounts/usage-journal.js"
+import { createGateway } from "../index.js"
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as AddressInfo).port
+      srv.close(() => resolve(port))
+    })
+  })
+}
 
 const TS = "2026-07-24T12:34:56.789Z"
 
@@ -39,10 +53,12 @@ beforeEach(() => {
   process.env.AGENTPROTO_HOME = home
   fsyncCalls.count = 0
   resetUsageJournalState()
+  setUsageJournalFsync(false)
 })
 
 afterEach(() => {
   resetUsageJournalState()
+  setUsageJournalFsync(false)
   if (prevHome === undefined) delete process.env.AGENTPROTO_HOME
   else process.env.AGENTPROTO_HOME = prevHome
   rmSync(home, { recursive: true, force: true })
@@ -64,9 +80,41 @@ describe("usage journal fsync", () => {
     appendUsageJournal({ sessionId: "s", transcriptSeq: 2, ts: TS, usage: { source: "none" } })
     expect(fsyncCalls.count).toBe(1)
 
-    setUsageJournalFsync(false)
     appendUsageJournal({ sessionId: "s", transcriptSeq: 3, ts: TS, usage: { source: "none" } })
-    expect(fsyncCalls.count).toBe(1)
-    expect(seqs()).toEqual([1, 2, 3])
+    expect(fsyncCalls.count).toBe(2)
+
+    setUsageJournalFsync(false)
+    appendUsageJournal({ sessionId: "s", transcriptSeq: 4, ts: TS, usage: { source: "none" } })
+    expect(fsyncCalls.count).toBe(2)
+    expect(seqs()).toEqual([1, 2, 3, 4])
+  })
+
+  it("fsyncs a newly created day file and its parent directory", () => {
+    setUsageJournalFsync(true)
+    appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: { source: "none" } })
+    expect(fsyncCalls.count).toBe(2)
+  })
+
+  it("daemon boot applies usage.journal.fsync from config.json", async () => {
+    writeFileSync(join(home, "config.json"), JSON.stringify({ usage: { journal: { fsync: true } } }), "utf8")
+    const workspace = join(home, "workspace")
+    mkdirSync(workspace, { recursive: true })
+    const gateway = await createGateway({
+      workspace,
+      specs: [],
+      port: await freePort(),
+      boot: false,
+      persist: false,
+      persistPath: join(home, "sessions.json"),
+    })
+    try {
+      // Resetting the journal caches must not drop the configured knob.
+      resetUsageJournalState()
+      fsyncCalls.count = 0
+      appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: { source: "none" } })
+      expect(fsyncCalls.count).toBe(2)
+    } finally {
+      await gateway.stop()
+    }
   })
 })

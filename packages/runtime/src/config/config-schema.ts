@@ -10,7 +10,6 @@
  * validate-then-resave round trip exactly like `loadConfig`/`saveConfig`
  * already preserve unknown keys today (`config.ts:525-526`) — this schema narrows, it never drops.
  */
-
 import { CODEX_DESKTOP_THREAD_ID } from "../codex-desktop-wake.js"
 import { trustedSendersSchema } from "../desktop-trusted-senders.js"
 import { z } from "zod"
@@ -21,7 +20,8 @@ import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
 import { adapterDeprecation } from "../harness-alias.js"
-import { TASK_BURST_CONFIG_KEYS, taskBurstConfigSchema } from "./task-burst-config.js"; import { USAGE_CONFIG_KEYS, usageConfigSchema } from "./usage-journal-config.js"
+import { TASK_BURST_CONFIG_KEYS, taskBurstConfigSchema } from "./task-burst-config.js"
+import { USAGE_CONFIG_KEYS, usageConfigSchema } from "./usage-journal-config.js"
 import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./bundle-validation-config.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
@@ -779,7 +779,6 @@ const accountSlotTargetSchema = z.union([
     .min(1, "a multi-account slot needs at least one account")
     .refine(list => new Set(list).size === list.length, "a multi-account slot lists each account once"),
 ])
-
 /**
  * Top-level mirror of `AgentprotoConfig`. `.passthrough()` at every level
  * (including here) means an unknown top-level key round-trips unchanged,
@@ -819,7 +818,8 @@ export const agentprotoConfigSchema = z
     acpAgents: z.record(z.string(), acpAgentConfigEntrySchema).optional(),
     terminalPresets: z.record(z.string(), terminalPresetSchema).optional(),
     apps: appsConfigSchema.optional(),
-    tools: toolsDetachSchema.optional(), usage: usageConfigSchema.optional(),
+    tools: toolsDetachSchema.optional(),
+    usage: usageConfigSchema.optional(),
   })
   .passthrough()
 
