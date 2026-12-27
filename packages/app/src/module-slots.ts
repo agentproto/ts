@@ -89,10 +89,10 @@ export function parseModuleSlots(raw: unknown, fail: Fail): readonly AppModuleSl
       throw fail(`'${path}.schema' must be a relative path of plain segments ending in .json, got ${JSON.stringify(schema)}.`)
     }
     const rawRoles = rolesObject(entry.roles, `${path}.roles`, fail)
-    const roles: Record<string, AppModuleSlotRole> = {}
-    for (const [name, role] of Object.entries(rawRoles)) {
-      roles[name] = slotRole(role, `${path}.roles.${name}`, fail)
-    }
+    // fromEntries defines own properties: a role named `__proto__` is kept like any other.
+    const roles: Record<string, AppModuleSlotRole> = Object.fromEntries(
+      Object.entries(rawRoles).map(([name, role]) => [name, slotRole(role, `${path}.roles.${name}`, fail)]),
+    )
     return { id, version, schema: schema as string, roles }
   })
   slots.forEach((s, i) => {
@@ -142,15 +142,16 @@ export function parseModuleOf(raw: unknown, ctx: ModuleOfContext, fail: Fail): r
       throw fail(`'${path}.descriptor' must be a relative path of plain segments, got ${JSON.stringify(descriptor)}.`)
     }
     const rawRoles = rolesObject(entry.roles, `${path}.roles`, fail)
-    const roles: Record<string, string> = {}
-    for (const [name, target] of Object.entries(rawRoles)) {
-      if (typeof target !== "string" || !entryIds.has(target)) {
-        throw fail(
-          `'${path}.roles.${name}' must be the id of one of this app's own exposes.tools or exposes.workflows entries, got ${JSON.stringify(target)}.`,
-        )
-      }
-      roles[name] = target
-    }
+    const roles: Record<string, string> = Object.fromEntries(
+      Object.entries(rawRoles).map(([name, target]) => {
+        if (typeof target !== "string" || !entryIds.has(target)) {
+          throw fail(
+            `'${path}.roles.${name}' must be the id of one of this app's own exposes.tools or exposes.workflows entries, got ${JSON.stringify(target)}.`,
+          )
+        }
+        return [name, target]
+      }),
+    )
     return {
       app,
       slot,
@@ -178,13 +179,19 @@ export function parseModuleOf(raw: unknown, ctx: ModuleOfContext, fail: Fail): r
   return bindings
 }
 
-/** The bundle-relative files the loader must find: every slot `schema` and every binding `descriptor`. */
+/**
+ * The bundle-relative files the loader must find: every slot `schema` and every binding `descriptor`. Tolerant of an
+ * unvalidated manifest (pack reads the raw frontmatter): what is not shaped like a declaration is skipped, and the
+ * shape checks refuse it elsewhere.
+ */
 export function bundledModulePaths(decl: {
-  readonly moduleSlots?: readonly AppModuleSlot[]
-  readonly moduleOf?: readonly AppModuleBinding[]
+  readonly moduleSlots?: unknown
+  readonly moduleOf?: unknown
 }): readonly { readonly field: string; readonly path: string }[] {
-  return [
-    ...(decl.moduleSlots ?? []).map((s, i) => ({ field: `moduleSlots[${i}].schema`, path: s.schema })),
-    ...(decl.moduleOf ?? []).map((b, i) => ({ field: `moduleOf[${i}].descriptor`, path: b.descriptor })),
-  ]
+  const pick = (list: unknown, key: "schema" | "descriptor", field: string) =>
+    (Array.isArray(list) ? list : []).flatMap((e: unknown, i: number) => {
+      const path = typeof e === "object" && e !== null ? (e as Record<string, unknown>)[key] : undefined
+      return typeof path === "string" ? [{ field: `${field}[${i}].${key}`, path }] : []
+    })
+  return [...pick(decl.moduleSlots, "schema", "moduleSlots"), ...pick(decl.moduleOf, "descriptor", "moduleOf")]
 }

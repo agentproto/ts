@@ -952,11 +952,8 @@ function normalizeOpenAIMentions(
 function freezeDeep(value: unknown): unknown {
   if (Array.isArray(value)) return Object.freeze(value.map(freezeDeep))
   if (typeof value === "object" && value !== null) {
-    const out: Record<string, unknown> = {}
-    for (const [key, v] of Object.entries(value)) {
-      out[key] = freezeDeep(v)
-    }
-    return Object.freeze(out)
+    // fromEntries defines own properties, so a key named `__proto__` is kept, not read as a prototype.
+    return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, v]) => [key, freezeDeep(v)])))
   }
   return value
 }

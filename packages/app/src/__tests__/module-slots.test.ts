@@ -1,11 +1,12 @@
 import { describe, it, expect } from "vitest"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { defineApp } from "../define-app.js"
 import { loadAppHandle } from "../load-app.js"
+import { packApp } from "../pack.js"
 import { normalizeManifestFields } from "../manifest-fields.js"
 import { moduleRoleAccess, moduleRoleRequired } from "../types.js"
 
@@ -193,6 +194,119 @@ describe("module declarations through emit and loadAppHandle", () => {
       const loaded = await loadAppHandle(dir)
       expect(loaded.moduleSlots).toBeUndefined()
       expect(loaded.moduleOf).toBeUndefined()
+    })
+  })
+
+  it("keeps a slot role named __proto__ as an own key, through defineApp, emit and load, and inherits nothing", async () => {
+    await withDir(async dir => {
+      const roles = JSON.parse('{"__proto__":{"kind":"tool","required":true},"produce":{"kind":"workflow"}}')
+      const app = defineApp({
+        id: "@acme/host", agents: [{ agent: soloAgent(), body: "Solo." }], workflows: [doIt()],
+        moduleSlots: [slot({ roles }) as never],
+      })
+      const own = (r: object) => Object.keys(r)
+      expect(own(app.moduleSlots![0]!.roles)).toEqual(["__proto__", "produce"])
+      expect(Object.getPrototypeOf(app.moduleSlots![0]!.roles)).toBe(Object.prototype)
+      expect(({} as Record<string, unknown>).kind).toBeUndefined()
+      await app.emit(dir)
+      await files(dir, ".agentproto/slots/video-type.schema.json")
+      const loaded = await loadAppHandle(dir)
+      expect(own(loaded.moduleSlots![0]!.roles)).toEqual(["__proto__", "produce"])
+      expect(Object.getOwnPropertyDescriptor(loaded.moduleSlots![0]!.roles, "__proto__")?.value).toEqual({ kind: "tool", required: true })
+    })
+  })
+
+  it("keeps a moduleOf role named __proto__ as an own key, through defineApp, emit and load", async () => {
+    await withDir(async dir => {
+      const roles = JSON.parse('{"__proto__":"do-it"}')
+      const app = defineApp({
+        id: "@acme/mod", agents: [{ agent: soloAgent(), body: "Solo." }], workflows: [doIt()],
+        requires: { apps: ["@acme/studio"] }, exposes: { agents: [], workflows: ["do-it"] },
+        moduleOf: [binding({ roles }) as never],
+      })
+      expect(Object.keys(app.moduleOf![0]!.roles)).toEqual(["__proto__"])
+      await app.emit(dir)
+      await files(dir, ".agentproto/video-type.yaml")
+      const loaded = await loadAppHandle(dir)
+      expect(Object.keys(loaded.moduleOf![0]!.roles)).toEqual(["__proto__"])
+      expect(Object.getOwnPropertyDescriptor(loaded.moduleOf![0]!.roles, "__proto__")?.value).toBe("do-it")
+    })
+  })
+
+  describe("confinement and packaging of the declared files", () => {
+    const emitBoth = async (dir: string) => { await both().emit(dir) }
+
+    it("refuses a descriptor that is a symlink to a file outside the bundle", async () => {
+      await withDir(async dir => {
+        await withDir(async outside => {
+          await emitBoth(dir)
+          await files(dir, ".agentproto/slots/video-type.schema.json")
+          await writeFile(join(outside, "d.yaml"), "x: 1\n")
+          await symlink(join(outside, "d.yaml"), join(dir, ".agentproto", "video-type.yaml"))
+          await expect(loadAppHandle(dir)).rejects.toThrow(/moduleOf\[0\]\.descriptor' names '.agentproto\/video-type.yaml', which resolves outside the app bundle/)
+        })
+      })
+    })
+
+    it("refuses a slot schema that is a symlink out of the bundle", async () => {
+      await withDir(async dir => {
+        await withDir(async outside => {
+          await emitBoth(dir)
+          await files(dir, ".agentproto/video-type.yaml")
+          await writeFile(join(outside, "s.json"), "{}")
+          await mkdir(join(dir, ".agentproto", "slots"), { recursive: true })
+          await symlink(join(outside, "s.json"), join(dir, ".agentproto", "slots", "video-type.schema.json"))
+          await expect(loadAppHandle(dir)).rejects.toThrow(/moduleSlots\[0\]\.schema' names .*resolves outside the app bundle/)
+        })
+      })
+    })
+
+    it("accepts a symlink whose target stays inside the bundle", async () => {
+      await withDir(async dir => {
+        await emitBoth(dir)
+        await files(dir, ".agentproto/slots/video-type.schema.json", "shared/d.yaml")
+        await symlink(join(dir, "shared", "d.yaml"), join(dir, ".agentproto", "video-type.yaml"))
+        expect((await loadAppHandle(dir)).moduleOf).toHaveLength(1)
+      })
+    })
+
+    it("packApp refuses a package.exclude that drops a declared schema or descriptor", async () => {
+      await withDir(async dir => {
+        await emitBoth(dir)
+        await files(dir, ".agentproto/slots/video-type.schema.json", ".agentproto/video-type.yaml")
+        const md = join(dir, ".agentproto", "APP.md")
+        const src = await readFile(md, "utf8")
+        await writeFile(md, src.replace(/^---\n/, '---\npackage:\n  exclude:\n    - ".agentproto/slots/**"\n'))
+        await expect(packApp({ appDir: dir, out: join(dir, "x.agentapp") })).rejects.toMatchObject({
+          code: "invalid-data", message: expect.stringContaining("excluded from the package"),
+        })
+        await writeFile(md, src)
+        await expect(packApp({ appDir: dir, out: join(dir, "y.agentapp") })).resolves.toBeDefined()
+      })
+    })
+  })
+
+  describe("a hand-written APP.md goes through the frontmatter validation of the loader", () => {
+    const write = async (dir: string, extra: string) => {
+      await defineApp({ id: "@acme/hand", agents: [{ agent: soloAgent(), body: "Solo." }], workflows: [doIt()] }).emit(dir)
+      const md = join(dir, ".agentproto", "APP.md")
+      await writeFile(md, (await readFile(md, "utf8")).replace(/^---\n/, `---\n${extra}\n`))
+    }
+    const slotYaml = ["moduleSlots:", "  - id: video-type", "    version: 1.0.0", "    schema: .agentproto/s.json", "    roles: { a: { kind: tool } }"]
+    const modYaml = ["requires: { apps: ['@acme/studio'] }", "exposes: { agents: [], workflows: [do-it] }", "moduleOf:", "  - app: '@acme/studio'", "    slot: video-type", "    descriptor: .agentproto/d.yaml", "    roles: { produce: do-it }"]
+
+    it.each<[string, string[], RegExp]>([
+      ["an unknown slot key", [...slotYaml, "    app: '@acme/x'"], /frontmatter 'moduleSlots\[0\]\.app' is not a supported slot field/],
+      ["a duplicate slot id", [...slotYaml, ...slotYaml.slice(1)], /duplicate slot id 'video-type'/],
+      ["an unknown binding key", [...modYaml, "    extra: 1"], /frontmatter 'moduleOf\[0\]\.extra' is not a supported binding field/],
+      ["a duplicate (app, slot) pair", [...modYaml, ...modYaml.slice(3)], /duplicate binding for app '@acme\/studio' and slot 'video-type'/],
+      ["a role that targets nothing", modYaml.map(l => l.replace("produce: do-it", "produce: ghost")), /roles\.produce' must be the id of one of this app's own exposes/],
+    ])("%s", async (_n, lines, message) => {
+      await withDir(async dir => {
+        await write(dir, lines.join("\n"))
+        await expect(loadAppHandle(dir)).rejects.toThrow(message)
+        await expect(loadAppHandle(dir)).rejects.toMatchObject({ name: "AppLoadError" })
+      })
     })
   })
 })

@@ -34,7 +34,7 @@
  * the spec would break that forward compatibility for no conformance gain.
  */
 
-import { readFile, stat } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { dirname, isAbsolute, join } from "node:path"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { agentFromManifest, parseAgentManifest } from "@agentproto/agent/manifest"
@@ -58,7 +58,7 @@ import { boundariesError } from "./boundaries.js"
 import { AppLoadError } from "./errors.js"
 import { loadAppBundledTools } from "./load-app-tools.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
-import { bundledModulePaths } from "./module-slots.js"
+import { moduleBundleProblem } from "./module-files.js"
 import { validateDataBundle } from "./data-bundle.js"
 import { dataDefinitionError } from "./data-definition.js"
 
@@ -385,12 +385,8 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
   } catch (error) {
     throw new AppLoadError(`${appPath}: ${error instanceof Error ? error.message : String(error)}`)
   }
-  for (const { field, path } of bundledModulePaths(fm)) {
-    const file = join(dir, path)
-    if (!(await stat(file).then(s => s.isFile(), () => false))) {
-      throw new AppLoadError(`'${appPath}': frontmatter '${field}' names '${path}', which the bundle does not carry.`)
-    }
-  }
+  const moduleProblem = await moduleBundleProblem(dir, fm)
+  if (moduleProblem !== undefined) throw new AppLoadError(`'${appPath}': frontmatter ${moduleProblem}`)
 
   const agents: AgentEntry[] = []
   for (const ref of fm.agents) {
