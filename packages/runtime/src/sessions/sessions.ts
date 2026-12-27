@@ -7244,7 +7244,17 @@ export function createSessionsRegistry(opts?: {
     if (!auto) return
     if (auto.silenceTimer) clearTimeout(auto.silenceTimer)
     auto.silenceTimer = setTimeout(
-      () => endAutonomousTurn(rt, "watchdog-timeout"),
+      () => {
+        // Some harnesses omit the closing cost frame on an autonomous wake,
+        // leaving the agent's final text as the last thing on the wire. A
+        // silent stop after text, with no tool call left open, is a normal
+        // completion — reserve `watchdog-timeout` for an open tool call or a
+        // turn that never produced text.
+        const producedText = (rt.turnAssistantText ?? "").trim().length > 0
+        const reason =
+          auto.pendingToolCallIds.size === 0 && producedText ? "completed" : "watchdog-timeout"
+        endAutonomousTurn(rt, reason)
+      },
       auto.pendingToolCallIds.size > 0
         ? AUTONOMOUS_SILENCE_CLOSE_WITH_TOOLS_MS
         : AUTONOMOUS_SILENCE_CLOSE_MS

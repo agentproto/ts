@@ -281,6 +281,97 @@ describe("background-task lifecycle + wake", () => {
   })
 })
 
+describe("autonomous turn silence close", () => {
+  let tmp: string
+  let events: SessionEvent[]
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    tmp = mkdtempSync(join(tmpdir(), "bg-task-wake-"))
+    events = []
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  function setupIdleAgent(agent: FakeAgent) {
+    const bus = createSessionEventBus()
+    bus.on("session:turn-end", (e: SessionEvent) => events.push(e))
+    const reg = createSessionsRegistry({
+      persist: false,
+      transcriptDir: tmp,
+      sessionEvents: bus,
+      backgroundTaskWake: { enabled: false },
+    })
+    const desc = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: agent,
+      adapterSlug: "fake",
+      label: "auto",
+      initialPrompt: "start",
+    })
+    return { reg, id: desc.id }
+  }
+
+  const lastTurnEnd = () => events.filter(e => e.type === "session:turn-end").at(-1)
+
+  it("closes as completed after silence when the turn produced text and no tool is open", async () => {
+    const agent = fakeAgent([[]])
+    const { reg, id } = setupIdleAgent(agent)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(reg.get(id)?.busy).toBe(false)
+
+    agent.emit({ kind: "text-delta", text: "All done reviewing the queue." })
+    expect(reg.get(id)?.busy).toBe(true)
+    await vi.advanceTimersByTimeAsync(119_000)
+    expect(reg.get(id)?.busy).toBe(true)
+    await vi.advanceTimersByTimeAsync(1_500)
+
+    expect(reg.get(id)?.busy).toBe(false)
+    expect(lastTurnEnd()).toMatchObject({ autonomous: true, reason: "completed" })
+    reg.kill(id)
+    reg.shutdown()
+  })
+
+  it("keeps watchdog-timeout while a tool call is still open", async () => {
+    const agent = fakeAgent([[]])
+    const { reg, id } = setupIdleAgent(agent)
+    await vi.advanceTimersByTimeAsync(20)
+
+    agent.emit({ kind: "text-delta", text: "Starting a long build." })
+    agent.emit({
+      kind: "tool-call",
+      toolCallId: "t1",
+      toolName: "shell",
+      arguments: { command: "sleep 600" },
+    })
+    await vi.advanceTimersByTimeAsync(121_000)
+    expect(reg.get(id)?.busy).toBe(true)
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+
+    expect(reg.get(id)?.busy).toBe(false)
+    expect(lastTurnEnd()).toMatchObject({ autonomous: true, reason: "watchdog-timeout" })
+    reg.kill(id)
+    reg.shutdown()
+  })
+
+  it("keeps watchdog-timeout when the turn produced no text", async () => {
+    const agent = fakeAgent([[]])
+    const { reg, id } = setupIdleAgent(agent)
+    await vi.advanceTimersByTimeAsync(20)
+
+    agent.emit({ kind: "thought", text: "Thinking it over." })
+    await vi.advanceTimersByTimeAsync(121_000)
+
+    expect(reg.get(id)?.busy).toBe(false)
+    expect(lastTurnEnd()).toMatchObject({ autonomous: true, reason: "watchdog-timeout" })
+    reg.kill(id)
+    reg.shutdown()
+  })
+})
+
 describe("buildBackgroundTaskWakePrompt", () => {
   it("names the task, its status, description and output file, plus the tail", () => {
     const text = buildBackgroundTaskWakePrompt(
