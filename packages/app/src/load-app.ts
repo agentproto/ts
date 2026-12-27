@@ -58,6 +58,7 @@ import { boundariesError } from "./boundaries.js"
 import { AppLoadError } from "./errors.js"
 import { loadAppBundledTools } from "./load-app-tools.js"
 import { normalizeManifestFields } from "./manifest-fields.js"
+import { moduleBundleProblem } from "./module-files.js"
 import { validateDataBundle } from "./data-bundle.js"
 import { dataDefinitionError } from "./data-definition.js"
 
@@ -131,6 +132,8 @@ interface AppFrontmatter {
   readonly routines?: AppDefinition["routines"]
   readonly events?: AppDefinition["events"]
   readonly approvals?: AppDefinition["approvals"]
+  readonly moduleSlots?: AppDefinition["moduleSlots"]
+  readonly moduleOf?: AppDefinition["moduleOf"]
   readonly data?: AppDataDefinition
   readonly externalReadRoots?: readonly string[]
   readonly boundaries?: AppBoundariesDefinition
@@ -382,7 +385,8 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
   } catch (error) {
     throw new AppLoadError(`${appPath}: ${error instanceof Error ? error.message : String(error)}`)
   }
-
+  const moduleProblem = await moduleBundleProblem(dir, fm)
+  if (moduleProblem !== undefined) throw new AppLoadError(`'${appPath}': frontmatter ${moduleProblem}`)
 
   const agents: AgentEntry[] = []
   for (const ref of fm.agents) {
@@ -488,6 +492,8 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
     ...(fm.routines !== undefined ? { routines: fm.routines } : {}),
     ...(fm.events !== undefined ? { events: fm.events } : {}),
     ...(fm.approvals !== undefined ? { approvals: fm.approvals } : {}),
+    ...(fm.moduleSlots !== undefined ? { moduleSlots: fm.moduleSlots } : {}),
+    ...(fm.moduleOf !== undefined ? { moduleOf: fm.moduleOf } : {}),
     ...(fm.data !== undefined ? { data: fm.data } : {}),
     ...(fm.externalReadRoots !== undefined ? { externalReadRoots: fm.externalReadRoots } : {}),
     ...(fm.boundaries !== undefined ? { boundaries: fm.boundaries } : {}),

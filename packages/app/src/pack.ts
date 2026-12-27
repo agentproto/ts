@@ -26,6 +26,7 @@
  */
 
 import { validateDataBundle } from "./data-bundle.js"
+import { moduleBundleProblem } from "./module-files.js"
 import { dataDefinitionError } from "./data-definition.js"
 import type { AppDataDefinition } from "./types.js"
 import { copyFile, cp, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
@@ -624,6 +625,11 @@ export async function packApp(input: {
       .catch((cause: unknown) => {
         throw new AgentAppPackError("invalid-data", cause instanceof Error ? cause.message : String(cause))
       })
+  }
+
+  if (front.moduleSlots !== undefined || front.moduleOf !== undefined) {
+    const problem = await moduleBundleProblem(appDirAbs, front, new Set(selected.map(file => toPosix(file.path))))
+    if (problem !== undefined) throw new AgentAppPackError("invalid-data", problem)
   }
 
   if (release && uiRel !== undefined && !selected.some((f) => toPosix(f.path) === uiRel)) {

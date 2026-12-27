@@ -10,6 +10,8 @@ import type {
   AppRoutineDecl,
   AppApprovalCategory,
   AppApprovalsDecl,
+  AppModuleBinding,
+  AppModuleSlot,
   AppEventDecl,
   AppEventUrgency,
   AppExposes,
@@ -29,6 +31,7 @@ import type {
 } from "./types.js"
 import { APP_APPROVAL_CATEGORIES } from "./types.js"
 import { isRelease, parseVersionRange } from "./version-range.js"
+import { parseModuleOf, parseModuleSlots } from "./module-slots.js"
 import { EXPOSED_TOOL_NAME_MAX, parseExposedTools } from "./exposed-tools.js"
 
 export const APP_PLACEMENTS: readonly AppPlacement[] = ["local", "box", "any", "split"]
@@ -43,6 +46,8 @@ export interface ManifestFieldsInput {
   readonly routines?: unknown
   readonly events?: unknown
   readonly approvals?: unknown
+  readonly moduleSlots?: unknown
+  readonly moduleOf?: unknown
 }
 
 export interface DeclaredIds {
@@ -70,6 +75,10 @@ export interface NormalizedManifestFields {
   readonly events: readonly AppEventDecl[] | undefined
   /** `approvals` — categories and controls of the app's requests. undefined when absent. */
   readonly approvals: AppApprovalsDecl | undefined
+  /** `moduleSlots` - places this app opens for modules. undefined when absent. */
+  readonly moduleSlots: readonly AppModuleSlot[] | undefined
+  /** `moduleOf` - slots of other apps this app fills. undefined when absent. */
+  readonly moduleOf: readonly AppModuleBinding[] | undefined
 }
 
 type Fail = (message: string) => Error
@@ -1092,6 +1101,16 @@ export function normalizeManifestFields(
   const routines = routineList(input.routines, "routines", fail)
   const events = eventList(input.events, "events", fail)
   const approvals = approvalsDecl(input.approvals, "approvals", fail)
+  const moduleSlots = parseModuleSlots(input.moduleSlots, fail)
+  const moduleOf = parseModuleOf(
+    input.moduleOf,
+    {
+      requiredApps: appRequirements.map(e => e.id),
+      toolIds: (exposes.tools ?? []).map(t => t.id),
+      workflowIds: exposes.workflows,
+    },
+    fail,
+  )
 
-  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup, events, routines, approvals }
+  return { placement, requires, requirements, appRequirements, exposes, accepts, services, setup, events, routines, approvals, moduleSlots, moduleOf }
 }

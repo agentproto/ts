@@ -754,6 +754,53 @@ export interface AppExposes {
   readonly resources?: readonly string[]
 }
 
+/**
+ * One role a host slot asks its filler to answer (AIP-53 `moduleSlots[].roles`).
+ * Read the resolved values with {@link moduleRoleAccess} and {@link moduleRoleRequired}, not the raw fields.
+ */
+export interface AppModuleSlotRole {
+  readonly kind: "tool" | "workflow"
+  /** Tool roles only, `read` or `write`, never `approve`. Omitted means `read`. */
+  readonly access?: "read" | "write"
+  /** Whether a module must fill the role to be bound. Omitted means `false`. */
+  readonly required?: boolean
+}
+
+/** One place a host opens for a module to fill (AIP-53 `moduleSlots`). */
+export interface AppModuleSlot {
+  /** Kebab-case, unique within the app's `moduleSlots`. */
+  readonly id: string
+  /** The slot's own contract version, `major.minor.patch` with no suffix. */
+  readonly version: string
+  /** Relative path in the bundle to the JSON Schema a module's descriptor must satisfy. */
+  readonly schema: string
+  readonly roles: Readonly<Record<string, AppModuleSlotRole>>
+}
+
+/** One slot this app fills, the reverse of {@link AppModuleSlot} (AIP-53 `moduleOf`). */
+export interface AppModuleBinding {
+  /** The host app id; also a `requires.apps` entry. */
+  readonly app: string
+  /** A slot id the host declares. */
+  readonly slot: string
+  /** Range over the host's slot version (exact, caret or tilde). Omitted accepts any. */
+  readonly version?: string
+  /** Relative path in this bundle to the descriptor file. */
+  readonly descriptor: string
+  /** Slot role name to the id of one of this app's own `exposes` entries. */
+  readonly roles: Readonly<Record<string, string>>
+}
+
+/** Whether a role is required: an omitted `required` is `false`. */
+export function moduleRoleRequired(role: AppModuleSlotRole): boolean {
+  return role.required ?? false
+}
+
+/** The access a tool role resolves to: an omitted `access` is `read`. */
+export function moduleRoleAccess(role: AppModuleSlotRole): "read" | "write" {
+  return role.access ?? "read"
+}
+
 /** What the app accepts from other agents over A2A. */
 export interface AppAccepts {
   /** Accept A2A tasks. Default false. */
@@ -928,6 +975,10 @@ export interface AppDefinition {
   readonly events?: readonly AppEventDecl[]
   /** The approval requests the app declares (see {@link AppApprovalsDecl}). */
   readonly approvals?: AppApprovalsDecl
+  /** Places this app opens for other apps to fill (see {@link AppModuleSlot}). */
+  readonly moduleSlots?: readonly AppModuleSlot[]
+  /** Slots of other apps this app fills (see {@link AppModuleBinding}). */
+  readonly moduleOf?: readonly AppModuleBinding[]
   /**
    * Ordered, idempotent post-install configuration pipeline (AIP-53
    * `setup[]`): the values only the user can supply and the one-time
@@ -1059,6 +1110,10 @@ export interface AppHandle {
   readonly events?: readonly AppEventDecl[]
   /** Declared approval requests (see {@link AppDefinition.approvals}). */
   readonly approvals?: AppApprovalsDecl
+  /** Declared module slots (see {@link AppDefinition.moduleSlots}). */
+  readonly moduleSlots?: readonly AppModuleSlot[]
+  /** Declared module bindings (see {@link AppDefinition.moduleOf}). */
+  readonly moduleOf?: readonly AppModuleBinding[]
   /** AIP-53 `setup[]` (see {@link AppDefinition.setup}): validated,
    *  frozen, carried verbatim. Absent when the app declares no setup. */
   readonly setup?: readonly AppSetupStep[]

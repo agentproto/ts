@@ -41,7 +41,8 @@ export const SPEC_NAME = "app/v1" as const
 
 export { defineApp, AppDefinitionError, TOOL_SCOPE_OWNERSHIP_CHECKED_TOOLS } from "./define-app.js"
 export { emitApp, renderAgentManifest } from "./emit.js"
-export { APP_APPROVAL_CATEGORIES } from "./types.js"
+export { APP_APPROVAL_CATEGORIES, moduleRoleAccess, moduleRoleRequired } from "./types.js"
+export { MODULE_SLOT_ID_RE, MODULE_BUNDLE_PATH_RE, bundledModulePaths } from "./module-slots.js"
 export type { AgentManifestLayout, RenderAgentManifestTarget, RenderedAgentManifest } from "./emit.js"
 export { loadAppHandle, AppLoadError, resolveAppUIRoot, peekAppUi, workspaceFromMarkdownText } from "./load-app.js"
 export type { AppUiPeek } from "./load-app.js"
@@ -172,6 +173,9 @@ export type {
   AppRequirements,
   AppRequirement,
   AppRequirementEntry,
+  AppModuleSlot,
+  AppModuleSlotRole,
+  AppModuleBinding,
   AppExposes,
   AppAccepts,
   ToMastraAgentOptions,
