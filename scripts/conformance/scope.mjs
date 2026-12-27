@@ -7,6 +7,13 @@
  * scope, the `gate` job reports success with a "not in scope" summary; in
  * scope, it runs the matrix for the lanes below.
  *
+ * A DRAFT pull request is out of scope: a draft cannot merge, so every box
+ * booted for one tests a head nobody keeps. A draft without the `conformance`
+ * label does not even get the `gate` job started, so the check reports
+ * "skipped" — never a green that reads as if it had tested the head. Marking
+ * the PR ready fires `ready_for_review`, which re-plans and runs the matrix
+ * once, on the head that can actually merge.
+ *
  * In scope:
  *   - a harness version moved (the pin planner from #3057 reports the
  *     adapter as bumped);
@@ -14,11 +21,25 @@
  *   - integration code every lane goes through: the ACP client, the harness
  *     runtime, the sandbox providers, the runtime session and turn code the
  *     suite exercises, the suite itself and this workflow;
- *   - the `conformance` label is on the PR, or the run is a manual dispatch.
+ *   - the `conformance` label is on the PR (drafts included — it is the
+ *     explicit override), or the run is a manual dispatch.
  * Tests and Markdown never put a PR in scope by themselves.
  *
+ * Out of scope whatever the tree says:
+ *   - a draft PR, unless the `conformance` label is on it.
+ *
+ * A `labeled` event never narrows the plan. The workflow does not trigger on
+ * `labeled` any more, and `planScope` never answers "not in scope" for an
+ * added label even if that trigger comes back: every run on a head posts the
+ * same `gate` check and the concurrency group cancels the run it replaces, so
+ * answering "not in scope" for an added label would cancel the in-scope run
+ * and then leave a green `gate` on a head whose matrix never ran — masking an
+ * earlier failure too. The `conformance` label always widens the plan to
+ * every lane, whatever label a `labeled` event added.
+ *
  * Usage (workflow): node scripts/conformance/scope.mjs --changed <file>
- *   --bumped a,b --labels x,y  -> JSON { inScope, adapters, reason }
+ *   --bumped a,b --labels x,y [--draft true] [--action labeled] [--label x]
+ *   -> JSON { inScope, adapters, reason }
  */
 
 import { readFileSync } from "node:fs"
@@ -52,11 +73,20 @@ export const SHARED_SCOPE = [
 /**
  * Pure. `changed`: files changed against the base. `bumped`: adapters the pin
  * planner reports. `labels`: the PR's labels. `manual`: a workflow_dispatch
- * (its own adapter list wins, see the workflow).
+ * (its own adapter list wins, see the workflow). `draft`: the PR is a draft.
+ * `action`: the pull_request action. `labelAdded`: the label a `labeled`
+ * event fired for.
  */
-export function planScope({ changed = [], bumped = [], labels = [], manual = false }) {
+export function planScope({ changed = [], bumped = [], labels = [], manual = false, draft = false, action = "", labelAdded = "" }) {
   if (manual) return { inScope: true, adapters: LANES, reason: "manual dispatch" }
-  if (labels.includes(SCOPE_LABEL)) return { inScope: true, adapters: LANES, reason: `label "${SCOPE_LABEL}"` }
+  // The label is the explicit override, so it always widens the plan to every
+  // lane and outranks the draft rule. Never narrow for an added label:
+  // narrowing would cancel the in-scope run (same concurrency group) and post
+  // a green `gate` on a head whose matrix never ran, masking an earlier failure.
+  if (labels.includes(SCOPE_LABEL)) {
+    return { inScope: true, adapters: LANES, reason: `label "${SCOPE_LABEL}"` }
+  }
+  if (draft) return { inScope: false, adapters: [], reason: "draft pull request — the suite is not run on drafts" }
   const relevant = changed.filter((f) => f && !IGNORED.some((re) => re.test(f)))
   const shared = relevant.find((f) => SHARED_SCOPE.some((re) => re.test(f)))
   if (shared) return { inScope: true, adapters: LANES, reason: `integration code changed (${shared})` }
@@ -84,6 +114,9 @@ if (invoked === fileURLToPath(import.meta.url)) {
     bumped: list(flag("--bumped")),
     labels: list(flag("--labels")),
     manual: argv.includes("--manual"),
+    draft: flag("--draft") === "true",
+    action: flag("--action") ?? "",
+    labelAdded: flag("--label") ?? "",
   })
   process.stdout.write(`${JSON.stringify(result)}\n`)
 }
