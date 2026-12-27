@@ -107,16 +107,18 @@ describe("GET /sessions — derived throughput block", () => {
   }
 
   /** Give a session the counters a turn-timing run would leave on it: 200
-   *  output tokens over 2 s of generation is exactly 100 tok/s. */
+   *  output tokens over 2 s of generation is exactly 100 tok/s. `get` returns
+   *  the live descriptor (stamped in place, not copied), so the counters land
+   *  on the row the route reads. */
   function timeSession(
     registry: ReturnType<typeof createSessionsRegistry>,
     id: string,
   ): void {
-    const rt = registry.get(id)
-    expect(rt).toBeTruthy()
-    rt!.desc.genWallTokens = 200
-    rt!.desc.genWallMs = 2_000
-    rt!.desc.tokensOut = 200
+    const row = registry.get(id)
+    expect(row).toBeTruthy()
+    row!.genWallTokens = 200
+    row!.genWallMs = 2_000
+    row!.tokensOut = 200
   }
 
   it("carries `speed` on a timed row and omits it on an untimed one", async () => {
