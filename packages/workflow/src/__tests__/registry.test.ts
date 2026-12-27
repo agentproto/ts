@@ -83,6 +83,27 @@ describe("scanWorkflowScopes", () => {
     expect(reg.definitions.map(d => d.ref)).toEqual(["app:x/same"])
   })
 
+  it("keeps refs unique when two folders of a root declare the same id", () => {
+    put("ws", "alpha", doc("shared"))
+    put("ws", "beta", doc("shared"))
+    const reg = scanWorkflowScopes([root("workspace", "ws", "main")])
+    expect(reg.definitions.map(d => [d.ref, d.status])).toEqual([
+      ["ws:main/shared", "ok"],
+      ["ws:main/beta", "error"],
+    ])
+    expect(reg.definitions[1]!.error).toMatch(/already defined/)
+    const r = resolveWorkflow(reg, "ws:main/shared")
+    expect(r.ok && r.definition.path).toContain("alpha")
+  })
+
+  it("does not list a shadow when the winning bare id is ambiguous", () => {
+    put("app", "dup", doc("dup"))
+    put("app2", "dup", doc("dup"))
+    put("home", "dup", doc("dup"))
+    const reg = scanWorkflowScopes([root("app", "app", "a1"), root("app", "app2", "a2"), root("created", "home")])
+    expect(reg.definitions.every(d => d.shadowed.length === 0)).toBe(true)
+  })
+
   it("lists a shadowed duplicate under the winner", () => {
     put("ws", "dup", doc("dup"))
     put("app", "dup", doc("dup"))
@@ -128,6 +149,9 @@ describe("resolveWorkflow", () => {
     expect(resolveWorkflow(reg, "app:a1/nope")).toMatchObject({ ok: false, reason: "not_found" })
     expect(resolveWorkflow(reg, "a/b")).toMatchObject({ ok: false, reason: "invalid_ref" })
     expect(resolveWorkflow(reg, "  ")).toMatchObject({ ok: false, reason: "invalid_ref" })
+    for (const bad of ["ws:", "ws:main/", "app:", "created:", "ws:a/b/c"]) {
+      expect(resolveWorkflow(reg, bad)).toMatchObject({ ok: false, reason: "invalid_ref" })
+    }
   })
 
   it("resolves an error entry so the caller can show its error", () => {

@@ -41,7 +41,8 @@ export interface WorkflowShadow {
 export interface WorkflowDefinition {
   /** The workflow id (frontmatter `id`, else the folder name for an invalid entry). */
   id: string
-  /** Always-unique-per-root qualified ref (`ws:…`, `app:…`, `created:…`). */
+  /** Qualified ref (`ws:…`, `app:…`, `created:…`), unique in the registry: an entry whose id is
+   *  already taken is returned as an error and gets a `#<n>` suffix, so it lists but is not addressable. */
   ref: string
   scope: WorkflowScope
   owner?: string
@@ -88,7 +89,7 @@ export function scanWorkflowScopes(
 ): WorkflowRegistry {
   const maxEntries = opts.maxEntriesPerRoot ?? MAX_ENTRIES_DEFAULT
   const maxBytes = opts.maxFileBytes ?? MAX_BYTES_DEFAULT
-  const found: Array<{ def: WorkflowDefinition; order: number; real: string }> = []
+  const found: Array<{ def: WorkflowDefinition; order: number; real: string; folder: string }> = []
   let order = 0
 
   for (const root of roots) {
@@ -136,7 +137,7 @@ export function scanWorkflowScopes(
           error: e instanceof Error ? e.message : String(e),
         }
       }
-      found.push({ def, order: order++, real })
+      found.push({ def, order: order++, real, folder: fallbackId })
     }
   }
 
@@ -156,14 +157,51 @@ export function scanWorkflowScopes(
   const kept = [...byReal.values()].sort(
     (a, b) => SCOPE_RANK[a.def.scope] - SCOPE_RANK[b.def.scope] || a.order - b.order,
   )
+  // Refs stay unique: the first entry to claim an id keeps it, a later one with the same
+  // id becomes an error entry named after its folder (suffixed `#<n>` if that is taken too).
+  const used = new Set<string>()
+  const claim = (k: (typeof kept)[number], firstPath?: string) => {
+    const d = k.def
+    if (firstPath !== undefined) {
+      d.status = "error"
+      d.error = `id '${d.id}' is already defined by ${firstPath}`
+      delete d.name
+      delete d.description
+      delete d.version
+      d.id = k.folder
+    }
+    let ref = qualifiedRef(d.scope, d.owner, d.id)
+    for (let n = 2; used.has(ref); n++) ref = `${qualifiedRef(d.scope, d.owner, d.id)}#${n}`
+    d.ref = ref
+    used.add(ref)
+  }
+  const claimedBy = new Map<string, string>()
+  const late: typeof kept = []
+  for (const k of kept) {
+    if (k.def.status !== "ok") {
+      late.push(k)
+      continue
+    }
+    const key = qualifiedRef(k.def.scope, k.def.owner, k.def.id)
+    const first = claimedBy.get(key)
+    if (first !== undefined) late.push(Object.assign(k, { dupOf: first }))
+    else {
+      claimedBy.set(key, k.def.path)
+      claim(k)
+    }
+  }
+  for (const k of late) claim(k, (k as { dupOf?: string }).dupOf)
   const definitions = kept.map(k => k.def)
 
-  const winners = new Map<string, WorkflowDefinition>()
-  for (const d of definitions) {
-    const w = winners.get(d.id)
-    if (!w) winners.set(d.id, d)
-    else if (SCOPE_RANK[w.scope] < SCOPE_RANK[d.scope]) {
-      w.shadowed.push({ ref: d.ref, scope: d.scope, ...(d.owner !== undefined ? { owner: d.owner } : {}) })
+  // A lower-precedence entry is shadowed only by a winner that resolves as a bare id (unique at its rank).
+  const byId = new Map<string, WorkflowDefinition[]>()
+  for (const d of definitions) byId.set(d.id, [...(byId.get(d.id) ?? []), d])
+  for (const group of byId.values()) {
+    const best = Math.min(...group.map(d => SCOPE_RANK[d.scope]))
+    const top = group.filter(d => SCOPE_RANK[d.scope] === best)
+    if (top.length !== 1) continue
+    for (const d of group) {
+      if (SCOPE_RANK[d.scope] > best) top[0]!.shadowed.push({ ref: d.ref, scope: d.scope, ...(d.owner !== undefined ? { owner: d.owner } : {}) })
     }
   }
   return { definitions }
@@ -184,6 +222,7 @@ export function resolveWorkflow(registry: WorkflowRegistry, ref: string): Resolv
   if (!trimmed) return fail("invalid_ref")
 
   if (/^(ws|app|created):/.test(trimmed)) {
+    if (!/^(?:(?:ws|app):[^/:]+\/[^/:]+|created:[^/:]+)$/.test(trimmed)) return fail("invalid_ref")
     const hit = registry.definitions.filter(d => d.ref === trimmed)
     if (hit.length === 1) return { ok: true, definition: hit[0]! }
     return hit.length > 1 ? fail("ambiguous", hit.map(d => d.ref)) : fail("not_found")
