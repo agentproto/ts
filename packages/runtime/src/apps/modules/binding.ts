@@ -38,7 +38,6 @@ export type FilledRole =
 
 const ACCESS_RANK = { read: 0, write: 1, approve: 2 } as const
 
-
 async function readInside(root: string, relative: string): Promise<string | undefined> {
   try {
     const real = await realpath(join(root, relative))

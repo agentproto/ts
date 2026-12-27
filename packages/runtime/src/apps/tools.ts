@@ -868,6 +868,8 @@ export type AppCallErrorCode =
   | "workflow-not-exposed"
   | "version-mismatch"
   | "workflow-failed"
+  /** @deprecated no longer emitted: a bound reached with the run still going returns `{ runId, status: "running" }`. Kept so an exhaustive switch still compiles. */
+  | "timeout"
   | "not-enabled"
   | "token-invalid"
   | "caller-mismatch"
