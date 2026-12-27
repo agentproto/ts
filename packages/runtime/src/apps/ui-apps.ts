@@ -1,4 +1,5 @@
 import { APP_OPERATOR_HEADER, appOperatorUrl } from "./app-operator.js"
+import { OWNER_BRIDGE_SOURCE } from "./owner-opening/bridge-script.js"
 /**
  * Dynamic MCP-app panels for installed `@agentproto/app` apps that ship
  * a `ui` block (`defineApp({ ui: { html, title?, tools?, csp? } })`,
@@ -317,6 +318,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
   if (window.McpApp) return;
   var toolTarget = "./tool-call";
   var operatorEnabled = /* app operator */ false;
+  ${OWNER_BRIDGE_SOURCE}
   var operatorToken = null, operatorTarget = null;
   function operatorHeaders() {
     var headers = { "content-type": "application/json" };
@@ -346,7 +348,8 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
         return false;
       }).catch(function () { operatorToken = null; return false; });
   }
-  var operatorSession = connectOperator();
+  // An owner code in the address means the key route, never an operator session, and never as a fallback.
+  var operatorSession = OW ? Promise.resolve(false) : connectOperator();
   // One id per callTool, minted once before the send: a resend by the browser after a dropped connection carries the same one (the daemon runs the call once), a second click mints another.
   function newRequestId() {
     var id = "";
@@ -363,6 +366,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
     return res.json().catch(function () {
       throw new Error("tool-call failed: HTTP " + res.status);
     }).then(function (body) {
+      if (!res.ok) ownerHint(res.status);
       if (!res.ok) throw new Error((body && (body.message || body.error)) || ("tool-call failed: HTTP " + res.status));
       return body;
     });
@@ -396,6 +400,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
       return operatorSession.then(function (authenticated) { return {
         operatorSession: authenticated,
         callTool: function (name, args) {
+          if (OW) return OW.call(toolTarget, name, args);
           return fetch(operatorToken ? operatorTarget : toolTarget, {
             method: "POST",
             headers: operatorHeaders(),
@@ -411,6 +416,7 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
           if (typeof appId !== "string" || !appId || typeof name !== "string" || !name) {
             return Promise.reject(new Error("callAppTool(appId, tool, args): appId and tool are required."));
           }
+          if (OW) return OW.call(toolTarget, name, args, appId);
           var url = new URL(toolTarget, location.href);
           url.searchParams.set("crossApp", appId);
           return fetch(url.href, {
@@ -441,6 +447,13 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
           return Promise.reject(new Error("updateModelContext: no host (standalone mode)"));
         },
         openLink: function (url) {
+          if (OW) {
+            var target;
+            try { target = new URL(url, location.href); } catch (_) { target = null; }
+            if (!target || !/^https?:$/.test(target.protocol)) return Promise.reject(new Error("openLink: only http(s) links"));
+            if (!OW.open(target.href)) { if (target.origin === location.origin) location.assign(target.href); else window.open(target.href, "_blank", "noopener"); }
+            return Promise.resolve({});
+          }
           window.open(url, "_blank");
           return Promise.resolve({});
         },
