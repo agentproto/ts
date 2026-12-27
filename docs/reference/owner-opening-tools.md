@@ -2,7 +2,9 @@
 
 When the owner opens an app from a messaging client (AIP-53, "Owner opening from a messaging client"), the page gets a session key. The key is a kind of its own, sent in its own header, and it reaches one route: `POST /apps/<appId>/tool-call`. This page says what that route does with a call that carries one.
 
-The key adds no right. A call it opens runs through the same path as a call from the app's own page, with the same action gate. No session is named, and no human approval can be asked: a call that would need one is refused. App tools are judged for `owner-opening:<account>`, never as the operator. A call is stopped after 60 seconds, and an answer over 2 MiB is replaced by `result_too_large`.
+The key adds no right. A call it opens runs through the same path as a call from the app's own page, with the same action gate. No session is named, and no human approval can be asked: a call that would need one is refused. App tools are judged for `owner-opening:<account>`, never as the operator, and so are host tools: before a host tool runs, the action gate and the written approval rules are read for that subject. A deny rule refuses it, and a rule that would ask a person refuses it too (`host_only`, reason `host_gate_rule` or `host_gate_needs_approval` in the audit line). Only the owner's key goes through this; a page call keeps its own path.
+
+Bounds. A call is answered after at most 60 seconds, and an answer over 2 MiB (counted in bytes) is replaced by `result_too_large`. A call that fails answers the stable code `call_failed` (or `approval_required`), never the message of the error. At most 8 calls run at once per key: the ninth answers `429 {"error":"too_many_calls"}`. A slot is held until the underlying work really ends, not until the answer is given. The abort signal reaches an app's driver; a host tool's dispatch accepts none, so there the held slot is the bound. A refused call is charged to the same budget as the refusals of the opening's own POSTs, and the key is checked in its cheap form (exists, not expired, right app) before the body is read.
 
 ## The decision
 
@@ -12,8 +14,8 @@ One pure function (`apps/owner-opening/decide.ts`) answers open or closed, in th
 2. The closed set wins over everything, `ui.remote.open` included.
 3. The tool must be in this app's own `ui.tools`. The tools a page gets for free (the runner pickers' listings) have no exemption: list them in `ui.tools` like any other.
 4. A tool in `ui.remote.close` is closed.
-5. Who runs the tool is resolved before the class is decided. An imported tool is closed. A tool the app bundles (a TOOL.md) is the app's, even when it bears the name of a host tool. Anything else is a host tool.
-6. A host tool is open only if it is in the host's open list (below). An app tool is a read when its `exposes` entry says `access: read` or its TOOL.md says `risk_level: 0`, `cost_class: trivial` and no approval. Where the two disagree the stricter wins: a TOOL.md with an approval, a cost other than trivial, a non-empty `mutates` or a risk above 0 is not a read, whatever `exposes` says. A tool with no TOOL.md is closed.
+5. Who runs the tool is resolved before the class is decided. An imported tool is closed. A tool the app bundles (a TOOL.md) is the app's, even when it bears the name of a host tool, unless the name is in the closed set (see below). Anything else is a host tool. The decided runner is passed to the dispatch: an "app" tool never falls through to a daemon tool if its card is gone, and a "host" tool never runs a bundled one; either way the answer is `host_only`.
+6. A host tool is open only if it is in the host's open list (below), with only the arguments that list allows for it. An app tool is a read when its `exposes` entry says `access: read` or its TOOL.md says `risk_level: 0`, `cost_class: trivial` and no approval. Where the two disagree the stricter wins: a TOOL.md with an approval, a cost other than trivial, a non-empty `mutates` or a risk above 0 is not a read, whatever `exposes` says. A tool with no TOOL.md is closed.
 7. `ui.remote.open` may open a small write: the tool must be in `ui.tools`, outside the closed set, have a TOOL.md with `approval: auto`, a trivial cost and a risk of at most 1, and not be exposed as `access: approve`.
 
 On `app_data_*` and `app_state_*` the app id of the route is forced. A value naming another app is refused, never rewritten.
@@ -30,9 +32,28 @@ An image or a PDF loaded from a host folder comes from `GET /apps/<appId>/extern
 
 ## Host reads that are open
 
-`app_data_list`, `app_data_read`, `app_state_get`, `app_state_list`, `adapter_list`, `adapter_models`, `catalog_models`, `harness_capabilities`, `harness_list`, `harness_models`, `harness_preset_list`, `daemon_health`, `host_load`, `tool_help`.
+The data plane of the app itself (`app_data_list`, `app_data_read`, `app_state_get`, `app_state_list`, with the route's app id forced), the runner pickers (`adapter_list`, `adapter_models`, `catalog_models`, `harness_capabilities`, `harness_list`, `harness_models`, `harness_preset_list`), the plain status of the host (`daemon_health`, `host_load`, `tool_help`), and these lists, in their compact shape only:
 
-The list is in `apps/owner-opening/closed-set.ts` and is frozen by a test: a new host read is closed until someone classifies it by hand. The closed set, with a reason per entry, is in the same file: accounts and credentials, devices and pairing, tunnels, host configuration, host files and directories, terminals and command output, imported MCP servers, approvals, sessions and their content, memory, other apps, automation state, and anything that spends, starts an agent, installs, updates or removes.
+| read | allowed arguments | removed from the answer |
+| --- | --- | --- |
+| `app_list`, `app_catalog` | none | user-info and query of any URL |
+| `workflow_list`, `routine_list`, `cron_list` | `limit`, `cursor` | `command`, `args`, tool args, `env` (routine and cron) |
+| `task_list` | `boardId`, `status`, `includeClosed`, `view`, `staleDays`, `limit`, `cursor` | |
+| `activities_list` | `sessionId`, `state`, `kind`, `source`, `includeTerminal`, `limit`, `cursor` | |
+| `session_list` | `kind` (only `agent-cli`), `onlyAlive`, `status`, `includeArchived`, `collapseLineage`, `ids`, `q`, `label`, `excludeLabelPrefix`, `excludeLabels`, `rootOnly`, `parentSessionId`, `updatedSince`, `startedSince`, `excludeNoise`, `limit`, `cursor` | `command`, `argv`, `ptyResumeEnv`, `env` |
+| `catalog_provider_models` | `endpoint`, `route`, `limit`, `cursor` | |
+| `user_preset_list` | none | |
+| `usage_rollup` | `window`, `groupBy` (required, without `profile`) | never `probe`, `githubEgress` or `profileRef` |
+
+Any other argument is refused (`host_only`, reason `host_read_args`), except `full`, which is dropped so the compact answer is served. A projection per read removes the fields above, wherever they sit in the answer (`apps/owner-opening/project.ts`).
+
+The lists are in `apps/owner-opening/closed-set.ts` and are frozen by a test: a new host read is closed until someone classifies it by hand. The closed set states rule 8 and nothing more: accounts and credentials, devices and pairing, tunnels, host configuration, host files and directories, terminals and command output, imported MCP servers, approvals, and anything that spends, starts an agent, installs, updates or removes. A host read that no screen uses and rule 8 does not close stays closed in its own group, `NOT_OPENED_YET`: `conversation_read`, `session_evidence`, `session_usage`, `session_context_status`, `session_capabilities`, `session_queue_list`, `agent_sessions_list`, `cron_get`, and the reads of one run or one session (`app_status`, `workflow_status`, `workflow_artifact_get`, `agent_output`, `app_session_events`, `app_session_tree`, `session_artifact_list`), which are to open for the route's own app once the host's record of which app a run or a session belongs to has been read.
+
+An app tool that bears the name of a host tool in the closed set stays closed by name. This is a deliberate, stricter choice than the spec's comment (which says the name decides nothing for an app tool): the names of the host's own tools are not the apps' to reuse.
+
+## The entry page
+
+`ui.remote.page` is the landing sub-path of the entry page when the address names none; an address that names one wins. The declared value is parsed with the same strict sub-path parser as the address, and the page falls back to `/ui` when it does not parse or the app is not installed.
 
 ## The install and update plans
 

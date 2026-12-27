@@ -28,9 +28,9 @@ export function ownerOpensNote(before: Pick<InstalledApp, "ui"> | undefined, aft
 }
 
 /** One warning per `ui.remote.open` entry the host would refuse on every call. The install is never refused for it; the call is. */
-export function remoteOpenWarnings(app: { id?: string; ui?: { remote?: { open?: readonly string[] } } }, facts: Pick<OwnerAppFacts, "uiTools" | "cards" | "exposes" | "cardsReadable">): string[] {
+export function remoteOpenWarnings(app: { id?: string; ui?: { remote?: { open?: readonly string[]; close?: readonly string[] } } }, facts: Pick<OwnerAppFacts, "uiTools" | "cards" | "exposes" | "cardsReadable">): string[] {
   return (app.ui?.remote?.open ?? []).flatMap(tool => {
-    const problem = remoteOpenProblem(facts, tool)
+    const problem = remoteOpenProblem({ ...facts, remoteClose: app.ui?.remote?.close ?? [] }, tool)
     return problem === undefined ? [] : [`ui.remote.open entry "${tool}" will never open to the owner: ${problem}.`]
   })
 }

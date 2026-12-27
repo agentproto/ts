@@ -1,13 +1,18 @@
 /**
  * AIP-53, owner opening, rule 8: the host's closed set, and the host reads that ARE open.
  *
- * The closed set is one explicit list with a reason per entry. It wins over everything: a tool in it is never open to the owner's key,
- * whatever the app's `ui.tools`, `exposes` or `ui.remote.open` say, and whatever its name is attached to (a tool of an app that bears one
- * of these names is closed as well: the names of the host's own tools are not the apps' to reuse).
+ * The closed set states rule 8 and nothing more: spending, starting agents, installing, updating or removing apps, approvals, credentials and
+ * accounts, devices and pairing, tunnels, host configuration, host files and terminals, and the reads of those. One explicit list with a reason
+ * per entry. It wins over everything: a tool in it is never open to the owner's key, whatever the app's `ui.tools`, `exposes` or
+ * `ui.remote.open` say. It is closed by NAME even for a tool of an app that bears the same name: a deliberate, stricter choice than the spec asks
+ * for (the spec says the name decides nothing for an app tool), so the names of the host's own tools are not the apps' to reuse.
  *
- * A host tool is open only if it is in `OPEN_HOST_READS` below. That list is frozen by a test, so a new host read never opens by
- * accident: someone has to put it here, by hand, after reading what it returns. A host read that is in neither list fails the partition
- * test of `closed-set.test.ts`.
+ * The default is the spec's: a host read an app lists is open unless rule 8 closes it. Each open read below was opened after reading the code that
+ * builds its output (see the table in the pull request): no field carries a credential, a token, an env value, a signed or tokenised link, or a host
+ * file read by a path the caller chooses. A few reads are open only for certain arguments (`hostReadArgsProblem`).
+ *
+ * A host read that no screen uses and rule 8 does not close stays closed, in its own group, `NOT_OPENED_YET`: it is not "closed by rule 8",
+ * it simply has not been read yet. `closed-set.test.ts` freezes the open list and fails for a host read in none of the three lists.
  */
 
 export interface ClosedEntry {
@@ -19,6 +24,19 @@ const group = (reason: string, tools: readonly string[]): ClosedEntry[] => tools
 
 /** Host reads the owner's key may call, when the app lists them in its own `ui.tools`. Each one returns nothing secret, nothing about another app and no signed link. */
 export const OPEN_HOST_READS: readonly string[] = [
+  // Lists, in their compact shape only (see `OPEN_READ_ARGS` and `project.ts`).
+  "app_list",
+  "app_catalog",
+  "workflow_list",
+  "routine_list",
+  "cron_list",
+  "task_list",
+  "activities_list",
+  "session_list",
+  // Usage and pickers.
+  "usage_rollup",
+  "catalog_provider_models",
+  "user_preset_list",
   // The data plane of the app itself: the route's app id is forced on each (a value naming another app is refused).
   "app_data_list",
   "app_data_read",
@@ -38,6 +56,54 @@ export const OPEN_HOST_READS: readonly string[] = [
   "tool_help",
 ]
 
+/**
+ * The arguments each list read accepts for this caller. Any other argument is refused (`host_only`, reason `host_read_args` in the audit line),
+ * except `full`, which is dropped so the compact answer is served. A list that is not here takes the arguments of its own tool unchecked
+ * (the data plane, which forces the route's app id, and the pickers).
+ */
+export const OPEN_READ_ARGS: Readonly<Record<string, readonly string[]>> = {
+  app_list: [],
+  app_catalog: [],
+  workflow_list: ["limit", "cursor"],
+  routine_list: ["limit", "cursor"],
+  cron_list: ["limit", "cursor"],
+  task_list: ["boardId", "status", "includeClosed", "view", "staleDays", "limit", "cursor"],
+  activities_list: ["sessionId", "state", "kind", "source", "includeTerminal", "limit", "cursor"],
+  session_list: ["kind", "onlyAlive", "status", "includeArchived", "collapseLineage", "ids", "q", "label", "excludeLabelPrefix", "excludeLabels", "rootOnly", "parentSessionId", "updatedSince", "startedSince", "excludeNoise", "limit", "cursor"],
+  catalog_provider_models: ["endpoint", "route", "limit", "cursor"],
+  user_preset_list: [],
+  usage_rollup: ["window", "groupBy"],
+}
+
+/**
+ * Why the arguments of an open read are not accepted, or undefined when they are. A call with an argument outside `OPEN_READ_ARGS[tool]` is
+ * closed, not narrowed; `full` alone is ignored (see `hostReadArgs`).
+ */
+export function hostReadArgsProblem(tool: string, args: Record<string, unknown>): string | undefined {
+  const allowed = OPEN_READ_ARGS[tool]
+  if (allowed === undefined) return undefined
+  for (const key of Object.keys(args)) if (key !== "full" && !allowed.includes(key)) return `argument "${key.slice(0, 40)}" is not allowed for ${tool}`
+  switch (tool) {
+    case "session_list":
+      // Terminal and command rows are outside what an agent wrote or said.
+      if (args.kind !== undefined && args.kind !== "agent-cli") return "only kind agent-cli is open"
+      return undefined
+    case "usage_rollup":
+      // `byProfile` names the accounts: pass `groupBy` without `profile`.
+      if (!Array.isArray(args.groupBy) || args.groupBy.includes("profile")) return "`groupBy` is needed and must not name `profile`"
+      return undefined
+    default:
+      return undefined
+  }
+}
+
+/** The arguments that run: `full` dropped, so a list answers in its compact shape. */
+export function hostReadArgs(tool: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (OPEN_READ_ARGS[tool] === undefined || !("full" in args)) return args
+  const { full: _full, ...rest } = args
+  return rest
+}
+
 /** Host tools that take the app id of the route forced on them. */
 export const OWNER_DATA_PLANE_TOOLS: readonly string[] = ["app_data_list", "app_data_read", "app_state_get", "app_state_list"]
 
@@ -48,7 +114,7 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
     "auth_profile_refresh_models", "auth_profile_set_enabled", "auth_profile_set_models", "auth_profile_update",
     "telegram_bot_set_webhook", "telegram_bot_token_set", "telegram_bot_token_status", "join_token_create", "join_token_list", "join_token_revoke",
     "llm_endpoint_list_links", "llm_endpoint_set_upstream_link", "llm_endpoint_start", "llm_endpoint_status", "llm_endpoint_stop",
-    "catalog_provider_models", "list_billing_providers", "setup_billing_provider", "quota_status", "sudo_request", "sudo_status",
+    "list_billing_providers", "setup_billing_provider", "quota_status", "sudo_request", "sudo_status",
   ]),
   ...group("devices and pairing: who may reach this host", [
     "device_add", "device_list", "device_offer", "device_pair_pending", "device_prompt", "device_rename", "device_revoke", "device_sessions",
@@ -61,7 +127,7 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
   ...group("host configuration: settings, modes, bundles and providers of the host", [
     "config_get", "config_set", "tool_modes_get", "tool_modes_set", "bundle_create", "bundle_delete", "bundle_list", "bundle_update",
     "harness_install", "adapter_install", "harness_preset_create", "harness_preset_delete", "harness_preset_set_default",
-    "model_list_delete", "model_list_list", "model_list_resolve", "model_list_save", "user_preset_delete", "user_preset_list", "user_preset_resolve", "user_preset_save",
+    "model_list_delete", "model_list_list", "model_list_resolve", "model_list_save", "user_preset_delete", "user_preset_resolve", "user_preset_save",
     "setup_eval_reporter", "setup_sandbox_provider", "setup_sentinel_provider", "setup_voice_provider", "role_list", "capabilities_inventory", "self_inspect",
     "inbound_endpoint_create", "inbound_endpoint_delete", "inbound_endpoint_list", "inbound_watcher_list", "inbound_watcher_start", "inbound_watcher_stop",
     "sentinel_list", "sentinel_routes", "sentinel_unwatch", "sentinel_watch", "sentinel_poll_now",
@@ -69,8 +135,8 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
   ...group("host files and directories", [
     "file_delete", "file_info", "file_read", "file_write", "directory_create", "directory_list", "app_external_list", "app_external_read",
     "fetch_page", "worktree_gc", "worktree_gc_status", "worktree_status", "branch_gc", "branch_gc_restore", "branch_gc_review_worktree", "branch_gc_status",
-    "branch_gc_verdict", "branch_gc_verdict_get", "sandbox_checkpoint_gc", "sandbox_checkpoint_gc_status", "session_artifact_add", "session_artifact_get",
-    "session_artifact_list", "session_artifact_pin", "workflow_artifact_get", "app_artifact_get",
+    "branch_gc_verdict", "branch_gc_verdict_get", "sandbox_checkpoint_gc", "sandbox_checkpoint_gc_status", "session_artifact_add",
+    "session_artifact_pin",
   ]),
   ...group("terminals, commands and their output", [
     "terminal_input", "terminal_kill", "terminal_output", "terminal_sessions_list", "terminal_start", "command_execute", "command_list", "command_log_tail",
@@ -101,37 +167,28 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
     "transmit_message", "voice_transcribe", "workflow_cancel", "workflow_publish", "workflow_retry", "workflow_run_file", "workflow_start", "live_session",
     "followup_close", "followup_open", "followup_redate", "followup_test_channel", "task_claim", "task_create", "task_update",
   ]),
-  ...group("sessions and their content: what was typed, run or answered may hold secrets and signed links", [
-    "agent_output", "agent_sessions_list", "app_session_events", "app_session_tree", "conversation_read", "conversation_status", "desktop_conversation_list",
-    "desktop_conversation_read", "inbox_ack", "inbox_list", "inbox_wait", "run_events", "session_adopt", "session_archive", "session_capabilities", "session_checkpoint",
-    "session_command_self", "session_commands", "session_compact", "session_context_status", "session_continue_fresh", "session_continue_interrupted",
-    "session_events_poll", "session_evidence", "session_flag_status", "session_follow", "session_follows", "session_gc", "session_gc_status", "session_handoff",
-    "session_judge_jev", "session_labels", "session_list", "session_mark_completed", "session_migrate", "session_monitor", "session_queue_deliver", "session_queue_drop",
-    "session_queue_list", "session_queue_promote", "session_recap", "session_rename", "session_reorder_pinned", "session_restart", "session_role_refresh",
-    "session_role_watch", "session_screencast_frame", "session_search", "session_set_keepalive", "session_set_pinned", "session_stats", "session_transcript",
-    "session_tree", "session_unarchive", "session_unfollow", "session_usage", "session_wrapup_apply", "session_wrapup_plan", "session_wrapup_status",
-    "sessions_report", "summarize_session", "tool_calls_list", "tool_job_cancel", "tool_job_get", "tool_job_list", "transcript_read", "transcript_search",
-    "agentproto_bureau_sessions", "agentproto_sessions", "agentproto_session_story", "agentproto_terminal",
-  ]),
-  ...group("memory and the workspace brain: notes written for the host's agents", [
-    "memory_archive", "memory_dismiss", "memory_list", "memory_read", "memory_recall", "memory_search", "memory_supersede", "memory_write",
-    "workspace_brain_ingest", "workspace_brain_query", "workspace_brain_status",
-  ]),
-  ...group("other apps: a page reads its own app only", [
-    "app_catalog", "app_list", "app_list_applied", "app_setup_status", "app_skill_get", "app_status", "agentproto_agents_overview", "agentproto_reviews",
-    "agentproto_store", "agentproto_work_board",
-  ]),
-  ...group("automation, schedules and run state of the host", [
-    "activities_list", "cron_get", "cron_list", "routine_list", "workflow_list", "workflow_status", "task_list", "task_steward_status", "followup_get", "followup_list",
-    "review_ledger", "review_status", "jury_status", "decision_collect_evidence", "decision_select_review", "decision_stage_classify", "decision_stage_escalate",
-    "decision_stage_rules", "decision_validate_verdict", "catalog_diff",
-  ]),
-  ...group("spend and usage of the host", ["usage_rollup", "list_provider_presets", "list_eval_reporters", "list_sandbox_providers", "list_sentinel_adapters", "list_voice_providers"]),
 ]
+
+/**
+ * Host reads no screen uses and rule 8 does not close: closed because nobody has read what they return yet, NOT because the spec closes them.
+ * Moving one to `OPEN_HOST_READS` is the whole change, once its output has been read for a credential, a token, an env value, a tokenised link
+ * or a host file chosen by the caller. They are refused for `ui.remote.open` as well (a host tool has no card).
+ */
+export const NOT_OPENED_YET: readonly ClosedEntry[] = group("not opened yet", [
+  "agentproto_agents_overview", "app_artifact_get", "app_setup_status", "app_skill_get", "conversation_status", "desktop_conversation_list",
+  "desktop_conversation_read", "inbox_list", "jury_status", "memory_list", "memory_read", "memory_recall", "memory_search", "review_status", "run_events",
+  "session_artifact_get", "session_commands", "session_follows", "session_gc_status", "session_labels", "session_recap", "session_search", "session_stats",
+  "session_transcript", "session_tree", "session_wrapup_status", "summarize_session", "tool_calls_list", "transcript_read", "transcript_search",
+  "workspace_brain_status",
+  // Opened only for the run or session of the route's own app (a second change, once the host's record of which app a run or a session belongs to is read).
+  "app_status", "workflow_status", "workflow_artifact_get", "app_session_events", "app_session_tree", "session_artifact_list", "agent_output",
+  // Not opened yet: what they return has not been judged field by field.
+  "conversation_read", "session_evidence", "session_usage", "session_context_status", "session_capabilities", "session_queue_list", "agent_sessions_list", "cron_get",
+])
 
 const CLOSED_BY_NAME: ReadonlyMap<string, string> = new Map(CLOSED_HOST_TOOLS.map(e => [e.tool, e.reason]))
 
-/** Why this tool name is in the closed set, or undefined when it is not. Exact names only: a host tool that is in no list is closed anyway (it is not an open host read). */
+/** Why this tool name is in the closed set (rule 8), or undefined when it is not. Exact names only: a host tool that is in no list is closed anyway (it is not an open host read). */
 export function closedHostReason(tool: string): string | undefined {
   return CLOSED_BY_NAME.get(tool)
 }

@@ -4,6 +4,10 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest"
+import { createCallGate, type LoadedRules } from "../approvals/call-gate/gate.js"
+import { installCallGate } from "../approvals/call-gate/installed.js"
+import { parseRulesBlock } from "../approvals/rules/parse.js"
+import { performAppToolCall } from "../apps/tools.js"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -28,6 +32,7 @@ const OWNER = "42"
 const NOTES = "@acme/notes"
 const LEDGER = "@acme/ledger"
 const HOST = "@acme/hostview"
+const BADPAGE = "@acme/badpage"
 const FORWARDED = { "x-forwarded-for": "203.0.113.7" }
 const keys = newTestTelegramKeys()
 
@@ -91,8 +96,12 @@ describe("AIP-53 owner opening: what a session key may call", () => {
   let audit: OwnerAuditEntry[]
   let dispatched: Array<{ tool: string; args: Record<string, unknown> }>
   let big = false
+  let wide = false
+  let boom = false
+  let hold: Promise<void> | undefined
 
   afterEach(async () => {
+    installCallGate(undefined)
     for (const d of roots.splice(0)) await rm(d, { recursive: true, force: true })
   })
 
@@ -110,6 +119,9 @@ describe("AIP-53 owner opening: what a session key may call", () => {
     audit = []
     dispatched = []
     big = false
+    wide = false
+    boom = false
+    hold = undefined
     registry = createAppRegistry()
     const ui = (tools: string[], extra: Record<string, unknown> = {}) => ({ path: "ui.html", tools, ...extra })
     await install(NOTES, [
@@ -139,14 +151,15 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       { id: "ledger_post", ...WRITE },
       { id: "ledger_secret", ...READ, approval: "always" },
     ], {
-      ui: ui(["ledger_post"]),
+      ui: ui(["ledger_post"], { remote: { page: "inbox" } }),
       exposes: { agents: [], workflows: [], prefix: "ledger", tools: [
         { id: "ledger_read", access: "read", description: "Reads the ledger." },
         { id: "ledger_post", access: "write", description: "Posts to the ledger." },
         { id: "ledger_secret", access: "read", description: "Says read, but its card asks for approval." },
       ] },
     })
-    await install(HOST, [], { ui: ui(["app_data_read", "app_data_list", "app_state_get", "daemon_health", "session_list", "config_set", "file_read"]) })
+    await install(BADPAGE, [], { ui: ui(["daemon_health"], { remote: { page: "a%2fb" } }) })
+    await install(HOST, [], { ui: ui(["app_data_read", "app_data_list", "app_state_get", "daemon_health", "session_list", "memory_read", "config_set", "file_read", "agent_output", "usage_rollup"]) })
     const sessions = createSessionsRegistry({ persist: false, spawnPty: fakePtyFactory() })
     const port = await freePort()
     const opts: RuntimeHttpServerOptions = {
@@ -161,7 +174,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       resolveAgentAdapter: (async () => { throw new Error("not used") }) as never,
       ptyEnabled: true,
       appRegistry: registry,
-      appToolCallDeps: { dispatchTool: async (tool: string, args: Record<string, unknown>) => { dispatched.push({ tool, args }); return big ? { blob: "x".repeat(3 * 1024 * 1024) } : { ok: true } } },
+      appToolCallDeps: { dispatchTool: async (tool: string, args: Record<string, unknown>) => { dispatched.push({ tool, args }); if (hold) await hold; if (boom) throw new Error("ENOENT: /Users/someone/.agentproto/secret.json\n    at read (/srv/daemon/dist/x.js:1:1)"); if (wide) return { text: "é".repeat(1.2 * 1024 * 1024) }; return big ? { blob: "x".repeat(3 * 1024 * 1024) } : { ok: true } } },
       ownerOpening: { readSetting: async () => setting.value, telegramPublicKey: keys.publicKey, audit: e => audit.push(e), postLimits: { perClient: 1000, refusedOverall: 100000 } },
     }
     const http = await startHttpServer(opts)
@@ -247,9 +260,14 @@ describe("AIP-53 owner opening: what a session key may call", () => {
   it("closes the host's own tools that are not open reads, and the closed set, over a table", async () => {
     await withServer(async base => {
       const key = await openKey(base, HOST)
-      for (const tool of ["session_list", "config_set", "file_read"]) expect(await verdict(await call(base, HOST, key, tool)), tool).toBe("host_only")
+      for (const tool of ["memory_read", "config_set", "file_read", "agent_output"]) expect(await verdict(await call(base, HOST, key, tool)), tool).toBe("host_only")
+      // open reads of the screens, and the arguments that close them
       expect((await call(base, HOST, key, "daemon_health")).status).toBe(200)
-      expect(dispatched.map(d => d.tool)).toEqual(["daemon_health"])
+      expect((await call(base, HOST, key, "session_list", { limit: 5 })).status).toBe(200)
+      expect(await verdict(await call(base, HOST, key, "session_list", { kind: "command" }))).toBe("host_only")
+      expect((await call(base, HOST, key, "usage_rollup", { window: "7d", groupBy: ["model"] })).status).toBe(200)
+      expect(await verdict(await call(base, HOST, key, "usage_rollup", { window: "7d" }))).toBe("host_only")
+      expect(dispatched.map(d => d.tool)).toEqual(["daemon_health", "session_list", "usage_rollup"])
     })
   })
 
@@ -323,6 +341,127 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       const res = await call(base, HOST, key, "daemon_health")
       expect(res.status).toBe(502)
       expect(await res.json()).toEqual({ ok: false, error: "result_too_large" })
+    })
+  })
+
+  it("counts a size in bytes, not in characters: a multibyte answer under 2 MiB of characters is still too large", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      wide = true
+      const res = await call(base, HOST, key, "daemon_health")
+      expect(res.status).toBe(502)
+      expect(await res.json()).toEqual({ ok: false, error: "result_too_large" })
+    })
+  })
+
+  it("answers a call that throws with a stable code: no host path, no stack", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      boom = true
+      const res = await call(base, HOST, key, "daemon_health")
+      const text = await res.text()
+      expect(text).not.toMatch(/Users|secret|\/srv|at read|ENOENT/)
+      expect(text).toContain("call_failed")
+    })
+  })
+
+  it("lets a plain read of the app run for the unidentified caller on the real call gate (no approvals engine, no rule)", async () => {
+    await withServer(async base => {
+      installCallGate(createCallGate({
+        loadRules: async (): Promise<LoadedRules> => ({ input: { sealed: { state: "absent" }, unsealed: { state: "absent" } }, sealMissing: false }),
+        chainOf: () => ({ agent: {}, launchers: [] }),
+        attestedOperatorOf: () => undefined,
+        findApprovalForCall: () => undefined,
+      }))
+      const key = await openKey(base)
+      expect(await verdict(await call(base, NOTES, key, "note_list"))).toBe("ran:note_list")
+    })
+  })
+
+  it("judges a host read for the owner's key on the real gate: a deny rule refuses it, no rule lets it run", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      const gate = (rules: Record<string, string> | undefined) => createCallGate({
+        loadRules: async (): Promise<LoadedRules> => ({ input: { sealed: rules ? parseRulesBlock({ defaults: { rules } }) : { state: "absent" }, unsealed: { state: "absent" } }, sealMissing: false }),
+        chainOf: () => ({ agent: {}, launchers: [] }),
+        attestedOperatorOf: () => undefined,
+        findApprovalForCall: () => undefined,
+      })
+      installCallGate(gate(undefined))
+      expect((await call(base, HOST, key, "daemon_health")).status).toBe(200)
+      installCallGate(gate({ "agentproto/daemon_health": "deny" }))
+      expect(await verdict(await call(base, HOST, key, "daemon_health"))).toBe("host_only")
+      installCallGate(gate({ "agentproto/daemon_health": "ask" }))
+      expect(await verdict(await call(base, HOST, key, "daemon_health"))).toBe("host_only")
+      expect(dispatched.map(d => d.tool)).toEqual(["daemon_health"])
+      expect(audit.some(e => e.reason === "host_only:host_gate_rule")).toBe(true)
+      expect(audit.some(e => e.reason === "host_only:host_gate_needs_approval")).toBe(true)
+    })
+  })
+
+  it("holds at most 8 calls at once per key, with a stable 429 beyond, and gives a slot back when the work ends", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      let release!: () => void
+      hold = new Promise<void>(resolve => { release = resolve })
+      const burst = Array.from({ length: 8 }, () => call(base, HOST, key, "daemon_health"))
+      for (let i = 0; i < 200 && dispatched.length < 8; i++) await new Promise(r => setTimeout(r, 10))
+      expect(dispatched).toHaveLength(8)
+      const ninth = await call(base, HOST, key, "daemon_health")
+      expect(ninth.status).toBe(429)
+      expect(await ninth.json()).toEqual({ ok: false, error: "too_many_calls" })
+      release()
+      for (const res of await Promise.all(burst)) expect(res.status).toBe(200)
+      hold = undefined
+      expect((await call(base, HOST, key, "daemon_health")).status).toBe(200)
+    })
+  })
+
+  it("checks the key before reading the body: no live key for the app, no body read, and the refusal is charged", async () => {
+    await withServer(async base => {
+      const res = await call(base, HOST, "aok_not_a_key", "daemon_health")
+      expect(res.status).toBe(401)
+      expect(((await res.json()) as { error: string }).error).toBe("owner_key_expired")
+      expect(audit.at(-1)).toMatchObject({ route: "call", reason: "owner_key_expired" })
+    })
+  })
+
+  describe("the landing page of the entry page", () => {
+    const appOf = async (base: string, app: string, rest = "") => {
+      const html = await (await fetch(`${base}/apps/${app}/open/telegram${rest}`, { headers: FORWARDED })).text()
+      return (/"app":"([^"]*)"/.exec(html) ?? [])[1]
+    }
+    it("uses ui.remote.page of the installed app when the address names none", async () => {
+      await withServer(async base => expect(await appOf(base, LEDGER)).toBe(`/apps/${LEDGER}/ui/inbox`))
+    })
+    it("lets an address that names a page win", async () => {
+      await withServer(async base => expect(await appOf(base, LEDGER, "/week")).toBe(`/apps/${LEDGER}/ui/week`))
+    })
+    it("falls back to /ui when the declared page does not parse, or the app has none, or is not installed", async () => {
+      await withServer(async base => {
+        expect(await appOf(base, BADPAGE)).toBe(`/apps/${BADPAGE}/ui`)
+        expect(await appOf(base, HOST)).toBe(`/apps/${HOST}/ui`)
+        expect(await appOf(base, "@acme/nothing")).toBe("/apps/@acme/nothing/ui")
+      })
+    })
+  })
+
+  describe("the runner is pinned between the decision and the run", () => {
+    it("an app-decided tool whose card is gone never falls through to the daemon tool", async () => {
+      await withServer(async () => {
+        const res = await performAppToolCall(registry, { appId: NOTES, tool: "daemon_health", args: {} }, { dispatchTool: async (t, a) => { dispatched.push({ tool: t, args: a }); return {} }, pinnedRunner: "app" })
+        expect((res as { isError?: boolean }).isError).toBe(true)
+        expect(JSON.stringify(res)).toMatch(/is not bundled by app/)
+        expect(dispatched).toEqual([])
+      })
+    })
+    it("a host-decided tool never runs a bundled one, even when the app has a card of that name", async () => {
+      await withServer(async () => {
+        const res = await performAppToolCall(registry, { appId: NOTES, tool: "adapter_list", args: {} }, { dispatchTool: async (t, a) => { dispatched.push({ tool: t, args: a }); return { host: true } }, pinnedRunner: "host" })
+        expect((res as { isError?: boolean }).isError).not.toBe(true)
+        expect(dispatched.map(d => d.tool)).toEqual(["adapter_list"])
+        expect(JSON.stringify(res)).not.toMatch(/ran/)
+      })
     })
   })
 

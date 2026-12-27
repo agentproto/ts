@@ -22,6 +22,7 @@ import {
   type OwnerAuditEntry,
   type OwnerOpeningDeps,
 } from "../../apps/owner-opening/service.js"
+import { resolveInstalledAppId } from "@agentproto/apps"
 import { resolvePublicBase } from "../../public-origins.js"
 import type { IsolationInput } from "../edge.js"
 import { readBoundedJson } from "../http-request-body.js"
@@ -112,11 +113,22 @@ export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMe
   const svc = ownerOpeningFor(host)
   const route = svc ? matchOwnerOpenRoute(req.method ?? "GET", path) : undefined
   if (!svc || !route) return false
-  if (route.kind === "page") return pageRoute(svc, req, res, route.appId, route.rest, req.method === "HEAD")
+  if (route.kind === "page") return pageRoute(svc, req, res, route.appId, route.rest, req.method === "HEAD", host.appRegistry)
   return route.kind === "exchange" ? exchangeRoute(svc, req, res, route.appId) : keyRoute(svc, req, res, route.appId)
 }
 
-function pageRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string, rest: string | undefined, head: boolean): true {
+/**
+ * The landing sub-path when the address names none: `ui.remote.page` of the installed app, read with the same strict parser as the address
+ * (a value that does not parse, or an app that is not installed, lands on `/ui`; the page never says whether the app exists).
+ */
+function landingSegments(registry: AppRegistry | undefined, appId: string): readonly string[] {
+  const decoded = decode(appId)
+  const id = decoded === undefined || registry === undefined ? undefined : resolveInstalledAppId(registry, decoded)
+  const page = id === undefined ? undefined : registry?.getApp(id)?.ui?.remote?.page
+  return typeof page === "string" ? (parseOpenSubpath(page) ?? []) : []
+}
+
+function pageRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string, rest: string | undefined, head: boolean, registry?: AppRegistry): true {
   if (!svc.pageLimiter.take(clientOf(req), svc.now())) {
     svc.audit({ ok: false, route: "page", appId, reason: "rate_limited", ip: ipOf(req) })
     return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
@@ -127,12 +139,14 @@ function pageRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse,
     svc.audit({ ok: false, route: "page", appId, reason: "bad_page_path", ip: ipOf(req) })
     return json(res, 400, { ok: false, error: "bad_page_path" })
   }
+  const named = rest !== undefined && rest !== ""
+  const landing = named ? segments : landingSegments(registry, appId)
   const prefix = resolvePublicBase(req.headers).pathPrefix
   const root = `${prefix}/apps/${appId}`
   const config = {
     exchange: `${root}/open/telegram/exchange`,
     key: `${root}/open/telegram/key`,
-    app: `${root}/ui${segments.length > 0 ? `/${segments.join("/")}` : ""}`,
+    app: `${root}/ui${landing.length > 0 ? `/${landing.join("/")}` : ""}`,
   }
   const nonce = randomBytes(16).toString("base64")
   res.writeHead(200, {
@@ -277,11 +291,15 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   const appId = decode(match[1]!)
   if (appId === undefined) return json(res, 400, { ok: false, error: "bad_request" })
   const svc = ownerOpeningFor(host)
+  // A refusal is charged to the same budget as the refusals of the two POSTs: once it is spent the answer is a plain 429. A call that ran is never charged.
   const refuse = (status: number, error: string, appIdForLog: string, extra: Partial<OwnerAuditEntry> = {}): true => {
     svc?.audit({ ok: false, route: "call", appId: appIdForLog, reason: error, ip: ipOf(req), ...extra })
+    if (svc !== undefined && !svc.chargeRefusal()) return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
     return json(res, status, { ok: false, error })
   }
   if (!svc || typeof raw !== "string" || !host.appRegistry) return refuse(401, "owner_key_expired", appId)
+  // The cheap form of the key check comes first: a request with no live key for this app never has its body read.
+  if (!svc.keyShape(raw, appId)) return refuse(401, "owner_key_expired", appId)
   let body: unknown
   try {
     body = await readBoundedJson(req, MAX_CALL_BODY_BYTES)
@@ -299,7 +317,8 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   } catch {
     crossApp = null
   }
-  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, tool, args, crossApp })
+  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, tool, args, crossApp, key: raw })
+  if (outcome.kind === "busy") return json(res, 429, { ok: false, error: "too_many_calls" }, { "retry-after": "1" })
   if (outcome.kind === "closed") return refuse(403, "host_only", checked.appId, { telegramUserId: checked.telegramUserId, reason: `host_only:${outcome.reason}`, tool: outcome.tool })
   return json(res, outcome.status, outcome.body)
 }

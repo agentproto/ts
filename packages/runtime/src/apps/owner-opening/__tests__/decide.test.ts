@@ -104,9 +104,14 @@ describe("decideOwnerTool: one row per rule", () => {
   })
 
   it("a host tool is open only if it is in the host's open list", () => {
-    const f = facts({ uiTools: ["daemon_health", "session_list", "config_set", "file_read", "nothing_like_it"] })
+    const f = facts({ uiTools: ["daemon_health", "session_list", "memory_read", "agent_output", "config_set", "file_read", "nothing_like_it"] })
     expect(decideOwnerTool(f, "daemon_health", {})).toEqual({ open: true, runner: "host", tool: "daemon_health", args: {} })
-    expect(reasonOf(decideOwnerTool(f, "session_list", {}))).toBe("closed_set")
+    expect(decideOwnerTool(f, "session_list", {})).toMatchObject({ open: true, runner: "host" })
+    expect(reasonOf(decideOwnerTool(f, "session_list", { kind: "command" }))).toBe("host_read_args")
+    expect(reasonOf(decideOwnerTool(f, "memory_read", {}))).toBe("host_tool_not_open")
+    expect(reasonOf(decideOwnerTool(f, "agent_output", {}))).toBe("host_tool_not_open")
+    expect(decideOwnerTool(f, "session_list", { full: true })).toEqual({ open: true, runner: "host", tool: "session_list", args: {} })
+    expect(reasonOf(decideOwnerTool(f, "session_list", { includeCommands: true }))).toBe("host_read_args")
     expect(reasonOf(decideOwnerTool(f, "config_set", {}))).toBe("closed_set")
     expect(reasonOf(decideOwnerTool(f, "file_read", {}))).toBe("closed_set")
     expect(reasonOf(decideOwnerTool(f, "nothing_like_it", {}))).toBe("no_card")
@@ -121,7 +126,7 @@ describe("decideOwnerTool: one row per rule", () => {
   it("table: every built-in host tool is closed unless it is an open read the app lists", () => {
     const all = [...DAEMON_TOOL_NAMES] as string[]
     const f = facts({ uiTools: all })
-    const open = all.filter(name => decideOwnerTool(f, name, { appId: APP }).open)
+    const open = all.filter(name => decideOwnerTool(f, name, { appId: APP }).open || decideOwnerTool(f, name, { window: "7d", groupBy: ["model"] }).open)
     expect(open.sort()).toEqual([...OPEN_HOST_READS].sort())
   })
 
@@ -130,9 +135,12 @@ describe("decideOwnerTool: one row per rule", () => {
     expect(reasonOf(decideOwnerTool(risky, "app_data_read", { appId: APP }))).toBe("not_a_read")
     const benign = facts({ uiTools: ["adapter_list"], cards: [["adapter_list", readCard]] })
     expect(decideOwnerTool(benign, "adapter_list", {})).toMatchObject({ open: true, runner: "app" })
-    // and an app tool bearing the name of a host tool that is not a read gets no help from it
-    const named = facts({ uiTools: ["session_list"], cards: [["session_list", readCard]] })
-    expect(reasonOf(decideOwnerTool(named, "session_list", {}))).toBe("closed_set")
+    // an app tool bearing a name rule 8 closes stays closed by name: a deliberate, stricter choice than the spec's
+    const named = facts({ uiTools: ["auth_profile_list"], cards: [["auth_profile_list", readCard]] })
+    expect(reasonOf(decideOwnerTool(named, "auth_profile_list", {}))).toBe("closed_set")
+    // a name that is only "not opened yet" is not closed by name: the app's own card decides
+    const unclassified = facts({ uiTools: ["memory_read"], cards: [["memory_read", readCard]] })
+    expect(decideOwnerTool(unclassified, "memory_read", {})).toMatchObject({ open: true, runner: "app" })
   })
 
   it("ui.remote.close wins over ui.remote.open and over a read", () => {

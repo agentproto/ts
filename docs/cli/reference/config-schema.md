@@ -276,9 +276,11 @@ list is apart from `approvals.humanTelegramIds`: being able to answer approvals
 does not let anyone read the apps. An app with `access.remote: false`, an app
 served on its own origin (`apps.isolated`) and an app that is not installed are
 refused. A value that is wrong or unreadable closes the opening. Not settable
-through `config_set`, so an agent cannot widen who reads the apps. In this
-version the opening proves who the owner is and opens no tool yet: a call made
-with the session key is refused with the code `host_only`.
+through `config_set`, so an agent cannot widen who reads the apps. What a call made
+with the session key may run is decided by the host for each tool (see
+[owner opening tools](../../reference/owner-opening-tools.md)): the app's reads,
+the small writes the app opens with `ui.remote.open`, and a short list of host
+reads. Anything else is refused with the code `host_only`.
 
 ### `daemon: object`
 

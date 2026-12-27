@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest"
+
+import { projectAppUrls, projectOwnerResult, projectScheduled, projectSessionRows, stripUrlSecrets } from "../project.js"
+
+describe("owner projections of host reads", () => {
+  it("removes the user-info and the query of a URL, and nothing else", () => {
+    expect(stripUrlSecrets("https://user:pw@example.com/a/b?token=abc#x")).toBe("https://example.com/a/b")
+    expect(stripUrlSecrets("git+https://tok@host.example/r.git")).toBe("git+https://host.example/r.git")
+    expect(stripUrlSecrets("plain text, a@b.c")).toBe("plain text, a@b.c")
+  })
+
+  it("app_list / app_catalog: every URL in the answer is cleaned", () => {
+    const out = projectAppUrls([{ appId: "@a/b", source: { url: "https://u:p@h.example/x.git?access_token=1" }, catalogUrl: "https://c.example/cat.json?sig=2" }])
+    expect(JSON.stringify(out)).not.toMatch(/u:p@|access_token|sig=/)
+    expect(JSON.stringify(out)).toContain("https://h.example/x.git")
+  })
+
+  it("session_list: no command, argv or resume env on a row, at any depth", () => {
+    const out = projectSessionRows({ sessions: [{ id: "s1", command: "claude --x", argv: ["a"], ptyResumeEnv: { K: "v" }, cwd: "/w", nested: { command: "sh" } }] })
+    expect(out).toEqual({ sessions: [{ id: "s1", cwd: "/w", nested: {} }] })
+  })
+
+  it("cron_list / routine_list: no command, args or tool args", () => {
+    const out = projectScheduled({ jobs: [{ id: "j", schedule: "* * * * *", action: { command: "x", args: ["y"] }, command: "z", toolArgs: {} }] })
+    expect(out).toEqual({ jobs: [{ id: "j", schedule: "* * * * *" }] })
+  })
+
+  it("reaches the JSON inside the text blocks of an MCP answer, twice wrapped", () => {
+    const inner = { content: [{ type: "text", text: JSON.stringify([{ id: "s1", command: "sh", argv: ["-c"] }]) }] }
+    const outer = { content: [{ type: "text", text: JSON.stringify(inner) }] }
+    const text = JSON.stringify(projectOwnerResult("session_list", outer))
+    expect(text).not.toMatch(/command|argv|\\"sh\\"/)
+    expect(text).toContain("s1")
+  })
+
+  it("leaves the answer of a read with no projection as it is", () => {
+    const value = { command: "kept" }
+    expect(projectOwnerResult("daemon_health", value)).toBe(value)
+  })
+})

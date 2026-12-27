@@ -70,6 +70,8 @@ export interface OwnerOpeningDeps {
   telegramPublicKey?: KeyObject
   /** Per minute: the POSTs per client (default 20), and the refused POSTs overall (default 3000), a cost guard that never turns a valid request away. */
   postLimits?: { perClient: number; refusedOverall: number }
+  /** Calls running at once per key (default 8). */
+  callSlotsPerKey?: number
 }
 
 export type ExchangeResult =
@@ -94,6 +96,10 @@ export interface OwnerOpening {
   /** The same withdrawal checks for ANOTHER app the key's holder reaches through `ui.crossApp`: switch, listed id, installed, not closed by the owner, `access.remote`, not isolated. */
   checkTargetApp(telegramUserId: string, appId: string): Promise<{ ok: true; appId: string } | { ok: false }>
   audit: OwnerAuditLogger
+  /** The key exists, is not expired and is for this app. Cheap and synchronous: nothing is read from the setting. Used before the body is read. */
+  keyShape(key: string, appId: string): boolean
+  /** One of the calls a key may run at once (8). Undefined when they are all taken. The returned function gives the slot back; call it once, when the work really ended. */
+  takeCallSlot(key: string): (() => void) | undefined
   /** Charges one refused POST to the overall budget; false once it is spent (the route then answers 429 for refusals only). */
   chargeRefusal(): boolean
   postLimiter: RateLimiter
@@ -141,6 +147,8 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const keys = new SecretTable(1024)
   const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20)
   const pageLimiter = new RateLimiter(120)
+  const running = new Map<string, number>()
+  const maxRunning = deps.callSlotsPerKey ?? 8
   const refusals = new WindowCounter(deps.postLimits?.refusedOverall ?? 3000)
 
   /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once the setting is read. */
@@ -221,6 +229,23 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   return {
     exchange,
     redeem,
+    keyShape: (key, appId) => {
+      const g = keys.get(key, now())
+      return g !== undefined && sameAppAs(g.appId, appId)
+    },
+    takeCallSlot: key => {
+      const n = running.get(key) ?? 0
+      if (n >= maxRunning) return undefined
+      running.set(key, n + 1)
+      let given = false
+      return () => {
+        if (given) return
+        given = true
+        const left = (running.get(key) ?? 1) - 1
+        if (left <= 0) running.delete(key)
+        else running.set(key, left)
+      }
+    },
     keyLive: (key, appId) => {
       const g = keys.get(key, now())
       return g !== undefined && sameAppAs(g.appId, appId)

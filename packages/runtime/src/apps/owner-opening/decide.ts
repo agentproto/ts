@@ -11,14 +11,14 @@
  *   3. the tool is in THIS app's `ui.tools` (the tools a page gets for free are judged like any other: they have no exemption here);
  *   4. the app has not closed it (`ui.remote.close` wins over `ui.remote.open`);
  *   5. who runs it is resolved: an imported tool is closed, a tool the app bundles (a TOOL.md) runs as the app's own, anything else is a host tool;
- *   6. the class is decided AFTER that: a host tool is open only if the host's own read list says so, an app tool only by its card (the stricter of
+ *   6. the class is decided AFTER that: a host tool is open only if the host's own read list says so and rule 8 does not close it (a few reads, only for certain arguments), an app tool only by its card (the stricter of
  *      `exposes` and TOOL.md wins), or because `ui.remote.open` lists it and its card allows a small write.
  */
 
 import { isSameApp } from "@agentproto/apps"
 
 import { READ_ONLY_NATIVE_TOOLS } from "../../permissions/default-action-declarations.js"
-import { closedHostReason, OPEN_HOST_READS, OWNER_DATA_PLANE_TOOLS } from "./closed-set.js"
+import { closedHostReason, hostReadArgs, hostReadArgsProblem, OPEN_HOST_READS, OWNER_DATA_PLANE_TOOLS } from "./closed-set.js"
 
 /** The parts of a TOOL.md the decision reads. */
 export interface OwnerToolCard {
@@ -59,6 +59,7 @@ export type OwnerClosedReason =
   | "host_tool_not_open"
   | "not_a_read"
   | "other_app_data"
+  | "host_read_args"
 
 export type OwnerDecision =
   | { readonly open: true; readonly runner: "host" | "app"; /** The tool that runs, after any envelope. */ readonly tool: string; readonly args: Record<string, unknown> }
@@ -88,7 +89,8 @@ export function cardAllowsOpenWrite(card: OwnerToolCard): boolean {
 }
 
 /** Why `ui.remote.open` may not list this tool of this app, or undefined when the host accepts it. The host's check, made at install and on every call. */
-export function remoteOpenProblem(facts: Pick<OwnerAppFacts, "uiTools" | "cards" | "exposes" | "cardsReadable">, tool: string): string | undefined {
+export function remoteOpenProblem(facts: Pick<OwnerAppFacts, "uiTools" | "cards" | "exposes" | "cardsReadable"> & { readonly remoteClose?: readonly string[] }, tool: string): string | undefined {
+  if (facts.remoteClose?.includes(tool)) return "it is also in `ui.remote.close`, which wins"
   if (closedHostReason(tool) !== undefined) return "it is in the host's closed set"
   if (!facts.uiTools.includes(tool)) return "it is not in `ui.tools`"
   if (tool.startsWith("imported:")) return "it is an imported tool, which the host cannot check"
@@ -148,7 +150,8 @@ export function decideOwnerTool(facts: OwnerAppFacts, toolIn: string, argsIn: Re
     return appToolOpen(facts, tool, card) ? { open: true, runner: "app", tool, args } : closed("not_a_read")
   }
   if (!HOST_READS.has(tool) || !OPEN_HOSTS.has(tool)) return closed(HOST_READS.has(tool) ? "host_tool_not_open" : "no_card")
-  const forced = forceDataPlane(facts, tool, args)
+  if (hostReadArgsProblem(tool, args) !== undefined) return closed("host_read_args")
+  const forced = forceDataPlane(facts, tool, hostReadArgs(tool, args))
   return forced === undefined ? closed("other_app_data") : { open: true, runner: "host", tool, args: forced }
 }
 

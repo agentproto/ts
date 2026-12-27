@@ -454,7 +454,7 @@ export interface AppToolCallDeps {
     toolId: string,
     appId: string,
   ) => Promise<Record<string, string> | undefined> | Record<string, string> | undefined
-  appSecrets?: AppSecretSource; unidentifiedCaller?: string // secret source + audit sink (absent = keychain + JSONL audit); who an app tool is judged for when no session made the call and it is not the operator: the owner opening, `owner-opening:<account>`
+  appSecrets?: AppSecretSource; unidentifiedCaller?: string; pinnedRunner?: "app" | "host" // pinnedRunner: who the owner opening decided runs the tool (an "app" tool never falls through to a daemon tool, a "host" tool never runs a bundled one); secret source + audit sink (absent = keychain + JSONL audit); who an app tool is judged for when no session made the call and it is not the operator: the owner opening, `owner-opening:<account>`
 }
 
 /**
@@ -631,7 +631,7 @@ async function dispatchAllowlistedAppTool(
     // runTool), the same pair `resolveAppToolsForWorkflow` hands workflows.
     // Re-read from disk per call, like the workflow path: the compiled
     // handles are not persisted on the InstalledApp record.
-    if (appDir !== undefined) {
+    if (appDir !== undefined && deps.pinnedRunner !== "host") {
       const resolvedSecrets = deps.resolveSecrets ? await deps.resolveSecrets(input.tool, input.appId) : deps.secrets
       const bundled = await runBundledAppTool(
         appDir,
@@ -644,7 +644,7 @@ async function dispatchAllowlistedAppTool(
       )
       if (bundled.found) return textResult(bundled.output)
     }
-    if (pageOnly) return errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`)
+    if (pageOnly || deps.pinnedRunner === "app") return errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`)
     if (!deps.dispatchTool) return notEnabled("app_tool_call")
     const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs, deps.dispatchToolHint) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second

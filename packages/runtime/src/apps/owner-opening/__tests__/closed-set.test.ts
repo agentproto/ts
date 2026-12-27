@@ -2,26 +2,15 @@ import { describe, expect, it } from "vitest"
 
 import { READ_ONLY_NATIVE_TOOLS } from "../../../permissions/default-action-declarations.js"
 import { DAEMON_TOOL_NAMES } from "../../../tools/daemon-tool-names.generated.js"
-import { closedHostReason, CLOSED_HOST_TOOLS, OPEN_HOST_READS, OWNER_DATA_PLANE_TOOLS } from "../closed-set.js"
+import { closedHostReason, CLOSED_HOST_TOOLS, hostReadArgs, hostReadArgsProblem, NOT_OPENED_YET, OPEN_HOST_READS, OPEN_READ_ARGS, OWNER_DATA_PLANE_TOOLS } from "../closed-set.js"
 
 describe("the host reads that are open to an owner's key", () => {
   // Frozen on purpose: a new host read must be classified by hand, in `closed-set.ts`, after reading what it returns. Adding a name here is that decision.
   it("is exactly this list", () => {
     expect([...OPEN_HOST_READS].sort()).toEqual([
-      "adapter_list",
-      "adapter_models",
-      "app_data_list",
-      "app_data_read",
-      "app_state_get",
-      "app_state_list",
-      "catalog_models",
-      "daemon_health",
-      "harness_capabilities",
-      "harness_list",
-      "harness_models",
-      "harness_preset_list",
-      "host_load",
-      "tool_help",
+      "activities_list", "adapter_list", "adapter_models", "app_catalog", "app_data_list", "app_data_read", "app_list", "app_state_get", "app_state_list",
+      "catalog_models", "catalog_provider_models", "cron_list", "daemon_health", "harness_capabilities", "harness_list", "harness_models", "harness_preset_list",
+      "host_load", "routine_list", "session_list", "task_list", "tool_help", "usage_rollup", "user_preset_list", "workflow_list",
     ])
   })
 
@@ -53,12 +42,69 @@ describe("the closed set", () => {
     expect(seen.size).toBeGreaterThan(200)
   })
 
-  it("leaves no host read unclassified: each is open or closed, never both", () => {
+  it("leaves no host read unclassified: each is open, closed by rule 8, or not opened yet, and in exactly one", () => {
+    const notClassified = new Set(NOT_OPENED_YET.map(e => e.tool))
     for (const name of READ_ONLY_NATIVE_TOOLS) {
-      const open = OPEN_HOST_READS.includes(name)
-      const closed = closedHostReason(name) !== undefined
-      expect(open !== closed, `${name}: classify it by hand in closed-set.ts (open xor closed)`).toBe(true)
+      const where = [OPEN_HOST_READS.includes(name), closedHostReason(name) !== undefined, notClassified.has(name)].filter(Boolean).length
+      expect(where, `${name}: classify it by hand in closed-set.ts (open, rule 8, or not opened yet)`).toBe(1)
     }
+  })
+
+  it("keeps the closed set to rule 8: what is merely not opened yet is a separate group, with its own reason", () => {
+    for (const entry of NOT_OPENED_YET) {
+      expect(entry.reason, entry.tool).toBe("not opened yet")
+      expect(closedHostReason(entry.tool), entry.tool).toBeUndefined()
+    }
+    const notOpened = NOT_OPENED_YET.map(e => e.tool)
+    for (const name of ["conversation_read", "session_evidence", "session_usage", "session_context_status", "session_capabilities", "session_queue_list", "agent_sessions_list", "cron_get"]) expect(notOpened, name).toContain(name)
+    // opened for the route's own app only, in a second change
+    for (const name of ["app_status", "workflow_status", "workflow_artifact_get", "agent_output", "app_session_events", "app_session_tree", "session_artifact_list"]) expect(notOpened, name).toContain(name)
+    // the reads the screens use are not closed by rule 8
+    for (const name of ["session_list", "task_list", "app_list", "usage_rollup", "cron_list"]) expect(closedHostReason(name), name).toBeUndefined()
+  })
+
+  it("lists the allowed arguments of every list read it opens, in the same file", () => {
+    for (const name of ["app_list", "app_catalog", "workflow_list", "routine_list", "cron_list", "task_list", "activities_list", "session_list", "catalog_provider_models", "user_preset_list", "usage_rollup"]) {
+      expect(OPEN_HOST_READS, name).toContain(name)
+      expect(OPEN_READ_ARGS[name], name).toBeDefined()
+    }
+    for (const name of Object.keys(OPEN_READ_ARGS)) expect(OPEN_HOST_READS, name).toContain(name)
+  })
+
+  it.each<[string, Record<string, unknown>, boolean]>([
+    ["session_list", {}, false],
+    ["session_list", { kind: "agent-cli", limit: 5 }, false],
+    ["session_list", { full: true }, false],
+    ["session_list", { kind: "command" }, true],
+    ["session_list", { kind: "terminal" }, true],
+    ["session_list", { includeCommands: true }, true],
+    ["session_list", { includeExternal: true }, true],
+    ["session_list", { stats: true }, true],
+    ["session_list", { compact: false }, true],
+    ["app_list", { full: true }, false],
+    ["app_list", { appId: "x" }, true],
+    ["app_catalog", { refresh: true }, true],
+    ["usage_rollup", { window: "7d", groupBy: ["model"] }, false],
+    ["usage_rollup", { window: "7d" }, true],
+    ["usage_rollup", { window: "7d", groupBy: ["profile", "model"] }, true],
+    ["usage_rollup", { window: "7d", groupBy: ["model"], probe: true }, true],
+    ["usage_rollup", { window: "7d", groupBy: ["model"], githubEgress: true }, true],
+    ["usage_rollup", { window: "7d", groupBy: ["model"], profileRef: "p" }, true],
+    ["user_preset_list", {}, false],
+    ["user_preset_list", { includeRecent: true }, true],
+    ["cron_list", { limit: 10, cursor: "c" }, false],
+    ["cron_list", { fields: "command" }, true],
+    ["task_list", { boardId: "b", includeClosed: true }, false],
+    ["daemon_health", { anything: 1 }, false],
+  ])("arguments of %s %j are refused: %s", (tool, args, refused) => {
+    expect(hostReadArgsProblem(tool, args) !== undefined).toBe(refused)
+  })
+
+  it("drops `full` so the compact answer is served, and nothing else", () => {
+    expect(hostReadArgs("session_list", { full: true, limit: 5 })).toEqual({ limit: 5 })
+    expect(hostReadArgs("app_list", { full: false })).toEqual({})
+    const same = { full: true }
+    expect(hostReadArgs("daemon_health", same)).toBe(same)
   })
 
   it.each([

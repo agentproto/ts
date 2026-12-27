@@ -13,6 +13,8 @@ import { decideCrossAppCall } from "../../apps/cross-app/decide.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
 import { decideOwnerCrossAppTool, decideOwnerTool, type OwnerDecision } from "../../apps/owner-opening/decide.js"
 import { ownerAppFacts } from "../../apps/owner-opening/facts.js"
+import { projectOwnerResult } from "../../apps/owner-opening/project.js"
+import { ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import type { OwnerOpening } from "../../apps/owner-opening/service.js"
 import type { AppRegistry } from "../../apps/registry.js"
 import { performAppToolCall, type AppToolCallDeps } from "../../apps/tools.js"
@@ -24,6 +26,7 @@ export const OWNER_CALL_MAX_RESULT_BYTES = 2 * 1024 * 1024
 
 export type OwnerCallOutcome =
   | { kind: "answer"; status: number; body: unknown }
+  | { kind: "busy" }
   | { kind: "closed"; reason: string; tool: string }
 
 export interface OwnerCall {
@@ -35,16 +38,40 @@ export interface OwnerCall {
   telegramUserId: string
   tool: string
   args: Record<string, unknown>
+  /** The session key of the request: the key of the slots of calls running at once. */
+  key: string
   /** `?crossApp=<target>` of the request, when the page named another app. */
   crossApp: string | null
   timeoutMs?: number
 }
 
 /** The deps of the call: the host's, with every way of naming a caller, a session or a human removed. */
-function callDepsFor(call: OwnerCall, signal: AbortSignal, exposedToolsMode: AppToolCallDeps["exposedToolsMode"]): AppToolCallDeps {
+function callDepsFor(call: OwnerCall, signal: AbortSignal, exposedToolsMode: AppToolCallDeps["exposedToolsMode"], pinnedRunner: "app" | "host"): AppToolCallDeps {
   const base: AppToolCallDeps = call.deps ?? {}
-  const { caller: _c, approvals: _a, toolApprovalPolicy: _p, pageCall: _pc, toolLists: _t, exposedToolsMode: _m, unidentifiedCaller: _u, ...rest } = base
-  return { ...rest, signal, unidentifiedCaller: `owner-opening:${call.telegramUserId}`, ...(exposedToolsMode !== undefined ? { exposedToolsMode } : {}) }
+  const { caller: _c, approvals: _a, toolApprovalPolicy: _p, pageCall: _pc, toolLists: _t, exposedToolsMode: _m, unidentifiedCaller: _u, pinnedRunner: _r, ...rest } = base
+  return { ...rest, signal, pinnedRunner, unidentifiedCaller: `owner-opening:${call.telegramUserId}`, ...(exposedToolsMode !== undefined ? { exposedToolsMode } : {}) }
+}
+
+/** A credential carried in a URL is never handed to the owner's page: the user-info part, and the usual secret query parameters. */
+const URL_USERINFO_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/\s"'\\@]+@/gi
+const URL_SECRET_PARAM_RE = /([?&](?:access_token|token|key|api_key|apikey|secret|signature|sig|password|auth)=)[^&\s"'\\]+/gi
+export function scrubOwnerResult<T>(result: T): T {
+  const text = JSON.stringify(result)
+  const cleaned = text.replace(URL_USERINFO_RE, "$1").replace(URL_SECRET_PARAM_RE, "$1[removed]")
+  return cleaned === text ? result : (JSON.parse(cleaned) as T)
+}
+
+/** What a failed call tells the caller: a stable code, never the message (it can hold a host path, a driver's stderr or a stack). */
+const FAILED_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "call_failed" }) }] }
+const NEEDS_APPROVAL_BODY = { isError: true, content: [{ type: "text", text: JSON.stringify({ ok: false, error: "approval_required" }) }] }
+/** The marker `dispatchAllowlistedAppTool` answers with when the decided runner is no longer the one that could run the tool. */
+const RUNNER_CHANGED_RE = /is not bundled by app/
+const NEEDS_APPROVAL_RE = /approval|not executed/i
+function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { kind: "changed" } | undefined {
+  if ((result as { isError?: boolean } | undefined)?.isError !== true) return undefined
+  const text = (result as { content?: Array<{ text?: unknown }> }).content?.map(c => (typeof c.text === "string" ? c.text : "")).join(" ") ?? ""
+  if (RUNNER_CHANGED_RE.test(text)) return { kind: "changed" }
+  return { kind: "failed", body: NEEDS_APPROVAL_RE.test(text) ? NEEDS_APPROVAL_BODY : FAILED_BODY }
 }
 
 async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targetId: string } | { closed: string }> {
@@ -76,12 +103,23 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
   const { decision, targetId } = decided
   if (!decision.open) return { kind: "closed", reason: `closed_${decision.reason}`, tool: call.tool }
   const cross = targetId !== call.appId
+  // A host tool is judged for this caller before it runs: deny rules and the action gate apply, and a call that would ask for a yes is refused.
+  if (decision.runner === "host") {
+    const refusal = await ownerHostToolRefusal(decision.tool, decision.args, `owner-opening:${call.telegramUserId}`)
+    if (refusal !== undefined) return { kind: "closed", reason: refusal, tool: call.tool }
+  }
+  // At most a few calls run at once per key; the slot comes back when the underlying work really ends, not when the answer is given.
+  const release = call.svc.takeCallSlot(call.key)
+  if (release === undefined) return { kind: "busy" }
   const abort = new AbortController()
   const timer = setTimeout(() => abort.abort(), call.timeoutMs ?? OWNER_CALL_TIMEOUT_MS)
   timer.unref?.()
+  let started = false
   try {
     const mode = cross ? await resolveExposedToolsMode() : undefined
-    const run = performAppToolCall(call.appRegistry, { appId: targetId, tool: decision.tool, args: decision.args }, callDepsFor(call, abort.signal, mode))
+    const run = performAppToolCall(call.appRegistry, { appId: targetId, tool: decision.tool, args: decision.args }, callDepsFor(call, abort.signal, mode, decision.runner))
+    started = true
+    void Promise.resolve(run).then(release, release)
     const timedOut = new Promise<"timeout">(resolve => abort.signal.addEventListener("abort", () => resolve("timeout"), { once: true }))
     const result = await Promise.race([run, timedOut])
     if (result === "timeout") {
@@ -89,10 +127,18 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
       run.catch(() => undefined)
       return { kind: "answer", status: 504, body: { ok: false, error: "call_timeout" } }
     }
-    if (cross) journalCrossAppCall({ originRouteApp: call.appId, targetApp: targetId, tool: decision.tool, result: (result as { isError?: boolean }).isError === true ? "error" : "ok" })
-    if (JSON.stringify(result).length > OWNER_CALL_MAX_RESULT_BYTES) return { kind: "answer", status: 502, body: { ok: false, error: "result_too_large" } }
-    return { kind: "answer", status: 200, body: result }
+    const failure = stableFailure(result)
+    if (cross) journalCrossAppCall({ originRouteApp: call.appId, targetApp: targetId, tool: decision.tool, result: failure !== undefined ? "error" : "ok" })
+    if (failure?.kind === "changed") return { kind: "closed", reason: "runner_changed", tool: call.tool }
+    if (failure !== undefined) return { kind: "answer", status: 200, body: failure.body }
+    const clean = scrubOwnerResult(decision.runner === "host" ? projectOwnerResult(decision.tool, result) : result)
+    if (Buffer.byteLength(JSON.stringify(clean), "utf8") > OWNER_CALL_MAX_RESULT_BYTES) return { kind: "answer", status: 502, body: { ok: false, error: "result_too_large" } }
+    return { kind: "answer", status: 200, body: clean }
+  } catch {
+    // A throw from the tool, a driver or an import: the caller gets a code, the daemon's own logs keep the detail.
+    return { kind: "answer", status: 200, body: FAILED_BODY }
   } finally {
+    if (!started) release()
     clearTimeout(timer)
   }
 }
