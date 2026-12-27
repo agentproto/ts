@@ -9,7 +9,7 @@ export const OWNER_OPEN_PAGE_RE = OWNER_OPEN_ROUTES.page
 export const OWNER_OPEN_POST_RE = OWNER_OPEN_ROUTES.post
 
 /** The tool-call route, the only one that reads a session key. */
-export const OWNER_TOOL_CALL_RE = new RegExp(["^", "apps", "(.+)", "tool-call$"].join("\\/"))
+export const OWNER_TOOL_CALL_RE = /^\/apps\/(.+)\/tool-call$/
 
 /** An app id as the host writes it: plain characters only, so it can sit in a page, a log line or a path as it is. */
 export const OWNER_APP_ID_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/

@@ -80,6 +80,7 @@ interface AppFrontmatterUi {
   readonly port?: number
   readonly hidden?: boolean
   readonly crossApp?: AppUiDefinition["crossApp"]
+  readonly remote?: AppUiDefinition["remote"]
   readonly csp?: {
     readonly connectDomains?: readonly string[]
     readonly resourceDomains?: readonly string[]
@@ -450,6 +451,7 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
       ...(fm.ui.port !== undefined ? { port: fm.ui.port } : {}),
       ...(fm.ui.hidden !== undefined ? { hidden: fm.ui.hidden } : {}),
       ...(fm.ui.crossApp !== undefined ? { crossApp: fm.ui.crossApp } : {}),
+      ...(fm.ui.remote !== undefined ? { remote: fm.ui.remote } : {}),
       ...(fm.ui.csp !== undefined ? { csp: fm.ui.csp } : {}),
       ...(build !== undefined ? { build } : {}),
       ...(fm.ui.install !== undefined ? { install: fm.ui.install as unknown as AppUiDefinition["install"] } : {}),

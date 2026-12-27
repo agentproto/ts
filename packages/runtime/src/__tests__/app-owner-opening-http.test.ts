@@ -244,7 +244,7 @@ describe("AIP-53 owner opening — HTTP surface", () => {
   })
 
   describe("proof to code to key", () => {
-    it("opens for the owner over a tunnel with no bearer, and the key reaches only the tool-call route, which opens no tool yet", async () => {
+    it("opens for the owner over a tunnel with no bearer, and the key reaches only the tool-call route, which opens none of these tools", async () => {
       await withServer(async base => {
         const ex = await exchange(base, A, proof())
         expect(ex.status).toBe(200)

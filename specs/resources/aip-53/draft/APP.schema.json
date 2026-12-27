@@ -200,6 +200,16 @@
             }
           }
         },
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the owner may do with this app from a messaging client. Absent: reads only. open lists writes the app opens (each in ui.tools, never closed, no approval, trivial cost, risk_level at most 1), close lists reads it closes (wins over open), page is the landing sub-path.",
+          "properties": {
+            "open": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "close": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+            "page": { "type": "string", "pattern": "^[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$", "not": { "pattern": "(^|/)\\.\\.?(/|$)" } }
+          }
+        },
         "csp": {
           "type": "object",
           "additionalProperties": false,
