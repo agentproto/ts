@@ -706,6 +706,10 @@ interface SessionRuntime {
     /** Tool calls announced and not yet resulted — synthesized at close,
      *  and the silence-close fallback holds off while any are open. */
     pendingToolCallIds: Set<string>
+    /** True when the newest out-of-turn work event was non-empty assistant
+     *  text: a silent stop then is the harness omitting its closing cost
+     *  frame, not a stalled turn. */
+    lastEventWasText?: boolean
     silenceTimer?: ReturnType<typeof setTimeout>
   }
   /** Background tasks that settled while the session was idle, awaiting
@@ -7150,7 +7154,7 @@ export function createSessionsRegistry(opts?: {
   const beginAutonomousTurn = (rt: SessionRuntime): void => {
     // It woke itself — the registry's fallback wake is moot.
     const settled = takeBackgroundTaskWake(rt)
-    rt.autonomousTurn = { pendingToolCallIds: new Set() }
+    rt.autonomousTurn = { pendingToolCallIds: new Set(), lastEventWasText: false }
     rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true
@@ -7249,10 +7253,11 @@ export function createSessionsRegistry(opts?: {
         // leaving the agent's final text as the last thing on the wire. A
         // silent stop after text, with no tool call left open, is a normal
         // completion — reserve `watchdog-timeout` for an open tool call or a
-        // turn that never produced text.
-        const producedText = (rt.turnAssistantText ?? "").trim().length > 0
+        // turn whose last work frame was not assistant text.
         const reason =
-          auto.pendingToolCallIds.size === 0 && producedText ? "completed" : "watchdog-timeout"
+          auto.pendingToolCallIds.size === 0 && auto.lastEventWasText === true
+            ? "completed"
+            : "watchdog-timeout"
         endAutonomousTurn(rt, reason)
       },
       auto.pendingToolCallIds.size > 0
@@ -7278,6 +7283,13 @@ export function createSessionsRegistry(opts?: {
     if (auto && evt.toolCallId) {
       if (evt.kind === "tool-call") auto.pendingToolCallIds.add(evt.toolCallId)
       else if (evt.kind === "tool-result") auto.pendingToolCallIds.delete(evt.toolCallId)
+    }
+    if (auto) {
+      if (evt.kind === "text-delta") {
+        if (evt.text?.trim()) auto.lastEventWasText = true
+      } else if (AUTONOMOUS_WORK_KINDS.has(evt.kind)) {
+        auto.lastEventWasText = false
+      }
     }
     transcriptWriter.recordEvent(rt.desc.id, evt)
     projectEvent(rt, evt)

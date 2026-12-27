@@ -370,6 +370,27 @@ describe("autonomous turn silence close", () => {
     reg.kill(id)
     reg.shutdown()
   })
+
+  it("keeps watchdog-timeout when narration text was followed by a tool-result", async () => {
+    const agent = fakeAgent([[]])
+    const { reg, id } = setupIdleAgent(agent)
+    await vi.advanceTimersByTimeAsync(20)
+
+    agent.emit({ kind: "text-delta", text: "Starting a long build." })
+    agent.emit({
+      kind: "tool-call",
+      toolCallId: "t1",
+      toolName: "shell",
+      arguments: { command: "sleep 600" },
+    })
+    agent.emit({ kind: "tool-result", toolCallId: "t1", result: null, isError: false })
+    await vi.advanceTimersByTimeAsync(121_000)
+
+    expect(reg.get(id)?.busy).toBe(false)
+    expect(lastTurnEnd()).toMatchObject({ autonomous: true, reason: "watchdog-timeout" })
+    reg.kill(id)
+    reg.shutdown()
+  })
 })
 
 describe("buildBackgroundTaskWakePrompt", () => {
