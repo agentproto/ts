@@ -21,7 +21,7 @@ import type { Grant } from "@agentproto/policy"
 import { CatalogProviderSchema } from "@agentproto/model-catalog"
 import { sentinelRoutesSchema, sentinelRoutingModeSchema } from "@agentproto/sentinel"
 import { adapterDeprecation } from "../harness-alias.js"
-import { TASK_BURST_CONFIG_KEYS, taskBurstConfigSchema } from "./task-burst-config.js"
+import { TASK_BURST_CONFIG_KEYS, taskBurstConfigSchema } from "./task-burst-config.js"; import { USAGE_CONFIG_KEYS, usageConfigSchema } from "./usage-journal-config.js"
 import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./bundle-validation-config.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
@@ -819,7 +819,7 @@ export const agentprotoConfigSchema = z
     acpAgents: z.record(z.string(), acpAgentConfigEntrySchema).optional(),
     terminalPresets: z.record(z.string(), terminalPresetSchema).optional(),
     apps: appsConfigSchema.optional(),
-    tools: toolsDetachSchema.optional(),
+    tools: toolsDetachSchema.optional(), usage: usageConfigSchema.optional(),
   })
   .passthrough()
 
@@ -883,7 +883,7 @@ type ConfigTopLevelKey =
   | "defaults"
   | "acpAgents"
   | "terminalPresets"
-  | "apps"
+  | "apps" | "usage"
 
 type SchemaOutputMatchesInterfaceByKey = {
   [K in ConfigTopLevelKey]: Extends<NonNullable<ConfigSchemaOutput[K]>, NonNullable<AgentprotoConfig[K]>>
@@ -1416,7 +1416,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
-  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...CHECKPOINT_PUSH_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...APPS_ISOLATED_CONFIG_KEYS, ...APPS_DOOR_CONFIG_KEYS, ...APPS_OWNER_OPENING_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS,
+  ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...CHECKPOINT_PUSH_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...APPS_ISOLATED_CONFIG_KEYS, ...APPS_DOOR_CONFIG_KEYS, ...APPS_OWNER_OPENING_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS, ...USAGE_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),

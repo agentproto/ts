@@ -5,10 +5,11 @@
  * Layout: `<agentproto home>/usage/records-<YYYY-MM-DD>.jsonl`, one file per
  * day of WRITING (not per day measured), append-only, one JSON object per line,
  * in write order. A line is handed to the kernel before {@link appendUsageJournal}
- * returns: the append is synchronous (`appendFileSync`, i.e. `O_APPEND`), so a
- * caller that returns has already queued the bytes. Durability past the page
- * cache (an `fsync` knob) is deliberately NOT part of this module yet — see the
- * PR that introduced it.
+ * returns: the append is synchronous (`openSync` + `writeSync`, i.e. `O_APPEND`),
+ * so a caller that returns has already queued the bytes and a process kill does
+ * not lose them. Durability past a machine crash is opt-in through
+ * {@link setUsageJournalFsync} (`usage.journal.fsync: true`), which fsyncs each
+ * record before returning.
  *
  * Why a separate journal at all: transcripts are per session and are the
  * session's own record. The journal is the single ordered stream of usage
@@ -37,7 +38,7 @@
  * cost a turn.
  */
 
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 
@@ -124,6 +125,14 @@ export interface UsageJournalHealth {
 }
 
 const health: UsageJournalHealth = { written: 0, failed: 0 }
+
+/** Whether every append fsyncs the day file before returning (`usage.journal.fsync`). */
+let fsyncEnabled = false
+
+/** Turn the per-record fsync on or off (daemon boot reads the config key). */
+export function setUsageJournalFsync(enabled: boolean): void {
+  fsyncEnabled = enabled
+}
 
 /** A copy of the counters — callers cannot mutate the journal's own state. */
 export function usageJournalHealth(): UsageJournalHealth {
@@ -264,6 +273,7 @@ function lastSeqIn(file: string): number | undefined {
 export function resetUsageJournalState(): void {
   cachedJournalId = undefined
   nextSeq = undefined
+  fsyncEnabled = false
   health.written = 0
   health.failed = 0
   delete health.lastError
@@ -345,9 +355,16 @@ export function appendUsageJournal(input: {
     // burn a number, or "dense and increasing" would be a lie after any error.
     const seq = nextSeq
     const record = buildRecord(input, journalId, seq)
-    appendFileSync(usageJournalPath(input.ts), JSON.stringify(record) + "\n", { flag: "a" })
-    nextSeq = seq + 1
-    health.written += 1
+    const fd = openSync(usageJournalPath(input.ts), "a")
+    try {
+      writeSync(fd, JSON.stringify(record) + "\n")
+      // The bytes are in the file now: the seq is spent even if fsync fails.
+      nextSeq = seq + 1
+      if (fsyncEnabled) fsyncSync(fd)
+      health.written += 1
+    } finally {
+      closeSync(fd)
+    }
   } catch (error) {
     health.failed += 1
     health.lastError = error instanceof Error ? error.message : String(error)

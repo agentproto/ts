@@ -227,7 +227,7 @@ import { resolveTaskDefaults } from "./config/task-defaults.js"
 import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
 import { createAppEventRouter } from "./apps/events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
-import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
+import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"; import { setUsageJournalFsync } from "./accounts/usage-journal.js"
 import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
 import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
 import {
@@ -2963,7 +2963,7 @@ export async function createGateway(
     setDefaultSessionsBaseDir(daemonConfig.sessions.eventsDir)
   }
   // Session artifact source allow-list (`sessions.artifactAllowedDirs`); read at boot.
-  setDefaultArtifactAllowedDirs(daemonConfig.sessions?.artifactAllowedDirs)
+  setDefaultArtifactAllowedDirs(daemonConfig.sessions?.artifactAllowedDirs); setUsageJournalFsync(daemonConfig.usage?.journal?.fsync === true)
   // Default AIP-72 memory store root from config (`memory.root`), read by
   // the memory_* tools and the spawn digest. Unset leaves
   // `~/.agentproto/memory`.
