@@ -480,6 +480,14 @@ export function pad(s: string, n: number): string {
   return s + " ".repeat(n - s.length)
 }
 
+/** Right-aligned pad, for a numeric column: a rate reads down a column when
+ *  its last digit lines up, so OUT/S pads on the left where every text cell
+ *  pads on the right. */
+function padL(s: string, n: number): string {
+  if (s.length >= n) return s
+  return " ".repeat(n - s.length) + s
+}
+
 export function truncate(s: string, n: number): string {
   if (s.length <= n) return s
   return s.slice(0, n - 1) + "…"
