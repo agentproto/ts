@@ -12,9 +12,9 @@ import {
   type SessionFineStatus,
   type SessionStatusInput,
 } from "@agentproto/runtime/session-status"
-import type { SessionDescriptor } from "@agentproto/runtime"
+import type { SessionDescriptor, SessionSpeed } from "@agentproto/runtime"
 import { launchedByOf, launchedByText } from "@agentproto/runtime"
-import { humaniseDelta } from "../_daemon-helpers.js"
+import { formatTokensPerSec, humaniseDelta } from "../_daemon-helpers.js"
 
 /** Wide enough for a realistic branch-shaped worktree name
  *  (`session-worktree-identity`, 25) without letting one outlier push COMMAND
@@ -28,6 +28,18 @@ const WORKTREE_COL_MAX = 32
  *  See `SessionDescriptor.worktreePath`. */
 function worktreeCell(s: SessionDescriptor): string {
   return s.worktreePath ? truncate(basename(s.worktreePath), WORKTREE_COL_MAX) : "—"
+}
+
+/** A list row: the descriptor plus the daemon's derived throughput block.
+ *  `speed` is not a descriptor field — it rides on the row the daemon
+ *  serves (see `session_list` / `GET /sessions`). */
+export type SessionRow = SessionDescriptor & { speed?: SessionSpeed }
+
+/** OUT/S column cell — the measured generation rate, or blank when the
+ *  session reports no timing counters. */
+function outPerSecCell(s: SessionRow): string {
+  const rate = s.speed?.outputTokensPerSec
+  return rate === undefined ? "" : formatTokensPerSec(rate)
 }
 
 /** QUEUED column cell — "N queued", or blank when nothing is waiting. */
@@ -55,10 +67,10 @@ function launchedByCell(s: SessionDescriptor, rows: readonly SessionDescriptor[]
  *  incoming relative order); the non-pinned group is untouched. A stable
  *  sort on these keys (`Array.prototype.sort` is guaranteed stable since
  *  ES2019). Exported for direct unit coverage. */
-export function sortPinnedFirst(rows: readonly SessionDescriptor[]): SessionDescriptor[] {
+export function sortPinnedFirst<T extends SessionDescriptor>(rows: readonly T[]): T[] {
   return rows
     .slice()
-    .sort((a, b) => {
+    .sort((a: T, b: T) => {
       const ap = a.pinned === true
       const bp = b.pinned === true
       if (ap !== bp) return ap ? -1 : 1
@@ -103,7 +115,7 @@ export function printProjectedTable(rows: readonly Record<string, unknown>[], fi
   for (const c of cells) process.stdout.write(line(c) + "\n")
 }
 
-export function printTable(rows: SessionDescriptor[], attentionDelaySec?: number): void {
+export function printTable(rows: SessionRow[], attentionDelaySec?: number): void {
   if (rows.length === 0) {
     process.stdout.write("No sessions.\n")
     return
@@ -121,6 +133,10 @@ export function printTable(rows: SessionDescriptor[], attentionDelaySec?: number
   // (parent, caller, operator or origin): otherwise the table stays exactly
   // what it was before the column existed.
   const launchedByTexts = sorted.map(r => launchedByCell(r, sorted))
+  // OUT/S earns its width only when some row carries a measured generation
+  // rate: a column of dashes is noise for a daemon that never timed a turn.
+  const outPerSecTexts = sorted.map(outPerSecCell)
+  const showOutPerSec = outPerSecTexts.some(t => t !== "")
   const showLaunchedBy = launchedByTexts.some(t => t !== "")
   const widths = {
     pin: 3,
@@ -131,6 +147,9 @@ export function printTable(rows: SessionDescriptor[], attentionDelaySec?: number
     queued: showQueued ? Math.max(...sorted.map(r => queuedCell(r).length), 6) : 0,
     status: Math.max(...sorted.map(r => statusLabel(r, attentionDelaySec).length), 8),
     age: 8,
+    outPerSec: showOutPerSec
+      ? Math.max("OUT/S".length, ...outPerSecTexts.map(t => (t !== "" ? t : "-").length))
+      : 0,
     launchedBy: showLaunchedBy
       ? Math.max(
           "LAUNCHED BY".length,
@@ -149,6 +168,7 @@ export function printTable(rows: SessionDescriptor[], attentionDelaySec?: number
     "  " +
     (showWorktree ? pad("WORKTREE", widths.worktree) + "  " : "") +
     (showQueued ? pad("QUEUED", widths.queued) + "  " : "") +
+    (showOutPerSec ? padL("OUT/S", widths.outPerSec) + "  " : "") +
     pad("STATUS", widths.status) +
     "  " +
     pad("AGE", widths.age) +
@@ -172,6 +192,9 @@ export function printTable(rows: SessionDescriptor[], attentionDelaySec?: number
         "  " +
         (showWorktree ? pad(worktreeCell(r), widths.worktree) + "  " : "") +
         (showQueued ? `\x1b[33m${pad(queuedCell(r), widths.queued)}\x1b[0m  ` : "") +
+        (showOutPerSec
+          ? padL(outPerSecTexts[i] !== "" ? outPerSecTexts[i]! : "-", widths.outPerSec) + "  "
+          : "") +
         `${tone}${pad(statusLabel(r, attentionDelaySec), widths.status)}\x1b[0m` +
         "  " +
         pad(age, widths.age) +

@@ -12,6 +12,7 @@
 import type { AcpMcpServer } from "@agentproto/acp"
 import { redactOrchestratorScopeRef } from "../orchestration/orchestrator-scope-ref.js"
 import type { SessionDescriptor } from "./types.js"
+import { projectSessionSpeed, type SessionSpeed } from "../accounts/usage.js"
 
 /** Stand-in for a redacted mount `env` / `headers` value. */
 export const REDACTED_MOUNT_VALUE = "[redacted]"
@@ -55,4 +56,23 @@ export function publicSessionDescriptor(
     ...publicDescriptor
   } = session
   return redactSessionMounts(publicDescriptor)
+}
+
+/**
+ * The public descriptor plus the session's derived throughput block, when the
+ * daemon timed any of its turns. `speed` is not a descriptor field — it is
+ * computed from the cumulative timing counters, so a session recorded before
+ * those existed carries none, and an untimed row never claims 0 tokens/s.
+ *
+ * Kept here rather than in a caller so the REST list and anything else serving
+ * a row agree on the shape.
+ */
+export function publicSessionRow(
+  session: SessionDescriptor,
+): Omit<SessionDescriptor, "ptyResumeEnv" | "appendSystemPrompt" | "pidIdentity"> & {
+  speed?: SessionSpeed
+} {
+  const row = publicSessionDescriptor(session)
+  const speed = projectSessionSpeed(session)
+  return speed !== undefined ? { ...row, speed } : row
 }

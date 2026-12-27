@@ -60,6 +60,7 @@ import {
   httpGetJson,
   httpDelete,
   humaniseDelta,
+  describeSessionSpeed,
   type DaemonEndpoint,
   describeDaemonError,
   DAEMON_ENTRY_PATH,
@@ -125,7 +126,7 @@ import {
   type StoryStepKind,
   type ExportedSession,
 } from "@agentproto/runtime/session-story"
-import type { LabeledProcessStatsReport, SessionDescriptor, SessionReport } from "@agentproto/runtime"
+import type { LabeledProcessStatsReport, SessionDescriptor, SessionReport, SessionSpeed } from "@agentproto/runtime"
 import {
   buildSessionRecap,
   defaultTranscriptBaseDir,
@@ -178,7 +179,21 @@ Usage:
                                never killed. --stats=full (or --stats
                                --verbose) also lists each session's child
                                processes: pid, command, RSS, CPU, elapsed.
-                               CPU is ps's %CPU, kernel-averaged.)
+                               CPU is ps's %CPU, kernel-averaged. A row
+                               carries OUT/S - the measured generation rate -
+                               only when the session's turns were timed.)
+  agentproto sessions show <id-or-name> [--json]
+                              (identity, status, model, paths, the throughput
+                               line - generation / text / reasoning tokens per
+                               second with each rate's coverage - and how much
+                               wall time each of those actually measured.)
+  agentproto sessions speed <id-or-name> [--json]
+                              (just the throughput: tokens per second of
+                               generation, text and reasoning wall time, the
+                               share of turn time spent generating, and the
+                               coverage behind each rate. Read-only, the same
+                               numbers session_usage reports; n.d. means the
+                               category was not measured, never 0.)
   agentproto sessions --attach <id-or-name> [--no-color]
   agentproto sessions start <adapter> [--cwd <dir>] [--workspace <slug>]
                                       [--model <id>] [--auth subscription|api-key]
@@ -557,7 +572,7 @@ export const SESSIONS_SUBCOMMANDS: readonly string[] = [
   "list", "start", "prompt", "show", "stop", "kill", "pin", "unpin", "gc",
   "continue-interrupted", "terminal", "export", "story", "find", "recap",
   "report", "mirror", "restart", "switch-profile", "wait", "queue", "inbox",
-  "message", "checkpoint", "handoff", "migrate", "board",
+  "message", "checkpoint", "handoff", "migrate", "board", "speed",
 ]
 
 /** Common synonyms that are too far from the real word for edit distance. */
@@ -662,6 +677,7 @@ export async function runSessions(args: readonly string[]): Promise<number> {
   if (sub === "start") return runStart(args.slice(1))
   if (sub === "prompt") return runPrompt(args.slice(1))
   if (sub === "show") return runShow(args.slice(1))
+  if (sub === "speed") return runSpeed(args.slice(1))
   if (sub === "stop" || sub === "kill") return runStop(args.slice(1))
   if (sub === "pin") return runPin(args.slice(1), true)
   if (sub === "unpin") return runPin(args.slice(1), false)
@@ -1756,7 +1772,106 @@ async function runShow(args: readonly string[]): Promise<number> {
       : []),
   ]
   process.stdout.write(header.join("\n") + "\n")
+  const speed = await fetchSessionSpeed(endpoint.url, desc.id)
+  process.stdout.write(`  speed:    ${describeSessionSpeed(speed?.speed)}\n`)
+  if (speed?.genWallMs !== undefined) {
+    process.stdout.write(`  measured: ${formatSpan(speed.genWallMs)} generating` +
+      (speed.textWallMs !== undefined ? `, ${formatSpan(speed.textWallMs)} in text` : "") +
+      (speed.reasoningWallMs !== undefined ? `, ${formatSpan(speed.reasoningWallMs)} in reasoning` : "") +
+      "\n")
+  }
   if (desc.outcome) process.stdout.write("\n" + formatOutcomeBlock(desc.outcome))
+  return 0
+}
+
+/** `3 s`, `1 min 20 s` — a cumulative wall time, for the `measured` line. */
+function formatSpan(ms: number): string {
+  if (ms < 1_000) return `${ms} ms`
+  const sec = ms / 1_000
+  if (sec < 60) return `${sec.toFixed(sec < 10 ? 1 : 0)} s`
+  const min = Math.floor(sec / 60)
+  return `${min} min ${Math.round(sec - min * 60)} s`
+}
+
+/** The daemon's usage projection for one session — the only place the
+ *  throughput block is computed (see `projectSessionSpeed`). Read-only.
+ *  `undefined` when the route is missing (an older daemon) or the read fails:
+ *  a missing speed line must not fail the command that asked for it. */
+async function fetchSessionSpeed(
+  baseUrl: string,
+  id: string,
+): Promise<{ speed?: SessionSpeed; genWallMs?: number; textWallMs?: number; reasoningWallMs?: number } | undefined> {
+  try {
+    return await httpGetJson(
+      `${baseUrl}/sessions/${encodeURIComponent(id)}/usage`,
+    )
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * `agentproto sessions speed <id-or-name> [--json]` — how fast one session's
+ * model actually generated: tokens per second of generation, text and
+ * reasoning wall time, the share of turn time spent generating (the rest is
+ * tools and waiting), and the coverage behind each rate. Read-only, and the
+ * same numbers `session_usage` reports: the daemon derives them from the
+ * counters it recorded per turn, never from a re-estimate here.
+ */
+async function runSpeed(args: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    strict: true,
+    options: { json: { type: "boolean" } },
+  })
+  const id = positionals[0]
+  if (!id || positionals.length > 1) {
+    process.stderr.write("usage: agentproto sessions speed <id-or-name> [--json]\n")
+    return 2
+  }
+  const report = await discoverDaemon()
+  if (!report.found) {
+    printNoDaemonError(report, "agentproto sessions speed")
+    return 2
+  }
+  const endpoint = report.found
+  let usage: Record<string, unknown> | undefined
+  try {
+    usage = await httpGetJson<Record<string, unknown>>(
+      `${endpoint.url}/sessions/${encodeURIComponent(id)}/usage`,
+    )
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/HTTP 404/.test(msg)) {
+      process.stderr.write(`agentproto sessions speed: no session "${id}".\n`)
+      return 2
+    }
+    process.stderr.write(`agentproto sessions speed: ${describeDaemonError(msg)}\n`)
+    return 1
+  }
+  if (values.json) {
+    process.stdout.write(JSON.stringify(usage, null, 2) + "\n")
+    return 0
+  }
+  const speed = usage.speed as SessionSpeed | undefined
+  const lines = [
+    `${String(usage.sessionId ?? id)}${usage.model !== undefined ? `  ${String(usage.model)}` : ""}`,
+    `  ${describeSessionSpeed(speed)}`,
+  ]
+  if (speed?.genWallMs !== undefined) {
+    lines.push(
+      `  walls:    ${formatSpan(speed.genWallMs)} generating` +
+        (speed.textWallMs !== undefined ? `, ${formatSpan(speed.textWallMs)} in text` : "") +
+        (speed.reasoningWallMs !== undefined ? `, ${formatSpan(speed.reasoningWallMs)} in reasoning` : ""),
+    )
+  }
+  if (speed === undefined) {
+    lines.push(
+      "  (a session's turns are timed from the first one recorded after this build; older sessions carry no counters)",
+    )
+  }
+  process.stdout.write(lines.join("\n") + "\n")
   return 0
 }
 

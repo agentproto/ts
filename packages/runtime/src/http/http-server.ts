@@ -306,7 +306,7 @@ import {
 } from "@agentproto/auth"
 import { pageSessionRows } from "./session-list-page.js"
 import { rowChangedSince } from "./session-delta.js"
-import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
+import { publicSessionDescriptor, publicSessionRow } from "../sessions/descriptor-public.js"
 
 import {
   buildSpawnSessionHttpArgs,
@@ -349,7 +349,7 @@ function projectSessionForHttp(
   fields: ReadonlySet<string> | undefined,
   omit: ReadonlySet<string> = SESSION_LIST_OMIT_FIELDS,
 ): Record<string, unknown> {
-  const pub = sessionDescriptorForHttp(session) as unknown as Record<string, unknown>
+  const pub = publicSessionRow(session) as unknown as Record<string, unknown>
   if (!fields) {
     const out: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(pub)) {

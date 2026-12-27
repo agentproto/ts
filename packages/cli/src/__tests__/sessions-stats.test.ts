@@ -277,3 +277,19 @@ describe("agentproto sessions --stats", () => {
     expect(err.join("")).not.toMatch(/restart/)
   })
 })
+
+describe("renderStatsTable OUT/S", () => {
+  it("shows the generation rate per session, and no column when nothing was timed", () => {
+    expect(renderStatsTable(ROWS, REPORT, { colour: false, mode: "summary" })).not.toContain("OUT/S")
+
+    const timedReport: LabeledProcessStatsReport = {
+      ...REPORT,
+      sessions: REPORT.sessions.map(s =>
+        s.sessionId === ROWS[0]!.id ? { ...s, speed: { outputTokensPerSec: 73.3 } } : s,
+      ),
+    }
+    const timed = renderStatsTable(ROWS, timedReport, { colour: false, mode: "summary" })
+    expect(timed).toContain("OUT/S")
+    expect(timed).toContain("73.3")
+  })
+})
