@@ -804,4 +804,55 @@ describe("rollupUsage speed, coverage denominator at the upgrade boundary", () =
     expect(out.total.speed?.textTokensPerSec).toBe(100)
     expect(out.total.speed?.textCoverage).toBeUndefined()
   })
+
+  it("keeps a bucket's coverage unmeasured when one member cannot say and another can", () => {
+    // Summing only the members that can say would shrink the denominator and
+    // overstate the coverage of the whole bucket, so unknown wins.
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_cannot_say",
+        snapshots: [
+          snap(ago(10), { costUsd: 1, tokensOut: 400, genWallTokens: 400, genWallMs: 4_000 }),
+          snap(ago(1), {
+            costUsd: 2,
+            tokensOut: 600,
+            textTokens: 450,
+            genWallTokens: 600,
+            genWallMs: 6_000,
+            textWallTokens: 450,
+            textWallMs: 4_500,
+          }),
+        ],
+      },
+      {
+        sessionId: "ses_can_say",
+        snapshots: [
+          snap(ago(10), {
+            costUsd: 1,
+            tokensOut: 100,
+            textTokens: 80,
+            genWallTokens: 100,
+            genWallMs: 1_000,
+            textWallTokens: 80,
+            textWallMs: 800,
+          }),
+          snap(ago(1), {
+            costUsd: 2,
+            tokensOut: 200,
+            textTokens: 160,
+            genWallTokens: 200,
+            genWallMs: 2_000,
+            textWallTokens: 160,
+            textWallMs: 1_600,
+          }),
+        ],
+      },
+    ]
+
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    // 450 + 80 text-wall tokens over 800 ms + 1 600 ms of text wall: both
+    // rates stand, only the denominator they would divide by is refused.
+    expect(out.total.speed?.textTokensPerSec).toBe(100)
+    expect(out.total.speed?.textCoverage).toBeUndefined()
+  })
 })
