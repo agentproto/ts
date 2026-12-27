@@ -241,7 +241,7 @@ describe("agent_start sandbox — workspace without a configured remote", () => 
     expect(keychain.reads).not.toContain("agentproto.git.scratch")
     const commands = execCalls.map(c => c.command)
     expect(commands.some(c => c.includes("git-credential-helper") || c.includes("credential."))).toBe(false)
-    expect(commands.some(c => c.includes("git clone -- 'https://github.com/acme/derived.git'"))).toBe(true)
+    expect(commands.some(c => c.includes("git clone --depth 1 --no-single-branch -- 'https://github.com/acme/derived.git'"))).toBe(true)
     expect(commands.some(c => c.includes("git checkout -b 'wt/x'"))).toBe(true)
     expect(receivedStarts[0]?.cwd).toBe("/home/user/scratch")
     expect(result.descriptor.sandboxDeliveryTarget).toMatchObject({ branch: "wt/x" })

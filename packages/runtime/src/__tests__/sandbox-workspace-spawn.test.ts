@@ -231,7 +231,7 @@ describe("agent_start sandbox — workspace remote checkout + delivery", () => {
     expect(result.descriptor.sandboxRepoRoot).toBe("/Users/op/projects/agentproto")
 
     const commands = execCalls.map(c => c.command)
-    expect(commands.some(c => c.includes("git clone -- 'https://github.com/acme/agentproto.git'"))).toBe(true)
+    expect(commands.some(c => c.includes("git clone --depth 1 --no-single-branch -- 'https://github.com/acme/agentproto.git'"))).toBe(true)
     expect(commands.some(c => c.includes("git checkout -b 'wt/x' 'origin/main'"))).toBe(true)
     expect(JSON.stringify(execCalls)).not.toContain(FAKE_TOKEN)
     expect(JSON.stringify(receivedStarts)).not.toContain(FAKE_TOKEN)
@@ -667,7 +667,7 @@ describe("agent_start sandbox — workspace remote checkout + delivery", () => {
 
     function expectFullWorkspaceSetup(result: Extract<Awaited<ReturnType<typeof spawnAgentSession>>, { ok: true }>): void {
       const commands = execCalls.map(c => c.command)
-      expect(commands.some(c => c.includes("git clone -- 'https://github.com/acme/agentproto.git'"))).toBe(true)
+      expect(commands.some(c => c.includes("git clone --depth 1 --no-single-branch -- 'https://github.com/acme/agentproto.git'"))).toBe(true)
       expect(commands.some(c => c.includes("credential.https://github.com.helper"))).toBe(true)
       expect(bootEnvs[0]?.AGENTPROTO_GIT_TOKEN).toBe(FAKE_TOKEN)
       expect(bootEnvs[0]?.GH_TOKEN).toBe(FAKE_TOKEN)

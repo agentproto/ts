@@ -197,11 +197,21 @@ export function restoreCheckpointSteps(req: RestoreCheckpointRequest): SandboxSe
   const dir = shellQuote(req.checkoutDir)
   const ckpt = shellQuote(`refs/remotes/origin/${req.refPrefix ?? CHECKPOINT_BRANCH_PREFIX}${req.branch}`)
   const exact = typeof snapshot === "object" ? ` && [ "$(git rev-parse ${ckpt})" = ${shellQuote(snapshot.sha)} ]` : ""
+  // The mount clones at depth 1, so the checkpoint commit is a shallow
+  // boundary and `${ckpt}^` does not exist yet. On a shallow clone only,
+  // refetch the checkpoint ref at depth 2 (snapshot + its parent, the branch
+  // tip it carries); if HEAD is further behind that parent, deepen a bounded
+  // amount before the ancestry check. A full clone is never made shallow.
+  const src = shellQuote(`refs/heads/${req.refPrefix ?? CHECKPOINT_BRANCH_PREFIX}${req.branch}`)
+  const spec = `+${src}:${ckpt}`
+  const shallow = `[ "$(git rev-parse --is-shallow-repository)" = true ]`
+  const deepen = `{ ${shallow} && git fetch -q --deepen 200 origin ${spec} >/dev/null 2>&1; }`
   const command =
-    `cd ${dir} && if git show-ref --verify --quiet ${ckpt}${exact} && ` +
+    `cd ${dir} && { ! ${shallow} || git fetch -q --depth 2 origin ${spec} >/dev/null 2>&1 || true; } && ` +
+    `if git show-ref --verify --quiet ${ckpt}${exact} && ` +
     `[ -z "$(git status --porcelain)" ]; ` +
     `then { { [ "$(git rev-parse ${ckpt}^)" = "$(git rev-parse HEAD)" ] || ` +
-    `{ git merge-base --is-ancestor HEAD ${ckpt}^ && git merge --ff-only -q ${ckpt}^; }; } && ` +
+    `{ { git merge-base --is-ancestor HEAD ${ckpt}^ || { ${deepen} && git merge-base --is-ancestor HEAD ${ckpt}^; }; } && git merge --ff-only -q ${ckpt}^; }; } && ` +
     `git read-tree -u --reset ${ckpt} && git reset -q && echo "restored checkpoint"; } ` +
     `|| echo "checkpoint not restored"; fi`
   return [{ label: "restore-checkpoint", command, timeoutMs: STEP_TIMEOUT_MS }]
@@ -336,12 +346,19 @@ export function planSandboxWorkspace(req: SandboxWorkspaceRequest): SandboxWorks
       timeoutMs: STEP_TIMEOUT_MS,
     })
   }
+  // Depth-1 clone: a fresh box per run must not pay a full history download.
+  // `--no-single-branch` keeps every branch head fetched (also at depth 1), so
+  // `origin/<branch>` still resolves for a stacked-PR base (`resolve-base`),
+  // `checkout -b --track` and `worktree add`. The reuse path re-fetches with
+  // an explicit all-heads refspec and `--depth 1` so a shallow clone stays
+  // shallow (no implicit unshallow, no deep history for newly seen branches).
+  const fetchCmd = `git -C ${baseDirQuoted} fetch --prune --depth 1 origin '+refs/heads/*:refs/remotes/origin/*'`
   steps.push(
     {
       label: "git-clone",
       command:
-        `if [ -d ${shellQuote(`${homeBaseDir}/.git`)} ]; then ${shared ? flocked(lockPath, `git -C ${baseDirQuoted} fetch --prune origin`) : `git -C ${baseDirQuoted} fetch --prune origin`}; ` +
-        `else git clone -- ${shellQuote(req.remote.url)} ${baseDirQuoted}; fi`,
+        `if [ -d ${shellQuote(`${homeBaseDir}/.git`)} ]; then ${shared ? flocked(lockPath, fetchCmd) : fetchCmd}; ` +
+        `else git clone --depth 1 --no-single-branch -- ${shellQuote(req.remote.url)} ${baseDirQuoted}; fi`,
       timeoutMs: CLONE_TIMEOUT_MS,
     },
   )
