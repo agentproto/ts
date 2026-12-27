@@ -374,14 +374,6 @@ function asSpeedCounters(sums: SpeedSums): SpeedCounters {
   }
 }
 
-/**
- * A bucket's window timing counters, or undefined when its session reports
- * none. Same cumulative arithmetic as {@link windowBucket}: latest minus the
- * last snapshot before the window, negatives clamped to 0.
- *
- * The visible-output count is derived with THIS session's own inclusion flag,
- * so summing it across sessions never mixes two conventions.
- */
 /** The {@link SpeedSums} counters a snapshot records directly (everything but
  *  the derived visible-output count). */
 type SpeedCounterKey =
@@ -393,6 +385,17 @@ type SpeedCounterKey =
   | "reasoningWallMs"
   | "reasoningTokens"
 
+/**
+ * A bucket's window timing counters, or undefined when its session reports
+ * none. Same cumulative arithmetic as {@link windowBucket}: latest minus the
+ * last snapshot before the window, negatives clamped to 0.
+ *
+ * The visible-output count comes from the snapshot's own `textTokens` when the
+ * writer recorded it — the canonical figure, already computed with that
+ * session's inclusion flag at write time. Only a snapshot that predates the
+ * field falls back to deriving it here, from the same session's counters, so
+ * summing it across sessions never mixes two conventions.
+ */
 function windowSpeedSums(
   latest: UsageSnapshotRecord,
   baseline: UsageSnapshotRecord | undefined,
@@ -414,6 +417,11 @@ function windowSpeedSums(
   if (sums.genWallMs === 0 && sums.textWallMs === 0 && sums.reasoningWallMs === 0) {
     return undefined
   }
+  if (latest.textTokens !== undefined) {
+    sums.visibleTokens = Math.max(0, latest.textTokens - num(baseline?.textTokens))
+    return sums
+  }
+  // Older snapshot without `textTokens`: derive it the way the writer would.
   const outputDelta = Math.max(0, num(latest.tokensOut) - num(baseline?.tokensOut))
   if (latest.outputIncludesReasoning === false) {
     sums.visibleTokens = outputDelta

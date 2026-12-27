@@ -490,8 +490,8 @@ describe("rollupUsage byDay", () => {
 describe("rollupUsage speed", () => {
   it("sums tokens and wall time per bucket before dividing, never averaging rates", () => {
     // Two sessions on the same model: 100 tok/s and 20 tok/s. Summed, they are
-    // 240 tokens over 3 s = 80 tok/s — an average of the two rates (60) would be
-    // wrong, because the fast session did most of the work.
+    // 220 tokens over 3 s = 73.3 tok/s — an average of the two rates (60) would
+    // be wrong, because the fast session did most of the work.
     const sessions: SessionSnapshots[] = [
       {
         sessionId: "ses_fast",
@@ -609,5 +609,90 @@ describe("rollupUsage speed", () => {
     expect((days[0]?.speed?.genWallMs ?? 0) + (days[1]?.speed?.genWallMs ?? 0)).toBe(
       out.total.speed?.genWallMs,
     )
+  })
+})
+
+describe("rollupUsage speed, mixed inclusion conventions", () => {
+  it("sums each session's own visible-output count, so a bucket of disagreeing harnesses still divides right", () => {
+    // Session A folds reasoning into its output (200 out, 100 of them
+    // reasoning → 100 visible) and emits 100 text tokens inside text walls.
+    // Session B keeps reasoning in its own bucket (30 out, 40 reasoning → 30
+    // visible) and emits 25 text tokens. The bucket's denominator is 130, not
+    // 230 (the raw output total) and not 200 (A's convention applied to both).
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_folded",
+        profileRef: "team",
+        harness: "harness-folds",
+        snapshots: [
+          snap(ago(1), {
+            costUsd: 1,
+            tokensOut: 200,
+            outputIncludesReasoning: true,
+            reasoningTokens: 100,
+            // The writer records the visible count too: the canonical figure
+            // must win over re-deriving it from the counters.
+            textTokens: 100,
+            genWallTokens: 200,
+            genWallMs: 2_000,
+            textWallTokens: 100,
+            textWallMs: 1_000,
+          }),
+        ],
+      },
+      {
+        sessionId: "ses_separate",
+        profileRef: "team",
+        harness: "harness-separate",
+        type: "local",
+        snapshots: [
+          snap(ago(1), {
+            costUsd: 1,
+            tokensOut: 30,
+            outputIncludesReasoning: false,
+            reasoningTokens: 40,
+            textTokens: 30,
+            genWallTokens: 30,
+            genWallMs: 1_000,
+            textWallTokens: 25,
+            textWallMs: 500,
+          }),
+        ],
+      },
+    ]
+
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    // 125 text-wall tokens over 130 visible output tokens.
+    expect(out.total.speed?.textCoverage).toBe(0.962)
+    expect(out.total.speed?.textTokensPerSec).toBe(83.3)
+    expect(out.byProfile[0]?.speed?.textCoverage).toBe(0.962)
+    expect(out.byType[0]?.speed?.textCoverage).toBe(0.962)
+    // 230 output tokens over 3 s of generation.
+    expect(out.total.speed?.outputTokensPerSec).toBe(76.7)
+  })
+
+  it("prefers the recorded visible count over re-deriving it", () => {
+    // The flag says reasoning is folded in, so re-deriving would give 80
+    // visible tokens; the snapshot says 70, and that is what coverage uses.
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_recorded",
+        snapshots: [
+          snap(ago(1), {
+            costUsd: 1,
+            tokensOut: 100,
+            outputIncludesReasoning: true,
+            reasoningTokens: 20,
+            textTokens: 70,
+            genWallTokens: 100,
+            genWallMs: 1_000,
+            textWallTokens: 63,
+            textWallMs: 500,
+          }),
+        ],
+      },
+    ]
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    expect(out.total.speed?.textCoverage).toBe(0.9)
   })
 })
