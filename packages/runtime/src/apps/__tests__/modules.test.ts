@@ -211,7 +211,7 @@ describe("module slots on the host side", () => {
           id: "video-type",
           version: "1.2.0",
           modules: [
-            { appId: MODULE, bound: true },
+            { appId: MODULE, bound: true, descriptor: { label: "Promo" } },
             { appId: "@acme/broken-videos", bound: false, reason: "role-not-offered", detail: expect.stringContaining("nothing") },
           ],
         }],
@@ -225,7 +225,17 @@ describe("module slots on the host side", () => {
 
     it("on a module: one entry per binding, holding the module itself, with the slot version the host knows", async () => {
       install()
-      expect(await readAppModules(registry, MODULE)).toEqual({ appId: MODULE, slots: [{ id: "video-type", version: "1.2.0", modules: [{ appId: MODULE, bound: true }] }] })
+      expect(await readAppModules(registry, MODULE)).toEqual({ appId: MODULE, slots: [{ id: "video-type", version: "1.2.0", modules: [{ appId: MODULE, bound: true, descriptor: { label: "Promo" } }] }] })
+    })
+
+    it("a refused binding carries no descriptor, and a module whose host is absent has none to show", async () => {
+      install({ binding: { roles: { projects: "nothing" } } })
+      const refused = (await readAppModules(registry, HOST))!.slots[0]!.modules[0]!
+      expect(refused).toMatchObject({ bound: false, reason: "role-not-offered" })
+      expect(refused).not.toHaveProperty("descriptor")
+      install()
+      registry.removeApp(HOST)
+      expect((await readAppModules(registry, MODULE))!.slots[0]!.modules[0]).not.toHaveProperty("descriptor")
     })
 
     it("on a module whose host is absent: not-installed, and no version it has never seen", async () => {

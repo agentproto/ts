@@ -13567,7 +13567,7 @@
   },
   {
     "name": "app_modules",
-    "description": "Read the module slots of one installed app, from either side of the agreement (AIP-53). On a host, `slots` is what it declares and each `modules` list is what the host can call through it: `bound: true`, or `bound: false` with a `reason` (not-installed, version-mismatch, slot-unknown, descriptor-missing, descriptor-invalid, role-missing, role-undeclared, role-kind-mismatch, role-access-wider, role-not-offered) and a `detail` naming what failed. On a module, `slots` holds one entry per binding it declares, with the module itself. `version` is the slot's version as the host knows it, present only when that host is installed and declares the slot. A module that is not installed is not listed. Read-only: it binds, installs and repairs nothing.",
+    "description": "Read the module slots of one installed app, from either side of the agreement (AIP-53). On a host, `slots` is what it declares and each `modules` list is what the host can call through it: `bound: true` with the module's validated `descriptor`, or `bound: false` with a `reason` (not-installed, version-mismatch, slot-unknown, descriptor-missing, descriptor-invalid, role-missing, role-undeclared, role-kind-mismatch, role-access-wider, role-not-offered) and a `detail` naming what failed. On a module, `slots` holds one entry per binding it declares, with the module itself. `version` is the slot's version as the host knows it, present only when that host is installed and declares the slot. A module that is not installed is not listed. Read-only: it binds, installs and repairs nothing.",
     "inputSchema": {
       "type": "object",
       "properties": {

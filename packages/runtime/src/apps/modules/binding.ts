@@ -28,7 +28,7 @@ export type ModuleReason =
   | "role-not-offered"
 
 export type ModuleBindingState =
-  | { readonly bound: true; readonly host: InstalledApp; readonly slot: AppModuleSlot; readonly roles: ReadonlyMap<string, FilledRole> }
+  | { readonly bound: true; readonly host: InstalledApp; readonly slot: AppModuleSlot; readonly roles: ReadonlyMap<string, FilledRole>; /** The descriptor as validated against the slot's schema (not read a second time). */ readonly descriptor: unknown }
   | { readonly bound: false; readonly reason: ModuleReason; readonly detail: string; readonly slotVersion?: string }
 
 /** The entry of the module that answers one role, as the installed module offers it now. */
@@ -121,7 +121,7 @@ export async function evaluateBinding(registry: AppRegistry, module: InstalledAp
     }
     filled.set(name, fill)
   }
-  return { bound: true, host, slot, roles: filled }
+  return { bound: true, host, slot, roles: filled, descriptor }
 }
 
 /** The installed apps whose `moduleOf` names `hostId`'s slot `slotId`, each with its binding. */

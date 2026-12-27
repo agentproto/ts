@@ -11,6 +11,8 @@ export interface AppModuleEntry {
   bound: boolean
   reason?: ModuleReason
   detail?: string
+  /** The module's descriptor as validated against the slot's schema; present only when `bound` is true. */
+  descriptor?: unknown
 }
 
 export interface AppModulesSlot {
@@ -26,7 +28,7 @@ export interface AppModulesResult {
 }
 
 const entryOf = (appId: string, state: ModuleBindingState): AppModuleEntry =>
-  state.bound ? { appId, bound: true } : { appId, bound: false, reason: state.reason, detail: state.detail }
+  state.bound ? { appId, bound: true, descriptor: state.descriptor } : { appId, bound: false, reason: state.reason, detail: state.detail }
 
 /** `undefined` when `appId` is not installed. */
 export async function readAppModules(registry: AppRegistry, appId: string): Promise<AppModulesResult | undefined> {

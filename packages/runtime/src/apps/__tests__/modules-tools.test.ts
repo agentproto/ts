@@ -80,9 +80,9 @@ describe("app_modules and app_module_call", () => {
 
   it("app_modules reads the host, then the module", async () => {
     const host = await call("app_modules", { appId: HOST })
-    expect(host.body).toEqual({ appId: HOST, slots: [{ id: "video-type", version: "1.0.0", modules: [{ appId: MODULE, bound: true }] }] })
+    expect(host.body).toEqual({ appId: HOST, slots: [{ id: "video-type", version: "1.0.0", modules: [{ appId: MODULE, bound: true, descriptor: expect.any(Object) }] }] })
     const mod = await call("app_modules", { appId: MODULE })
-    expect(mod.body).toMatchObject({ slots: [{ id: "video-type", version: "1.0.0", modules: [{ appId: MODULE, bound: true }] }] })
+    expect(mod.body).toMatchObject({ slots: [{ id: "video-type", version: "1.0.0", modules: [{ appId: MODULE, bound: true, descriptor: expect.any(Object) }] }] })
     expect((await call("app_modules", { appId: "@acme/none" })).isError).toBe(true)
   })
 

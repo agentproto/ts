@@ -265,12 +265,13 @@ export const appToolDoc = defineToolFamilyDoc({
     app_modules: {
       effect: "read",
       examples: [
-        { label: "Read a host's slots", args: { appId: "@example/studio" }, outcome: "Returns `{appId, slots: [{id, version, modules: [{appId, bound, reason?, detail?}]}]}`: what the host declares and which installed modules fill each slot." },
+        { label: "Read a host's slots", args: { appId: "@example/studio" }, outcome: "Returns `{appId, slots: [{id, version, modules: [{appId, bound, descriptor?, reason?, detail?}]}]}`: what the host declares and which installed modules fill each slot." },
         { label: "Read a module's bindings", args: { appId: "@example/promo-videos" }, outcome: "One entry per binding the module declares, its `modules` holding the module itself, so `bound` says whether its own binding holds." },
       ],
-      returns: "`slots[].modules[].bound`; when false, `reason` (`not-installed`, `version-mismatch`, `slot-unknown`, `descriptor-missing`, `descriptor-invalid`, `role-missing`, `role-undeclared`, `role-kind-mismatch`, `role-access-wider`, `role-not-offered`) and a `detail` sentence naming what failed. `version` is the slot's version, present only when its host is installed and declares the slot.",
+      returns: "`slots[].modules[].bound`; when true, `descriptor`: the module's descriptor exactly as it was validated against the slot's schema (the file is not read a second time), so a host can show a module's name, formats or duration without reading its bundle. It is absent when `bound` is false, since nothing was validated; then `reason` (`not-installed`, `version-mismatch`, `slot-unknown`, `descriptor-missing`, `descriptor-invalid`, `role-missing`, `role-undeclared`, `role-kind-mismatch`, `role-access-wider`, `role-not-offered`) and a `detail` sentence naming what failed. `version` is the slot's version, present only when its host is installed and declares the slot.",
       pitfalls: [
         "It lists what the host can actually call: a module that is not installed does not appear, and its slot reads as empty, not broken.",
+        "`descriptor` is the validated document, never a refused one: do not look for it on a `bound: false` entry (AIP-53 1.6.1, optional).",
         "It binds, installs and repairs nothing; the answer is recomputed on every call.",
       ],
       aip: [53],
