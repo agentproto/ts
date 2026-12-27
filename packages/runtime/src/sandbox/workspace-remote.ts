@@ -197,11 +197,21 @@ export function restoreCheckpointSteps(req: RestoreCheckpointRequest): SandboxSe
   const dir = shellQuote(req.checkoutDir)
   const ckpt = shellQuote(`refs/remotes/origin/${req.refPrefix ?? CHECKPOINT_BRANCH_PREFIX}${req.branch}`)
   const exact = typeof snapshot === "object" ? ` && [ "$(git rev-parse ${ckpt})" = ${shellQuote(snapshot.sha)} ]` : ""
+  // The mount clones at depth 1, so the checkpoint commit is a shallow
+  // boundary and `${ckpt}^` does not exist yet. On a shallow clone only,
+  // refetch the checkpoint ref at depth 2 (snapshot + its parent, the branch
+  // tip it carries); if HEAD is further behind that parent, deepen a bounded
+  // amount before the ancestry check. A full clone is never made shallow.
+  const src = shellQuote(`refs/heads/${req.refPrefix ?? CHECKPOINT_BRANCH_PREFIX}${req.branch}`)
+  const spec = `+${src}:${ckpt}`
+  const shallow = `[ "$(git rev-parse --is-shallow-repository)" = true ]`
+  const deepen = `{ ${shallow} && git fetch -q --deepen 200 origin ${spec} >/dev/null 2>&1; }`
   const command =
-    `cd ${dir} && if git show-ref --verify --quiet ${ckpt}${exact} && ` +
+    `cd ${dir} && { ! ${shallow} || git fetch -q --depth 2 origin ${spec} >/dev/null 2>&1 || true; } && ` +
+    `if git show-ref --verify --quiet ${ckpt}${exact} && ` +
     `[ -z "$(git status --porcelain)" ]; ` +
     `then { { [ "$(git rev-parse ${ckpt}^)" = "$(git rev-parse HEAD)" ] || ` +
-    `{ git merge-base --is-ancestor HEAD ${ckpt}^ && git merge --ff-only -q ${ckpt}^; }; } && ` +
+    `{ { git merge-base --is-ancestor HEAD ${ckpt}^ || { ${deepen} && git merge-base --is-ancestor HEAD ${ckpt}^; }; } && git merge --ff-only -q ${ckpt}^; }; } && ` +
     `git read-tree -u --reset ${ckpt} && git reset -q && echo "restored checkpoint"; } ` +
     `|| echo "checkpoint not restored"; fi`
   return [{ label: "restore-checkpoint", command, timeoutMs: STEP_TIMEOUT_MS }]

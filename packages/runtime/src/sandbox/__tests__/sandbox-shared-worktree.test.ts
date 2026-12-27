@@ -93,8 +93,8 @@ describe("planSandboxWorkspace — attach vs alone", () => {
     const clone = plan.steps.find(s => s.label === "git-clone")!.command
     expect(clone).toContain("if [ -d '/home/user/agentproto/.git' ]; then")
     expect(clone).toContain("flock 9")
-    expect(clone).toContain("git -C '/home/user/agentproto' fetch --prune origin")
-    expect(clone).toContain("git clone -- 'https://github.com/acme/agentproto.git' '/home/user/agentproto'")
+    expect(clone).toContain("git -C '/home/user/agentproto' fetch --prune --depth 1 origin '+refs/heads/*:refs/remotes/origin/*'")
+    expect(clone).toContain("git clone --depth 1 --no-single-branch -- 'https://github.com/acme/agentproto.git' '/home/user/agentproto'")
   })
 
   it("worktree: false on an attach keeps the base clone's checkout (no per-session worktree)", () => {

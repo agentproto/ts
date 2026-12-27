@@ -5,6 +5,10 @@
  * that must never appear in any command.
  */
 
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, it, expect } from "vitest"
 import type { SandboxExecOpts, SandboxExecResult } from "@agentproto/sandbox"
 
@@ -110,8 +114,8 @@ describe("planSandboxWorkspace", () => {
   it("clone is idempotent: fetch when the checkout exists, clone otherwise", () => {
     const clone = planSandboxWorkspace(request).steps.find(s => s.label === "git-clone")?.command ?? ""
     expect(clone).toContain("if [ -d '/home/user/agentproto/.git' ]")
-    expect(clone).toContain("fetch --prune origin")
-    expect(clone).toContain("git clone -- 'https://github.com/acme/agentproto.git' '/home/user/agentproto'")
+    expect(clone).toContain("fetch --prune --depth 1 origin")
+    expect(clone).toContain("git clone --depth 1 --no-single-branch -- 'https://github.com/acme/agentproto.git' '/home/user/agentproto'")
   })
 
   it("never puts a token in a command: the credential helper reads the env var by name", () => {
@@ -158,7 +162,8 @@ describe("restoreCheckpointSteps", () => {
   it("restores onto a clean tree only, and fast-forwards a branch tip the old box never pushed", () => {
     const cmd = restoreCheckpointSteps(base)[0]?.command ?? ""
     expect(cmd).toContain('[ -z "$(git status --porcelain)" ]')
-    expect(cmd).toContain(`git merge-base --is-ancestor HEAD ${CK}^ && git merge --ff-only -q ${CK}^`)
+    expect(cmd).toContain(`git merge-base --is-ancestor HEAD ${CK}^`)
+    expect(cmd).toContain(`git merge --ff-only -q ${CK}^`)
   })
 
   it("pins the exact snapshot commit when one is given", () => {
@@ -393,4 +398,46 @@ describe("planSandboxWorkspace shallow clone", () => {
       expect(cmd).not.toContain("--unshallow")
     }
   })
+})
+
+describe("restoreCheckpointSteps on a depth-1 clone (real git, local file remote)", () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } }).trim()
+  const commit = (cwd: string, file: string, body: string) => {
+    writeFileSync(join(cwd, file), body)
+    git(cwd, "add", "-A")
+    git(cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", body)
+  }
+
+  for (const tipAhead of [0, 3]) {
+    it(`restores the snapshot after the mount's shallow clone (work-branch tip ${tipAhead} commit(s) ahead of the clone's HEAD)`, () => {
+      const root = mkdtempSync(join(tmpdir(), "shallow-ckpt-"))
+      try {
+        const origin = join(root, "origin")
+        git(root, "init", "-q", "-b", "main", origin)
+        commit(origin, "a.txt", "one")
+        git(origin, "checkout", "-q", "-b", "wt/x")
+        commit(origin, "b.txt", "two")
+        git(origin, "checkout", "-q", "main")
+        // The clone sits on wt/x as pushed so far; the old box's unpushed tip(s) ride along with the snapshot.
+        const dir = join(root, "box")
+        git(root, "clone", "-q", "--depth", "1", "--no-single-branch", "--", `file://${origin}`, dir)
+        git(origin, "checkout", "-q", "wt/x")
+        for (let i = 0; i < tipAhead; i++) commit(origin, `t${i}.txt`, `tip${i}`)
+        git(origin, "checkout", "-q", "-b", "agentproto-checkpoint/wt/x")
+        commit(origin, "dirty.txt", "snapshot")
+        git(dir, "checkout", "-q", "-b", "wt/x", "--track", "origin/wt/x")
+        expect(git(dir, "rev-parse", "--is-shallow-repository")).toBe("true")
+        const cmd = restoreCheckpointSteps({ checkoutDir: dir, branch: "wt/x" })[0]?.command ?? ""
+        const out = execFileSync("bash", ["-c", cmd], {
+          encoding: "utf8",
+          env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+        })
+        expect(out).toContain("restored checkpoint")
+        expect(readFileSync(join(dir, "dirty.txt"), "utf8")).toBe("snapshot")
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+  }
 })

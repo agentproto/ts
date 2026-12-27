@@ -974,7 +974,7 @@ describe("restartAgentSession on a sandboxed session", () => {
       expect(result.resumeFallback).toBe(true)
       expect(result.desc.sandboxDeliveryTarget).toMatchObject({ branch: "wt/resume-me", baseSha: "e".repeat(40) })
       const commands = execCalls.map(c => c.command)
-      expect(commands.some(c => c.includes("git clone -- 'https://github.com/acme/agentproto.git'"))).toBe(true)
+      expect(commands.some(c => c.includes("git clone --depth 1 --no-single-branch -- 'https://github.com/acme/agentproto.git'"))).toBe(true)
       expect(commands.some(c => c.includes("--track 'origin/wt/resume-me'"))).toBe(true)
       expect(commands.some(c => c.includes("agentproto-checkpoint/wt/resume-me"))).toBe(true)
       // The dead box's row is closed: nothing is shared with the new one.
@@ -1459,7 +1459,7 @@ describe("restartAgentSession on a sandboxed session", () => {
 
         expect(boots.count).toBe(1)
         const commands = execCalls.map(c => c.command)
-        expect(commands.some(c => c.includes("git clone -- 'https://github.com/acme/derived.git'"))).toBe(true)
+        expect(commands.some(c => c.includes("git clone --depth 1 --no-single-branch -- 'https://github.com/acme/derived.git'"))).toBe(true)
         expect(commands.some(c => c.includes("--track 'origin/wt/resume-me'"))).toBe(true)
         expect(result.desc.sandboxDeliveryTarget).toMatchObject({ branch: "wt/resume-me" })
         expect(commands.some(c => c.includes("tar --no-same-owner"))).toBe(false)
