@@ -123,6 +123,16 @@ export interface ExecuteArgs {
   driverCtx: DriverContext
   /** Caller-set abort signal — MUST be honoured. */
   signal: AbortSignal
+  /**
+   * The ceiling the host applies to this call, in ms — the contract's `timeoutMs`
+   * narrowed by the `timeout_override_ms` of the implementation or of the driver
+   * (AIP-30). `runTool` always sets it and aborts `signal` when it is reached, so a
+   * provider that ignores the abort is answered with a timeout error regardless; a
+   * provider that owns a stop of its own (a CLI driver's subprocess tree) uses it as
+   * the delay it must not exceed, and then reports the timeout itself. Absent when a
+   * caller drives a driver directly rather than through `runTool`.
+   */
+  deadlineMs?: number
 }
 
 /** Host-granted AIP-53 bindings available to a trusted tool handler. */

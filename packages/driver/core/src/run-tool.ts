@@ -49,6 +49,12 @@ export async function runTool<TInput, TOutput, TContext extends ToolContext>(arg
   appDataBindings?: AppToolDataBindings
   /** Caller-set abort signal. Must be honoured. */
   signal?: AbortSignal
+  /**
+   * Host's ceiling for this call, in ms, ahead of what the contract and the driver
+   * declare. A host uses it to raise the bound of a call it knows is long, e.g. one
+   * that may detach into a background job.
+   */
+  timeoutMs?: number
 }): Promise<TOutput> {
   const { tool, candidates, input, context = {} } = args
   const resolverContext = args.resolverContext ?? {}
@@ -105,16 +111,20 @@ export async function runTool<TInput, TOutput, TContext extends ToolContext>(arg
       message: `provider '${provider.id}' has no execute['${tool.id}'] body`,
     })
   }
-  const timeoutMs =
-    provider.timeoutOverrideMs ??
-    implementsEntry.timeoutOverrideMs ??
-    tool.timeoutMs
-  const rawOutput = await runWithTimeout(timeoutMs, signal, async sig =>
+  // AIP-30: `timeout_override_ms` narrows the contract ceiling, never widens it, so
+  // the tightest declared bound is the one that applies. A host's per-call
+  // `timeoutMs` is not an override but its own decision for this call (a call that
+  // may detach into a background job), so it wins outright.
+  const declared = [tool.timeoutMs, implementsEntry.timeoutOverrideMs, provider.timeoutOverrideMs]
+    .filter((ms): ms is number => typeof ms === "number")
+  const timeoutMs = args.timeoutMs ?? Math.min(...declared)
+  const rawOutput = await runWithTimeout({ toolId: tool.id, timeoutMs, parentSignal: signal }, async sig =>
     executeFn({
       input: mapped,
       context: contextValidation.value,
       driverCtx,
       signal: sig,
+      deadlineMs: timeoutMs,
     })
   )
 
@@ -165,26 +175,60 @@ export function applyMapping(
   return out
 }
 
+/** How long a provider gets, after its signal was aborted at the deadline, to answer
+ *  with its own stop of the work — a CLI driver stops the process tree and reports the
+ *  timeout with the child's last words, which is the answer the caller should see.
+ *  Past that grace the generic error below is the answer, so a provider that never
+ *  looks at its signal cannot hold the caller past the ceiling. */
+const DEADLINE_STOP_GRACE_MS = 2_000
+
+/**
+ * Run one dispatch under the call's ceiling. The ceiling is enforced here, not only
+ * on the provider's word: an abort is advisory (nothing forces a provider to look at
+ * its signal), so the caller's wait is bounded by a race that ends with an error
+ * naming the tool and saying the call timed out (AIP-53 "Call timeout", §3).
+ */
 async function runWithTimeout<T>(
-  timeoutMs: number,
-  parentSignal: AbortSignal,
+  args: { toolId: string; timeoutMs: number; parentSignal: AbortSignal },
   fn: (signal: AbortSignal) => Promise<T>
 ): Promise<T> {
+  const { toolId, timeoutMs, parentSignal } = args
   const controller = new AbortController()
   const onParentAbort = () => controller.abort(parentSignal.reason)
   if (parentSignal.aborted) controller.abort(parentSignal.reason)
   else parentSignal.addEventListener("abort", onParentAbort, { once: true })
 
-  const timer = setTimeout(() => {
-    controller.abort(new ToolError({ code: "timeout", message: `exceeded ${timeoutMs}ms` }))
-  }, timeoutMs)
+  const timeoutError = (): ToolError =>
+    new ToolError({ code: "timeout", message: `tool '${toolId}' timed out after ${timeoutMs} ms.` })
+
+  const work = Promise.resolve().then(() => fn(controller.signal))
+  // The race below may settle before `work` does; its later rejection is still
+  // handled, so it never surfaces as an unhandled one.
+  work.catch(() => {})
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(timeoutError())
+      const settled = work.then(() => undefined, () => undefined)
+      void Promise.race([settled, sleep(DEADLINE_STOP_GRACE_MS)]).then(() => reject(timeoutError()))
+    }, timeoutMs)
+    timer.unref?.()
+  })
 
   try {
-    return await fn(controller.signal)
+    return await Promise.race([work, deadline])
   } finally {
     clearTimeout(timer)
     parentSignal.removeEventListener("abort", onParentAbort)
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

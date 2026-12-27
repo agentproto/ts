@@ -109,6 +109,76 @@ describe("runTool — happy path", () => {
   })
 })
 
+describe("runTool — the call's ceiling is enforced, not suggested", () => {
+  function hangingTool(timeoutMs: number) {
+    return defineTool({
+      id: "never",
+      description: "Never answers.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      timeoutMs,
+    })
+  }
+
+  it("answers the caller with a named timeout even when the provider never looks at its signal", async () => {
+    const provider = defineDriver({
+      id: "prov",
+      name: "prov",
+      description: "desc",
+      kind: "sdk",
+      implements: [{ tool: "./tools/never/TOOL.md", version: "^1" }],
+      // A provider that ignores `signal` outright: the abort cannot stop it, so
+      // only the host's own bound can stop the caller waiting.
+      execute: { never: () => new Promise(() => {}) },
+    })
+    await expect(
+      runTool({ tool: hangingTool(50), candidates: [provider], input: {} })
+    ).rejects.toMatchObject({ code: "timeout", message: "tool 'never' timed out after 50 ms." })
+  }, 20_000)
+
+  it("lets the provider report the stop itself when it can, and keeps its message", async () => {
+    const provider = defineDriver({
+      id: "prov",
+      name: "prov",
+      description: "desc",
+      kind: "sdk",
+      implements: [{ tool: "./tools/never/TOOL.md", version: "^1" }],
+      execute: {
+        never: ({ signal, deadlineMs }) =>
+          new Promise((_, reject) => {
+            signal.addEventListener("abort", () =>
+              reject(new ToolError({ code: "timeout", message: `stopped at ${deadlineMs} ms, tail: nothing` }))
+            )
+          }),
+      },
+    })
+    await expect(
+      runTool({ tool: hangingTool(50), candidates: [provider], input: {} })
+    ).rejects.toMatchObject({ message: "stopped at 50 ms, tail: nothing" })
+  }, 20_000)
+
+  it("takes the host's per-call ceiling ahead of the contract's, for a call that may run long", async () => {
+    const provider = defineDriver({
+      id: "prov",
+      name: "prov",
+      description: "desc",
+      kind: "sdk",
+      implements: [{ tool: "./tools/slow/TOOL.md", version: "^1" }],
+      execute: {
+        slow: () => new Promise(resolve => setTimeout(() => resolve({}), 300)),
+      },
+    })
+    const tool = defineTool({
+      id: "slow",
+      description: "Slow.",
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      timeoutMs: 50,
+    })
+    await expect(runTool({ tool, candidates: [provider], input: {}, timeoutMs: 5_000 })).resolves.toEqual({})
+  }, 20_000)
+})
+
 describe("applyMapping", () => {
   it("returns input verbatim when no mapping declared", () => {
     expect(applyMapping({ a: 1, b: 2 }, undefined)).toEqual({ a: 1, b: 2 })

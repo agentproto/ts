@@ -112,13 +112,42 @@ forever even though the tool call itself succeeded. A short drain window
 after `exit` still gives any already-in-flight stdio a chance to land before
 the streams are torn down.
 
+## The call's ceiling, and what a timeout says
+
+One call gets one deadline. `runTool` computes it from the tool contract's
+`timeout_ms` — narrowed, never widened, by the `timeout_override_ms` of the
+implementation or of the driver (AIP-30) — and hands it to the driver as
+`deadlineMs`. A driver invoked outside `runTool` falls back to its own
+`timeoutOverrideMs`, then to `DEFAULT_CLI_CALL_TIMEOUT_MS` (60 000 ms) — the
+documented default AIP-53's "Call timeout" asks every host to have, and asks
+to be no lower than a minute, since a binary may legitimately take minutes.
+
+A tool that needs longer says so where the spec already lets it: `timeout_ms`
+in its TOOL.md. Nothing else cuts it — the ceiling is not a heuristic on
+output, it is the only clock this driver runs.
+
+At the deadline the WHOLE process group is stopped — SIGTERM, then SIGKILL for
+a survivor after a short grace — and the call rejects with a `CliDriverError`
+of code `timeout` that names the tool, the delay, and the child's last few
+lines of output:
+
+```
+tool 'render-page' timed out after 60000 ms; the command and its children
+were stopped. Last output:
+chrome: renderer did not answer
+```
+
+`runTool` bounds its own wait too: if a driver never looks at its signal, the
+caller still gets an error naming the tool and saying the call timed out,
+instead of waiting forever.
+
+## Cancellation
+
 The subprocess is spawned detached (its own process group). On the run's
-cancel signal aborting, or on a caller-side timeout (see
-`@agentproto/workflow-runtime`'s per-step `timeout_ms`, which wraps every
-`tool` step dispatch — this package has no timeout of its own), the WHOLE
-process group is killed via `process.kill(-pid)` (SIGTERM, escalating to
-SIGKILL if a survivor remains after a short grace period) — not just the
-direct child — so an orphan sharing that group doesn't outlive the call.
+cancel signal aborting, the WHOLE process group is killed via
+`process.kill(-pid)` (SIGTERM, escalating to SIGKILL if a survivor remains
+after a short grace period) — not just the direct child — so an orphan sharing
+that group doesn't outlive the call.
 
 ## Spec
 
