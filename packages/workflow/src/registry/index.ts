@@ -17,6 +17,10 @@
  * never wins a bare id over a valid one.
  *
  * Qualified refs: `ws:<slug>/<id>`, `app:<appId>/<id>`, `created:<id>`.
+ * Folder-derived ids (error and duplicate entries) can contain characters the
+ * ref grammar rejects or collide with a ref already claimed. They stay listed
+ * as `error` entries with `addressable: false` and no `ref`, so a registry
+ * never exposes a ref that `resolveWorkflow` would reject.
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
@@ -48,9 +52,11 @@ export interface WorkflowShadow {
 export interface WorkflowDefinition {
   /** The workflow id (frontmatter `id`, else the folder name for an invalid entry). */
   id: string
-  /** Qualified ref (`ws:…`, `app:…`, `created:…`), unique in the registry: an entry whose id is
-   *  already taken is returned as an error and gets a `#<n>` suffix, so it lists but no ref grammar reaches the suffixed form. */
-  ref: string
+  /** Qualified ref (`ws:…`, `app:…`, `created:…`), unique in the registry. Absent when the entry is not addressable. */
+  ref?: string
+  /** False for a folder-derived entry whose ref would be invalid (characters the ref grammar rejects) or already taken;
+   *  it stays listed with `status: "error"` but no `ref`, and `resolveWorkflow` never returns it. */
+  addressable: boolean
   scope: WorkflowScope
   owner?: string
   /** Absolute path of the WORKFLOW.md file. */
@@ -84,6 +90,17 @@ function qualifiedRef(scope: WorkflowScope, owner: string | undefined, id: strin
   if (scope === "workspace") return `ws:${owner ?? ""}/${id}`
   if (scope === "app") return `app:${owner ?? ""}/${id}`
   return `created:${id}`
+}
+
+/** The ref grammar `resolveWorkflow` accepts for a qualified ref. */
+const QUALIFIED_REF = /^(?:(?:ws|app):[^/:#]+\/[^/:#]+|created:[^/:#]+)$/
+
+function isValidId(id: string): boolean {
+  return id.length > 0 && !/[/:#]/.test(id)
+}
+
+function isValidRef(ref: string): boolean {
+  return QUALIFIED_REF.test(ref)
 }
 
 function isInside(root: string, file: string): boolean {
@@ -127,7 +144,7 @@ export function scanWorkflowScopes(
       } catch {
         continue
       }
-      const base = { scope: root.scope, ...(root.owner !== undefined ? { owner: root.owner } : {}), path: file, shadowed: [] as WorkflowShadow[] }
+      const base = { scope: root.scope, ...(root.owner !== undefined ? { owner: root.owner } : {}), path: file, addressable: false, shadowed: [] as WorkflowShadow[] }
       let def: WorkflowDefinition
       try {
         if (statSync(real).size > maxBytes) throw new Error(`WORKFLOW.md is larger than ${maxBytes} bytes`)
@@ -136,7 +153,6 @@ export function scanWorkflowScopes(
         def = {
           ...base,
           id,
-          ref: qualifiedRef(root.scope, root.owner, id),
           status: "ok",
           name: frontmatter.name,
           description: frontmatter.description,
@@ -146,7 +162,6 @@ export function scanWorkflowScopes(
         def = {
           ...base,
           id: fallbackId,
-          ref: qualifiedRef(root.scope, root.owner, fallbackId),
           status: "error",
           error: e instanceof Error ? e.message : String(e),
         }
@@ -172,7 +187,8 @@ export function scanWorkflowScopes(
     (a, b) => SCOPE_RANK[a.def.scope] - SCOPE_RANK[b.def.scope] || a.order - b.order,
   )
   // Refs stay unique: the first entry to claim an id keeps it, a later one with the same
-  // id becomes an error entry named after its folder (suffixed `#<n>` if that is taken too).
+  // id becomes an error entry named after its folder. A folder-derived id the ref grammar
+  // rejects, or whose ref is already taken, is listed with addressable: false and no ref.
   const used = new Set<string>()
   const claim = (k: (typeof kept)[number], firstPath?: string) => {
     const d = k.def
@@ -184,9 +200,13 @@ export function scanWorkflowScopes(
       delete d.version
       d.id = k.folder
     }
-    let ref = qualifiedRef(d.scope, d.owner, d.id)
-    for (let n = 2; used.has(ref); n++) ref = `${qualifiedRef(d.scope, d.owner, d.id)}#${n}`
+    d.addressable = false
+    delete d.ref
+    if (!isValidId(d.id)) return
+    const ref = qualifiedRef(d.scope, d.owner, d.id)
+    if (!isValidRef(ref) || used.has(ref)) return
     d.ref = ref
+    d.addressable = true
     used.add(ref)
   }
   const claimedBy = new Map<string, string>()
@@ -206,17 +226,20 @@ export function scanWorkflowScopes(
   }
   for (const k of late) claim(k, (k as { dupOf?: string }).dupOf)
   const definitions = kept.map(k => k.def)
+  const addressable = definitions.filter(d => d.addressable && d.ref !== undefined)
 
   // A lower-precedence entry is shadowed only by a winner that resolves as a bare id (unique at its rank).
   const byId = new Map<string, WorkflowDefinition[]>()
-  for (const d of definitions) byId.set(d.id, [...(byId.get(d.id) ?? []), d])
+  for (const d of addressable) byId.set(d.id, [...(byId.get(d.id) ?? []), d])
   for (const all of byId.values()) {
     const group = bareCandidates(all)
     const best = Math.min(...group.map(d => SCOPE_RANK[d.scope]))
     const top = group.filter(d => SCOPE_RANK[d.scope] === best)
     if (top.length !== 1) continue
     for (const d of group) {
-      if (SCOPE_RANK[d.scope] > best) top[0]!.shadowed.push({ ref: d.ref, scope: d.scope, ...(d.owner !== undefined ? { owner: d.owner } : {}) })
+      if (SCOPE_RANK[d.scope] > best && d.ref !== undefined) {
+        top[0]!.shadowed.push({ ref: d.ref, scope: d.scope, ...(d.owner !== undefined ? { owner: d.owner } : {}) })
+      }
     }
   }
   return { definitions }
@@ -242,19 +265,20 @@ export function resolveWorkflow(registry: WorkflowRegistry, ref: string): Resolv
   const trimmed = ref.trim()
   if (!trimmed) return fail("invalid_ref")
 
+  const addressable = registry.definitions.filter(d => d.addressable && d.ref !== undefined)
   if (/^(ws|app|created):/.test(trimmed)) {
-    if (!/^(?:(?:ws|app):[^/:#]+\/[^/:#]+|created:[^/:#]+)$/.test(trimmed)) return fail("invalid_ref")
-    const hit = registry.definitions.filter(d => d.ref === trimmed)
+    if (!isValidRef(trimmed)) return fail("invalid_ref")
+    const hit = addressable.filter(d => d.ref === trimmed)
     if (hit.length === 1) return { ok: true, definition: hit[0]! }
-    return hit.length > 1 ? fail("ambiguous", hit.map(d => d.ref)) : fail("not_found")
+    return hit.length > 1 ? fail("ambiguous", hit.map(d => d.ref!)) : fail("not_found")
   }
-  if (trimmed.includes("/") || trimmed.includes(":")) return fail("invalid_ref")
+  if (/[/:#]/.test(trimmed)) return fail("invalid_ref")
 
-  const all = registry.definitions.filter(d => d.id === trimmed)
+  const all = addressable.filter(d => d.id === trimmed)
   if (all.length === 0) return fail("not_found")
   const sameId = bareCandidates(all)
   const bestRank = Math.min(...sameId.map(d => SCOPE_RANK[d.scope]))
   const best = sameId.filter(d => SCOPE_RANK[d.scope] === bestRank)
   if (best.length === 1) return { ok: true, definition: best[0]! }
-  return fail("ambiguous", best.map(d => d.ref))
+  return fail("ambiguous", best.map(d => d.ref!))
 }

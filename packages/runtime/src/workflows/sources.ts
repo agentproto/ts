@@ -16,7 +16,7 @@ import { loadWorkspacesConfigSync, type WorkspaceEntry } from "../config/workspa
 
 export interface WorkflowSourcesDeps {
   /** Installed apps; a source that cannot be read yields none. */
-  apps: () => readonly Pick<InstalledApp, "id" | "workflows">[]
+  apps: () => readonly Pick<InstalledApp, "appId" | "workflows">[]
   /** Registered workspaces. Default: the daemon's workspaces file; an unreadable file yields none. */
   workspaces?: () => readonly Pick<WorkspaceEntry, "slug" | "path" | "ownerApp">[]
   /** Folder of daemon-created workflows. Default: `<agentproto home>/workflows`. */
@@ -39,7 +39,7 @@ export function workflowScopeRoots(deps: WorkflowSourcesDeps): WorkflowScopeRoot
     roots.push({ scope: "workspace", owner: ws.slug, dir: join(ws.path, ".agentproto", "workflows") })
   }
   for (const app of deps.apps()) {
-    if (app.workflows.length > 0) roots.push({ scope: "app", owner: app.id, files: app.workflows.map(w => w.path) })
+    if (app.workflows.length > 0) roots.push({ scope: "app", owner: app.appId, files: app.workflows.map(w => w.path) })
   }
   roots.push({ scope: "created", dir: (deps.homeDir ?? (() => join(agentprotoHome(), "workflows")))() })
   return roots

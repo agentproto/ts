@@ -125,6 +125,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Lists definitions (WORKFLOW.md files), not runs: runs are `workflow_list`.",
         "A file that cannot be parsed is listed with `status: \"error\"` and its reason, not left out.",
+        "A folder-derived entry whose id cannot form a valid ref is listed with `status: \"error\"`, `addressable: false` and no `ref`.",
         "A session of an app only sees the definitions of its own app.",
       ],
     },

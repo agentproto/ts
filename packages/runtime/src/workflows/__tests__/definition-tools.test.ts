@@ -54,7 +54,7 @@ async function connect() {
   write("ws/.workflows/broken/WORKFLOW.md", "not a manifest")
   write("home/mine/WORKFLOW.md", doc("mine"))
   const sources = {
-    apps: () => [{ id: "my-app", workflows: [{ id: "review", path: appFile }] }],
+    apps: () => [{ appId: "my-app", workflows: [{ id: "review", path: appFile }] }],
     workspaces: () => [
       { slug: "main", path: join(tmp, "ws") },
       { slug: "app-my-app", path: join(tmp, "appdir"), ownerApp: "my-app" },
@@ -77,7 +77,7 @@ async function connect() {
 describe("workflowScopeRoots", () => {
   it("skips a workspace an app registered for itself and lists app files one by one", () => {
     const roots = workflowScopeRoots({
-      apps: () => [{ id: "a", workflows: [{ id: "x", path: "/p/x/WORKFLOW.md" }] }, { id: "empty", workflows: [] }],
+      apps: () => [{ appId: "a", workflows: [{ id: "x", path: "/p/x/WORKFLOW.md" }] }, { appId: "empty", workflows: [] }],
       workspaces: () => [
         { slug: "w", path: "/w" },
         { slug: "app-a", path: "/a", ownerApp: "a" },
@@ -108,6 +108,15 @@ describe("workflow_definition_list", () => {
     expect(byRef["ws:main/review"].shadowed).toEqual(["app:my-app/review"])
     expect(byRef["ws:main/broken"]).toMatchObject({ status: "error" })
     expect(JSON.stringify(json)).not.toContain(tmp)
+  })
+
+  it("lists a non-addressable folder-derived entry without a ref", async () => {
+    const call = await connect()
+    write("ws/.workflows/bad#name/WORKFLOW.md", "not a manifest")
+    const { json } = await call("workflow_definition_list", { limit: 50 })
+    const bad = json.items.find((i: any) => i.id === "bad#name")
+    expect(bad).toMatchObject({ status: "error", addressable: false })
+    expect(bad.ref).toBeUndefined()
   })
 
   it("filters by scope and returns paths with full", async () => {

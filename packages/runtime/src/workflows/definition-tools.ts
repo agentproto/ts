@@ -24,11 +24,12 @@ export interface RegisterWorkflowDefinitionToolsOptions {
 /** The compact row: no absolute path (it comes back with `full: true`). */
 function compactDefinition(d: WorkflowDefinition): object {
   return {
-    ref: d.ref,
+    ...(d.ref !== undefined ? { ref: d.ref } : {}),
     id: d.id,
     scope: d.scope,
     ...(d.owner !== undefined ? { owner: d.owner } : {}),
     status: d.status,
+    addressable: d.addressable,
     ...(d.name !== undefined ? { name: d.name } : {}),
     ...(d.description !== undefined ? { description: d.description } : {}),
     ...(d.version !== undefined ? { version: d.version } : {}),
@@ -62,10 +63,11 @@ export function registerWorkflowDefinitionTools(server: McpServer, opts: Registe
       "List the WORKFLOW.md definitions the daemon knows (not runs: that is `workflow_list`): those of registered workspaces " +
       "(`.workflows/`, `.agentproto/workflows/`), of installed apps and of the daemon home. Each row has a qualified `ref` " +
       "(`ws:<slug>/<id>`, `app:<appId>/<id>`, `created:<id>`), its scope, status (`ok` or `error` with the reason) and the refs it " +
-      "`shadowed` (a bare id resolves workspace > app > created). Read-only; absolute paths only with `full: true`.",
+      "`shadowed` (a bare id resolves workspace > app > created). A folder-derived entry whose id cannot form a valid ref is " +
+      "listed with `status: \"error\"`, `addressable: false` and no `ref`. Read-only; absolute paths only with `full: true`.",
     inputSchema: listSchema,
     handler: async input => registry().definitions.filter(d => input.scope === undefined || d.scope === input.scope),
-    transformers: [catchErrors(), paginated({ project: compactDefinition, keyOf: d => d.ref, maxLimit: 200 })],
+    transformers: [catchErrors(), paginated({ project: compactDefinition, keyOf: d => d.ref ?? null, maxLimit: 200 })],
   })
 
   const getSchema = z.object({
