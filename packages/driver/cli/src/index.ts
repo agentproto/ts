@@ -285,27 +285,33 @@ async function runSubprocess(args: {
       killGroup("SIGTERM")
       killTimer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS).unref()
     }
+    let deadlineTimer: NodeJS.Timeout | undefined
     let hardTimer: NodeJS.Timeout | undefined
     /** Stop the call as a timeout: the group goes, and the promise settles even if
-     *  no `exit` ever reaches it. */
+     *  no `exit` ever reaches it. Idempotent — the caller's ceiling and this call's
+     *  own timer can fire in the same tick. */
     const stopAsTimeout = (): void => {
+      if (timedOut) return
       timedOut = true
       stopGroup()
-      hardTimer = setTimeout(() => finish(exited ?? { exitCode: 137 }), KILL_GRACE_MS + STDIO_DRAIN_MS).unref()
+      // At the escalation, not after a drain nobody needs: a child that traps
+      // SIGTERM is gone by then, and its `exit` reports first when it comes.
+      hardTimer = setTimeout(() => finish(exited ?? { exitCode: 137 }), KILL_GRACE_MS)
     }
     const onAbort = () => {
       // `runTool` arms the same ceiling from its side and aborts with a timeout
       // reason when it is reached — possibly a tick before this call's own timer.
       // That is a timeout, not a caller walking away, so it reports as one, with
       // the child's last words; any other abort stays a plain stop.
-      if (isTimeoutReason(args.signal.reason)) stopAsTimeout()
-      else stopGroup()
+      if (isTimeoutReason(args.signal.reason)) {
+        clearTimeout(deadlineTimer)
+        stopAsTimeout()
+      } else stopGroup()
     }
     if (args.signal.aborted) onAbort()
     else args.signal.addEventListener("abort", onAbort, { once: true })
 
-    const deadlineTimer = setTimeout(stopAsTimeout, args.deadlineMs)
-    deadlineTimer.unref()
+    deadlineTimer = setTimeout(stopAsTimeout, args.deadlineMs)
 
     const finish = (outcome: { exitCode: number } | { error: Error }): void => {
       if (settled) return

@@ -179,14 +179,22 @@ export function applyMapping(
  *  with its own stop of the work — a CLI driver stops the process tree and reports the
  *  timeout with the child's last words, which is the answer the caller should see.
  *  Past that grace the generic error below is the answer, so a provider that never
- *  looks at its signal cannot hold the caller past the ceiling. */
-const DEADLINE_STOP_GRACE_MS = 2_000
+ *  looks at its signal cannot hold the caller past the ceiling.
+ *
+ *  It sits above a CLI driver's own worst case — SIGTERM at the deadline, SIGKILL for a
+ *  child that traps it after 2 s, and its report right there (4 s) — or the generic
+ *  error would win the race against the descriptive one for exactly those children. */
+const DEADLINE_STOP_GRACE_MS = 4_000
 
 /**
  * Run one dispatch under the call's ceiling. The ceiling is enforced here, not only
  * on the provider's word: an abort is advisory (nothing forces a provider to look at
  * its signal), so the caller's wait is bounded by a race that ends with an error
  * naming the tool and saying the call timed out (AIP-53 "Call timeout", §3).
+ *
+ * The timers stay ref'd on purpose: the caller is awaiting this, so the ceiling must
+ * still fire on a process that holds no other handle — an unref'd one would let it
+ * exit instead of surfacing the timeout.
  */
 async function runWithTimeout<T>(
   args: { toolId: string; timeoutMs: number; parentSignal: AbortSignal },
@@ -207,28 +215,25 @@ async function runWithTimeout<T>(
   work.catch(() => {})
 
   let timer: ReturnType<typeof setTimeout> | undefined
+  let graceTimer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort(timeoutError())
+      // The provider's own stop, when it has one, is the better answer — give it the
+      // grace, and drop the timer the moment it speaks so nothing outlives the call.
       const settled = work.then(() => undefined, () => undefined)
-      void Promise.race([settled, sleep(DEADLINE_STOP_GRACE_MS)]).then(() => reject(timeoutError()))
+      void settled.then(() => clearTimeout(graceTimer))
+      graceTimer = setTimeout(() => reject(timeoutError()), DEADLINE_STOP_GRACE_MS)
     }, timeoutMs)
-    timer.unref?.()
   })
 
   try {
     return await Promise.race([work, deadline])
   } finally {
     clearTimeout(timer)
+    clearTimeout(graceTimer)
     parentSignal.removeEventListener("abort", onParentAbort)
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => {
-    const timer = setTimeout(resolve, ms)
-    timer.unref?.()
-  })
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

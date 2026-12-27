@@ -7,7 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtempSync, rmSync, existsSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -79,6 +79,31 @@ describe("defineCliDriver — the call's ceiling", () => {
 
     await new Promise(resolve => setTimeout(resolve, 2_500))
     expect(existsSync(marker)).toBe(false)
+  }, 20_000)
+
+  it("keeps its own diagnostic for a child that traps SIGTERM, and still kills it", async () => {
+    const pidFile = join(dir, "child.pid")
+    // `runTool` arms the same ceiling and aborts first; the child ignores SIGTERM, so
+    // only SIGKILL stops it. What the caller must read is still the driver's report:
+    // the tool, the delay and the child's last words — not the generic bound.
+    const script = `
+      require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+      process.on("SIGTERM", () => {})
+      process.stderr.write("ignoring SIGTERM\\n")
+      setTimeout(() => {}, 60000)
+    `
+    const started = Date.now()
+    const failure = await runTool({ tool: tool("run-tool", 300), candidates: [driver(script)], input: {} }).catch(
+      (err: Error) => err,
+    )
+    expect((failure as Error & { code?: string }).code).toBe("timeout")
+    expect((failure as Error).message).toContain("tool 'run-tool' timed out after 300 ms")
+    expect((failure as Error).message).toContain("ignoring SIGTERM")
+    expect(Date.now() - started).toBeLessThan(3_500)
+
+    const pid = Number(readFileSync(pidFile, "utf8"))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(() => process.kill(pid, 0)).toThrow()
   }, 20_000)
 
   it("does not cut a tool that declares a longer ceiling", async () => {

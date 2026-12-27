@@ -67,10 +67,19 @@ export async function runBundledAppTool(
   try {
     const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
     const bindings = approvalContext?.installed && await resolveToolBindings(approvalContext.installed, toolId)
+    // The ceiling this call really runs under, decided before anything is minted: a call
+    // that may detach becomes a tool job (`withToolDetach`) whose work goes on after the
+    // caller stops waiting, so the contract's own ceiling — meant for a call somebody is
+    // waiting on — must not cut it. Same raise the imported-tool proxy applies to a
+    // detachable call. The call token takes it too, or it would expire (and refuse the
+    // tool's own app calls) while the tool is still working.
+    const timeoutMs = currentDetachContext() !== undefined
+      ? Math.max(bundledTool.timeoutMs, DETACHABLE_CALL_TIMEOUT_MS)
+      : undefined
     // A call token goes only to a tool whose driver asks for it by name; it dies with the call, however the call ends.
     const declared = appManifestOf(approvalContext?.installed)
     const call = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV) && !(callerSessionId !== undefined && revokedSince(callerSessionId, mark))
-      ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(declared ? { declared } : {}), launchers: currentRunLaunchers()?.map(({ gone: _gone, ...l }) => l) })
+      ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: timeoutMs ?? bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(declared ? { declared } : {}), launchers: currentRunLaunchers()?.map(({ gone: _gone, ...l }) => l) })
       : undefined
     // Retired while the manifest or the approval was awaited: no token, so nothing could consume what was held.
     if (call === undefined && held !== undefined) throw new Error("the session ended; tool was not executed")
@@ -87,13 +96,6 @@ export async function runBundledAppTool(
       const inputCheck = validateInput(bundledTool, args)
       if (!inputCheck.ok) throw new ToolError(inputCheck.error)
       started = true
-      // A call that may detach becomes a tool job (`withToolDetach`): its work goes on
-      // after the caller stops waiting, so the contract's own ceiling — meant for a
-      // call somebody is waiting on — must not cut it. Same raise the imported-tool
-      // proxy applies to a detachable call.
-      const timeoutMs = currentDetachContext() !== undefined
-        ? Math.max(bundledTool.timeoutMs, DETACHABLE_CALL_TIMEOUT_MS)
-        : undefined
       const output = await runTool({
         tool: bundledTool,
         candidates: bundled.drivers,
