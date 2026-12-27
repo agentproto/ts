@@ -10,7 +10,7 @@
 import { OWNER_KEY_HEADER } from "./header.js"
 
 /** The one tool-name shape that may be retried once after a 429: a read. A write is never sent twice. */
-const READ_NAME = String.raw`^(get|list|read|search|find|status|show|view|fetch|count|query)([_.:-]|$)|[_.:-](get|list|read|status|search)$`
+const READ_NAME = String.raw`^(?!.*[_.:-](and|or|then)[_.:-])(?:(?:get|list|read|search|find|status|show|view|fetch|count|query)(?:[_.:-]|$)|.*[_.:-](?:get|list|read|status|search)$)`
 
 export const OWNER_BRIDGE_SOURCE = String.raw`
   var fr = false, NOTES = null;
@@ -58,7 +58,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       noteTimer = setTimeout(close, 8000);
     } catch (e) { noteHost = null; }
   }
-  var inChat = function () { return !!(window.TelegramWebviewProxy || (window.external && typeof window.external.notify === "function")); };
+  var inChat = function () { return !!(window.TelegramWebviewProxy || (window.external && typeof window.external.notify === "function") || (window.parent && window.parent !== window)); };
   // A page reloaded inside a chat window has no key by design: a refused call there says how to get back in.
   function ownerHint(status) { if ((status === 401 || status === 403) && inChat()) ownerNotice("reopen", Date.now()); }
 
@@ -94,6 +94,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     };
     var keyUrl = null;
     try { var ku = new URL(toolTarget, location.href); if (ku.origin === location.origin && /tool-call$/.test(ku.pathname)) { ku.pathname = ku.pathname.replace(/tool-call$/, "open/telegram/key"); keyUrl = ku.href; } } catch (e) {}
+    if (!keyUrl) { failure = "bad_target"; ownerNotice("reopen", Date.now()); }
     var ready = (keyUrl ? fetch(keyUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: code }), redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" })
       .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b || {} }; }, function () { return { s: r.status, b: {} }; }); })
       .then(function (o) {
@@ -162,12 +163,15 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     };
     var send = function (type, data) {
       // Same shape as the client's own script: an event with no data carries an empty string.
+      // True when a channel took the event.
       var d = data === undefined ? "" : data;
       try {
         if (window.TelegramWebviewProxy && typeof window.TelegramWebviewProxy.postEvent === "function") window.TelegramWebviewProxy.postEvent(type, JSON.stringify(d));
         else if (window.external && typeof window.external.notify === "function") window.external.notify(JSON.stringify({ eventType: type, eventData: d }));
         else if (window.parent && window.parent !== window) ORIGINS.forEach(function (o) { window.parent.postMessage(JSON.stringify({ eventType: type, eventData: d }), o); });
-      } catch (e) {}
+        else return false;
+        return true;
+      } catch (e) { return false; }
     };
     var root = document.documentElement;
     // A data attribute an app MAY use; nothing is repainted and no color-scheme is set.
@@ -242,12 +246,12 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       var u;
       try { u = new URL(raw, location.href); } catch (e) { return false; }
       if ((u.protocol !== "http:" && u.protocol !== "https:") || u.origin === location.origin) return false;
-      if (u.protocol === "https:" && u.hostname === "t.me") send("web_app_open_tg_link", { path_full: u.pathname + u.search });
-      else send("web_app_open_link", { url: u.href });
-      return true;
+      // Only when the client knows the event and a channel took it; otherwise the browser does what it does.
+      if (!atLeast("6.1")) return false;
+      return u.protocol === "https:" && u.hostname === "t.me" ? send("web_app_open_tg_link", { path_full: u.pathname + u.search }) : send("web_app_open_link", { url: u.href });
     };
     document.addEventListener("click", function (ev) {
-      if (ev.defaultPrevented || ev.button > 0) return;
+      if (ev.defaultPrevented || ev.button > 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
       var n = ev.target;
       while (n && n.nodeType === 1 && !(n.tagName === "A" && n.hasAttribute("href"))) n = n.parentNode;
       if (n && n.nodeType === 1 && outside(n.href)) ev.preventDefault();

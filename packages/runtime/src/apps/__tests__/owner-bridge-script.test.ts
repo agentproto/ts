@@ -26,7 +26,7 @@ function el(): any {
   return e
 }
 
-function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean } = {}) {
+function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean; toolTarget?: string } = {}) {
   const seen: Seen[] = []
   const replies = [...(opts.replies ?? [])]
   let releaseExchange: (() => void) | undefined
@@ -78,6 +78,7 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
     json: () => Promise.resolve(r.body ?? {}),
   })
   let js = STANDALONE_REST_BRIDGE_SCRIPT.replace("<script>", "").replace("</script>", "")
+  if (opts.toolTarget) js = js.replace('var toolTarget = "./tool-call";', `var toolTarget = ${JSON.stringify(opts.toolTarget)};`)
   if (opts.operator) js = js.replace("/* app operator */ false", "true")
   runInNewContext(js, sandbox)
   const fire = (n: string, e: any = {}) => (listeners[n] ?? []).forEach(f => f(e))
@@ -164,6 +165,31 @@ describe("owner code in the address", () => {
     await expect(conn.callTool("list_things", {})).rejects.toMatchObject({ code: "owner_access_withdrawn" })
     expect(h.notice()!.text).toBe("This account no longer has access.")
     expect(h.seen).toHaveLength(1)
+  })
+})
+
+describe("other cases of the key exchange and the retry", () => {
+  it("rejects visibly when the key route cannot be derived from a custom tool target", async () => {
+    const h = load({ hash: hashOf(), toolTarget: "./other" })
+    await expect((await h.conn()).callTool("list_things", {})).rejects.toMatchObject({ code: "bad_target" })
+    expect(h.seen).toHaveLength(0)
+    expect(h.notice()!.text).toBe("Open the app again from the chat.")
+  })
+
+  it("hints to open again inside a web frame too", async () => {
+    const h = load({ proxy: false, replies: [{ status: 401, body: { error: "unauthorized" } }] })
+    h.win.parent = {}
+    await expect((await h.conn()).callTool("t", {})).rejects.toThrow("unauthorized")
+    expect(h.notice()!.text).toBe("Open the app again from the chat.")
+  })
+
+  it("does not retry a name that reads and writes", async () => {
+    const limited: Reply = { status: 429, body: { error: "rate_limited" } }
+    for (const name of ["get_or_create", "search_and_replace", "read_and_ack"]) {
+      const h = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, limited, limited] })
+      await expect((await h.conn()).callTool(name, {})).rejects.toMatchObject({ code: "rate_limited" })
+      expect(toolCalls(h), name).toHaveLength(1)
+    }
   })
 })
 
@@ -512,6 +538,22 @@ describe("links", () => {
       expect(h.click(href).defaultPrevented, href).toBe(false)
     }
     expect(h.click("https://example.com/", { defaultPrevented: true }).defaultPrevented).toBe(true)
+    expect(sent(h)).toEqual([])
+  })
+
+  it("leaves a link to the browser when no channel or no supported version can take it, and a modified click too", async () => {
+    const noChannel = load({ hash: hashOf("&tgVersion=8.0"), proxy: false })
+    expect(noChannel.click("https://example.com/").defaultPrevented).toBe(false)
+    const conn0 = await noChannel.conn()
+    const opened: string[] = []
+    noChannel.win.open = (u: string) => opened.push(u)
+    await conn0.openLink("https://example.com/z")
+    expect(opened).toEqual(["https://example.com/z"])
+    const old = load({ hash: hashOf("&tgVersion=6.0") })
+    expect(old.click("https://example.com/").defaultPrevented).toBe(false)
+    expect(sent(old)).toEqual([])
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    for (const key of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) expect(h.click("https://example.com/", { [key]: true }).defaultPrevented, key).toBe(false)
     expect(sent(h)).toEqual([])
   })
 
