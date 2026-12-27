@@ -194,9 +194,9 @@ export interface SessionSpeed {
 }
 
 /**
- * Cumulative counters a rate is derived from. `session_usage` reads them off a
- * descriptor and the usage rollup sums them over a window — one shape, so both
- * surfaces divide the same way and never average ratios.
+ * Cumulative counters a rate is derived from: one shape, so a caller that holds
+ * a single session's counters and a caller that already summed them over a
+ * window divide the same way and never average ratios.
  */
 export interface SpeedCounters {
   genWallTokens?: number
@@ -208,6 +208,11 @@ export interface SpeedCounters {
   /** Output tokens the text counters were accumulated against — the
    *  denominator of `textCoverage`. */
   tokensOut?: number
+  /** Visible output count (reasoning excluded) when the caller already knows
+   *  it. Wins over deriving it from `tokensOut` and the inclusion flag — the
+   *  usage rollup sums each session's own visible count, so a bucket mixing
+   *  harnesses that disagree on the split still divides correctly. */
+  textTokens?: number
   reasoningTokens?: number
   outputIncludesReasoning?: boolean
   /** Turn time over the same window — the denominator of `genShare`. */
@@ -384,8 +389,8 @@ function share(part: number | undefined, whole: number | undefined): number | un
 
 /**
  * Turn cumulative timing counters into the throughput block. The one place
- * that divides tokens by wall time — `session_usage` hands it a descriptor,
- * the usage rollup hands it a window's sums, so both agree by construction.
+ * that divides tokens by wall time, so a session's counters and a window's
+ * sums agree by construction.
  *
  * Returns `undefined` when nothing was measured: a rate needs both its tokens
  * and its wall, and a wall with no tokens behind it is an empty measurement,
@@ -398,8 +403,12 @@ export function speedFromCounters(c: SpeedCounters): SessionSpeed | undefined {
   const genShare = share(c.genWallMs, c.durationMs)
   // Visible-output denominator: reasoning is inside `tokensOut` for providers
   // that bill it as output (see `projectOutputComposition`), so coverage has to
-  // take it back out before dividing.
-  const textCoverage = share(c.textWallTokens, projectOutputComposition(c).textTokens)
+  // take it back out before dividing. A caller that already summed each
+  // session's own visible count passes it straight in.
+  const textCoverage = share(
+    c.textWallTokens,
+    c.textTokens ?? projectOutputComposition(c).textTokens,
+  )
   const reasoningCoverage = share(c.reasoningWallTokens, c.reasoningTokens)
   const speed: SessionSpeed = {
     ...(outputTokensPerSec !== undefined ? { outputTokensPerSec } : {}),

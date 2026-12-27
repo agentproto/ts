@@ -31,12 +31,15 @@
  *  4. The rollup is a priced ESTIMATE, tagged `basis: "local-estimate"`.
  */
 
-// Type-only imports — this module stays pure (the imports are erased at
-// compile). `remaining`/`credits` on a `byProfile` entry are set exclusively by
-// the impure enrichment surface layer, never by `rollupUsage` here.
+// Type-only imports keep this module free of side effects, and so does the one
+// value import below. `remaining`/`credits` on a `byProfile` entry are set exclusively by
+// the impure enrichment surface layer, never by `rollupUsage` here. The one
+// value import is the rate math: it lives beside the descriptor projection so
+// a window and a session divide tokens by wall time the same way.
 import type { RemainingQuota } from "./remaining-quota.js"
 import type { AccountCredits } from "./credits.js"
 import type { UsageJournalHealth } from "./usage-journal.js"
+import { speedFromCounters, type SessionSpeed, type SpeedCounters } from "./usage.js"
 
 /** A single durable `usage_snapshot` record, projected to the fields the
  *  rollup needs. `source` decides priced vs unpriced (see pin 2). Cost/token
@@ -110,30 +113,81 @@ export interface UsageBucket {
   reasoningTokens?: number
 }
 
+/** A bucket plus the window's measured throughput. `speed` is absent when none
+ *  of the bucket's sessions reported timing counters — a bucket of untimed
+ *  sessions has no rate, and must not read as 0 tokens/s. */
+export type UsageBucketEntry = UsageBucket & { speed?: SessionSpeed }
+
+/**
+ * The timing counters a window sums before dividing: cumulative like the token
+ * counters, so a bucket's rate is the sum of its sessions' tokens over the sum
+ * of their wall time — never an average of their rates.
+ *
+ * `visibleTokens` is each contributing session's OWN visible-output count, so a
+ * bucket mixing harnesses that disagree on whether reasoning sits inside the
+ * output count still has an exact coverage denominator.
+ */
+interface SpeedSums {
+  genWallTokens: number
+  genWallMs: number
+  textWallTokens: number
+  textWallMs: number
+  reasoningWallTokens: number
+  reasoningWallMs: number
+  visibleTokens: number
+  reasoningTokens: number
+}
+
+const SPEED_SUM_KEYS = [
+  "genWallTokens",
+  "genWallMs",
+  "textWallTokens",
+  "textWallMs",
+  "reasoningWallTokens",
+  "reasoningWallMs",
+  "visibleTokens",
+  "reasoningTokens",
+] as const satisfies readonly (keyof SpeedSums)[]
+
+/** Add one session's window counters to a group's. */
+function addSpeedSums(target: SpeedSums, add: SpeedSums): void {
+  for (const k of SPEED_SUM_KEYS) target[k] += add[k]
+}
+
+/** Add to the sums kept under `key`, creating them on first sight. */
+function addSpeedSumsFor(groups: Map<string, SpeedSums>, key: string, sums: SpeedSums): void {
+  const held = groups.get(key)
+  if (held === undefined) {
+    groups.set(key, { ...sums })
+    return
+  }
+  addSpeedSums(held, sums)
+}
+
 export interface UsageRollup {
   window: string
   windowMs: number
   basis: "local-estimate"
   now: string
   windowStart: string
-  total: UsageBucket
+  total: UsageBucketEntry
   /** Per-profile spend. The optional `remaining`/`credits` are populated ONLY
    *  by the best-effort enrichment surface layer
    *  (`enrichWithRemainingQuota` / `enrichWithAccountCredits`) — the pure
    *  `rollupUsage` below never sets either. */
   byProfile: Array<
-    { profileRef: string } & UsageBucket & {
+    { profileRef: string } & UsageBucketEntry & {
         remaining?: RemainingQuota
         credits?: AccountCredits
       }
   >
-  byModel: Array<{ model: string } & UsageBucket>
-  byHarness: Array<{ harness: string } & UsageBucket>
-  byType: Array<{ type: SessionType } & UsageBucket>
+  byModel: Array<{ model: string } & UsageBucketEntry>
+  byHarness: Array<{ harness: string } & UsageBucketEntry>
+  byType: Array<{ type: SessionType } & UsageBucketEntry>
   /** Per-UTC-calendar-day spend, present ONLY when `rollupUsage` was called
    *  with `byDay: true`. Sparse (days with no snapshot are absent) and sorted
    *  by `day` ascending. `day` is `YYYY-MM-DD` in UTC. */
-  byDay?: Array<{ day: string } & UsageBucket>
+  byDay?: Array<{ day: string } & UsageBucketEntry>
   sessionsConsidered: number
   /** How the usage JOURNAL is doing, attached by the impure surface layer —
    *  the pure `rollupUsage` never sets it, and a healthy journal is not
@@ -305,6 +359,88 @@ function utcDay(tsMs: number): string {
   return new Date(tsMs).toISOString().slice(0, 10)
 }
 
+/** The counters a rate divides, in the shape the rate math takes. `textTokens`
+ *  is the group's summed visible-output count (see {@link SpeedSums}). */
+function asSpeedCounters(sums: SpeedSums): SpeedCounters {
+  return {
+    genWallTokens: sums.genWallTokens,
+    genWallMs: sums.genWallMs,
+    textWallTokens: sums.textWallTokens,
+    textWallMs: sums.textWallMs,
+    reasoningWallTokens: sums.reasoningWallTokens,
+    reasoningWallMs: sums.reasoningWallMs,
+    textTokens: sums.visibleTokens,
+    reasoningTokens: sums.reasoningTokens,
+  }
+}
+
+/** The {@link SpeedSums} counters a snapshot records directly (everything but
+ *  the derived visible-output count). */
+type SpeedCounterKey =
+  | "genWallTokens"
+  | "genWallMs"
+  | "textWallTokens"
+  | "textWallMs"
+  | "reasoningWallTokens"
+  | "reasoningWallMs"
+  | "reasoningTokens"
+
+/**
+ * A bucket's window timing counters, or undefined when its session reports
+ * none. Same cumulative arithmetic as {@link windowBucket}: latest minus the
+ * last snapshot before the window, negatives clamped to 0.
+ *
+ * The visible-output count comes from the snapshot's own `textTokens` when the
+ * writer recorded it — the canonical figure, already computed with that
+ * session's inclusion flag at write time. Only a snapshot that predates the
+ * field falls back to deriving it here, from the same session's counters, so
+ * summing it across sessions never mixes two conventions.
+ */
+function windowSpeedSums(
+  latest: UsageSnapshotRecord,
+  baseline: UsageSnapshotRecord | undefined,
+): SpeedSums | undefined {
+  const delta = (k: SpeedCounterKey): number =>
+    Math.max(0, num(latest[k]) - num(baseline?.[k]))
+  const sums: SpeedSums = {
+    genWallTokens: delta("genWallTokens"),
+    genWallMs: delta("genWallMs"),
+    textWallTokens: delta("textWallTokens"),
+    textWallMs: delta("textWallMs"),
+    reasoningWallTokens: delta("reasoningWallTokens"),
+    reasoningWallMs: delta("reasoningWallMs"),
+    visibleTokens: 0,
+    reasoningTokens: delta("reasoningTokens"),
+  }
+  // Nothing was timed in this window: no rate to contribute (and no zero to
+  // average in).
+  if (sums.genWallMs === 0 && sums.textWallMs === 0 && sums.reasoningWallMs === 0) {
+    return undefined
+  }
+  if (latest.textTokens !== undefined) {
+    sums.visibleTokens = Math.max(0, latest.textTokens - num(baseline?.textTokens))
+    return sums
+  }
+  // Older snapshot without `textTokens`: derive it the way the writer would.
+  const outputDelta = Math.max(0, num(latest.tokensOut) - num(baseline?.tokensOut))
+  if (latest.outputIncludesReasoning === false) {
+    sums.visibleTokens = outputDelta
+  } else if (latest.outputIncludesReasoning === true && latest.reasoningTokens !== undefined) {
+    sums.visibleTokens = Math.max(0, outputDelta - sums.reasoningTokens)
+  }
+  return sums
+}
+
+/** A grouped bucket with its throughput block attached, when it has one. */
+function withSpeed<T extends UsageBucket>(
+  entry: T,
+  sums: SpeedSums | undefined,
+): T & { speed?: SessionSpeed } {
+  if (sums === undefined) return entry
+  const speed = speedFromCounters(asSpeedCounters(sums))
+  return speed !== undefined ? { ...entry, speed } : entry
+}
+
 /**
  * Roll up per-session cumulative snapshots into a windowed spend estimate.
  *
@@ -335,6 +471,15 @@ export function rollupUsage(
   const byHarnessEntries: Array<{ key: string; bucket: UsageBucket }> = []
   const byTypeEntries: Array<{ key: string; bucket: UsageBucket }> = []
   const byDayEntries: Array<{ key: string; bucket: UsageBucket }> = []
+  // Timing counters, summed per bucket key. They travel beside the buckets
+  // because a rate is a quotient of sums: the groups have to be added up
+  // before anything is divided, so they cannot ride inside a summable bucket.
+  let totalSums: SpeedSums | undefined
+  const profileSums = new Map<string, SpeedSums>()
+  const modelSums = new Map<string, SpeedSums>()
+  const harnessSums = new Map<string, SpeedSums>()
+  const typeSums = new Map<string, SpeedSums>()
+  const daySums = new Map<string, SpeedSums>()
   let sessionsConsidered = 0
 
   for (const session of sessions) {
@@ -357,6 +502,15 @@ export function rollupUsage(
     const baseline = beforeWindow[beforeWindow.length - 1]?.s
 
     const bucket = windowBucket(latest, baseline)
+    const sums = windowSpeedSums(latest, baseline)
+    if (sums !== undefined) {
+      if (totalSums === undefined) totalSums = { ...sums }
+      else addSpeedSums(totalSums, sums)
+      addSpeedSumsFor(profileSums, session.profileRef ?? "unknown", sums)
+      addSpeedSumsFor(harnessSums, session.harness ?? "unknown", sums)
+      addSpeedSumsFor(modelSums, latest.model ?? "unknown", sums)
+      addSpeedSumsFor(typeSums, session.type ?? "local", sums)
+    }
 
     if (opts.byDay) {
       // Walk the in-window snapshots once, closing a day each time the UTC
@@ -369,7 +523,10 @@ export function rollupUsage(
         const cur = inWindow[i]!
         const next = inWindow[i + 1]
         if (next && utcDay(next.tsMs) === utcDay(cur.tsMs)) continue
-        byDayEntries.push({ key: utcDay(cur.tsMs), bucket: windowBucket(cur.s, prev) })
+        const day = utcDay(cur.tsMs)
+        byDayEntries.push({ key: day, bucket: windowBucket(cur.s, prev) })
+        const dayWindowSums = windowSpeedSums(cur.s, prev)
+        if (dayWindowSums !== undefined) addSpeedSumsFor(daySums, day, dayWindowSums)
         prev = cur.s
       }
     }
@@ -387,13 +544,25 @@ export function rollupUsage(
     basis: "local-estimate",
     now: new Date(nowMs).toISOString(),
     windowStart: new Date(windowStartMs).toISOString(),
-    total,
-    byProfile: groupBy(byProfileEntries, "profileRef"),
-    byModel: groupBy(byModelEntries, "model"),
-    byHarness: groupBy(byHarnessEntries, "harness"),
-    byType: groupBy(byTypeEntries, "type") as Array<{ type: SessionType } & UsageBucket>,
+    total: withSpeed(total, totalSums),
+    byProfile: groupBy(byProfileEntries, "profileRef").map(entry =>
+      withSpeed(entry, profileSums.get(entry.profileRef)),
+    ),
+    byModel: groupBy(byModelEntries, "model").map(entry =>
+      withSpeed(entry, modelSums.get(entry.model)),
+    ),
+    byHarness: groupBy(byHarnessEntries, "harness").map(entry =>
+      withSpeed(entry, harnessSums.get(entry.harness)),
+    ),
+    byType: (groupBy(byTypeEntries, "type") as Array<{ type: SessionType } & UsageBucket>).map(
+      entry => withSpeed(entry, typeSums.get(entry.type)),
+    ),
     ...(opts.byDay
-      ? { byDay: groupBy(byDayEntries, "day").sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)) }
+      ? {
+          byDay: groupBy(byDayEntries, "day")
+            .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
+            .map(entry => withSpeed(entry, daySums.get(entry.day))),
+        }
       : {}),
     sessionsConsidered,
   }

@@ -1279,7 +1279,7 @@ export { deriveSessionType, parseWindow, rollupUsage, type SessionType, type Ses
 export type {
   UsageSnapshotRecord,
   SessionSnapshots,
-  UsageBucket,
+  UsageBucket, UsageBucketEntry,
   UsageRollup,
 } from "./accounts/usage-rollup.js"
 export { projectRemoteUsage } from "./sandbox/usage.js"
