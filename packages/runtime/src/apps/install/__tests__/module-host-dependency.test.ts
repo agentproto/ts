@@ -19,7 +19,7 @@ describe("the install plan counts a module's host as a dependency", () => {
     const d = await appMd(['requires:', '  apps:', '    - id: "@acme/studio"', '      version: "^1"', '      optional: true', 'moduleOf:', '  - app: "@acme/studio"', '    slot: video-type', '    descriptor: .agentproto/t.yaml', '    roles: { projects: p }'].join("\n"))
     const req = await readLocalRequirements(d)
     expect(req).toMatchObject({ dependencies: [{ id: "@acme/studio", version: "^1" }] })
-    expect((req as { dependencies: object[] }).dependencies[0]).not.toHaveProperty("optional")
+    expect((req as unknown as { dependencies: object[] }).dependencies[0]).not.toHaveProperty("optional")
   })
 
   it("an optional dependency that is not a host stays optional, and a moduleOf host missing from requires.apps is added", async () => {
