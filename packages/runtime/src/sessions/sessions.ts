@@ -77,6 +77,7 @@ import { deriveSessionTitle, MAX_LENGTH as TITLE_MAX_LENGTH } from "./title.js"
 import { mintSlug, resolveSessionRef } from "./ref.js"
 import { planSlugRename, reclaimDeadSlug } from "./slug-rename.js"
 import { AutonomousReopenHold } from "./autonomous-reopen-hold.js"
+import { AUTONOMOUS_WORK_KINDS, autonomousSilenceCloseReason, newAutonomousTurnState, noteAutonomousTurnEvent, type AutonomousTurnState } from "./autonomous-turn.js"
 import { regenerateActivitySummary, type SessionActivitySummary } from "./activity.js"
 import type {
   AuthMethod,
@@ -702,16 +703,7 @@ interface SessionRuntime {
    *  reply issued right after the ack can beat it to disk. In-memory only —
    *  after a restart the transcript is flushed and is the source. */
   recentlyReceived?: SessionMessage[]
-  autonomousTurn?: {
-    /** Tool calls announced and not yet resulted — synthesized at close,
-     *  and the silence-close fallback holds off while any are open. */
-    pendingToolCallIds: Set<string>
-    /** True when the newest out-of-turn work event was non-empty assistant
-     *  text: a silent stop then is the harness omitting its closing cost
-     *  frame, not a stalled turn. */
-    lastEventWasText?: boolean
-    silenceTimer?: ReturnType<typeof setTimeout>
-  }
+  autonomousTurn?: AutonomousTurnState
   /** Background tasks that settled while the session was idle, awaiting
    *  either the agent's own wake-up or the registry's wake prompt when
    *  `timer` fires — see `SessionsRegistryOptions.backgroundTaskWake`. */
@@ -7020,16 +7012,6 @@ export function createSessionsRegistry(opts?: {
   /** The same fallback while a tool call is still open — generous, since a
    *  foreground command inside the cycle can legitimately run for minutes. */
   const AUTONOMOUS_SILENCE_CLOSE_WITH_TOOLS_MS = 30 * 60_000
-  /** Out-of-turn event kinds that mean the model is actually working. Task
-   *  lifecycle, usage and capability metadata alone do not open a turn. */
-  const AUTONOMOUS_WORK_KINDS = new Set([
-    "text-delta",
-    "thought",
-    "tool-call",
-    "tool-result",
-    "plan",
-    "agent-prompt",
-  ])
   const autonomousReopenHold = new AutonomousReopenHold()
 
   /** Mirror one `background-task` lifecycle edge onto the descriptor, the
@@ -7154,7 +7136,7 @@ export function createSessionsRegistry(opts?: {
   const beginAutonomousTurn = (rt: SessionRuntime): void => {
     // It woke itself — the registry's fallback wake is moot.
     const settled = takeBackgroundTaskWake(rt)
-    rt.autonomousTurn = { pendingToolCallIds: new Set(), lastEventWasText: false }
+    rt.autonomousTurn = newAutonomousTurnState()
     rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true
@@ -7248,18 +7230,7 @@ export function createSessionsRegistry(opts?: {
     if (!auto) return
     if (auto.silenceTimer) clearTimeout(auto.silenceTimer)
     auto.silenceTimer = setTimeout(
-      () => {
-        // Some harnesses omit the closing cost frame on an autonomous wake,
-        // leaving the agent's final text as the last thing on the wire. A
-        // silent stop after text, with no tool call left open, is a normal
-        // completion — reserve `watchdog-timeout` for an open tool call or a
-        // turn whose last work frame was not assistant text.
-        const reason =
-          auto.pendingToolCallIds.size === 0 && auto.lastEventWasText === true
-            ? "completed"
-            : "watchdog-timeout"
-        endAutonomousTurn(rt, reason)
-      },
+      () => endAutonomousTurn(rt, autonomousSilenceCloseReason(auto)),
       auto.pendingToolCallIds.size > 0
         ? AUTONOMOUS_SILENCE_CLOSE_WITH_TOOLS_MS
         : AUTONOMOUS_SILENCE_CLOSE_MS
@@ -7280,17 +7251,7 @@ export function createSessionsRegistry(opts?: {
       beginAutonomousTurn(rt)
     }
     const auto = rt.autonomousTurn
-    if (auto && evt.toolCallId) {
-      if (evt.kind === "tool-call") auto.pendingToolCallIds.add(evt.toolCallId)
-      else if (evt.kind === "tool-result") auto.pendingToolCallIds.delete(evt.toolCallId)
-    }
-    if (auto) {
-      if (evt.kind === "text-delta") {
-        if (evt.text?.trim()) auto.lastEventWasText = true
-      } else if (AUTONOMOUS_WORK_KINDS.has(evt.kind)) {
-        auto.lastEventWasText = false
-      }
-    }
+    if (auto) noteAutonomousTurnEvent(auto, evt)
     transcriptWriter.recordEvent(rt.desc.id, evt)
     projectEvent(rt, evt)
     if (!auto) return
