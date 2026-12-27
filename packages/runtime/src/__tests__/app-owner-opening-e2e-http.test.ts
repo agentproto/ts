@@ -275,12 +275,20 @@ describe("AIP-53 owner opening, end to end", () => {
         expect(c.init.headers["x-agentproto-owner-key"]).toBe(key)
         expect(c.init.redirect).toBe("error")
       }
+      // The one request that holds the code is the exchange, by design: in its body, not in its url or headers. No other request holds it anywhere.
+      const [exchange, ...rest] = page.seen
+      expect(JSON.parse(exchange!.init.body)).toEqual({ code: decodeURIComponent(code) })
+      expect(exchange!.url).not.toContain(code)
+      expect(JSON.stringify(exchange!.init.headers ?? {})).not.toContain(code)
+      expect(JSON.stringify(exchange!.init.headers ?? {})).not.toContain(key)
       for (const s of page.seen) {
         expect(s.url).not.toContain(key)
-        expect(s.url).not.toContain(code)
         expect(s.init.body ?? "").not.toContain(key)
+      }
+      for (const s of rest) {
+        expect(s.url).not.toContain(code)
         expect(s.init.body ?? "").not.toContain(code)
-        if (!s.url.endsWith("/tool-call")) expect(JSON.stringify(s.init.headers ?? {})).not.toContain(key)
+        expect(JSON.stringify(s.init.headers ?? {})).not.toContain(code)
       }
       expect(page.loc.hash).not.toContain("ownerCode")
       expect(JSON.stringify(page.replaced)).not.toContain(code)
