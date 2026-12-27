@@ -41,6 +41,43 @@ DRIVER.md's `metadata.cli.cwd` overrides it — itself resolved relative to the
 app root, and rejected at load time if it would resolve outside the app
 root.
 
+## Absent inputs and optional flags
+
+A whole `${input.X}` (or `${secrets.X}`) argv element whose value is
+`undefined` is dropped from `argv` — the array simply comes out one element
+shorter. The flag next to it is a plain literal of your template, so it stays
+put: `["--limit", "${input.limit}"]` with no `limit` expands to `["--limit"]`,
+and the binary then rejects the call with a flag that has no argument.
+
+That is deliberate: expanding to the string `"undefined"` would be worse, and
+a trailing positional argument has nothing to drop alongside it. It is also
+why the filters exist — use them for anything a caller may omit:
+
+| Filter | Value set | Value `undefined` / `null` | Other falsy (`0`, `""`, `false`) |
+| --- | --- | --- | --- |
+| `${input.X \| optional('--flag', input.X)}` | `["--flag", "value"]` | nothing at all | `["--flag", "0"]` — kept as-is |
+| `${input.X \| flag('--draft')}` | `["--draft"]` | nothing | nothing |
+| `${input.X \| default('main')}` | the value | `["main"]` | `["0"]` — kept as-is |
+
+Only `flag()` treats every falsy value as "skip": `optional()` and
+`default()` fall back on `undefined` and `null` alone, so `0` or `""` reach
+the binary unchanged.
+
+The drop applies to a token that is the **whole** argv element. Inside a mixed
+literal the missing value becomes an empty string instead:
+`"--limit=${input.limit}"` with no `limit` expands to `["--limit="]`, not to
+nothing — so a flag that has to disappear when unset needs to be a token of
+its own, with `optional()`.
+
+```yaml
+metadata:
+  cli:
+    argv:
+      - pr
+      - list
+      - "${input.limit | optional('--limit', input.limit)}"
+```
+
 ## Input on stdin
 
 By default a tool's input reaches the subprocess only through its `argv`
