@@ -13,7 +13,7 @@ import { callTimeoutMsSchema, compactImportedSkillEntry, compactProxyTool } from
 
 /** Registers this family's tools (moved verbatim out of the former single registrar; order is preserved by the caller). */
 export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
-  const { server, registry, mcpProxy, callerScope, callerSessionId, opts, registerPaginatedListTool } = ctx
+  const { server, registry, mcpProxy, callerScope, callerSessionId, registerPaginatedListTool } = ctx
   // ── mcp_import ─────────────────────────────────────────────────
   server.tool(
     "mcp_import",
@@ -368,7 +368,9 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
         ),
     },
     async input => {
-      const callerSession = effectiveCallerSessionId(callerScope, callerSessionId) ?? opts.credentialSessionId
+      // The served extension's caller identity exactly: the request's caller
+      // session, and that session's opt-ins and refusals.
+      const callerSession = effectiveCallerSessionId(callerScope, callerSessionId)
       const row = callerSession === undefined ? undefined : registry.get(callerSession)
       const catalog = createSkillsCatalog({
         callerFilter: aip53SkillFilter,

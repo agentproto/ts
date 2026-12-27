@@ -27,6 +27,7 @@ const NEVER: Readonly<Record<string, string>> = {
   ...each(["user_preset_save", "user_preset_delete", "harness_preset_create", "harness_preset_delete", "harness_preset_set_default"], "changes the settings the user's sessions start with"),
   mcp_import: "connects a server for every session",
   skill_import: "copies a folder of this machine for every session",
+  skill_get: "reads the skill folders of this machine",
   sandbox_exec: "runs a command outside the app's directories, with the daemon's accounts",
   ...each(["review_run", "decision_run_review", "policy_attach", "policy_ack", "llm_endpoint_start", "terminal_start", "terminal_input"], "runs commands outside the app's directories"),
   created_tool_call: "runs a tool outside the app's directories",
