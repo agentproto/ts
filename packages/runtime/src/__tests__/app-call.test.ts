@@ -166,9 +166,29 @@ describe("performAppCall", () => {
     expect(res).toMatchObject({ ok: false, errorCode: "workflow-failed" })
   })
 
-  it("timeout when the run does not finish in time", async () => {
+  it("a bound reached with the run still going returns the run reference, not an error", async () => {
     const r = runner([{ status: "running" }])
     const res = await performAppCall(setup(), { ...call, timeoutMs: 1 }, { workflowRunner: r })
-    expect(res).toMatchObject({ ok: false, errorCode: "timeout" })
+    expect(res).toMatchObject({ ok: true, runId: "run_1", status: "running" })
+    expect(res).not.toHaveProperty("output")
+  })
+
+  it("wait: false returns the run reference at once, without reading the run", async () => {
+    const r = runner([{ status: "done", output: "late" }])
+    const res = await performAppCall(setup(), { ...call, wait: false }, { workflowRunner: r })
+    expect(res).toMatchObject({ ok: true, runId: "run_1", status: "running" })
+    expect(r.status).not.toHaveBeenCalled()
+  })
+
+  it("wait: true behaves as the default", async () => {
+    const r = runner([{ status: "done", output: "ok" }])
+    expect(await performAppCall(setup(), { ...call, wait: true }, { workflowRunner: r })).toMatchObject({ ok: true, output: "ok" })
+  })
+
+  it("wait: false still applies every check before starting a run", async () => {
+    const r = runner([])
+    const res = await performAppCall(setup({ callerWorkflows: [] }), { ...call, wait: false }, { workflowRunner: r })
+    expect(res).toMatchObject({ ok: false, errorCode: "workflow-not-allowed" })
+    expect(r.startFromFile).not.toHaveBeenCalled()
   })
 })

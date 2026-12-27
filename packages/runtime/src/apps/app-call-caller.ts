@@ -152,7 +152,10 @@ export async function appCallVia(input: {
   targetApp: string
   sessions: Pick<SessionsRegistry, "get">
   args: Record<string, unknown>
+  /** The tool the session's refusals are judged for. Default `app_call`. */
+  tool?: string
 }): Promise<{ ok: false; error: string; errorCode: string } | { ok: true; caller: AppCaller; within: <T>(fn: () => Promise<T>) => Promise<T> }> {
+  const tool = input.tool ?? "app_call"
   const runApp = currentRunApp()
   // The setting is read only when the declaration is what decides.
   const mode = input.token === undefined && runApp === undefined ? await configuredAppCallDeclared() : "report"
@@ -169,15 +172,15 @@ export async function appCallVia(input: {
     const copy = [...(caller.launchers ?? []), ...context].find(l => l.sessionId === origin.sessionId)
     originNow = refreshedLauncher(copy ?? { ...launcherOf(input.sessions, origin.sessionId), proved: origin.proved }, input.sessions)
     const now = await launchersNow([originNow])
-    const explicit = toolDenyRefusal(grantsJudgedFor(originNow, "app_call", now.mode), "app_call", origin.sessionId)
-    if (explicit !== undefined) return { ok: false, error: `tool "app_call" is refused to the session that started this run (${origin.sessionId}): ${explicit.reason}`, errorCode: "session-refused" }
+    const explicit = toolDenyRefusal(grantsJudgedFor(originNow, tool, now.mode), tool, origin.sessionId)
+    if (explicit !== undefined) return { ok: false, error: `tool "${tool}" is refused to the session that started this run (${origin.sessionId}): ${explicit.reason}`, errorCode: "session-refused" }
     // The written rules, the requests and the action gate: asked once, for the session as it is now when it is there, and as an unidentified caller when it is gone.
     if (input.sessions.get(origin.sessionId) === undefined) {
-      const gone = await launcherRefusal({ tool: "app_call", args: input.args, launchers: [originNow], sessions: input.sessions })
+      const gone = await launcherRefusal({ tool, args: input.args, launchers: [originNow], sessions: input.sessions })
       if (gone !== undefined) return { ok: false, error: gone, errorCode: "session-refused" }
     } else {
       const refusals = await callerRefusalsNow(input.sessions.get(origin.sessionId)?.toolDenyGrants, input.sessions, origin.sessionId)
-      const refused = await daemonToolRefusalFor({ sessionId: origin.sessionId, denyGrants: refusals.denyGrants, inherited: refusals.inherited }, "app_call", input.args)
+      const refused = await daemonToolRefusalFor({ sessionId: origin.sessionId, denyGrants: refusals.denyGrants, inherited: refusals.inherited }, tool, input.args)
       if (refused !== undefined) return { ok: false, error: refused, errorCode: "session-refused" }
     }
   }
@@ -195,7 +198,7 @@ export async function appCallVia(input: {
   if (origin !== undefined) add({ ...launcherOf(input.sessions, origin.sessionId), proved: origin.proved })
   // The sessions of the run's own context were judged for this call at the door of the step; the others are judged here.
   const judged = behind.filter(l => l.sessionId !== origin?.sessionId && !context.some(c => c.sessionId === l.sessionId))
-  const others = judged.length === 0 ? undefined : await launcherRefusal({ tool: "app_call", args: input.args, launchers: judged, sessions: input.sessions })
+  const others = judged.length === 0 ? undefined : await launcherRefusal({ tool, args: input.args, launchers: judged, sessions: input.sessions })
   if (others !== undefined) return { ok: false, error: others, errorCode: "session-refused" }
   return { ok: true, caller, within: fn => withRunLaunchers(behind, fn) }
 }

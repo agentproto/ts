@@ -22,6 +22,9 @@ export interface NativeToolDeclaration {
  * To declare a tool: add it here, then delete its name from that list.
  */
 export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
+  { name: "app_modules", access: "read" },
+  // `write` is the widest class a role can reach: the entry a role names keeps its own class and its own checks.
+  { name: "app_module_call", access: "write" },
   { name: "app_install_plan", access: "read" },
   // Reachable through `app_tool_call` on purpose: the App Store panel installs through it, and the single-use
   // token the daemon issues for the plan it computed plays the part of the confirmation `app_install` asks for.

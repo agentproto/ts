@@ -24,6 +24,7 @@ export const appToolDoc = defineToolFamilyDoc({
     "Install an app from a local directory, a git repo or a packed `.agentapp` bundle, or browse and update what a catalog offers.",
     "Run an installed app's agents together or one after another and follow or stop the run.",
     "Let one installed app call a workflow another app exposes.",
+    "Read which modules fill an app's slots, or call a role of a module bound to your own app (AIP-53 module slots).",
   ],
   workflow: [
     "Install with `app_install` (or pick an entry from `app_catalog` and pass its `source`); the result carries the `appId`.",
@@ -261,6 +262,33 @@ export const appToolDoc = defineToolFamilyDoc({
       returns: "`appId`, and `services` when background services of the app were stopped.",
       pitfalls: ["Refused while the app is applied to any scope or has a running `app_run`: `app_unapply` and `app_stop` first.", "Not available to a session of an app."],
     },
+    app_modules: {
+      effect: "read",
+      examples: [
+        { label: "Read a host's slots", args: { appId: "@example/studio" }, outcome: "Returns `{appId, slots: [{id, version, modules: [{appId, bound, reason?, detail?}]}]}`: what the host declares and which installed modules fill each slot." },
+        { label: "Read a module's bindings", args: { appId: "@example/promo-videos" }, outcome: "One entry per binding the module declares, its `modules` holding the module itself, so `bound` says whether its own binding holds." },
+      ],
+      returns: "`slots[].modules[].bound`; when false, `reason` (`not-installed`, `version-mismatch`, `slot-unknown`, `descriptor-missing`, `descriptor-invalid`, `role-missing`, `role-undeclared`, `role-kind-mismatch`, `role-access-wider`, `role-not-offered`) and a `detail` sentence naming what failed. `version` is the slot's version, present only when its host is installed and declares the slot.",
+      pitfalls: [
+        "It lists what the host can actually call: a module that is not installed does not appear, and its slot reads as empty, not broken.",
+        "It binds, installs and repairs nothing; the answer is recomputed on every call.",
+      ],
+      aip: [53],
+    },
+    app_module_call: {
+      effect: "external",
+      examples: [
+        { label: "Call a tool role", args: { callerAppId: "@example/studio", appId: "@example/promo-videos", slot: "video-type", role: "projects", input: {} }, outcome: "Runs the one tool the module named for `projects`, as a normal call, and returns its result." },
+        { label: "Start a workflow role", args: { callerAppId: "@example/studio", appId: "@example/promo-videos", slot: "video-type", role: "produce", input: { brief: "launch" }, wait: false }, outcome: "Returns `{ok: true, status: \"running\", runId, durationMs}`; read the run with `workflow_status`." },
+      ],
+      returns: "A tool role returns the tool's own result. A workflow role returns what `app_call` returns (`output` and `runId`, or `status: \"running\"` and `runId`). Refusals carry an `errorCode`: `caller-not-installed`, `module-not-installed`, `not-bound`, `binding-refused` (the message gives the `app_modules` reason), `role-undeclared`, `role-not-filled`, `host-too-old`, `data-unavailable`, plus the caller errors of `app_call`.",
+      pitfalls: [
+        "`appId` names the module and the host is the caller's own app, proved like `app_call` (call token or the workflow the call comes from). A module bound to another app is refused.",
+        "It takes a role, never a tool or workflow id. Only the entry the module named for that role is reached, and it keeps its own access class, approvals and deny and allow lists: a `write` entry needs the same opt-in a direct call needs.",
+        "A role call grants the host's agents nothing beyond that one call.",
+      ],
+      aip: [53],
+    },
     app_call: {
       effect: "external",
       examples: [
@@ -269,13 +297,18 @@ export const appToolDoc = defineToolFamilyDoc({
           args: { callerAppId: "@example/consumer", appId: APP_ID, workflow: "triage", input: { query: "open issues" } },
           outcome: "Runs the workflow like `workflow_run_file` and waits; returns `{ok: true, output, runId, durationMs}`.",
         },
+        {
+          label: "Start a workflow without waiting",
+          args: { callerAppId: "@example/consumer", appId: APP_ID, workflow: "triage", wait: false },
+          outcome: "Returns `{ok: true, status: \"running\", runId, durationMs}` once the run has started; read it with `workflow_status {runId}`, cancel it with `workflow_cancel`.",
+        },
       ],
-      returns: "`output` of the workflow and its `runId`; failures carry an `errorCode` (`token-invalid`, `caller-mismatch`, `caller-missing`, `declaration-refused`, `not-declared`, `workflow-not-allowed`, `version-mismatch`, `host-too-old` (the provider needs a newer agentproto), `timeout`, `data-unavailable`, `data-missing`, ...).",
+      returns: "`output` of the workflow and its `runId`, or `status: \"running\"` and the `runId` when `wait` is false or the wait bound was reached first; failures carry an `errorCode` (`token-invalid`, `caller-mismatch`, `caller-missing`, `declaration-refused`, `not-declared`, `workflow-not-allowed`, `version-mismatch`, `host-too-old` (the provider needs a newer agentproto), `data-unavailable`, `data-missing`, ...).",
       pitfalls: [
         "The caller must list the provider in `requires.apps` with the workflow in its allowlist, and the provider must list it in `exposes.workflows`.",
         "The calling app is proved by the call token the daemon gave the app's tool (send it in the `x-agentproto-app-call` header of the `/mcp` request; `callerAppId` is then optional and a different value is refused), or by the workflow the call comes from. A token that is not valid is refused, never read as no token. Without either, `callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`.",
         "The session behind a token stays behind the run the call starts: its explicit refusals and the rules written for it judge the provider's tools as if it called them. The provider's tools are told the calling app by `AGENTPROTO_CALLER_APP_ID` and `AGENTPROTO_CALLER_APP_PROVED` (`1` proved, `0` declared, both absent when no app called), set by the daemon and never taken from its own environment.",
-        "`timeoutMs` defaults to 60000 and is capped at 300000.",
+        "`wait` defaults to true. `timeoutMs` defaults to 60000 and is capped at 300000; a bound reached while the run is still going returns `{ runId, status: \"running\" }` instead of an error, so the run is never lost: read it with `workflow_status`.",
         "The provider's data root must carry its marker: `data-unavailable` (no marker or a foreign one) and `data-missing` (initialized data dir or its marker gone) refuse the call before the workflow starts.",
       ],
       aip: [53],

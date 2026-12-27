@@ -4,7 +4,11 @@ import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
 import type { AppRegistry } from "../../apps/registry.js"
-import { performAppToolCall, performBuiltinPanelToolCall, type AppToolCallDeps } from "../../apps/tools.js"
+import { appRunProblem, performAppToolCall, performBuiltinPanelToolCall, performExposedToolCall, type AppToolCallDeps } from "../../apps/tools.js"
+import { holdCrossAppApproval } from "../../apps/cross-app/approval.js"
+import { handleModuleRoleCall } from "./module-role-call.js"
+import type { WorkflowRunner } from "../../orchestration/workflow-runner.js"
+import { errorResult } from "../../apps/install/tool-result.js"
 import { authorizeAppLink } from "../../apps/link-auth.js"
 import type { TelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
@@ -64,9 +68,14 @@ export async function handleAppUiToolCall(
   /** Set when the page named another app (`?crossApp=`): `appId` is then the
    *  TARGET, and every gate above was evaluated for it. */
   crossCall?: CrossAppCall,
+  /** The daemon's workflow runner: a role call to a workflow role starts the module's workflow with it. */
+  workflowRunner?: WorkflowRunner,
 ): Promise<void> {
-  const body = (await readJsonBody(req)) as { tool?: unknown; args?: unknown } | null
+  const body = (await readJsonBody(req)) as { tool?: unknown; args?: unknown; moduleRole?: unknown } | null
   if (operatorProofMissing(req)) return refuseNoProof(res)
+  if (body !== null && body.moduleRole !== undefined) {
+    return handleModuleRoleCall(req, res, { hostId: appId, body, appRegistry, deps, workflowRunner, linkClaims, anonymousOperator, deviceCall, crossCall })
+  }
   const badRequest = (message: string): void => {
     res.writeHead(400, { "content-type": "application/json" })
     res.end(JSON.stringify({ error: "bad_request", message }))
@@ -76,7 +85,7 @@ export async function handleAppUiToolCall(
     return
   }
   if (crossCall) {
-    const refusal = crossAppCallRefusal(appRegistry, crossCall, body.tool)
+    const refusal = crossAppCallRefusal(appRegistry, crossCall, body.tool, deps.approvals !== undefined)
     if (refusal) {
       markRefusedByRule(res)
       res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })
@@ -135,7 +144,17 @@ export async function handleAppUiToolCall(
     if (pageCall) callDeps.pageCall = true
     else delete callDeps.pageCall
     if (deviceCall) delete callDeps.exposedToolsMode
-    const result = installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
+    // A cross-app `approve` tool runs only after a person approved this call: the host keeps the request (cross-app/approval.ts).
+    const approveEntry = crossCall && deps.approvals ? installed?.exposes?.tools?.find(t => t.id === tool && t.access === "approve") : undefined
+    if (approveEntry && installed && deps.approvals) {
+      const problem = await appRunProblem(appRegistry, installed)
+      const refused = problem?.message ?? await holdCrossAppApproval(deps.approvals, { originApp: crossCall!.originAppId, targetApp: appId, entry: approveEntry, args, signal, ...(deps.approvalTimeoutMs !== undefined ? { timeoutMs: deps.approvalTimeoutMs } : {}) })
+      if (crossCall) journalCrossAppCall({ originRouteApp: crossCall.originAppId, targetApp: appId, tool, result: refused === undefined ? "approved" : "refused:approval" })
+      if (refused !== undefined) return { status: 200, body: errorResult(`app_tool_call: tool "${tool}" of app "${appId}": ${refused}`) }
+    }
+    const result = approveEntry && installed
+      ? await performExposedToolCall(appRegistry, { appId, id: tool, args }, callDeps)
+      : installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
       ? await performAppToolCall(
           appRegistry,
           { appId, tool, args },

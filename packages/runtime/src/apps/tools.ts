@@ -61,7 +61,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
+import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
@@ -854,8 +854,9 @@ export async function performBuiltinPanelToolCall(
  *   4b. provider's data/state roots are the ones the host knows → `data-unavailable` (AIP-53 markers)
  *   5. workflow ∈ provider `exposes.workflows` → `workflow-not-exposed`
  *   6. provider's installed version satisfies the declared `version` range, when both are present → `version-mismatch`
- *   7. dispatch through the SAME `workflowRunner` path `workflow_run_file` uses for a bundled WORKFLOW.md (`startFromFile` + bounded
- *      status poll) and await the result: failed/cancelled → `workflow-failed`; bounded wait elapsed → `timeout`
+ *   7. dispatch through the SAME `workflowRunner` path `workflow_run_file` uses for a bundled WORKFLOW.md (`app-call/run.ts`) and,
+ *      unless `wait: false`, await the result: failed/cancelled → `workflow-failed`; a bound reached with the run still going
+ *      returns `{ runId, status: "running" }`, not an error
  */
 export type AppCallErrorCode =
   | "caller-not-installed"
@@ -867,14 +868,13 @@ export type AppCallErrorCode =
   | "workflow-not-exposed"
   | "version-mismatch"
   | "workflow-failed"
-  | "timeout"
   | "not-enabled"
   | "token-invalid"
   | "caller-mismatch"
   | "caller-missing" | "declaration-refused" | "session-refused"
 
 export type AppCallResult =
-  | { readonly ok: true; readonly output: unknown; readonly runId: string; readonly durationMs: number }
+  | Extract<RunCallResult, { ok: true }>
   | { readonly ok: false; readonly error: string; readonly errorCode: AppCallErrorCode }
 
 export interface PerformAppCallDeps {
@@ -886,13 +886,7 @@ export interface PerformAppCallDeps {
   caller?: { appId: string; proved: boolean }
 }
 
-/** Default bounded wait for a dispatched workflow run to reach a terminal
- *  status. */
-export const DEFAULT_APP_CALL_TIMEOUT_MS = 60_000
-/** Hard cap on `timeoutMs` — a caller cannot wait forever. */
-export const MAX_APP_CALL_TIMEOUT_MS = 300_000
-/** Poll interval while awaiting a run's terminal status. */
-const APP_CALL_POLL_INTERVAL_MS = 500
+export { DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS }
 
 function appCallLog(input: { callerAppId: string; appId: string; workflow: string }, durationMs: number, ok: boolean): void {
   console.error(
@@ -902,7 +896,7 @@ function appCallLog(input: { callerAppId: string; appId: string; workflow: strin
 
 export async function performAppCall(
   appRegistry: AppRegistry,
-  raw: { callerAppId?: string; appId: string; workflow: string; input?: unknown; timeoutMs?: number },
+  raw: { callerAppId?: string; appId: string; workflow: string; input?: unknown; timeoutMs?: number; wait?: boolean },
   deps: PerformAppCallDeps,
 ): Promise<AppCallResult> {
   const input = { ...raw, callerAppId: deps.caller?.appId ?? raw.callerAppId ?? "" }
@@ -998,60 +992,15 @@ export async function performAppCall(
     }
   }
 
-  // 7. Dispatch through the same runner path `workflow_run_file` uses for a
-  //    bundled WORKFLOW.md, then await the run's terminal status under a
-  //    bounded timeout.
-  const startedAt = Date.now()
-  const ref = provider.workflows.find(w => w.id === input.workflow)
-  if (!ref) {
-    return {
-      ok: false,
-      errorCode: "workflow-not-exposed",
-      error: `app_call: app "${input.appId}" exposes workflow "${input.workflow}" but does not bundle it.`,
-    }
-  }
-  let run: Awaited<ReturnType<typeof runner.startFromFile>>
-  try {
-    run = await runner.startFromFile({ path: ref.path, input: input.input, appId: provider.appId, ...(deps.caller ? { callerApp: { appId: deps.caller.appId, proved: deps.caller.proved } } : {}) })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    appCallLog(input, Date.now() - startedAt, false)
-    return {
-      ok: false,
-      errorCode: "workflow-failed",
-      error: `app_call: could not start workflow "${input.workflow}" on "${input.appId}": ${message}`,
-    }
-  }
-  const timeoutMs = Math.min(Math.max(1, input.timeoutMs ?? DEFAULT_APP_CALL_TIMEOUT_MS), MAX_APP_CALL_TIMEOUT_MS)
-  for (;;) {
-    const status = runner.status(run.runId)
-    if (status !== undefined && (status.status === "done" || status.status === "failed" || status.status === "cancelled")) {
-      const durationMs = Date.now() - startedAt
-      if (status.status !== "done") {
-        appCallLog(input, durationMs, false)
-        return {
-          ok: false,
-          errorCode: "workflow-failed",
-          error:
-            `app_call: workflow "${input.workflow}" on "${input.appId}" ended ${status.status}` +
-            `${status.error !== undefined ? `: ${status.error}` : ""}.`,
-        }
-      }
-      appCallLog(input, durationMs, true)
-      const output = runner.status(run.runId, { resolveOutputs: true })?.output ?? status.output
-      return { ok: true, output, runId: run.runId, durationMs }
-    }
-    if (Date.now() - startedAt >= timeoutMs) {
-      const durationMs = Date.now() - startedAt
-      appCallLog(input, durationMs, false)
-      return {
-        ok: false,
-        errorCode: "timeout",
-        error: `app_call: workflow "${input.workflow}" on "${input.appId}" did not finish within ${timeoutMs}ms (run ${run.runId} still ${status?.status ?? "unknown"}).`,
-      }
-    }
-    await new Promise(resolve => setTimeout(resolve, APP_CALL_POLL_INTERVAL_MS))
-  }
+  // 7. Dispatch through the same runner path `workflow_run_file` uses for a bundled WORKFLOW.md, then hold the call for the
+  //    run (`wait`, default true) under a bound; a bound reached with the run still going returns its reference.
+  return runProviderWorkflow({
+    runner, provider, workflow: input.workflow, input: input.input, label: "app_call",
+    ...(deps.caller ? { callerApp: { appId: deps.caller.appId, proved: deps.caller.proved } } : {}),
+    ...(raw.wait !== undefined ? { wait: raw.wait } : {}),
+    ...(raw.timeoutMs !== undefined ? { timeoutMs: raw.timeoutMs } : {}),
+    log: (durationMs, ok) => appCallLog(input, durationMs, ok),
+  })
 }
 
 function refIdOf(ref: ToolRef): string {
@@ -1316,6 +1265,18 @@ async function normalizeExternalReadRoots(
  *  so by the time anything runs the marker scheme's facts are recorded; a
  *  refusal carries `APP_DATA_UNAVAILABLE` / `APP_DATA_MISSING` /
  *  `APP_DATA_CONFLICT` in the message and names the expected marker. */
+/** Why an app cannot run on this host now (`requires.agentproto`, AIP-53 availability guard), or undefined. */
+export async function appRunProblem(appRegistry: AppRegistry, app: InstalledApp): Promise<{ code: "host-too-old" | "data-unavailable"; message: string } | undefined> {
+  const hostProblem = hostProblemOf(appRegistry, app)
+  if (hostProblem !== undefined) return { code: "host-too-old", message: hostProblem }
+  try {
+    await assertAppStartable(appRegistry, app)
+  } catch (err) {
+    return { code: "data-unavailable", message: err instanceof Error ? err.message : String(err) }
+  }
+  return undefined
+}
+
 async function assertAppStartable(appRegistry: AppRegistry, app: InstalledApp): Promise<void> {
   await assertAppDataAvailable(appRegistry, app, { plane: "data", mode: "write" })
   await assertAppDataAvailable(appRegistry, app, { plane: "state", mode: "write" })
@@ -1721,6 +1682,8 @@ export async function performInstall(
       : {}),
     ...(handle.events && handle.events.length > 0 ? { events: handle.events } : {}),
     ...(handle.approvals ? { approvals: handle.approvals } : {}),
+    ...(handle.moduleSlots ? { moduleSlots: handle.moduleSlots } : {}),
+    ...(handle.moduleOf ? { moduleOf: handle.moduleOf } : {}),
     ...(ui ? { ui } : {}),
     ...(artifact ? { artifact } : {}),
     ...(skill ? { skill } : {}),
@@ -3427,13 +3390,13 @@ export function registerAppTools(
     "Call a workflow an installed provider app exposes, on behalf of an installed consumer app (app→app). The caller must declare the " +
       "provider in `requires.apps`, the dependency entry's `workflows` allowlist must name the workflow, the provider must list it in " +
       "`exposes.workflows`, and its installed version must satisfy the dependency's `version` range when both are set. The workflow runs " +
-      "through the same runner path as `workflow_run_file`; the call awaits its result under a bounded timeout. The calling app is " +
+      "through the same runner path as `workflow_run_file`; by default the call awaits its result under a bounded timeout, and with `wait: false`, or when the bound is reached first, it returns `{ runId, status: \"running\" }` (the run id `workflow_status` and `workflow_cancel` carry). The calling app is " +
       "PROVED by the call token the daemon gave the app's tool (header `x-agentproto-app-call`, valid for that call only) or by the " +
       "workflow the call comes from; a `callerAppId` that names another app, or a token that is not valid, is refused. Without either, " +
       "`callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`. The session " +
       "behind a token stays behind the run (its refusals and rules judge the provider's tools). The AIP-53 availability guard applies to " +
       "the provider (`data-unavailable`). Errors carry an errorCode (caller-not-installed / not-declared / workflow-not-allowed / " +
-      "provider-not-installed / host-too-old / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / timeout / token-invalid / " +
+      "provider-not-installed / host-too-old / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / token-invalid / " +
       "caller-mismatch / caller-missing / declaration-refused / session-refused). The response carries `errorCode` beside `error`.",
     {
       callerAppId: z.string().optional().describe("The installed consumer app making the call. Optional with a valid call token (header x-agentproto-app-call), which names the app itself; a different value is refused."),
@@ -3451,17 +3414,31 @@ export function registerAppTools(
         .positive()
         .optional()
         .describe(
-          "Bounded wait for the workflow to finish, in milliseconds. Default 60000, capped at 300000.",
+          "Bounded wait for the workflow to finish, in milliseconds. Default 60000, capped at 300000. A bound reached first returns the run reference, not an error.",
         ),
+      wait: z.boolean().optional().describe("Default true: hold the call until the run ends (or the bound). false: return `{ runId, status: \"running\" }` as soon as the run has started."),
     },
     async input => {
       const via = await appCallVia({ token: opts.appCallToken, declaredApp: input.callerAppId, targetApp: input.appId, sessions: opts.registry, args: input })
       if (!via.ok) return errorResult(via.error, via.errorCode)
       const result = await via.within(() => performAppCall(appRegistry, input, { ...(workflowRunner ? { workflowRunner } : {}), caller: via.caller }))
       if (!result.ok) return errorResult(result.error, result.errorCode)
-      return textResult({ ok: true, output: result.output, runId: result.runId, durationMs: result.durationMs })
+      return textResult({ ok: true, ...("status" in result ? { status: result.status } : { output: result.output }), runId: result.runId, durationMs: result.durationMs })
     },
   )
+
+  registerModuleTools({
+    server, appRegistry, sessions: opts.registry, workflowRunner,
+    ...(opts.appCallToken ? { appCallToken: opts.appCallToken } : {}), ...(opts.callerSessionId ? { callerSessionId: opts.callerSessionId } : {}),
+    callerRefusals: () => (opts.callerDenyGrantsNow ? opts.callerDenyGrantsNow() : Promise.resolve<CallerRefusals>({ denyGrants: opts.callerDenyGrants })),
+    ...(opts.denyTools ? { denyTools: opts.denyTools } : {}),
+    guard: async module => appRunProblem(appRegistry, module),
+    runExposed: (module, entry, args, signal) => performExposedToolCall(appRegistry, { appId: module.appId, id: entry.id, args }, {
+      signal, approvalTimeoutMs: opts.approvalTimeoutMs, ...(callImportedTool ? { callImportedTool } : {}), ...(opts.approvals ? { approvals: opts.approvals } : {}),
+      ...(opts.toolApprovalPolicy ? { toolApprovalPolicy: opts.toolApprovalPolicy } : {}),
+      ...(opts.callerSessionId ? { caller: { sessionId: opts.callerSessionId } } : {}),
+    }),
+  })
 
   server.tool(
     "app_uninstall",

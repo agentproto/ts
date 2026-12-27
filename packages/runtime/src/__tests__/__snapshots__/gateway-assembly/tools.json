@@ -13523,7 +13523,7 @@
   },
   {
     "name": "app_call",
-    "description": "Call a workflow an installed provider app exposes, on behalf of an installed consumer app (app→app). The caller must declare the provider in `requires.apps`, the dependency entry's `workflows` allowlist must name the workflow, the provider must list it in `exposes.workflows`, and its installed version must satisfy the dependency's `version` range when both are set. The workflow runs through the same runner path as `workflow_run_file`; the call awaits its result under a bounded timeout. The calling app is PROVED by the call token the daemon gave the app's tool (header `x-agentproto-app-call`, valid for that call only) or by the workflow the call comes from; a `callerAppId` that names another app, or a token that is not valid, is refused. Without either, `callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`. The session behind a token stays behind the run (its refusals and rules judge the provider's tools). The AIP-53 availability guard applies to the provider (`data-unavailable`). Errors carry an errorCode (caller-not-installed / not-declared / workflow-not-allowed / provider-not-installed / host-too-old / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / timeout / token-invalid / caller-mismatch / caller-missing / declaration-refused / session-refused). The response carries `errorCode` beside `error`.",
+    "description": "Call a workflow an installed provider app exposes, on behalf of an installed consumer app (app→app). The caller must declare the provider in `requires.apps`, the dependency entry's `workflows` allowlist must name the workflow, the provider must list it in `exposes.workflows`, and its installed version must satisfy the dependency's `version` range when both are set. The workflow runs through the same runner path as `workflow_run_file`; by default the call awaits its result under a bounded timeout, and with `wait: false`, or when the bound is reached first, it returns `{ runId, status: \"running\" }` (the run id `workflow_status` and `workflow_cancel` carry). The calling app is PROVED by the call token the daemon gave the app's tool (header `x-agentproto-app-call`, valid for that call only) or by the workflow the call comes from; a `callerAppId` that names another app, or a token that is not valid, is refused. Without either, `callerAppId` is only a declaration: counted, and refused when the operator sets `tools.appCallDeclared` to `on`. The session behind a token stays behind the run (its refusals and rules judge the provider's tools). The AIP-53 availability guard applies to the provider (`data-unavailable`). Errors carry an errorCode (caller-not-installed / not-declared / workflow-not-allowed / provider-not-installed / host-too-old / data-unavailable / workflow-not-exposed / version-mismatch / workflow-failed / token-invalid / caller-mismatch / caller-missing / declaration-refused / session-refused). The response carries `errorCode` beside `error`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -13548,15 +13548,85 @@
           "additionalProperties": {}
         },
         "timeoutMs": {
-          "description": "Bounded wait for the workflow to finish, in milliseconds. Default 60000, capped at 300000.",
+          "description": "Bounded wait for the workflow to finish, in milliseconds. Default 60000, capped at 300000. A bound reached first returns the run reference, not an error.",
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
+        },
+        "wait": {
+          "description": "Default true: hold the call until the run ends (or the bound). false: return `{ runId, status: \"running\" }` as soon as the run has started.",
+          "type": "boolean"
         }
       },
       "required": [
         "appId",
         "workflow"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "app_modules",
+    "description": "Read the module slots of one installed app, from either side of the agreement (AIP-53). On a host, `slots` is what it declares and each `modules` list is what the host can call through it: `bound: true`, or `bound: false` with a `reason` (not-installed, version-mismatch, slot-unknown, descriptor-missing, descriptor-invalid, role-missing, role-undeclared, role-kind-mismatch, role-access-wider, role-not-offered) and a `detail` naming what failed. On a module, `slots` holds one entry per binding it declares, with the module itself. `version` is the slot's version as the host knows it, present only when that host is installed and declares the slot. A module that is not installed is not listed. Read-only: it binds, installs and repairs nothing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "description": "The installed app to read, a host or a module."
+        }
+      },
+      "required": [
+        "appId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "app_module_call",
+    "description": "Call one role of a module bound to the caller's own app (AIP-53 module slots). `appId` names the module, `slot` and `role` the place it fills; the host is the caller's app, proved by the call token (header `x-agentproto-app-call`) or by the workflow the call comes from, like `app_call`. Every check of the binding runs again on the call; only the entry the module named for that role is reachable, and it runs as a normal call: its own access class, its approvals, its deny and allow lists. A tool role takes `input` as the tool's arguments and returns the tool's result. A workflow role starts the module's workflow like `app_call` does (`wait`, `timeoutMs`; the run id is the one `workflow_status` and `workflow_cancel` carry). A role of a module bound to another app, an undeclared role, an unfilled role and a module whose binding no longer holds are refused, naming why.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "callerAppId": {
+          "description": "The installed host app making the call. Optional with a valid call token, which names the app itself.",
+          "type": "string"
+        },
+        "appId": {
+          "type": "string",
+          "description": "The module app id: it must be bound to the caller's own app."
+        },
+        "slot": {
+          "type": "string",
+          "description": "A slot id the caller's app declares."
+        },
+        "role": {
+          "type": "string",
+          "description": "A role of that slot the module fills."
+        },
+        "input": {
+          "description": "Tool arguments for a tool role; workflow input for a workflow role.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "timeoutMs": {
+          "description": "Workflow role only: bounded wait in milliseconds. Default 60000, capped at 300000. A bound reached first returns the run reference.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "wait": {
+          "description": "Workflow role only. Default true. false returns `{ runId, status: \"running\" }` once the run has started.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "appId",
+        "slot",
+        "role"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }

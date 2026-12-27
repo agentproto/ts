@@ -12,7 +12,7 @@ import { homedir } from "node:os"
 import { randomUUID } from "node:crypto"
 import { join, dirname, resolve } from "node:path"
 import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from "node:fs"
-import type { AppApprovalsDecl, AppEventDecl, AppExposes, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
+import type { AppApprovalsDecl, AppEventDecl, AppExposes, AppModuleBinding, AppModuleSlot, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
 
 /** A ref pair as materialized by `@agentproto/app`'s `emit` — an
  *  agent/workflow id plus the absolute path to its manifest on disk. */
@@ -147,6 +147,10 @@ export interface InstalledApp {
   readonly events?: readonly AppEventDecl[]
   /** What the app declared in APP.md `approvals:` about its own approval requests. */
   readonly approvals?: AppApprovalsDecl
+  /** The places the app opened for modules in APP.md `moduleSlots:` (AIP-53). */
+  readonly moduleSlots?: readonly AppModuleSlot[]
+  /** The slots of other apps this app fills, from APP.md `moduleOf:` (AIP-53). */
+  readonly moduleOf?: readonly AppModuleBinding[]
   readonly ui?: {
     readonly path: string
     readonly title?: string
