@@ -21,6 +21,7 @@ import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
+import { installAppSessionRefusals } from "../apps/session-refusals/install.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { OwnerAuditEntry } from "../apps/owner-opening/service.js"
@@ -99,6 +100,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
   let wide = false
   let link = false
   let boom = false
+  let payload: unknown
   let hold: Promise<void> | undefined
 
   afterEach(async () => {
@@ -123,6 +125,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
     wide = false
     link = false
     boom = false
+    payload = undefined
     hold = undefined
     registry = createAppRegistry()
     const ui = (tools: string[], extra: Record<string, unknown> = {}) => ({ path: "ui.html", tools, ...extra })
@@ -161,7 +164,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       ] },
     })
     await install(BADPAGE, [], { ui: ui(["daemon_health"], { remote: { page: "a%2fb" } }) })
-    await install(HOST, [], { ui: ui(["app_data_read", "app_data_list", "app_state_get", "daemon_health", "session_list", "memory_read", "config_set", "file_read", "agent_output", "usage_rollup"]) })
+    await install(HOST, [], { ui: ui(["app_data_read", "app_data_list", "app_state_get", "daemon_health", "session_list", "memory_read", "config_set", "file_read", "agent_output", "workflow_status", "app_session_tree", "usage_rollup", "app_status"]) })
     const sessions = createSessionsRegistry({ persist: false, spawnPty: fakePtyFactory() })
     const port = await freePort()
     const opts: RuntimeHttpServerOptions = {
@@ -176,7 +179,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       resolveAgentAdapter: (async () => { throw new Error("not used") }) as never,
       ptyEnabled: true,
       appRegistry: registry,
-      appToolCallDeps: { dispatchTool: async (tool: string, args: Record<string, unknown>) => { dispatched.push({ tool, args }); if (hold) await hold; if (boom) throw new Error("ENOENT: /Users/someone/.agentproto/secret.json\n    at read (/srv/daemon/dist/x.js:1:1)"); if (link) return { text: "see https://u:pw@h.example/x?token=zzz&page=2" }; if (wide) return { text: "é".repeat(1.2 * 1024 * 1024) }; return big ? { blob: "x".repeat(3 * 1024 * 1024) } : { ok: true } } },
+      appToolCallDeps: { dispatchTool: async (tool: string, args: Record<string, unknown>) => { dispatched.push({ tool, args }); if (hold) await hold; if (payload !== undefined) return payload; if (boom) throw new Error("ENOENT: /Users/someone/.agentproto/secret.json\n    at read (/srv/daemon/dist/x.js:1:1)"); if (link) return { text: "see https://u:pw@h.example/x?token=zzz&page=2" }; if (wide) return { text: "é".repeat(1.2 * 1024 * 1024) }; return big ? { blob: "x".repeat(3 * 1024 * 1024) } : { ok: true } } },
       ownerOpening: { readSetting: async () => setting.value, telegramPublicKey: keys.publicKey, audit: e => audit.push(e), postLimits: { perClient: 1000, refusedOverall: 100000 } },
     }
     const http = await startHttpServer(opts)
@@ -262,7 +265,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
   it("closes the host's own tools that are not open reads, and the closed set, over a table", async () => {
     await withServer(async base => {
       const key = await openKey(base, HOST)
-      for (const tool of ["memory_read", "config_set", "file_read", "agent_output"]) expect(await verdict(await call(base, HOST, key, tool)), tool).toBe("host_only")
+      for (const tool of ["memory_read", "config_set", "file_read", "app_session_tree"]) expect(await verdict(await call(base, HOST, key, tool)), tool).toBe("host_only")
       // open reads of the screens, and the arguments that close them
       expect((await call(base, HOST, key, "daemon_health")).status).toBe(200)
       expect((await call(base, HOST, key, "session_list", { limit: 5 })).status).toBe(200)
@@ -343,6 +346,35 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       const res = await call(base, HOST, key, "daemon_health")
       expect(res.status).toBe(502)
       expect(await res.json()).toEqual({ ok: false, error: "result_too_large" })
+    })
+  })
+
+  it("opens the read of a run or a session only for the route's own app: an unknown id, or one of no app, is host_only", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, HOST)
+      expect(await verdict(await call(base, HOST, key, "agent_output", { sessionId: "sess_unknown" }))).toBe("host_only")
+      expect(await verdict(await call(base, HOST, key, "workflow_status", { runId: "run_unknown" }))).toBe("host_only")
+      expect(await verdict(await call(base, HOST, key, "agent_output", {}))).toBe("host_only")
+      expect(audit.some(e => e.reason === "host_only:not_own_app")).toBe(true)
+      expect(dispatched).toEqual([])
+    })
+  })
+
+  it("answers a read of a run of the route's own app, with the projection applied, and still refuses another app's run", async () => {
+    await withServer(async base => {
+      installAppSessionRefusals({ get: () => undefined }, registry, () => false)
+      const own = registry.createRun({ appId: HOST, sessions: [] })
+      const other = registry.createRun({ appId: NOTES, sessions: [] })
+      payload = { sessions: [{ id: "s1", state: "idle", command: "secret-bin", argv: ["--token", "zzz"] }] }
+      const key = await openKey(base, HOST)
+      const res = await call(base, HOST, key, "app_status", { appRunId: own.appRunId })
+      expect(res.status).toBe(200)
+      const text = await res.text()
+      expect(text).toContain("s1")
+      expect(text).not.toMatch(/secret-bin|--token/)
+      expect(dispatched.map(d => d.tool)).toEqual(["app_status"])
+      expect(await verdict(await call(base, HOST, key, "app_status", { appRunId: other.appRunId }))).toBe("host_only")
+      expect(dispatched).toHaveLength(1)
     })
   })
 
