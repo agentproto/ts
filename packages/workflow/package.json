@@ -35,6 +35,11 @@
       "import": "./dist/manifest/index.mjs",
       "default": "./dist/manifest/index.mjs"
     },
+    "./registry": {
+      "types": "./dist/registry/index.d.ts",
+      "import": "./dist/registry/index.mjs",
+      "default": "./dist/registry/index.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
