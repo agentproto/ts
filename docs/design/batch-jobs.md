@@ -169,14 +169,29 @@ does not support cancellation (OpenRouter) answers `unsupported` without
 changing the job. A successful cancel closes the job `canceled` and records
 cancelled results for items the provider had not settled.
 
-## 4. Costs (next change)
+## 4. Costs
 
-The cost guard is the next change on top of this service: an upfront high
-estimate from request text size and `max_tokens` priced through
-`calculateLLMCost(modelId, usage, { billing: "batch" })`, a mandatory
-`maxCostUsd`, refusal of unpriced routes unless `allowUnpriced: true`, the
-expired-resubmit check against the remaining ceiling, and the real cost from
-returned usage journaled with `billing: "batch"`.
+`maxCostUsd` is mandatory: there is no batch without a ceiling. Before any
+credential read, job write or provider call, `guardBatchCost` makes a high
+estimate — input tokens from the text size at a generous 3 characters per
+token plus per-request overhead, output counted at `max_tokens` — priced
+through `calculateLLMCost(modelId, usage, { billing: "batch" })`. No tariff
+lives in the daemon. A model without a published batch rate is refused with
+`unpriced_route` unless `allowUnpriced: true`; an estimate above the ceiling
+is refused with `cost_ceiling` and both amounts. A refusal writes no job and
+calls no driver.
+
+An expired resubmission goes through the same guard against what remains of
+the ceiling (ceiling minus actual spend of the results received so far). A
+refusal is recorded on the job as `resubmitRefusal` (`code`, `message`,
+`estimatedCostUsd`, `remainingUsd`) and the job closes with the expired items
+still listed.
+
+When a job closes, the real cost is computed from the returned usage (input,
+output and cache tokens per succeeded result) at the batch tariff, stored as
+`actualCostUsd`, and written once to the usage journal with
+`billing: "batch"` and `source: "batch"` (keyed by `batchJobId`, never
+twice across a restart).
 
 ## 5. Wake-up delivery (next change)
 

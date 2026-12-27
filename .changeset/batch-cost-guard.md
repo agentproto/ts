@@ -1,0 +1,5 @@
+---
+"@agentproto/runtime": minor
+---
+
+Batch submissions now pass a mandatory cost guard. `maxCostUsd` is required on every submission — there is no batch without a ceiling — and before any credential read, job write or provider call the service estimates the batch high (input from request text size, output at each request's `max_tokens`) and prices it through the model catalog with `billing: "batch"`. A model with no published batch rate is refused as `unpriced_route` unless the caller passes `allowUnpriced: true`; an estimate above the ceiling is refused as `cost_ceiling` with both amounts; a refused submission writes no job record and makes no driver call. Resubmitting expired items goes back through the guard against what remains of the ceiling (actual spend so far), and a refusal is recorded on the job as `resubmitRefusal` while the job closes with the expired items listed. When a job closes, the real cost from the returned token usage is computed at the batch tariff, stored on the job as `actualCostUsd`, and appended once to the usage journal (`appendBatchUsageJournal`) with `billing: "batch"` and `source: "batch"`. Direct-call pricing is unchanged.

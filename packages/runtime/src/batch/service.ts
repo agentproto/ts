@@ -34,8 +34,10 @@ import {
 import { profileAllowsModelId } from "../accounts/profile-model-allowlist.js"
 import { SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
 import { AccountSlotError, AccountSlotExhaustedError, resolveProfileRef } from "../accounts/slots.js"
+import { appendBatchUsageJournal, type BatchUsageJournalInput } from "../accounts/usage-journal.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { createBatchDriver, nativeDriverForEndpoint, type ResumableBatchDriver } from "./driver-factory.js"
+import { actualBatchCost, guardBatchCost } from "./estimate.js"
 import { BatchJobRegistry } from "./job-registry.js"
 import { BatchPoller, DEFAULT_BATCH_POLL_INTERVAL_MS } from "./poller.js"
 import {
@@ -85,6 +87,8 @@ export interface BatchServiceOptions {
   readonly requestsFileRoots?: readonly string[]
   readonly maxRequestsFileBytes?: number
   readonly maxRequestsFileLines?: number
+  /** Where finished jobs' real usage is journaled (default the usage journal). */
+  readonly appendUsage?: (input: BatchUsageJournalInput) => void
 }
 
 export interface BatchResultsOptions {
@@ -570,6 +574,20 @@ export class BatchService {
       )
     }
 
+    // Cost guard: runs before any credential read, job write or provider call.
+    const guard = guardBatchCost({
+      requests,
+      maxCostUsd: input.maxCostUsd,
+      ...(input.allowUnpriced !== undefined ? { allowUnpriced: input.allowUnpriced } : {}),
+    })
+    if (!guard.ok) {
+      return failure(guard.error, guard.message, {
+        ...(guard.estimatedCostUsd !== undefined ? { estimatedCostUsd: guard.estimatedCostUsd } : {}),
+        maxCostUsd: input.maxCostUsd,
+        ...(guard.models !== undefined ? { models: guard.models } : {}),
+      })
+    }
+
     const driverResult = await this.loadDriver(profile, allowEmulation)
     if (!driverResult.ok) return driverResult
     // A stop() may have landed while the profile/credential was read.
@@ -613,7 +631,8 @@ export class BatchService {
       requestCount: requests.length,
       customIds,
       models,
-      ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
+      estimatedCostUsd: guard.estimatedCostUsd,
+      maxCostUsd: input.maxCostUsd,
       allowEmulation,
       ...(input.allowUnpriced !== undefined ? { allowUnpriced: input.allowUnpriced } : {}),
       onComplete: input.onComplete,
@@ -861,6 +880,26 @@ export class BatchService {
         await this.closeJob(job, "completed", undefined, undefined)
         return
       }
+      // The resubmission goes back through the cost guard with what is left
+      // of the ceiling: actual spend so far, not the original estimate.
+      const spent = actualBatchCost(results, original).costUsd
+      const remainingUsd = Math.max(0, (job.maxCostUsd ?? 0) - spent)
+      const resubmitGuard = guardBatchCost({
+        requests: expiredRequests,
+        maxCostUsd: remainingUsd,
+        ...(job.allowUnpriced !== undefined ? { allowUnpriced: job.allowUnpriced } : {}),
+      })
+      if (!resubmitGuard.ok) {
+        job.resubmitRefusal = {
+          code: resubmitGuard.error === "unpriced_route" ? "unpriced_route" : "cost_ceiling",
+          message: resubmitGuard.message,
+          estimatedCostUsd: resubmitGuard.estimatedCostUsd ?? 0,
+          remainingUsd,
+        }
+        if (resubmitGuard.models !== undefined) job.missingCustomIds = expired
+        await this.closeJob(job, "completed", undefined, expired)
+        return
+      }
       // Save the ended primary batch before attempting the child submit, so a
       // network failure retries only the child on the next tick.
       job.counts = this.computeCounts(job, results)
@@ -972,9 +1011,35 @@ export class BatchService {
     else delete job.missingCustomIds
     job.completedAt = this.iso()
     job.updatedAt = job.completedAt
+    await this.accountUsage(job, results)
     await this.registry.save(job)
     this.drivers.delete(job.id)
     await this.updatePoller()
+  }
+
+  /** Compute the real cost from returned usage at the batch tariff and write
+   *  one journal line per job (never twice, even across a restart). */
+  private async accountUsage(job: BatchJobRecord, results: readonly BatchResult[]): Promise<void> {
+    const record = await this.registry.store.load(job.id)
+    const requests = record?.requests ?? []
+    const usage = actualBatchCost(results, requests)
+    job.actualCostUsd = usage.costUsd
+    if (job.usageJournaled === true || usage.resultCount === 0) return
+    const append = this.deps.appendUsage ?? appendBatchUsageJournal
+    append({
+      jobId: job.id,
+      ts: job.completedAt ?? this.iso(),
+      ...(job.profileRef !== undefined ? { profileRef: job.profileRef } : {}),
+      ...(usage.models.length > 0 ? { model: usage.models.join(",") } : {}),
+      usage: {
+        costUsd: usage.costUsd,
+        tokensIn: usage.inputTokens,
+        tokensOut: usage.outputTokens,
+        cacheReadTokens: usage.cacheReadTokens,
+        cacheWriteTokens: usage.cacheWriteTokens,
+      },
+    })
+    job.usageJournaled = true
   }
 
   private summary(job: BatchJobRecord): BatchJobSummary {

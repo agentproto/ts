@@ -124,6 +124,8 @@ export interface UsageJournalRecord {
    *  own `events.jsonl`. */
   transcriptSeq: number
   sessionId: string
+  /** Set on a batch job's usage line (there is no session transcript). */
+  batchJobId?: string
   parentSessionId?: string
   depth?: number
   account?: string
@@ -558,6 +560,81 @@ export function appendUsageJournal(input: {
     // because the failure counter is not persisted.
     invalidateUsageJournalComplete()
     return false
+  }
+}
+
+/** One finished batch job's usage, written to the journal with
+ *  `billing: "batch"` at the batch tariff. Same whitelist and failure
+ *  accounting as {@link appendUsageJournal}. */
+export interface BatchUsageJournalInput {
+  jobId: string
+  ts: string
+  profileRef?: string
+  model?: string
+  usage: {
+    costUsd: number
+    tokensIn?: number
+    tokensOut?: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+  }
+}
+
+export function appendBatchUsageJournal(input: BatchUsageJournalInput): void {
+  try {
+    const dir = usageJournalDir()
+    const journalId = usageJournalId()
+    if (nextSeq === undefined) nextSeq = seedNextSeq(dir)
+    const seq = nextSeq
+    const cost = input.usage.costUsd
+    const usage: UsageJournalUsage = {}
+    const costString = Number.isFinite(cost) ? decimalString(cost) : undefined
+    if (costString !== undefined) {
+      usage.costUsd = costString
+      usage.paidCostUsd = costString
+    }
+    if (input.usage.tokensIn !== undefined) usage.tokensIn = input.usage.tokensIn
+    if (input.usage.tokensOut !== undefined) usage.tokensOut = input.usage.tokensOut
+    if (input.usage.cacheReadTokens !== undefined) usage.cacheReadTokens = input.usage.cacheReadTokens
+    if (input.usage.cacheWriteTokens !== undefined) usage.cacheWriteTokens = input.usage.cacheWriteTokens
+    const record: UsageJournalRecord = {
+      schema: USAGE_JOURNAL_SCHEMA,
+      eventId: `${journalId}:batch:${input.jobId}`,
+      seq,
+      ts: input.ts,
+      transcriptSeq: 0,
+      sessionId: input.jobId,
+      batchJobId: input.jobId,
+      ...(input.profileRef !== undefined ? { account: input.profileRef } : {}),
+      ...(input.model !== undefined ? { model: input.model } : {}),
+      billing: "batch",
+      source: "batch",
+      usage,
+    }
+    const filePath = usageJournalPath(input.ts)
+    const existed = existsSync(filePath)
+    const line = Buffer.from(JSON.stringify(record) + "\n", "utf8")
+    const fd = openSync(filePath, "a")
+    try {
+      let offset = 0
+      while (offset < line.length) {
+        const written = writeSync(fd, line, offset, line.length - offset)
+        if (written <= 0) throw new Error("short write to usage journal")
+        offset += written
+      }
+      nextSeq = seq + 1
+      health.written += 1
+      if (fsyncEnabled) {
+        fsyncSync(fd)
+        if (!existed) fsyncParentDirectory(filePath)
+      }
+    } finally {
+      closeSync(fd)
+    }
+  } catch (error) {
+    health.failed += 1
+    health.lastError = error instanceof Error ? error.message : String(error)
+    health.lastErrorAt = new Date().toISOString()
   }
 }
 

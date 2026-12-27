@@ -546,18 +546,20 @@ describe("BatchService", () => {
         ...over,
       })
     const service = make()
-    const ok = await service.submit({ requestsFile: inside, profileRef: "p-api", onComplete: { kind: "inbox", sessionId: "s" } })
+    const ok = await service.submit({ requestsFile: inside, profileRef: "p-api", maxCostUsd: 10, onComplete: { kind: "inbox", sessionId: "s" } })
     expect(ok).toMatchObject({ ok: true, requestCount: 2 })
 
     const outside = await service.submit({
       requestsFile: join(stateDir, "elsewhere.jsonl"),
       profileRef: "p-api",
+      maxCostUsd: 10,
       onComplete: { kind: "inbox", sessionId: "s" },
     })
     expect(outside).toMatchObject({ ok: false, error: "invalid_input" })
     const outsideRoot = await service.submit({
       requestsFile: join(stateDir, "not-allowed.jsonl"),
       profileRef: "p-api",
+      maxCostUsd: 10,
       onComplete: { kind: "inbox", sessionId: "s" },
     })
     expect(outsideRoot).toMatchObject({ ok: false, error: "invalid_input" })
@@ -567,6 +569,7 @@ describe("BatchService", () => {
     const tooManyLines = await smallLines.submit({
       requestsFile: inside,
       profileRef: "p-api",
+      maxCostUsd: 10,
       onComplete: { kind: "inbox", sessionId: "s" },
     })
     expect(tooManyLines).toMatchObject({ ok: false, error: "invalid_input" })
@@ -576,6 +579,7 @@ describe("BatchService", () => {
     const tooBig = await smallBytes.submit({
       requestsFile: inside,
       profileRef: "p-api",
+      maxCostUsd: 10,
       onComplete: { kind: "inbox", sessionId: "s" },
     })
     expect(tooBig).toMatchObject({ ok: false, error: "invalid_input" })
@@ -595,6 +599,7 @@ describe("BatchService", () => {
     const unsupportedSink = await sinkService.submit({
       requests: [request("a")],
       profileRef: "p-api",
+      maxCostUsd: 10,
       onComplete: { kind: "workflow", runId: "r1", stepId: "s1" },
     })
     expect(unsupportedSink).toMatchObject({ ok: false, error: "invalid_input" })
