@@ -125,7 +125,10 @@ export type UsageBucketEntry = UsageBucket & { speed?: SessionSpeed }
  *
  * `visibleTokens` is each contributing session's OWN visible-output count, so a
  * bucket mixing harnesses that disagree on whether reasoning sits inside the
- * output count still has an exact coverage denominator.
+ * output count still has an exact coverage denominator. It is the one key that
+ * can be UNKNOWN rather than zero: a session that cannot say how much of its
+ * output was visible leaves the bucket's coverage unmeasured instead of
+ * shrinking the denominator.
  */
 interface SpeedSums {
   genWallTokens: number
@@ -134,7 +137,12 @@ interface SpeedSums {
   textWallMs: number
   reasoningWallTokens: number
   reasoningWallMs: number
-  visibleTokens: number
+  /** Summed visible-output count, or undefined when a contributing session
+   *  could not say how much of its output was visible (see
+   *  {@link visibleTokensOf}) — one such session makes the group's denominator
+   *  unknown, since summing only the sessions that can would inflate every
+   *  coverage in the group. */
+  visibleTokens?: number
   reasoningTokens: number
 }
 
@@ -145,13 +153,18 @@ const SPEED_SUM_KEYS = [
   "textWallMs",
   "reasoningWallTokens",
   "reasoningWallMs",
-  "visibleTokens",
   "reasoningTokens",
 ] as const satisfies readonly (keyof SpeedSums)[]
 
 /** Add one session's window counters to a group's. */
 function addSpeedSums(target: SpeedSums, add: SpeedSums): void {
   for (const k of SPEED_SUM_KEYS) target[k] += add[k]
+  // Visible-output count: unknown in a member makes the group's unknown, for
+  // the same reason the baseline is taken per record rather than assumed.
+  target.visibleTokens =
+    target.visibleTokens === undefined || add.visibleTokens === undefined
+      ? undefined
+      : target.visibleTokens + add.visibleTokens
 }
 
 /** Add to the sums kept under `key`, creating them on first sight. */
@@ -369,7 +382,7 @@ function asSpeedCounters(sums: SpeedSums): SpeedCounters {
     textWallMs: sums.textWallMs,
     reasoningWallTokens: sums.reasoningWallTokens,
     reasoningWallMs: sums.reasoningWallMs,
-    textTokens: sums.visibleTokens,
+    ...(sums.visibleTokens !== undefined ? { textTokens: sums.visibleTokens } : {}),
     reasoningTokens: sums.reasoningTokens,
   }
 }
@@ -388,23 +401,33 @@ type SpeedCounterKey =
 /**
  * A snapshot's cumulative visible-output count: the `textTokens` the writer
  * recorded when it did, otherwise the same count derived from that snapshot's
- * own counters and inclusion flag.
+ * own counters and inclusion flag — using the writer's own validity rule (see
+ * `projectOutputComposition`), so a split this function accepts is one the
+ * writer would have accepted too.
  *
  * Per RECORD, never per delta: a session whose pre-window baseline was written
  * before `textTokens` existed still has a countable baseline, so the window
  * gets its own visible tokens instead of the session's lifetime total.
+ *
+ * `undefined` — not 0 — when this record cannot say how much of its output was
+ * visible: it carried neither the written count nor a declared split, or it
+ * declared one that claims more reasoning than output. A 0 here would be read
+ * as "this baseline had no visible tokens" and divide the window by the
+ * session's lifetime count instead of staying unmeasured.
  */
-function visibleTokensOf(record: UsageSnapshotRecord | undefined): number {
-  if (record === undefined) return 0
+function visibleTokensOf(record: UsageSnapshotRecord | undefined): number | undefined {
+  if (record === undefined) return undefined
   if (record.textTokens !== undefined) return num(record.textTokens)
   if (record.outputIncludesReasoning === false) return num(record.tokensOut)
   if (record.outputIncludesReasoning === true && record.reasoningTokens !== undefined) {
-    return Math.max(0, num(record.tokensOut) - num(record.reasoningTokens))
+    const tokensOut = num(record.tokensOut)
+    const reasoningTokens = num(record.reasoningTokens)
+    // Same rule as the writer: a split that claims more reasoning than output
+    // is not a split, it is an unmeasured record.
+    if (reasoningTokens > tokensOut) return undefined
+    return tokensOut - reasoningTokens
   }
-  // Neither the written count nor a declared split: this record cannot say how
-  // much of its output is visible, so it contributes no denominator (coverage
-  // stays unmeasured rather than guessed).
-  return 0
+  return undefined
 }
 
 /**
@@ -420,6 +443,11 @@ function windowSpeedSums(
 ): SpeedSums | undefined {
   const delta = (k: SpeedCounterKey): number =>
     Math.max(0, num(latest[k]) - num(baseline?.[k]))
+  // No baseline at all means the session's first snapshot is inside the
+  // window, so its count starts at 0; a baseline that exists but cannot say
+  // keeps the window's count unknown.
+  const latestVisible = visibleTokensOf(latest)
+  const baselineVisible = baseline === undefined ? 0 : visibleTokensOf(baseline)
   const sums: SpeedSums = {
     genWallTokens: delta("genWallTokens"),
     genWallMs: delta("genWallMs"),
@@ -427,7 +455,10 @@ function windowSpeedSums(
     textWallMs: delta("textWallMs"),
     reasoningWallTokens: delta("reasoningWallTokens"),
     reasoningWallMs: delta("reasoningWallMs"),
-    visibleTokens: Math.max(0, visibleTokensOf(latest) - visibleTokensOf(baseline)),
+    visibleTokens:
+      latestVisible === undefined || baselineVisible === undefined
+        ? undefined
+        : Math.max(0, latestVisible - baselineVisible),
     reasoningTokens: delta("reasoningTokens"),
   }
   // Nothing was timed in this window: no rate to contribute (and no zero to

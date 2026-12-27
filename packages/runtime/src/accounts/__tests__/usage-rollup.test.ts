@@ -740,4 +740,68 @@ describe("rollupUsage speed, coverage denominator at the upgrade boundary", () =
     expect(out.total.speed?.outputTokensPerSec).toBe(100)
     expect(out.total.speed?.genWallMs).toBe(2_000)
   })
+
+  it("leaves coverage unmeasured when the baseline cannot say how much of its output was visible", () => {
+    // The baseline carries no `textTokens`, no inclusion flag and no reasoning
+    // count, so nothing in it says how much of its output was visible. Reading
+    // that as 0 would divide the window by the session's 600-token lifetime.
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_unknown_baseline",
+        snapshots: [
+          snap(ago(10), { costUsd: 1, tokensOut: 400, genWallTokens: 400, genWallMs: 4_000 }),
+          snap(ago(1), {
+            costUsd: 2,
+            tokensOut: 600,
+            textTokens: 450,
+            genWallTokens: 600,
+            genWallMs: 6_000,
+            textWallTokens: 450,
+            textWallMs: 4_500,
+          }),
+        ],
+      },
+    ]
+
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    // The rates are still measured — only the coverage that needs the
+    // denominator is refused.
+    expect(out.total.speed?.textTokensPerSec).toBe(100)
+    expect(out.total.speed?.outputTokensPerSec).toBe(100)
+    expect(out.total.speed?.textCoverage).toBeUndefined()
+  })
+
+  it("rejects a split that claims more reasoning than output, like the writer does", () => {
+    // reasoningTokens > tokensOut is not a split the writer would record (see
+    // projectOutputComposition), so it is not a baseline this window may
+    // subtract either — clamping it to 0 would silently restore the bug.
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_invalid_split",
+        snapshots: [
+          snap(ago(10), {
+            costUsd: 1,
+            tokensOut: 100,
+            reasoningTokens: 400,
+            outputIncludesReasoning: true,
+            genWallTokens: 100,
+            genWallMs: 1_000,
+          }),
+          snap(ago(1), {
+            costUsd: 2,
+            tokensOut: 600,
+            textTokens: 450,
+            genWallTokens: 600,
+            genWallMs: 6_000,
+            textWallTokens: 450,
+            textWallMs: 4_500,
+          }),
+        ],
+      },
+    ]
+
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    expect(out.total.speed?.textTokensPerSec).toBe(100)
+    expect(out.total.speed?.textCoverage).toBeUndefined()
+  })
 })
