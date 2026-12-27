@@ -12,7 +12,7 @@
  *   agentproto usage plan <usage> [--cwd <dir>] [--adapter <slug>] [--json]
  */
 import { parseArgs } from "node:util"
-import type { UsageBucket, UsageRollup } from "@agentproto/runtime"
+import type { SessionSpeed, UsageBucketEntry, UsageRollup } from "@agentproto/runtime"
 import {
   MAX_LOCAL_FREE_AGENTS,
   resolveUsagePlan,
@@ -22,6 +22,7 @@ import {
 } from "@agentproto/usage-presets"
 import {
   discoverDaemon,
+  formatTokensPerSec,
   httpGetJson,
   printNoDaemonError,
 } from "./_daemon-helpers.js"
@@ -157,8 +158,28 @@ function usd(n: number): string {
   return `$${n.toFixed(4)}`
 }
 
-function bucketLine(b: UsageBucket): string {
-  return `${usd(b.spentUsd)} · ${b.tokensIn} in / ${b.tokensOut} out tok · ${b.unpricedTokens} unpriced tok`
+/**
+ * The throughput segment of a bucket line: generation, text and reasoning rates
+ * over the window, each `n.d.` when nothing was measured — a missing rate is
+ * not a slow one — with the coverage that says how much of the matching token
+ * count each rate was measured over (same wording as `sessions show`, so the
+ * two can be read side by side). Empty for a bucket whose sessions were never
+ * timed, so a rollup of pre-timing sessions reads exactly as it did before.
+ */
+export function speedSegment(speed: SessionSpeed | undefined): string {
+  if (speed === undefined) return ""
+  const rate = (n: number | undefined): string => (n === undefined ? "n.d." : formatTokensPerSec(n))
+  const coverage = (c: number | undefined): string =>
+    c === undefined ? "" : ` (${Math.round(c * 100)}% covered)`
+  return (
+    ` · ${rate(speed.outputTokensPerSec)} out/s` +
+    ` · ${rate(speed.textTokensPerSec)} text/s${coverage(speed.textCoverage)}` +
+    ` · ${rate(speed.reasoningTokensPerSec)} reas/s${coverage(speed.reasoningCoverage)}`
+  )
+}
+
+function bucketLine(b: UsageBucketEntry): string {
+  return `${usd(b.spentUsd)} · ${b.tokensIn} in / ${b.tokensOut} out tok · ${b.unpricedTokens} unpriced tok` + speedSegment(b.speed)
 }
 
 function printHuman(rollup: UsageRollup): void {
@@ -173,7 +194,7 @@ function printHuman(rollup: UsageRollup): void {
   // the newest axes (`byType`), so an absent array must print nothing rather
   // than throw on `.length`. Every axis goes through here, so all of them are
   // covered by the same guard.
-  const section = <T extends UsageBucket>(
+  const section = <T extends UsageBucketEntry>(
     title: string,
     rows: T[] | undefined,
     label: (row: T) => string,

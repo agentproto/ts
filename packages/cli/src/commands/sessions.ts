@@ -60,6 +60,7 @@ import {
   httpGetJson,
   httpDelete,
   humaniseDelta,
+  describeSessionSpeed,
   type DaemonEndpoint,
   describeDaemonError,
   DAEMON_ENTRY_PATH,
@@ -125,7 +126,7 @@ import {
   type StoryStepKind,
   type ExportedSession,
 } from "@agentproto/runtime/session-story"
-import type { LabeledProcessStatsReport, SessionDescriptor, SessionReport } from "@agentproto/runtime"
+import type { LabeledProcessStatsReport, SessionDescriptor, SessionReport, SessionSpeed } from "@agentproto/runtime"
 import {
   buildSessionRecap,
   defaultTranscriptBaseDir,
@@ -178,7 +179,14 @@ Usage:
                                never killed. --stats=full (or --stats
                                --verbose) also lists each session's child
                                processes: pid, command, RSS, CPU, elapsed.
-                               CPU is ps's %CPU, kernel-averaged.)
+                               CPU is ps's %CPU, kernel-averaged. A row
+                               carries OUT/S - the measured generation rate -
+                               only when the session's turns were timed.)
+  agentproto sessions show <id-or-name> [--json]
+                              (identity, status, model, paths, the throughput
+                               line - generation / text / reasoning tokens per
+                               second with each rate's coverage - and how much
+                               wall time each of those actually measured.)
   agentproto sessions --attach <id-or-name> [--no-color]
   agentproto sessions start <adapter> [--cwd <dir>] [--workspace <slug>]
                                       [--model <id>] [--auth subscription|api-key]
@@ -1734,8 +1742,15 @@ async function runShow(args: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto sessions show: ${describeDaemonError(msg)}\n`)
     return 1
   }
+  // The descriptor route does not carry the throughput block (it is derived
+  // from the usage projection), but the text form prints it — so `--json`
+  // attaches it too, and a JSON consumer does not have to call the usage
+  // route itself to read what the human next to them just saw.
+  const usage = await fetchSessionUsage(endpoint.url, desc.id)
   if (values.json) {
-    process.stdout.write(JSON.stringify(desc, null, 2) + "\n")
+    process.stdout.write(
+      JSON.stringify({ ...desc, ...(usage?.speed ? { speed: usage.speed } : {}) }, null, 2) + "\n",
+    )
     return 0
   }
   const name = desc.name ?? desc.label ?? desc.title
@@ -1756,8 +1771,24 @@ async function runShow(args: readonly string[]): Promise<number> {
       : []),
   ]
   process.stdout.write(header.join("\n") + "\n")
+  process.stdout.write(`  speed:    ${describeSessionSpeed(usage?.speed)}\n`)
   if (desc.outcome) process.stdout.write("\n" + formatOutcomeBlock(desc.outcome))
   return 0
+}
+
+/** The daemon's usage projection for one session — the only place the
+ *  throughput block is computed (see `projectSessionSpeed`). Read-only.
+ *  `undefined` when the route is missing (an older daemon) or the read fails:
+ *  a missing speed line must not fail the command that asked for it. */
+async function fetchSessionUsage(
+  baseUrl: string,
+  id: string,
+): Promise<{ speed?: SessionSpeed } | undefined> {
+  try {
+    return await httpGetJson(`${baseUrl}/sessions/${encodeURIComponent(id)}/usage`)
+  } catch {
+    return undefined
+  }
 }
 
 /**
