@@ -833,7 +833,6 @@ export interface SentinelConfig {
 export interface DeliveryConfig {
   apply?: DeliveryApplyConfig
 }
-
 /**
  * Session-follow policy (`session-follow.ts` + `follow-triage.ts`).
  */
@@ -842,6 +841,8 @@ export interface FollowConfig {
    *  each event `wake`/`fyi`/`drop` BEFORE a digest is allowed to wake the
    *  follower. OFF by default. A follow's own `triage` block overrides it. */
   triage?: FollowTriageInput
+  /** Daemon-wide silent-turn markers: marker final texts / silent tool names (union with each follow's own). */
+  silentTurns?: import("../orchestration/follow-silent-turns.js").FollowSilentTurnsInput
 }
 
 /**

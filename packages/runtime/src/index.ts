@@ -4492,10 +4492,10 @@ export async function createGateway(
   // The daemon delivery-apply switch, shared by follow + sentinel. Read once
   // here and refreshed with the follow triage config, which is re-read before
   // every digest, so a config change is hot.
-  const deliveryApply: { current: DeliveryApplyConfig | undefined } = { current: undefined }
+  const deliveryApply: { current: DeliveryApplyConfig | undefined; silentTurns?: { texts?: string[]; tools?: string[] } } = { current: undefined }
   const refreshDeliveryApply = async () => {
     const cfg = await loadConfig().catch(() => undefined)
-    deliveryApply.current = cfg?.delivery?.apply
+    deliveryApply.current = cfg?.delivery?.apply; deliveryApply.silentTurns = cfg?.follow?.silentTurns
     return cfg
   }
   void refreshDeliveryApply()
@@ -4600,7 +4600,7 @@ export async function createGateway(
     sessionEvents,
     store: sessionFollowStore, sentinels: sentinelStore,
     restartSession: restartSentinelSession,
-    apply: () => deliveryApply.current,
+    apply: () => deliveryApply.current, silentTurns: () => deliveryApply.silentTurns,
     triage: async () => {
       const cfg = await refreshDeliveryApply()
       return resolveFollowTriageConfig(defaultFollowTriageConfig(), cfg?.follow?.triage)

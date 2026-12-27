@@ -273,6 +273,56 @@ describe("session-follow", () => {
       expect(keep.sent).toHaveLength(1)
     })
 
+    it("skips a silent-turn marker from the daemon config or the follow, and never hides an error/question/awaiting turn", async () => {
+      const daemon = setup([running("chief"), running("a")], { selector: { all: true } }, {
+        silentTurns: { texts: ["RIEN"] },
+      })
+      emitTurnEnd(bus, "a", { lastMessage: " rien ", reason: "completed" })
+      await handle!.flush()
+      expect(daemon.sent).toHaveLength(0)
+      handle!.dispose()
+
+      const perFollow = setup([running("chief"), running("a")], {
+        selector: { all: true },
+        silentTurns: { texts: ["RIEN"], tools: ["skip_turn"] },
+      })
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "completed" })
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(0)
+      // a whole message, not a substring: a real answer mentioning the word still wakes
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN, la CI est verte", reason: "completed" })
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(1)
+      // a configured silent tool marks the completed turn silent
+      bus.emit({ type: "session:turn-end", sessionId: "a", awaitingInput: false, ts: NOW, reason: "completed", toolCalls: ["skip_turn"] } as never)
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(1)
+      // never hide an error, an interruption, an awaiting-input turn or a non-completed reason
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "completed", error: "boom" })
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(2)
+      expect(perFollow.sent[1]!.text).toContain("boom")
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "completed", interrupted: true })
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(3)
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", reason: "error" })
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(4)
+      emitTurnEnd(bus, "a", { lastMessage: "RIEN", awaitingInput: true, question: { text: "On déploie ?", source: "heuristic" } })
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(5)
+      expect(perFollow.sent[4]!.text).toContain("On déploie ?")
+      // PR events stay independent of the silent-turn filter
+      bus.emit({
+        type: "activity:changed",
+        ts: NOW,
+        activity: { id: "pr:a:9", kind: "pr", sessionId: "a", state: "pending", title: "PR #9 open", sourceRef: "u", source: "code-host", startedAt: NOW },
+      } as never)
+      await handle!.flush()
+      expect(perFollow.sent).toHaveLength(6)
+      expect(perFollow.sent[5]!.text).toMatch(/pr-opened/)
+    })
+
     it("a turn-end that left the session awaiting input reads as awaiting-input, once", async () => {
       const { sent } = setup([running("chief"), running("a")], { selector: { all: true } })
       emitTurnEnd(bus, "a", { awaitingInput: true, question: { text: "Deploy now?", source: "heuristic" } })

@@ -18,6 +18,7 @@ import { readFileSync, mkdirSync, writeFileSync, chmodSync, renameSync, promises
 import { ulid } from "../apps/state.js"
 import { normalizeExpiresAt } from "../expires-at.js"
 import type { FollowTriageFollowInput } from "./follow-triage.js"
+import type { FollowSilentTurnsInput } from "./follow-silent-turns.js"
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -104,6 +105,10 @@ export interface SessionFollow {
    *  the digest is allowed to wake the follower. Unset ⇒ the daemon default
    *  (`config.follow.triage`) applies; triage is OFF by default. */
   triage?: FollowTriageFollowInput
+  /** Silent-turn markers for this follow (union with the daemon default):
+   *  a completed turn ending with one of `texts` or after calling one of
+   *  `tools` is dropped like an empty turn while `skipEmptyTurns` is true. */
+  silentTurns?: FollowSilentTurnsInput
   /** ISO timestamp after which the wiring sweep removes the follow. Defaults
    *  to `createdAt + DEFAULT_FOLLOW_TTL_MS`; a follower that is gone/retired
    *  is removed sooner by the same sweep. */
@@ -137,6 +142,7 @@ export interface SessionFollowInput {
   excludeFollowerChildren?: boolean
   urgency?: FollowUrgency
   triage?: FollowTriageFollowInput
+  silentTurns?: FollowSilentTurnsInput
   expiresAt?: string
   untilExit?: boolean
   permanent?: boolean
@@ -222,6 +228,7 @@ export function resolveFollowDefaults(input: SessionFollowInput): Omit<SessionFo
     excludeFollowerChildren: input.excludeFollowerChildren ?? true,
     urgency: input.urgency ?? DEFAULT_FOLLOW_URGENCY,
     ...(input.triage ? { triage: input.triage } : {}),
+    ...(input.silentTurns ? { silentTurns: input.silentTurns } : {}),
     ...(expiresAt && input.permanent !== true ? { expiresAt } : {}),
     ...(input.permanent === true ? { permanent: true as const } : {}),
     ...(selector.sessionIds && selector.sessionIds.length > 0 ? { untilExit: input.untilExit ?? input.permanent !== true } : {}),

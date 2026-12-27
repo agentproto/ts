@@ -1,33 +1,22 @@
 /**
  * session-follow — wake a long-lived session (the FOLLOWER) when sessions it
  * did not necessarily spawn end a turn, await input, exit/crash, or get a PR
- * opened/merged. No polling: it hangs one `onAny` subscriber off the
- * in-process session event bus.
+ * opened/merged. No polling: one `onAny` subscriber on the session event bus.
  *
- * Until now events only reached a parent (`supervisor-notify.ts`,
- * `notifyParentOnCrash`) or the owner of a PR sentinel. A follow is the
- * generic primitive: a SELECTOR (`sessionIds` / `all` / `cwdPrefix`, minus an
- * `exclude`) evaluated at EVENT time against the sessions that exist then, so
- * a session spawned later by anybody is covered automatically.
+ * A follow is the generic primitive: a SELECTOR (`sessionIds` / `all` /
+ * `cwdPrefix`, minus an `exclude`) evaluated at EVENT time against the
+ * sessions that exist then, so a session spawned later by anybody is covered.
  *
- * Delivery mirrors `supervisor-notify.ts`: matched events are coalesced per
- * follower within `batchMs` into ONE daemon-attested system message
- * (`relation:"system"`, `kind:"notice"`, `urgency:"next-turn"`, or `"fyi"` per follow) through
- * `registry.sendMessage` — an idle follower runs it as its own turn now, a
- * busy one parks it in its prompt queue as a separate turn. It never
- * interrupts. The follower's own events are never delivered to itself, and
- * (by default) neither are its descendants'.
+ * Delivery mirrors `supervisor-notify.ts`: matched events are coalesced per follower within
+ * `batchMs` into ONE daemon-attested system message (`relation:"system"`, `kind:"notice"`,
+ * `urgency:"next-turn"`, or `"fyi"` per follow) through `registry.sendMessage` — an idle follower
+ * runs it as its own turn now, a busy one parks it in its prompt queue as a separate turn. It
+ * never interrupts; the follower's own events (and by default its descendants') are not delivered.
  *
- * Dead follower: first check whether a live replacement already exists —
- * either because the batch's follow(s) were re-pointed at a new follower
- * since the events were enqueued (`store.setFollower` / `upsert` by key), or
- * because the daemon's own lineage (`continuedTo`) already links to one —
- * and deliver the digest there instead of reviving anything. Only when no
- * replacement exists do we fall back to the `sentinel-runtime.ts` approach:
- * resume through the injected `restartSession` hook (never a
- * deliberately-closed one); concurrent deliveries for the same dead id share
- * one revival. Otherwise the digest parks in `~/.agentproto/follows-parked.jsonl`
- * so events are not lost. The follow record is always kept.
+ * Dead follower: a live replacement already linked by a re-pointed follow or by the daemon's
+ * lineage (`continuedTo`) gets the digest instead of a revival. Otherwise resume through the
+ * injected `restartSession` hook (never a deliberately-closed one; one shared revival per dead
+ * id), else park in `~/.agentproto/follows-parked.jsonl`; the follow record is always kept.
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -61,6 +50,7 @@ import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import { createFollowTurnMemory, supersededByNewTurn } from "./follow-turn-memory.js"
+import { isSilentTurn, resolveFollowSilentTurns, type FollowSilentTurnsInput } from "./follow-silent-turns.js"
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
 import { taskSignalOf } from "./task-follow-signal.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"
@@ -141,6 +131,8 @@ export interface WireSessionFollowOptions {
    *  with it off nothing about delivery changes. A FUNCTION is re-read
    *  before every digest (the daemon passes the live config resolver). */
   triage?: FollowTriageConfig | (() => FollowTriageConfig | Promise<FollowTriageConfig>)
+  /** Daemon-level silent-turn markers (config.follow.silentTurns); unioned with each follow's own. */
+  silentTurns?: FollowSilentTurnsInput | (() => FollowSilentTurnsInput | undefined)
   /** Daemon-level delivery-apply switch (`config.delivery.apply`). A
    *  follow's own `triage.enabled` is the per-subscription override; the
    *  daemon `follow.triage.enabled` still means "apply every type". A
@@ -212,6 +204,7 @@ export interface Signal {
   taskId?: string
   /** The turn-end / exit reason (`cancelled`, `error`, `operator-stopped`, …). */
   reason?: string
+  error?: string; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
   /** The delivery envelope this signal produces, with `floor` pinned. */
   envelope: Envelope
 }
@@ -275,6 +268,8 @@ function rawSignalOf(ev: SessionEvent, seenPrs: Set<string>): Omit<Signal, "enve
         ...(ev.label ? { label: ev.label } : {}),
         ...(detail ? { detail } : {}),
         ...(ev.reason ? { reason: ev.reason } : {}),
+        ...(ev.error !== undefined ? { error: ev.error } : {}), ...(ev.interrupted ? { interrupted: true } : {}),
+        ...(ev.lastMessage ? { lastMessage: ev.lastMessage } : {}), ...(ev.toolCalls?.length ? { toolCalls: ev.toolCalls } : {}),
       }
     }
     case "session:awaiting-input":
@@ -385,13 +380,14 @@ function selectorCoversFollower(
 
 /** The event kind `follow` would deliver for `signal`, or undefined when its
  *  event filter / empty-turn rule drops it. */
-function followWants(follow: SessionFollow, signal: Signal): FollowEvent | undefined {
+function followWants(follow: SessionFollow, signal: Signal, daemonSilent?: FollowSilentTurnsInput): FollowEvent | undefined {
   const wants = (e: FollowEvent): boolean => follow.events.includes(e)
   if (signal.event === "turn-end") {
     if (signal.awaitingInput && wants("awaiting-input")) return "awaiting-input"
     if (!wants("turn-end")) return undefined
     if (signal.empty && follow.skipEmptyTurns && !signal.awaitingInput) return undefined
     if (signal.silent && follow.skipEmptyTurns && !signal.awaitingInput) return undefined
+    if (follow.skipEmptyTurns && isSilentTurn(signal, resolveFollowSilentTurns(daemonSilent, follow.silentTurns))) return undefined
     return "turn-end"
   }
   return wants(signal.event) ? signal.event : undefined
@@ -604,6 +600,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
   const clearTimer =
     opts.clearTimer ?? ((h: unknown): void => clearTimeout(h as ReturnType<typeof setTimeout>))
   const nowMs = opts.now ?? ((): number => Date.now())
+  const daemonSilentTurns = (): FollowSilentTurnsInput | undefined =>
+    typeof opts.silentTurns === "function" ? opts.silentTurns() : opts.silentTurns
   const staleEventMs = opts.staleEventMs ?? FOLLOW_STALE_EVENT_MS
   const parkedPath = opts.parkedPath ?? resolve(agentprotoHome(), "follows-parked.jsonl")
   const ledgerPath = opts.ledgerPath ?? resolve(agentprotoHome(), DELIVERY_LEDGER_FILE)
@@ -1408,7 +1406,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       for (const follow of ordered) {
         // A one-shot follow neither claims an event from a standing follow nor loses it to one.
         const alreadyClaimed = follow.once !== true && claimed.has(follow.follower)
-        const event = followWants(follow, signal)
+        const event = followWants(follow, signal, daemonSilentTurns())
         if (!event) continue
         const triageOn =
           follow.triage?.enabled === true ||
