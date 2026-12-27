@@ -36,16 +36,21 @@ The data plane of the app itself (`app_data_list`, `app_data_read`, `app_state_g
 
 | read | allowed arguments | removed from the answer |
 | --- | --- | --- |
-| `app_list`, `app_catalog` | none | user-info and query of any URL |
-| `workflow_list`, `routine_list`, `cron_list` | `limit`, `cursor` | `command`, `args`, tool args, `env` (routine and cron) |
-| `task_list` | `boardId`, `status`, `includeClosed`, `view`, `staleDays`, `limit`, `cursor` | |
-| `activities_list` | `sessionId`, `state`, `kind`, `source`, `includeTerminal`, `limit`, `cursor` | |
-| `session_list` | `kind` (only `agent-cli`), `onlyAlive`, `status`, `includeArchived`, `collapseLineage`, `ids`, `q`, `label`, `excludeLabelPrefix`, `excludeLabels`, `rootOnly`, `parentSessionId`, `updatedSince`, `startedSince`, `excludeNoise`, `limit`, `cursor` | `command`, `argv`, `ptyResumeEnv`, `env` |
-| `catalog_provider_models` | `endpoint`, `route`, `limit`, `cursor` | |
+| `app_list`, `app_catalog` | `limit`, `cursor`, `fields` | user-info and query of any URL |
+| `workflow_list`, `routine_list`, `cron_list` | `limit`, `cursor`, `fields` | `command`, `args`, tool args, `env` (routine and cron) |
+| `task_list` | `boardId`, `status`, `includeClosed`, `view`, `staleDays`, `limit`, `cursor`, `fields` | |
+| `activities_list` | `sessionId`, `state`, `kind`, `source`, `includeTerminal`, `limit`, `cursor`, `fields` | |
+| `session_list` | `kind` (`agent-cli` or `all`), `onlyAlive`, `status`, `includeArchived`, `collapseLineage`, `ids`, `q`, `label`, `cwd`, `excludeLabelPrefix`, `excludeLabels`, `excludeKinds`, `rootOnly`, `parentSessionId`, `updatedSince`, `startedSince`, `excludeNoise`, `limit`, `cursor`, `fields` | `command`, `argv`, `ptyResumeEnv`, `env` |
+| `catalog_provider_models` | `endpoint`, `route`, `limit`, `cursor`, `fields`, `full` | |
 | `user_preset_list` | none | |
 | `usage_rollup` | `window`, `groupBy` (required, without `profile`) | never `probe`, `githubEgress` or `profileRef` |
+| `app_data_list`, `app_data_read`, `app_state_get`, `app_state_list` | `appId` (forced to the route's app), `dir` / `path` / `tail` / `stage`, `item`, `kinds`, `since`, `limit` | |
+| `adapter_list`, `harness_list`, `adapter_models`, `harness_models`, `catalog_models`, `harness_capabilities`, `harness_preset_list` | the filters and page parameters of each tool (`harness`, `adapter`, `vendor`, `route`, `runnableOnly`, `harnessSlug`, `limit`, `cursor`, `fields` where it takes it) | |
+| `daemon_health`, `host_load`, `tool_help` | `appPageCalls`; `detail` (only `summary`); `name`, `topic` | `fresh` and `budgetMs` of `host_load` are refused (they make the host sample again) |
 
-Any other argument is refused (`host_only`, reason `host_read_args`), except `full`, which is dropped so the compact answer is served. A projection per read removes the fields above, wherever they sit in the answer (`apps/owner-opening/project.ts`).
+`session_list` always runs with `kind: "agent-cli"`: with no kind, or `all`, it is narrowed to agent sessions (the tool's own default would include terminal rows); `terminal`, `command` and `external` are refused. `fields` only picks among the compact columns (the call runs with `compact: true`), and the projection runs after it, so it cannot bring back a removed field. `full` is dropped, except on `catalog_provider_models`, a static catalogue.
+
+Any other argument is refused (`host_only`, reason `host_read_args`). The answer of an app's own tool is the app's data and is handed over as it is; only a host read is projected and has URL credentials removed. A projection per read removes the fields above, wherever they sit in the answer (`apps/owner-opening/project.ts`).
 
 The lists are in `apps/owner-opening/closed-set.ts` and are frozen by a test: a new host read is closed until someone classifies it by hand. The closed set states rule 8 and nothing more: accounts and credentials, devices and pairing, tunnels, host configuration, host files and directories, terminals and command output, imported MCP servers, approvals, and anything that spends, starts an agent, installs, updates or removes. A host read that no screen uses and rule 8 does not close stays closed in its own group, `NOT_OPENED_YET`: `conversation_read`, `session_evidence`, `session_usage`, `session_context_status`, `session_capabilities`, `session_queue_list`, `agent_sessions_list`, `cron_get`, and the reads of one run or one session (`app_status`, `workflow_status`, `workflow_artifact_get`, `agent_output`, `app_session_events`, `app_session_tree`, `session_artifact_list`), which are to open for the route's own app once the host's record of which app a run or a session belongs to has been read.
 
