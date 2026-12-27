@@ -35,7 +35,7 @@ export interface FollowSilentTurnFields {
   /** The turn's final assistant message. */
   lastMessage?: string
   /** Tool names the turn called. */
-  toolCalls?: string[]
+  toolCalls?: readonly string[]
 }
 
 export interface ResolvedFollowSilentTurns {
@@ -47,7 +47,9 @@ const normalize = (value: string): string => value.replace(/\s+/g, " ").trim().t
 
 function setOf(values: readonly string[] | undefined): Set<string> {
   const out = new Set<string>()
-  for (const value of values ?? []) {
+  if (!Array.isArray(values)) return out
+  for (const value of values) {
+    if (typeof value !== "string") continue
     const norm = normalize(value)
     if (norm) out.add(norm)
   }
@@ -97,26 +99,4 @@ export function followSkipsSilentTurn(
   if (!follow?.skipEmptyTurns) return false
   if (entry.event !== undefined && entry.event !== "turn-end") return false
   return isSilentTurn(entry, resolveFollowSilentTurns(daemon, follow.silentTurns))
-}
-
-/** Keep only the entries no contributing follow skips as a silent turn. The
- *  daemon markers may be a getter so a hot config change is read at flush. */
-export function filterSilentEntries<E extends FollowSilentTurnFields & { event?: string; followId?: string }>(
-  entries: readonly E[],
-  follows: readonly { id: string; skipEmptyTurns: boolean; silentTurns?: FollowSilentTurnsInput }[],
-  daemon: FollowSilentTurnsInput | (() => FollowSilentTurnsInput | undefined) | undefined,
-): E[] {
-  const markers = typeof daemon === "function" ? daemon() : daemon
-  return entries.filter(entry => !followSkipsSilentTurn(follows.find(f => f.id === entry.followId), entry, markers))
-}
-
-/** The silent-turn fields a batch entry carries over from its signal. */
-export function silentTurnFieldsOf(signal: FollowSilentTurnFields): FollowSilentTurnFields {
-  return {
-    ...(signal.error !== undefined ? { error: signal.error } : {}),
-    ...(signal.question !== undefined ? { question: signal.question } : {}),
-    ...(signal.interrupted ? { interrupted: true } : {}),
-    ...(signal.lastMessage ? { lastMessage: signal.lastMessage } : {}),
-    ...(signal.toolCalls?.length ? { toolCalls: signal.toolCalls } : {}),
-  }
 }

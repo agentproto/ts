@@ -266,6 +266,7 @@ import {
 import { registerGithubDeliveryModule } from "@agentproto/delivery-github"
 import { createSessionFollowStore } from "./orchestration/session-follow-store.js"
 import { wireSessionFollow } from "./orchestration/session-follow.js"
+import { followSilentTurnsFromConfigFile } from "./config/follow-config-schema.js"
 import {
   defaultFollowTriageConfig,
   resolveFollowTriageConfig,
@@ -1781,7 +1782,6 @@ export {
   reapOrphanedDescendants,
   type OrphanReaperRegistry,
 } from "./orchestration/orchestrator-gateway.js"
-
 // Blocking-wait service functions + supervisor types — shared between the
 // MCP tool surface (session_monitor / policy_status) and the REST HTTP
 // surface (GET /sessions/:id/wait, GET /policies/:id/wait).
@@ -2475,7 +2475,6 @@ export interface GatewayHandle {
   approvals: ApprovalsEngine
   stop(): Promise<void>
 }
-
 /**
  * Spin up the gateway. Order:
  *   1. Build MCP server + load AIP-40 extensions
@@ -4492,10 +4491,10 @@ export async function createGateway(
   // The daemon delivery-apply switch, shared by follow + sentinel. Read once
   // here and refreshed with the follow triage config, which is re-read before
   // every digest, so a config change is hot.
-  const deliveryApply: { current: DeliveryApplyConfig | undefined; silentTurns?: { texts?: string[]; tools?: string[] } } = { current: undefined }
+  const deliveryApply: { current: DeliveryApplyConfig | undefined } = { current: undefined }
   const refreshDeliveryApply = async () => {
     const cfg = await loadConfig().catch(() => undefined)
-    deliveryApply.current = cfg?.delivery?.apply; deliveryApply.silentTurns = cfg?.follow?.silentTurns
+    deliveryApply.current = cfg?.delivery?.apply
     return cfg
   }
   void refreshDeliveryApply()
@@ -4600,7 +4599,8 @@ export async function createGateway(
     sessionEvents,
     store: sessionFollowStore, sentinels: sentinelStore,
     restartSession: restartSentinelSession,
-    apply: () => deliveryApply.current, silentTurns: () => deliveryApply.silentTurns,
+    apply: () => deliveryApply.current,
+    silentTurns: followSilentTurnsFromConfigFile,
     triage: async () => {
       const cfg = await refreshDeliveryApply()
       return resolveFollowTriageConfig(defaultFollowTriageConfig(), cfg?.follow?.triage)

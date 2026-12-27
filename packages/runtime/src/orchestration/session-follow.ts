@@ -50,7 +50,7 @@ import { readTranscriptTail } from "../sessions/index-store.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type { SessionEvent, SessionEventBus } from "../sessions/event-bus.js"
 import { createFollowTurnMemory, supersededByNewTurn } from "./follow-turn-memory.js"
-import { filterSilentEntries, silentTurnFieldsOf, type FollowSilentTurnsInput } from "./follow-silent-turns.js"
+import { followSkipsSilentTurn, type FollowSilentTurnsInput } from "./follow-silent-turns.js"
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
 import { taskSignalOf } from "./task-follow-signal.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"
@@ -380,13 +380,14 @@ function selectorCoversFollower(
 
 /** The event kind `follow` would deliver for `signal`, or undefined when its
  *  event filter / empty-turn rule drops it. */
-function followWants(follow: SessionFollow, signal: Signal): FollowEvent | undefined {
+function followWants(follow: SessionFollow, signal: Signal, daemonSilent?: FollowSilentTurnsInput): FollowEvent | undefined {
   const wants = (e: FollowEvent): boolean => follow.events.includes(e)
   if (signal.event === "turn-end") {
     if (signal.awaitingInput && wants("awaiting-input")) return "awaiting-input"
     if (!wants("turn-end")) return undefined
     if (signal.empty && follow.skipEmptyTurns && !signal.awaitingInput) return undefined
     if (signal.silent && follow.skipEmptyTurns && !signal.awaitingInput) return undefined
+    if (followSkipsSilentTurn(follow, signal, daemonSilent)) return undefined
     return "turn-end"
   }
   return wants(signal.event) ? signal.event : undefined
@@ -425,7 +426,6 @@ interface BatchEntry {
   fyi?: boolean
   /** The turn-end / exit reason. */
   reason?: string
-  error?: string; question?: unknown; interrupted?: boolean; lastMessage?: string; toolCalls?: string[]
   /** The follow this entry came from, when one is known. */
   followId?: string
   /** From a one-shot follow: triage never drops or downgrades it. */
@@ -1154,9 +1154,8 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     clearTimer(batch.timer)
     if (batch.entries.length === 0) return
     await refreshDaemonTriage()
+    const entries = batch.entries
     const follows = [...batch.followIds].map(id => store.get(id)).filter((f): f is SessionFollow => f !== undefined)
-    const entries = filterSilentEntries(batch.entries, follows, opts.silentTurns)
-    if (entries.length === 0) return
     const triage = triageConfigFor(follows)
     let text: string
     let deliveredEntries: BatchEntry[] = entries
@@ -1402,10 +1401,11 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       const claimed = new Set<string>()
       // next-turn follows first: an active follow claims the event from a passive one (no double delivery).
       const ordered = [...follows].sort((a, b) => Number(a.urgency === "fyi") - Number(b.urgency === "fyi"))
+      const daemonSilent = signal.event === "turn-end" ? (typeof opts.silentTurns === "function" ? opts.silentTurns() : opts.silentTurns) : undefined
       for (const follow of ordered) {
         // A one-shot follow neither claims an event from a standing follow nor loses it to one.
         const alreadyClaimed = follow.once !== true && claimed.has(follow.follower)
-        const event = followWants(follow, signal)
+        const event = followWants(follow, signal, daemonSilent)
         if (!event) continue
         const triageOn =
           follow.triage?.enabled === true ||
@@ -1458,7 +1458,6 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
           ...(sourceFyi && !follow.once ? { fyi: true } : {}),
           ...(follow.once ? { once: true } : {}),
           ...(signal.reason ? { reason: signal.reason } : {}),
-          ...silentTurnFieldsOf(signal),
         })
       }
       // A follow that wanted no exit event (or whose digest was already
