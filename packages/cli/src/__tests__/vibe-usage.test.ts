@@ -123,14 +123,24 @@ describe("readVibeUsage", () => {
     })
   })
 
-  it("does not double-count when two reads overlap on the same journal", async () => {
-    write("0000000000000001.jsonl", [completion({ input_tokens: 100, output_tokens: 10 })])
-    // The daemon's live poller can already be awaiting a read when the
-    // turn-end refresh reads again: both start from the same cursor.
+  it("does not double-count when two reads overlap on a journal already being followed", async () => {
+    // Prime the cache first: the pre-fix reader built its state from
+    // `previous ?? fresh`, so two calls that both started from "nothing seen
+    // yet" each folded the file once and the double-fold could not show. The
+    // race needs a cursor that EXISTS and a tail neither call has consumed.
+    const path = write("0000000000000001.jsonl", [completion({ input_tokens: 100, output_tokens: 10 })])
+    expect(await read()).toEqual({ tokensIn: 100, tokensOut: 10, outputIncludesReasoning: true })
+
+    // One completion lands, then the daemon's live poller is still awaiting its
+    // read when the turn-end refresh reads again from the same non-zero offset.
+    appendFileSync(path, completion({ input_tokens: 50, output_tokens: 5 }) + "\n")
     const [first, second] = await Promise.all([read(), read()])
-    expect(first).toEqual({ tokensIn: 100, tokensOut: 10, outputIncludesReasoning: true })
+
+    // Exactly one completion's worth: 150 in, 15 out. Folding the tail twice
+    // would read 200 / 20.
+    expect(first).toEqual({ tokensIn: 150, tokensOut: 15, outputIncludesReasoning: true })
     expect(second).toEqual(first)
-    // And a later read still sees each byte once.
+    // And a third read afterwards changes nothing — the cursor is committed.
     expect(await read()).toEqual(first)
   })
 

@@ -805,6 +805,78 @@ describe("rollupUsage speed, coverage denominator at the upgrade boundary", () =
     expect(out.total.speed?.textCoverage).toBeUndefined()
   })
 
+  it("refuses a declared split whose record carries no output count", () => {
+    // `outputIncludesReasoning: false` says the whole output is visible, but
+    // only says HOW MUCH when `tokensOut` is there. The writer records no
+    // `textTokens` for such a record (see projectOutputComposition), so reading
+    // it as 0 here would divide the window by the session's lifetime count —
+    // the exact denominator bug this baseline exists to avoid.
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_split_without_output",
+        snapshots: [
+          snap(ago(10), {
+            costUsd: 1,
+            outputIncludesReasoning: false,
+            genWallTokens: 400,
+            genWallMs: 4_000,
+          }),
+          snap(ago(1), {
+            costUsd: 2,
+            tokensOut: 600,
+            textTokens: 450,
+            genWallTokens: 600,
+            genWallMs: 6_000,
+            textWallTokens: 450,
+            textWallMs: 4_500,
+          }),
+        ],
+      },
+    ]
+
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    // Rates with their own deltas stay measured; only coverage is refused.
+    expect(out.total.speed?.textTokensPerSec).toBe(100)
+    expect(out.total.speed?.outputTokensPerSec).toBe(100)
+    expect(out.total.speed?.textCoverage).toBeUndefined()
+  })
+
+  it("refuses a reasoning split without an output count, both with and without reasoning", () => {
+    // The other derived branch. Without `tokensOut` the writer records no
+    // `textTokens`, so there is nothing to subtract from — and the two cases
+    // are not alike: a non-zero reasoning count exceeded the missing output
+    // (already refused before), while a reasoning count of 0 compared equal and
+    // handed back 0 - 0 = 0, a measured-looking zero. Both must be unmeasured.
+    const withoutOutput = (reasoningTokens: number): SessionSnapshots => ({
+      sessionId: `ses_reasoning_${reasoningTokens}`,
+      snapshots: [
+        snap(ago(10), {
+          costUsd: 1,
+          outputIncludesReasoning: true,
+          reasoningTokens,
+          genWallTokens: 400,
+          genWallMs: 4_000,
+        }),
+        snap(ago(1), {
+          costUsd: 2,
+          tokensOut: 600,
+          textTokens: 450,
+          genWallTokens: 600,
+          genWallMs: 6_000,
+          textWallTokens: 450,
+          textWallMs: 4_500,
+        }),
+      ],
+    })
+
+    for (const sessions of [[withoutOutput(7)], [withoutOutput(0)]]) {
+      const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+      expect(out.total.speed?.textTokensPerSec).toBe(100)
+      expect(out.total.speed?.outputTokensPerSec).toBe(100)
+      expect(out.total.speed?.textCoverage).toBeUndefined()
+    }
+  })
+
   it("keeps a bucket's coverage unmeasured when one member cannot say and another can", () => {
     // Summing only the members that can say would shrink the denominator and
     // overstate the coverage of the whole bucket, so unknown wins.
