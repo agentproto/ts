@@ -12,6 +12,7 @@ import { join } from "node:path"
 
 import { importUsageJournal } from "../accounts/usage-import.js"
 import {
+  appendUsageJournal,
   resetUsageJournalState,
   usageJournalId,
   usageJournalPath,
@@ -195,5 +196,30 @@ describe("importUsageJournal", () => {
       imported: 1,
       alreadyPresent: 0,
     })
+  })
+
+  it("skips forgotten sessions like the rollup does", async () => {
+    writeSession(
+      "sess_forgotten",
+      [JSON.stringify({ seq: 1, ts: SNAPSHOT_TS_1, kind: "usage_snapshot", sessionId: "sess_forgotten", costUsd: 1, source: "computed" })],
+      false,
+    )
+    writeFileSync(join(transcripts, "sess_forgotten", ".forgotten"), "", "utf8")
+    const result = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(result).toMatchObject({ sessionsScanned: 0, snapshotsFound: 0, imported: 0 })
+    expect(existsSync(usageJournalPath(IMPORT_TS))).toBe(false)
+  })
+
+  it("falls back to the event ts when writtenAt is not an ISO date", () => {
+    appendUsageJournal({
+      sessionId: "sess_bad_day",
+      transcriptSeq: 1,
+      ts: SNAPSHOT_TS_1,
+      writtenAt: "not-a-date",
+      usage: { source: "none" },
+    })
+    const dayFile = usageJournalPath(SNAPSHOT_TS_1)
+    expect(existsSync(dayFile)).toBe(true)
+    expect(journalLines(dayFile)).toHaveLength(1)
   })
 })

@@ -13,15 +13,22 @@
  * layout is one file per day of writing), while each record keeps the
  * snapshot's own `ts` and `transcriptSeq`. The descriptor sidecar, when
  * present, supplies the attribution the live writer copies (parent, depth,
- * account, harness, workspace).
+ * account, harness, workspace); `accessSlot` is not persisted in the sidecar,
+ * so a slot-only session imports without an `account`.
+ *
+ * Forgotten sessions (`.forgotten` in the session dir) are skipped, matching
+ * the rollup. Like `appendUsageJournal` itself, this assumes ONE journal
+ * writer per home: stop a running daemon before importing (the CLI refuses
+ * while a daemon is found) so live appends and imported `seq` values cannot
+ * interleave.
  */
 
-import { createReadStream } from "node:fs"
+import { createReadStream, type Dirent } from "node:fs"
 import { access, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 
-import { sessionDescriptorFromIndexEntry } from "../sessions/cold-list.js"
+import { isForgottenSession, sessionDescriptorFromIndexEntry } from "../sessions/cold-list.js"
 import { readSessionIndex } from "../sessions/index-store.js"
 import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import type { SessionUsage, UsageBilling, UsageSource } from "./usage.js"
@@ -124,7 +131,8 @@ function journalDescriptorFor(sessionId: string, baseDir: string): UsageJournalD
     ...(desc.accessProfile?.profileRef !== undefined
       ? { accessProfile: { profileRef: desc.accessProfile.profileRef } }
       : {}),
-    ...(desc.accessSlot !== undefined ? { accessSlot: desc.accessSlot } : {}),
+    // The index sidecar does not persist `accessSlot`; a slot-only session
+    // imports without an `account` rather than guessing one.
     ...(desc.harness !== undefined ? { harness: desc.harness } : {}),
     ...(desc.adapterSlug !== undefined ? { adapterSlug: desc.adapterSlug } : {}),
     ...(desc.workspaceSlug !== undefined ? { workspaceSlug: desc.workspaceSlug } : {}),
@@ -133,12 +141,16 @@ function journalDescriptorFor(sessionId: string, baseDir: string): UsageJournalD
 
 async function readExistingEventIds(dir: string): Promise<Set<string>> {
   const ids = new Set<string>()
-  let names: string[]
+  let entries: Dirent[]
   try {
-    names = (await readdir(dir)).filter(name => JOURNAL_FILE_RE.test(name))
-  } catch {
-    return ids
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return ids
+    throw error
   }
+  const names = entries
+    .filter(entry => entry.isFile() && JOURNAL_FILE_RE.test(entry.name))
+    .map(entry => entry.name)
   for (const name of names) {
     const rl = createInterface({
       input: createReadStream(join(dir, name), { encoding: "utf8" }),
@@ -154,8 +166,12 @@ async function readExistingEventIds(dir: string): Promise<Set<string>> {
           // Torn or malformed line — skipped; the import never rewrites it.
         }
       }
-    } catch {
-      // An unreadable journal file simply contributes no known ids.
+    } catch (error) {
+      // An unreadable existing journal cannot prove deduplication: fail the
+      // import instead of appending records that may already be there.
+      throw new Error(
+        `cannot read usage journal file ${name}: ${error instanceof Error ? error.message : String(error)}`,
+      )
     } finally {
       rl.close()
     }
@@ -195,6 +211,7 @@ export async function importUsageJournal(opts?: UsageImportOptions): Promise<Usa
     .sort()
 
   for (const sessionId of sessionIds) {
+    if (isForgottenSession(sessionId, transcriptBaseDir)) continue
     const eventsPath = sessionEventsPath(sessionId, transcriptBaseDir)
     try {
       await access(eventsPath)

@@ -57,7 +57,8 @@ provider's bill. Tokens for un-priced models are surfaced separately as
 usage import reads existing session transcripts and appends their usage
 snapshots to the local usage journal. It is replayable: records already in
 the journal (matched by eventId) are skipped, and no transcript or journal
-line is rewritten. It works without a running daemon.
+line is rewritten. It works offline and refuses while a daemon is running,
+because the journal has one writer.
 
 Examples:
   agentproto usage rollup --window 7d
@@ -132,9 +133,28 @@ async function runImport(argv: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto usage import: unknown argument "${unknown}"\n`)
     return 2
   }
+  const daemon = await discoverDaemon()
+  if (daemon.found) {
+    const message =
+      "a daemon is running; stop it first so the usage journal keeps a single writer"
+    if (json) process.stdout.write(JSON.stringify({ error: "daemon_running", message }, null, 2) + "\n")
+    else process.stderr.write(`agentproto usage import: ${message}\n`)
+    return 1
+  }
   const cfg = await loadConfig().catch(() => undefined)
   setDefaultSessionsBaseDir(cfg?.sessions?.eventsDir)
-  const result = await importUsageJournal({ transcriptBaseDir: defaultTranscriptBaseDir() })
+  let result
+  try {
+    result = await importUsageJournal({ transcriptBaseDir: defaultTranscriptBaseDir() })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (json) {
+      process.stdout.write(JSON.stringify({ error: message, imported: 0, failed: 1 }, null, 2) + "\n")
+    } else {
+      process.stderr.write(`agentproto usage import: ${message}\n`)
+    }
+    return 1
+  }
   if (json) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n")
   } else {

@@ -4,6 +4,17 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { runUsage } from "../commands/usage.js"
+import * as helpers from "../commands/_daemon-helpers.js"
+
+vi.mock("../commands/_daemon-helpers.js", async importOriginal => {
+  const orig = await importOriginal<typeof import("../commands/_daemon-helpers.js")>()
+  return {
+    ...orig,
+    discoverDaemon: vi.fn(),
+  }
+})
+
+const discoverDaemon = vi.mocked(helpers.discoverDaemon)
 
 describe("agentproto usage import", () => {
   let home: string
@@ -23,6 +34,7 @@ describe("agentproto usage import", () => {
       stdoutChunks.push(String(chunk))
       return true
     }) as never)
+    discoverDaemon.mockResolvedValue({ stale: [] } as never)
   })
 
   afterEach(() => {
@@ -77,5 +89,45 @@ describe("agentproto usage import", () => {
     } finally {
       errSpy.mockRestore()
     }
+  })
+
+  it("refuses while a daemon is running, printing JSON on request", async () => {
+    discoverDaemon.mockResolvedValue({
+      found: { url: "http://127.0.0.1:18790", token: undefined },
+      stale: [],
+    } as never)
+    expect(await runUsage(["import", "--json"])).toBe(1)
+    expect(JSON.parse(stdoutChunks.join(""))).toMatchObject({ error: "daemon_running" })
+  })
+
+  it("reports a failed append with exit 1 and JSON output", async () => {
+    const sessionDir = join(home, ".agentproto", "sessions", "sess_fail")
+    mkdirSync(sessionDir, { recursive: true })
+    writeFileSync(
+      join(sessionDir, "events.jsonl"),
+      JSON.stringify({
+        seq: 1,
+        ts: "2026-07-20T10:00:00.000Z",
+        kind: "usage_snapshot",
+        sessionId: "sess_fail",
+        costUsd: 0.25,
+        source: "computed",
+      }) + "\n",
+      "utf8",
+    )
+    const dayFile = join(
+      home,
+      ".agentproto",
+      "usage",
+      `records-${new Date().toISOString().slice(0, 10)}.jsonl`,
+    )
+    mkdirSync(dayFile, { recursive: true })
+
+    expect(await runUsage(["import", "--json"])).toBe(1)
+    expect(JSON.parse(stdoutChunks.join(""))).toMatchObject({
+      snapshotsFound: 1,
+      imported: 0,
+      failed: 1,
+    })
   })
 })

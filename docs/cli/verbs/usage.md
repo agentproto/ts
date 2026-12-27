@@ -71,8 +71,11 @@ snapshot's own `ts` and `transcriptSeq`, is written into the journal day file
 of the import, and gets the stable `eventId`
 (`journalId:sessionId:transcriptSeq`) the live writer would have minted, so a
 second run skips everything already present and appends nothing twice. The
-import never rewrites a transcript or an existing journal line and works
-without a running daemon. The command exits `1` if an append failed.
+import never rewrites a transcript or an existing journal line, skips
+forgotten sessions (`.forgotten`) and works without a running daemon. Stop the
+daemon before importing: the journal has one writer, and the command refuses
+with exit `1` while a daemon is found. The command exits `1` if an append or a
+journal read failed.
 
 ## See also
 

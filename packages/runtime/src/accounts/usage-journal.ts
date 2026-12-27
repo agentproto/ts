@@ -354,6 +354,20 @@ function usageBlock(usage: SessionUsage): UsageJournalUsage {
   return block
 }
 
+/** Day-file timestamp for an append: `writtenAt` when it is a parseable ISO
+ *  date (with a `YYYY-MM-DD` prefix), else the event `ts`. */
+function journalDayTimestamp(input: { ts: string; writtenAt?: string }): string {
+  const candidate = input.writtenAt
+  if (
+    candidate !== undefined &&
+    /^\d{4}-\d{2}-\d{2}/.test(candidate) &&
+    !Number.isNaN(Date.parse(candidate))
+  ) {
+    return candidate
+  }
+  return input.ts
+}
+
 /**
  * Append one record. Never throws: a failed append is counted in
  * {@link usageJournalHealth} and reported on the rollup, because losing a
@@ -382,7 +396,7 @@ export function appendUsageJournal(input: {
     // burn a number, or "dense and increasing" would be a lie after any error.
     const seq = nextSeq
     const record = buildRecord(input, journalId, seq)
-    const filePath = usageJournalPath(input.writtenAt ?? input.ts)
+    const filePath = usageJournalPath(journalDayTimestamp(input))
     const existed = existsSync(filePath)
     const line = Buffer.from(JSON.stringify(record) + "\n", "utf8")
     const fd = openSync(filePath, "a")
