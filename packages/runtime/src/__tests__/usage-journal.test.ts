@@ -202,6 +202,19 @@ describe("usage journal", () => {
     ])
   })
 
+  it("omits non-finite counters instead of serializing them as null", () => {
+    appendUsageJournal({
+      sessionId: "sess_nonfinite",
+      transcriptSeq: 1,
+      ts: TS,
+      usage: usage({ tokensIn: Number.NaN, genWallMs: Number.POSITIVE_INFINITY }),
+    })
+    const record = JSON.parse(lines()[0]!) as { usage: Record<string, unknown> }
+    expect(record.usage).not.toHaveProperty("tokensIn")
+    expect(record.usage).not.toHaveProperty("genWallMs")
+    expect(record.usage).toMatchObject({ costUsd: "18.421", tokensOut: 400_000 })
+  })
+
   it("omits what it does not have instead of inventing it", () => {
     appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: { source: "none" } })
 

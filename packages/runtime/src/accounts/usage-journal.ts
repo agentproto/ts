@@ -285,30 +285,39 @@ function decimalString(value: number): string | undefined {
   return trimmed
 }
 
+const JOURNAL_NUMERIC_KEYS = [
+  "tokensIn",
+  "tokensOut",
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "reasoningTokens",
+  "textTokens",
+  "genWallTokens",
+  "genWallMs",
+  "textWallTokens",
+  "textWallMs",
+  "reasoningWallTokens",
+  "reasoningWallMs",
+  "turns",
+  "toolCalls",
+  "durationMs",
+  "contextSize",
+  "contextUsed",
+] as const satisfies readonly (keyof UsageJournalUsage & keyof SessionUsage)[]
+
 function usageBlock(usage: SessionUsage): UsageJournalUsage {
   const block: UsageJournalUsage = {}
   const cost = usage.costUsd !== undefined ? decimalString(usage.costUsd) : undefined
   if (cost !== undefined) block.costUsd = cost
   const paid = usage.paidCostUsd !== undefined ? decimalString(usage.paidCostUsd) : undefined
   if (paid !== undefined) block.paidCostUsd = paid
-  if (usage.tokensIn !== undefined) block.tokensIn = usage.tokensIn
-  if (usage.tokensOut !== undefined) block.tokensOut = usage.tokensOut
-  if (usage.cacheReadTokens !== undefined) block.cacheReadTokens = usage.cacheReadTokens
-  if (usage.cacheWriteTokens !== undefined) block.cacheWriteTokens = usage.cacheWriteTokens
-  if (usage.reasoningTokens !== undefined) block.reasoningTokens = usage.reasoningTokens
   if (usage.outputIncludesReasoning !== undefined) block.outputIncludesReasoning = usage.outputIncludesReasoning
-  if (usage.textTokens !== undefined) block.textTokens = usage.textTokens
-  if (usage.genWallTokens !== undefined) block.genWallTokens = usage.genWallTokens
-  if (usage.genWallMs !== undefined) block.genWallMs = usage.genWallMs
-  if (usage.textWallTokens !== undefined) block.textWallTokens = usage.textWallTokens
-  if (usage.textWallMs !== undefined) block.textWallMs = usage.textWallMs
-  if (usage.reasoningWallTokens !== undefined) block.reasoningWallTokens = usage.reasoningWallTokens
-  if (usage.reasoningWallMs !== undefined) block.reasoningWallMs = usage.reasoningWallMs
-  if (usage.turns !== undefined) block.turns = usage.turns
-  if (usage.toolCalls !== undefined) block.toolCalls = usage.toolCalls
-  if (usage.durationMs !== undefined) block.durationMs = usage.durationMs
-  if (usage.contextSize !== undefined) block.contextSize = usage.contextSize
-  if (usage.contextUsed !== undefined) block.contextUsed = usage.contextUsed
+  // Same finite guard as the transcript line (`pickUsageDetail`): a
+  // non-finite counter is omitted, never serialized as JSON `null`.
+  for (const key of JOURNAL_NUMERIC_KEYS) {
+    const value = usage[key]
+    if (typeof value === "number" && Number.isFinite(value)) block[key] = value
+  }
   return block
 }
 
