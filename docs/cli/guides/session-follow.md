@@ -27,6 +27,28 @@ Sentinels watch external subjects (a PR, CI). Follows watch other *sessions*.
 `events` defaults to all of them. Empty (silent no-op) turns are dropped unless
 `skipEmptyTurns: false`.
 
+### Silent turns
+
+With `skipEmptyTurns: true` (the default) a `turn-end` is also dropped when the
+completed turn is a no-op by an explicit marker rather than by producing
+nothing:
+
+- its final assistant message is one of the configured marker phrases; or
+- it called one of the configured marker tools (`skip_turn`, ...).
+
+The markers are configurable, never hardcoded: daemon-wide in
+`~/.agentproto/config.json` (`follow.silentTurns.texts` / `.tools`) and/or per
+follow (`session_follow { silentTurns: { texts, tools } }`, unioned with the
+daemon list). `texts` matches the WHOLE final message after trimming,
+collapsing whitespace and ignoring case - a real answer that merely mentions
+the phrase still wakes.
+
+A silent-turn match never hides a question, an `awaiting-input` turn, an error,
+an interrupted turn, a non-`completed` reason, or a `pr-opened` / `pr-merged`
+event (PRs are separate signals and are never filtered here). The runtime's own
+`empty` flag (zero output and zero tool calls) and its `silent` flag
+(`inbox_ack({ noop: true })`) keep working unchanged.
+
 ## Selector
 
 At least one of `sessionIds` (non-empty), `all: true`, `cwdPrefix`, `boardId` is
@@ -224,7 +246,7 @@ feeding the digest counts in that merge (even a follow that did not itself set
 
 ## MCP tools
 
-- `session_follow { follower?, key?, selector, exclude?, events?, batchMs?, skipEmptyTurns?, urgency?, excludeFollowerChildren?, triage? }`
+- `session_follow { follower?, key?, selector, exclude?, events?, batchMs?, skipEmptyTurns?, urgency?, excludeFollowerChildren?, triage?, silentTurns? }`
   - `follower` defaults to the calling session; re-using a `key` updates in place.
   - `urgency` is `"next-turn"` (default) or `"fyi"`; existing follows keep `next-turn`.
   - `triage` is the pre-wake classification block (see above).

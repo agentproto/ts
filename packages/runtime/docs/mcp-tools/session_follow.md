@@ -3,6 +3,12 @@
 Wake a session (the follower, default: you) when OTHER sessions end a turn,
 await input, exit/crash, or get a PR opened/merged — no polling.
 
+`skipEmptyTurns` (default true) drops an empty turn, the runtime's `silent`
+no-op ack, and a "silent turn": a completed turn whose whole final message is
+one of `silentTurns.texts` or that called one of `silentTurns.tools` (per-follow,
+unioned with the daemon `follow.silentTurns` lists). Questions, errors,
+awaiting-input turns and PR events are never hidden by this.
+
 `selector` picks sessions: `sessionIds`, `all: true` (evaluated at event time,
 so sessions spawned later are covered; root sessions only unless
 `rootOnly: false`), or `cwdPrefix`; or a task board with `boardId` (wake on that

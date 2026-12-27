@@ -15572,6 +15572,9 @@
         "triage": {
           "description": "Triage each event wake/fyi/drop before a digest may wake you (off by default)."
         },
+        "silentTurns": {
+          "description": "Silent-turn markers (final texts / tool names): a completed turn matching one is dropped like an empty turn. Never hides a question, error, awaiting-input turn or PR event."
+        },
         "expiresAt": {
           "description": "ISO expiry; default 7 days.",
           "type": "string"

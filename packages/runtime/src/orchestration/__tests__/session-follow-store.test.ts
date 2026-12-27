@@ -170,6 +170,25 @@ describe("session-follow-store", () => {
     expect(store.setFollower("nope", "x")).toBeUndefined()
   })
 
+  it("stores silentTurns markers and updates them on upsert", () => {
+    const store = createSessionFollowStore({ persist: false })
+    const first = store.upsert({
+      follower: "chief",
+      key: "k",
+      selector: { all: true },
+      silentTurns: { texts: ["RIEN"] },
+    }).follow
+    expect(first.silentTurns).toEqual({ texts: ["RIEN"] })
+    const second = store.upsert({
+      follower: "chief",
+      key: "k",
+      selector: { all: true },
+      silentTurns: { texts: ["OK"], tools: ["skip_turn"] },
+    }).follow
+    expect(second.id).toBe(first.id)
+    expect(second.silentTurns).toEqual({ texts: ["OK"], tools: ["skip_turn"] })
+  })
+
   it("persists and reloads (round trip, mode 0600)", () => {
     const store = createSessionFollowStore({ filePath: file })
     const f = store.upsert({
@@ -180,6 +199,7 @@ describe("session-follow-store", () => {
       events: ["exited", "crashed"],
       batchMs: 0,
       skipEmptyTurns: false,
+      silentTurns: { texts: ["RIEN"], tools: ["skip_turn"] },
     }).follow
     store.flushSync()
     expect(statSync(file).mode & 0o777).toBe(0o600)
