@@ -151,7 +151,7 @@ export function scanWorkflowScopes(
           error: e instanceof Error ? e.message : String(e),
         }
       }
-      found.push({ def, order: order++, real, folder: name })
+      found.push({ def, order: order++, real, folder: fallbackId })
     }
   }
 
