@@ -2,6 +2,7 @@
 "@agentproto/driver-cli": minor
 "@agentproto/driver": minor
 "@agentproto/runtime": patch
+"@agentproto/worktree": patch
 ---
 
 A tool call served by a CLI driver is now bounded by a deadline the driver owns,
@@ -31,3 +32,8 @@ since `runTool` awaited the dispatch without racing the abort.
 - `@agentproto/runtime`: an app's bundled tool call that may detach into a
   background job keeps the raised ceiling a detachable call gets everywhere else,
   instead of being cut at its contract's `timeout_ms` once nobody waits on it.
+- `@agentproto/worktree`: `worktree.provision`, `worktree.run-gate`,
+  `worktree.run-script` and `worktree.start-service` now declare a 30-minute
+  ceiling instead of inheriting the tool contract's 30-second default, which a
+  provisioning that waits five minutes in the scheduler queue and then installs
+  could never meet once `runTool` enforced its own ceiling.

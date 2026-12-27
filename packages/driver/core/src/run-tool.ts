@@ -210,7 +210,16 @@ async function runWithTimeout<T>(
   const timeoutError = (): ToolError =>
     new ToolError({ code: "timeout", message: `tool '${toolId}' timed out after ${timeoutMs} ms.` })
 
-  const work = Promise.resolve().then(() => fn(controller.signal))
+  // Dispatched SYNCHRONOUSLY, not through a microtask hop: a provider subscribes to its
+  // aborts before its first await, and a caller that aborts right after starting the
+  // call must find it listening. Deferring the dispatch would hand it a signal that is
+  // already aborted, which it can no longer observe, and the call would never settle.
+  let work: Promise<T>
+  try {
+    work = Promise.resolve(fn(controller.signal))
+  } catch (err) {
+    work = Promise.reject(err)
+  }
   // The race below may settle before `work` does; its later rejection is still
   // handled, so it never surfaces as an unhandled one.
   work.catch(() => {})
