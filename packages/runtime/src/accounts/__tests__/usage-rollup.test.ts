@@ -696,3 +696,48 @@ describe("rollupUsage speed, mixed inclusion conventions", () => {
     expect(out.total.speed?.textCoverage).toBe(0.9)
   })
 })
+
+describe("rollupUsage speed, coverage denominator at the upgrade boundary", () => {
+  it("subtracts a baseline written before textTokens existed instead of counting the session's lifetime", () => {
+    // The baseline predates `textTokens` (a snapshot written before the field
+    // shipped): its visible count is 400 − 100 = 300, derived from its own
+    // counters. The latest snapshot records 450. The window therefore covers
+    // 150 visible tokens, not the 450 lifetime ones.
+    const sessions: SessionSnapshots[] = [
+      {
+        sessionId: "ses_boundary",
+        snapshots: [
+          snap(ago(10), {
+            costUsd: 1,
+            tokensOut: 400,
+            outputIncludesReasoning: true,
+            reasoningTokens: 100,
+            genWallTokens: 400,
+            genWallMs: 4_000,
+            textWallTokens: 300,
+            textWallMs: 3_000,
+          }),
+          snap(ago(1), {
+            costUsd: 2,
+            tokensOut: 600,
+            outputIncludesReasoning: true,
+            reasoningTokens: 150,
+            textTokens: 450,
+            genWallTokens: 600,
+            genWallMs: 6_000,
+            textWallTokens: 450,
+            textWallMs: 4_500,
+          }),
+        ],
+      },
+    ]
+
+    const out = rollupUsage(sessions, { window: "5h", nowMs: NOW })
+    // 150 text-wall tokens over 150 visible tokens. Reading the absent baseline
+    // field as 0 would have given 150 / 450 = 0.333.
+    expect(out.total.speed?.textCoverage).toBe(1)
+    expect(out.total.speed?.textTokensPerSec).toBe(100)
+    expect(out.total.speed?.outputTokensPerSec).toBe(100)
+    expect(out.total.speed?.genWallMs).toBe(2_000)
+  })
+})

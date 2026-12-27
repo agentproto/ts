@@ -386,15 +386,33 @@ type SpeedCounterKey =
   | "reasoningTokens"
 
 /**
+ * A snapshot's cumulative visible-output count: the `textTokens` the writer
+ * recorded when it did, otherwise the same count derived from that snapshot's
+ * own counters and inclusion flag.
+ *
+ * Per RECORD, never per delta: a session whose pre-window baseline was written
+ * before `textTokens` existed still has a countable baseline, so the window
+ * gets its own visible tokens instead of the session's lifetime total.
+ */
+function visibleTokensOf(record: UsageSnapshotRecord | undefined): number {
+  if (record === undefined) return 0
+  if (record.textTokens !== undefined) return num(record.textTokens)
+  if (record.outputIncludesReasoning === false) return num(record.tokensOut)
+  if (record.outputIncludesReasoning === true && record.reasoningTokens !== undefined) {
+    return Math.max(0, num(record.tokensOut) - num(record.reasoningTokens))
+  }
+  // Neither the written count nor a declared split: this record cannot say how
+  // much of its output is visible, so it contributes no denominator (coverage
+  // stays unmeasured rather than guessed).
+  return 0
+}
+
+/**
  * A bucket's window timing counters, or undefined when its session reports
  * none. Same cumulative arithmetic as {@link windowBucket}: latest minus the
- * last snapshot before the window, negatives clamped to 0.
- *
- * The visible-output count comes from the snapshot's own `textTokens` when the
- * writer recorded it — the canonical figure, already computed with that
- * session's inclusion flag at write time. Only a snapshot that predates the
- * field falls back to deriving it here, from the same session's counters, so
- * summing it across sessions never mixes two conventions.
+ * last snapshot before the window, negatives clamped to 0 — including the
+ * visible-output count, taken per record by {@link visibleTokensOf} so a
+ * baseline written before `textTokens` existed still subtracts.
  */
 function windowSpeedSums(
   latest: UsageSnapshotRecord,
@@ -409,24 +427,13 @@ function windowSpeedSums(
     textWallMs: delta("textWallMs"),
     reasoningWallTokens: delta("reasoningWallTokens"),
     reasoningWallMs: delta("reasoningWallMs"),
-    visibleTokens: 0,
+    visibleTokens: Math.max(0, visibleTokensOf(latest) - visibleTokensOf(baseline)),
     reasoningTokens: delta("reasoningTokens"),
   }
   // Nothing was timed in this window: no rate to contribute (and no zero to
   // average in).
   if (sums.genWallMs === 0 && sums.textWallMs === 0 && sums.reasoningWallMs === 0) {
     return undefined
-  }
-  if (latest.textTokens !== undefined) {
-    sums.visibleTokens = Math.max(0, latest.textTokens - num(baseline?.textTokens))
-    return sums
-  }
-  // Older snapshot without `textTokens`: derive it the way the writer would.
-  const outputDelta = Math.max(0, num(latest.tokensOut) - num(baseline?.tokensOut))
-  if (latest.outputIncludesReasoning === false) {
-    sums.visibleTokens = outputDelta
-  } else if (latest.outputIncludesReasoning === true && latest.reasoningTokens !== undefined) {
-    sums.visibleTokens = Math.max(0, outputDelta - sums.reasoningTokens)
   }
   return sums
 }
