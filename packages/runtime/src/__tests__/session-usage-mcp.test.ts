@@ -310,3 +310,91 @@ describe("per-session usage observability (MCP e2e)", () => {
     registry.shutdown()
   })
 })
+
+describe("per-session throughput", () => {
+  let tmp: string
+  let transcriptDir: string
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "speed-test-"))
+    transcriptDir = join(tmp, "sessions")
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  /** Spawn one session and stamp the timing counters a timed turn would leave
+   *  behind: 600 output tokens over 4 s of generation, 300 text tokens over
+   *  3 s of text wall, 100 reasoning tokens over 2 s of reasoning wall, inside
+   *  10 s of turns. */
+  function timedSession(registry: ReturnType<typeof createSessionsRegistry>) {
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: usageAgentSession({}),
+      adapterSlug: "claude-code",
+      model: "claude-sonnet-4-5",
+    })
+    Object.assign(registry.get(desc.id)!, {
+      genWallTokens: 600,
+      genWallMs: 4_000,
+      textWallTokens: 300,
+      textWallMs: 3_000,
+      reasoningWallTokens: 100,
+      reasoningWallMs: 2_000,
+      durationMs: 10_000,
+      tokensOut: 600,
+      reasoningTokens: 100,
+      outputIncludesReasoning: true,
+    })
+    return desc.id
+  }
+
+  it("session_usage turns the timing counters into tokens per second", async () => {
+    const registry = createSessionsRegistry({ persist: false, transcriptDir })
+    const id = timedSession(registry)
+    const client = await connectForUsage(registry)
+    const usage = parseToolJson(
+      await client.callTool({ name: "session_usage", arguments: { idOrName: id } }),
+    )
+    expect(usage.speed).toEqual({
+      outputTokensPerSec: 150,
+      textTokensPerSec: 100,
+      reasoningTokensPerSec: 50,
+      genShare: 0.4,
+      genWallMs: 4_000,
+      textWallMs: 3_000,
+      reasoningWallMs: 2_000,
+      textCoverage: 0.6,
+      reasoningCoverage: 1,
+    })
+    registry.shutdown()
+  })
+
+  it("a session with no timing counters has no speed block, never a zero rate", async () => {
+    const registry = createSessionsRegistry({ persist: false, transcriptDir })
+    const desc = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/tmp",
+      agentSession: usageAgentSession({}),
+      adapterSlug: "claude-code",
+    })
+    const client = await connectForUsage(registry)
+    const usage = parseToolJson(
+      await client.callTool({ name: "session_usage", arguments: { idOrName: desc.id } }),
+    )
+    expect(usage).not.toHaveProperty("speed")
+    registry.shutdown()
+  })
+
+  async function connectForUsage(registry: ReturnType<typeof createSessionsRegistry>) {
+    const server = new McpServer({ name: "speed-test", version: "0.0.0" })
+    registerSessionTools(server, { registry, workspace: process.cwd() })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverTransport)
+    const client = new Client({ name: "speed-client", version: "0.0.0" })
+    await client.connect(clientTransport)
+    return client
+  }
+})

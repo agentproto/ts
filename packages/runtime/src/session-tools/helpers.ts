@@ -7,6 +7,7 @@ import { launchedByOf, launchedByText } from "../sessions/launched-by.js"
 import type { DiscoveredMcp } from "../mcp/discovery.js"
 import { MIN_CALL_TIMEOUT_MS, MAX_CALL_TIMEOUT_MS, type ImportedMcpEntry } from "../mcp/imports.js"
 import { type ImportedSkillEntry } from "../skill-imports.js"
+import { projectSessionSpeed, type SessionSpeed } from "../accounts/usage.js"
 import type { ProxyToolDescriptor } from "../mcp/proxy.js"
 import { compactOutcome, sanitizeOutcomeDetail, type OutcomeBy, type OutcomeDetail, type SessionOutcomeCompact } from "../lifecycle/outcome.js"
 import { isReviewOrWorkflowSession } from "../sessions/list-filters.js"
@@ -584,6 +585,10 @@ export interface SessionListCompactItem {
   contextSize?: number
   contextSizeSource?: SessionDescriptor["contextSizeSource"]
   contextUsed?: number
+  /** Measured throughput (tokens per second of generation / text / reasoning
+   *  wall time) — see `projectSessionSpeed`. Absent for a session with no
+   *  timing counters, never a zero rate. */
+  speed?: SessionSpeed
   /** What an ENDED agent-cli session produced — the derived outcome's status
    *  plus the first 120 chars of its summary (`compactOutcome`). The full
    *  record (`full: true`) carries the whole `outcome`. */
@@ -647,6 +652,23 @@ export const launchedByField = (s: SessionDescriptor): { launchedBy?: string } =
   return launchedBy ? { launchedBy } : {}
 }
 
+/** The derived `speed` key of a list row. Not a descriptor field, so it is
+ *  computed from the descriptor's timing counters wherever a row is built —
+ *  the compact projection and the public record the `fields` allowlist reads.
+ *  Absent for a session with no counters, never a zero rate. */
+export const speedField = (s: SessionDescriptor): { speed?: SessionSpeed } => {
+  const speed = projectSessionSpeed(s)
+  return speed !== undefined ? { speed } : {}
+}
+
+/** A `session_list` / `session_search` row: the public descriptor those tools
+ *  serve, plus the derived `speed` block. It rides on the row, not on the
+ *  descriptor, so an explicit `fields` allowlist naming `speed` still finds it
+ *  — that branch reads the full record, not the compact projection. */
+export type SessionListRow = Omit<SessionDescriptor, "ptyResumeEnv"> & {
+  speed?: SessionSpeed
+}
+
 export const compactSessionItem = (s: SessionDescriptor): SessionListCompactItem => ({
   id: s.id,
   kind: s.kind,
@@ -697,6 +719,7 @@ export const compactSessionItem = (s: SessionDescriptor): SessionListCompactItem
   contextSize: s.contextSize,
   contextSizeSource: s.contextSizeSource,
   contextUsed: s.contextUsed,
+  ...speedField(s),
   ...(s.outcome ? { outcome: compactOutcome(s.outcome) } : {}),
   ...(s.lastError ? { lastError: s.lastError.slice(0, 2000) } : {}),
   ...(s.lastTurnErroredAt !== undefined ? { lastTurnErroredAt: s.lastTurnErroredAt } : {}),

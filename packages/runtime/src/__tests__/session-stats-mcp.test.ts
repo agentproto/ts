@@ -198,3 +198,24 @@ describe("session_stats", () => {
     await h.close()
   })
 })
+
+describe("session_stats speed", () => {
+  it("reports each session's measured throughput beside its load, and omits it when nothing was timed", async () => {
+    const h = await harness()
+    // 600 output tokens over 4 s of generation inside 10 s of turns.
+    Object.assign(h.registry.get(h.big.id)!, {
+      genWallTokens: 600,
+      genWallMs: 4_000,
+      durationMs: 10_000,
+    })
+    const res = await h.client.callTool({ name: "session_stats", arguments: {} })
+    const report = JSON.parse(textOf(res)) as {
+      sessions: Array<{ sessionId: string; speed?: Record<string, unknown> }>
+    }
+    const big = report.sessions.find(s => s.sessionId === h.big.id)
+    expect(big?.speed).toEqual({ outputTokensPerSec: 150, genShare: 0.4, genWallMs: 4_000 })
+    const small = report.sessions.find(s => s.sessionId === h.small.id)
+    expect(small).not.toHaveProperty("speed")
+    await h.close()
+  })
+})

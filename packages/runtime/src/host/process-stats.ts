@@ -35,6 +35,7 @@ import { basename } from "node:path"
 import { z } from "zod"
 
 import { hostMemoryParsers } from "../command-guard/memory-probe.js"
+import { speedFromCounters, type SessionSpeed, type SpeedCounters } from "../accounts/usage.js"
 
 const MEMORY_PARSERS = hostMemoryParsers()
 
@@ -844,8 +845,10 @@ export const defaultEnvHintReader: EnvHintReader = async pids => {
 
 // ── service ─────────────────────────────────────────────────────────
 
-/** The slice of a registry descriptor the service reads. */
-export interface StatsSessionDescriptor {
+/** The slice of a registry descriptor the service reads. It extends
+ *  {@link SpeedCounters} because a labelled row also reports the session's
+ *  measured throughput, which is read off the descriptor (never sampled). */
+export interface StatsSessionDescriptor extends SpeedCounters {
   id: string
   pid?: number | null
   status: string
@@ -1046,6 +1049,10 @@ export interface LabeledSessionStats extends SessionResourceStats {
   kind?: string
   status: string
   adapterSlug?: string
+  /** Measured throughput (tokens per second of generation / text / reasoning
+   *  wall time) read off the descriptor — see `projectSessionSpeed`. Absent
+   *  for a session with no timing counters, never a zero rate. */
+  speed?: SessionSpeed
 }
 
 export interface LabeledProcessStatsReport extends Omit<ProcessStatsReport, "sessions"> {
@@ -1078,6 +1085,7 @@ export async function buildLabeledStatsReport(input: {
     .filter(r => !input.visible || input.visible.has(r.sessionId))
     .map(r => {
       const d = byId.get(r.sessionId)
+      const speed = d !== undefined ? speedFromCounters(d) : undefined
       return {
         ...r,
         ...(d?.label ? { label: d.label } : {}),
@@ -1085,6 +1093,7 @@ export async function buildLabeledStatsReport(input: {
         ...(d?.kind ? { kind: d.kind } : {}),
         status: d?.status ?? "running",
         ...(d?.adapterSlug ? { adapterSlug: d.adapterSlug } : {}),
+        ...(speed !== undefined ? { speed } : {}),
       }
     })
   if (!input.visible) return { ...report, sessions: rows }

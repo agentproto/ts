@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   deriveSessionUsage,
   plausibleContextUsed,
+  projectSessionSpeed,
   projectSessionUsage,
   resolveSessionPricing,
   type PricingResolver,
@@ -445,4 +446,80 @@ it("projects text tokens using the adapter's reasoning inclusion flag", () => {
   })
   expect(projectSessionUsage(tokens)).not.toHaveProperty("textTokens")
   expect(projectSessionUsage({ tokensOut: 100, outputIncludesReasoning: true })).not.toHaveProperty("textTokens")
+})
+
+describe("projectSessionSpeed", () => {
+  // 600 output tokens over 4 s of generation, 300 text tokens over 3 s of
+  // text wall, 100 reasoning tokens over 2 s of reasoning wall, inside 10 s of
+  // turns: 150 tok/s, 100 tok/s, 50 tok/s, and 40% of the turn spent
+  // generating (the rest was tools and waiting).
+  const measured = {
+    genWallTokens: 600,
+    genWallMs: 4_000,
+    textWallTokens: 300,
+    textWallMs: 3_000,
+    reasoningWallTokens: 100,
+    reasoningWallMs: 2_000,
+    durationMs: 10_000,
+    tokensOut: 600,
+    reasoningTokens: 100,
+  }
+
+  it("divides each token counter by its own wall time", () => {
+    const speed = projectSessionSpeed({ ...measured, outputIncludesReasoning: true })
+    expect(speed).toEqual({
+      outputTokensPerSec: 150,
+      textTokensPerSec: 100,
+      reasoningTokensPerSec: 50,
+      genShare: 0.4,
+      genWallMs: 4_000,
+      textWallMs: 3_000,
+      reasoningWallMs: 2_000,
+      // Reasoning is inside the output count, so the visible output is 500.
+      textCoverage: 0.6,
+      reasoningCoverage: 1,
+    })
+  })
+
+  it("takes reasoning out of the coverage denominator only when it is inside the output count", () => {
+    expect(projectSessionSpeed({ ...measured, outputIncludesReasoning: true })?.textCoverage).toBe(0.6)
+    // A harness that keeps reasoning in its own bucket already reports visible
+    // output, so the whole count is the denominator.
+    expect(projectSessionSpeed({ ...measured, outputIncludesReasoning: false })?.textCoverage).toBe(0.5)
+    // Undeclared: no visible-output denominator, so no text coverage — the
+    // rate itself still stands, and reasoning coverage needs no inclusion flag
+    // (it divides reasoning tokens by the reasoning wall).
+    const undeclared = projectSessionSpeed(measured)
+    expect(undeclared).not.toHaveProperty("textCoverage")
+    expect(undeclared?.reasoningCoverage).toBe(1)
+    expect(undeclared?.outputTokensPerSec).toBe(150)
+  })
+
+  it("reports no block at all for a session with no timing counters", () => {
+    expect(projectSessionSpeed({ usageSource: "none" })).toBeUndefined()
+    expect(projectSessionSpeed({ tokensOut: 5_000, reasoningTokens: 900 })).toBeUndefined()
+  })
+
+  it("omits a rate whose wall was never measured, rather than reporting 0 tokens/s", () => {
+    const speed = projectSessionSpeed({
+      genWallTokens: 600,
+      genWallMs: 0,
+      reasoningWallTokens: 100,
+      durationMs: 0,
+      // No text counters at all: the session emitted no text deltas to time.
+    })
+    expect(speed).toBeUndefined()
+  })
+
+  it("keeps a measured rate when the other categories are missing", () => {
+    const speed = projectSessionSpeed({ genWallTokens: 250, genWallMs: 2_000, durationMs: 8_000 })
+    expect(speed).toEqual({ outputTokensPerSec: 125, genShare: 0.25, genWallMs: 2_000 })
+  })
+
+  it("hangs the block off projectSessionUsage beside the raw counters", () => {
+    const out = projectSessionUsage({ ...measured, outputIncludesReasoning: true, usageSource: "computed" })
+    expect(out.speed?.outputTokensPerSec).toBe(150)
+    expect(out.genWallTokens).toBe(600)
+    expect(out.source).toBe("computed")
+  })
 })

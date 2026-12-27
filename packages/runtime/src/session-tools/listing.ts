@@ -16,7 +16,7 @@ import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
 import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 import type { SessionToolsContext } from "./context.js"
-import { compactSessionItem, mcpBool } from "./helpers.js"
+import { compactSessionItem, mcpBool, speedField, type SessionListRow } from "./helpers.js"
 
 /** Registers this family's tools (moved verbatim out of the former single registrar; order is preserved by the caller). */
 export function registerListingTools(ctx: SessionToolsContext): void {
@@ -81,10 +81,12 @@ export function registerListingTools(ctx: SessionToolsContext): void {
   })
   type SessionListInput = z.infer<typeof sessionListSchema>
 
-  registerBuiltinTool<SessionListInput, Array<Omit<SessionDescriptor, "ptyResumeEnv">>>(server, {
+  registerBuiltinTool<SessionListInput, SessionListRow[]>(server, {
     id: "session_list",
     description: "List sessions (agent-CLI and terminal/PTY), newest activity first, compact by default. " +
       "Filter (`q`, `excludeNoise`, `rootOnly`, …) and/or pass `limit`; `ids:[...]` reads known sessions. " +
+      "A session the daemon timed carries a `speed` block (tokens per second of generation, text and " +
+      "reasoning wall time), named in an explicit `fields` list too. " +
       "Detail: tool_help {name:\"session_list\"}; ranked search: `session_search`.",
     inputSchema: sessionListSchema,
     handler: async (input) => {
@@ -208,7 +210,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
           return stale === undefined ? s : { ...s, operatorStale: stale }
         })
       }
-      return rows.map(publicSessionDescriptor)
+      return rows.map(row => ({ ...publicSessionDescriptor(row), ...speedField(row) }))
     },
     transformers: [
       catchErrors(),
@@ -255,7 +257,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
   })
   type SessionSearchInput = z.infer<typeof sessionSearchSchema>
 
-  registerBuiltinTool<SessionSearchInput, Array<Omit<SessionDescriptor, "ptyResumeEnv">>>(server, {
+  registerBuiltinTool<SessionSearchInput, SessionListRow[]>(server, {
     id: "session_search",
     description:
       "Find sessions by a case-insensitive query across id prefix, label, title, cwd and " +
@@ -300,7 +302,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       if (input.limit === undefined && input.cursor === undefined) {
         rows = rows.slice(0, INDEX_DEFAULT_LIMIT)
       }
-      return rows.map(publicSessionDescriptor)
+      return rows.map(row => ({ ...publicSessionDescriptor(row), ...speedField(row) }))
     },
     transformers: [
       paginated({
@@ -388,7 +390,9 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       "provisions), `orphans` (processes that look agentproto-owned but belong to " +
       "no live session - reported only, never killed), `totals`, and `host` " +
       "(load average, free/total memory). `detail:\"full\"` adds every process " +
-      "(pid, command, RSS, CPU, elapsed) per row. Cached ~3s; `fresh:true` " +
+      "(pid, command, RSS, CPU, elapsed) per row. Each row also carries the session's " +
+      "measured `speed` (tokens per second), read off its descriptor rather than sampled. " +
+      "Cached ~3s; `fresh:true` " +
       "forces a new sample. A subtree-scoped caller sees only its own sessions " +
       "(no daemon/provisioning/orphan buckets).",
     inputSchema: z.object({
