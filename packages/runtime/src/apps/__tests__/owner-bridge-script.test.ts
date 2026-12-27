@@ -26,11 +26,12 @@ function el(): any {
   return e
 }
 
-function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string } = {}) {
+function load(opts: { hash?: string; language?: string; operator?: boolean; replies?: Reply[]; hold?: boolean; proxy?: boolean; hostname?: string; nav?: boolean } = {}) {
   const seen: Seen[] = []
   const replies = [...(opts.replies ?? [])]
   let releaseExchange: (() => void) | undefined
   const events: Array<[string, any]> = []
+  const clock = { now: 1_000_000 }
   const listeners: Record<string, Array<(e: any) => void>> = {}
   const docListeners: Record<string, Array<(e: any) => void>> = {}
   const timers: Array<{ f: () => void; ms: number }> = []
@@ -42,9 +43,9 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
     hostname: opts.hostname ?? "h.example", protocol: "https:", assign: (u: string) => assigned.push(u),
   }
   const history: any = {
-    state: null,
+    state: null, length: 1,
     replaceState: (_s: unknown, _t: string, url: string) => { replaced.push(url); loc.hash = url.includes("#") ? url.slice(url.indexOf("#")) : "" },
-    pushState: () => {}, back: () => { backs.push(1) }, go: () => {},
+    pushState: () => { history.length++ }, back: () => { backs.push(1) }, go: () => {},
   }
   const body = el()
   const root = el()
@@ -52,14 +53,19 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   const win: any = {}
   win.parent = win
   win.history = history
-  if (opts.proxy !== false) win.TelegramWebviewProxy = { postEvent: (t: string, d: string) => events.push([t, d ? JSON.parse(d) : undefined]) }
+  if (opts.proxy !== false) win.TelegramWebviewProxy = { postEvent: (t: string, d: string) => { const v = d ? JSON.parse(d) : undefined; events.push([t, v === "" ? undefined : v]) } }
+  const navListeners: Array<() => void> = []
+  const nav: any = { currentEntry: { index: 5 }, addEventListener: (_n: string, f: () => void) => navListeners.push(f) }
+  if (opts.nav) win.navigation = nav
   const sandbox: Record<string, unknown> = {
     window: win, location: loc, history, navigator: { language: opts.language ?? "en-US" },
     document: { documentElement: root, body, createElement: () => el(), addEventListener: (n: string, f: any) => (docListeners[n] ??= []).push(f) },
     addEventListener: (n: string, f: any) => (listeners[n] ??= []).push(f),
     setTimeout: (f: () => void, ms = 0) => timers.push({ f, ms }), clearTimeout: () => {},
-    URL, URLSearchParams, Promise, JSON, Error, encodeURIComponent, decodeURIComponent,
-    fetch: (url: unknown, init: Seen["init"]) => {
+    Date: { now: () => clock.now }, URL, URLSearchParams, Promise, JSON, Error, encodeURIComponent, decodeURIComponent,
+    fetch: (url: unknown, init: Seen["init"]) => (fetchRef.impl ?? fetchRef.base)(String(url), init),
+  }
+  const fetchRef: { impl?: (url: string, init: Seen["init"]) => Promise<any>; base: (url: string, init: Seen["init"]) => Promise<any> } = { base: (url: string, init: Seen["init"]) => {
       seen.push({ url: String(url), init })
       const isKey = String(url).endsWith("/open/telegram/key")
       if (isKey && opts.hold) return new Promise(r => { releaseExchange = () => r(res({ status: 200, body: { ok: true, key: KEY } })) })
@@ -84,8 +90,10 @@ function load(opts: { hash?: string; language?: string; operator?: boolean; repl
   }
   // Runs the short timers (settling, a retry pause); the notice's own 8 s timer stays.
   const flushTimers = () => { for (const t of timers.splice(0)) if (t.ms < 8000) t.f(); else timers.push(t) }
+  const navTo = (i: number) => { nav.currentEntry.index = i; navListeners.forEach(f => f()) }
+  const tap = () => fire("pointerdown")
   return {
-    win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
+    fetchRef, clock, history, navTo, tap, win, loc, seen, events, replaced, assigned, backs, root, body, fire, click, flushTimers, listeners,
     release: () => releaseExchange?.(),
     types: () => events.map(e => e[0]),
     conn: () => win.McpApp.connect() as Promise<any>,
@@ -102,7 +110,7 @@ const toolCalls = (h: { seen: Seen[] }) => h.seen.filter(s => s.url.endsWith("to
 
 describe("owner code in the address", () => {
   it("leaves the address at once, keeping what belongs to the app, and the key is only ever in the header", async () => {
-    const h = load({ hash: `#view=2&ownerCode=${CODE}&tgVersion=8.0&tgPlatform=ios&tgBg=%2317212b&x=1` })
+    const h = load({ hash: `#view=2&ownerCode=${CODE}&tgVersion=8.0&tgPlatform=ios&tgBg=%2317212b&tgHeader=%23ffffff&x=1` })
     expect(h.replaced).toEqual(["/apps/x/ui#view=2&x=1"])
     expect(h.loc.hash).toBe("#view=2&x=1")
     const conn = await h.conn()
@@ -124,7 +132,7 @@ describe("owner code in the address", () => {
     }
     expect(JSON.stringify(h.replaced)).not.toContain(CODE)
     expect(JSON.stringify(h.seen.slice(1).map(s => s.init.body))).not.toContain(CODE)
-    for (const k of Object.keys(h.win)) if (k !== "parent" && k !== "history") expect(JSON.stringify(h.win[k] ?? null), k).not.toContain(KEY)
+    for (const k of Object.keys(h.win)) if (k !== "parent" && k !== "history") expect(JSON.stringify(h.win[k] ?? null) ?? "", k).not.toContain(KEY)
   })
 
   it("makes a call wait for the exchange", async () => {
@@ -156,6 +164,40 @@ describe("owner code in the address", () => {
     await expect(conn.callTool("list_things", {})).rejects.toMatchObject({ code: "owner_access_withdrawn" })
     expect(h.notice()!.text).toBe("This account no longer has access.")
     expect(h.seen).toHaveLength(1)
+  })
+})
+
+describe("calls in flight", () => {
+  it("keeps at most 6 owner calls running, answers all 15 and starts them in order", async () => {
+    const h = load({ hash: hashOf() })
+    let running = 0, peak = 0
+    const started: number[] = []
+    const gates: Array<() => void> = []
+    // Replace the fake fetch's tool-call answer by one that waits for a gate.
+    const sandboxFetch = h.fetchRef
+    h.fetchRef.impl = (url: string, init: Seen["init"]) => {
+      if (url.endsWith("/open/telegram/key")) return sandboxFetch.base(url, init)
+      running++; peak = Math.max(peak, running)
+      started.push(JSON.parse(init.body!).args.n)
+      return new Promise(r => gates.push(() => { running--; r({ ok: true, status: 200, headers: { get: () => null }, json: () => Promise.resolve({ ok: true }) }) }))
+    }
+    const conn = await h.conn()
+    const all = Array.from({ length: 15 }, (_, n) => conn.callTool("send_it", { n }))
+    for (let i = 0; i < 60 && (started.length < 15 || gates.length); i++) { await tick(); gates.shift()?.() }
+    await Promise.all(all)
+    expect(peak).toBe(6)
+    expect(started).toEqual(Array.from({ length: 15 }, (_, n) => n))
+  })
+
+  it("frees a place when a call fails", async () => {
+    const h = load({ hash: hashOf() })
+    h.fetchRef.impl = (url: string, init: Seen["init"]) => {
+      if (url.endsWith("/open/telegram/key")) return h.fetchRef.base(url, init)
+      return Promise.reject(new Error("network"))
+    }
+    const conn = await h.conn()
+    const results = await Promise.allSettled(Array.from({ length: 10 }, (_, n) => conn.callTool("send_it", { n })))
+    expect(results.every(r => r.status === "rejected")).toBe(true)
   })
 })
 
@@ -199,6 +241,10 @@ describe("plain messages", () => {
     expect(h.body.children).toHaveLength(1) // never twice at once
     h.notice()!.close.onclick()
     expect(h.body.children).toHaveLength(0) // dismissible
+    // A poll refused long after the last tap stays silent, however often it repeats.
+    h.clock.now += 10_000
+    await expect(conn.callTool("send_it", {})).rejects.toMatchObject({ code: "host_only" })
+    expect(h.notice()).toBeUndefined()
 
     const f = load({ hash: hashOf(), language: "fr-FR", replies: [{ status: 200, body: { ok: true, key: KEY } }, refuse(403, "host_only")] })
     f.fire("keydown")
@@ -224,6 +270,21 @@ describe("plain messages", () => {
     expect(fr.notice()!.text).toBe("Ce compte n'a plus accès.")
   })
 
+  it("tells a polling page once, not once per poll, until the next tap", async () => {
+    const gone = refuse(401, "owner_key_expired")
+    const h = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, gone, gone, gone, gone, gone] })
+    const conn = await h.conn()
+    for (let i = 0; i < 3; i++) await expect(conn.callTool("list_things", {})).rejects.toMatchObject({ code: "owner_key_expired" })
+    expect(h.notice()!.text).toBe("Open the app again from the chat.")
+    h.notice()!.close.onclick()
+    h.clock.now += 60_000
+    await expect(conn.callTool("list_things", {})).rejects.toMatchObject({ code: "owner_key_expired" })
+    expect(h.notice()).toBeUndefined() // dismissed once, no tap since: not again
+    h.tap()
+    await expect(conn.callTool("list_things", {})).rejects.toMatchObject({ code: "owner_key_expired" })
+    expect(h.notice()!.text).toBe("Open the app again from the chat.")
+  })
+
   it("retries a read once after a 429, and never a write", async () => {
     const limited = refuse(429, "rate_limited", { headers: { "retry-after": "1" } })
     const read = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, limited, limited] })
@@ -242,106 +303,171 @@ describe("plain messages", () => {
 })
 
 describe("the chat window", () => {
-  it("announces itself, goes full screen on a phone that allows it, asks for safe areas, disables the swipe", () => {
+  it("announces itself and expands, disables the swipe where supported, and does nothing immersive", () => {
     const h = load({ hash: hashOf("&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b&tgHeader=%23ffffff") })
-    expect(h.types()).toEqual([
-      "web_app_ready", "web_app_expand", "web_app_request_fullscreen", "web_app_setup_swipe_behavior",
-      "web_app_request_safe_area", "web_app_request_content_safe_area", "web_app_set_background_color", "web_app_set_header_color",
-    ])
+    expect(h.types()).toEqual(["web_app_ready", "web_app_expand", "web_app_setup_swipe_behavior", "web_app_set_background_color", "web_app_set_header_color"])
     expect(h.events.find(e => e[0] === "web_app_setup_swipe_behavior")![1]).toEqual({ allow_vertical_swipe: false })
     expect(h.events.find(e => e[0] === "web_app_set_header_color")![1]).toEqual({ color: "#ffffff" })
     expect(h.root.attrs["data-color-scheme"]).toBe("dark")
-    expect(h.root.style.colorScheme).toBe("dark")
-    expect(h.root.style.paddingTop).toContain("--tg-safe-area-inset-top")
+    // No full screen, no safe-area request, no variable, no padding, no color-scheme: the page is not repainted or moved.
+    expect(h.types().filter(t => /fullscreen|safe_area/.test(t))).toEqual([])
+    expect(h.root.style.colorScheme).toBeUndefined()
+    expect(h.root.style.paddingTop).toBeUndefined()
+    expect(h.root.style.props).toEqual({})
   })
 
-  it("sends no event an old client does not know, and no full screen outside a phone", () => {
+  it("sends no event an old client does not know", () => {
     const old = load({ hash: hashOf("&tgPlatform=ios&tgVersion=6.0&tgBg=%2317212b") })
     expect(old.types()).toEqual(["web_app_ready", "web_app_expand"])
     const mid = load({ hash: hashOf("&tgPlatform=android&tgVersion=7.7") })
     expect(mid.types()).toEqual(["web_app_ready", "web_app_expand", "web_app_setup_swipe_behavior"])
-    const desktop = load({ hash: hashOf("&tgPlatform=macos&tgVersion=8.1") })
-    expect(desktop.types()).not.toContain("web_app_request_fullscreen")
-    const none = load({ hash: hashOf() })
-    expect(none.types()).toEqual(["web_app_ready", "web_app_expand"])
+    expect(load({ hash: hashOf() }).types()).toEqual(["web_app_ready", "web_app_expand"])
   })
 
-  it("ignores hostile launch parameters", () => {
-    const h = load({ hash: hashOf("&tgPlatform=ios%26x&tgVersion=99%3Cb%3E&tgBg=red&tgHeader=%23zzzzzz&tgText=url(x)&extra=1") })
+  it("ignores hostile launch parameters, and the text colour is not a fact the bridge knows", () => {
+    const h = load({ hash: hashOf("&tgPlatform=ios%26x&tgVersion=99%3Cb%3E&tgBg=red&tgHeader=%23zzzzzz&tgText=%23ffffff&extra=1") })
     expect(h.types()).toEqual(["web_app_ready", "web_app_expand"])
     expect(h.root.attrs["data-color-scheme"]).toBeUndefined()
+    expect(h.replaced).toEqual(["/apps/x/ui#tgText=%23ffffff&extra=1"]) // the launch keys leave the address; anything else is the app's own
   })
 
-  it("applies safe areas and theme, keeps an app's own receiver, falls back to expand when full screen is refused", () => {
-    const h = load({ hash: hashOf("&tgPlatform=ios&tgVersion=8.0") })
+  it("applies a theme change, and keeps an app's own receiver on each of the three the client may call", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
     const seen: string[] = []
-    h.win.Telegram.WebView.receiveEvent = (t: string) => seen.push(t)
+    h.win.Telegram.WebView.receiveEvent = (t: string) => seen.push(`wv:${t}`)
+    h.win.TelegramGameProxy.receiveEvent = (t: string) => seen.push(`gp:${t}`)
+    h.win.TelegramGameProxy_receiveEvent = (t: string) => seen.push(`gpe:${t}`)
     h.events.length = 0
-    h.win.Telegram.WebView.receiveEvent("safe_area_changed", { top: 47, bottom: 34, left: 0, right: 0 })
-    h.win.Telegram.WebView.receiveEvent("content_safe_area_changed", JSON.stringify({ top: 44, bottom: 0, left: 0, right: 0 }))
     h.win.Telegram.WebView.receiveEvent("theme_changed", { theme_params: { bg_color: "#ffffff", header_bg_color: "#eeeeee" } })
-    h.win.Telegram.WebView.receiveEvent("fullscreen_failed", { error: "UNSUPPORTED" })
-    expect(h.root.style.props["--tg-safe-area-inset-top"]).toBe("47px")
-    expect(h.root.style.props["--tg-content-safe-area-inset-top"]).toBe("44px")
     expect(h.root.attrs["data-color-scheme"]).toBe("light")
-    expect(h.types()).toEqual(["web_app_set_background_color", "web_app_set_header_color", "web_app_expand"])
-    expect(seen).toEqual(["safe_area_changed", "content_safe_area_changed", "theme_changed", "fullscreen_failed"])
+    expect(h.types()).toEqual(["web_app_set_background_color", "web_app_set_header_color"])
+    h.win.TelegramGameProxy.receiveEvent("x")
+    h.win.TelegramGameProxy_receiveEvent("y")
+    expect(seen).toEqual(["wv:theme_changed", "gp:x", "gpe:y"])
+  })
+
+  it("keeps working when the client's own script later replaces the receiver objects wholesale", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    const seen: string[] = []
+    h.win.Telegram.WebView = { receiveEvent: (t: string) => seen.push(t) }
+    h.win.TelegramGameProxy = { receiveEvent: (t: string) => seen.push(`gp:${t}`) }
+    h.events.length = 0
+    h.win.Telegram.WebView.receiveEvent("theme_changed", { theme_params: { bg_color: "#000000" } })
+    h.win.TelegramGameProxy.receiveEvent("theme_changed", { theme_params: { bg_color: "#111111" } })
+    expect(seen).toEqual(["theme_changed", "gp:theme_changed"])
+    expect(h.types()).toHaveLength(4)
+  })
+
+  it("counts one event once when it arrives through two receivers, or a receiver and the message channel", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    h.win.history.pushState({}, "", "/a")
+    h.win.Telegram.WebView.receiveEvent("back_button_pressed", "")
+    h.win.TelegramGameProxy.receiveEvent("back_button_pressed", "")
+    h.win.TelegramGameProxy_receiveEvent("back_button_pressed", "")
+    h.fire("message", { source: h.win.parent, origin: "https://web.telegram.org", data: JSON.stringify({ eventType: "back_button_pressed", eventData: "" }) })
+    expect(h.backs).toHaveLength(1)
+    h.flushTimers() // a later task: a second press is a second press
+    h.win.Telegram.WebView.receiveEvent("back_button_pressed", "")
+    expect(h.backs).toHaveLength(2)
   })
 
   it("accepts a message from a Telegram web origin only", () => {
     const h = load({ hash: hashOf("&tgVersion=8.0") })
-    const parent: any = { postMessage() {} }
-    const msg = (origin: string) => h.fire("message", { source: h.win.parent, origin, data: JSON.stringify({ eventType: "safe_area_changed", eventData: { top: 9, bottom: 0, left: 0, right: 0 } }) })
+    const msg = (origin: string) => h.fire("message", { source: h.win.parent, origin, data: JSON.stringify({ eventType: "theme_changed", eventData: { theme_params: { bg_color: "#ffffff" } } }) })
     msg("https://evil.example")
-    expect(h.root.style.props["--tg-safe-area-inset-top"]).toBe("0px")
+    expect(h.root.attrs["data-color-scheme"]).toBeUndefined()
     msg("https://web.telegram.org")
-    expect(h.root.style.props["--tg-safe-area-inset-top"]).toBe("9px")
-    void parent
+    expect(h.root.attrs["data-color-scheme"]).toBe("light")
   })
 
   it("posts to the exact Telegram web origins from a frame, and to the notify interface when that is what the client offers", () => {
-    const h = load({ hash: hashOf(), proxy: false })
+    const h = load({ hash: hashOf("&tgVersion=8.0"), proxy: false })
     const posted: Array<[string, string]> = []
     h.win.parent = { postMessage: (d: string, o: string) => posted.push([d, o]) }
-    h.win.Telegram.WebView.receiveEvent("fullscreen_failed", {})
-    expect(posted.map(p => p[1])).toEqual(["https://web.telegram.org", "https://webk.telegram.org", "https://webz.telegram.org"])
-    expect(JSON.parse(posted[0]![0])).toEqual({ eventType: "web_app_expand", eventData: null })
+    h.win.Telegram.WebView.receiveEvent("theme_changed", { theme_params: { bg_color: "#ffffff" } })
+    expect(posted.filter(p => JSON.parse(p[0]).eventType === "web_app_set_background_color").map(p => p[1])).toEqual(["https://web.telegram.org", "https://webk.telegram.org", "https://webz.telegram.org"])
 
-    const n = load({ hash: hashOf(), proxy: false })
+    const n = load({ hash: hashOf("&tgVersion=8.0"), proxy: false })
     const notified: string[] = []
     n.win.external = { notify: (d: string) => notified.push(d) }
-    n.win.Telegram.WebView.receiveEvent("fullscreen_failed", {})
-    expect(notified.map(d => JSON.parse(d).eventType)).toEqual(["web_app_expand"])
+    n.win.Telegram.WebView.receiveEvent("theme_changed", { theme_params: { bg_color: "#ffffff" } })
+    expect(notified.map(d => JSON.parse(d).eventType)).toEqual(["web_app_set_background_color", "web_app_set_header_color"])
   })
 })
 
 describe("back button", () => {
-  it("shows after two steps, goes back one step at a time, hides on the first page, never goes before it", () => {
-    const h = load({ hash: hashOf("&tgVersion=8.0&tgPlatform=macos") })
+  const press = (h: ReturnType<typeof load>) => h.win.Telegram.WebView.receiveEvent("back_button_pressed", "")
+  const forward = (h: ReturnType<typeof load>) => { h.history.length++; h.fire("hashchange") }
+
+  it("without the navigation API: shown after a step, one step per press, hidden on the first page, never before it", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
     h.events.length = 0
-    const back = () => h.win.Telegram.WebView.receiveEvent("back_button_pressed", "")
-    back()
+    press(h)
     expect(h.backs).toHaveLength(0) // first page: nothing to go back to
-    h.fire("hashchange")
+    forward(h)
     expect(h.events).toEqual([["web_app_setup_back_button", { is_visible: true }]])
-    h.fire("hashchange")
+    forward(h)
     expect(h.events).toHaveLength(1) // already shown
-    back()
+    h.flushTimers()
+    press(h)
     expect(h.backs).toHaveLength(1)
     h.fire("popstate"); h.fire("hashchange"); h.flushTimers()
-    back()
+    h.flushTimers()
+    press(h)
     expect(h.backs).toHaveLength(2)
     h.fire("popstate"); h.fire("hashchange"); h.flushTimers()
     expect(h.events.at(-1)).toEqual(["web_app_setup_back_button", { is_visible: false }])
-    back()
+    h.flushTimers()
+    press(h)
     expect(h.backs).toHaveLength(2)
   })
 
-  it("follows pushState too", () => {
-    const h = load({ hash: hashOf("&tgVersion=7.0") })
+  it("without the navigation API: a hashchange that arrives after the settle timer is still not a step forward", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
+    forward(h)
+    h.flushTimers()
+    press(h)
+    h.fire("popstate")
+    h.flushTimers() // the timer runs first, the hashchange comes in a later task
+    h.fire("hashchange")
+    expect(h.events.at(-1)).toEqual(["web_app_setup_back_button", { is_visible: false }])
+    h.flushTimers()
+    press(h)
+    expect(h.backs).toHaveLength(1) // the page did not leave its first page
+  })
+
+  it("without the navigation API: replaceState and a replaced hash never show it; pushState does", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0") })
     h.events.length = 0
+    h.win.history.replaceState({}, "", "/apps/x/ui#a")
+    h.fire("hashchange") // location.replace("#b"): the entry is replaced, the history does not grow
+    h.fire("hashchange")
+    expect(h.events).toEqual([])
     h.win.history.pushState({}, "", "/next")
     expect(h.events).toEqual([["web_app_setup_back_button", { is_visible: true }]])
+  })
+
+  it("with the navigation API: only the entry index against the index at load", () => {
+    const h = load({ hash: hashOf("&tgVersion=8.0"), nav: true })
+    h.events.length = 0
+    h.navTo(5) // a replace: same index
+    expect(h.events).toEqual([])
+    h.win.history.pushState({}, "", "/n") // not counted here: the index is what counts
+    expect(h.events).toEqual([])
+    h.navTo(6)
+    expect(h.events).toEqual([["web_app_setup_back_button", { is_visible: true }]])
+    h.navTo(7)
+    press(h)
+    expect(h.backs).toHaveLength(1)
+    h.navTo(6)
+    expect(h.events).toHaveLength(1) // still shown
+    h.navTo(5)
+    expect(h.events.at(-1)).toEqual(["web_app_setup_back_button", { is_visible: false }])
+    h.flushTimers()
+    press(h)
+    expect(h.backs).toHaveLength(1)
+    h.navTo(4) // never below the first page
+    expect(h.events).toHaveLength(2)
   })
 })
 

@@ -31,11 +31,13 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     down: "The host is not answering. Try again in a moment."
     };
   }
-  var touched = false, noteHost = null, noteTimer = 0;
-  // One small notice in a shadow root, never two at once; a refusal made before any tap or key press stays silent.
-  function ownerNotice(kind) {
-    var text = notes()[kind];
-    if (!text || noteHost || (kind === "host_only" && !touched)) return;
+  var tapAt = 0, shownSinceTap = false, noteHost = null, noteTimer = 0;
+  // One small notice in a shadow root, never two at once. host_only only for a call made within 3 s of a tap or key press; the other
+  // kinds then too, or else at most once until the next tap or key press (a page that polls does not nag). madeAt: when the call was made.
+  function ownerNotice(kind, madeAt) {
+    var text = notes()[kind], recent = tapAt > 0 && madeAt - tapAt <= 3000;
+    if (!text || noteHost || (kind === "host_only" ? !recent : !recent && shownSinceTap)) return;
+    shownSinceTap = true;
     try {
       var host = document.createElement("div"), box = document.createElement("div"), msg = document.createElement("span"), x = document.createElement("button");
       var close = function () { clearTimeout(noteTimer); if (host.parentNode) host.parentNode.removeChild(host); noteHost = null; };
@@ -58,12 +60,12 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
   }
   var inChat = function () { return !!(window.TelegramWebviewProxy || (window.external && typeof window.external.notify === "function")); };
   // A page reloaded inside a chat window has no key by design: a refused call there says how to get back in.
-  function ownerHint(status) { if ((status === 401 || status === 403) && inChat()) ownerNotice("reopen"); }
+  function ownerHint(status) { if ((status === 401 || status === 403) && inChat()) ownerNotice("reopen", Date.now()); }
 
   var OW = null;
   var ownerParts = typeof location !== "undefined" && location.hash && location.hash.length > 1 ? location.hash.slice(1).split("&") : [];
   var ownerCode = null, facts = {};
-  var FACT_KEYS = { ownerCode: 1, tgPlatform: 1, tgVersion: 1, tgBg: 1, tgHeader: 1, tgText: 1 };
+  var FACT_KEYS = { ownerCode: 1, tgPlatform: 1, tgVersion: 1, tgBg: 1, tgHeader: 1 };
   ownerParts.forEach(function (p) {
     var i = p.indexOf("="), k = i < 0 ? p : p.slice(0, i);
     if (!Object.prototype.hasOwnProperty.call(FACT_KEYS, k) || i < 0) return;
@@ -81,7 +83,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
   function ownerStart() {
     var key = null, failure = "owner_key_expired", code = ownerCode, READ = /${READ_NAME}/;
     ownerCode = null;
-    ["pointerdown", "keydown", "touchstart"].forEach(function (n) { addEventListener(n, function () { touched = true; }, { capture: true, passive: true }); });
+    ["pointerdown", "keydown", "touchstart"].forEach(function (n) { addEventListener(n, function () { tapAt = Date.now(); shownSinceTap = false; }, { capture: true, passive: true }); });
     var fail = function (slug, message, status) { var e = new Error(message || slug); e.code = slug; if (status) e.status = status; return e; };
     var kindOf = function (slug, status) {
       if (slug === "host_only") return "host_only";
@@ -98,12 +100,12 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
         if (o.s === 200 && typeof o.b.key === "string") { key = o.b.key; return; }
         var slug = o.b.error === "access_withdrawn" ? "owner_access_withdrawn" : o.s === 429 ? "rate_limited" : o.s >= 500 ? "host_unreachable" : "owner_key_expired";
         failure = slug;
-        ownerNotice(kindOf(slug, o.s) || "reopen");
-      }) : Promise.resolve()).catch(function () { failure = "host_unreachable"; ownerNotice("down"); });
+        ownerNotice(kindOf(slug, o.s) || "reopen", Date.now());
+      }) : Promise.resolve()).catch(function () { failure = "host_unreachable"; ownerNotice("down", Date.now()); });
     code = null;
     var pause = function (ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); };
     function call(base, name, args, cross) {
-      var id = newRequestId(), read = READ.test(String(name));
+      var id = newRequestId(), read = READ.test(String(name)), madeAt = Date.now();
       var send = function (again) {
         return ready.then(function () {
           if (key === null) throw fail(failure);
@@ -122,16 +124,27 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
               return pause(Math.min(5000, ra > 0 ? ra * 1000 : 1500)).then(function () { return send(true); });
             }
             var kind = kindOf(slug, res.status);
-            if (kind) ownerNotice(kind);
+            if (kind) ownerNotice(kind, madeAt);
             throw fail(slug, b && (b.message || b.error), res.status);
           });
         }, function (e) {
           if (e && e.code) throw e;
-          ownerNotice("down");
+          ownerNotice("down", madeAt);
           throw fail("host_unreachable", "tool-call failed: host unreachable");
         });
       };
-      return send(false);
+      return slot(function () { return send(false); });
+    }
+    // At most 6 calls in flight (the host refuses the 9th at once); the rest wait their turn, in order, and a settled call frees its place.
+    var active = 0, queue = [];
+    function slot(run) {
+      return new Promise(function (ok, no) {
+        var go = function () {
+          active++;
+          run().then(ok, no).then(function () { active--; var next = queue.shift(); if (next) next(); });
+        };
+        if (active < 6) go(); else queue.push(go);
+      });
     }
     return { call: call, open: chatWindow(facts) };
   }
@@ -139,7 +152,6 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
   // The chat window: its native interface only, no remote script.
   function chatWindow(f) {
     var ORIGINS = ["https://web.telegram.org", "https://webk.telegram.org", "https://webz.telegram.org"];
-    var platform = /^[a-z][a-z0-9_]{1,15}$/.test(f.tgPlatform || "") ? f.tgPlatform : "";
     var version = /^\d{1,3}(\.\d{1,3}){0,2}$/.test(f.tgVersion || "") ? f.tgVersion : "";
     var colour = function (c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : ""; };
     var atLeast = function (v) {
@@ -149,60 +161,77 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       return true;
     };
     var send = function (type, data) {
-      var body = data === undefined ? "" : JSON.stringify(data);
+      // Same shape as the client's own script: an event with no data carries an empty string.
+      var d = data === undefined ? "" : data;
       try {
-        if (window.TelegramWebviewProxy && typeof window.TelegramWebviewProxy.postEvent === "function") window.TelegramWebviewProxy.postEvent(type, body);
-        else if (window.external && typeof window.external.notify === "function") window.external.notify(JSON.stringify({ eventType: type, eventData: data === undefined ? null : data }));
-        else if (window.parent && window.parent !== window) ORIGINS.forEach(function (o) { window.parent.postMessage(JSON.stringify({ eventType: type, eventData: data === undefined ? null : data }), o); });
+        if (window.TelegramWebviewProxy && typeof window.TelegramWebviewProxy.postEvent === "function") window.TelegramWebviewProxy.postEvent(type, JSON.stringify(d));
+        else if (window.external && typeof window.external.notify === "function") window.external.notify(JSON.stringify({ eventType: type, eventData: d }));
+        else if (window.parent && window.parent !== window) ORIGINS.forEach(function (o) { window.parent.postMessage(JSON.stringify({ eventType: type, eventData: d }), o); });
       } catch (e) {}
     };
     var root = document.documentElement;
-    var scheme = function (bg) {
-      var n = parseInt(bg.slice(1), 16), l = (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
-      var s = l < 0.5 ? "dark" : "light";
-      root.style.colorScheme = s;
-      root.setAttribute("data-color-scheme", s);
-    };
+    // A data attribute an app MAY use; nothing is repainted and no color-scheme is set.
     var theme = function (bg, header) {
       bg = colour(bg); header = colour(header);
-      if (bg) { scheme(bg); if (atLeast("6.1")) send("web_app_set_background_color", { color: bg }); }
-      if (header || bg) { if (atLeast("6.1")) send("web_app_set_header_color", { color: header || bg }); }
+      if (bg) {
+        var n = parseInt(bg.slice(1), 16);
+        root.setAttribute("data-color-scheme", (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255 < 0.5 ? "dark" : "light");
+        if (atLeast("6.1")) send("web_app_set_background_color", { color: bg });
+      }
+      if ((header || bg) && atLeast("6.1")) send("web_app_set_header_color", { color: header || bg });
     };
-    var inset = function (prefix, d) {
-      if (!d || typeof d !== "object") return;
-      ["top", "right", "bottom", "left"].forEach(function (s) {
-        var v = Number(d[s]);
-        root.style.setProperty("--tg-" + prefix + "-" + s, (isFinite(v) && v >= 0 ? Math.min(v, 200) : 0) + "px");
-      });
-    };
-    ["top", "right", "bottom", "left"].forEach(function (s) {
-      root.style.setProperty("--tg-safe-area-inset-" + s, "0px");
-      root.style.setProperty("--tg-content-safe-area-inset-" + s, "0px");
-      root.style["padding" + s.charAt(0).toUpperCase() + s.slice(1)] = "calc(var(--tg-safe-area-inset-" + s + ") + var(--tg-content-safe-area-inset-" + s + "))";
-    });
     // Back: shown only once the page has moved inside the app, one step per press, never past the first page.
-    var pos = 0, delta = 0, settled = false, shown = false;
+    var pos = 0, shown = false, hist = window.history, nav = window.navigation;
     var showBack = function () { var want = pos > 0; if (want !== shown && atLeast("6.1")) { shown = want; send("web_app_setup_back_button", { is_visible: want }); } };
-    var settle = function () { settled = true; setTimeout(function () { settled = false; }, 0); };
-    var hist = window.history, push = hist.pushState, back = hist.back, go = hist.go;
-    hist.pushState = function () { pos++; showBack(); return push.apply(hist, arguments); };
-    hist.back = function () { delta = -1; setTimeout(function () { delta = 0; }, 400); return back.apply(hist, arguments); };
-    hist.go = function (n) { delta = Number(n) || 0; setTimeout(function () { delta = 0; }, 400); return go.apply(hist, arguments); };
-    addEventListener("popstate", function () { if (delta) { pos = Math.max(0, pos + delta); delta = 0; settle(); showBack(); } });
-    addEventListener("hashchange", function () { if (!settled) { pos++; showBack(); } });
+    if (nav && nav.currentEntry && typeof nav.currentEntry.index === "number" && typeof nav.addEventListener === "function") {
+      // The entry index against the one at load, and nothing else: a replace never moves it.
+      var idx0 = nav.currentEntry.index;
+      nav.addEventListener("currententrychange", function () { pos = Math.max(0, nav.currentEntry.index - idx0); showBack(); });
+    } else {
+      // No navigation API: a step is a new history entry, so a replace is not one. A back step is told from a forward one by the flag
+      // it sets, cleared by the next hashchange or after 100 ms.
+      var settled = false, delta = 0, len = hist.length, push = hist.pushState, back = hist.back, go = hist.go;
+      var settle = function () { settled = true; setTimeout(function () { settled = false; }, 100); };
+      var arm = function (d) { delta = d; setTimeout(function () { delta = 0; }, 400); };
+      hist.pushState = function () { pos++; len = hist.length + 1; showBack(); return push.apply(hist, arguments); };
+      hist.back = function () { arm(-1); return back.apply(hist, arguments); };
+      hist.go = function (n) { arm(Number(n) || 0); return go.apply(hist, arguments); };
+      addEventListener("popstate", function () { if (delta) { pos = Math.max(0, pos + delta); delta = 0; settle(); showBack(); } });
+      addEventListener("hashchange", function () {
+        var grew = hist.length > len;
+        len = hist.length;
+        if (settled) { settled = false; return; }
+        if (grew) { pos++; showBack(); }
+      });
+    }
+    var recent = null;
     var onEvent = function (type, data) {
       if (typeof data === "string") { try { data = JSON.parse(data); } catch (e) { data = null; } }
+      // One event may arrive through more than one receiver in the same task: it counts once.
+      var k = type + "\0" + JSON.stringify(data);
+      if (recent === k) return;
+      recent = k;
+      setTimeout(function () { recent = null; }, 0);
       if (type === "back_button_pressed") { if (pos > 0) hist.back(); }
       else if (type === "theme_changed" && data && data.theme_params) theme(data.theme_params.bg_color, data.theme_params.header_bg_color);
-      else if (type === "safe_area_changed") inset("safe-area-inset", data);
-      else if (type === "content_safe_area_changed") inset("content-safe-area-inset", data);
-      else if (type === "fullscreen_failed") send("web_app_expand");
     };
-    // The client's documented receiver; one an app sets later is kept and still called.
+    // The receivers the client's own script registers (Telegram.WebView.receiveEvent, TelegramGameProxy.receiveEvent,
+    // TelegramGameProxy_receiveEvent). A receiver an app sets later, or an object it swaps in, is kept and still called.
+    var ours = function (t, d) { try { onEvent(t, d); } catch (e) {} };
+    var slot = function (o, name) {
+      var prev = o[name];
+      Object.defineProperty(o, name, { configurable: true, enumerable: true, get: function () { return function () { ours.apply(this, arguments); if (typeof prev === "function") return prev.apply(this, arguments); }; }, set: function (fn) { prev = fn; } });
+    };
+    var holder = function (o, prop, name) {
+      var cur = o[prop] && typeof o[prop] === "object" ? o[prop] : (o[prop] = {});
+      slot(cur, name);
+      Object.defineProperty(o, prop, { configurable: true, enumerable: true, get: function () { return cur; }, set: function (v) { cur = v; if (v && typeof v === "object") { try { slot(v, name); } catch (e) {} } } });
+    };
     try {
-      var tg = window.Telegram = window.Telegram || {}, wv = tg.WebView = tg.WebView || {}, prev = wv.receiveEvent;
-      var ours = function (t, d) { try { onEvent(t, d); } catch (e) {} if (typeof prev === "function") return prev.apply(this, arguments); };
-      Object.defineProperty(wv, "receiveEvent", { configurable: true, get: function () { return ours; }, set: function (fn) { prev = fn; } });
+      window.Telegram = window.Telegram || {};
+      holder(window.Telegram, "WebView", "receiveEvent");
+      holder(window, "TelegramGameProxy", "receiveEvent");
+      slot(window, "TelegramGameProxy_receiveEvent");
     } catch (e) {}
     addEventListener("message", function (ev) {
       if (ev.source !== window.parent || ORIGINS.indexOf(ev.origin) < 0 || typeof ev.data !== "string") return;
@@ -225,9 +254,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
     });
     send("web_app_ready");
     send("web_app_expand");
-    if (/^(ios|android|android_x)$/.test(platform) && atLeast("8.0")) send("web_app_request_fullscreen");
     if (atLeast("7.7")) send("web_app_setup_swipe_behavior", { allow_vertical_swipe: false });
-    if (atLeast("8.0")) { send("web_app_request_safe_area"); send("web_app_request_content_safe_area"); }
     theme(f.tgBg, f.tgHeader);
     return outside;
   }

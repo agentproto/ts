@@ -219,7 +219,6 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
     put("tgVersion", /^\\d{1,3}(\\.\\d{1,3}){0,2}$/.test(ver || "") ? ver : "");
     put("tgBg", col(th.bg_color));
     put("tgHeader", col(th.header_bg_color));
-    put("tgText", col(th.text_color));
   } catch (e) {}
   raw = "";
   if (!data) { say(TEXT.no_proof); return; }

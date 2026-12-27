@@ -211,7 +211,7 @@ describe("AIP-53 owner opening — HTTP surface", () => {
         expect(ok.loc.replaced).not.toContain("tgWebAppData")
 
         // Launch facts: the valid ones travel on, a hostile or unknown one never does, and the proof, user and hash never do.
-        const theme = enc(JSON.stringify({ bg_color: "#17212B", header_bg_color: "red", text_color: "#fff", hash: "x" }))
+        const theme = enc(JSON.stringify({ bg_color: "#17212B", header_bg_color: "red", text_color: "#ffffff", hash: "x" }))
         const facts = await run(`#tgWebAppData=${enc(initData)}&tgWebAppPlatform=ios&tgWebAppVersion=8.0&tgWebAppThemeParams=${theme}&tgWebAppUser=x&other=1`, async () => ({ status: 200, json: async () => ({ ok: true, code: "aoc_c" }) }))
         expect(facts.loc.replaced).toBe(`/apps/${A}/ui#ownerCode=aoc_c&tgPlatform=ios&tgVersion=8.0&tgBg=%2317212b`)
         const hostile = await run(`#tgWebAppData=${enc(initData)}&tgWebAppPlatform=${enc("ios&ownerCode=x")}&tgWebAppVersion=${enc("8.0<script>")}&tgWebAppThemeParams=not-json`, async () => ({ status: 200, json: async () => ({ ok: true, code: "aoc_d" }) }))
