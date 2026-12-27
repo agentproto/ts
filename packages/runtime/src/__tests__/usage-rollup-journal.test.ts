@@ -163,7 +163,7 @@ function journalTheSnapshots(ids: readonly string[], descriptors: DescStub[]): v
 }
 
 describe("usage rollup from the journal", () => {
-  it("matches the transcript rollup on the same snapshots without opening their transcripts", async () => {
+  it("matches the transcript rollup on the same snapshots while deduplicating the shared records", async () => {
     const transcriptRegistry = fakeRegistry(DESCS.slice(0, 2), SNAPSHOTS)
     const expected = rollupUsage(await collectTranscriptSnapshots(transcriptRegistry), {
       window: "7d",
@@ -172,44 +172,99 @@ describe("usage rollup from the journal", () => {
     })
 
     journalTheSnapshots(["sess_a", "sess_b"], DESCS)
-    const journalRegistry = fakeRegistry(DESCS.slice(0, 2), SNAPSHOTS, {
-      throwFor: new Set(["sess_a", "sess_b"]),
-    })
-    const actual = rollupUsage(await collectSessionSnapshots(journalRegistry), {
-      window: "7d",
-      nowMs: NOW,
-      byDay: true,
-    })
+    const readIds: string[] = []
+    const journalRegistry = fakeRegistry(DESCS.slice(0, 2), SNAPSHOTS, { readIds })
+    const merged = await collectSessionSnapshots(journalRegistry)
+    const actual = rollupUsage(merged, { window: "7d", nowMs: NOW, byDay: true })
 
     expect(actual).toEqual(expected)
     expect(actual.sessionsConsidered).toBe(2)
     expect(actual.byType.map(e => e.type).sort()).toEqual(["ci", "sandbox"])
+    // Both sources are read and one snapshot is kept per timestamp.
+    expect(readIds.sort()).toEqual(["sess_a", "sess_b"])
+    expect(merged.find(s => s.sessionId === "sess_a")?.snapshots).toHaveLength(2)
   })
 
-  it("falls back to the transcript only for sessions the journal has never seen", async () => {
+  it("keeps a session's pre-journal baseline so only the in-window delta counts", async () => {
+    const tsBaseline = "2026-07-10T00:00:00.000Z"
+    const tsLatest = "2026-07-24T00:00:00.000Z"
+    const descriptors: DescStub[] = [{ id: "sess_mixed", kind: "agent-cli", accessProfile: { profileRef: "max" } }]
+    const transcriptSnapshots = {
+      sess_mixed: [
+        { ts: tsBaseline, costUsd: 10, tokensIn: 1_000, tokensOut: 500, source: "computed" },
+        { ts: tsLatest, costUsd: 11, tokensIn: 1_100, tokensOut: 550, source: "computed" },
+      ],
+    } satisfies Record<string, UsageSnapshotRecord[]>
+    // The journal starts mid-session: only the latest snapshot exists there.
+    appendUsageJournal({
+      sessionId: "sess_mixed",
+      transcriptSeq: 9,
+      ts: tsLatest,
+      usage: { costUsd: 11, tokensIn: 1_100, tokensOut: 550, source: "computed" },
+      descriptor: { accessProfile: { profileRef: "max" } },
+    })
+    const registry = fakeRegistry(descriptors, transcriptSnapshots)
+    const sessions = await collectSessionSnapshots(registry)
+    expect(sessions[0]?.snapshots.map(s => s.ts)).toEqual([tsBaseline, tsLatest])
+    const rollup = rollupUsage(sessions, { window: "7d", nowMs: NOW })
+    expect(rollup.total.spentUsd).toBeCloseTo(1, 10)
+    expect(rollup.total.tokensIn).toBe(100)
+  })
+
+  it("keeps a journal-only snapshot the transcript does not have yet", async () => {
+    const tsBaseline = "2026-07-10T00:00:00.000Z"
+    const tsLatest = "2026-07-24T00:00:00.000Z"
+    const descriptors: DescStub[] = [{ id: "sess_union", kind: "agent-cli" }]
+    const transcriptSnapshots = {
+      sess_union: [{ ts: tsBaseline, costUsd: 10, source: "computed" }],
+    } satisfies Record<string, UsageSnapshotRecord[]>
+    appendUsageJournal({
+      sessionId: "sess_union",
+      transcriptSeq: 9,
+      ts: tsLatest,
+      usage: { costUsd: 10.5, source: "computed" },
+    })
+    const rollup = rollupUsage(await collectSessionSnapshots(fakeRegistry(descriptors, transcriptSnapshots)), {
+      window: "7d",
+      nowMs: NOW,
+    })
+    expect(rollup.total.spentUsd).toBeCloseTo(0.5, 10)
+  })
+
+  it("still counts sessions the journal has never seen from their transcripts", async () => {
     journalTheSnapshots(["sess_a"], DESCS)
     const readIds: string[] = []
-    const registry = fakeRegistry(DESCS, SNAPSHOTS, {
-      readIds,
-      throwFor: new Set(["sess_a"]),
-    })
+    const registry = fakeRegistry(DESCS, SNAPSHOTS, { readIds })
     const rollup = rollupUsage(await collectSessionSnapshots(registry), { window: "7d", nowMs: NOW })
     expect(rollup.sessionsConsidered).toBe(3)
-    expect(readIds.sort()).toEqual(["sess_b", "sess_c"])
+    expect(readIds.sort()).toEqual(["sess_a", "sess_b", "sess_c"])
     expect(rollup.total.spentUsd).toBeCloseTo(1.75, 10)
   })
 
   it("applies the profile and subtree filters to journal sessions", async () => {
     journalTheSnapshots(["sess_a", "sess_b"], DESCS)
-    const registry = fakeRegistry(DESCS.slice(0, 2), SNAPSHOTS, {
-      throwFor: new Set(["sess_a", "sess_b"]),
-    })
+    const registry = fakeRegistry(DESCS.slice(0, 2), SNAPSHOTS)
     expect((await collectSessionSnapshots(registry, { profileRef: "max" })).map(s => s.sessionId)).toEqual([
       "sess_a",
     ])
     expect(
       (await collectSessionSnapshots(registry, { onlyIds: new Set(["sess_b"]) })).map(s => s.sessionId),
     ).toEqual(["sess_b"])
+  })
+
+  it("never aliases a journal access-slot account to profileRef without a descriptor", async () => {
+    appendUsageJournal({
+      sessionId: "sess_slot",
+      transcriptSeq: 1,
+      ts: "2026-07-24T00:00:00.000Z",
+      usage: { costUsd: 1, source: "computed" },
+      descriptor: { accessSlot: "slot-only" },
+    })
+    const registry = fakeRegistry([{ id: "sess_slot", kind: "agent-cli" }], {})
+    const sessions = await collectSessionSnapshots(registry)
+    expect(sessions[0]?.profileRef).toBeUndefined()
+    const rollup = rollupUsage(sessions, { window: "7d", nowMs: NOW })
+    expect(rollup.byProfile.map(e => e.profileRef)).toEqual(["unknown"])
   })
 
   it("deduplicates records by eventId and skips malformed lines", async () => {

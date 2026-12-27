@@ -12,6 +12,12 @@
  * not re-read, a replaced or rewritten file is re-parsed from zero. A missing
  * or unreadable journal simply yields no sessions, which lets the collector
  * fall back to the transcripts.
+ *
+ * The reader deliberately does NOT map `account` to `profileRef`: a journal
+ * record's `account` is the descriptor's `accessProfile.profileRef` OR its
+ * `accessSlot` name, and the two are not interchangeable. Attribution comes
+ * from the descriptor/index sidecar; a session with neither keeps no
+ * `profileRef`, matching the transcript path.
  */
 
 import { readFile, readdir, stat } from "node:fs/promises"
@@ -27,7 +33,6 @@ interface ParsedJournalRecord {
   sessionId: string
   ts: string
   tsMs: number
-  account?: string
   harness?: string
   snapshot: UsageSnapshotRecord
 }
@@ -48,8 +53,6 @@ export function resetUsageJournalReadCache(): void {
  *  joined for the session-type dimension. */
 export interface UsageJournalSession {
   sessionId: string
-  /** The account/profile recorded on the session's latest attributed record. */
-  profileRef?: string
   harness?: string
   /** All valid records for the session in journal order. */
   snapshots: UsageSnapshotRecord[]
@@ -133,7 +136,6 @@ function parseJournalLine(line: string): ParsedJournalRecord | undefined {
     sessionId: raw.sessionId,
     ts: raw.ts,
     tsMs,
-    ...(typeof raw.account === "string" ? { account: raw.account } : {}),
     ...(typeof raw.harness === "string" ? { harness: raw.harness } : {}),
     snapshot,
   }
@@ -194,7 +196,6 @@ export async function readUsageJournalSessions(
       }
       session.snapshots.push(record.snapshot)
       if (record.tsMs > session.latestTsMs) session.latestTsMs = record.tsMs
-      if (record.account !== undefined) session.profileRef = record.account
       if (record.harness !== undefined) session.harness = record.harness
     }
   }
