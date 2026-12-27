@@ -157,9 +157,12 @@ export interface UsageReadResult {
  * boundary leaves it out — a missing start is "not measured", not "instant".
  */
 export interface GenerationUsage {
-  /** The harness's own id for this generation. It is the dedupe key: a reader
-   *  that re-reads its journal every few seconds re-reports generations it has
-   *  already handed over, and the same one must never be recorded twice. */
+  /** The harness's own id for this generation. It is the dedupe key, but on
+   *  content, not on presence: a reader re-reads its journal every few seconds
+   *  and re-reports what it already handed over, so an unchanged row is not
+   *  written again — while a generation it saw open and reports again once
+   *  closed does append its closed row (final boundaries, final tokens), and a
+   *  reader of the log keeps the last row per id. */
   id: string
   /** Start and end of the generation, epoch ms. */
   startedAtMs?: number
