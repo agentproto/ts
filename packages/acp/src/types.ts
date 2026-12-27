@@ -349,8 +349,11 @@ export type StreamEvent =
        * `"watchdog-timeout"` is synthesized client-side (never sent by the
        * agent) when `AcpClientOptions.turnIdleTimeoutMs` elapses with no
        * activity signal during a turn and the underlying `prompt()` call
-       * still hasn't resolved — distinguishes an inferred completion from
-       * a real one so callers that care can tell the difference.
+       * still hasn't resolved while the turn has no finished final text (no
+       * text, an open tool call, or a non-text last work frame). When the last
+       * work frame was non-empty assistant text with no tool call open, the
+       * watchdog synthesizes `"completed"` instead: the agent sent its final
+       * answer but never resolved the prompt.
        */
       reason: "completed" | "cancelled" | "max_turns" | "error" | "watchdog-timeout"
     }
