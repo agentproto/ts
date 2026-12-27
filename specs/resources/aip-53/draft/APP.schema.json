@@ -193,10 +193,24 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["app", "tools"],
+            "required": [
+              "app",
+              "tools"
+            ],
             "properties": {
-              "app": { "type": "string", "minLength": 1 },
-              "tools": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+              "app": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tools": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
             }
           }
         },
@@ -285,6 +299,34 @@
             }
           },
           "description": "Argument-level refinement of `tools`, keyed by tool id (which MUST also be in `tools`): argName -> \"$link.<claim>\" reference into a scoped app-link token's claims. Enforced only for calls made under a valid link/session token (AIP-53 link-token scoping); unaffected otherwise."
+        },
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "open": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Writes this app opens to the owner from a messaging client. Each is in `tools`, outside the host closed set, needs no approval and has a trivial cost and a risk level of at most 1."
+            },
+            "close": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Reads this app closes to the owner. Wins over `open`."
+            },
+            "page": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The landing sub-path when the address names none: plain segments, no `..`, no query, no fragment."
+            }
+          },
+          "description": "What the owner may do with this app from a messaging client (AIP-53, owner opening). Absent, the owner reaches the reads of the app and nothing else."
         }
       },
       "description": "The UI surface. `html` (the full document) is required on the in-memory AppDefinition at defineApp time and is NOT carried in APP.md frontmatter — it is emitted to `ui.path`. Its non-emptiness is enforced by defineApp (conformance rule 5)."
