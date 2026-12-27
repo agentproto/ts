@@ -10,8 +10,11 @@
  *
  * Precedence for a bare id: `workspace` > `app` > `created`. Lower-precedence
  * duplicates stay listed (and resolvable by their qualified ref) and are
- * reported in the winner's `shadowed`. Two entries of the same scope with the
- * same id make the bare id ambiguous.
+ * reported in the winner's `shadowed`. Two valid entries of different roots of
+ * the same scope with the same id make the bare id ambiguous. Inside one
+ * scope and owner the first entry to claim an id keeps it; a later one is
+ * returned as an `error` entry named after its folder, and an entry in error
+ * never wins a bare id over a valid one.
  *
  * Qualified refs: `ws:<slug>/<id>`, `app:<appId>/<id>`, `created:<id>`.
  */
@@ -42,7 +45,7 @@ export interface WorkflowDefinition {
   /** The workflow id (frontmatter `id`, else the folder name for an invalid entry). */
   id: string
   /** Qualified ref (`ws:…`, `app:…`, `created:…`), unique in the registry: an entry whose id is
-   *  already taken is returned as an error and gets a `#<n>` suffix, so it lists but is not addressable. */
+   *  already taken is returned as an error and gets a `#<n>` suffix, so it lists but no ref grammar reaches the suffixed form. */
   ref: string
   scope: WorkflowScope
   owner?: string
@@ -137,7 +140,7 @@ export function scanWorkflowScopes(
           error: e instanceof Error ? e.message : String(e),
         }
       }
-      found.push({ def, order: order++, real, folder: fallbackId })
+      found.push({ def, order: order++, real, folder: name })
     }
   }
 
@@ -196,7 +199,8 @@ export function scanWorkflowScopes(
   // A lower-precedence entry is shadowed only by a winner that resolves as a bare id (unique at its rank).
   const byId = new Map<string, WorkflowDefinition[]>()
   for (const d of definitions) byId.set(d.id, [...(byId.get(d.id) ?? []), d])
-  for (const group of byId.values()) {
+  for (const all of byId.values()) {
+    const group = bareCandidates(all)
     const best = Math.min(...group.map(d => SCOPE_RANK[d.scope]))
     const top = group.filter(d => SCOPE_RANK[d.scope] === best)
     if (top.length !== 1) continue
@@ -205,6 +209,12 @@ export function scanWorkflowScopes(
     }
   }
   return { definitions }
+}
+
+/** Valid entries compete for a bare id; entries in error only when no valid one has it. */
+function bareCandidates(sameId: readonly WorkflowDefinition[]): WorkflowDefinition[] {
+  const ok = sameId.filter(d => d.status === "ok")
+  return ok.length > 0 ? ok : [...sameId]
 }
 
 export type ResolveWorkflowResult =
@@ -222,15 +232,16 @@ export function resolveWorkflow(registry: WorkflowRegistry, ref: string): Resolv
   if (!trimmed) return fail("invalid_ref")
 
   if (/^(ws|app|created):/.test(trimmed)) {
-    if (!/^(?:(?:ws|app):[^/:]+\/[^/:]+|created:[^/:]+)$/.test(trimmed)) return fail("invalid_ref")
+    if (!/^(?:(?:ws|app):[^/:#]+\/[^/:#]+|created:[^/:#]+)$/.test(trimmed)) return fail("invalid_ref")
     const hit = registry.definitions.filter(d => d.ref === trimmed)
     if (hit.length === 1) return { ok: true, definition: hit[0]! }
     return hit.length > 1 ? fail("ambiguous", hit.map(d => d.ref)) : fail("not_found")
   }
   if (trimmed.includes("/") || trimmed.includes(":")) return fail("invalid_ref")
 
-  const sameId = registry.definitions.filter(d => d.id === trimmed)
-  if (sameId.length === 0) return fail("not_found")
+  const all = registry.definitions.filter(d => d.id === trimmed)
+  if (all.length === 0) return fail("not_found")
+  const sameId = bareCandidates(all)
   const bestRank = Math.min(...sameId.map(d => SCOPE_RANK[d.scope]))
   const best = sameId.filter(d => SCOPE_RANK[d.scope] === bestRank)
   if (best.length === 1) return { ok: true, definition: best[0]! }

@@ -96,6 +96,16 @@ describe("scanWorkflowScopes", () => {
     expect(r.ok && r.definition.path).toContain("alpha")
   })
 
+  it("never lets an error entry win a bare id over a valid one", () => {
+    put("ws", "alpha", doc("shared"))
+    put("ws", "beta", doc("shared"))
+    put("app", "gamma", doc("beta"))
+    const reg = scanWorkflowScopes([root("workspace", "ws", "main"), root("app", "app", "x")])
+    const r = resolveWorkflow(reg, "beta")
+    expect(r.ok && r.definition.ref).toBe("app:x/beta")
+    expect(reg.definitions.find(d => d.ref === "ws:main/beta")!.shadowed).toEqual([])
+  })
+
   it("does not list a shadow when the winning bare id is ambiguous", () => {
     put("app", "dup", doc("dup"))
     put("app2", "dup", doc("dup"))
@@ -149,7 +159,7 @@ describe("resolveWorkflow", () => {
     expect(resolveWorkflow(reg, "app:a1/nope")).toMatchObject({ ok: false, reason: "not_found" })
     expect(resolveWorkflow(reg, "a/b")).toMatchObject({ ok: false, reason: "invalid_ref" })
     expect(resolveWorkflow(reg, "  ")).toMatchObject({ ok: false, reason: "invalid_ref" })
-    for (const bad of ["ws:", "ws:main/", "app:", "created:", "ws:a/b/c"]) {
+    for (const bad of ["ws:main/shared#2", "ws:", "ws:main/", "app:", "created:", "ws:a/b/c"]) {
       expect(resolveWorkflow(reg, bad)).toMatchObject({ ok: false, reason: "invalid_ref" })
     }
   })
