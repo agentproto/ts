@@ -227,7 +227,13 @@ steps:
       rmSync(artifactFileA)
       symlinkSync(outside, artifactFileA)
       expect(await runner.readArtifact(runA.runId, "brief")).toMatchObject({ ok: false, error: "artifact_not_found" })
+      // A link to a missing outside target gets the same answer: no existence oracle.
       rmSync(artifactFileA)
+      symlinkSync(join(tmpDir, "no-such-outside-file"), artifactFileA)
+      expect(await runner.readArtifact(runA.runId, "brief")).toMatchObject({ ok: false, error: "artifact_not_found" })
+      rmSync(artifactFileA)
+      // A plain missing file still says so.
+      expect(await runner.readArtifact(runA.runId, "brief")).toMatchObject({ ok: false, error: "file_missing" })
       writeFileSync(artifactFileA, "https://example.com/pricing-a")
 
       // Explicit publish, no `to` — defaults from outputsFiles.brief.path.

@@ -31,7 +31,7 @@
  * no persistPath is supplied) so unit tests never touch ~/.agentproto/.
  */
 
-import { withinWorkspace } from "./artifact-path.js"
+import { isSymlink, lexicallyWithin, withinWorkspace } from "./artifact-path.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { createHash, randomUUID } from "node:crypto"
 import { homedir } from "node:os"
@@ -3683,8 +3683,14 @@ export function createWorkflowRunner(opts: {
         return { ok: false, error: "artifact_not_found", message: `run '${runId}' has no artifact keyed '${key}'` }
       }
       const abs = join(run.workspace, entry.path)
-      if (!existsSync(abs)) return { ok: false, error: "file_missing", message: `artifact '${key}' is recorded but its file is gone (${abs})` }
-      if (!(await withinWorkspace(run.workspace, abs))) return { ok: false, error: "artifact_not_found", message: `run '${runId}' has no artifact keyed '${key}'` }
+      // One answer for every escape: a path that climbs out, a link that leaves, a link that dangles. Only a plain missing file says file_missing.
+      const refused = { ok: false as const, error: "artifact_not_found" as const, message: `run '${runId}' has no artifact keyed '${key}'` }
+      if (!lexicallyWithin(run.workspace, abs)) return refused
+      if (!existsSync(abs)) {
+        if (await isSymlink(abs)) return refused
+        return { ok: false, error: "file_missing", message: `artifact '${key}' is recorded but its file is gone (${abs})` }
+      }
+      if (!(await withinWorkspace(run.workspace, abs))) return refused
       const full = await readFile(abs)
       const truncated = full.length > MAX_READ_ARTIFACT_BYTES
       return { ok: true, entry, content: truncated ? full.subarray(0, MAX_READ_ARTIFACT_BYTES) : full, truncated }
