@@ -225,7 +225,10 @@ export interface SessionUsage extends UsageDetail {
   outputIncludesReasoning?: boolean
   /** Output tokens excluding reasoning, when the split is known. */
   textTokens?: number
-  /** Throughput block, present only for a session with timing counters. */
+  /** Throughput block, present only for a session with timing counters.
+   *  Attached by the read-time projection (`projectSessionUsage`) — never by
+   *  `deriveSessionUsage`, which runs mid-turn and at write time, before a
+   *  turn's wall time can be closed. */
   speed?: SessionSpeed
   contextSize?: number
   contextUsed?: number
