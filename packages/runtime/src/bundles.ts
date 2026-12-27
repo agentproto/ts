@@ -79,9 +79,13 @@ const toolFilterSchema = z.object({
   deny: z.array(toolPatternSchema).optional(),
 })
 
+/** The shape of a capability id: lowercase kebab-case. Exported so a caller
+ *  that suggests one (`capability_discover`) cannot drift from what is stored. */
+export const CAPABILITY_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
+
 const capabilityIdSchema = z
   .string()
-  .regex(/^[a-z0-9][a-z0-9-]*$/, "capability must be lowercase kebab-case (letters, digits, hyphens)")
+  .regex(CAPABILITY_ID_PATTERN, "capability must be lowercase kebab-case (letters, digits, hyphens)")
 
 const bundleCapabilitySchema = z.object({
   capability: capabilityIdSchema,

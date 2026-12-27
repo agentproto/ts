@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { providedAccess, readBundleRows, type BundleCapabilityAccess } from "../bundles.js"
+import { CAPABILITY_ID_PATTERN, providedAccess, readBundleRows, type BundleCapabilityAccess } from "../bundles.js"
 import { aip53SkillFilter, createSkillsCatalog, type ServedSkillView } from "../mcp-modern/skills.js"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { denyGrantsWithInherited } from "../tools/tool-deny-gate.js"
@@ -9,9 +9,6 @@ import type { SessionToolsContext } from "./context.js"
 /** An answer is a shortlist, not a catalog: past ten findings the caller is
  *  better served by `bundle_list`. */
 const MAX_FINDINGS = 10
-
-/** The shape of a capability id (`bundles.ts` refuses anything else). */
-const CAPABILITY_ID = /^[a-z0-9][a-z0-9-]*$/
 
 /** Words too common in a plain-language request to tell capabilities apart. */
 const STOPWORDS = new Set([
@@ -210,10 +207,12 @@ export function registerCapabilityTools(ctx: SessionToolsContext): void {
 
         const total = findings.length
         const capped = findings.slice(0, MAX_FINDINGS)
-        // A capability id has a shape — the same one `bundles.ts` enforces —
-        // and a sentence does not. The first word of a request is not an id, so
-        // the suggestion names a placeholder rather than inventing one.
-        const suggestedCapability = CAPABILITY_ID.test(requested) ? requested : "<capability>"
+        // A capability id has a shape — the one `bundles.ts` enforces — and a
+        // sentence does not. The first word of a request is not an id, so the
+        // suggestion names a placeholder, and the prose stops short of calling
+        // the sentence a declared capability.
+        const askedIsCapabilityId = CAPABILITY_ID_PATTERN.test(requested)
+        const suggestedCapability = askedIsCapabilityId ? requested : "<capability>"
 
         return {
           content: [
@@ -226,7 +225,9 @@ export function registerCapabilityTools(ctx: SessionToolsContext): void {
                   ? {}
                   : {
                       next:
-                        `No bundle on this daemon declares "${requested}" through \`provides\` yet. ` +
+                        (askedIsCapabilityId
+                          ? `No bundle on this daemon declares "${requested}" through \`provides\` yet. `
+                          : `No capability on this daemon matches "${requested}" yet. `) +
                         "To serve it: `mcp_discovered_list` lists a server already named in a " +
                         "harness config, `mcp_import {sourceMcpId}` brings it in with the daemon's " +
                         "own credentials, then `bundle_create` (or `bundle_update`) with " +

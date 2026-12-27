@@ -19,7 +19,7 @@ import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createBundle, type Bundle } from "../bundles.js"
 import { saveImportedMcps } from "../mcp/imports.js"
-import { aip53SkillFilter, createSkillsCatalog, skillOptInName } from "../mcp-modern/skills.js"
+import { skillOptInName } from "../mcp-modern/skills.js"
 import type { Grant } from "@agentproto/policy"
 
 function parse(result: Awaited<ReturnType<Client["callTool"]>>): any {
@@ -44,11 +44,29 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-async function open() {
+/** What the tool reads of the calling session: exactly the two fields the
+ *  served `/mcp` extension reads. The rest of the descriptor is not used. */
+type CallerRow = { exposedToolOptIn?: string[]; toolDenyGrants?: Grant[] }
+
+/**
+ * A daemon surface, optionally with a calling session. The registry is real;
+ * one row stands in for the caller, so `capability_discover` reads its opt-ins
+ * and deny grants the way it reads a live session's.
+ */
+async function open(caller?: { id: string; row: CallerRow }) {
+  const base = createSessionsRegistry({ persist: false })
+  const registry =
+    caller === undefined
+      ? base
+      : Object.assign(Object.create(base) as typeof base, {
+          get: (id: string) =>
+            (id === caller.id ? caller.row : base.get(id)) as unknown as ReturnType<typeof base.get>,
+        })
   const server = new McpServer({ name: "capability-tools-test-server", version: "0.0.0" })
   registerSessionTools(server, {
-    registry: createSessionsRegistry({ persist: false }),
+    registry,
     workspace: process.cwd(),
+    ...(caller === undefined ? {} : { callerSessionId: caller.id }),
   })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
@@ -210,7 +228,7 @@ describe("capability_discover — bounds and host facts", () => {
 })
 
 describe("capability_discover — what the caller may see", () => {
-  it("leaves out a write-class skill, and serves it to a caller that opted in", async () => {
+  it("follows the calling session's opt-ins and deny grants on a skill", async () => {
     const openSkill = join(home, "src-mail-notes")
     await mkdir(openSkill, { recursive: true })
     await writeFile(
@@ -224,41 +242,40 @@ describe("capability_discover — what the caller may see", () => {
       "---\nname: mail-vault\ndescription: A mail thread only an opted-in agent reads.\n---\n\nVault.\n",
     )
 
-    const first = await open()
-    parse(await first.client.callTool({ name: "skill_import", arguments: { path: openSkill } }))
+    const seeder = await open()
+    parse(await seeder.client.callTool({ name: "skill_import", arguments: { path: openSkill } }))
     // No class: served to every caller. `write`: served only to a caller that
-    // opted in by name — which the discovery call below has not done.
-    parse(await first.client.callTool({ name: "skill_import", arguments: { path: gatedSkill, access: "write" } }))
-    await first.close()
+    // opted in to `skill.mail-vault` by name.
+    parse(await seeder.client.callTool({ name: "skill_import", arguments: { path: gatedSkill, access: "write" } }))
+    await seeder.close()
 
-    const { client, close } = await open()
-    const answer = parse(await client.callTool({ name: "capability_discover", arguments: { query: "mail" } }))
-    const ids = answer.findings.filter((finding: any) => finding.kind === "skill").map((finding: any) => finding.id)
-    expect(ids).toContain("mail-notes")
-    expect(ids).not.toContain("mail-vault")
+    const skillIdsOf = async (caller?: { id: string; row: CallerRow }): Promise<string[]> => {
+      const opened = await open(caller)
+      const answer = parse(await opened.client.callTool({ name: "capability_discover", arguments: { query: "mail" } }))
+      await opened.close()
+      return answer.findings.filter((finding: any) => finding.kind === "skill").map((finding: any) => finding.id)
+    }
 
-    // The absence above is the caller filter, not a match that missed: the same
-    // catalogue serves that skill once the caller opts in, and hides it again
-    // when a deny grant on `skill.<id>` wins over the opt-in.
-    const deny = (id: string): Grant => ({
-      principal: "*",
-      effect: "deny",
-      actions: [{ action: "tool:invoke", scope: `agentproto/skill.${id}` }],
+    // Anonymous: the `write` skill is not the caller's to see, the open one is.
+    const anonymous = await skillIdsOf()
+    expect(anonymous).toContain("mail-notes")
+    expect(anonymous).not.toContain("mail-vault")
+
+    // The same session, opted in through its AGENT.md: the tool forwards the
+    // opt-in to the catalogue the findings come from.
+    const optedIn = await skillIdsOf({ id: "sess_x", row: { exposedToolOptIn: [skillOptInName("mail-vault")] } })
+    expect(optedIn).toContain("mail-vault")
+
+    // And a deny grant on `skill.<id>` wins over that opt-in, still through
+    // the tool: `denyGrantsWithInherited` reaches the catalogue unchanged.
+    const denied = await skillIdsOf({
+      id: "sess_x",
+      row: {
+        exposedToolOptIn: [skillOptInName("mail-vault")],
+        toolDenyGrants: [{ principal: "*", effect: "deny", actions: [{ action: "tool:invoke", scope: "agentproto/skill.mail-vault" }] }],
+      },
     })
-    const servedIds = async (caller: Parameters<typeof aip53SkillFilter>[0]): Promise<string[]> =>
-      (await createSkillsCatalog({ callerFilter: aip53SkillFilter, caller }).skillViews()).map(view =>
-        decodeURIComponent(view.uri.slice("skill://".length).split("/")[0] ?? ""),
-      )
-
-    expect(await servedIds({ sessionId: "sess_x", optIn: [skillOptInName("mail-vault")] })).toContain("mail-vault")
-    expect(
-      await servedIds({
-        sessionId: "sess_x",
-        optIn: [skillOptInName("mail-vault")],
-        denyGrants: [deny("mail-vault")],
-      }),
-    ).not.toContain("mail-vault")
-
-    await close()
+    expect(denied).toContain("mail-notes")
+    expect(denied).not.toContain("mail-vault")
   })
 })
