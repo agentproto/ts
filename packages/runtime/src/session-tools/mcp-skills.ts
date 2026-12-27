@@ -4,7 +4,7 @@ import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecre
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, SKILL_FILE, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, readBundleRows, BundleValidationError, type Bundle } from "../bundles.js"
-import { aip53SkillFilter, createSkillsCatalog, skillUri } from "../mcp-modern/skills.js"
+import { aip53SkillFilter, createSkillsCatalog, skillUri, type ServedSkillView } from "../mcp-modern/skills.js"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { denyGrantsWithInherited } from "../tools/tool-deny-gate.js"
 import type { ProxyToolDescriptor } from "../mcp/proxy.js"
@@ -404,7 +404,8 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
       }
       try {
         // A refused skill fails here, with the absent skill's own message.
-        const view = await catalog.get({ uri: skillUri(input.name, SKILL_FILE) })
+        // `get` is the MCP method, so its result is a plain record.
+        const view = (await catalog.get({ uri: skillUri(input.name, SKILL_FILE) })) as { skill: ServedSkillView }
         const file = await catalog.read(new URL(skillUri(input.name, relative)))
         const name = view.skill.frontmatter.name
         // What was read is what was asked for: never a file the URL rewrote.
