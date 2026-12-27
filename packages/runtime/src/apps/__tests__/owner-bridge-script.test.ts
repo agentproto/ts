@@ -228,6 +228,19 @@ describe("other cases of the key exchange and the retry", () => {
     expect(h.aborts).toHaveLength(7)
   })
 
+  it("sends a name with a write verb after the read prefix once, and still retries real read names once", async () => {
+    const limited: Reply = { status: 429, body: { error: "rate_limited" }, headers: { "retry-after": "1" } }
+    const sentFor = async (name: string) => {
+      const h = load({ hash: hashOf(), replies: [{ status: 200, body: { ok: true, key: KEY } }, limited, limited] })
+      const p = (await h.conn()).callTool(name, {}).catch((e: Error) => e)
+      for (let i = 0; i < 6; i++) { await tick(); h.flushTimers() }
+      await p
+      return toolCalls(h).length
+    }
+    for (const name of ["status_update", "search_replace", "read_write", "get_create"]) expect(await sentFor(name), name).toBe(1)
+    for (const name of ["x_list", "list_things", "meeting.read", "workflow_status"]) expect(await sentFor(name), name).toBe(2)
+  })
+
   it("does not retry a name that reads and writes", async () => {
     const limited: Reply = { status: 429, body: { error: "rate_limited" } }
     for (const name of ["get_or_create", "search_and_replace", "read_and_ack"]) {

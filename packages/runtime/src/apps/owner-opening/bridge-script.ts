@@ -10,7 +10,7 @@
 import { OWNER_KEY_HEADER } from "./header.js"
 
 /** The one tool-name shape that may be retried once after a 429: a read. A write is never sent twice. */
-const READ_NAME = String.raw`^(?!.*[_.:-](and|or|then)[_.:-])(?:(?:get|list|read|search|find|status|show|view|fetch|count|query)(?:[_.:-]|$)|.*[_.:-](?:get|list|read|status|search)$)`
+const READ_NAME = String.raw`^(?!.*(?:^|[_.:-])(?:and|or|then|update|replace|write|create|set|delete|remove|add|put|patch|save|send|post|insert|upsert|run|start|stop|cancel|apply|submit|publish|trigger|pin|mark|ack|move|rename|reset|clear)(?:[_.:-]|$))(?:(?:get|list|read|search|find|status|show|view|fetch|count|query)(?:[_.:-]|$)|.*[_.:-](?:get|list|read|status|search)$)`
 
 export const OWNER_BRIDGE_SOURCE = String.raw`
   var fr = false, NOTES = null;
