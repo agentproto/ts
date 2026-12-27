@@ -81,6 +81,38 @@ describe("defineCliDriver — the call's ceiling", () => {
     expect(existsSync(marker)).toBe(false)
   }, 20_000)
 
+  it("keeps the last words a stopped child writes before the SIGKILL lands", async () => {
+    const pidFile = join(dir, "late.pid")
+    // The child survives SIGTERM, so it is still writing when the escalation comes 2 s
+    // later: a burst first, then the line it dies on, ~100 ms before the SIGKILL. A call
+    // that answers on the backstop timer instead of on the child's own exit destroys the
+    // streams first and loses exactly the output the timeout message exists to show.
+    const script = `
+      require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+      process.on("SIGTERM", () => {})
+      process.stderr.write("ignoring SIGTERM\\n")
+      setTimeout(() => {
+        process.stderr.write("burst ".repeat(2000) + "\\n")
+        process.stderr.write("final line before the kill\\n")
+      }, 1900)
+      setTimeout(() => {}, 60000)
+    `
+    const started = Date.now()
+    const failure = await runTool({ tool: tool("run-tool", 300), candidates: [driver(script)], input: {} }).catch(
+      (err: Error) => err,
+    )
+    const elapsed = Date.now() - started
+
+    expect((failure as Error & { code?: string }).code).toBe("timeout")
+    expect((failure as Error).message).toContain("final line before the kill")
+    // Answered by the child's exit after the escalation, not by the hard stop: the
+    // backstop is deadline + SIGKILL grace + drain, and nothing here may reach it.
+    expect(elapsed).toBeLessThan(300 + 2_000 + 1_800)
+
+    const pid = Number(readFileSync(pidFile, "utf8"))
+    expect(() => process.kill(pid, 0)).toThrow()
+  }, 20_000)
+
   it("keeps its own diagnostic for a child that traps SIGTERM, and still kills it", async () => {
     const pidFile = join(dir, "child.pid")
     // `runTool` arms the same ceiling and aborts first; the child ignores SIGTERM, so
