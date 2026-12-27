@@ -106,6 +106,29 @@ describe("expandArgv", () => {
     }
   })
 
+  it("only flag() treats every falsy value as skip — pins the README table", () => {
+    const vars = (input: Record<string, unknown>) => ({ input, secrets: {} })
+    // optional() / default() fall back on undefined and null alone.
+    expect(expandArgv(["${input.n | optional('--n', input.n)}"], vars({ n: 0 }))).toEqual([
+      "--n",
+      "0",
+    ])
+    expect(expandArgv(["${input.n | default('10')}"], vars({ n: 0 }))).toEqual(["0"])
+    expect(expandArgv(["${input.n | default('10')}"], vars({}))).toEqual(["10"])
+    // flag() skips on any falsy value, including "" and 0.
+    for (const n of ["", 0, false, null]) {
+      expect(expandArgv(["${input.n | flag('--draft')}"], vars({ n }))).toEqual([])
+    }
+  })
+
+  it("expands an absent field to an empty string inside a mixed literal", () => {
+    // Whole-token substitution drops the element; a literal mix keeps it and
+    // leaves an empty value behind — the README states exactly this.
+    expect(expandArgv(["--limit=${input.limit}"], { input: {}, secrets: {} })).toEqual([
+      "--limit=",
+    ])
+  })
+
   it("supports multi-substitution literals", () => {
     expect(
       expandArgv(["release-${input.version}"], {

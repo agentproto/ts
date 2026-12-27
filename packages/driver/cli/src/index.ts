@@ -312,10 +312,6 @@ function parseOutput(args: {
 }): unknown {
   const exitCodes = args.output.exitCodes ?? { 0: "ok" }
   const semantic = exitCodes[args.exitCode]
-  // What the failing call has to say for itself: stderr first, its usual
-  // channel, then stdout — a binary that reports "not found" or a usage line
-  // there exits non-zero with nothing on stderr.
-  const detail = args.stderr.trim() || stdoutExcerpt(args.stdout)
 
   if (semantic === "ok" || (args.exitCode === 0 && !semantic)) {
     const format = args.cliMeta.outputFormat ?? args.output.defaultFormat ?? "text"
@@ -332,6 +328,11 @@ function parseOutput(args: {
     return args.stdout
   }
 
+  // Failure only: what the call has to say for itself. stderr first, its
+  // usual channel, then stdout — a binary that reports "not found" or a usage
+  // line there exits non-zero with nothing on stderr. Built after the success
+  // return, so a large successful stdout is never trimmed for nothing.
+  const detail = args.stderr.trim() || stdoutExcerpt(args.stdout)
   if (semantic === "auth_required") {
     throw new CliDriverError("auth_required", detail || "auth required")
   }
