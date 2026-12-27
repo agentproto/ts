@@ -22,7 +22,7 @@
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { promises as fs, readFileSync, realpathSync } from "node:fs"
-import { dirname, isAbsolute, resolve } from "node:path"
+import { dirname, isAbsolute, relative, resolve } from "node:path"
 import type { CloudRemotePort } from "@agentproto/cloud-agent"
 
 export const WORKSPACES_CONFIG_VERSION = 1 as const
@@ -409,7 +409,8 @@ export function findWorkspaceByPath(
   const candidates = config.workspaces
     .filter(w => {
       const wPath = canonical(w.path)
-      return resolved.startsWith(wPath + "/") || resolved === wPath
+      const rel = relative(wPath, resolved)
+      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
     })
     .sort((a, b) => b.path.length - a.path.length)
   return candidates[0]

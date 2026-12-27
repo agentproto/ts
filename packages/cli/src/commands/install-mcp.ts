@@ -447,7 +447,7 @@ export async function runInstallMcp(args: readonly string[]): Promise<number> {
     }
   }
 
-  return 0
+  return results.some((r) => r.includes("✗")) ? 1 : 0
 }
 
 /** The daemon port without starting anything: a running daemon's, else the
@@ -653,6 +653,7 @@ async function runUpdate(yes: boolean): Promise<number> {
     `Updating ${state.entries.length} registration(s) to port ${daemonPort}:\n`,
   )
 
+  let failed = false
   for (const entry of state.entries) {
     const detection = await detectAgent(entry.agent as AgentName)
     if (!detection) {
@@ -680,6 +681,7 @@ async function runUpdate(yes: boolean): Promise<number> {
         )
       }
     } catch (err) {
+      failed = true
       process.stdout.write(
         `  ✗ ${entry.agent} — ${err instanceof Error ? err.message : String(err)}\n`,
       )
@@ -690,7 +692,7 @@ async function runUpdate(yes: boolean): Promise<number> {
   process.stdout.write(
     "\nRestart your CLI agent(s) to pick up the updated MCP server.\n",
   )
-  return 0
+  return failed ? 1 : 0
 }
 
 // ── agent detection ─────────────────────────────────────────────────────────

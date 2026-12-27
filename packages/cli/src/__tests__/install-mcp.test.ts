@@ -702,7 +702,7 @@ describe("runInstallMcp — opencode", () => {
     const { chunks, restore } = captureStdout()
     const code = await runInstallMcp(["--agent", "opencode", "--yes"])
     restore()
-    expect(code).toBe(0)
+    expect(code).toBe(1)
     expect(chunks.join("")).toContain("✗ OpenCode")
     expect(chunks.join("")).toContain("mcp.servers.agentproto")
   })
