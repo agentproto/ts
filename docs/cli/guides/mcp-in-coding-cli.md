@@ -230,7 +230,7 @@ coding-CLI orchestration:
 | `adapter_list` / `harness_list` | List installed agent harnesses; same payload, `harness_list` is the canonical spelling (`adapter_list` stays for older clients and daemons) |
 | `mcp_discovered_list` | MCPs discovered from other CLIs on this machine |
 | `tunnel_create` / `tunnel_list` / `tunnel_revoke` | Manage reverse tunnels (private by default; `tunnel_revoke` invalidates the signed link) |
-| `file_read` / `file_write` / `file_list` | Workspace filesystem |
+| `file_read` / `file_write` / `file_info` / `file_delete` | Workspace filesystem |
 | `browser_navigate` / `browser_extract_text` / `browser_scroll` / … | Browser page tools, forwarded to the Bureau MCP |
 | `session_usage` | Per-session cost + token usage, live |
 | `session_screencast_frame` | One session's own open browser tab as an image (read-only; a caller session may only ask for its own id) |
@@ -248,19 +248,19 @@ or check `GET /health` → `registered[]`.
 
 ## Deferred/lazy tool loading (shrink the turn-0 payload)
 
-The full surface above is ~190 tools with full JSON schemas — real tokens
-paid on every session's very first turn, whether or not it ever touches
-most of them. Deferred mode hides everything except a small always-on set
-(the core spawn/drive/observe/report loop, plus the `tool_search` meta-tool
-itself) from `tools/list`; every tool stays fully callable via `tools/call`
-regardless — `tool_search` just returns a hidden tool's full schema by
-keyword (or `select:name1,name2`) so the model can look it up on demand
-instead of loading all ~190 upfront. A client that refuses to send a tool
-name it was not listed uses `tool_call` instead: `{ "name": "<hidden tool>",
-"arguments": { ... } }` is handled exactly as a direct call to that tool, with
-the same deny lists, approvals and argument validation. Measured on a real daemon boot: 191
-tools / ~238 KB / ~60K tokens (chars/4) eager vs. 18 tools / ~58 KB / ~14K
-tokens deferred — a ~76% smaller `tools/list` payload.
+The full surface above is large, and every tool carries a full JSON schema —
+real tokens paid on every session's very first turn, whether or not it ever
+touches most of them. Deferred mode hides everything except a small
+always-on set (the core spawn/drive/observe/report loop, plus the
+`tool_search` meta-tool itself) from `tools/list`; every tool stays fully
+callable via `tools/call` regardless — `tool_search` just returns a hidden
+tool's full schema by keyword (or `select:name1,name2`) so the model can look
+it up on demand instead of loading the full list upfront. A client that
+refuses to send a tool name it was not listed uses `tool_call` instead:
+`{ "name": "<hidden tool>", "arguments": { ... } }` is handled exactly as a
+direct call to that tool, with the same deny lists, approvals and argument
+validation. On a real daemon boot the deferred `tools/list` payload is much
+smaller than the eager one; re-measure before quoting a count.
 
 Six knobs decide it, checked in this order (first one that has an opinion
 wins):

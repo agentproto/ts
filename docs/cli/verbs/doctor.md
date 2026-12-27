@@ -1,12 +1,13 @@
 # `agentproto doctor`
 
 ```text
-agentproto doctor [--json] [--only <step>...] [--skip <step>...]
+agentproto doctor [--json] [--fix] [--only <step>...] [--skip <step>...]
 ```
 
 Read-only health check of an agentproto install. Walks the onboarding
-checklist, prints one line per check with the exact command that fixes it,
-and changes nothing: no file writes, no process starts, no prompts.
+checklist and prints one line per check with the exact command that fixes it.
+It writes nothing, starts no process and asks no prompt unless `--fix` is
+passed.
 
 | Step | Required | Checks |
 |------|----------|--------|
@@ -22,6 +23,7 @@ and changes nothing: no file writes, no process starts, no prompts.
 | `skills` | no | Each skill-capable adapter: agentproto skill pack installed and current |
 | `apps` | no | Public app catalog: available and installed versions, update availability, and whether an installed app under a replaced id has a successor entry; skipped when the catalog is unavailable |
 | `local-models` ("Inference endpoints") | no | Each named LLM-gateway endpoint (`~/.agentproto/llm-endpoints.json`, plus `forge` if `FORGE_BASE_URL` is set) answers `GET <baseUrl>/models`; for a reachable one, its connector's own model listing (load state, context size) |
+| `hooks` | no | Claude Code hook configuration (pre-compact checkpoint, command guard) and whether the hook commands resolve in the login-shell PATH |
 
 Secrets are never read into the report — `auth` lists only origin, endpoint
 and method.
@@ -30,6 +32,7 @@ and method.
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--fix` | `false` | Set `"crossSessionInbound": "accept"` in `~/.claude/settings.json` so a Claude Code `bypassPermissions` session accepts messages from other sessions (backs the file up first, keeps every other key, prints the diff); also prints, without writing it, the hook-PATH diff when the `agentproto hook` commands do not resolve in the login-shell PATH. |
 | `--json` | `false` | Print `{ version, platform, steps, summary }` instead of the human report. Attach it to bug reports. |
 | `--only <step>` | *(all)* | Run only this step; repeatable. |
 | `--skip <step>` | *(none)* | Skip this step; repeatable. |

@@ -116,7 +116,7 @@ A role can also carry a `deferredTools` default (`role.ts`'s
 `RoleProfile.deferredTools`, optional boolean). `executor` defaults it
 **on** — an executor never delegates anyway (the tool gate above already
 strips `agent_start`/`agent_prompt` for it), so the daemon's own
-~190-tool `/mcp` surface is mostly dead weight in its context; hiding it
+`/mcp` surface is mostly dead weight in its context; hiding it
 behind `tool_search` (see `deferred-tools.ts`) saves real turn-0 tokens
 without losing any capability (every tool stays fully callable, just
 absent from `tools/list` until searched). Two harness checks gate when

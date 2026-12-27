@@ -39,8 +39,9 @@ agentproto workspace add . --slug current
   the directory basename if omitted.
 - `--label <text>` — human-readable description shown by `list`.
 
-If a workspace with the same slug already exists, `add` errors out;
-use `remove` first or pick a different slug.
+If a workspace with the same slug already exists, `add` updates that
+entry's path and label in place; it does not error. Use `remove` first or
+pick a different slug if you meant a separate workspace.
 
 ### `list`
 
@@ -64,7 +65,7 @@ Make a workspace the active default. Verbs that accept `--workspace
 agentproto workspace use my-project
 ```
 
-The active workspace is stored as `activeWorkspace` in the same
+The active workspace is stored under the `active` key in the same
 `workspaces.json`.
 
 ### `remove <slug>`
