@@ -163,6 +163,22 @@ describe("injectBridge", () => {
     expect(out.indexOf(script)).toBeLessThan(out.indexOf("window.McpApp.connect()"))
     expect(out).toContain('"<head>"+e+"</head>"')
   })
+
+  it("does not mistake <header> for <head>", () => {
+    const script = "<script>/* bridge */</script>"
+    const html =
+      '<html><body><header class="top">Panel</header><script>var a = 1;</script></body></html>'
+    const out = injectBridge(html, script)
+    expect(out.indexOf(script)).toBeLessThan(out.indexOf("<header"))
+  })
+
+  it("keeps out of a <header> string in an inline script when there is no <head>", () => {
+    const script = "<script>/* bridge */</script>"
+    const pageScript = "document.body.insertAdjacentHTML('afterbegin', '<header>Panel</header>')"
+    const out = injectBridge(`<html><body><script>${pageScript}</script></body></html>`, script)
+    expect(out.indexOf(script)).toBeLessThan(out.indexOf("insertAdjacentHTML"))
+    expect(out).toContain(pageScript)
+  })
 })
 
 describe("readDeclaredUIPort", () => {

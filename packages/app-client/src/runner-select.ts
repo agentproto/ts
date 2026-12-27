@@ -339,10 +339,13 @@ export const RUNNER_SELECT_SCRIPT = `<script>
  *  document has (`<head>`, else `<body>`, else `<html>`, else prepend) —
  *  same placement rule as `injectMcpAppBridge` (`app-ui-apps.ts`). Kept as
  *  a private copy here rather than a shared import: this package is
- *  framework-free with zero deps and must not pull in `@agentproto/runtime`. */
+ *  framework-free with zero deps and must not pull in `@agentproto/runtime`.
+ *
+ *  The tag name must be followed by a space or `>`, so `<header>` does not
+ *  count as `<head>` (see the twin in `ui-apps.ts`). */
 function injectAfterStructuralTag(html: string, script: string): string {
   for (const tag of ["head", "body", "html"]) {
-    const match = html.match(new RegExp(`<${tag}[^>]*>`, "i"))
+    const match = html.match(new RegExp(`<${tag}(?:\\s[^>]*)?>`, "i"))
     if (match?.index !== undefined) {
       const insertAt = match.index + match[0].length
       return html.slice(0, insertAt) + script + html.slice(insertAt)

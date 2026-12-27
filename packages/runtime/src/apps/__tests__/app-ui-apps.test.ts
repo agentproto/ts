@@ -463,6 +463,24 @@ describe("injectMcpAppBridge", () => {
     expect(out.indexOf("window.McpApp")).toBeLessThan(out.indexOf("Panel"))
   })
 
+  it("does not mistake <header> for <head>", () => {
+    const html =
+      '<html><body><header class="top">Panel</header><script>var a = 1;</script></body></html>'
+    const out = injectMcpAppBridge(html)
+    expect(out.indexOf("window.McpApp")).toBeLessThan(out.indexOf("<header"))
+  })
+
+  it("keeps out of a <header> string in an inline script when there is no <head>", () => {
+    // A page with no <head> whose only script builds markup: matching
+    // `<header>` there would insert the bridge inside the JS string literal,
+    // which breaks the script and renders its source as page text.
+    const pageScript = "document.body.insertAdjacentHTML('afterbegin', '<header>Panel</header>')"
+    const html = `<html><body><script>${pageScript}</script></body></html>`
+    const out = injectMcpAppBridge(html)
+    expect(out.indexOf("window.McpApp")).toBeLessThan(out.indexOf("insertAdjacentHTML"))
+    expect(out).toContain(pageScript)
+  })
+
   it("is idempotent: a no-op when the html already defines window.McpApp AND window.AgentprotoUI", () => {
     const html =
       "<html><head><script>window.McpApp = {}; window.AgentprotoUI = {};</script></head><body>Panel</body></html>"
