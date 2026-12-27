@@ -367,6 +367,10 @@ export function appendUsageJournal(input: {
   sessionId: string
   transcriptSeq: number
   ts: string
+  /** Day file to append to (ISO timestamp). Defaults to `ts`; an importer
+   *  passes the import instant so a backfilled record lands in the day of
+   *  WRITING while keeping the snapshot's own event `ts`. */
+  writtenAt?: string
   usage: SessionUsage
   descriptor?: UsageJournalDescriptor
 }): void {
@@ -378,7 +382,7 @@ export function appendUsageJournal(input: {
     // burn a number, or "dense and increasing" would be a lie after any error.
     const seq = nextSeq
     const record = buildRecord(input, journalId, seq)
-    const filePath = usageJournalPath(input.ts)
+    const filePath = usageJournalPath(input.writtenAt ?? input.ts)
     const existed = existsSync(filePath)
     const line = Buffer.from(JSON.stringify(record) + "\n", "utf8")
     const fd = openSync(filePath, "a")

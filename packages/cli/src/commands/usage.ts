@@ -10,9 +10,19 @@
  * Usage:
  *   agentproto usage rollup --window <5h|7d|30m|2w|P7D|PT5H> [--profile <ref>] [--json]
  *   agentproto usage plan <usage> [--cwd <dir>] [--adapter <slug>] [--json]
+ *   agentproto usage import [--json]
  */
 import { parseArgs } from "node:util"
-import type { SessionSpeed, UsageBucketEntry, UsageRollup } from "@agentproto/runtime"
+import {
+  defaultTranscriptBaseDir,
+  importUsageJournal,
+  setDefaultSessionsBaseDir,
+  type SessionSpeed,
+  type UsageBucket,
+  type UsageBucketEntry,
+  type UsageRollup,
+} from "@agentproto/runtime"
+import { loadConfig } from "@agentproto/runtime/config"
 import {
   MAX_LOCAL_FREE_AGENTS,
   resolveUsagePlan,
@@ -31,21 +41,30 @@ const USAGE = `agentproto usage, local spend estimate + usage-named spawn plans
 
 Usage:
   agentproto usage rollup --window <w> [--profile <ref>] [--json]
+  agentproto usage plan <usage> [--cwd <dir>] [--adapter <slug>] [--json]
+  agentproto usage import [--json]
 
   --window <w>    required — rolling window: shorthand <int><s|m|h|d|w>
                   (e.g. 5h, 7d, 30m, 2w) or ISO-8601 (P7D, PT5H, P1DT12H)
   --profile <ref> optional — filter to a single auth profile by profileRef
-  --json          optional — print the raw rollup JSON
+  --json          optional — print the raw JSON
 
 Aggregated from the daemon's durable per-session usage_snapshot records.
 basis is always "local-estimate" — what agentproto priced locally, NOT the
 provider's bill. Tokens for un-priced models are surfaced separately as
 "unpriced", never as a fabricated $0.
 
+usage import reads existing session transcripts and appends their usage
+snapshots to the local usage journal. It is replayable: records already in
+the journal (matched by eventId) are skipped, and no transcript or journal
+line is rewritten. It works without a running daemon.
+
 Examples:
   agentproto usage rollup --window 7d
   agentproto usage rollup --window 5h --profile claude-max
   agentproto usage rollup --window P1DT12H --json
+  agentproto usage import
+  agentproto usage import --json
 
 Usage-named spawn plans (the caller names the WORK, never the model or
 the execution place, @agentproto/usage-presets declares them):
@@ -94,15 +113,38 @@ export async function runUsage(argv: readonly string[]): Promise<number> {
   const sub = argv[0]
   if (sub === "rollup") return runRollup(argv.slice(1))
   if (sub === "plan") return runPlan(argv.slice(1))
+  if (sub === "import") return runImport(argv.slice(1))
 
   if (!sub) {
     process.stderr.write("agentproto usage: missing subcommand\n\n" + USAGE)
     return 2
   }
   process.stderr.write(
-    `agentproto usage: unknown subcommand "${sub}"\n  Known: rollup, plan\n`,
+    `agentproto usage: unknown subcommand "${sub}"\n  Known: rollup, plan, import\n`,
   )
   return 2
+}
+
+async function runImport(argv: readonly string[]): Promise<number> {
+  const json = argv.includes("--json")
+  const unknown = argv.find(arg => arg !== "--json")
+  if (unknown) {
+    process.stderr.write(`agentproto usage import: unknown argument "${unknown}"\n`)
+    return 2
+  }
+  const cfg = await loadConfig().catch(() => undefined)
+  setDefaultSessionsBaseDir(cfg?.sessions?.eventsDir)
+  const result = await importUsageJournal({ transcriptBaseDir: defaultTranscriptBaseDir() })
+  if (json) {
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n")
+  } else {
+    process.stdout.write(
+      `usage import: ${result.imported} imported, ${result.alreadyPresent} already present, ` +
+        `${result.failed} failed, ${result.invalid} invalid ` +
+        `(${result.snapshotsFound} snapshots in ${result.sessionsScanned} sessions)\n`,
+    )
+  }
+  return result.failed > 0 ? 1 : 0
 }
 
 function flagValue(argv: readonly string[], flag: string): string | undefined {

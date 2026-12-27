@@ -1,0 +1,259 @@
+/**
+ * `usage import` backend: backfill the local usage journal from the durable
+ * `usage_snapshot` records already written in every session's transcript.
+ *
+ * The journal is the ordered stream newer surfaces read; history written
+ * before the journal existed (or after a missing line) is imported from the
+ * transcripts without rewriting either store. Each transcript snapshot maps
+ * to the same `eventId` (`journalId:sessionId:transcriptSeq`) the live writer
+ * would have minted, so re-running the import skips every record already
+ * present and never duplicates one.
+ *
+ * Records are appended into the day file of the IMPORT instant (the journal
+ * layout is one file per day of writing), while each record keeps the
+ * snapshot's own `ts` and `transcriptSeq`. The descriptor sidecar, when
+ * present, supplies the attribution the live writer copies (parent, depth,
+ * account, harness, workspace).
+ */
+
+import { createReadStream } from "node:fs"
+import { access, readdir } from "node:fs/promises"
+import { join } from "node:path"
+import { createInterface } from "node:readline"
+
+import { sessionDescriptorFromIndexEntry } from "../sessions/cold-list.js"
+import { readSessionIndex } from "../sessions/index-store.js"
+import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
+import type { SessionUsage, UsageBilling, UsageSource } from "./usage.js"
+import {
+  appendUsageJournal,
+  usageJournalDir,
+  usageJournalHealth,
+  usageJournalId,
+  type UsageJournalDescriptor,
+} from "./usage-journal.js"
+
+const JOURNAL_FILE_RE = /^records-\d{4}-\d{2}-\d{2}\.jsonl$/
+
+export interface UsageImportResult {
+  /** Session directories whose transcript was opened. */
+  sessionsScanned: number
+  /** Valid `usage_snapshot` records found in those transcripts. */
+  snapshotsFound: number
+  /** Records appended to the journal by this run. */
+  imported: number
+  /** Records already present in the journal (matched by `eventId`). */
+  alreadyPresent: number
+  /** Snapshot-looking lines skipped as invalid. */
+  invalid: number
+  /** Appends that failed (also counted by the journal health). */
+  failed: number
+}
+
+export interface UsageImportOptions {
+  /** Transcript root; defaults to the configured sessions dir. */
+  transcriptBaseDir?: string
+  /** ISO timestamp used as the journal day file name; defaults to now. */
+  writtenAt?: string
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function isSource(value: unknown): value is UsageSource {
+  return value === "adapter" || value === "computed" || value === "no-pricing" || value === "none"
+}
+
+function isBilling(value: unknown): value is UsageBilling {
+  return value === "subscription" || value === "api-key" || value === "free" || value === "unknown"
+}
+
+/** Project one parsed `usage_snapshot` transcript line to `SessionUsage` by
+ *  whitelist, mirroring what `recordUsageSnapshot` writes. */
+function usageFromSnapshot(raw: Record<string, unknown>): SessionUsage | undefined {
+  if (!isSource(raw.source)) return undefined
+  const usage: SessionUsage = { source: raw.source }
+  if (typeof raw.model === "string") usage.model = raw.model
+  const costUsd = finiteNumber(raw.costUsd)
+  if (costUsd !== undefined) usage.costUsd = costUsd
+  const paidCostUsd = finiteNumber(raw.paidCostUsd)
+  if (paidCostUsd !== undefined) usage.paidCostUsd = paidCostUsd
+  const numeric = [
+    "tokensIn",
+    "tokensOut",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "reasoningTokens",
+    "textTokens",
+    "genWallTokens",
+    "genWallMs",
+    "textWallTokens",
+    "textWallMs",
+    "reasoningWallTokens",
+    "reasoningWallMs",
+    "turns",
+    "toolCalls",
+    "durationMs",
+    "contextSize",
+    "contextUsed",
+  ] as const
+  for (const key of numeric) {
+    const value = finiteNumber(raw[key])
+    if (value !== undefined) usage[key] = value
+  }
+  if (typeof raw.outputIncludesReasoning === "boolean") {
+    usage.outputIncludesReasoning = raw.outputIncludesReasoning
+  }
+  if (isBilling(raw.billing)) usage.billing = raw.billing
+  return usage
+}
+
+/** Best-effort attribution from the session's `index.json` sidecar. */
+function journalDescriptorFor(sessionId: string, baseDir: string): UsageJournalDescriptor | undefined {
+  const entry = readSessionIndex(sessionId, baseDir)
+  if (!entry) return undefined
+  const desc = sessionDescriptorFromIndexEntry(entry)
+  return {
+    ...(desc.parentSessionId !== undefined ? { parentSessionId: desc.parentSessionId } : {}),
+    ...(desc.depth !== undefined ? { depth: desc.depth } : {}),
+    ...(desc.accessProfile?.profileRef !== undefined
+      ? { accessProfile: { profileRef: desc.accessProfile.profileRef } }
+      : {}),
+    ...(desc.accessSlot !== undefined ? { accessSlot: desc.accessSlot } : {}),
+    ...(desc.harness !== undefined ? { harness: desc.harness } : {}),
+    ...(desc.adapterSlug !== undefined ? { adapterSlug: desc.adapterSlug } : {}),
+    ...(desc.workspaceSlug !== undefined ? { workspaceSlug: desc.workspaceSlug } : {}),
+  }
+}
+
+async function readExistingEventIds(dir: string): Promise<Set<string>> {
+  const ids = new Set<string>()
+  let names: string[]
+  try {
+    names = (await readdir(dir)).filter(name => JOURNAL_FILE_RE.test(name))
+  } catch {
+    return ids
+  }
+  for (const name of names) {
+    const rl = createInterface({
+      input: createReadStream(join(dir, name), { encoding: "utf8" }),
+      crlfDelay: Infinity,
+    })
+    try {
+      for await (const line of rl) {
+        if (!line.includes("eventId")) continue
+        try {
+          const parsed = JSON.parse(line) as unknown
+          if (isRecord(parsed) && typeof parsed.eventId === "string") ids.add(parsed.eventId)
+        } catch {
+          // Torn or malformed line — skipped; the import never rewrites it.
+        }
+      }
+    } catch {
+      // An unreadable journal file simply contributes no known ids.
+    } finally {
+      rl.close()
+    }
+  }
+  return ids
+}
+
+/**
+ * Walk every session transcript under `transcriptBaseDir` and append the
+ * `usage_snapshot` lines not yet in the journal. Replayable: a second run
+ * appends nothing. Never modifies a transcript or an existing journal line.
+ */
+export async function importUsageJournal(opts?: UsageImportOptions): Promise<UsageImportResult> {
+  const transcriptBaseDir = opts?.transcriptBaseDir ?? defaultTranscriptBaseDir()
+  const writtenAt = opts?.writtenAt ?? new Date().toISOString()
+  const dir = usageJournalDir()
+  const journalId = usageJournalId()
+  const existing = await readExistingEventIds(dir)
+  const result: UsageImportResult = {
+    sessionsScanned: 0,
+    snapshotsFound: 0,
+    imported: 0,
+    alreadyPresent: 0,
+    invalid: 0,
+    failed: 0,
+  }
+
+  let entries: Array<{ name: string; isDirectory(): boolean }>
+  try {
+    entries = await readdir(transcriptBaseDir, { withFileTypes: true })
+  } catch {
+    return result
+  }
+  const sessionIds = entries
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+    .sort()
+
+  for (const sessionId of sessionIds) {
+    const eventsPath = sessionEventsPath(sessionId, transcriptBaseDir)
+    try {
+      await access(eventsPath)
+    } catch {
+      continue
+    }
+    result.sessionsScanned += 1
+    const descriptor = journalDescriptorFor(sessionId, transcriptBaseDir)
+    const rl = createInterface({
+      input: createReadStream(eventsPath, { encoding: "utf8" }),
+      crlfDelay: Infinity,
+    })
+    try {
+      for await (const line of rl) {
+        if (!line.includes("usage_snapshot")) continue
+        let raw: unknown
+        try {
+          raw = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (!isRecord(raw) || raw.kind !== "usage_snapshot") continue
+        if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq) || typeof raw.ts !== "string") {
+          result.invalid += 1
+          continue
+        }
+        if (Number.isNaN(Date.parse(raw.ts))) {
+          result.invalid += 1
+          continue
+        }
+        const usage = usageFromSnapshot(raw)
+        if (!usage) {
+          result.invalid += 1
+          continue
+        }
+        result.snapshotsFound += 1
+        const eventId = `${journalId}:${sessionId}:${raw.seq}`
+        if (existing.has(eventId)) {
+          result.alreadyPresent += 1
+          continue
+        }
+        existing.add(eventId)
+        const writtenBefore = usageJournalHealth().written
+        appendUsageJournal({
+          sessionId,
+          transcriptSeq: raw.seq,
+          ts: raw.ts,
+          writtenAt,
+          usage,
+          ...(descriptor ? { descriptor } : {}),
+        })
+        if (usageJournalHealth().written > writtenBefore) result.imported += 1
+        else result.failed += 1
+      }
+    } catch {
+      // A read error mid-transcript keeps the records imported so far.
+    } finally {
+      rl.close()
+    }
+  }
+  return result
+}

@@ -1,0 +1,199 @@
+/**
+ * `usage import`: backfill the local usage journal from existing transcripts.
+ * It must mirror the live record shape, write into the import day file while
+ * keeping the snapshot timestamp, and be replayable without duplicating one
+ * `eventId` or touching the transcript.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { importUsageJournal } from "../accounts/usage-import.js"
+import {
+  resetUsageJournalState,
+  usageJournalId,
+  usageJournalPath,
+} from "../accounts/usage-journal.js"
+
+const SNAPSHOT_TS_1 = "2026-07-20T10:00:00.000Z"
+const SNAPSHOT_TS_2 = "2026-07-22T09:30:00.000Z"
+const IMPORT_TS = "2026-07-24T12:00:00.000Z"
+
+let home: string
+let transcripts: string
+let prevHome: string | undefined
+let prevAgentprotoHome: string | undefined
+
+beforeEach(() => {
+  prevHome = process.env.HOME
+  prevAgentprotoHome = process.env.AGENTPROTO_HOME
+  home = mkdtempSync(join(tmpdir(), "usage-import-"))
+  transcripts = join(home, "sessions")
+  process.env.HOME = home
+  process.env.AGENTPROTO_HOME = join(home, ".agentproto")
+  mkdirSync(transcripts, { recursive: true })
+  resetUsageJournalState()
+})
+
+afterEach(() => {
+  resetUsageJournalState()
+  if (prevHome === undefined) delete process.env.HOME
+  else process.env.HOME = prevHome
+  if (prevAgentprotoHome === undefined) delete process.env.AGENTPROTO_HOME
+  else process.env.AGENTPROTO_HOME = prevAgentprotoHome
+  rmSync(home, { recursive: true, force: true })
+})
+
+function writeSession(sessionId: string, lines: string[], withIndex: boolean): void {
+  const dir = join(transcripts, sessionId)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "events.jsonl"), lines.join("\n") + "\n", "utf8")
+  if (withIndex) {
+    writeFileSync(
+      join(dir, "index.json"),
+      JSON.stringify({
+        id: sessionId,
+        kind: "agent-cli",
+        status: "killed",
+        alive: false,
+        startedAt: SNAPSHOT_TS_1,
+        workspaceSlug: "default",
+        parentSessionId: "sess_parent",
+        depth: 1,
+        restart: {
+          harness: "claude-code",
+          accessProfile: {
+            profileRef: "team",
+            endpoint: "https://api.example.com",
+            method: "oauth",
+          },
+        },
+      }),
+      "utf8",
+    )
+  }
+}
+
+function journalLines(path: string): Array<Record<string, unknown>> {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter(l => l.trim() !== "")
+    .map(l => JSON.parse(l) as Record<string, unknown>)
+}
+
+describe("importUsageJournal", () => {
+  it("imports each transcript snapshot once, keeps its ts, and records the import day file", async () => {
+    writeSession(
+      "sess_import",
+      [
+        JSON.stringify({ seq: 1, ts: SNAPSHOT_TS_1, kind: "user-prompt", sessionId: "sess_import", text: "hello" }),
+        JSON.stringify({
+          seq: 2,
+          ts: SNAPSHOT_TS_1,
+          kind: "usage_snapshot",
+          sessionId: "sess_import",
+          model: "claude-sonnet-4-5",
+          costUsd: 0.5,
+          paidCostUsd: 0.25,
+          tokensIn: 1_000,
+          tokensOut: 400,
+          cacheReadTokens: 100,
+          reasoningTokens: 50,
+          outputIncludesReasoning: true,
+          textTokens: 350,
+          turns: 2,
+          toolCalls: 3,
+          durationMs: 12_000,
+          contextSize: 200_000,
+          contextUsed: 40_000,
+          billing: "api-key",
+          source: "computed",
+        }),
+        JSON.stringify({
+          seq: 4,
+          ts: SNAPSHOT_TS_2,
+          kind: "usage_snapshot",
+          sessionId: "sess_import",
+          model: "claude-sonnet-4-5",
+          costUsd: 1.25,
+          tokensIn: 2_500,
+          tokensOut: 900,
+          billing: "api-key",
+          source: "computed",
+        }),
+        JSON.stringify({ seq: 5, ts: SNAPSHOT_TS_2, kind: "usage_snapshot", sessionId: "sess_import" }),
+      ],
+      true,
+    )
+    const transcriptPath = join(transcripts, "sess_import", "events.jsonl")
+    const transcriptBefore = readFileSync(transcriptPath, "utf8")
+
+    const first = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(first).toEqual({
+      sessionsScanned: 1,
+      snapshotsFound: 2,
+      imported: 2,
+      alreadyPresent: 0,
+      invalid: 1,
+      failed: 0,
+    })
+
+    const dayFile = usageJournalPath(IMPORT_TS)
+    expect(existsSync(dayFile)).toBe(true)
+    const records = journalLines(dayFile)
+    expect(records).toHaveLength(2)
+    expect(records.map(r => [r.seq, r.transcriptSeq, r.ts, r.sessionId])).toEqual([
+      [1, 2, SNAPSHOT_TS_1, "sess_import"],
+      [2, 4, SNAPSHOT_TS_2, "sess_import"],
+    ])
+    expect(records[0]).toMatchObject({
+      schema: "agentproto/usage/v1",
+      eventId: `${usageJournalId()}:sess_import:2`,
+      account: "team",
+      harness: "claude-code",
+      workspace: "default",
+      parentSessionId: "sess_parent",
+      depth: 1,
+      model: "claude-sonnet-4-5",
+      billing: "api-key",
+      source: "computed",
+      usage: {
+        costUsd: "0.5",
+        paidCostUsd: "0.25",
+        tokensIn: 1_000,
+        tokensOut: 400,
+        cacheReadTokens: 100,
+        reasoningTokens: 50,
+        outputIncludesReasoning: true,
+        textTokens: 350,
+      },
+    })
+
+    // Replay: nothing is appended, nothing duplicates, the transcript is untouched.
+    const second = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(second).toEqual({ ...first, imported: 0, alreadyPresent: 2 })
+    expect(journalLines(dayFile)).toHaveLength(2)
+    expect(readFileSync(transcriptPath, "utf8")).toBe(transcriptBefore)
+  })
+
+  it("returns zero counts for a missing transcript root and skips directories without events.jsonl", async () => {
+    expect(await importUsageJournal({ transcriptBaseDir: join(home, "missing") })).toMatchObject({
+      sessionsScanned: 0,
+      imported: 0,
+    })
+    mkdirSync(join(transcripts, "sess_empty"), { recursive: true })
+    writeSession(
+      "sess_plain",
+      [JSON.stringify({ seq: 1, ts: SNAPSHOT_TS_1, kind: "usage_snapshot", sessionId: "sess_plain", costUsd: 0.1, source: "computed" })],
+      false,
+    )
+    expect(await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })).toMatchObject({
+      sessionsScanned: 1,
+      snapshotsFound: 1,
+      imported: 1,
+      alreadyPresent: 0,
+    })
+  })
+})

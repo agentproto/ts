@@ -2,6 +2,7 @@
 
 ```text
 agentproto usage rollup --window <w> [--profile <ref>] [--json]
+agentproto usage import [--json]
 ```
 
 A local-derived, provider-agnostic **spend estimate** over a rolling
@@ -56,6 +57,22 @@ by type
   ci  $12.2800 · 800000 in / 260000 out tok · 5000 unpriced tok
   local  $6.1410 · 400000 in / 140000 out tok · 0 unpriced tok
 ```
+
+## `import`
+
+```bash
+agentproto usage import
+agentproto usage import --json
+```
+
+Backfills the local usage journal from the durable `usage_snapshot` records
+already present in every session transcript. Each imported record keeps the
+snapshot's own `ts` and `transcriptSeq`, is written into the journal day file
+of the import, and gets the stable `eventId`
+(`journalId:sessionId:transcriptSeq`) the live writer would have minted, so a
+second run skips everything already present and appends nothing twice. The
+import never rewrites a transcript or an existing journal line and works
+without a running daemon. The command exits `1` if an append failed.
 
 ## See also
 

@@ -1306,6 +1306,7 @@ export {
 } from "./accounts/usage-rollup-service.js"
 export { readUsageSnapshots } from "./accounts/usage-snapshot-log.js"
 export { readUsageGenerations } from "./accounts/usage-generation-log.js"
+export { importUsageJournal, type UsageImportOptions, type UsageImportResult } from "./accounts/usage-import.js"
 export { buildSessionReport } from "./sessions/report.js"
 export type {
   SessionReport,
@@ -1381,7 +1382,6 @@ import { createWorkspaceFs, type WorkspaceFs } from "./workspace-fs.js"
 import { DELEGATION_TOOL_NAMES } from "./orchestration/role.js"
 import { runGh, startGhReconciler } from "./git/runner.js"
 import { clearSentinelUrlSources } from "./sentinel-platform.js"
-
 export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations/conversations.js"
 export type { HeartbeatRunner, BuildHeartbeatAgent, HeartbeatAgent } from "./automation/heartbeat.js"
 export type { RuntimeEvent, RuntimeEvents } from "./events.js"
