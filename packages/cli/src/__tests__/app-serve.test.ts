@@ -163,6 +163,32 @@ describe("injectBridge", () => {
     expect(out.indexOf(script)).toBeLessThan(out.indexOf("window.McpApp.connect()"))
     expect(out).toContain('"<head>"+e+"</head>"')
   })
+
+  it("does not mistake <header> for <head>", () => {
+    const script = "<script>/* bridge */</script>"
+    const html =
+      '<html><body><header class="top">Panel</header><script>var a = 1;</script></body></html>'
+    const out = injectBridge(html, script)
+    expect(out.indexOf(script)).toBeLessThan(out.indexOf("<header"))
+  })
+
+  it("keeps out of a <header> string in an inline script when there is no <head>", () => {
+    const script = "<script>/* bridge */</script>"
+    const pageScript = "document.body.insertAdjacentHTML('afterbegin', '<header>Panel</header>')"
+    const out = injectBridge(`<html><body><script>${pageScript}</script></body></html>`, script)
+    expect(out.indexOf(script)).toBeLessThan(out.indexOf("insertAdjacentHTML"))
+    expect(out).toContain(pageScript)
+  })
+
+  it("still places the bridge after a self-closing <head/>", () => {
+    // HTML ignores the slash on a non-void element, so `<head/>` opens a real
+    // head; skipping it would push the bridge to `<html>` and reorder it
+    // after the page's own scripts.
+    const script = "<script>/* bridge */</script>"
+    const out = injectBridge("<html><head/><script>var a = 1;</script></html>", script)
+    expect(out.indexOf(script)).toBeGreaterThan(out.indexOf("<head/>"))
+    expect(out.indexOf(script)).toBeLessThan(out.indexOf("var a = 1"))
+  })
 })
 
 describe("readDeclaredUIPort", () => {

@@ -115,7 +115,7 @@ function transformChatHtmlForBlob(html, url, token){
     + '}'
     + '})();<\\/script>';
   var head = '<base href="' + _blobEscapeAttr(url) + '">' + shim;
-  var m = html.match(/<head[^>]*>/i);
+  var m = html.match(/<head(?:\\s[^>]*)?\\/?>/i);
   var out = m
     ? html.slice(0, m.index + m[0].length) + head + html.slice(m.index + m[0].length)
     : head + html;

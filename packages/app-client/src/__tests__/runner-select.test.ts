@@ -45,6 +45,36 @@ describe("injectRunnerSelect", () => {
     expect(out.indexOf("AgentprotoUI")).toBeLessThan(out.indexOf("Panel"))
   })
 
+  it("does not mistake <header> for <head>", () => {
+    // Without an anchor after the tag name, `<head[^>]*>` matches `<header…>`
+    // and the script lands inside that element instead of before the page's
+    // first script.
+    const html =
+      '<html><body><header class="top">Panel</header><script>var a = 1;</script></body></html>'
+    const out = injectRunnerSelect(html)
+    expect(out.indexOf("AgentprotoUI")).toBeLessThan(out.indexOf("<header"))
+  })
+
+  it("keeps out of a <header> string in an inline script when there is no <head>", () => {
+    // The realistic no-<head> shape: a page whose only script builds markup.
+    // Matching `<header>` there inserts the script inside the JS string
+    // literal, which breaks it and spills its source into the page as text.
+    const pageScript = "document.body.insertAdjacentHTML('afterbegin', '<header>Panel</header>')"
+    const html = `<html><body><script>${pageScript}</script></body></html>`
+    const out = injectRunnerSelect(html)
+    expect(out.indexOf("AgentprotoUI")).toBeLessThan(out.indexOf("insertAdjacentHTML"))
+    expect(out).toContain(pageScript)
+  })
+
+  it("still places the script after a self-closing <head/>", () => {
+    // HTML ignores the slash on a non-void element, so `<head/>` opens a real
+    // head; skipping it would push the script to `<html>` and reorder it
+    // after the page's own scripts.
+    const out = injectRunnerSelect("<html><head/><script>var a = 1;</script></html>")
+    expect(out.indexOf("AgentprotoUI")).toBeGreaterThan(out.indexOf("<head/>"))
+    expect(out.indexOf("AgentprotoUI")).toBeLessThan(out.indexOf("var a = 1"))
+  })
+
   it("falls back to <html> when there is neither <head> nor <body>", () => {
     const html = "<html>Panel</html>"
     const out = injectRunnerSelect(html)
