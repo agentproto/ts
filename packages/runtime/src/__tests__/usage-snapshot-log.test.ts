@@ -107,8 +107,46 @@ describe("readUsageSnapshots", () => {
     expect(rec.cacheWriteTokens).toBeUndefined()
     expect(rec.reasoningTokens).toBeUndefined()
     expect(rec.genWallMs).toBeUndefined()
+    expect(rec.turns).toBeUndefined()
+    expect(rec.toolCalls).toBeUndefined()
+    expect(rec.durationMs).toBeUndefined()
+    expect(rec.contextSize).toBeUndefined()
+    expect(rec.contextUsed).toBeUndefined()
     expect("cacheReadTokens" in rec).toBe(false)
     expect("reasoningTokens" in rec).toBe(false)
+    expect("turns" in rec).toBe(false)
+    expect("contextUsed" in rec).toBe(false)
+  })
+
+  it("projects the cumulative activity and context counters off the durable record", async () => {
+    const baseDir = await tmpDir()
+    await writeEvents("sess_activity", baseDir, [
+      {
+        kind: "usage_snapshot",
+        sessionId: "sess_activity",
+        costUsd: 0.42,
+        turns: 3,
+        toolCalls: 11,
+        durationMs: 12_345,
+        contextSize: 200_000,
+        contextUsed: 54_321,
+        source: "computed",
+      },
+    ])
+
+    const records = await readUsageSnapshots("sess_activity", baseDir)
+    expect(records).toEqual([
+      {
+        ts: "2026-07-24T12:00:00.000Z",
+        costUsd: 0.42,
+        turns: 3,
+        toolCalls: 11,
+        durationMs: 12_345,
+        contextSize: 200_000,
+        contextUsed: 54_321,
+        source: "computed",
+      },
+    ])
   })
 
   it("skips non-snapshot records and malformed lines, and never throws on a missing file", async () => {

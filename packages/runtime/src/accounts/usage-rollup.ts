@@ -65,6 +65,15 @@ export type UsageSnapshotRecord = {
   textWallMs?: number
   reasoningWallTokens?: number
   reasoningWallMs?: number
+  /** Completed turns, tool calls and turn wall time, cumulative like the
+   *  token counters and omitted when the source doesn't report them. */
+  turns?: number
+  toolCalls?: number
+  durationMs?: number
+  /** Context window size and the latest occupancy, as recorded at snapshot
+   *  time. `contextUsed` is omitted when it failed validation at write time. */
+  contextSize?: number
+  contextUsed?: number
   model?: string
   /** Billing classification recorded with the snapshot, when known. */
   billing?: "subscription" | "api-key" | "free" | "unknown"
