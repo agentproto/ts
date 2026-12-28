@@ -208,7 +208,7 @@ export function createFakeContext(opts: FakeContextOptions = {}): FakeContext {
     cwd: opts.cwd ?? `${HOME}/proj/src`,
     platform: opts.platform ?? "darwin",
     arch: "arm64",
-    nodeVersion: opts.nodeVersion ?? "v22.1.0",
+    nodeVersion: opts.nodeVersion ?? "v22.19.0",
     uid: 501,
     cliVersion: opts.cliVersion ?? "1.0.0",
     now: opts.now ?? (() => (clock += 5)),

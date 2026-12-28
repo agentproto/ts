@@ -33,7 +33,7 @@ import {
   type WizardStepResult,
 } from "@agentproto/provider-kit"
 import { resolveAdapterWithBootstrap } from "../registry/adapter-bootstrap.js"
-import { CATALOG } from "../registry/catalog.js"
+import { CATALOG, catalogByType } from "../registry/catalog.js"
 import {
   runShellCapturing,
   promptString,
@@ -337,6 +337,7 @@ const USAGE = `agentproto setup — set up agentproto on this machine, or re-run
 
 Usage:
   agentproto setup [--yes] [--dry-run] [--json] [--only <step>...] [--skip <step>...]
+                   [--install-agent <slug>...]
       the onboarding wizard: detect (same checks as \`agentproto doctor\`), propose,
       apply through the existing verbs, verify. Re-running resumes: done steps are skipped.
       Steps: preflight, workspace, daemon, agents, auth, clients, skills, local-models, first-run
@@ -350,10 +351,15 @@ Wizard flags:
   --json          print the final report (doctor JSON + applied actions) on stdout
   --only <step>   run only this step (repeatable)
   --skip <step>   skip this step (repeatable)
+  --install-agent <slug>  install this agent harness (repeatable, e.g. opencode,
+                  claude-code, codex). Pre-selected and applied under --yes; without
+                  it a machine with no harness still exits 0 and prints the exact
+                  next command (\`agentproto install opencode\`).
 
 Examples:
   agentproto setup                         # guided first run
   agentproto setup --yes --skip first-run  # unattended, no test session
+  agentproto setup --yes --install-agent opencode   # unattended, with an agent
   agentproto setup openclaw                # re-run openclaw's adapter setup
 `
 
@@ -400,6 +406,7 @@ export async function runSetupWizardCommand(
     skip?: string[]
     skills?: string
     agent?: string[]
+    "install-agent"?: string[]
   }
   try {
     ;({ values } = parseArgs({
@@ -414,6 +421,7 @@ export async function runSetupWizardCommand(
         skip: { type: "string", multiple: true },
         skills: { type: "string" },
         agent: { type: "string", multiple: true },
+        "install-agent": { type: "string", multiple: true },
       },
     }))
   } catch (err) {
@@ -426,6 +434,25 @@ export async function runSetupWizardCommand(
   if (unknown.length > 0) {
     deps.stderr.write(`agentproto setup: unknown step(s): ${unknown.join(", ")}. Known: ${[...known].join(", ")}\n`)
     return 2
+  }
+  const installAgents = [
+    ...new Set(
+      (values["install-agent"] ?? [])
+        .flatMap((v) => v.split(","))
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  ]
+  if (installAgents.length > 0) {
+    const knownAgents = catalogByType("agent-cli").map((e) => e.slug)
+    const unknownAgents = installAgents.filter((slug) => !knownAgents.includes(slug))
+    if (unknownAgents.length > 0) {
+      deps.stderr.write(
+        `agentproto setup: unknown agent harness slug(s) for --install-agent: ${unknownAgents.join(", ")}. ` +
+          `Known agent harnesses: ${knownAgents.join(", ")}\n`,
+      )
+      return 2
+    }
   }
   const yes = values.yes === true
   const dryRun = values["dry-run"] === true
@@ -476,6 +503,7 @@ export async function runSetupWizardCommand(
       json: values.json === true,
       ...(values.only ? { only: values.only } : {}),
       ...(values.skip ? { skip: values.skip } : {}),
+      ...(installAgents.length > 0 ? { installAgents } : {}),
     },
     { ...wizardDeps, io },
   )
@@ -493,6 +521,7 @@ function hasSlugArg(args: readonly string[]): boolean {
       skip: { type: "string", multiple: true },
       skills: { type: "string" },
       agent: { type: "string", multiple: true },
+      "install-agent": { type: "string", multiple: true },
     },
   })
   return positionals.length > 0

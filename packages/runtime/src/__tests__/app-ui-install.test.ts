@@ -56,6 +56,21 @@ describe("pure helpers", () => {
     expect(injectIntoHead("<p>x</p>", "<meta>")).toBe("<meta><p>x</p>")
   })
 
+  it("does not mistake <header> for <head>", () => {
+    // A bare /<head[^>]*>/ also matches `<header …>`: the manifest link then
+    // lands inside the header element instead of the document head.
+    const out = injectIntoHead('<html><body><header class="top">Panel</header></body></html>', "<meta>")
+    expect(out).toBe('<html><head><meta></head><body><header class="top">Panel</header></body></html>')
+  })
+
+  it("still accepts a self-closing <head/>", () => {
+    // HTML ignores the slash on a non-void element, so `<head/>` opens a real
+    // head — the tags belong right after it, not after `<html>`.
+    expect(injectIntoHead("<html><head/>Panel</html>", "<meta>")).toBe(
+      "<html><head/><meta>Panel</html>",
+    )
+  })
+
   it("picks the largest png for the apple icon", () => {
     expect(
       appleIconIndex([

@@ -158,7 +158,14 @@ export interface ToolHandle<
   readonly approval: ApprovalClass
   readonly riskLevel: 0 | 1 | 2 | 3
   readonly costClass: "trivial" | "metered" | "expensive"
-  readonly timeoutMs: number
+  /**
+   * The ceiling this contract declares, in ms, or `undefined` when it declares
+   * none. `runTool` bounds a call only on a declared ceiling (the contract's, an
+   * implementation's, a driver's, or the caller's own); an undeclared one is not a
+   * bound, so a provider that legitimately runs long is not cut by a default
+   * nobody asked for.
+   */
+  readonly timeoutMs?: number
   readonly retry?: RetryPolicy
   readonly tags: readonly string[]
   readonly metadata: Record<string, unknown>

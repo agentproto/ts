@@ -11,7 +11,22 @@ import {
   defaultTranscriptBaseDir,
   boundSentText,
   SENT_MESSAGE_TEXT_MAX,
+  type TranscriptWriter,
 } from "../transcript-writer.js"
+import type { GenerationUsage } from "../../accounts/usage.js"
+
+/** `recordUsageGeneration` is optional on SessionObserver — an observer that
+ *  does not count generations may omit it. The writer does implement it, so
+ *  this fails loudly rather than letting `?.` swallow a regression. */
+function recordUsage(
+  writer: TranscriptWriter,
+  sessionId: string,
+  generations: readonly GenerationUsage[],
+): void {
+  const record = writer.recordUsageGeneration
+  if (!record) throw new Error("createTranscriptWriter must implement recordUsageGeneration")
+  record.call(writer, sessionId, generations)
+}
 
 describe("default sessions base dir (sessions.eventsDir)", () => {
   let tmp: string
@@ -855,5 +870,84 @@ describe("recordPrompt — content-block attachments", () => {
     const path1 = (lines[0]?.attachments as Array<Record<string, unknown>>)[0]?.path
     const path2 = (lines[1]?.attachments as Array<Record<string, unknown>>)[0]?.path
     expect(path1).toBe(path2)
+  })
+})
+
+describe("recordUsageGeneration", () => {
+  let tmp: string
+
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "transcript-usage-generation-"))
+  })
+
+  afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  function readLines(sessionId: string): Array<Record<string, unknown>> {
+    const path = sessionEventsPath(sessionId, tmp)
+    if (!existsSync(path)) return []
+    return readFileSync(path, "utf8")
+      .split("\n")
+      .filter((line) => line.trim().length > 0)
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+  }
+
+  it("writes one record per generation, once, however often a poller re-reports it unchanged", async () => {
+    const writer = createTranscriptWriter({ baseDir: tmp })
+    const first = {
+      id: "gen_1",
+      startedAtMs: 1_000,
+      finishedAtMs: 3_000,
+      tokensOut: 200,
+      reasoningTokens: 50,
+      outputIncludesReasoning: true,
+      firstTextAtMs: 1_200,
+      lastTextAtMs: 2_800,
+    }
+    recordUsage(writer, "sess_g", [first])
+    // A reader polls its journal every few seconds and hands back everything
+    // it has ever seen: the same generation must not land twice.
+    recordUsage(writer, "sess_g", [first, { id: "gen_2", tokensOut: 10 }])
+    await writer.close("sess_g")
+
+    const records = readLines("sess_g")
+    expect(records.map((r) => r.kind)).toEqual(["usage_generation", "usage_generation"])
+    expect(records.map((r) => r.id)).toEqual(["gen_1", "gen_2"])
+    // Fields the harness did not report are omitted, never zero-filled.
+    expect(records[1]).not.toHaveProperty("startedAtMs")
+    expect(records[1]).toMatchObject({ id: "gen_2", tokensOut: 10, sessionId: "sess_g" })
+    expect(typeof records[1]?.seq).toBe("number")
+  })
+
+  it("appends a generation that changes after it opens, so the closed row lands", async () => {
+    const writer = createTranscriptWriter({ baseDir: tmp })
+    // A reader can see a generation open mid-stream and report it again once it
+    // closed, with its boundaries and final tokens filled in. That row must
+    // land: dedupe is on content, not on the id, and the reader of the log
+    // keeps the last row per id.
+    recordUsage(writer, "sess_c", [{ id: "gen_1", startedAtMs: 1_000, tokensOut: 40 }])
+    recordUsage(writer, "sess_c", [{ id: "gen_1", startedAtMs: 1_000, tokensOut: 40 }])
+    recordUsage(writer, "sess_c", [
+      { id: "gen_1", startedAtMs: 1_000, finishedAtMs: 2_400, tokensOut: 190, reasoningTokens: 60 },
+    ])
+    await writer.close("sess_c")
+
+    const records = readLines("sess_c").filter((r) => r.kind === "usage_generation")
+    expect(records.map((r) => r.tokensOut)).toEqual([40, 190])
+    expect(records[0]).not.toHaveProperty("finishedAtMs")
+    expect(records[1]).toMatchObject({ id: "gen_1", finishedAtMs: 2_400, reasoningTokens: 60 })
+  })
+
+  it("writes nothing for an empty batch, and keeps sessions apart", async () => {
+    const writer = createTranscriptWriter({ baseDir: tmp })
+    recordUsage(writer, "sess_a", [])
+    recordUsage(writer, "sess_a", [{ id: "gen_1", tokensOut: 5 }])
+    recordUsage(writer, "sess_b", [{ id: "gen_1", tokensOut: 7 }])
+    await writer.close("sess_a")
+    await writer.close("sess_b")
+
+    expect(readLines("sess_a").map((r) => r.tokensOut)).toEqual([5])
+    expect(readLines("sess_b").map((r) => r.tokensOut)).toEqual([7])
   })
 })

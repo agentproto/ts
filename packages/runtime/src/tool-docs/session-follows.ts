@@ -101,7 +101,7 @@ export const sessionFollowsToolDoc = defineToolFamilyDoc({
         "The `selector` needs one of `sessionIds`, `all`, `cwdPrefix` or `boardId`. `all` covers sessions spawned later.",
         "`task-burst` (a task-creation burst alert, any board) is never in the default events: ask for it with `events: [\"task-burst\"]` and a selector without `boardId`. `permanent: true` (operator and its delegates only, refused otherwise) means no expiry. If the follower is archived, replaced or forgotten, the follow moves to its live successor, or stays in place with its digests parked in `follows-parked.jsonl` until one takes over.",
         "`urgency: \"fyi\"` is per follow: its events are delivered in their own digest (inbox only, no turn), never merged into a `next-turn` digest from another follow of yours.",
-        "A follow on explicit `sessionIds` removes itself once all of them have ended (exited, killed or crashed) and the last digest is delivered; pass `untilExit: false` to keep it. It has no effect for `all`, `cwdPrefix` or `boardId`. Follows survive a daemon restart.",
+        "A follow on explicit `sessionIds` removes itself once all of them have ended (exited, killed or crashed) and the last digest is delivered; pass `untilExit: false` to keep it. It has no effect for `all`, `cwdPrefix` or `boardId`. Follows survive a daemon restart. With `skipEmptyTurns: true` (default), a completed turn is also dropped when its whole final message matches `silentTurns.texts` or it called one of `silentTurns.tools` (unioned with the daemon `follow.silentTurns` lists); questions, errors, awaiting-input turns and PR events are never hidden that way.",
       ],
     },
     session_follows: {

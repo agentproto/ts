@@ -15,6 +15,7 @@ import {
 } from "@agentproto/runtime/workspaces-config"
 import { loadConfig } from "@agentproto/runtime/config"
 import { readDaemonRegistry } from "@agentproto/runtime"
+import type { SessionSpeed } from "@agentproto/runtime"
 import { agentprotoHome, agentprotoHomeFor } from "@agentproto/runtime/agentproto-home"
 import { operatorCredentialHeaders, sessionTokenHeaders } from "@agentproto/runtime/operator-credential"
 
@@ -606,4 +607,42 @@ export function daemonFetch(url: string, init: RequestInit = {}): Promise<Respon
  */
 export function daemonWsHeaders(wsUrl: string, token?: string): Record<string, string> {
   return { ...(token ? { authorization: `Bearer ${token}` } : {}), ...loopbackOperatorHeaders(wsUrl, "GET") }
+}
+
+/**
+ * A measured rate as a table cell, one decimal like the JSON carries it (a
+ * column that rounded 126.6 to 127 would disagree with `session_usage` about
+ * the same session). `undefined` is not 0: an unmeasured rate renders as "-",
+ * so a column never claims a speed it does not have.
+ */
+export function formatTokensPerSec(rate: number | undefined): string {
+  if (rate === undefined || !Number.isFinite(rate)) return "-"
+  return rate.toFixed(1)
+}
+
+/**
+ * A session's throughput in one line, for `sessions show` and
+ * `sessions speed`: each rate with the coverage that says how much of the
+ * matching token count it actually covers, and the share of turn time spent
+ * generating. A missing rate reads `n.d.` with its coverage, never 0 — a
+ * wall that no delta crossed means the category was not measured, not that
+ * the model produced nothing.
+ */
+export function describeSessionSpeed(speed: SessionSpeed | undefined): string {
+  if (speed === undefined) {
+    return "not measured (this session's turns were never timed, or its adapter reported no tokens)"
+  }
+  const rate = (n: number | undefined): string =>
+    n === undefined ? "n.d." : `${formatTokensPerSec(n)} tok/s`
+  const coverage = (c: number | undefined): string =>
+    c === undefined ? "" : ` (${Math.round(c * 100)}% covered)`
+  const parts = [
+    `${rate(speed.outputTokensPerSec)} out`,
+    `${rate(speed.textTokensPerSec)} text${coverage(speed.textCoverage)}`,
+    `${rate(speed.reasoningTokensPerSec)} reasoning${coverage(speed.reasoningCoverage)}`,
+  ]
+  if (speed.genShare !== undefined) {
+    parts.push(`${Math.round(speed.genShare * 100)}% of turn time generating`)
+  }
+  return parts.join(" · ")
 }

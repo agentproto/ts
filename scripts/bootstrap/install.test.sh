@@ -204,7 +204,7 @@ new_scenario() {
 
 # --- 1. system Node >= min: reused, no download, prefix install ----------------
 new_scenario "system-node"
-SYS_NODE=22.0.0 FAKE_OS=Darwin FAKE_ARCH=arm64 run_install "$SCEN"
+SYS_NODE=22.19.0 FAKE_OS=Darwin FAKE_ARCH=arm64 run_install "$SCEN"
 assert_exit 0 "system node: install.sh exits 0"
 assert_in "$SCEN/out.log" "already installed — keeping it" "system node: reused"
 assert_not_in "$SCEN/curl.log" ".tar.gz" "system node: no Node tarball downloaded"
@@ -220,7 +220,7 @@ assert_in "$SCEN/out.log" "TIMING cli=" "each step reports its timing"
 assert_in "$SCEN/out.log" '$ npm i -g --prefix' "steps print the command that runs"
 
 # --- 2. second pass: idempotent -------------------------------------------------
-SYS_NODE=22.0.0 FAKE_OS=Darwin FAKE_ARCH=arm64 run_install "$SCEN"
+SYS_NODE=22.19.0 FAKE_OS=Darwin FAKE_ARCH=arm64 run_install "$SCEN"
 assert_exit 0 "second pass: exits 0"
 assert_in "$SCEN/out.log" "Daemon already healthy" "second pass: healthy daemon recognised"
 assert_not_in "$SCEN/agentproto.log" "daemon install" "second pass: daemon not reinstalled"
@@ -234,10 +234,10 @@ assert_not_in "$SCEN/curl.log" ".tar.gz" "second pass: nothing downloaded"
 assert_in "$SCEN/out.log" "already installed (version 1.2.3 is already the latest)" "second pass: says the CLI install is skipped"
 assert_in "$SCEN/npm.log" "npm view @agentproto/cli version" "second pass: one npm view to learn the latest version"
 # a newer release on npm: upgrade
-SYS_NODE=22.0.0 FAKE_OS=Darwin FAKE_ARCH=arm64 FAKE_LATEST=1.3.0 run_install "$SCEN"
+SYS_NODE=22.19.0 FAKE_OS=Darwin FAKE_ARCH=arm64 FAKE_LATEST=1.3.0 run_install "$SCEN"
 assert_in "$SCEN/npm.log" "npm i -g --prefix $SCEN/home/.agentproto/npm @agentproto/cli" "newer version on npm: CLI reinstalled"
 # --force reinstalls even when current
-SYS_NODE=22.0.0 FAKE_OS=Darwin FAKE_ARCH=arm64 FAKE_LATEST=1.3.0 run_install "$SCEN" --force
+SYS_NODE=22.19.0 FAKE_OS=Darwin FAKE_ARCH=arm64 FAKE_LATEST=1.3.0 run_install "$SCEN" --force
 assert_in "$SCEN/npm.log" "npm i -g --prefix" "--force: CLI reinstalled although current"
 # PATH block carries the npm prefix bin dir, once
 assert_in "$SCEN/home/.zshrc" '$HOME/.agentproto/npm/bin' "PATH block includes ~/.agentproto/npm/bin"
@@ -245,12 +245,12 @@ assert_in "$SCEN/home/.zshrc" '$HOME/.agentproto/npm/bin' "PATH block includes ~
 # --- 2b. local tgz spec: fingerprint decides ---------------------------------------
 new_scenario "tgz-fingerprint"
 printf 'tarball-v1' >"$SCEN/cli.tgz"
-SYS_NODE=22.0.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
+SYS_NODE=22.19.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
 assert_in "$SCEN/npm.log" "$SCEN/cli.tgz" "tgz: first pass installs"
-SYS_NODE=22.0.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
+SYS_NODE=22.19.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
 assert_not_in "$SCEN/npm.log" "npm i " "tgz: same file, second pass skips the install"
 printf 'tarball-v2' >"$SCEN/cli.tgz"
-SYS_NODE=22.0.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
+SYS_NODE=22.19.0 AGENTPROTO_CLI_SPEC="$SCEN/cli.tgz" run_install "$SCEN"
 assert_in "$SCEN/npm.log" "npm i -g" "tgz: changed file is reinstalled"
 
 # --- 3. no node, no brew: pinned tarball, checksum verified ---------------------
@@ -302,57 +302,62 @@ assert_in "$SCEN/curl.log" "node-v$PIN-linux-x64.tar.gz" "--min-node 22.13 with 
 new_scenario "min-node-ok"
 SYS_NODE=22.13.0 run_install "$SCEN" --min-node 22.13
 assert_in "$SCEN/out.log" "already installed — keeping it" "--min-node 22.13 with system node 22.13.0: kept"
-for v in 20.10.0 20.9.0; do # #2057: exact minimum / patch-field minimum
-  new_scenario "keep-node-$v"
+for v in 20.10.0 20.9.0 22.12.9 22.13.0 22.18.0; do # below the real 22.19 floor (deps declare >=22.19.0)
+  new_scenario "replace-node-$v"
   SYS_NODE="$v" run_install "$SCEN"
-  assert_exit 0 "default min: Node v$v kept (exit 0)"
-  assert_in "$SCEN/out.log" "already installed — keeping it" "default min: Node v$v reused"
-  assert_not_in "$SCEN/out.log" "too old" "default min: Node v$v not called too old"
+  assert_exit 0 "default min: Node v$v replaced (exit 0)"
+  assert_in "$SCEN/out.log" "too old" "default min: Node v$v called too old"
+  assert_in "$SCEN/curl.log" "node-v$PIN-linux-x64.tar.gz" "default min: Node v$v replaced by the pinned Node"
 done
+new_scenario "keep-node-22.19.0" # #2057: exact minimum kept
+SYS_NODE=22.19.0 run_install "$SCEN"
+assert_exit 0 "default min: Node v22.19.0 kept (exit 0)"
+assert_in "$SCEN/out.log" "already installed — keeping it" "default min: Node v22.19.0 reused"
+assert_not_in "$SCEN/out.log" "too old" "default min: Node v22.19.0 not called too old"
 new_scenario "min-node-bad"
 run_install "$SCEN" --min-node banana
 assert_fail "--min-node banana: rejected"
 
 # --- doctor summary: on by default, skipped by --no-doctor -------------------------
 new_scenario "summary-default"
-SYS_NODE=22.0.0 run_install "$SCEN"
+SYS_NODE=22.19.0 run_install "$SCEN"
 assert_in "$SCEN/agentproto.log" "doctor" "default: the closing agentproto doctor runs"
 new_scenario "summary-skipped"
-SYS_NODE=22.0.0 run_install "$SCEN" --no-doctor
+SYS_NODE=22.19.0 run_install "$SCEN" --no-doctor
 assert_exit 0 "--no-doctor: install succeeds"
 assert_not_in "$SCEN/agentproto.log" "doctor" "--no-doctor: the closing doctor is skipped"
 
 # --- 7. daemon: linux start, never healthy, claude on the daemon PATH --------------
 new_scenario "linux-daemon"
-SYS_NODE=22.0.0 run_install "$SCEN"
+SYS_NODE=22.19.0 run_install "$SCEN"
 assert_in "$SCEN/agentproto.log" "daemon start" "linux: agentproto daemon start"
 assert_not_in "$SCEN/agentproto.log" "daemon install" "linux: no daemon install"
 assert_in "$SCEN/curl.log" "http://127.0.0.1:18790/health" "daemon: waits on /health"
 
 new_scenario "daemon-never-healthy"
-SYS_NODE=22.0.0 FAKE_DAEMON_NEVER=1 run_install "$SCEN"
+SYS_NODE=22.19.0 FAKE_DAEMON_NEVER=1 run_install "$SCEN"
 assert_fail "daemon never answers /health: install.sh fails"
 assert_in "$SCEN/out.log" "did not answer" "daemon never answers /health: explained"
 
 new_scenario "claude-path"
 mkdir -p "$SCEN/cbin" && printf '#!/bin/sh\n' >"$SCEN/cbin/claude" && chmod +x "$SCEN/cbin/claude"
-SYS_NODE=22.0.0 EXTRA_PATH_DIR="$SCEN/cbin" run_install "$SCEN"
+SYS_NODE=22.19.0 EXTRA_PATH_DIR="$SCEN/cbin" run_install "$SCEN"
 assert_in "$SCEN/agentproto.log" "$SCEN/cbin" "claude's directory is on the daemon PATH"
 new_scenario "claude-local-bin"
 mkdir -p "$SCEN/home/.local/bin" && printf '#!/bin/sh\n' >"$SCEN/home/.local/bin/claude" && chmod +x "$SCEN/home/.local/bin/claude"
-SYS_NODE=22.0.0 run_install "$SCEN"
+SYS_NODE=22.19.0 run_install "$SCEN"
 assert_in "$SCEN/agentproto.log" "$SCEN/home/.local/bin" "~/.local/bin/claude found without being on PATH"
 
 # --- 8. --app and AGENTPROTO_CLI_SPEC ----------------------------------------------
 new_scenario "app"
-SYS_NODE=22.0.0 AGENTPROTO_CLI_SPEC="/x/agentproto-cli.tgz" run_install "$SCEN" --app https://example.test/a.agentapp --app-sha256 abc123
+SYS_NODE=22.19.0 AGENTPROTO_CLI_SPEC="/x/agentproto-cli.tgz" run_install "$SCEN" --app https://example.test/a.agentapp --app-sha256 abc123
 assert_exit 0 "--app: exits 0"
 assert_in "$SCEN/agentproto.log" "app install https://example.test/a.agentapp --sha256 abc123" "--app: app install with --sha256"
 assert_in "$SCEN/npm.log" "--prefix $SCEN/home/.agentproto/npm /x/agentproto-cli.tgz" "AGENTPROTO_CLI_SPEC replaces @agentproto/cli"
 
 # --- 9. npm failure: die message --------------------------------------------------------
 new_scenario "npm-fail"
-SYS_NODE=22.0.0 FAKE_NPM_FAIL=1 run_install "$SCEN"
+SYS_NODE=22.19.0 FAKE_NPM_FAIL=1 run_install "$SCEN"
 assert_fail "npm failure: exits non-zero"
 assert_in "$SCEN/out.log" 'npm i -g --prefix "$HOME/.agentproto/npm" @agentproto/cli' "npm failure: gives the manual command"
 
@@ -374,46 +379,46 @@ assert_in "$SCEN/home/.zshrc" "export FOO=1" "uninstall: rest of the profile pre
 
 new_scenario "uninstall-no-marker"
 mkdir -p "$SCEN/home/.agentproto/node" "$SCEN/home/.agentproto/bin"
-SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+SYS_NODE=22.19.0 run_install "$SCEN" --uninstall
 assert_exit 0 "uninstall without marker: exits 0"
 assert_exists "$SCEN/home/.agentproto/node" "uninstall without marker: nothing removed"
 assert_exists "$SCEN/home/.agentproto/bin" "uninstall without marker: bin/ kept"
 
 new_scenario "purge"
-SYS_NODE=22.0.0 run_install "$SCEN"
+SYS_NODE=22.19.0 run_install "$SCEN"
 printf '{}\n' >"$SCEN/home/.agentproto/config.json"
-SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+SYS_NODE=22.19.0 run_install "$SCEN" --uninstall --purge-data
 assert_exit 0 "uninstall --purge-data: exits 0"
 assert_absent "$SCEN/home/.agentproto" "uninstall --purge-data: ~/.agentproto deleted"
 
 new_scenario "purge-after-uninstall"
-SYS_NODE=22.0.0 run_install "$SCEN"
+SYS_NODE=22.19.0 run_install "$SCEN"
 mkdir -p "$SCEN/home/.agentproto/keychain-file"
 printf '{"v":"fake-value"}\n' >"$SCEN/home/.agentproto/keychain-file/slot.json"
-SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+SYS_NODE=22.19.0 run_install "$SCEN" --uninstall
 assert_exists "$SCEN/home/.agentproto/keychain-file/slot.json" "uninstall, then purge: data kept by the first run"
-SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+SYS_NODE=22.19.0 run_install "$SCEN" --uninstall
 assert_exit 0 "uninstall twice: exits 0"
 assert_exists "$SCEN/home/.agentproto/keychain-file/slot.json" "uninstall twice: data still kept"
-SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+SYS_NODE=22.19.0 run_install "$SCEN" --uninstall --purge-data
 assert_exit 0 "uninstall, then purge: exits 0"
 assert_absent "$SCEN/home/.agentproto" "uninstall, then purge: ~/.agentproto deleted"
 
 new_scenario "purge-after-other-install"
-SYS_NODE=22.0.0 run_install "$SCEN"
-SYS_NODE=22.0.0 run_install "$SCEN" --uninstall
+SYS_NODE=22.19.0 run_install "$SCEN"
+SYS_NODE=22.19.0 run_install "$SCEN" --uninstall
 mkdir -p "$SCEN/home/.agentproto/bin"
-SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+SYS_NODE=22.19.0 run_install "$SCEN" --uninstall --purge-data
 assert_fail "purge after another install: refused"
 assert_exists "$SCEN/home/.agentproto" "purge after another install: nothing deleted"
 
 new_scenario "purge-no-marker"
 mkdir -p "$SCEN/home/.agentproto"
-SYS_NODE=22.0.0 run_install "$SCEN" --uninstall --purge-data
+SYS_NODE=22.19.0 run_install "$SCEN" --uninstall --purge-data
 assert_exists "$SCEN/home/.agentproto" "purge without any marker: nothing deleted"
 
 new_scenario "purge-alone"
-SYS_NODE=22.0.0 run_install "$SCEN" --purge-data
+SYS_NODE=22.19.0 run_install "$SCEN" --purge-data
 assert_fail "--purge-data without --uninstall: refused"
 
 # --- summary ----------------------------------------------------------------------------

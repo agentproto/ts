@@ -119,3 +119,31 @@ describe("re-exports", () => {
     }
   })
 })
+
+describe("printTable OUT/S", () => {
+  /** A row plus the derived throughput block the daemon serves on it. */
+  const rateRow = (id: string, outputTokensPerSec?: number): table.SessionRow => ({
+    ...session({ id }),
+    ...(outputTokensPerSec !== undefined ? { speed: { outputTokensPerSec } } : {}),
+  })
+
+  it("adds the column only when a row carries a measured generation rate", () => {
+    printTable([rateRow("s_plain")])
+    expect(out).not.toContain("OUT/S")
+
+    out = ""
+    printTable([rateRow("s_timed", 126.6)])
+    expect(out).toContain("OUT/S")
+    expect(out).toContain("126.6")
+  })
+
+  it("renders an untimed row's cell as a dash, never as 0", () => {
+    printTable([rateRow("s_timed", 25.8), rateRow("s_untimed")])
+    const lines = out.split("\n")
+    const timed = lines.find(line => line.includes("s_timed")) ?? ""
+    const untimed = lines.find(line => line.includes("s_untimed")) ?? ""
+    expect(timed).toContain("25.8")
+    expect(untimed).toContain("-")
+    expect(untimed).not.toContain("0.0")
+  })
+})

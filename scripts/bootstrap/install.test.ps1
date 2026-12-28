@@ -86,6 +86,42 @@ try {
   Check ($r.Code -eq 0) "Bypass: installer exits 0" $r.Out
   Check ($r.Out -notmatch "ExecutionPolicy is") "Bypass: no policy warning" $r.Out
   Check ($r.Out -match "agentproto setup" -and $r.Out -notmatch "agentproto\.cmd setup") "Bypass: next step is plain agentproto setup" $r.Out
+
+  # Node floor: 22.19 is the minimum; 22.18 must be refused, 22.19 accepted.
+  $oldNodeDir = Join-Path $Sandbox "node-22-18"
+  New-Item -ItemType Directory -Path $oldNodeDir -Force | Out-Null
+  Set-Content -Path (Join-Path $oldNodeDir "node.cmd") -Encoding ASCII -Value @'
+@echo off
+if "%1"=="-v" echo v22.18.0
+exit /b 0
+'@
+  Set-Content -Path (Join-Path $oldNodeDir "winget.cmd") -Encoding ASCII -Value @'
+@echo off
+exit /b 1
+'@
+  $basePath = $env:Path
+  try {
+    $env:Path = "$oldNodeDir;$basePath"
+    $r = Run-Installer "Restricted"
+    Check ($r.Code -ne 0) "Node 22.18: installer refuses below the 22.19 floor" $r.Out
+    Check ($r.Out -match "too old \(need >= 22\.19\)") "Node 22.18: reported as too old for 22.19" $r.Out
+  }
+  finally { $env:Path = $basePath }
+
+  $floorNodeDir = Join-Path $Sandbox "node-22-19"
+  New-Item -ItemType Directory -Path $floorNodeDir -Force | Out-Null
+  Set-Content -Path (Join-Path $floorNodeDir "node.cmd") -Encoding ASCII -Value @'
+@echo off
+if "%1"=="-v" echo v22.19.0
+exit /b 0
+'@
+  try {
+    $env:Path = "$floorNodeDir;$basePath"
+    $r = Run-Installer "Restricted"
+    Check ($r.Code -eq 0) "Node 22.19: accepted at the exact floor" $r.Out
+    Check ($r.Out -match "Node v22\.19\.0 already installed - keeping it") "Node 22.19: kept without download" $r.Out
+  }
+  finally { $env:Path = $basePath }
 }
 finally {
   Remove-Item -Recurse -Force $Sandbox -ErrorAction SilentlyContinue

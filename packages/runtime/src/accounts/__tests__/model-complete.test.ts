@@ -145,6 +145,93 @@ describe("completeModel", () => {
     expect(r).toMatchObject({ ok: false, error: "timeout" })
   })
 
+  it("reads a content sent as an array of parts, and keeps thinking out of the answer", async () => {
+    const parts = async () =>
+      json(200, {
+        choices: [
+          {
+            message: {
+              content: [
+                { type: "thinking", thinking: [{ type: "text", text: "the user wants JSON" }] },
+                { type: "text", text: '{"emploi":false,' },
+                { type: "text", text: '"reason":"technique"}' },
+              ],
+            },
+          },
+        ],
+      })
+    const r = await completeModel({ profileRef: "p1", model: "m", prompt: "q" }, { ...deps(), fetchImpl: parts as never })
+    expect(r).toMatchObject({ ok: true, text: '{"emploi":false,"reason":"technique"}' })
+
+    const thinkingOnly = async () =>
+      json(200, { choices: [{ message: { content: [{ type: "thinking", thinking: [{ type: "text", text: "hmm" }] }] } }] })
+    const empty = await completeModel({ profileRef: "p1", model: "m", prompt: "q" }, { ...deps(), fetchImpl: thinkingOnly as never })
+    expect(empty).toMatchObject({ ok: false, error: "upstream_error", message: "Upstream answered without any text." })
+  })
+
+  it("retries once without a temperature when the model takes it through reasoning_effort", async () => {
+    const fetchImpl = vi.fn(async (_u: string, init: RequestInit) => {
+      const sent = JSON.parse(init.body as string) as Record<string, unknown>
+      return "temperature" in sent
+        ? json(400, { message: "temperature is controlled by reasoning_effort for this model; omit it or use 1.0.", code: "3051" })
+        : json(200, { choices: [{ message: { content: "ok" } }] })
+    })
+    const r = await completeModel(
+      { profileRef: "p1", model: "m", prompt: "q", temperature: 0 },
+      { ...deps(), fetchImpl: fetchImpl as never },
+    )
+    expect(r).toMatchObject({ ok: true, text: "ok" })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    const bodies = fetchImpl.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string))
+    expect(bodies[0]).toMatchObject({ temperature: 0 })
+    expect(bodies[1]).not.toHaveProperty("temperature")
+    expect(bodies[1]).toMatchObject({ model: "m", messages: [{ role: "user", content: "q" }] })
+  })
+
+  it("does not retry any other 400, nor when no temperature was sent", async () => {
+    const other = vi.fn(async () => json(400, { message: "invalid model for this account" }))
+    const refused = await completeModel(
+      { profileRef: "p1", model: "m", prompt: "q", temperature: 0 },
+      { ...deps(), fetchImpl: other as never },
+    )
+    expect(refused).toMatchObject({ ok: false, error: "upstream_error" })
+    expect(other).toHaveBeenCalledTimes(1)
+
+    const noTemperature = vi.fn(async () =>
+      json(400, { message: "temperature is controlled by reasoning_effort for this model" }),
+    )
+    const bare = await completeModel({ profileRef: "p1", model: "m", prompt: "q" }, { ...deps(), fetchImpl: noTemperature as never })
+    expect(bare).toMatchObject({ ok: false, error: "upstream_error" })
+    expect(noTemperature).toHaveBeenCalledTimes(1)
+  })
+
+  it("fails a second refusal without a third request", async () => {
+    const fetchImpl = vi.fn(async () =>
+      json(400, { message: "temperature is controlled by reasoning_effort for this model; omit it or use 1.0.", code: "3051" }),
+    )
+    const r = await completeModel(
+      { profileRef: "p1", model: "m", prompt: "q", temperature: 0 },
+      { ...deps(), fetchImpl: fetchImpl as never },
+    )
+    expect(r).toMatchObject({ ok: false, error: "upstream_error" })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it("treats an empty answer the same in both content shapes, and fails only when no text part exists", async () => {
+    const ask = (content: unknown) =>
+      completeModel(
+        { profileRef: "p1", model: "m", prompt: "q" },
+        { ...deps(), fetchImpl: (async () => json(200, { choices: [{ message: { content } }] })) as never },
+      )
+    expect(await ask("")).toMatchObject({ ok: true, text: "" })
+    expect(await ask([{ type: "text", text: "" }])).toMatchObject({ ok: true, text: "" })
+    expect(await ask([])).toMatchObject({ ok: false, error: "upstream_error", message: "Upstream answered without any text." })
+    expect(await ask([{ type: "thinking", thinking: [{ type: "text", text: "hmm" }] }])).toMatchObject({
+      ok: false,
+      error: "upstream_error",
+    })
+  })
+
   it("resolves a slot ref and requires input", async () => {
     const fetchImpl = vi.fn(async () => json(200, { choices: [{ message: { content: "a" } }] }))
     const r = await completeModel(

@@ -1,10 +1,17 @@
 name: Bootstrap installer (macOS)
 
-# Runs scripts/bootstrap/install.sh on a macOS runner with Homebrew and Node
-# taken off PATH: first install, second pass (idempotence), a first agent
-# session on a free model, then --uninstall. It prints the wall time of every
-# stage; the numbers are a lower bound for a real first-time machine (datacenter
-# network, warm runner image).
+# Runs scripts/bootstrap/install.sh on an Intel macOS runner (macos-15-intel)
+# with Homebrew and Node taken off PATH: first install, second pass
+# (idempotence), a first agent session on a free model, then --uninstall. It
+# prints the wall time of every stage; the numbers are a lower bound for a real
+# first-time machine (datacenter network, warm runner image).
+#
+# Pinned to the Intel pool rather than macos-latest (arm64): GitHub's own job
+# annotation warns "Due to capacity constraints, jobs targeting macOS arm64
+# runners may experience longer queue times", and queued jobs can be cancelled
+# with "The job was not acquired by Runner of type hosted even after multiple
+# attempts" before a single step runs. The Intel pool is a separate macOS
+# runner image and exercises the same install.sh (x64 tarball instead of arm64).
 #
 # It uses the runner's own HOME: the background service belongs to the macOS
 # user, so under a temporary HOME `daemon uninstall` refuses to remove it. The
@@ -38,7 +45,7 @@ concurrency:
 jobs:
   bootstrap-macos:
     name: Bootstrap installer (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 20
     env:
       CLI_SPEC: ${{ inputs.cli_spec }}
@@ -179,7 +186,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           {
-            echo "### Bootstrap timings (macos-latest, no Homebrew)"
+            echo "### Bootstrap timings (macos-15-intel, no Homebrew)"
             echo '```'
             cat "$RUNNER_TEMP/stages.txt"
             echo "--- per step ---"

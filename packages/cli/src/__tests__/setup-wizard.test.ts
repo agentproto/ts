@@ -30,7 +30,7 @@ const step: OnboardingStep = {
   ],
 }
 
-function harness(isTTY: boolean): { deps: SetupWizardCommandDeps; fake: () => FakeSetup | undefined; err: () => string; built: () => { interactive: boolean; json: boolean }[] } {
+function harness(isTTY: boolean, steps: OnboardingStep[] = [step]): { deps: SetupWizardCommandDeps; fake: () => FakeSetup | undefined; err: () => string; built: () => { interactive: boolean; json: boolean }[] } {
   let fake: FakeSetup | undefined
   let err = ""
   const built: { interactive: boolean; json: boolean }[] = []
@@ -40,7 +40,7 @@ function harness(isTTY: boolean): { deps: SetupWizardCommandDeps; fake: () => Fa
       stderr: { write: (s: string) => (err += s) },
       build: async (opts) => {
         built.push(opts)
-        fake = createFakeSetup(createFakeContext(), { steps: [step], doctorSteps: [], interactive: opts.interactive })
+        fake = createFakeSetup(createFakeContext(), { steps, doctorSteps: steps, interactive: opts.interactive })
         return fake.deps
       },
     },
@@ -85,5 +85,64 @@ describe("agentproto setup (wizard)", () => {
     const h = harness(false)
     await runSetupWizardCommand(["--yes", "--skills", "ap-spawn-agent", "--agent", "windsurf"], h.deps)
     expect(h.fake()?.calls).toEqual(["install skill/ap-spawn-agent --force", "install-mcp --agent windsurf --yes"])
+  })
+
+  it("--yes --install-agent <slug> installs the requested harness", async () => {
+    let installed = false
+    const agentsStub: OnboardingStep = {
+      id: "agents",
+      title: "Agent harnesses",
+      required: true,
+      detect: async () => [
+        installed
+          ? { id: "agents.opencode", title: "OpenCode", status: "ok" as const }
+          : { id: "agents.none", title: "Agent harnesses", status: "warn" as const, fix: "agentproto install opencode" },
+      ],
+      plan: async (_checks, _ctx, _prev, options) => {
+        const requested = options?.installAgents ?? []
+        return requested.length === 0
+          ? []
+          : [
+              {
+                id: "agents.install",
+                title: "Install agent harnesses",
+                default: true,
+                choices: requested.map((slug) => ({ value: slug, label: slug, default: true })),
+                apply: async (io, selected = []) => {
+                  await io.verbs.install(selected)
+                  installed = true
+                  return { ok: true }
+                },
+              },
+            ]
+      },
+    }
+    const h = harness(false, [agentsStub])
+    expect(await runSetupWizardCommand(["--yes", "--install-agent", "opencode"], h.deps)).toBe(0)
+    expect(h.fake()?.calls).toContain("install opencode")
+    expect(h.fake()?.logs.some((l) => l.startsWith("note Next:") && l.includes("agentproto install opencode"))).toBe(false)
+    expect(h.fake()?.ledgerWrites.length).toBe(1)
+  })
+
+  it("--yes with no harness installs none, exits 0 and names the exact next command", async () => {
+    const agentsStub: OnboardingStep = {
+      id: "agents",
+      title: "Agent harnesses",
+      required: true,
+      detect: async () => [
+        { id: "agents.none", title: "Agent harnesses", status: "warn", fix: "agentproto install opencode" },
+      ],
+    }
+    const h = harness(false, [agentsStub])
+    expect(await runSetupWizardCommand(["--yes"], h.deps)).toBe(0)
+    const next = h.fake()?.logs.find((l) => l.startsWith("note Next:")) ?? ""
+    expect(next).toContain("agentproto install opencode")
+  })
+
+  it("an unknown --install-agent slug exits 2 without running the wizard", async () => {
+    const h = harness(false)
+    expect(await runSetupWizardCommand(["--yes", "--install-agent", "nope"], h.deps)).toBe(2)
+    expect(h.err()).toContain("unknown agent harness slug(s) for --install-agent")
+    expect(h.built()).toEqual([])
   })
 })

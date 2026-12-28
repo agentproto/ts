@@ -50,3 +50,56 @@ test("the conformance label and a manual dispatch force a full run", () => {
   assert.equal(planScope({ changed: [], manual: true }).inScope, true)
   assert.equal(planScope({ changed: [], labels: ["docs"] }).inScope, false)
 })
+
+test("a draft PR runs nothing and says so instead of reporting a pass", () => {
+  const r = planScope({ changed: ["packages/harness/src/define-agent-cli.ts"], draft: true, action: "synchronize" })
+  assert.equal(r.inScope, false)
+  assert.deepEqual(r.adapters, [])
+  assert.match(r.reason, /not run on drafts/)
+})
+
+test("ready_for_review runs the same full plan as synchronize", () => {
+  for (const changed of [["packages/harness/src/define-agent-cli.ts"], ["packages/runtime/src/spawn/index.ts"], ["packages/acp/src/client/index.ts"]]) {
+    const sync = planScope({ changed, action: "synchronize", draft: false })
+    const ready = planScope({ changed, action: "ready_for_review", draft: false })
+    assert.deepEqual(ready, sync, changed.join(","))
+    assert.equal(ready.inScope, true, changed.join(","))
+    assert.deepEqual(ready.adapters, LANES, changed.join(","))
+  }
+})
+
+test("a lane-only change stays that lane when the PR is marked ready", () => {
+  const ready = planScope({ changed: ["adapters/opencode/src/index.ts"], action: "ready_for_review", draft: false })
+  assert.equal(ready.inScope, true)
+  assert.deepEqual(ready.adapters, ["opencode"])
+})
+
+test("an added label never narrows an in-scope tree", () => {
+  // Regression: narrowing here cancelled the in-scope run (same concurrency
+  // group) and left a green `gate` on a head whose matrix never ran.
+  const changed = ["packages/harness/src/define-agent-cli.ts"]
+  for (const labelAdded of ["agentflow-approved", "docs", "agentflow:ack"]) {
+    const r = planScope({ changed, action: "labeled", labelAdded, draft: false })
+    assert.equal(r.inScope, true, labelAdded)
+    assert.deepEqual(r.adapters, LANES, labelAdded)
+  }
+})
+
+test("an added label never narrows a conformance-labelled PR", () => {
+  // The conformance label always widens to every lane, even on an unrelated
+  // labeled event and even when the tree alone would stay narrower.
+  const unrelated = ["packages/voice/src/index.ts"]
+  const labeled = planScope({ changed: unrelated, labels: ["conformance"], action: "labeled", labelAdded: "docs" })
+  assert.equal(labeled.inScope, true)
+  assert.deepEqual(labeled.adapters, LANES)
+  const relevant = ["adapters/opencode/src/index.ts"]
+  assert.deepEqual(planScope({ changed: relevant, labels: ["conformance"], action: "labeled", labelAdded: "docs" }).adapters, LANES)
+  // ...and on any other event, the label still forces every lane.
+  assert.deepEqual(planScope({ changed: unrelated, labels: ["conformance"], action: "synchronize" }).adapters, LANES)
+})
+
+test("the conformance label still runs the matrix on a draft", () => {
+  const r = planScope({ changed: [], labels: ["conformance"], draft: true, action: "synchronize" })
+  assert.equal(r.inScope, true)
+  assert.deepEqual(r.adapters, LANES)
+})

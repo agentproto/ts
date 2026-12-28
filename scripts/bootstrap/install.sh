@@ -3,11 +3,11 @@
 # working agentproto, with no Homebrew, no sudo and no package manager.
 #
 #   curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
-#   curl -fsSL .../install.sh | bash -s -- --min-node 22.13 --app <spec>
+#   curl -fsSL .../install.sh | bash -s -- --min-node 22.19 --app <spec>
 #   curl -fsSL .../install.sh | bash -s -- --uninstall
 #
 # What it does, in order (each step prints why + the command it runs):
-#   1. Node: reuses a system Node >= --min-node (default 20.9); otherwise puts
+#   1. Node: reuses a system Node >= --min-node (default 22.19); otherwise puts
 #      a pinned Node LTS ($NODE_VERSION) from nodejs.org in ~/.agentproto/node.
 #      The tarball's SHA-256 is checked against SHASUMS256.txt of the SAME
 #      version, so this catches a corrupted or truncated download. It does NOT
@@ -30,7 +30,7 @@
 # manual command, never a bare exit.
 #
 # Options:
-#   --min-node <v>      minimum Node version to accept (default 20.9)
+#   --min-node <v>      minimum Node version to accept (default 22.19)
 #   --app <spec>        also run `agentproto app install <spec>`
 #   --app-sha256 <hex>  checksum passed to `app install --sha256`
 #   --force             reinstall the CLI even if the installed version is current
@@ -50,7 +50,7 @@ set -euo pipefail
 
 NODE_VERSION="22.24.0" # pinned Node 22 LTS (exact version, never "latest")
 NODE_DIST="https://nodejs.org/dist"
-DEFAULT_MIN_NODE="20.9"
+DEFAULT_MIN_NODE="22.19"
 
 BLOCK_BEGIN="# >>> agentproto >>>"
 BLOCK_END="# <<< agentproto <<<"
@@ -85,7 +85,7 @@ step_done() {
 usage() {
   cat <<'USAGE'
 install.sh [--force] [--no-doctor] [--min-node <v>] [--app <spec> [--app-sha256 <hex>]] | --uninstall [--purge-data]
-  --min-node <v>      minimum Node version to accept (default 20.9)
+  --min-node <v>      minimum Node version to accept (default 22.19)
   --app <spec>        also run `agentproto app install <spec>`
   --app-sha256 <hex>  checksum passed to `app install --sha256`
   --force             reinstall the CLI even if it is already current
@@ -106,10 +106,10 @@ sha256_of() {
     "Install coreutils (sha256sum) or perl (shasum), then re-run this script."; fi
 }
 
-# major.minor of a version string ("v22.24.0" / "20.9.0" -> "22.24" / "20.9").
+# major.minor of a version string ("v22.24.0" / "22.19.0" -> "22.24" / "22.19").
 mm_of() { printf '%s' "$1" | sed 's/^v//' | cut -d. -f1,2; }
 
-# have >= floor on major.minor strings. `sort -V` ranks "20.9.0" above "20.9",
+# have >= floor on major.minor strings. `sort -V` ranks "22.19.0" above "22.19",
 # so both sides are normalized to major.minor first (#2057).
 version_ge() {
   local lower
@@ -446,7 +446,7 @@ main() {
   TMP_DIR=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --min-node) [ $# -ge 2 ] || die "--min-node needs a version." "install.sh --min-node 22.13"; MIN_NODE="$2"; shift 2 ;;
+      --min-node) [ $# -ge 2 ] || die "--min-node needs a version." "install.sh --min-node 22.19"; MIN_NODE="$2"; shift 2 ;;
       --min-node=*) MIN_NODE="${1#*=}"; shift ;;
       --app) [ $# -ge 2 ] || die "--app needs a spec." "install.sh --app <dir|url|file|appId>"; APP_SPEC="$2"; shift 2 ;;
       --app=*) APP_SPEC="${1#*=}"; shift ;;
@@ -463,10 +463,10 @@ main() {
   MIN_MM="$(mm_of "$MIN_NODE")"
   case "$MIN_NODE" in
     [0-9]*) ;;
-    *) die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.13" ;;
+    *) die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.19" ;;
   esac
-  printf '%s' "$MIN_NODE" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' || die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.13"
-  case "$MIN_MM" in '' | *[!0-9.]*) die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.13" ;; esac
+  printf '%s' "$MIN_NODE" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$' || die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.19"
+  case "$MIN_MM" in '' | *[!0-9.]*) die "Invalid --min-node: $MIN_NODE" "install.sh --min-node 22.19" ;; esac
   [ -n "${HOME:-}" ] || die "HOME is not set." "Run the script from a normal user shell."
   AP="$HOME/.agentproto"
   MARKER="$AP/.installed-by-bootstrap"

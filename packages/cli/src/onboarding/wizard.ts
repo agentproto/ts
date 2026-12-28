@@ -23,6 +23,9 @@ export interface WizardOptions {
   json: boolean
   only?: readonly string[]
   skip?: readonly string[]
+  /** Harnesses requested with `--install-agent <slug>`: pre-selected (and
+   *  installed under `--yes`) by the agents step. */
+  installAgents?: readonly string[]
 }
 
 export interface WizardSpinner {
@@ -138,7 +141,7 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
     }
 
     io.log.step(`${step.title}\n${checks.filter((c) => !settled(c)).map(checkLine).join("\n")}`)
-    const actions = step.plan ? await step.plan(checks, ctx, previous) : []
+    const actions = step.plan ? await step.plan(checks, ctx, previous, { installAgents: opts.installAgents ?? [] }) : []
     if (actions.length === 0) {
       const why = step.noActionReason ? await step.noActionReason(checks, ctx, previous) : null
       io.log.info(why ?? "Nothing to change automatically here — see the fixes above.")
@@ -238,8 +241,10 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
   if (notes.length > 0) ui.note(notes.join("\n\n"), "Finish by hand")
   const port = (await ctx.sources.loadConfig()).daemon?.port ?? DEFAULT_PORT
   const app = controlCenterAppId(id => io.verbs.appInstalled(id))
+  const agentNone = final.flatMap((r) => r.checks).find((c) => c.id === "agents.none" && c.fix)
   ui.note(
     [
+      ...(agentNone?.fix ? [`Install an agent  ${agentNone.fix}`] : []),
       `Control Center  http://127.0.0.1:${port}/apps/${app}/ui`,
       `App Store       http://127.0.0.1:${port}/store`,
       "Your phone      agentproto remote enable --qr",
@@ -259,6 +264,9 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
   ui.outro(outcome)
   if (opts.json) deps.writeJson(JSON.stringify(report, null, 2) + "\n")
 
-  const code = cancelled || stopped || hasRequiredFailure(final) ? 1 : 0
+  const requestedAgentFailed =
+    (opts.installAgents?.length ?? 0) > 0 &&
+    applied.some((a) => a.action === "agents.install" && a.status === "failed")
+  const code = cancelled || stopped || requestedAgentFailed || hasRequiredFailure(final) ? 1 : 0
   return { code, report }
 }

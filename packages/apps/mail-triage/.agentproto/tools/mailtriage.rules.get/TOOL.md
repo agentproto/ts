@@ -7,8 +7,9 @@ description: >-
   is the family query plus the guard (a family that opts out keeps only the
   never-file exclusions, and `guard_applied` says which); each family carries its cap and
   whether it is switched off.
-version: 0.3.0
+version: 0.3.1
 approval: auto
+timeout_ms: 30000
 inputs:
   type: object
   properties: {}

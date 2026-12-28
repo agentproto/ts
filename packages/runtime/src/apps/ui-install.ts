@@ -239,12 +239,16 @@ export function appleIconIndex(icons: readonly InstallIcon[], served?: readonly 
   return best
 }
 
-/** Insert `tags` right after `<head>` (else at the top of the document). */
+/** Insert `tags` right after `<head>` (else at the top of the document).
+ *  The tag name has to be followed by a space, a `/` or `>`: a bare
+ *  `/<head[^>]*>/` also matches `<header>`, which puts the tags inside that
+ *  element instead of the document head. Same anchor as
+ *  `injectAfterStructuralTag` in `app-ui-apps.ts`. */
 export function injectIntoHead(html: string, tags: string): string {
   if (tags === "") return html
-  const m = /<head[^>]*>/i.exec(html)
+  const m = /<head(?:\s[^>]*)?\/?>/i.exec(html)
   if (m?.index !== undefined) return html.slice(0, m.index + m[0].length) + tags + html.slice(m.index + m[0].length)
-  const h = /<html[^>]*>/i.exec(html)
+  const h = /<html(?:\s[^>]*)?\/?>/i.exec(html)
   if (h?.index !== undefined) return html.slice(0, h.index + h[0].length) + `<head>${tags}</head>` + html.slice(h.index + h[0].length)
   return tags + html
 }

@@ -100,6 +100,22 @@ export const followTriageSchema = z
   })
   .strict()
 
+/** Silent-turn markers, see `follow-silent-turns.ts`. */
+export const followSilentTurnsSchema = z
+  .object({
+    texts: z
+      .array(z.string().min(1))
+      .max(200)
+      .optional()
+      .describe("Final assistant messages meaning 'nothing to report' (whole message, trimmed, case-insensitive)."),
+    tools: z
+      .array(z.string().min(1))
+      .max(200)
+      .optional()
+      .describe("Tool names whose call marks a completed turn as a silent no-op."),
+  })
+  .strict()
+
 export const followInputSchema = z.object({
   follower: z.string().min(1).optional(),
   key: z.string().min(1).max(200).optional(),
@@ -111,6 +127,7 @@ export const followInputSchema = z.object({
   excludeFollowerChildren: z.boolean().optional(),
   urgency: z.enum(FOLLOW_URGENCIES).optional(),
   triage: followTriageSchema.optional(),
+  silentTurns: followSilentTurnsSchema.optional(),
   expiresAt: z.string().min(1).optional(),
   untilExit: z.boolean().optional(),
   permanent: z.boolean().optional(),
@@ -224,6 +241,7 @@ export function upsertSessionFollow(deps: SessionFollowDeps, raw: unknown): Upse
       : {}),
     ...(body.urgency ? { urgency: body.urgency } : {}),
     ...(body.triage ? { triage: body.triage } : {}),
+    ...(body.silentTurns ? { silentTurns: body.silentTurns } : {}),
     ...(body.expiresAt ? { expiresAt: body.expiresAt } : {}),
     ...(body.untilExit !== undefined ? { untilExit: body.untilExit } : {}),
     ...(body.permanent === true ? { permanent: true } : {}),
@@ -308,6 +326,9 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
       ),
       triage: opaque(followTriageSchema).optional().describe(
         "Triage each event wake/fyi/drop before a digest may wake you (off by default).",
+      ),
+      silentTurns: opaque(followSilentTurnsSchema).optional().describe(
+        "Silent-turn markers (final texts / tool names): a completed turn matching one is dropped like an empty turn. Never hides a question, error, awaiting-input turn or PR event.",
       ),
       expiresAt: z
         .string()

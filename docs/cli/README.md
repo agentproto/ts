@@ -11,9 +11,9 @@ This tree is **tool docs** — what the binary does, what flags it takes,
 what files it touches. For the protocol it implements, see the AIPs
 at <https://agentproto.sh/docs>.
 
-> **Status:** alpha. The package is pre-1.0 (`0.20.0`). See
-> [`../../VERSIONING.md`](../../VERSIONING.md) for what the alpha
-> guarantees and what may change between minor releases.
+> **Status:** 2.x. See
+> [`../../VERSIONING.md`](../../VERSIONING.md) for what may change between
+> minor releases.
 
 ## Three ways in
 
@@ -131,6 +131,6 @@ when a newer version is published; it prints nothing extra when already
 current or offline. `--version` alone stays instant and offline — safe in
 scripts and CI.
 
-Node ≥ 20.9.0. Optional `node-pty` for terminal sessions —
+Node ≥ 22.19.0. Optional `node-pty` for terminal sessions —
 `npm i -g node-pty` if you want `agentproto sessions terminal` and
 PTY-backed agent attach.

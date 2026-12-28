@@ -4,7 +4,10 @@
  *
  * Text in, text out: no session, no harness process, no tools, no workspace.
  * The daemon resolves the credential from the named auth profile (or an
- * account slot), makes ONE bounded upstream request and returns the text.
+ * account slot) and returns the text. It makes at most two bounded upstream
+ * requests: the second one, without `temperature`, only when the upstream
+ * refuses that parameter for a reason the model takes through
+ * `reasoning_effort` (see `isTemperatureControlledRefusal`).
  *
  * v1 scope: a single leg, API-key profiles on an OpenAI-compatible endpoint
  * or on Anthropic. Subscription (`oauth-bearer`) profiles are bound to their
@@ -114,6 +117,41 @@ function normalizeMessages(input: ModelCompleteInput): ModelCompleteMessage[] | 
 
 function numberOrUndefined(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined
+}
+
+/**
+ * The text of one `choices[].message.content`, which OpenAI-compatible
+ * providers send in either of two shapes: a plain string, or an array of
+ * typed parts (`[{ "type": "thinking", … }, { "type": "text", "text": "…" }]`,
+ * the shape reasoning models use). Only `text` parts are the answer; a
+ * `thinking` part is the model's private scratchpad and is never returned as
+ * the completion, so a response that carries thinking and no text part stays
+ * a "no text" failure rather than leaking it.
+ *
+ * An empty answer is not that failure: a `content` string that is empty is
+ * already returned as `""` (and the Anthropic branch does the same for a
+ * `join` of its blocks), so a `text` part that is empty joins to `""` too.
+ * Only the absence of any `text` part means "no text".
+ */
+function messageContentText(content: unknown): string | undefined {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return undefined
+  const texts = content
+    .filter((part): part is { type?: unknown; text?: unknown } => typeof part === "object" && part !== null)
+    .filter(part => part.type === "text" && typeof part.text === "string")
+    .map(part => part.text as string)
+  return texts.length === 0 ? undefined : texts.join("")
+}
+
+/**
+ * A refusal that only says the temperature is not ours to choose: reasoning
+ * models (Mistral 5 and siblings) take it through `reasoning_effort` and
+ * reject any other value with HTTP 400 ("temperature is controlled by
+ * reasoning_effort for this model; omit it or use 1.0"). The call is retried
+ * once without a temperature; no other 400 is retried.
+ */
+function isTemperatureControlledRefusal(status: number, body: string): boolean {
+  return status === 400 && /reasoning_effort/iu.test(body) && /temperature/iu.test(body)
 }
 
 /** Map an upstream HTTP failure to the error taxonomy. */
@@ -254,9 +292,17 @@ export async function completeModel(
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const post = async (payload: Record<string, unknown>): Promise<{ res: Response; raw: string }> => {
+    const res = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(payload), signal: controller.signal })
+    return { res, raw: await res.text() }
+  }
   try {
-    const res = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body), signal: controller.signal })
-    const raw = await res.text()
+    let { res, raw } = await post(body)
+    if (!res.ok && temperature !== undefined && isTemperatureControlledRefusal(res.status, raw)) {
+      const withoutTemperature: Record<string, unknown> = { ...body }
+      delete withoutTemperature.temperature
+      ;({ res, raw } = await post(withoutTemperature))
+    }
     if (!res.ok) {
       const { code, message } = classifyHttpFailure(res.status, raw)
       await recordFailure(code, message)
@@ -280,7 +326,7 @@ export async function completeModel(
     } else {
       const choices = Array.isArray(json.choices) ? (json.choices as Array<{ message?: { content?: unknown } }>) : []
       const content = choices[0]?.message?.content
-      text = typeof content === "string" ? content : undefined
+      text = messageContentText(content)
       const usage = (json.usage ?? {}) as Record<string, unknown>
       inputTokens = numberOrUndefined(usage.prompt_tokens)
       outputTokens = numberOrUndefined(usage.completion_tokens)

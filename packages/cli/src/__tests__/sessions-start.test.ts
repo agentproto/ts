@@ -12,7 +12,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { resolve } from "node:path"
 import { runSessions } from "../commands/sessions.js"
 
-const { readFileMock } = vi.hoisted(() => ({ readFileMock: vi.fn() }))
+const { readFileMock, loadWorkspacesMock } = vi.hoisted(() => ({
+  readFileMock: vi.fn(),
+  loadWorkspacesMock: vi.fn(),
+}))
+
+vi.mock("@agentproto/runtime/workspaces-config", async importOriginal => {
+  const actual = await importOriginal<typeof import("@agentproto/runtime/workspaces-config")>()
+  return { ...actual, loadWorkspacesConfig: loadWorkspacesMock }
+})
 
 vi.mock("node:fs/promises", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
@@ -59,6 +67,11 @@ describe("agentproto sessions start — orchestrator / mcpServers flags", () => 
       })
 
     readFileMock.mockReset()
+    loadWorkspacesMock.mockReset()
+    loadWorkspacesMock.mockResolvedValue({
+      version: 1,
+      workspaces: [{ slug: "work", path: "/home/user/work", addedAt: "", updatedAt: "" }],
+    })
     discoverDaemon.mockResolvedValue({
       found: { url: "http://127.0.0.1:18790", token: "tok" },
       stale: [],
@@ -146,6 +159,33 @@ describe("agentproto sessions start — orchestrator / mcpServers flags", () => 
     const [, body] = httpPostJson.mock.calls[0] as [string, Record<string, unknown>]
     expect(body.cwd).toBeUndefined()
     expect(body.workspaceSlug).toBe("agentproto")
+  })
+
+  it("accepts a registered workspace path for --workspace and sends its slug", async () => {
+    loadWorkspacesMock.mockResolvedValue({
+      version: 1,
+      workspaces: [{ slug: "work", path: "/home/user/work", addedAt: "", updatedAt: "" }],
+    })
+    const code = await runSessions(["start", "claude-code", "--workspace", "/home/user/work/src"])
+    expect(code).toBe(0)
+    const [, body] = httpPostJson.mock.calls[0] as [string, Record<string, unknown>]
+    expect(body.workspaceSlug).toBe("work")
+    expect(body.cwd).toBeUndefined()
+  })
+
+  it("rejects an unregistered --workspace path with the exact commands to fix it", async () => {
+    loadWorkspacesMock.mockResolvedValue({
+      version: 1,
+      workspaces: [{ slug: "work", path: "/home/user/work", addedAt: "", updatedAt: "" }],
+    })
+    const code = await runSessions(["start", "claude-code", "--workspace", "/tmp/elsewhere"])
+    expect(code).toBe(2)
+    expect(httpPostJson).not.toHaveBeenCalled()
+    const err = stderrChunks.join("")
+    expect(err).toContain("not a registered workspace slug")
+    expect(err).toContain("agentproto workspace add /tmp/elsewhere --slug <slug>")
+    expect(err).toContain("--cwd /tmp/elsewhere")
+    expect(err).toContain("registered: work")
   })
 
   it("parses --orchestrator-json into the object form", async () => {
@@ -323,6 +363,11 @@ describe("agentproto sessions start — --access-profile / --worktree flags", ()
       })
 
     readFileMock.mockReset()
+    loadWorkspacesMock.mockReset()
+    loadWorkspacesMock.mockResolvedValue({
+      version: 1,
+      workspaces: [{ slug: "work", path: "/home/user/work", addedAt: "", updatedAt: "" }],
+    })
     discoverDaemon.mockResolvedValue({
       found: { url: "http://127.0.0.1:18790", token: "tok" },
       stale: [],

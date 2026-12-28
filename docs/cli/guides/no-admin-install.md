@@ -105,47 +105,17 @@ automatically:
   shell's environment — launchd jobs start with a minimal environment of
   their own, set via the plist's `EnvironmentVariables` dict.
 
-**Current limitation, called out honestly:** `agentproto daemon install`
-today only bakes `PATH` and `HOME` into that dict (see `renderPlist` in
-`packages/cli/src/commands/daemon.ts`) — there's no flag or config key yet
-to thread `HTTPS_PROXY`/`NO_PROXY` through automatically. Until that lands,
-the no-admin workaround is a one-time manual plist edit — still entirely
-under `$HOME`, still no `sudo`:
+**Proxy env for the daemon:** set it through the CLI, not by editing the plist:
 
 ```bash
-# 1. Let `daemon install` write the plist once, as above.
-# 2. Edit ~/Library/LaunchAgents/sh.agentproto.plist by hand and add your
-#    proxy vars inside the existing <key>EnvironmentVariables</key> <dict>:
+agentproto config set daemon.env.HTTPS_PROXY http://proxy.corp.example:8080
+agentproto config set daemon.env.NO_PROXY 127.0.0.1,localhost
+agentproto daemon restart
 ```
 
-```xml
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key><string>…</string>
-    <key>HOME</key><string>…</string>
-    <key>HTTPS_PROXY</key><string>http://proxy.corp.example:8080</string>
-    <key>NO_PROXY</key><string>127.0.0.1,localhost</string>
-  </dict>
-```
-
-```bash
-# 3. Reload the job so launchd picks up the edited plist — `daemon restart`
-#    is NOT enough here (`launchctl kickstart` restarts the PROGRAM, not the
-#    job DEFINITION); bootout + bootstrap re-reads the file:
-launchctl bootout gui/$(id -u)/sh.agentproto
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/sh.agentproto.plist
-agentproto daemon status
-```
-
-**Caveat to know about, not just a footnote:** `agentproto daemon
-start`/`restart` self-heals a fresh `PATH` into the plist on every kickstart
-(so a newly-installed CLI tool stays visible to the daemon) — but that
-self-heal only ever *rewrites* the plist's `PATH` entry when `PATH` itself
-changed, and when it does rewrite, it regenerates the whole
-`EnvironmentVariables` dict from scratch (`PATH` + `HOME` only), which drops
-your hand-added `HTTPS_PROXY`/`NO_PROXY` again. If that happens, redo step 2.
-Re-running `agentproto daemon install` also regenerates the plist and drops
-the manual edit the same way — reapply it afterward.
+`daemon install`, `start` and `restart` render `daemon.env` into the launchd
+`EnvironmentVariables` dict, so a restart and a re-run of `daemon install`
+keep these values. See [`daemon.md`](../verbs/daemon.md) for the full key.
 
 With `HTTPS_PROXY` reaching the daemon's own environment, its rendezvous
 dial routes through the proxy automatically (see

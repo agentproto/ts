@@ -39,8 +39,9 @@ agentproto workspace add . --slug current
   the directory basename if omitted.
 - `--label <text>` — human-readable description shown by `list`.
 
-If a workspace with the same slug already exists, `add` errors out;
-use `remove` first or pick a different slug.
+If a workspace with the same slug already exists, `add` updates that
+entry's path and label in place; it does not error. Use `remove` first or
+pick a different slug if you meant a separate workspace.
 
 ### `list`
 
@@ -64,7 +65,7 @@ Make a workspace the active default. Verbs that accept `--workspace
 agentproto workspace use my-project
 ```
 
-The active workspace is stored as `activeWorkspace` in the same
+The active workspace is stored under the `active` key in the same
 `workspaces.json`.
 
 ### `remove <slug>`
@@ -201,7 +202,8 @@ its path. Exit `0` when the tree has no errors, `1` when it has any
 ## Where workspaces are used
 
 - [`agentproto sessions`](./sessions.md) — `start` and `terminal`
-  accept `--workspace <slug>` to set the spawned process's `cwd`.
+  accept `--workspace <slug|path>` (a registered slug or a path inside that
+  workspace) to set the spawned process's `cwd`.
 - [`agentproto serve`](./serve.md) — the daemon's session APIs
   resolve workspace slugs sent from the tunnel host.
 - [`agentproto run`](./run.md) — `--cwd` accepts either an absolute

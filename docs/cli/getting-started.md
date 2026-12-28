@@ -22,11 +22,12 @@ sudo, and [`--uninstall`](#what-the-install-script-does) removes what it
 installed; the Windows script has no uninstall option. Open a new terminal when
 it is done.
 
-Its closing `agentproto doctor` marks `Registered workspaces` and
-`Agent harnesses` with `✗` on a new machine: they are the next steps, not
-errors.
+Its closing `agentproto doctor` marks `Registered workspaces` with `✗` and
+`Agent harnesses` with a warning on a new machine: they are the next steps,
+not errors (`agentproto setup --yes --install-agent opencode` installs one in
+the same run).
 
-If you already have Node.js 20.9 or newer and prefer npm, run
+If you already have Node.js 22.19 or newer and prefer npm, run
 `npm i -g @agentproto/cli` instead, and start the daemon yourself
 ([step 3](#3-start-the-daemon)).
 
@@ -292,7 +293,7 @@ the coding agent or give it a credential: do steps 2 and 4 above afterwards.
 
 The macOS / linux script needs no Homebrew, no sudo and no package manager:
 
-- **Node.** A Node already on the machine (>= 20.9, or `--min-node <v>`) is
+- **Node.** A Node already on the machine (>= 22.19, or `--min-node <v>`) is
   reused. Otherwise it downloads the pinned Node 22 LTS `.tar.gz` from
   nodejs.org into `~/.agentproto/node` and checks its SHA-256 against
   `SHASUMS256.txt` of the same version. That catches a corrupted download; it

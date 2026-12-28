@@ -8,6 +8,7 @@
  * snapshot-testable without a daemon or a terminal.
  */
 import type { LabeledProcessStatsReport, LabeledSessionStats, ProcessDetail } from "@agentproto/runtime"
+import { formatTokensPerSec } from "./_daemon-helpers.js"
 
 export type StatsMode = "summary" | "full"
 
@@ -144,6 +145,9 @@ export function renderStatsTable(
     ram: string
     cpu: string
     procs: string
+    /** Generation rate cell — "-" for a row that reports no timing counters,
+     *  and for the daemon / provisioning / totals rows, which are not timed. */
+    speed: string
     top: string
     detail?: string[]
     muted?: boolean
@@ -156,6 +160,7 @@ export function renderStatsTable(
     ram: s ? formatBytes(s.rssBytes) : "-",
     cpu: s ? formatCpu(s.cpuPercent) : "-",
     procs: s ? String(s.procCount) : "-",
+    speed: s?.speed?.outputTokensPerSec !== undefined ? formatTokensPerSec(s.speed.outputTokensPerSec) : "-",
     top: s ? topSummary(s) : "",
     muted: !s,
     ...(opts.mode === "full" && s?.processes ? { detail: procLines(s.processes, "      ", maxProcs) } : {}),
@@ -173,6 +178,7 @@ export function renderStatsTable(
       ram: formatBytes(d.rssBytes),
       cpu: formatCpu(d.cpuPercent),
       procs: String(d.procCount),
+      speed: "-",
       top: topSummary(d),
       ...(opts.mode === "full" && d.processes ? { detail: procLines(d.processes, "      ", maxProcs) } : {}),
     })
@@ -185,6 +191,7 @@ export function renderStatsTable(
       ram: formatBytes(p.rssBytes),
       cpu: formatCpu(p.cpuPercent),
       procs: String(p.procCount),
+      speed: "-",
       top: topSummary(p),
       detail: [
         ...p.inFlight.map(f => `      in flight: ${f.label ?? f.sessionId ?? "?"} (${f.cwd})`),
@@ -194,6 +201,9 @@ export function renderStatsTable(
   }
 
   const all = [...lines, ...buckets]
+  // OUT/S earns its width only when some session row carries a measured
+  // generation rate: a column of dashes is noise on an untimed daemon.
+  const showSpeed = lines.some(l => l.speed !== "-")
   const totalLabel = report.scoped ? "(your sessions)" : "(sessions + daemon + provisioning)"
   const w = {
     id: Math.max(...all.map(l => l.id.length), 2),
@@ -203,15 +213,20 @@ export function renderStatsTable(
     ram: Math.max(...all.map(l => l.ram.length), 3, formatBytes(report.totals.rssBytes).length),
     cpu: Math.max(...all.map(l => l.cpu.length), 3, formatCpu(report.totals.cpuPercent).length),
     procs: Math.max(...all.map(l => l.procs.length), 5),
+    speed: showSpeed ? Math.max("OUT/S".length, ...all.map(l => l.speed.length)) : 0,
   }
   const fmt = (l: Line): string =>
     `${pad(l.id, w.id)}  ${pad(clip(l.label, w.label), w.label)}  ${pad(l.kind, w.kind)}  ${pad(l.status, w.status)}  ` +
-    `${padL(l.ram, w.ram)}  ${padL(l.cpu, w.cpu)}  ${padL(l.procs, w.procs)}  ${l.top}`.trimEnd()
+    `${padL(l.ram, w.ram)}  ${padL(l.cpu, w.cpu)}  ${padL(l.procs, w.procs)}  ` +
+    (showSpeed ? `${padL(l.speed, w.speed)}  ` : "") +
+    l.top.trimEnd()
 
   out.push(
     dim(
       `${pad("ID", w.id)}  ${pad("LABEL", w.label)}  ${pad("KIND", w.kind)}  ${pad("STATUS", w.status)}  ` +
-        `${padL("RAM", w.ram)}  ${padL("CPU", w.cpu)}  ${padL("PROCS", w.procs)}  TOP`,
+        `${padL("RAM", w.ram)}  ${padL("CPU", w.cpu)}  ${padL("PROCS", w.procs)}  ` +
+        (showSpeed ? `${padL("OUT/S", w.speed)}  ` : "") +
+        "TOP",
     ),
   )
   for (const l of lines) {
@@ -233,6 +248,7 @@ export function renderStatsTable(
       ram: formatBytes(t.rssBytes),
       cpu: formatCpu(t.cpuPercent),
       procs: String(t.procCount),
+      speed: "-",
       top: "",
     }),
   )

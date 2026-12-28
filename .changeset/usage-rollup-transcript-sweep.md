@@ -1,0 +1,5 @@
+---
+"@agentproto/runtime": patch
+---
+
+A windowed `usage_rollup` (the MCP tool and `GET /usage/rollup`) reused nothing across calls: it listed the session base directory and `stat`-ed every session's `events.jsonl` again on each call, which on a store with six figures of session directories is the dominant cost — a dashboard polls the rollup far more often than a session appends a usage snapshot. The swept mtimes are now kept for `COLD_TTL_MS` (30 s, the budget `coldSessionRows` already applies to the disk-only half), so a call inside that window reads no directory at all. A live session the sweep has never seen (started after the last sweep) is still `stat`-ed directly, so a new session never disappears for a TTL, and a session-scoped caller (`onlyIds`, the supervisor's cost gate) keeps the targeted read. Same numbers: the rollup is identical before and after on the same data. Measured on a 101 262-directory store, second call after the first: 24 h 1 217/1 026 ms → 445/434 ms, 7 d 1 233/1 205 ms → 574/594 ms. The first call of a process is unchanged — it fills the sweep.

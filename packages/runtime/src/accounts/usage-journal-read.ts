@@ -1,0 +1,284 @@
+/**
+ * Reader for the local usage journal (see `usage-journal.ts`).
+ *
+ * Reads the append-only `records-<YYYY-MM-DD>.jsonl` day files under the
+ * agentproto home, validates each line, deduplicates by `eventId` (a
+ * re-read or an imported replay never counts twice) and groups the records
+ * into per-session snapshot lists shaped like the transcript reader's
+ * `UsageSnapshotRecord` output, so the pure rollup reducer consumes either
+ * source unchanged.
+ *
+ * A parsed day file is cached by its live stat identity: an unchanged file is
+ * not re-read, a replaced or rewritten file is re-parsed from zero. A missing
+ * or unreadable journal simply yields no sessions, which lets the collector
+ * fall back to the transcripts.
+ *
+ * Two record versions are read: the current one (`USAGE_JOURNAL_SCHEMA`), whose
+ * money is the exact double re-encoded (see `decimalString`), and the first one
+ * (`USAGE_JOURNAL_SCHEMA_V1`), whose twelve-decimal money cannot reproduce the
+ * transcript's last digits. A session holding any v1 record is reported
+ * `exact: false`, and the collector keeps its transcript: serving it would move
+ * the totals.
+ *
+ * The reader deliberately does NOT map `account` to `profileRef`: a journal
+ * record's `account` is the descriptor's `accessProfile.profileRef` OR its
+ * `accessSlot` name, and the two are not interchangeable. Attribution comes
+ * from the descriptor/index sidecar; a session with neither keeps no
+ * `profileRef`, matching the transcript path.
+ */
+
+import { readFile, readdir, stat } from "node:fs/promises"
+import { join } from "node:path"
+
+import { usageJournalDir, USAGE_JOURNAL_SCHEMA, USAGE_JOURNAL_SCHEMA_V1 } from "./usage-journal.js"
+import type { UsageSnapshotRecord } from "./usage-rollup.js"
+
+const JOURNAL_FILE_RE = /^records-\d{4}-\d{2}-\d{2}\.jsonl$/
+
+interface ParsedJournalRecord {
+  eventId: string
+  sessionId: string
+  ts: string
+  tsMs: number
+  harness?: string
+  /** `false` for a v1 record: money was written at twelve decimals, so its
+   *  amounts are not the exact doubles the transcript holds. */
+  exact: boolean
+  snapshot: UsageSnapshotRecord
+}
+
+interface CachedJournalFile {
+  key: string
+  records: ParsedJournalRecord[]
+  /** Non-empty lines that did not parse into a record. */
+  skipped: number
+}
+
+/** What one day file yielded: its records, and whether it could be trusted. */
+interface DayFileRead {
+  records: ParsedJournalRecord[]
+  /** Non-empty lines that did not parse — a torn line from a killed write. */
+  skipped: number
+  /** The file exists but could not be read (EACCES, EIO). */
+  unreadable: boolean
+}
+
+const fileCache = new Map<string, CachedJournalFile>()
+
+/** Drop the parsed-file cache. Tests, and a caller that just rewrote the store. */
+export function resetUsageJournalReadCache(): void {
+  fileCache.clear()
+}
+
+/** One session as the journal knows it, before descriptor attribution is
+ *  joined for the session-type dimension. */
+export interface UsageJournalSession {
+  sessionId: string
+  harness?: string
+  /** All valid records for the session in journal order. */
+  snapshots: UsageSnapshotRecord[]
+  /** Timestamp of the newest snapshot, or 0 when there is none. */
+  latestTsMs: number
+  /** Timestamp of the OLDEST snapshot, or 0 when there is none. A rollup window
+   *  that starts strictly after it has the session's pre-window baseline here,
+   *  so its transcript does not have to be read. */
+  firstTsMs: number
+  /** Every record of this session was written by the CURRENT schema version, so
+   *  its amounts are the exact doubles the transcript holds and every counter
+   *  the writer mirrors is projected. A session holding one v1 record is not
+   *  exact: reading it would move the totals, so its transcript stays the
+   *  source. */
+  exact: boolean
+}
+
+/** The journal as a whole: its sessions, and how far back it provably reaches. */
+export interface UsageJournalRead {
+  sessions: Map<string, UsageJournalSession>
+  /** Timestamp of the OLDEST record in the whole journal, or 0 when it holds
+   *  none. A session that STARTED at or after this instant began while the
+   *  journal was already recording, so the journal saw its first snapshot. */
+  startMs: number
+  /** Non-empty lines that did not parse: a write the process never finished. */
+  skipped: number
+  /** Day files that exist but could not be read. */
+  unreadable: number
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function decimalNumber(value: unknown): number | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined
+  if (typeof value === "string" && value.trim() === "") return undefined
+  const n = Number(value)
+  return Number.isFinite(n) ? n : undefined
+}
+
+function isBilling(value: unknown): value is "subscription" | "api-key" | "free" | "unknown" {
+  return value === "subscription" || value === "api-key" || value === "free" || value === "unknown"
+}
+
+function isSource(value: unknown): value is UsageSnapshotRecord["source"] {
+  return value === "adapter" || value === "computed" || value === "no-pricing" || value === "none"
+}
+
+function parseJournalLine(line: string): ParsedJournalRecord | undefined {
+  const trimmed = line.trim()
+  if (!trimmed) return undefined
+  let raw: unknown
+  try {
+    raw = JSON.parse(trimmed)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(raw)) return undefined
+  if (raw.schema !== USAGE_JOURNAL_SCHEMA && raw.schema !== USAGE_JOURNAL_SCHEMA_V1) return undefined
+  if (typeof raw.eventId !== "string" || raw.eventId === "") return undefined
+  if (typeof raw.sessionId !== "string" || raw.sessionId === "") return undefined
+  if (typeof raw.ts !== "string") return undefined
+  const tsMs = Date.parse(raw.ts)
+  if (Number.isNaN(tsMs)) return undefined
+  if (!isSource(raw.source) || !isRecord(raw.usage)) return undefined
+
+  const usage = raw.usage
+  const snapshot: UsageSnapshotRecord = { ts: raw.ts, source: raw.source }
+  const costUsd = decimalNumber(usage.costUsd)
+  if (costUsd !== undefined) snapshot.costUsd = costUsd
+  const paidCostUsd = decimalNumber(usage.paidCostUsd)
+  if (paidCostUsd !== undefined) snapshot.paidCostUsd = paidCostUsd
+  // Every cumulative counter `usage-journal.ts` writes, so a journal record
+  // projects to the same shape a transcript line does. A field the writer did
+  // not store stays ABSENT here, exactly as it reads in the transcript.
+  const numericFields = [
+    "tokensIn",
+    "tokensOut",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "reasoningTokens",
+    "textTokens",
+    "genWallTokens",
+    "genWallMs",
+    "textWallTokens",
+    "textWallMs",
+    "reasoningWallTokens",
+    "reasoningWallMs",
+    "turns",
+    "toolCalls",
+    "durationMs",
+    "contextSize",
+    "contextUsed",
+  ] as const satisfies readonly (keyof UsageSnapshotRecord)[]
+  for (const key of numericFields) {
+    const value = finiteNumber(usage[key])
+    if (value !== undefined) snapshot[key] = value
+  }
+  if (typeof usage.outputIncludesReasoning === "boolean") {
+    snapshot.outputIncludesReasoning = usage.outputIncludesReasoning
+  }
+  if (typeof raw.model === "string") snapshot.model = raw.model
+  if (isBilling(raw.billing)) snapshot.billing = raw.billing
+
+  return {
+    eventId: raw.eventId,
+    sessionId: raw.sessionId,
+    ts: raw.ts,
+    tsMs,
+    exact: raw.schema === USAGE_JOURNAL_SCHEMA,
+    ...(typeof raw.harness === "string" ? { harness: raw.harness } : {}),
+    snapshot,
+  }
+}
+
+async function readDayFile(path: string): Promise<DayFileRead> {
+  let info
+  try {
+    info = await stat(path)
+  } catch (error) {
+    fileCache.delete(path)
+    // A day file that is not there is not a problem; one that is there and
+    // cannot be stat'ed is.
+    return { records: [], skipped: 0, unreadable: (error as NodeJS.ErrnoException).code !== "ENOENT" }
+  }
+  const key = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+  const cached = fileCache.get(path)
+  if (cached?.key === key) return { records: cached.records, skipped: cached.skipped, unreadable: false }
+  try {
+    const raw = await readFile(path, "utf8")
+    const records: ParsedJournalRecord[] = []
+    let skipped = 0
+    for (const line of raw.split("\n")) {
+      if (line.trim() === "") continue
+      const parsed = parseJournalLine(line)
+      if (parsed) records.push(parsed)
+      // A line the writer started and never finished (killed mid-append) parses
+      // into nothing. Skipping it silently would hide a lost record behind a
+      // completeness claim, so it is counted and the claim falls.
+      else skipped += 1
+    }
+    fileCache.set(path, { key, records, skipped })
+    return { records, skipped, unreadable: false }
+  } catch {
+    fileCache.delete(path)
+    return { records: [], skipped: 0, unreadable: true }
+  }
+}
+
+function isJournalFile(name: string): boolean {
+  return JOURNAL_FILE_RE.test(name)
+}
+
+/** Read and group every valid journal record by session. Never throws: a
+ *  missing directory is an empty journal, a malformed line is skipped. */
+export async function readUsageJournalSessions(
+  dir: string = usageJournalDir(),
+): Promise<UsageJournalRead> {
+  let names: string[]
+  try {
+    names = (await readdir(dir)).filter(isJournalFile).sort()
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT"
+    return { sessions: new Map(), startMs: 0, skipped: 0, unreadable: missing ? 0 : 1 }
+  }
+  // One record per `eventId`, and the LAST write wins. A journal-ahead record
+  // (the process died between the append and the transcript line) and the
+  // transcript's next snapshot can share an `eventId`, because a restart
+  // re-derives the next sequence number from the file and reuses it. Both are
+  // real writes; the later one is the cumulative reading the transcript
+  // actually holds and it already contains the earlier spend, so keeping it —
+  // rather than the orphan — is what keeps a journal-served total equal to the
+  // transcript's instead of below it. Records stay in write order: the survivor
+  // sits where its last write happened.
+  const byEventId = new Map<string, ParsedJournalRecord>()
+  let skipped = 0
+  let unreadable = 0
+  for (const name of names) {
+    const read = await readDayFile(join(dir, name))
+    skipped += read.skipped
+    if (read.unreadable) unreadable += 1
+    for (const record of read.records) {
+      byEventId.delete(record.eventId)
+      byEventId.set(record.eventId, record)
+    }
+  }
+  const sessions = new Map<string, UsageJournalSession>()
+  let startMs = 0
+  for (const record of byEventId.values()) {
+    if (startMs === 0 || record.tsMs < startMs) startMs = record.tsMs
+    let session = sessions.get(record.sessionId)
+    if (!session) {
+      session = { sessionId: record.sessionId, snapshots: [], latestTsMs: 0, firstTsMs: 0, exact: true }
+      sessions.set(record.sessionId, session)
+    }
+    session.snapshots.push(record.snapshot)
+    if (record.tsMs > session.latestTsMs) session.latestTsMs = record.tsMs
+    if (session.firstTsMs === 0 || record.tsMs < session.firstTsMs) session.firstTsMs = record.tsMs
+    if (!record.exact) session.exact = false
+    if (record.harness !== undefined) session.harness = record.harness
+  }
+  return { sessions, startMs, skipped, unreadable }
+}

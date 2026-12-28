@@ -1,19 +1,20 @@
 # `agentproto doctor`
 
 ```text
-agentproto doctor [--json] [--only <step>...] [--skip <step>...]
+agentproto doctor [--json] [--fix] [--only <step>...] [--skip <step>...]
 ```
 
 Read-only health check of an agentproto install. Walks the onboarding
-checklist, prints one line per check with the exact command that fixes it,
-and changes nothing: no file writes, no process starts, no prompts.
+checklist and prints one line per check with the exact command that fixes it.
+It writes nothing, starts no process and asks no prompt unless `--fix` is
+passed.
 
 | Step | Required | Checks |
 |------|----------|--------|
-| `preflight` | yes | Node.js ≥ 20.9.0 · OS (darwin/linux) · CLI version vs npm latest · `~/.agentproto` writable |
+| `preflight` | yes | Node.js ≥ 22.19.0 · OS (darwin/linux) · CLI version vs npm latest · `~/.agentproto` writable |
 | `workspace` | yes | At least one registered workspace · cwd inside one |
 | `daemon` | yes | `/health` on the configured port (version + uptime, vs this CLI) · macOS: launchd plist installed + loaded, plist PATH fresh vs your login shell · Node/adapter mismatch: when the daemon's Node binary (from `/health` `info.node`) differs from this CLI's Node, checks which catalog adapters resolve under the CLI's Node but not the daemon's — warns with the exact `npm i -g @agentproto/adapter-<slug> …` reinstall command |
-| `agents` | yes | Each catalog adapter: package resolvable + its `version_check` presence probe passes. At least one needed |
+| `agents` | yes | Each catalog adapter: package resolvable + its `version_check` presence probe passes. With none installed: warns with `agentproto install opencode` (a next step, not a failure) |
 | `connect-machines` | no | Paired device count (`~/.agentproto/pairings.json`). Warns if no devices are paired and prints the exact pairing commands for the chosen direction (pilot vs be piloted) |
 | `auth` | no | Auth profiles (count, enabled) · credentials `auth discover` finds that aren't imported yet |
 | `clients` | no | Each detected coding client: agentproto MCP server still present in its config, pinned URL matches the daemon port |
@@ -22,6 +23,7 @@ and changes nothing: no file writes, no process starts, no prompts.
 | `skills` | no | Each skill-capable adapter: agentproto skill pack installed and current |
 | `apps` | no | Public app catalog: available and installed versions, update availability, and whether an installed app under a replaced id has a successor entry; skipped when the catalog is unavailable |
 | `local-models` ("Inference endpoints") | no | Each named LLM-gateway endpoint (`~/.agentproto/llm-endpoints.json`, plus `forge` if `FORGE_BASE_URL` is set) answers `GET <baseUrl>/models`; for a reachable one, its connector's own model listing (load state, context size) |
+| `hooks` | no | Claude Code hook configuration (pre-compact checkpoint, command guard) and whether the hook commands resolve in the login-shell PATH |
 
 Secrets are never read into the report — `auth` lists only origin, endpoint
 and method.
@@ -30,6 +32,7 @@ and method.
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--fix` | `false` | Set `"crossSessionInbound": "accept"` in `~/.claude/settings.json` so a Claude Code `bypassPermissions` session accepts messages from other sessions (backs the file up first, keeps every other key, prints the diff); also prints, without writing it, the hook-PATH diff when the `agentproto hook` commands do not resolve in the login-shell PATH. |
 | `--json` | `false` | Print `{ version, platform, steps, summary }` instead of the human report. Attach it to bug reports. |
 | `--only <step>` | *(all)* | Run only this step; repeatable. |
 | `--skip <step>` | *(none)* | Skip this step; repeatable. |

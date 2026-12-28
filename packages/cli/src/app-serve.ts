@@ -1016,11 +1016,13 @@ function htmlRepresentation(html: string): EncodedRepresentation {
  * text lands the bridge inside that JS string instead of the document head,
  * breaking the page. Mirrors `injectAfterStructuralTag` in
  * `packages/runtime/src/apps/ui-apps.ts`, which the daemon's own
- * `/apps/:appId/ui` route already relies on for the same reason.
+ * `/apps/:appId/ui` route already relies on for the same reason. The tag
+ * name must be followed by a space or `>`, so `<header>` is not taken for
+ * `<head>`.
  */
 export function injectBridge(html: string, bridgeScript: string): string {
   for (const tag of ["head", "body", "html"]) {
-    const match = html.match(new RegExp(`<${tag}[^>]*>`, "i"))
+    const match = html.match(new RegExp(`<${tag}(?:\\s[^>]*)?/?>`, "i"))
     if (match?.index !== undefined) {
       const insertAt = match.index + match[0].length
       return html.slice(0, insertAt) + bridgeScript + html.slice(insertAt)

@@ -109,6 +109,7 @@ Usage:
                        freshness + safe upgrades of the agent CLI the adapter
                        spawns (the harness) — see agentproto harness --help
   agentproto setup     [--yes] [--dry-run] [--json] [--only <step>...] [--skip <step>...]
+                       [--install-agent <slug>...]
                                            onboarding wizard: zero to a working install
   agentproto setup     <slug> [--force] [--dry-run] [--only <stepId>...]
   agentproto run       <slug> [--cwd <dir>] [--prompt <text>] [--resume <session-id>]
@@ -123,10 +124,10 @@ Usage:
   agentproto workspace <add|list|remove|use|remote|check> [args]
                        check <dir>: AIP-34 workspace/v2 tree verifier
   agentproto sessions  [--watch] [--attach <id-or-name>] [--json]
-  agentproto sessions  start <adapter> [--cwd <dir>] [--workspace <slug>]
+  agentproto sessions  start <adapter> [--cwd <dir>] [--workspace <slug|path>]
                                        [--prompt <text>] [--label <text>] [--attach]
                                        [--hold-permissions]
-  agentproto sessions  terminal -- <argv...> [--cwd <dir>] [--workspace <slug>]
+  agentproto sessions  terminal -- <argv...> [--cwd <dir>] [--workspace <slug|path>]
                                              [--name <slug>] [--label <text>]
                                              [--cols <n>] [--rows <n>] [--attach]
   agentproto sessions  mirror <id-or-name>   read-only tail (Ctrl-C to exit)

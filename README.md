@@ -3,6 +3,17 @@
 **Open-source runtime that runs and supervises coding agents, locally or in
 cloud sandboxes.**
 
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh \
+  | bash -s -- --min-node 22.19 \
+  && export PATH="$HOME/.agentproto/bin:$HOME/.agentproto/npm/bin:$PATH" \
+  && agentproto setup
+```
+
+The full walkthrough, with the manual steps and other clients, is at <https://agentproto.sh/start>.
+
 agentproto is a local daemon plus a CLI. It starts coding agents such as Claude
 Code, Codex and opencode as background sessions, lists them in one place, and
 lets you attach a check (your tests, or a reviewer agent) that runs when an
@@ -42,23 +53,20 @@ TypeScript runtime that loads and runs them and projects them into hosts (CLI,
 HTTP, MCP, Mastra, Vercel AI SDK). Most of the specs beyond the daemon are
 early; see "What's live vs. roadmap" below.
 
-> **Status: 1.x, APIs stabilising.** Expect minor breaking changes between
+> **Status: 2.x, APIs stabilising.** Expect minor breaking changes between
 > releases.
 
 ## Quick start
 
-On a machine with nothing installed (macOS or Linux, no Homebrew or sudo
-needed; on Windows use [`install.ps1`](./scripts/bootstrap/install.ps1)):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
-```
+The [Install](#install) command above bootstraps a machine with nothing
+installed on macOS or Linux (no Homebrew or sudo needed); on Windows use
+[`install.ps1`](./scripts/bootstrap/install.ps1).
 
 The [getting started guide](./docs/cli/getting-started.md) goes on from there,
 including a [first session on a free model](./docs/cli/getting-started.md#try-it-for-free),
 with no account.
 
-With npm instead, you need Node.js 20.9 or newer. `agentproto install <harness>`
+With npm instead, you need Node.js 22.19 or newer. `agentproto install <harness>`
 installs that harness's CLI when missing — `claude-code` when `claude` is
 absent, `opencode` at the version its adapter pins — then the agentproto
 adapter and its ACP bridge; when run interactively it offers to sign you in.
@@ -105,7 +113,7 @@ agentproto sessions --watch
 step, the other credential options (a `claude setup-token` token, an auth
 profile), and what to do with the messages you may see on the way.
 
-Tested on a clean HOME and npm prefix with `@agentproto/cli` 1.42.0 from
+Last tested on a clean HOME and npm prefix with `@agentproto/cli` 1.42.0 from
 npm (macOS arm64, Node 24): `npm i -g`, `agentproto install claude-code`,
 `agentproto serve`, `agentproto doctor` and `agentproto sessions terminal`.
 A first turn with a model was not replayed (no credential on the test
@@ -147,7 +155,7 @@ This repo ships two very different things under one name:
   surface on the daemon itself. Adapters: Claude Code, Codex and opencode are
   the ones used and tested hands-on; the other adapters in `adapters/` are of
   varying maturity.
-- **Tier 2 — the wider AIP spec family:** 72 numbered specs live in
+- **Tier 2 — the wider AIP spec family:** the numbered AIP specs live in
   [agentproto/agentproto](https://github.com/agentproto/agentproto). Most
   reference-implementation packages beyond Tier 1 are `0.1.0-alpha`
   scaffolding — real schemas, real intent, not yet operational software.

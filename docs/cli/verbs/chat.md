@@ -1,9 +1,9 @@
 # `agentproto chat` / `agentproto chat-tui`
 
 ```text
-agentproto chat      <adapter> [--model <id>] [--cwd <dir>] [--workspace <slug>]
+agentproto chat      <adapter> [--model <id>] [--cwd <dir>] [--workspace <slug|path>]
                                 [--label <text>] [--keep] [--no-color]
-agentproto chat-tui  <adapter> [--model <id>] [--cwd <dir>] [--workspace <slug>]
+agentproto chat-tui  <adapter> [--model <id>] [--cwd <dir>] [--workspace <slug|path>]
                                 [--label <text>] [--system <text>] [--keep]
 ```
 
@@ -29,7 +29,7 @@ spawned fresh and killed on exit (`/exit`, `/quit`, or Ctrl-C). Pass
 |------|---------|-------------|
 | `--model <id>` | adapter default | Model id (`provider/model`). |
 | `--cwd <dir>` | `process.cwd()` | Working directory for the session. |
-| `--workspace <slug>` | — | Registered workspace to bind to. |
+| `--workspace <slug\|path>` | — | Registered workspace slug, or a path inside one. |
 | `--label <text>` | `"chat"` | UI label for the session. |
 | `--keep` | `false` | Don't kill the session on exit. |
 | `--no-color` | `false` | Strip ANSI from output. |

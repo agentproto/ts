@@ -86,6 +86,123 @@ describe("createAcpClient — turn-idle watchdog", () => {
     expect(done2).toBe(true)
   })
 
+  it("closes as completed when final assistant text was produced and no tool call is open", async () => {
+    mockPrompt.mockReturnValueOnce(new Promise(() => {})) // adapter never resolves session/prompt
+    const client = await createAcpClient({ ...fakeStreams(), turnIdleTimeoutMs: 60_000 })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const handlers = capturedHandlersFactory!()
+
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    const text = iter.next()
+    await handlers.sessionUpdate({
+      sessionId: "sess-watchdog",
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "All done." } },
+    })
+    expect((await text).value).toMatchObject({ kind: "text-delta", text: "All done." })
+
+    // A usage frame after the final text is metadata, not new work.
+    const usage = iter.next()
+    await handlers.sessionUpdate({
+      sessionId: "sess-watchdog",
+      update: { sessionUpdate: "usage_update", tokensIn: 10, tokensOut: 2 },
+    })
+    expect((await usage).value).toMatchObject({ kind: "usage_update" })
+
+    const next = iter.next()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect((await next).value).toEqual({ kind: "turn-end", sessionId: "sess-watchdog", reason: "completed" })
+  })
+
+  it("keeps watchdog-timeout when final text was followed by an open tool call", async () => {
+    mockPrompt.mockReturnValueOnce(new Promise(() => {}))
+    const client = await createAcpClient({ ...fakeStreams(), turnIdleTimeoutMs: 60_000 })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const handlers = capturedHandlersFactory!()
+
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    const first = iter.next()
+    await handlers.sessionUpdate({
+      sessionId: "sess-watchdog",
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checking." } },
+    })
+    await first
+    const second = iter.next()
+    await handlers.sessionUpdate({
+      sessionId: "sess-watchdog",
+      update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Bash" },
+    })
+    expect((await second).value).toMatchObject({ kind: "tool-call", toolCallId: "t1" })
+
+    const next = iter.next()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect((await next).value).toEqual({ kind: "turn-end", sessionId: "sess-watchdog", reason: "watchdog-timeout" })
+  })
+
+  it("keeps watchdog-timeout when the last work frame was a tool result, not assistant text", async () => {
+    mockPrompt.mockReturnValueOnce(new Promise(() => {}))
+    const client = await createAcpClient({ ...fakeStreams(), turnIdleTimeoutMs: 60_000 })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const handlers = capturedHandlersFactory!()
+
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    for (const update of [
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Narration." } },
+      { sessionUpdate: "tool_call", toolCallId: "t1", title: "Bash" },
+      { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" },
+    ]) {
+      const event = iter.next()
+      await handlers.sessionUpdate({ sessionId: "sess-watchdog", update })
+      await event
+    }
+    const next = iter.next()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect((await next).value).toEqual({ kind: "turn-end", sessionId: "sess-watchdog", reason: "watchdog-timeout" })
+  })
+
+  it("closes as completed when a tool result is followed by final assistant text", async () => {
+    mockPrompt.mockReturnValueOnce(new Promise(() => {}))
+    const client = await createAcpClient({ ...fakeStreams(), turnIdleTimeoutMs: 60_000 })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const handlers = capturedHandlersFactory!()
+
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    for (const update of [
+      { sessionUpdate: "tool_call", toolCallId: "t1", title: "Bash" },
+      { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Finished." } },
+    ]) {
+      const event = iter.next()
+      await handlers.sessionUpdate({ sessionId: "sess-watchdog", update })
+      await event
+    }
+    const next = iter.next()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect((await next).value).toEqual({ kind: "turn-end", sessionId: "sess-watchdog", reason: "completed" })
+  })
+
+  it("keeps watchdog-timeout when a steered user message arrives after the text and is never answered", async () => {
+    mockPrompt.mockReturnValueOnce(new Promise(() => {}))
+    const client = await createAcpClient({ ...fakeStreams(), turnIdleTimeoutMs: 60_000 })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const handlers = capturedHandlersFactory!()
+
+    const iter = session.prompt({ messages: [{ type: "text", text: "go" }] })[Symbol.asyncIterator]()
+    const first = iter.next()
+    await handlers.sessionUpdate({
+      sessionId: "sess-watchdog",
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done so far." } },
+    })
+    await first
+    // A steered user message maps to no StreamEvent but still needs an answer.
+    await handlers.sessionUpdate({
+      sessionId: "sess-watchdog",
+      update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "one more thing" } },
+    })
+    const next = iter.next()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect((await next).value).toEqual({ kind: "turn-end", sessionId: "sess-watchdog", reason: "watchdog-timeout" })
+  })
+
   it("does NOT fire when activity pulses arrive at intervals shorter than the timeout, even though total turn duration exceeds it", async () => {
     mockPrompt.mockReturnValueOnce(new Promise(() => {})) // never resolves
     const client = await createAcpClient({ ...fakeStreams(), turnIdleTimeoutMs: 1_000 })

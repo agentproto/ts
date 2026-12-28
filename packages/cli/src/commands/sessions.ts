@@ -1,6 +1,6 @@
 /**
  * `agentproto sessions [--watch] [--attach <id>] [--json]`
- * `agentproto sessions start <slug> [--cwd <dir>] [--workspace <slug>]
+ * `agentproto sessions start <slug> [--cwd <dir>] [--workspace <slug|path>]
  *                                    [--prompt <text>] [--label <text>]
  *                                    [--title <text>] [--attach] [--json]`
  * `agentproto sessions stop <id> [--completed] [--outcome <v>] [--reason <text>]
@@ -60,12 +60,14 @@ import {
   httpGetJson,
   httpDelete,
   humaniseDelta,
+  describeSessionSpeed,
   type DaemonEndpoint,
   describeDaemonError,
   DAEMON_ENTRY_PATH,
   daemonEntryPathFor,
 } from "./_daemon-helpers.js"
 import { harnessFlag } from "../util/harness-flag.js"
+import { resolveWorkspaceFlag } from "../util/workspace-arg.js"
 import { waitForPolicy } from "./_policy-wait.js"
 import {
   StatsFlagError,
@@ -125,7 +127,7 @@ import {
   type StoryStepKind,
   type ExportedSession,
 } from "@agentproto/runtime/session-story"
-import type { LabeledProcessStatsReport, SessionDescriptor, SessionReport } from "@agentproto/runtime"
+import type { LabeledProcessStatsReport, SessionDescriptor, SessionReport, SessionSpeed } from "@agentproto/runtime"
 import {
   buildSessionRecap,
   defaultTranscriptBaseDir,
@@ -178,9 +180,16 @@ Usage:
                                never killed. --stats=full (or --stats
                                --verbose) also lists each session's child
                                processes: pid, command, RSS, CPU, elapsed.
-                               CPU is ps's %CPU, kernel-averaged.)
+                               CPU is ps's %CPU, kernel-averaged. A row
+                               carries OUT/S - the measured generation rate -
+                               only when the session's turns were timed.)
+  agentproto sessions show <id-or-name> [--json]
+                              (identity, status, model, paths, the throughput
+                               line - generation / text / reasoning tokens per
+                               second with each rate's coverage - and how much
+                               wall time each of those actually measured.)
   agentproto sessions --attach <id-or-name> [--no-color]
-  agentproto sessions start <adapter> [--cwd <dir>] [--workspace <slug>]
+  agentproto sessions start <adapter> [--cwd <dir>] [--workspace <slug|path>]
                                       [--model <id>] [--auth subscription|api-key]
                                       [--base-url <url>] [--auth-token <token>]
                                       [--options-json <json|@file>]
@@ -200,7 +209,7 @@ Usage:
                                       [--inference-force] [--inference-headroom-pct <n>]
                                       [--no-color]
   agentproto sessions terminal [--preset <name>] [-- <argv...>] [--cwd <dir>]
-                                            [--workspace <slug>] [--slug <slug> (alias: --name)]
+                                            [--workspace <slug|path>] [--slug <slug> (alias: --name)]
                                             [--label <text>] [--cols <n>] [--rows <n>]
                                             [--attach] [--json] [--no-color]
   agentproto sessions export <id-or-name> [--json] [-o|--output <file>]
@@ -1313,6 +1322,16 @@ async function runStart(args: readonly string[]): Promise<number> {
     }
   }
 
+  let workspaceSlug: string | undefined
+  if (values.workspace) {
+    const resolved = await resolveWorkspaceFlag(values.workspace, "sessions start")
+    if (!resolved.ok) {
+      process.stderr.write(resolved.error + "\n")
+      return 2
+    }
+    workspaceSlug = resolved.slug
+  }
+
   const report = await discoverDaemon()
   if (!report.found) {
     printNoDaemonError(report, "agentproto sessions start")
@@ -1336,7 +1355,7 @@ async function runStart(args: readonly string[]): Promise<number> {
   const paired = process.env.AGENTPROTO_PAIR_EXEC === "1"
   if (values.cwd) body.cwd = paired ? values.cwd : resolve(values.cwd)
   else if (!paired && !values.workspace) body.cwd = process.cwd()
-  if (values.workspace) body.workspaceSlug = values.workspace
+  if (workspaceSlug) body.workspaceSlug = workspaceSlug
   if (values.model) body.model = values.model
   // Mode selection only — no --auth-token/--auth-api-key flag. Passing a
   // secret as a bare CLI arg would land in shell history + process listing
@@ -1734,8 +1753,15 @@ async function runShow(args: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto sessions show: ${describeDaemonError(msg)}\n`)
     return 1
   }
+  // The descriptor route does not carry the throughput block (it is derived
+  // from the usage projection), but the text form prints it — so `--json`
+  // attaches it too, and a JSON consumer does not have to call the usage
+  // route itself to read what the human next to them just saw.
+  const usage = await fetchSessionUsage(endpoint.url, desc.id)
   if (values.json) {
-    process.stdout.write(JSON.stringify(desc, null, 2) + "\n")
+    process.stdout.write(
+      JSON.stringify({ ...desc, ...(usage?.speed ? { speed: usage.speed } : {}) }, null, 2) + "\n",
+    )
     return 0
   }
   const name = desc.name ?? desc.label ?? desc.title
@@ -1756,8 +1782,24 @@ async function runShow(args: readonly string[]): Promise<number> {
       : []),
   ]
   process.stdout.write(header.join("\n") + "\n")
+  process.stdout.write(`  speed:    ${describeSessionSpeed(usage?.speed)}\n`)
   if (desc.outcome) process.stdout.write("\n" + formatOutcomeBlock(desc.outcome))
   return 0
+}
+
+/** The daemon's usage projection for one session — the only place the
+ *  throughput block is computed (see `projectSessionSpeed`). Read-only.
+ *  `undefined` when the route is missing (an older daemon) or the read fails:
+ *  a missing speed line must not fail the command that asked for it. */
+async function fetchSessionUsage(
+  baseUrl: string,
+  id: string,
+): Promise<{ speed?: SessionSpeed } | undefined> {
+  try {
+    return await httpGetJson(`${baseUrl}/sessions/${encodeURIComponent(id)}/usage`)
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -2842,6 +2884,16 @@ async function runTerminal(args: readonly string[]): Promise<number> {
     argv = explicitArgv
   }
 
+  let workspaceSlug: string | undefined
+  if (resolvedWorkspace) {
+    const resolved = await resolveWorkspaceFlag(resolvedWorkspace, "sessions terminal")
+    if (!resolved.ok) {
+      process.stderr.write(resolved.error + "\n")
+      return 2
+    }
+    workspaceSlug = resolved.slug
+  }
+
   const report = await discoverDaemon()
   if (!report.found) {
     printNoDaemonError(report, "agentproto sessions terminal")
@@ -2867,7 +2919,7 @@ async function runTerminal(args: readonly string[]): Promise<number> {
           : 24,
   }
   if (resolvedCwd) body.cwd = resolve(resolvedCwd)
-  if (resolvedWorkspace) body.workspaceSlug = resolvedWorkspace
+  if (workspaceSlug) body.workspaceSlug = workspaceSlug
   // `slug` is the handle; `name` is sent too, as the daemon's older spelling of it: a daemon that
   // predates `slug` reads only `name`, and `--name` must keep working against it.
   if (resolvedName) {

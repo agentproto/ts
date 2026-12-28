@@ -34,9 +34,9 @@ function action(actions: SetupAction[], id: string): SetupAction {
 describe("preflight", () => {
   it("old Node stops the wizard with the fix", () => {
     const reason = preflightStep.stopIf?.([
-      { id: "preflight.node", title: "Node.js", status: "broken", detail: "v18 is older", fix: "install Node.js 20.9 or newer" },
+      { id: "preflight.node", title: "Node.js", status: "broken", detail: "v18 is older", fix: "install Node.js 22.19 or newer" },
     ])
-    expect(reason).toContain("install Node.js 20.9 or newer")
+    expect(reason).toContain("install Node.js 22.19 or newer")
   })
 
   it("an outdated CLI offers the update, default no", async () => {
@@ -202,6 +202,24 @@ describe("agents", () => {
 
     const fake = createFakeSetup(fresh)
     expect(await a.apply(fake.io, ["opencode"])).toMatchObject({ ok: true })
+    expect(fake.calls).toEqual(["install opencode"])
+  })
+
+  it("requested harnesses are pre-selected and installed under --yes", async () => {
+    const fresh = createFakeContext({
+      exec: () => ({ code: 1, stdout: "", stderr: "" }),
+      sources: {
+        resolveAdapterHandle: async (slug) => {
+          throw new Error(`agentproto: could not load adapter '${slug}'. Tried '@agentproto/adapter-${slug}'.`)
+        },
+      },
+    })
+    const checks = await agentsStep.detect(fresh)
+    const a = action(await agentsStep.plan!(checks, fresh, new Map(), { installAgents: ["opencode"] }), "agents.install")
+    expect(a.default).toBe(true)
+    expect(a.choices?.filter((c) => c.default).map((c) => c.value)).toEqual(["opencode"])
+    const fake = createFakeSetup(fresh)
+    expect(await a.apply(fake.io, a.choices?.filter((c) => c.default).map((c) => c.value))).toMatchObject({ ok: true })
     expect(fake.calls).toEqual(["install opencode"])
   })
 

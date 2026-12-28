@@ -10,9 +10,19 @@
  * Usage:
  *   agentproto usage rollup --window <5h|7d|30m|2w|P7D|PT5H> [--profile <ref>] [--json]
  *   agentproto usage plan <usage> [--cwd <dir>] [--adapter <slug>] [--json]
+ *   agentproto usage import [--json]
  */
 import { parseArgs } from "node:util"
-import type { UsageBucket, UsageRollup } from "@agentproto/runtime"
+import {
+  defaultTranscriptBaseDir,
+  importUsageJournal,
+  setDefaultSessionsBaseDir,
+  type SessionSpeed,
+  type UsageBucket,
+  type UsageBucketEntry,
+  type UsageRollup,
+} from "@agentproto/runtime"
+import { loadConfig } from "@agentproto/runtime/config"
 import {
   MAX_LOCAL_FREE_AGENTS,
   resolveUsagePlan,
@@ -22,6 +32,7 @@ import {
 } from "@agentproto/usage-presets"
 import {
   discoverDaemon,
+  formatTokensPerSec,
   httpGetJson,
   printNoDaemonError,
 } from "./_daemon-helpers.js"
@@ -30,21 +41,31 @@ const USAGE = `agentproto usage, local spend estimate + usage-named spawn plans
 
 Usage:
   agentproto usage rollup --window <w> [--profile <ref>] [--json]
+  agentproto usage plan <usage> [--cwd <dir>] [--adapter <slug>] [--json]
+  agentproto usage import [--json]
 
   --window <w>    required — rolling window: shorthand <int><s|m|h|d|w>
                   (e.g. 5h, 7d, 30m, 2w) or ISO-8601 (P7D, PT5H, P1DT12H)
   --profile <ref> optional — filter to a single auth profile by profileRef
-  --json          optional — print the raw rollup JSON
+  --json          optional — print the raw JSON
 
 Aggregated from the daemon's durable per-session usage_snapshot records.
 basis is always "local-estimate" — what agentproto priced locally, NOT the
 provider's bill. Tokens for un-priced models are surfaced separately as
 "unpriced", never as a fabricated $0.
 
+usage import reads existing session transcripts and appends their usage
+snapshots to the local usage journal. It is replayable: records already in
+the journal (matched by eventId) are skipped, and no transcript or journal
+line is rewritten. It works offline and refuses while a daemon is running,
+because the journal has one writer.
+
 Examples:
   agentproto usage rollup --window 7d
   agentproto usage rollup --window 5h --profile claude-max
   agentproto usage rollup --window P1DT12H --json
+  agentproto usage import
+  agentproto usage import --json
 
 Usage-named spawn plans (the caller names the WORK, never the model or
 the execution place, @agentproto/usage-presets declares them):
@@ -93,15 +114,71 @@ export async function runUsage(argv: readonly string[]): Promise<number> {
   const sub = argv[0]
   if (sub === "rollup") return runRollup(argv.slice(1))
   if (sub === "plan") return runPlan(argv.slice(1))
+  if (sub === "import") return runImport(argv.slice(1))
 
   if (!sub) {
     process.stderr.write("agentproto usage: missing subcommand\n\n" + USAGE)
     return 2
   }
   process.stderr.write(
-    `agentproto usage: unknown subcommand "${sub}"\n  Known: rollup, plan\n`,
+    `agentproto usage: unknown subcommand "${sub}"\n  Known: rollup, plan, import\n`,
   )
   return 2
+}
+
+async function runImport(argv: readonly string[]): Promise<number> {
+  const json = argv.includes("--json")
+  const unknown = argv.find(arg => arg !== "--json")
+  if (unknown) {
+    process.stderr.write(`agentproto usage import: unknown argument "${unknown}"\n`)
+    return 2
+  }
+  const daemon = await discoverDaemon()
+  if (daemon.found) {
+    const message =
+      "a daemon is running; stop it first so the usage journal keeps a single writer"
+    if (json) process.stdout.write(JSON.stringify({ error: "daemon_running", message }, null, 2) + "\n")
+    else process.stderr.write(`agentproto usage import: ${message}\n`)
+    return 1
+  }
+  const cfg = await loadConfig().catch(() => undefined)
+  setDefaultSessionsBaseDir(cfg?.sessions?.eventsDir)
+  let result
+  try {
+    result = await importUsageJournal({ transcriptBaseDir: defaultTranscriptBaseDir() })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (json) {
+      process.stdout.write(JSON.stringify({ error: message, imported: 0, failed: 1 }, null, 2) + "\n")
+    } else {
+      process.stderr.write(`agentproto usage import: ${message}\n`)
+    }
+    return 1
+  }
+  if (json) {
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n")
+  } else {
+    process.stdout.write(
+      `usage import: ${result.imported} imported, ${result.alreadyPresent} already present, ` +
+        `${result.failed} failed, ${result.invalid} invalid ` +
+        `(${result.snapshotsFound} snapshots in ${result.sessionsScanned} sessions)\n`,
+    )
+    if (result.unreadable > 0 || result.diverged > 0) {
+      // The journal was NOT called complete, and saying so is the point of the
+      // command: an operator who asked for a full import must learn why it is
+      // not one, and that rollups keep reading transcripts.
+      process.stdout.write(
+        `usage import: not marked complete — ` +
+          // "source" covers both a transcript that could not be read and a
+          // sessions directory that could not even be listed.
+          `${result.unreadable} transcript source(s) unreadable, ` +
+          `${result.diverged} snapshot(s) the journal cannot represent\n`,
+      )
+    }
+  }
+  // An unreadable transcript or an unrepresentable snapshot means the store was
+  // not fully journaled: same exit status as a failed append.
+  return result.failed > 0 || result.unreadable > 0 || result.diverged > 0 ? 1 : 0
 }
 
 function flagValue(argv: readonly string[], flag: string): string | undefined {
@@ -157,8 +234,28 @@ function usd(n: number): string {
   return `$${n.toFixed(4)}`
 }
 
-function bucketLine(b: UsageBucket): string {
-  return `${usd(b.spentUsd)} · ${b.tokensIn} in / ${b.tokensOut} out tok · ${b.unpricedTokens} unpriced tok`
+/**
+ * The throughput segment of a bucket line: generation, text and reasoning rates
+ * over the window, each `n.d.` when nothing was measured — a missing rate is
+ * not a slow one — with the coverage that says how much of the matching token
+ * count each rate was measured over (same wording as `sessions show`, so the
+ * two can be read side by side). Empty for a bucket whose sessions were never
+ * timed, so a rollup of pre-timing sessions reads exactly as it did before.
+ */
+export function speedSegment(speed: SessionSpeed | undefined): string {
+  if (speed === undefined) return ""
+  const rate = (n: number | undefined): string => (n === undefined ? "n.d." : formatTokensPerSec(n))
+  const coverage = (c: number | undefined): string =>
+    c === undefined ? "" : ` (${Math.round(c * 100)}% covered)`
+  return (
+    ` · ${rate(speed.outputTokensPerSec)} out/s` +
+    ` · ${rate(speed.textTokensPerSec)} text/s${coverage(speed.textCoverage)}` +
+    ` · ${rate(speed.reasoningTokensPerSec)} reas/s${coverage(speed.reasoningCoverage)}`
+  )
+}
+
+function bucketLine(b: UsageBucketEntry): string {
+  return `${usd(b.spentUsd)} · ${b.tokensIn} in / ${b.tokensOut} out tok · ${b.unpricedTokens} unpriced tok` + speedSegment(b.speed)
 }
 
 function printHuman(rollup: UsageRollup): void {
@@ -173,7 +270,7 @@ function printHuman(rollup: UsageRollup): void {
   // the newest axes (`byType`), so an absent array must print nothing rather
   // than throw on `.length`. Every axis goes through here, so all of them are
   // covered by the same guard.
-  const section = <T extends UsageBucket>(
+  const section = <T extends UsageBucketEntry>(
     title: string,
     rows: T[] | undefined,
     label: (row: T) => string,

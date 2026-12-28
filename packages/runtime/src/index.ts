@@ -228,6 +228,7 @@ import { appToolTimeoutResolver } from "./apps/tool-timeout.js"
 import { createAppEventRouter } from "./apps/events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
 import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
+import { setUsageJournalFsync } from "./accounts/usage-journal.js"
 import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
 import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
 import {
@@ -265,6 +266,7 @@ import {
 import { registerGithubDeliveryModule } from "@agentproto/delivery-github"
 import { createSessionFollowStore } from "./orchestration/session-follow-store.js"
 import { wireSessionFollow } from "./orchestration/session-follow.js"
+import { followSilentTurnsFromConfigFile } from "./config/follow-config-schema.js"
 import {
   defaultFollowTriageConfig,
   resolveFollowTriageConfig,
@@ -505,7 +507,6 @@ import {
   pruneOrchestratorScopesOnBoot,
   type OrchestratorScope,
 } from "./orchestration/orchestrator-gateway.js"
-
 export type {
   AgentAdapterResolver,
   AgentAdapterLister,
@@ -1213,8 +1214,8 @@ export {
 } from "./tools/tool-schema-measure.js"
 export { extractHelpSection, getToolHelp, listToolHelpTopics } from "./tools/tool-help.js"
 export { getToolFamilyHelp, isKnownDaemonTool, suggestToolNames, unknownToolHelpMessage } from "./tools/tool-help-family.js"
-export { deriveSessionUsage, pickUsageDetail, projectSessionSpeed, projectSessionUsage, speedFromCounters } from "./accounts/usage.js"
-export type { UsageBilling } from "./accounts/usage.js"
+export { deriveSessionUsage, generationSpeedStats, pickUsageDetail, projectSessionSpeed, projectSessionUsage, speedFromCounters } from "./accounts/usage.js"
+export type { GenerationSpeedStats, GenerationUsage, UsageBilling } from "./accounts/usage.js"
 export {
   createTerminalUsageReaders,
   parseCodexRolloutUsage,
@@ -1282,8 +1283,7 @@ export type {
   UsageBucket, UsageBucketEntry,
   UsageRollup,
 } from "./accounts/usage-rollup.js"
-export { projectRemoteUsage } from "./sandbox/usage.js"
-export type { RemoteUsageSnapshot } from "./sandbox/usage.js"
+export { projectRemoteUsage, type RemoteUsageSnapshot } from "./sandbox/usage.js"
 // Phase-2: best-effort per-provider live remaining-quota enrichment.
 export {
   AnthropicRemainingQuotaReader,
@@ -1306,6 +1306,8 @@ export {
   enrichRollupWithProviderQuota,
 } from "./accounts/usage-rollup-service.js"
 export { readUsageSnapshots } from "./accounts/usage-snapshot-log.js"
+export { readUsageGenerations } from "./accounts/usage-generation-log.js"
+export { importUsageJournal, type UsageImportOptions, type UsageImportResult } from "./accounts/usage-import.js"
 export { buildSessionReport } from "./sessions/report.js"
 export type {
   SessionReport,
@@ -1334,6 +1336,7 @@ import { syncDeviceMirror } from "./devices/mirror.js"
 import { registerDaemonHealthTools } from "./daemon-health-tools.js"; import { pageCallCounterFor, pageCallsRefused } from "./apps/cross-app-count.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerAccountTools } from "./accounts/account-tools.js"
+import { openGatewayBatchService, stopGatewayBatchService } from "./batch/service.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory/stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./apps/data-plan.js"
@@ -1379,10 +1382,8 @@ import { registerEvalReporterTools } from "./eval-reporter-tools.js"
 import { registerPresetTools } from "./preset-tools.js"
 import { createWorkspaceFs, type WorkspaceFs } from "./workspace-fs.js"
 import { DELEGATION_TOOL_NAMES } from "./orchestration/role.js"
-
 import { runGh, startGhReconciler } from "./git/runner.js"
 import { clearSentinelUrlSources } from "./sentinel-platform.js"
-
 export type { ConversationStore, ConversationMeta, ConversationTurn } from "./conversations/conversations.js"
 export type { HeartbeatRunner, BuildHeartbeatAgent, HeartbeatAgent } from "./automation/heartbeat.js"
 export type { RuntimeEvent, RuntimeEvents } from "./events.js"
@@ -1782,7 +1783,6 @@ export {
   reapOrphanedDescendants,
   type OrphanReaperRegistry,
 } from "./orchestration/orchestrator-gateway.js"
-
 // Blocking-wait service functions + supervisor types — shared between the
 // MCP tool surface (session_monitor / policy_status) and the REST HTTP
 // surface (GET /sessions/:id/wait, GET /policies/:id/wait).
@@ -2476,7 +2476,6 @@ export interface GatewayHandle {
   approvals: ApprovalsEngine
   stop(): Promise<void>
 }
-
 /**
  * Spin up the gateway. Order:
  *   1. Build MCP server + load AIP-40 extensions
@@ -2554,10 +2553,9 @@ export async function createGateway(
         : 0
       : DEFAULT_TURN_STALL_AFTER_MS
   const workspace = resolve(opts.workspace)
-  if (!existsSync(workspace)) {
-    throw new Error(`runtime: workspace dir does not exist: ${workspace}`)
-  }
+  if (!existsSync(workspace)) throw new Error(`runtime: workspace dir does not exist: ${workspace}`)
   const port = opts.port ?? 18790
+  const batchService = await openGatewayBatchService(workspace)
   // Per-boot bearer token. Required on mutating /sessions/* routes
   // and on the WS upgrade for /sessions/:id/pty. Persisted to
   // the registry entry (mode 0600) so the same-user CLI can read it; a
@@ -2964,6 +2962,7 @@ export async function createGateway(
   }
   // Session artifact source allow-list (`sessions.artifactAllowedDirs`); read at boot.
   setDefaultArtifactAllowedDirs(daemonConfig.sessions?.artifactAllowedDirs)
+  setUsageJournalFsync(daemonConfig.usage?.journal?.fsync === true)
   // Default AIP-72 memory store root from config (`memory.root`), read by
   // the memory_* tools and the spawn digest. Unset leaves
   // `~/.agentproto/memory`.
@@ -4601,6 +4600,7 @@ export async function createGateway(
     store: sessionFollowStore, sentinels: sentinelStore,
     restartSession: restartSentinelSession,
     apply: () => deliveryApply.current,
+    silentTurns: followSilentTurnsFromConfigFile,
     triage: async () => {
       const cfg = await refreshDeliveryApply()
       return resolveFollowTriageConfig(defaultFollowTriageConfig(), cfg?.follow?.triage)
@@ -6819,7 +6819,7 @@ export async function createGateway(
     async stop() {
       // Work started in the background at boot must finish (or be aborted)
       // before stop() resolves, or it keeps writing under $HOME afterwards.
-      await Promise.all([stopRegistryRetry(port), stopGhReconciler(), runtimeMetaWrite, pageCalls.flush()])
+      await Promise.all([stopRegistryRetry(port), stopGhReconciler(), runtimeMetaWrite, pageCalls.flush(), stopGatewayBatchService(batchService)])
       heartbeat.stop()
       // Stop the AIP-53 availability sweep before anything else tears down
       // state its tick reads (the registry, the service store).

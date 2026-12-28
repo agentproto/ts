@@ -69,6 +69,8 @@ export interface DriverDefinition {
   region?: readonly string[]
   policyTags?: readonly string[]
   costOverride?: CostOverride
+  /** Narrows this driver's ceiling, in ms, for every tool it implements (AIP-30:
+   *  an override never widens the contract's `timeoutMs`). */
   timeoutOverrideMs?: number
   retryOverride?: RetryPolicy
   healthCheck?: HealthCheckConfig
@@ -102,6 +104,9 @@ export interface ImplementsEntry {
   mapping?: Record<string, MappingValue>
   /** Per-tool overrides; fall through to provider-level overrides. */
   costOverride?: CostOverride
+  /** Narrows this implementation's ceiling, in ms. AIP-30: an override never widens the
+   *  contract's `timeoutMs` — the bound that applies is the tightest of the declared
+   *  ones, so a value above the contract's is held to the contract. */
   timeoutOverrideMs?: number
   retryOverride?: RetryPolicy
   /** Per-tool, kind-specific dispatch hints (argv / endpoint / mcp_tool_name / function_ref). */
@@ -123,6 +128,19 @@ export interface ExecuteArgs {
   driverCtx: DriverContext
   /** Caller-set abort signal — MUST be honoured. */
   signal: AbortSignal
+  /**
+   * The ceiling the host applies to this call, in ms — the tightest one anyone
+   * declared: the contract's `timeoutMs`, the `timeout_override_ms` of the
+   * implementation or of the driver (AIP-30), or the host's own value for the call.
+   * Absent when nobody declared one (no ceiling is invented), and when a caller drives
+   * a driver directly rather than through `runTool`.
+   *
+   * When present `runTool` aborts `signal` at it, so a provider that ignores the abort
+   * is answered with a timeout error regardless; a provider that owns a stop of its own
+   * (a CLI driver's subprocess tree) uses it as the delay it must not exceed, and then
+   * reports the timeout itself.
+   */
+  deadlineMs?: number
 }
 
 /** Host-granted AIP-53 bindings available to a trusted tool handler. */
@@ -274,6 +292,7 @@ export interface DriverHandle {
   readonly region: readonly string[]
   readonly policyTags: readonly string[]
   readonly costOverride?: CostOverride
+  /** The narrowing this driver declares, in ms (see `DriverDefinition.timeoutOverrideMs`). */
   readonly timeoutOverrideMs?: number
   readonly retryOverride?: RetryPolicy
   readonly healthCheck?: HealthCheckConfig

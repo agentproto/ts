@@ -73,6 +73,16 @@ describe("preflight", () => {
     expect(byId(checks, "preflight.node").status).toBe("broken")
   })
 
+  it("Node 22.18 is broken and Node 22.19 is ok (the real floor for the daemon)", async () => {
+    const old = await preflightStep.detect(createFakeContext({ nodeVersion: "v22.18.0" }))
+    const node = byId(old, "preflight.node")
+    expect(node.status).toBe("broken")
+    expect(node.detail).toContain("22.19.0")
+    expect(node.fix).toContain("Node.js 22.19 or newer")
+    const ok = await preflightStep.detect(createFakeContext({ nodeVersion: "v22.19.0" }))
+    expect(byId(ok, "preflight.node").status).toBe("ok")
+  })
+
   it("unsupported OS warns", async () => {
     const checks = await preflightStep.detect(createFakeContext({ platform: "win32" }))
     expect(byId(checks, "preflight.os").status).toBe("warn")
@@ -458,7 +468,7 @@ describe("agents", () => {
     expect(rest.detail).toContain("codex")
   })
 
-  it("zero harnesses is missing with an install fix", async () => {
+  it("zero harnesses warns with the exact install command (no agents is a next step, not a failed setup)", async () => {
     const checks = await agentsStep.detect(
       createFakeContext({
         exec: () => ({ code: 1, stdout: "", stderr: "" }),
@@ -468,7 +478,7 @@ describe("agents", () => {
       }),
     )
     expect(checks).toHaveLength(1)
-    expect(checks[0]).toMatchObject({ id: "agents.none", status: "missing", fix: "agentproto install opencode" })
+    expect(checks[0]).toMatchObject({ id: "agents.none", status: "warn", fix: "agentproto install opencode" })
     expect(checks[0]?.detail).toContain("agentproto install claude-code")
     // Not installed (can be offered) is not the same as installed but broken.
     const { notInstalled, unresolvable } = checks[0]?.data as { notInstalled: string[]; unresolvable: string[] }
@@ -559,7 +569,7 @@ describe("agents", () => {
         sources: { resolveAdapterHandle: npxHandle("@agentclientprotocol/claude-agent-acp@0.81.2") },
       }),
     )
-    expect(byId(checks, "agents.none").status).toBe("missing")
+    expect(byId(checks, "agents.none").status).toBe("warn")
   })
 
   it("a `node --version` presence probe shows 'available', never the Node version", async () => {

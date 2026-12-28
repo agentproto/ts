@@ -2,6 +2,7 @@
 
 ```text
 agentproto usage rollup --window <w> [--profile <ref>] [--json]
+agentproto usage import [--json]
 ```
 
 A local-derived, provider-agnostic **spend estimate** over a rolling
@@ -56,6 +57,52 @@ by type
   ci  $12.2800 · 800000 in / 260000 out tok · 5000 unpriced tok
   local  $6.1410 · 400000 in / 140000 out tok · 0 unpriced tok
 ```
+
+## `import`
+
+```bash
+agentproto usage import
+agentproto usage import --json
+```
+
+Backfills the local usage journal from the durable `usage_snapshot` records
+already present in every session transcript. Each imported record keeps the
+snapshot's own `ts` and `transcriptSeq`, is written into the journal day file
+of the import, and gets the stable `eventId`
+(`journalId:sessionId:transcriptSeq`) the live writer would have minted, so a
+second run skips everything already present and appends nothing twice. The
+import never rewrites a transcript or an existing journal line, skips
+forgotten sessions (`.forgotten`) and works without a running daemon. Stop the
+daemon before importing: the journal has one writer, and the command refuses
+with exit `1` while a daemon is found. The command exits `1` if an append or a
+journal read failed.
+
+A run that ends with no failed append, no unreadable transcript and no snapshot
+it could not represent also stamps `usage/.complete-through`: from that instant
+the journal is known to hold every `usage_snapshot` that existed, and
+`usage_rollup` can answer a window from the journal alone instead of opening a
+transcript per session. Until that marker exists the rollup keeps reading
+transcripts, and it does so per session anyway for a session whose journal
+records predate the current record version, or whose history starts before the
+journal did. The marker is a claim about history, not a promise about the
+future: sessions that run afterwards are journaled as they write, so no second
+import is needed for them.
+
+The claim is retractable, and gets retracted: a failed append (live or during an
+import) deletes the marker, and so does an import pass that could not journal
+everything — an unreadable transcript, a store it could not even list, a
+`usage_snapshot` line it cannot represent, or an unexpected error. A torn journal
+line, or a day file the reader cannot open, has the same effect on the reading
+side: the journal is not served, whatever the marker says. That is deliberate —
+the in-process failure counter resets on restart, so a marker left standing after
+a lost line would serve a total quietly missing a snapshot, with no transcript
+fallback. A deleted marker is recoverable in one command; a wrong number nobody
+sees is not.
+
+`usage import` says so and exits `1` when it could not prove the journal
+complete, naming how many transcripts were unreadable and how many snapshots the
+journal cannot represent. Passing `--json` prints the same counters
+(`unreadable`, `diverged`) beside the rest of the result.
 
 ## See also
 

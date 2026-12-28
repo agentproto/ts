@@ -8,14 +8,17 @@
  * counter that keeps a broken journal visible instead of silent.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
   appendUsageJournal,
+  markUsageJournalComplete,
   resetUsageJournalState,
+  setUsageJournalFsync,
+  usageJournalCompleteThrough,
   USAGE_JOURNAL_SCHEMA,
   usageJournalHealth,
   usageJournalId,
@@ -25,6 +28,24 @@ import { enrichRollupWithAccountCredits } from "../accounts/usage-rollup-service
 import { rollupUsage } from "../accounts/usage-rollup.js"
 import { createTranscriptWriter } from "../transcripts/transcript-writer.js"
 import type { SessionUsage } from "../accounts/usage.js"
+
+// One test needs an fsync that throws: everything else delegates to the real
+// `node:fs`, so this only changes the one failure it asks for.
+const fsFault = vi.hoisted(() => ({ failFsyncOnce: false }))
+
+vi.mock("node:fs", async importActual => {
+  const actual = await importActual<typeof import("node:fs")>()
+  return {
+    ...actual,
+    fsyncSync: (...args: Parameters<typeof actual.fsyncSync>) => {
+      if (fsFault.failFsyncOnce) {
+        fsFault.failFsyncOnce = false
+        throw new Error("fsync failed")
+      }
+      return actual.fsyncSync(...args)
+    },
+  }
+})
 
 const TS = "2026-07-24T12:34:56.789Z"
 const DAY_FILE = "records-2026-07-24.jsonl"
@@ -119,6 +140,57 @@ describe("usage journal", () => {
     const record = JSON.parse(lines()[0]!) as { usage: { costUsd: string } }
     expect(record.usage.costUsd).toBe("0.0000001")
     expect(record.usage.costUsd).not.toContain("e")
+  })
+
+  it("round-trips every double exactly, and never spells an amount exponentially", () => {
+    // The encoder's contract: the string reads back as the SAME double, in
+    // plain decimal notation — a ledger reader that only parses decimals must
+    // never meet `1e-7` or `1e+21`.
+    const cases: Array<{ value: number; exact: boolean }> = [
+      { value: 0, exact: true },
+      { value: 18, exact: true },
+      { value: 18.421, exact: true },
+      { value: 1e-7, exact: true },
+      { value: 0.1 + 0.2, exact: true },
+      { value: 0.12139080000000001, exact: true },
+      { value: Number.MAX_SAFE_INTEGER, exact: true },
+      { value: 1e21, exact: true },
+      // Below 1e-20 no decimal form reads back as this double; it is written as
+      // a plain zero rather than as `1e-21`.
+      { value: 1e-21, exact: false },
+    ]
+    for (const { value, exact } of cases) {
+      rmSync(usageJournalPath(TS), { force: true })
+      resetUsageJournalState()
+      appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: usage({ costUsd: value }) })
+      const record = JSON.parse(lines()[0]!) as { usage: { costUsd: string } }
+      const written = record.usage.costUsd
+      expect(written).not.toContain("e")
+      expect(written).toContain(".")
+      if (exact) expect(Number(written)).toBe(value)
+      else expect(Number(written)).toBe(0)
+    }
+  })
+
+  it("says whether the line really landed, and retracts the marker when it did not", () => {
+    // The line reaches the file before the fsync, so `health.written` alone
+    // cannot tell a durable append from a failed one: the return value can, and
+    // the import depends on it not to re-stamp what the failure retracted.
+    expect(appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: usage() })).toBe(true)
+
+    setUsageJournalFsync(true)
+    try {
+      markUsageJournalComplete(TS)
+      expect(usageJournalCompleteThrough()).toBe(Date.parse(TS))
+      fsFault.failFsyncOnce = true
+      expect(appendUsageJournal({ sessionId: "s", transcriptSeq: 2, ts: TS, usage: usage() })).toBe(
+        false,
+      )
+      expect(usageJournalHealth().failed).toBe(1)
+      expect(usageJournalCompleteThrough()).toBeUndefined()
+    } finally {
+      setUsageJournalFsync(false)
+    }
   })
 
   it("keeps the full cumulative activity, context and timing block", () => {

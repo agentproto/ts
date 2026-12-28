@@ -12,7 +12,11 @@ export const runGateTool = defineTool({
   description:
     "Run a gate command (e.g. 'pnpm test') inside `cwd` and report pass/fail " +
     "from its exit code, along with captured stdout/stderr.",
-  version: "0.1.0",
+  version: "0.1.1",
+  // Provisioning-scale work: the scheduler warns after 5 minutes in the queue and an
+  // install follows, so the tool contract's 30 s default would cut a healthy call. 30
+  // minutes is the order the rest of the repo uses for this kind of work.
+  timeoutMs: 30 * 60_000,
   inputSchema: z.object({
     cwd: z.string().describe("Directory to run the command in."),
     cmd: z.string().describe("Shell command to run, e.g. 'pnpm test'."),

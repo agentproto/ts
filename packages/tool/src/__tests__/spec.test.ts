@@ -95,7 +95,7 @@ describe("toolSpec.parse → define round-trip", () => {
     const handle = defineFromSource(MINIMAL_MD)
     expect(handle.riskLevel).toBe(0)
     expect(handle.costClass).toBe("trivial")
-    expect(handle.timeoutMs).toBe(30_000)
+    expect(handle.timeoutMs).toBeUndefined()
   })
 })
 

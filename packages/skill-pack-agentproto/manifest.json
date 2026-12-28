@@ -33,7 +33,8 @@
     "pb-boss-checkins",
     "pb-build-pack",
     "agentproto-apps",
-    "agentproto-llm-endpoint"
+    "agentproto-llm-endpoint",
+    "mail"
   ],
   "sourceDir": "./src/skills",
   "author": { "name": "Jeremy — fabrikapp" },

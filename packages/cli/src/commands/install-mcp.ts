@@ -142,7 +142,7 @@ Detected agents are registered with the right MCP transport:
   aider           → stdio entry in ~/.aider.conf.yml
   windsurf        → stdio entry in ~/.codeium/windsurf/mcp_config.json
   hermes          → HTTP entry under mcp_servers.agentproto in ~/.hermes/config.yaml
-  opencode        → remote MCP entry under mcp.agentproto in ~/.config/opencode/opencode.json
+  opencode        → remote MCP entry under mcp.servers.agentproto in ~/.config/opencode/opencode.json (plus the legacy mcp.agentproto alias)
 `
 
 const ALL_AGENTS: AgentName[] = [
@@ -442,9 +442,12 @@ export async function runInstallMcp(args: readonly string[]): Promise<number> {
     process.stdout.write(
       "\nRestart your CLI agent(s) to pick up the new MCP server.\n",
     )
+    if (results.some((r) => r.includes("✓ OpenCode"))) {
+      process.stdout.write("Verify OpenCode sees it: opencode mcp list\n")
+    }
   }
 
-  return 0
+  return results.some((r) => r.includes("✗")) ? 1 : 0
 }
 
 /** The daemon port without starting anything: a running daemon's, else the
@@ -650,6 +653,7 @@ async function runUpdate(yes: boolean): Promise<number> {
     `Updating ${state.entries.length} registration(s) to port ${daemonPort}:\n`,
   )
 
+  let failed = false
   for (const entry of state.entries) {
     const detection = await detectAgent(entry.agent as AgentName)
     if (!detection) {
@@ -677,6 +681,7 @@ async function runUpdate(yes: boolean): Promise<number> {
         )
       }
     } catch (err) {
+      failed = true
       process.stdout.write(
         `  ✗ ${entry.agent} — ${err instanceof Error ? err.message : String(err)}\n`,
       )
@@ -687,7 +692,7 @@ async function runUpdate(yes: boolean): Promise<number> {
   process.stdout.write(
     "\nRestart your CLI agent(s) to pick up the updated MCP server.\n",
   )
-  return 0
+  return failed ? 1 : 0
 }
 
 // ── agent detection ─────────────────────────────────────────────────────────
@@ -852,7 +857,13 @@ export function inspectMcpRegistration(
       if (typeof parsed !== "object" || parsed === null) return { present: false }
       const mcp: unknown = Reflect.get(parsed, "mcp")
       if (typeof mcp !== "object" || mcp === null) return { present: false }
-      const entry: unknown = Reflect.get(mcp, SERVER_NAME)
+      // OpenCode 2.x reads `mcp.servers.<name>`; the legacy top-level
+      // `mcp.<name>` is not seen by the current CLI.
+      const servers: unknown = Reflect.get(mcp, "servers")
+      const entry: unknown =
+        typeof servers === "object" && servers !== null
+          ? Reflect.get(servers, SERVER_NAME)
+          : undefined
       if (typeof entry !== "object" || entry === null) return { present: false }
       const url: unknown = Reflect.get(entry, "url")
       return typeof url === "string" ? { present: true, url } : { present: true }
@@ -1273,14 +1284,17 @@ async function registerHermes(
 }
 
 /**
- * OpenCode: write/merge a `"remote"` MCP entry into `~/.config/opencode/
- * opencode.json`'s top-level `mcp` map. OpenCode merges every config source
- * it loads (global `.json` + `.jsonc`, project, env-injected — see
+ * OpenCode: write/merge a `"remote"` MCP entry in `~/.config/opencode/
+ * opencode.json`. OpenCode 2.x reads `mcp.servers.<name>` (what
+ * `opencode mcp add` writes); older 1.x read the top-level `mcp.<name>`, so
+ * both are kept in sync for a clean migration. OpenCode merges every config
+ * source it loads (global `.json` + `.jsonc`, project, env-injected — see
  * opencode.ai/docs/config/) rather than picking one exclusively, so writing
  * the plain `.json` twin alongside a hand-maintained `opencode.jsonc` is
  * safe: the two are additive, never a replace. Preserves every sibling key
- * (provider config, other `mcp` entries, …) — a full read-modify-write, not
- * a truncate.
+ * (provider config, other `mcp` entries, other `mcp.servers` entries, …) — a
+ * full read-modify-write, not a truncate. Reads the file back after writing
+ * and verifies OpenCode 2.x's entry is really there.
  */
 async function registerOpencode(
   detection: AgentDetection,
@@ -1295,14 +1309,37 @@ async function registerOpencode(
     // File doesn't exist yet (a sibling opencode.jsonc, if any, is left
     // untouched — OpenCode merges both) — start fresh.
   }
-  if (!config.mcp || typeof config.mcp !== "object") {
+  if (!config.mcp || typeof config.mcp !== "object" || Array.isArray(config.mcp)) {
     config.mcp = {}
   }
   const mcp = config.mcp as Record<string, unknown>
-  mcp[SERVER_NAME] = { type: "remote", url: mcpUrl }
+  const servers =
+    mcp.servers && typeof mcp.servers === "object" && !Array.isArray(mcp.servers)
+      ? (mcp.servers as Record<string, unknown>)
+      : {}
+  const entry = { type: "remote", url: mcpUrl }
+  servers[SERVER_NAME] = entry
+  mcp.servers = servers
+  mcp[SERVER_NAME] = entry
 
   await fs.mkdir(dirname(configPath), { recursive: true })
   await fs.writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8")
+
+  // Verify what is actually on disk: OpenCode 2.x only reads mcp.servers.
+  let written = ""
+  try {
+    written = await fs.readFile(configPath, "utf8")
+  } catch (err) {
+    throw new Error(
+      `wrote ${configPath}, but could not read it back to verify: ${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
+  const inspected = inspectMcpRegistration("opencode", written)
+  if (!inspected.present || inspected.url !== mcpUrl) {
+    throw new Error(
+      `wrote ${configPath}, but mcp.servers.${SERVER_NAME} with url ${mcpUrl} is not there on read-back`,
+    )
+  }
 
   return {
     agent: "opencode",
@@ -1398,6 +1435,12 @@ async function removeFromOpencodeConfig(configPath: string, serverKey: string = 
   }
   if (config.mcp && typeof config.mcp === "object") {
     const mcp = config.mcp as Record<string, unknown>
+    // OpenCode 2.x entry (mcp.servers.<key>) and the legacy 1.x alias.
+    if (mcp.servers && typeof mcp.servers === "object" && !Array.isArray(mcp.servers)) {
+      const servers = mcp.servers as Record<string, unknown>
+      delete servers[serverKey]
+      if (Object.keys(servers).length === 0) delete mcp.servers
+    }
     delete mcp[serverKey]
     await fs.writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8")
   }
