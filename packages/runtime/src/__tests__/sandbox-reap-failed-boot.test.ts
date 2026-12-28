@@ -280,6 +280,33 @@ describe("failed-boot sandbox reaping", () => {
     expect(isSandboxRetained("sbx_force_fail")).toBe(true)
   })
 
+  it("a non-retained cleanup failure records a booted origin-linked ledger row so GC can reap the box", async () => {
+    const stops: string[] = []
+    const provider: SandboxProvider = {
+      async boot() {
+        return {
+          mcpUrl: DEAD_MCP_URL,
+          sandboxId: "sbx_cleanup_failed",
+          stop: async () => {
+            stops.push("sbx_cleanup_failed")
+            throw new Error("provider stop failed")
+          },
+        }
+      },
+    }
+    const result = await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async () => makeHandle(provider) },
+      { adapter: "anything", cwd: workspace, sandbox: "fake" },
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("sandbox_boot_failed")
+    expect(stops).toEqual(["sbx_cleanup_failed"])
+    const entry = readSandboxLedger(ledgerPath).find(e => e.sandboxId === "sbx_cleanup_failed")
+    expect(entry).toMatchObject({ state: "booted", provider: "fake" })
+    expect(entry?.originSessionId).toBeTruthy()
+  })
+
   it("the box's own agent_start failing kills the box and marks the ledger stopped", { timeout: 30_000 }, async () => {
     // A healthy fake box daemon whose agent_start rejects the adapter.
     const stops: string[] = []

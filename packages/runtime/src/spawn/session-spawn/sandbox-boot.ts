@@ -656,11 +656,15 @@ export async function bootSandboxAgentSession(opts: {
       // refcount only for a PAUSED box they can `reuse`-attach back onto —
       // a KILLED box is dead for everyone, so the full clear stands.
       const keepForSurvivors = err.cleanedUp === "paused" && survivorsAfterFailedAttach > 0
-      if (err.cleanedUp !== "failed") markFailedBootLedger({
+      markFailedBootLedger({
         sandboxId: err.sandboxId,
         provider: failedBootProvider(err, providerSlug),
-        state: err.cleanedUp,
+        // Cleanup failed: the box may still be running and no boot row exists
+        // yet — record it as "booted" (with its origin session) so GC can see
+        // and reap it instead of leaving a forgotten box.
+        state: err.cleanedUp === "failed" ? "booted" : err.cleanedUp,
         keepAttachedSessions: keepForSurvivors,
+        ...(opts.sessionId ? { originSessionId: opts.sessionId } : {}),
         ...(opts.label ? { label: opts.label } : {}),
         ...(boxCwd ? { cwd: boxCwd } : {}),
       })
