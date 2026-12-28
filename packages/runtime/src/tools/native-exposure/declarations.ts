@@ -34,6 +34,8 @@ export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "app_setup_status", access: "read" },
   { name: "memory_recall", access: "read" },
   { name: "approval_rules_propose", access: "write" },
+  { name: "workflow_definition_get", access: "read" },
+  { name: "workflow_definition_list", access: "read" },
   { name: "cron_create", access: "write" },
   { name: "cron_delete", access: "write" },
   { name: "cron_get", access: "read" },

@@ -96,6 +96,31 @@ describe("scanWorkflowScopes", () => {
     expect(r.ok && r.definition.path).toContain("alpha")
   })
 
+  it("lists a folder-derived entry whose id is not valid ref syntax as non-addressable", () => {
+    put("ws", "bad#name", "nothing")
+    put("ws", "ok", doc("ok"))
+    const reg = scanWorkflowScopes([root("workspace", "ws", "main")])
+    const bad = reg.definitions.find(d => d.id === "bad#name")!
+    expect(bad).toMatchObject({ status: "error", addressable: false })
+    expect(bad.ref).toBeUndefined()
+    expect(reg.definitions.find(d => d.id === "ok")).toMatchObject({ status: "ok", addressable: true, ref: "ws:main/ok" })
+    expect(resolveWorkflow(reg, "ws:main/bad#name")).toMatchObject({ ok: false, reason: "invalid_ref" })
+    expect(resolveWorkflow(reg, "bad#name")).toMatchObject({ ok: false, reason: "invalid_ref" })
+  })
+
+  it("marks a duplicate whose folder ref is already taken as non-addressable instead of suffixing it", () => {
+    put("ws", "alpha", doc("shared"))
+    put("ws", "shared", doc("shared"))
+    const reg = scanWorkflowScopes([root("workspace", "ws", "main")])
+    expect(reg.definitions.map(d => [d.id, d.ref, d.status, d.addressable])).toEqual([
+      ["shared", "ws:main/shared", "ok", true],
+      ["shared", undefined, "error", false],
+    ])
+    expect(reg.definitions.every(d => d.ref === undefined || /^(?:(?:ws|app):[^/:#]+\/[^/:#]+|created:[^/:#]+)$/.test(d.ref))).toBe(true)
+    const r = resolveWorkflow(reg, "shared")
+    expect(r.ok && r.definition.path).toContain("alpha")
+  })
+
   it("never lets an error entry win a bare id over a valid one", () => {
     put("ws", "alpha", doc("shared"))
     put("ws", "beta", doc("shared"))
@@ -112,6 +137,22 @@ describe("scanWorkflowScopes", () => {
     put("home", "dup", doc("dup"))
     const reg = scanWorkflowScopes([root("app", "app", "a1"), root("app", "app2", "a2"), root("created", "home")])
     expect(reg.definitions.every(d => d.shadowed.length === 0)).toBe(true)
+  })
+
+  it("reads the files an owner declares one by one, wherever they live", () => {
+    put("elsewhere", "one", doc("one"))
+    put("elsewhere", "bad", "nothing")
+    const reg = scanWorkflowScopes([
+      {
+        scope: "app",
+        owner: "x",
+        files: [join(tmp, "elsewhere", "one", "WORKFLOW.md"), join(tmp, "elsewhere", "bad", "WORKFLOW.md"), join(tmp, "elsewhere", "gone", "WORKFLOW.md")],
+      },
+    ])
+    expect(reg.definitions.map(d => [d.ref, d.status])).toEqual([
+      ["app:x/one", "ok"],
+      ["app:x/bad", "error"],
+    ])
   })
 
   it("lists a shadowed duplicate under the winner", () => {

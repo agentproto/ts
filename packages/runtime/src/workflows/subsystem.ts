@@ -282,3 +282,5 @@ export function createWorkflowRunnerFor(deps: WorkflowRunnerForDeps): WorkflowRu
     appRegistry: getAppRegistry(),
   })
 }
+
+export { registerWorkflowDefinitionTools } from "./definition-tools.js"

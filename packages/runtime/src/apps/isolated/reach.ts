@@ -231,6 +231,7 @@ const fromJobId = (a: Record<string, unknown>): string[] => {
 // "Every app": each one of the setting, or the closed setting itself when it cannot be read (a required panel is not an app to close on doubt).
 export const everyIsolated = (): string[] => (isolationInvalid(installed) ? [""] : [...settingIdsOf(installed)])
 const SCHEDULE = "schedules or reads a job; the job runs later with no request behind it, and a tool or an app it names is judged then"
+const DEFINITIONS = "reads workflow definitions (a name, a source, the steps); a session of an app only sees those of its own app, and no data of an app is returned"
 const READ = "lists or describes apps; the existence of an app is not a secret and nothing of its data is returned"
 
 export const APP_DOORS: Readonly<Record<string, Door>> = {
@@ -259,6 +260,7 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   workflow_start: { apps: fromWorkflowStart }, workflow_run_file: { apps: fromWorkflowFile },
   workflow_status: { apps: fromWorkflowRun }, workflow_artifact_get: { apps: fromWorkflowRun }, workflow_publish: { apps: fromWorkflowRun },
   workflow_cancel: { apps: fromWorkflowRun }, workflow_retry: { apps: fromWorkflowRun }, workflow_escalation_resolve: { apps: fromWorkflowRun },
+  workflow_definition_list: { public: DEFINITIONS }, workflow_definition_get: { public: DEFINITIONS },
   workflow_list: { public: "lists runs; those of an app served on its own origin are left out for a caller that may not reach it (hideIsolatedRuns)" },
   cron_create: { public: SCHEDULE }, cron_update: { apps: fromJobId }, cron_delete: { apps: fromJobId }, cron_get: { public: SCHEDULE }, cron_list: { public: SCHEDULE }, cron_run: { public: SCHEDULE }, cron_runs: { public: SCHEDULE },
   routine_list: { public: SCHEDULE }, routine_reconcile: { public: SCHEDULE }, routine_set_enabled: { apps: fromRoutineRef }, routine_trigger: { public: SCHEDULE },

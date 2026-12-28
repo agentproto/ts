@@ -128,6 +128,8 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "usage_rollup",
   "user_preset_list",
   "workflow_artifact_get",
+  "workflow_definition_get",
+  "workflow_definition_list",
   "workflow_list",
   "workflow_status",
   "workspace_brain_status",
