@@ -57,6 +57,12 @@ export interface UsageImportResult {
   invalid: number
   /** Appends that failed (also counted by the journal health). */
   failed: number
+  /** Transcripts that could NOT be read (missing is not unreadable). Any of one
+   *  means the pass cannot prove the journal complete. */
+  unreadable: number
+  /** Snapshot lines the rollup counts and the journal could not represent (no
+   *  integer `seq`, unparseable `ts`), so this pass could not journal them. */
+  diverged: number
 }
 
 export interface UsageImportOptions {
@@ -186,109 +192,176 @@ async function readExistingEventIds(dir: string): Promise<Set<string>> {
  * `usage_snapshot` lines not yet in the journal. Replayable: a second run
  * appends nothing. Never modifies a transcript or an existing journal line.
  */
-export async function importUsageJournal(opts?: UsageImportOptions): Promise<UsageImportResult> {
-  const transcriptBaseDir = opts?.transcriptBaseDir ?? defaultTranscriptBaseDir()
-  let readErrors = 0
-  /** Snapshot lines the rollup counts but this pass could not journal. */
-  let diverged = 0
-  const writtenAt = opts?.writtenAt ?? new Date().toISOString()
-  const dir = usageJournalDir()
-  const journalId = usageJournalId()
-  const existing = await readExistingEventIds(dir)
-  const result: UsageImportResult = {
+/** Everything one import pass shares between transcripts. */
+interface ImportPass {
+  transcriptBaseDir: string
+  writtenAt: string
+  journalId: string
+  /** `eventId`s already in the journal, grown as this pass appends. */
+  existing: Set<string>
+  result: UsageImportResult
+}
+
+/** The session directories worth importing, in a stable (lexicographic) order —
+ *  the order a resumable pass can be cut into chunks on. */
+export async function listImportableSessions(
+  transcriptBaseDir?: string,
+): Promise<string[] | undefined> {
+  const baseDir = transcriptBaseDir ?? defaultTranscriptBaseDir()
+  let entries: Dirent[]
+  try {
+    entries = await readdir(baseDir, { withFileTypes: true })
+  } catch (error) {
+    // No transcript root is an empty store (a fresh install has nothing to
+    // journal). Anything else — EACCES, EIO, a dangling mount — means this pass
+    // saw none of the store, which is NOT the same as a store with nothing in
+    // it: the caller must not call the journal complete over it.
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : undefined
+  }
+  return entries
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+    .sort()
+}
+
+function newResult(): UsageImportResult {
+  return {
     sessionsScanned: 0,
     snapshotsFound: 0,
     imported: 0,
     alreadyPresent: 0,
     invalid: 0,
     failed: 0,
+    unreadable: 0,
+    diverged: 0,
   }
+}
 
-  let entries: Array<{ name: string; isDirectory(): boolean }>
+async function openPass(transcriptBaseDir: string, writtenAt: string): Promise<ImportPass> {
+  return {
+    transcriptBaseDir,
+    writtenAt,
+    journalId: usageJournalId(),
+    existing: await readExistingEventIds(usageJournalDir()),
+    result: newResult(),
+  }
+}
+
+/**
+ * Import one transcript's missing snapshots into the journal. Returns `true`
+ * when the transcript was read to the end without an I/O error (the caller
+ * needs that to know whether a pass may be called complete).
+ */
+async function importSessionTranscript(pass: ImportPass, sessionId: string): Promise<boolean> {
+  const { transcriptBaseDir, result } = pass
+  if (isForgottenSession(sessionId, transcriptBaseDir)) return true
+  const eventsPath = sessionEventsPath(sessionId, transcriptBaseDir)
   try {
-    entries = await readdir(transcriptBaseDir, { withFileTypes: true })
-  } catch {
-    return result
+    await access(eventsPath)
+  } catch (error) {
+    // A session without a transcript is not a failure. Anything else (EACCES,
+    // EIO, a dangling mount) means this session's snapshots were NOT journaled,
+    // so the pass cannot claim to be complete.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true
+    result.unreadable += 1
+    return false
   }
-  const sessionIds = entries
-    .filter(entry => entry.isDirectory())
-    .map(entry => entry.name)
-    .sort()
-
-  for (const sessionId of sessionIds) {
-    if (isForgottenSession(sessionId, transcriptBaseDir)) continue
-    const eventsPath = sessionEventsPath(sessionId, transcriptBaseDir)
-    try {
-      await access(eventsPath)
-    } catch (error) {
-      // A session without a transcript is not a failure. Anything else (EACCES,
-      // EIO, a dangling mount) means this session's snapshots were NOT
-      // journaled, so the pass cannot claim to be complete.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") readErrors += 1
-      continue
-    }
-    result.sessionsScanned += 1
-    const descriptor = journalDescriptorFor(sessionId, transcriptBaseDir)
-    const rl = createInterface({
-      input: createReadStream(eventsPath, { encoding: "utf8" }),
-      crlfDelay: Infinity,
-    })
-    try {
-      for await (const line of rl) {
-        if (!line.includes("usage_snapshot")) continue
-        let raw: unknown
-        try {
-          raw = JSON.parse(line)
-        } catch {
-          continue
-        }
-        if (!isRecord(raw) || raw.kind !== "usage_snapshot") continue
-        const usage = usageFromSnapshot(raw)
-        if (!usage) {
-          // No money, no tokens: this line contributes nothing to any rollup, so
-          // skipping it cannot move a total.
-          result.invalid += 1
-          continue
-        }
-        // The importer needs an integer `seq` (it is part of the `eventId`) and
-        // a parseable `ts`. The TRANSCRIPT reader needs neither, so a line
-        // rejected here is a snapshot the rollup counts and the journal does
-        // not hold: the pass must not be called complete over it.
-        if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq)) {
-          result.invalid += 1
-          diverged += 1
-          continue
-        }
-        if (typeof raw.ts !== "string" || Number.isNaN(Date.parse(raw.ts))) {
-          result.invalid += 1
-          diverged += 1
-          continue
-        }
-        result.snapshotsFound += 1
-        const eventId = `${journalId}:${sessionId}:${raw.seq}`
-        if (existing.has(eventId)) {
-          result.alreadyPresent += 1
-          continue
-        }
-        existing.add(eventId)
-        const writtenBefore = usageJournalHealth().written
-        appendUsageJournal({
-          sessionId,
-          transcriptSeq: raw.seq,
-          ts: raw.ts,
-          writtenAt,
-          usage,
-          ...(descriptor ? { descriptor } : {}),
-        })
-        if (usageJournalHealth().written > writtenBefore) result.imported += 1
-        else result.failed += 1
+  result.sessionsScanned += 1
+  const descriptor = journalDescriptorFor(sessionId, transcriptBaseDir)
+  const rl = createInterface({
+    input: createReadStream(eventsPath, { encoding: "utf8" }),
+    crlfDelay: Infinity,
+  })
+  try {
+    for await (const line of rl) {
+      if (!line.includes("usage_snapshot")) continue
+      let raw: unknown
+      try {
+        raw = JSON.parse(line)
+      } catch {
+        continue
       }
-    } catch {
-      // A read error mid-transcript keeps the records imported so far.
-      readErrors += 1
-    } finally {
-      rl.close()
+      if (!isRecord(raw) || raw.kind !== "usage_snapshot") continue
+      const usage = usageFromSnapshot(raw)
+      if (!usage) {
+        // No money, no tokens: this line contributes nothing to any rollup, so
+        // skipping it cannot move a total.
+        result.invalid += 1
+        continue
+      }
+      // The importer needs an integer `seq` (it is part of the `eventId`) and a
+      // parseable `ts`. The TRANSCRIPT reader needs neither, so a line rejected
+      // here is a snapshot the rollup counts and the journal does not hold: the
+      // pass must not be called complete over it.
+      if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq)) {
+        result.invalid += 1
+        result.diverged += 1
+        continue
+      }
+      if (typeof raw.ts !== "string" || Number.isNaN(Date.parse(raw.ts))) {
+        result.invalid += 1
+        result.diverged += 1
+        continue
+      }
+      result.snapshotsFound += 1
+      const eventId = `${pass.journalId}:${sessionId}:${raw.seq}`
+      if (pass.existing.has(eventId)) {
+        result.alreadyPresent += 1
+        continue
+      }
+      pass.existing.add(eventId)
+      // The append's own verdict: `health.written` grows before the fsync, so a
+      // failed fsync or close used to read as success here — and would re-stamp
+      // a marker that same failure had just retracted.
+      const appended = appendUsageJournal({
+        sessionId,
+        transcriptSeq: raw.seq,
+        ts: raw.ts,
+        writtenAt: pass.writtenAt,
+        usage,
+        ...(descriptor ? { descriptor } : {}),
+      })
+      if (appended) result.imported += 1
+      else result.failed += 1
     }
+    return true
+  } catch {
+    // A read error mid-transcript keeps the records imported so far, and the
+    // pass is not clean: the caller must not call the journal complete. The
+    // snapshots this session had after the failure point are missing.
+    result.unreadable += 1
+    return false
+  } finally {
+    rl.close()
+  }
+}
+
+/**
+ * Backfill the journal from every transcript, in one pass. The chunked
+ * background driver (`usage-backfill.ts`) does the same work in slices and
+ * resumes across restarts; this one stays the manual, all-at-once form behind
+ * `agentproto usage import`.
+ */
+export async function importUsageJournal(opts?: UsageImportOptions): Promise<UsageImportResult> {
+  const transcriptBaseDir = opts?.transcriptBaseDir ?? defaultTranscriptBaseDir()
+  const pass = await openPass(transcriptBaseDir, opts?.writtenAt ?? new Date().toISOString())
+  let clean = true
+  try {
+    const sessionIds = await listImportableSessions(transcriptBaseDir)
+    if (sessionIds === undefined) {
+      // The store could not be listed: this pass cannot prove anything.
+      pass.result.unreadable += 1
+      clean = false
+    } else {
+      for (const sessionId of sessionIds) {
+        if (!(await importSessionTranscript(pass, sessionId))) clean = false
+      }
+    }
+  } catch (error) {
+    // An unexpected failure (a journal day file it cannot read, say) leaves the
+    // journal in an unknown state: the claim goes before the error propagates.
+    invalidateUsageJournalComplete()
+    throw error
   }
   // A clean pass means the journal now holds every snapshot that existed when
   // it ran: from here on a reader may serve a rollup from it alone. A pass with
@@ -296,10 +369,10 @@ export async function importUsageJournal(opts?: UsageImportOptions): Promise<Usa
   // represent proves nothing — and since any earlier marker described a journal
   // this run may just have left incomplete, that marker goes too. Retracting is
   // what makes the claim survive a restart: the failure counters do not.
-  if (result.failed === 0 && readErrors === 0 && diverged === 0) {
-    markUsageJournalComplete(writtenAt)
+  if (pass.result.failed === 0 && pass.result.unreadable === 0 && pass.result.diverged === 0 && clean) {
+    markUsageJournalComplete(pass.writtenAt)
   } else {
     invalidateUsageJournalComplete()
   }
-  return result
+  return pass.result
 }

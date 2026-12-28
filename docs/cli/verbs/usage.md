@@ -90,10 +90,19 @@ import is needed for them.
 
 The claim is retractable, and gets retracted: a failed append (live or during an
 import) deletes the marker, and so does an import pass that could not journal
-everything. That is deliberate — the in-process failure counter resets on
-restart, so a marker left standing after a lost line would serve a total quietly
-missing a snapshot, with no transcript fallback. A deleted marker is recoverable
-in one command; a wrong number nobody sees is not.
+everything — an unreadable transcript, a store it could not even list, a
+`usage_snapshot` line it cannot represent, or an unexpected error. A torn journal
+line, or a day file the reader cannot open, has the same effect on the reading
+side: the journal is not served, whatever the marker says. That is deliberate —
+the in-process failure counter resets on restart, so a marker left standing after
+a lost line would serve a total quietly missing a snapshot, with no transcript
+fallback. A deleted marker is recoverable in one command; a wrong number nobody
+sees is not.
+
+`usage import` says so and exits `1` when it could not prove the journal
+complete, naming how many transcripts were unreadable and how many snapshots the
+journal cannot represent. Passing `--json` prints the same counters
+(`unreadable`, `diverged`) beside the rest of the result.
 
 ## See also
 

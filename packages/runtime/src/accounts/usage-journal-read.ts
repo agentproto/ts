@@ -50,6 +50,17 @@ interface ParsedJournalRecord {
 interface CachedJournalFile {
   key: string
   records: ParsedJournalRecord[]
+  /** Non-empty lines that did not parse into a record. */
+  skipped: number
+}
+
+/** What one day file yielded: its records, and whether it could be trusted. */
+interface DayFileRead {
+  records: ParsedJournalRecord[]
+  /** Non-empty lines that did not parse — a torn line from a killed write. */
+  skipped: number
+  /** The file exists but could not be read (EACCES, EIO). */
+  unreadable: boolean
 }
 
 const fileCache = new Map<string, CachedJournalFile>()
@@ -87,6 +98,10 @@ export interface UsageJournalRead {
    *  none. A session that STARTED at or after this instant began while the
    *  journal was already recording, so the journal saw its first snapshot. */
   startMs: number
+  /** Non-empty lines that did not parse: a write the process never finished. */
+  skipped: number
+  /** Day files that exist but could not be read. */
+  unreadable: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -179,29 +194,37 @@ function parseJournalLine(line: string): ParsedJournalRecord | undefined {
   }
 }
 
-async function readDayFile(path: string): Promise<ParsedJournalRecord[]> {
+async function readDayFile(path: string): Promise<DayFileRead> {
   let info
   try {
     info = await stat(path)
-  } catch {
+  } catch (error) {
     fileCache.delete(path)
-    return []
+    // A day file that is not there is not a problem; one that is there and
+    // cannot be stat'ed is.
+    return { records: [], skipped: 0, unreadable: (error as NodeJS.ErrnoException).code !== "ENOENT" }
   }
   const key = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
   const cached = fileCache.get(path)
-  if (cached?.key === key) return cached.records
+  if (cached?.key === key) return { records: cached.records, skipped: cached.skipped, unreadable: false }
   try {
     const raw = await readFile(path, "utf8")
     const records: ParsedJournalRecord[] = []
+    let skipped = 0
     for (const line of raw.split("\n")) {
+      if (line.trim() === "") continue
       const parsed = parseJournalLine(line)
       if (parsed) records.push(parsed)
+      // A line the writer started and never finished (killed mid-append) parses
+      // into nothing. Skipping it silently would hide a lost record behind a
+      // completeness claim, so it is counted and the claim falls.
+      else skipped += 1
     }
-    fileCache.set(path, { key, records })
-    return records
+    fileCache.set(path, { key, records, skipped })
+    return { records, skipped, unreadable: false }
   } catch {
     fileCache.delete(path)
-    return []
+    return { records: [], skipped: 0, unreadable: true }
   }
 }
 
@@ -217,15 +240,20 @@ export async function readUsageJournalSessions(
   let names: string[]
   try {
     names = (await readdir(dir)).filter(isJournalFile).sort()
-  } catch {
-    return { sessions: new Map(), startMs: 0 }
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT"
+    return { sessions: new Map(), startMs: 0, skipped: 0, unreadable: missing ? 0 : 1 }
   }
   const seenEventIds = new Set<string>()
   const sessions = new Map<string, UsageJournalSession>()
   let startMs = 0
+  let skipped = 0
+  let unreadable = 0
   for (const name of names) {
-    const records = await readDayFile(join(dir, name))
-    for (const record of records) {
+    const read = await readDayFile(join(dir, name))
+    skipped += read.skipped
+    if (read.unreadable) unreadable += 1
+    for (const record of read.records) {
       if (seenEventIds.has(record.eventId)) continue
       seenEventIds.add(record.eventId)
       if (startMs === 0 || record.tsMs < startMs) startMs = record.tsMs
@@ -241,5 +269,5 @@ export async function readUsageJournalSessions(
       if (record.harness !== undefined) session.harness = record.harness
     }
   }
-  return { sessions, startMs }
+  return { sessions, startMs, skipped, unreadable }
 }

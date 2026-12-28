@@ -46,7 +46,7 @@
  * cost a turn.
  */
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
+import { accessSync, closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
 
@@ -198,13 +198,27 @@ export function markUsageJournalComplete(at: string = new Date().toISOString()):
  * lost the same way.
  */
 export function invalidateUsageJournalComplete(): void {
+  const path = join(usageJournalDir(), JOURNAL_COMPLETE_FILE)
   try {
-    // Unlinking a file that is already gone is not an error to report.
-    unlinkSync(join(usageJournalDir(), JOURNAL_COMPLETE_FILE))
-  } catch {
-    // Nothing to retract, or the journal directory is unreachable — in which
-    // case it cannot be read either.
+    unlinkSync(path)
+    return
+  } catch (error) {
+    // Nothing to retract.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+    // The marker is still there and still readable: a read-only store is exactly
+    // the failure that makes appends fail in the first place. Truncating is the
+    // one retraction a write-only-permission directory still allows, and it is
+    // what makes `usageJournalCompleteThrough` stop trusting the file.
+    try {
+      writeFileSync(path, "", "utf8")
+      return
+    } catch {
+      // Neither. The read side has to defend itself: see the writability check
+      // in `usageJournalCompleteThrough`.
+    }
   }
+  health.lastError = "usage journal marker could not be retracted"
+  health.lastErrorAt = new Date().toISOString()
 }
 
 /** Instant of the last complete import, or `undefined` when the journal was
@@ -212,8 +226,14 @@ export function invalidateUsageJournalComplete(): void {
  *  (sessions appended to since then): those writes are journaled live by the
  *  same call that writes the transcript line. */
 export function usageJournalCompleteThrough(): number | undefined {
+  const dir = usageJournalDir()
   try {
-    const raw = readFileSync(join(usageJournalDir(), JOURNAL_COMPLETE_FILE), "utf8").trim()
+    // A marker only means something on a journal this process could have
+    // retracted. On a read-only store the retraction of a failed append cannot
+    // happen, so the claim cannot be trusted: fall back to transcripts rather
+    // than serve a journal nobody can correct.
+    accessSync(dir, constants.W_OK)
+    const raw = readFileSync(join(dir, JOURNAL_COMPLETE_FILE), "utf8").trim()
     const ms = Date.parse(raw)
     return Number.isNaN(ms) ? undefined : ms
   } catch {
@@ -491,7 +511,7 @@ export function appendUsageJournal(input: {
   writtenAt?: string
   usage: SessionUsage
   descriptor?: UsageJournalDescriptor
-}): void {
+}): boolean {
   try {
     const dir = usageJournalDir()
     const journalId = usageJournalId()
@@ -523,14 +543,16 @@ export function appendUsageJournal(input: {
     } finally {
       closeSync(fd)
     }
+    return true
   } catch (error) {
     health.failed += 1
     health.lastError = error instanceof Error ? error.message : String(error)
     health.lastErrorAt = new Date().toISOString()
-    // This line never reached the journal, so any "the journal is complete"
-    // claim is now false — and would still be false after a restart, since the
-    // failure counter is not persisted.
+    // This line may not be in the journal — or not durably — so any "the journal
+    // is complete" claim is now false, and would still be false after a restart
+    // because the failure counter is not persisted.
     invalidateUsageJournalComplete()
+    return false
   }
 }
 

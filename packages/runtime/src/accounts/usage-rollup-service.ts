@@ -193,7 +193,9 @@ async function collectJournalSessionSnapshots(
   registry: SessionsRegistry,
   opts?: { onlyIds?: Set<string>; profileRef?: string; sinceMs?: number },
 ): Promise<{ sessions: SessionSnapshots[]; served: Set<string> }> {
-  const { sessions: journal, startMs } = await readUsageJournalSessions()
+  const journalRead = await readUsageJournalSessions()
+  const journal = journalRead.sessions
+  const startMs = journalRead.startMs
   const served = new Set<string>()
   if (journal.size === 0) return { sessions: [], served }
   const baseDir = registry.transcriptBaseDir ?? defaultTranscriptBaseDir()
@@ -207,7 +209,14 @@ async function collectJournalSessionSnapshots(
   // to write a line in this process, and a COMPLETE import once proved it holds
   // every snapshot that existed then. Without either, every session falls back
   // to its transcript — the journal alone cannot say what it is missing.
-  const journalClean = usageJournalHealth().failed === 0 && usageJournalCompleteThrough() !== undefined
+  // A torn line (a write the process never finished) or a day file it cannot
+  // read means the journal it is looking at may be missing a record, whatever
+  // the marker says: that is not clean.
+  const journalClean =
+    usageJournalHealth().failed === 0 &&
+    usageJournalCompleteThrough() !== undefined &&
+    journalRead.skipped === 0 &&
+    journalRead.unreadable === 0
   const sessions: SessionSnapshots[] = []
   for (const [sessionId, session] of journal) {
     if (opts?.onlyIds && !opts.onlyIds.has(sessionId)) continue

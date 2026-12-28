@@ -519,6 +519,28 @@ describe("usage rollup from the journal", () => {
     })
   })
 
+  it("keeps the transcript when the journal holds a torn line", async () => {
+    // A killed write leaves a half line. Skipping it silently would hide a lost
+    // record behind the completeness claim, so a torn line makes the journal
+    // unfit to serve alone — whatever the marker says.
+    markUsageJournalComplete("2026-07-25T00:00:00.000Z")
+    journalTheSnapshots(["sess_a"], DESCS)
+    appendFileSync(usageJournalPath("2026-07-20T00:00:00.000Z"), '{"schema":"agentproto/usage/v2","eventId":"tor', "utf8")
+    resetUsageJournalReadCache()
+    const base = recentTranscriptDir(["sess_a"])
+    try {
+      const readIds: string[] = []
+      await collectSessionSnapshots(
+        fakeRegistry(DESCS.slice(0, 1), SNAPSHOTS, { baseDir: base, readIds }),
+        { sinceMs: NOW - 24 * 60 * 60 * 1000 },
+      )
+      expect(readIds).toEqual(["sess_a"])
+      expect((await readUsageJournalSessions()).skipped).toBe(1)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it("deduplicates records by eventId and skips malformed lines", async () => {
     journalTheSnapshots(["sess_a"], DESCS)
     const dayFile = usageJournalPath(SNAPSHOTS.sess_a![0]!.ts)

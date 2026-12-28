@@ -5,21 +5,50 @@
  * `eventId` or touching the transcript.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { importUsageJournal } from "../accounts/usage-import.js"
 import {
   appendUsageJournal,
+  markUsageJournalComplete,
   resetUsageJournalState,
+  setUsageJournalFsync,
+  usageJournalDir,
   usageJournalHealth,
   USAGE_JOURNAL_SCHEMA,
   usageJournalCompleteThrough,
   usageJournalId,
   usageJournalPath,
 } from "../accounts/usage-journal.js"
+
+// The import must not infer a successful append from `health.written`: an fsync
+// that throws happens AFTER the line reached the file.
+const fsFault = vi.hoisted(() => ({ failFsyncOnce: false }))
+
+vi.mock("node:fs", async importActual => {
+  const actual = await importActual<typeof import("node:fs")>()
+  return {
+    ...actual,
+    fsyncSync: (...args: Parameters<typeof actual.fsyncSync>) => {
+      if (fsFault.failFsyncOnce) {
+        fsFault.failFsyncOnce = false
+        throw new Error("fsync failed")
+      }
+      return actual.fsyncSync(...args)
+    },
+  }
+})
 
 const SNAPSHOT_TS_1 = "2026-07-20T10:00:00.000Z"
 const SNAPSHOT_TS_2 = "2026-07-22T09:30:00.000Z"
@@ -142,6 +171,8 @@ describe("importUsageJournal", () => {
       alreadyPresent: 0,
       invalid: 1,
       failed: 0,
+      unreadable: 0,
+      diverged: 0,
     })
 
     const dayFile = usageJournalPath(IMPORT_TS)
@@ -200,6 +231,28 @@ describe("importUsageJournal", () => {
     expect(usageJournalCompleteThrough()).toBeUndefined()
     await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
     expect(usageJournalCompleteThrough()).toBe(Date.parse(IMPORT_TS))
+  })
+
+  it("does not re-stamp the marker after a post-write append failure", async () => {
+    // The scenario that used to slip through: the line is in the file when the
+    // fsync throws, so `health.written` grew, the import recorded `imported`,
+    // and the final predicate re-stamped the marker the failure had retracted.
+    writeSession(
+      "sess_fsync",
+      [JSON.stringify({ seq: 1, ts: SNAPSHOT_TS_1, kind: "usage_snapshot", sessionId: "sess_fsync", costUsd: 0.5, source: "computed" })],
+      false,
+    )
+    markUsageJournalComplete(IMPORT_TS)
+    setUsageJournalFsync(true)
+    try {
+      fsFault.failFsyncOnce = true
+      const result = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+      expect(result.failed).toBe(1)
+      expect(result.imported).toBe(0)
+      expect(usageJournalCompleteThrough()).toBeUndefined()
+    } finally {
+      setUsageJournalFsync(false)
+    }
   })
 
   it("returns zero counts for a missing transcript root and skips directories without events.jsonl", async () => {
@@ -289,6 +342,53 @@ describe("importUsageJournal", () => {
     // And a clean pass puts it back.
     rmSync(join(transcripts, "sess_later"), { recursive: true, force: true })
     await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(usageJournalCompleteThrough()).toBe(Date.parse(IMPORT_TS))
+  })
+
+  it("does not stamp the marker when the transcript root cannot be listed", async () => {
+    // A FILE where the sessions directory should be: `readdir` fails with
+    // ENOTDIR, which is not an empty store — this pass saw none of it.
+    const notADir = join(home, "not-a-dir")
+    writeFileSync(notADir, "", "utf8")
+    const result = await importUsageJournal({ transcriptBaseDir: notADir, writtenAt: IMPORT_TS })
+    expect(result.unreadable).toBe(1)
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+  })
+
+  it("treats a store that vanishes between passes as nothing to prove", async () => {
+    // ENOENT is an empty store, not a failure: a fresh install stamps nothing
+    // and breaks nothing, and an existing marker is left alone.
+    await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    const marker = usageJournalCompleteThrough()
+    const result = await importUsageJournal({
+      transcriptBaseDir: join(home, "gone"),
+      writtenAt: IMPORT_TS,
+    })
+    expect(result.unreadable).toBe(0)
+    expect(usageJournalCompleteThrough()).toBe(marker)
+  })
+
+  it("counts an unreadable transcript instead of reporting a clean pass", async () => {
+    mkdirSync(join(transcripts, "sess_unreadable", "events.jsonl"), { recursive: true })
+    const result = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(result.unreadable).toBe(1)
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+  })
+
+  it("refuses a marker it could not have retracted on a read-only journal", async () => {
+    // A read-only store is exactly what makes appends fail, and it is readable
+    // but not unlinkable: the claim cannot be retracted there, so it cannot be
+    // trusted either.
+    if (typeof process.getuid === "function" && process.getuid() === 0) return
+    mkdirSync(usageJournalDir(), { recursive: true })
+    markUsageJournalComplete(IMPORT_TS)
+    expect(usageJournalCompleteThrough()).toBe(Date.parse(IMPORT_TS))
+    chmodSync(usageJournalDir(), 0o500)
+    try {
+      expect(usageJournalCompleteThrough()).toBeUndefined()
+    } finally {
+      chmodSync(usageJournalDir(), 0o700)
+    }
     expect(usageJournalCompleteThrough()).toBe(Date.parse(IMPORT_TS))
   })
 
