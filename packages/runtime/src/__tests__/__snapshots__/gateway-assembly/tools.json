@@ -1357,7 +1357,7 @@
           "minLength": 1
         },
         "preview": {
-          "description": "JSON-ready preview for a UI to render (opaque to the engine). Required without `target`."
+          "description": "JSON-ready preview for a UI to render (opaque to the engine). Preferred shape: { summary, sections: [{ title, text }] } (optional links and attachments). A free-form preview is accepted with a warning and rendered as readable text. Required without `target`."
         },
         "payload": {
           "description": "The exact payload the gated action will run with. Hashed (sha256, canonical JSON) and pinned — `approval_consume` must pass byte-identical content back. Required, except with `exception` (the daemon kept the content): a request without it is refused with `payload_required`, never opened with empty content. `null` is a payload."

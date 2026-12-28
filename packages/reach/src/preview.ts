@@ -228,7 +228,7 @@ export function readablePreview(preview: unknown): ReadablePreview {
   }
 
   const entries = Object.entries(preview).filter(
-    ([key, value]) => key !== "presentation" && key !== "attachments" && value !== null && value !== undefined,
+    ([key, value]) => key !== "presentation" && value !== null && value !== undefined,
   )
   let summary: string | undefined
   let summaryKey: string | undefined

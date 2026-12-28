@@ -784,7 +784,9 @@ describe("createApprovalTelegramBridge", () => {
           "<b>version</b>: 1.0.1",
           "<b>tool</b>: linkedin_react",
           "<b>preview</b>: React to post 42",
-          "<b>counts</b>: likes: 3",
+          "",
+          "<b>counts</b>",
+          "<b>likes</b>: 3",
           "",
           FOOTER_SESSION,
           "Expires: X",
@@ -798,7 +800,9 @@ describe("createApprovalTelegramBridge", () => {
           "version: 1.0.1",
           "tool: linkedin_react",
           "preview: React to post 42",
-          "counts: likes: 3",
+          "",
+          "counts",
+          "likes: 3",
           "",
           FOOTER_SESSION,
           "Expires: X",
@@ -983,6 +987,7 @@ describe("createApprovalTelegramBridge", () => {
         <b>tool</b>: react
         <b>body</b>:
         <b>n</b>: 3
+
         <i>[cut here: 5000 more characters. Full text on the approval page ("Voir").]</i>
 
         Requested by: an agent session
@@ -1120,7 +1125,8 @@ describe("createApprovalTelegramBridge", () => {
       await until(() => tg.calls.length > 0)
       expect(tg.calls.map(c => c.method)).toEqual(["sendMessage"])
       const text = plain(String(tg.calls[0]!.body.text))
-      expect(text).toContain('attachments: [{"fileName":"cv.pdf","sizeBytes":11}]')
+      expect(text).toContain("attachments:\nfileName: cv.pdf\nsizeBytes: 11")
+      expect(text).not.toContain('[{"fileName"')
       expect(text).not.toContain("NOT attached")
       bridge.stop()
     })
