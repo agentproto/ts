@@ -7,6 +7,7 @@ import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-prov
 import {
   builtinProviderCapabilities,
   normalizeProviderSlug,
+  type TunnelCreds,
 } from "../remote-providers/registry.js"
 import type { RemoteProvider, TunnelIdentity } from "../remote-providers/types.js"
 import type { TunnelDescriptor, TunnelProvider } from "./registry.js"
@@ -109,4 +110,25 @@ export function makeAdoptedProvider(
       }
     },
   }
+}
+
+/** Stored credential values whose key looks secret, for log/error redaction. */
+export async function credentialSecretsFor(
+  readCreds: ((slug: string) => Promise<TunnelCreds | null>) | undefined,
+  desc: TunnelDescriptor,
+): Promise<string[]> {
+  if (!readCreds) return []
+  let stored: TunnelCreds | null = null
+  try {
+    stored = await readCreds(normalizeProviderSlug(desc.provider))
+  } catch {
+    return []
+  }
+  if (!stored) return []
+  const secrets: string[] = []
+  for (const [key, value] of Object.entries(stored)) {
+    if (typeof value !== "string" || value.length < 4) continue
+    if (/(key|token|secret|password|credential)/i.test(key)) secrets.push(value)
+  }
+  return secrets
 }

@@ -499,6 +499,55 @@ describe("boot autostart retries", () => {
     })
   }
 
+  for (const action of ["stop", "delete"] as const) {
+    it(`${action} during an in-flight initial boot attempt cancels it without spawning`, async () => {
+      const path = writeTunnels([fixture({})])
+      const rec: Rec = { starts: [], stops: 0 }
+      const { reg, release, picks } = makeHeldPickRegistry(rec, () => ok, path, 1)
+
+      const boot = reg.restoreOnBoot()
+      await flush(20)
+      expect(picks()).toBe(1)
+      expect(rec.starts).toHaveLength(0)
+
+      if (action === "stop") await reg.stop("tun_prov")
+      else await reg.delete("tun_prov")
+
+      release()
+      await flush(20)
+      await boot
+      expect(rec.starts).toHaveLength(0)
+      if (action === "stop") {
+        expect(reg.get("tun_prov")?.status).toBe("stopped")
+        expect(reg.get("tun_prov")?.retryAt).toBeUndefined()
+      } else {
+        expect(reg.get("tun_prov")).toBeUndefined()
+      }
+    })
+  }
+
+  it("stop during an in-flight initial start that fails leaves stopped, not error", async () => {
+    const path = writeTunnels([fixture({})])
+    const rec: Rec = { starts: [], stops: 0 }
+    let fail!: () => void
+    const failure = new Promise<Error>(resolve => {
+      fail = () => resolve(rateLimited())
+    })
+    const reg = makeRegistry(rec, () => failure, {}, path)
+
+    const boot = reg.restoreOnBoot()
+    await flush(20)
+    expect(rec.starts).toHaveLength(1)
+    await reg.stop("tun_prov")
+    fail()
+    await flush(20)
+    await boot
+    expect(rec.starts).toHaveLength(1)
+    expect(reg.get("tun_prov")).toMatchObject({ status: "stopped" })
+    expect(reg.get("tun_prov")?.lastError).toBeUndefined()
+    expect(reg.get("tun_prov")?.retryAt).toBeUndefined()
+  })
+
   it("cancelled in-flight retry failure leaves the descriptor stopped, not error", async () => {
     const path = writeTunnels([fixture({})])
     const rec: Rec = { starts: [], stops: 0 }

@@ -265,6 +265,13 @@ export class BootRetryManager<E extends BootRetryEntry> {
     return this.deps.config
   }
 
+  /** Start a guarded initial boot attempt for `entry` and return its token. */
+  beginAttempt(entry: E): number {
+    const token = ++this.seq
+    entry.bootRetryToken = token
+    return token
+  }
+
   schedule(
     entry: E,
     failedAttempt: number,

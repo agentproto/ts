@@ -63,6 +63,7 @@ import {
   type BootRetryOptions,
 } from "./boot-retry.js"
 import {
+  credentialSecretsFor,
   defaultAutostartForProvider,
   hostnamesOf,
   identityOf,
@@ -652,7 +653,7 @@ export class TunnelRegistry {
     delete desc.health
     delete desc.retryAt
     delete desc.retryAttempt
-    entry.secrets = await this.credentialSecrets(desc)
+    entry.secrets = await credentialSecretsFor(this.readCreds, desc)
     if (!isActive()) { this.markStopped(desc); return }
     const redact = (line: string): string => redactSecrets(line, entry.secrets ?? [])
     this.schedulePersist()
@@ -764,7 +765,9 @@ export class TunnelRegistry {
   private markStopped(desc: TunnelDescriptor): void {
     desc.status = "stopped"
     desc.stoppedAt = new Date().toISOString()
+    desc.pid = null
     delete desc.pidIdentity
+    delete desc.url
     delete desc.lastError
     delete desc.retryAt
     delete desc.retryAttempt
@@ -827,16 +830,16 @@ export class TunnelRegistry {
       this.onLog?.(
         `[tunnel] autostart: relaunching ${entry.desc.name ?? entry.desc.id} → ${entry.desc.hostname ?? "?"}`,
       )
-      await this.bootStartEntry(entry, 1)
+      const token = this.bootRetry.beginAttempt(entry)
+      await this.bootStartEntry(entry, 1, token)
+      if (entry.bootRetryToken === token) entry.bootRetryToken = undefined
     }
   }
 
   /** One boot autostart attempt (initial or retry) plus retry scheduling. */
-  private async bootStartEntry(entry: TunnelEntry, attempt: number, token?: number): Promise<void> {
-    if (this.closed) return
-    if (token !== undefined && entry.bootRetryToken !== token) return
-    const active = (): boolean =>
-      !this.closed && (token === undefined || entry.bootRetryToken === token)
+  private async bootStartEntry(entry: TunnelEntry, attempt: number, token: number): Promise<void> {
+    if (this.closed || entry.bootRetryToken !== token) return
+    const active = (): boolean => !this.closed && entry.bootRetryToken === token
     const provisioned = normalizeProviderSlug(entry.desc.provider) === CLOUDFLARE_PROVISIONED_SLUG
     try {
       if (provisioned) {
@@ -876,10 +879,13 @@ export class TunnelRegistry {
   private async bootStartAttempt(entry: TunnelEntry, isActive: () => boolean): Promise<void> {
     // A child that survived an abrupt daemon exit is reused in place —
     // never spawn a duplicate cloudflared for the same tunnel.
-    entry.secrets = await this.credentialSecrets(entry.desc)
+    entry.secrets = await credentialSecretsFor(this.readCreds, entry.desc)
     if (!isActive()) return
     const adopted = await this.adoptExistingProcess(entry)
-    if (!isActive()) { if (adopted) await entry.provider.stop().catch(() => {}); return }
+    if (!isActive()) {
+      if (adopted) { await entry.provider.stop().catch(() => {}); this.markStopped(entry.desc) }
+      return
+    }
     if (adopted) return
     // loadFromDisk left a stub here; build the real provider now (async —
     // may dynamic-import a third-party package or read creds).
@@ -986,7 +992,7 @@ export class TunnelRegistry {
     // Claim the slot before the first await so a concurrent start/restore
     // sees it as starting instead of spawning a second connector.
     entry.desc.status = "starting"
-    entry.secrets = await this.credentialSecrets(entry.desc)
+    entry.secrets = await credentialSecretsFor(this.readCreds, entry.desc)
     if (await this.adoptExistingProcess(entry)) return { ...entry.desc }
     try {
       entry.provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
@@ -1241,24 +1247,6 @@ export class TunnelRegistry {
     entry.orphanPid = undefined
     entry.orphanIdentity = undefined
     if (pid !== undefined) this.reapOrphanPid(pid, entry.desc.provider, identity)
-  }
-
-  /** Secret-looking stored cred values for one provider slug. */
-  private async credentialSecrets(desc: TunnelDescriptor): Promise<string[]> {
-    if (!this.readCreds) return []
-    let stored: TunnelCreds | null = null
-    try {
-      stored = await this.readCreds(normalizeProviderSlug(desc.provider))
-    } catch {
-      return []
-    }
-    if (!stored) return []
-    const secrets: string[] = []
-    for (const [key, value] of Object.entries(stored)) {
-      if (typeof value !== "string" || value.length < 4) continue
-      if (/(key|token|secret|password|credential)/i.test(key)) secrets.push(value)
-    }
-    return secrets
   }
 
   // ── test seam ─────────────────────────────────────────────────────
