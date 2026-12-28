@@ -13,7 +13,7 @@ export const newSecret = (prefix: string): string => `${prefix}${randomBytes(32)
 
 /** Proofs remembered until they expire: a proof opens the first app it is used for, and that one again, never another. */
 export class ProofBindings {
-  private readonly byProof = new Map<string, { appId: string; expiresAtMs: number }>()
+  private readonly byProof = new Map<string, { appId: string; expiresAtMs: number; mode: "app" | "launcher" }>()
   constructor(private readonly max = 4096) {}
 
   private sweep(nowMs: number): void {
@@ -24,12 +24,12 @@ export class ProofBindings {
    * Binds the proof to `appId` unless it is bound to another one. Never evicts a live binding to make room: forgetting one would let its
    * proof open a second app, so a full table refuses a new proof instead (`full`).
    */
-  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number): "bound" | "other_app" | "full" {
+  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number, mode: "app" | "launcher" = "app"): "bound" | "other_app" | "full" {
     const have = this.byProof.get(proofHash)
-    if (have && have.expiresAtMs > nowMs) return have.appId === appId ? "bound" : "other_app"
+    if (have && have.expiresAtMs > nowMs) return mode === "app" && have.mode === mode && have.appId === appId ? "bound" : "other_app"
     if (this.byProof.size >= this.max) this.sweep(nowMs)
     if (this.byProof.size >= this.max) return "full"
-    this.byProof.set(proofHash, { appId, expiresAtMs })
+    this.byProof.set(proofHash, { appId, expiresAtMs, mode })
     return "bound"
   }
 
@@ -45,11 +45,11 @@ export interface Grant {
 }
 
 /** A bounded table of secrets kept by hash. Past the bound the oldest goes: losing a code or a key only asks the owner to open again. */
-export class SecretTable {
-  private readonly byHash = new Map<string, Grant>()
+export class SecretTable<T extends Grant = Grant> {
+  private readonly byHash = new Map<string, T>()
   constructor(private readonly max: number) {}
 
-  put(secret: string, grant: Grant, nowMs: number): void {
+  put(secret: string, grant: T, nowMs: number): void {
     if (this.byHash.size >= this.max) {
       for (const [hash, g] of this.byHash) if (g.expiresAtMs <= nowMs) this.byHash.delete(hash)
       while (this.byHash.size >= this.max) {
@@ -62,7 +62,7 @@ export class SecretTable {
   }
 
   /** The grant, still valid, or undefined. An expired one is dropped. */
-  get(secret: string, nowMs: number): Grant | undefined {
+  get(secret: string, nowMs: number): T | undefined {
     const hash = sha256hex(secret)
     const g = this.byHash.get(hash)
     if (g === undefined) return undefined
@@ -74,7 +74,7 @@ export class SecretTable {
   }
 
   /** Takes the grant out (single use), valid or not. */
-  take(secret: string, nowMs: number): Grant | undefined {
+  take(secret: string, nowMs: number): T | undefined {
     const hash = sha256hex(secret)
     const g = this.byHash.get(hash)
     this.byHash.delete(hash)

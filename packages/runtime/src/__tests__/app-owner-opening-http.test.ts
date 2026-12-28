@@ -10,6 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import vm from "node:vm"
+import { createTunnelClient, createTunnelServer } from "@agentproto/acp/tunnel"
 import { createMcpServer } from "@agentproto/mcp-server"
 
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
@@ -21,6 +22,7 @@ import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { OwnerAuditEntry } from "../apps/owner-opening/service.js"
 import type { OwnerOpeningSetting } from "../apps/owner-opening/settings.js"
+import { connect } from "./frame-harness.js"
 import { newTestTelegramKeys, proofFields, signProof } from "./helpers/telegram-ed25519-fixture.js"
 
 const BOT = "7000000001"
@@ -106,7 +108,7 @@ describe("AIP-53 owner opening — HTTP surface", () => {
     }
     const http = await startHttpServer(opts)
     try {
-      await fn(`http://127.0.0.1:${port}`)
+      await fn(`http://127.0.0.1:${opts.port}`)
     } finally {
       await http.stop()
       sessions.shutdown()
@@ -132,6 +134,117 @@ describe("AIP-53 owner opening — HTTP surface", () => {
     const ex = (await (await exchange(base, app, proof())).json()) as { code: string }
     return ((await (await redeem(base, app, ex.code)).json()) as { key: string }).key
   }
+
+  describe("the dedicated launcher service", () => {
+    const origin = "https://launcher.example.com"
+    const token = "A".repeat(43)
+    let secretFile: string
+    const ownerOpening = {
+      readSetting: async () => on({ launcher: { appId: A, origin, credentialFile: secretFile, allowedApps: [B] } }),
+      telegramPublicKey: keys.publicKey,
+      audit: () => undefined,
+    }
+
+    it("requires a loopback service credential and the exact launcher origin, and reserves its host", async () => {
+      secretFile = "/missing-launcher-test-credential"
+      await withServer(async base => {
+        secretFile = join(dir, "launcher.key")
+        await writeFile(secretFile, token, { mode: 0o600 })
+        const request = (path: string, data: object, headers: Record<string, string>) => fetch(base + path, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify(data),
+        })
+        const path = "/owner-launcher/exchange"
+        const signed = proof()
+        const auth = { authorization: `Launcher ${token}` }
+        for (const headers of [auth, { ...auth, origin: "https://sibling.example.com" },
+          { ...auth, origin, ...FORWARDED }, { origin }]) {
+          const denied = await request(path, { proof: signed }, headers)
+          expect(denied.status).toBe(403)
+          expect(denied.headers.get("access-control-allow-origin")).toBeNull()
+        }
+        const preflight = await fetch(base + path, { method: "OPTIONS", headers: { origin } })
+        expect(preflight.headers.get("access-control-allow-origin")).toBeNull()
+        const accepted = await request(path, { proof: signed }, { ...auth, origin })
+        expect(accepted.status).toBe(200)
+        const { grant } = await accepted.json() as { grant: string }
+        const issued = await request("/owner-launcher/launch", { grant, appId: B }, { ...auth, origin })
+        expect(issued.status).toBe(200)
+        const { url } = await issued.json() as { url: string }
+        expect(url).toMatch(/#ownerCode=aoc_[A-Za-z0-9_-]+$/)
+        const page = await fetch(url)
+        expect(page.status).toBe(200)
+        expect((await redeem(base, B, new URL(url).hash.slice("#ownerCode=".length))).status).toBe(200)
+        for (const appPath of [`/apps/${B}/ui`, `/apps/${B}/open/telegram`, "/mcp"]) {
+          expect((await fetch(base + appPath, { headers: { "x-forwarded-host": "launcher.example.com" } })).status).toBe(421)
+        }
+        await rm(secretFile)
+        expect((await request("/owner-launcher/launch", { grant, appId: B }, { ...auth, origin })).status).toBe(403)
+      }, { ownerOpening })
+    })
+
+    it("rejects relay-marked requests before authentication or rate limiting", async () => {
+      await withServer(async base => {
+        secretFile = join(dir, "launcher.key")
+        await writeFile(secretFile, token, { mode: 0o600 })
+        const path = "/owner-launcher/exchange"
+        const body = JSON.stringify({ proof: proof() })
+        const headers = { origin, authorization: `Launcher ${token}`, "content-type": "application/json" }
+        for (const marker of ["x-agentproto-host-scope", "x-agentproto-public-base"]) {
+          const { a, b } = connect()
+          const relay = createTunnelServer({
+            sink: b,
+            authorize: request => request,
+            httpInjectHeaders: { [marker]: "0" },
+            httpUpstream: base,
+          })
+          const client = createTunnelClient({ sink: a })
+          try {
+            await client.ready()
+            const response = await client.forwardHttp({ path, method: "POST", headers, body })
+            expect(response.status).toBe(403)
+            expect(JSON.parse(Buffer.from(response.body).toString())).toEqual({ ok: false, error: "launcher_origin_denied" })
+          } finally {
+            client.close()
+            relay.close()
+          }
+        }
+        const invalid = await fetch(base + path, { method: "POST", headers: { ...headers, authorization: "Launcher invalid" }, body })
+        expect(invalid.status).toBe(403)
+        expect((await fetch(base + path, { method: "POST", headers, body })).status).toBe(200)
+      }, { ownerOpening: { ...ownerOpening, postLimits: { perClient: 1, refusedOverall: 100 } } })
+    })
+
+    it("disables the launcher and reserves its hostname when the public app base conflicts", async () => {
+      const previous = process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+      process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN = origin + "/d/test"
+      try {
+        await withServer(async base => {
+          expect((await fetch(base + "/owner-launcher/exchange")).status).toBe(404)
+          expect((await fetch(base + "/health")).status).toBe(200)
+          expect((await fetch(base + "/health", { headers: { "x-forwarded-host": "launcher.example.com" } })).status).toBe(421)
+        }, { ownerOpening })
+      } finally {
+        if (previous === undefined) delete process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
+        else process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN = previous
+      }
+    })
+
+    it("ignores stopped tunnels and tunnels to another port, and disables the launcher for live tunnels to this port", async () => {
+      const port = await freePort()
+      const inactive = { targetPort: port, status: "stopped", publicUrl: origin }
+      const other = { targetPort: port === 65535 ? port - 1 : port + 1, status: "active", publicUrl: origin }
+      for (const conflict of [false, true]) {
+        const tunnels = { list: () => [inactive, other, ...(conflict ? [{ ...inactive, status: "active" }] : [])] }
+        await withServer(async base => {
+          expect((await fetch(base + "/health")).status).toBe(200)
+          const res = await fetch(base + "/owner-launcher/exchange", { headers: { origin } })
+          expect(res.status).toBe(conflict ? 404 : 405)
+        }, { port, ownerOpening, tunnels: tunnels as unknown as RuntimeHttpServerOptions["tunnels"] })
+      }
+    })
+  })
 
   describe("the entry page", () => {
     it("is public over a tunnel, carries no secret, and does not say whether the app exists", async () => {

@@ -7,18 +7,26 @@
  * absent is "off"; one that cannot be read or is wrong is "invalid", and the callers close on it: it never reads as a wider setting.
  */
 
+export interface LauncherSetting {
+  appId: string
+  origin: string
+  credentialFile: string
+  allowedApps: readonly string[]
+}
+
 export interface OwnerOpeningOn {
   state: "on"
   telegramIds: readonly string[]
   telegramBotIds: readonly string[]
   closedApps: readonly string[]
+  launcher?: LauncherSetting
 }
 
 export type OwnerOpeningSetting = OwnerOpeningOn | { state: "off" } | { state: "invalid"; reason: string }
 
 const ACCOUNT_ID_RE = /^\d{1,20}$/
 const APP_ID_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
-const KNOWN_KEYS = new Set(["enabled", "telegramIds", "telegramBotIds", "closedApps"])
+const KNOWN_KEYS = new Set(["enabled", "telegramIds", "telegramBotIds", "closedApps", "launcher"])
 /** Longest list read. A larger one is wrong, not clipped. */
 const MAX_ENTRIES = 256
 
@@ -31,6 +39,22 @@ function list(raw: unknown, name: string, ok: (s: string) => boolean): readonly 
     if (!out.includes(item)) out.push(item)
   }
   return out
+}
+
+function launcherSetting(raw: unknown): LauncherSetting | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const { appId, origin, credentialFile, allowedApps: ids, ...extra } = raw as Record<string, unknown>
+  if (Object.keys(extra).length || typeof appId !== "string" || !APP_ID_RE.test(appId) ||
+      typeof origin !== "string" || typeof credentialFile !== "string" || !credentialFile.startsWith("/")) return undefined
+  try {
+    const url = new URL(origin)
+    if (url.protocol !== "https:" || url.origin !== origin) return undefined
+  } catch {
+    return undefined
+  }
+  const allowedApps = list(ids, "launcher.allowedApps", id => APP_ID_RE.test(id))
+  if (typeof allowedApps === "string" || !allowedApps.length) return undefined
+  return { appId, origin, credentialFile, allowedApps }
 }
 
 /** Reads the setting from the `apps` section of the configuration (anything: it is checked here). */
@@ -51,7 +75,9 @@ export function readOwnerOpeningSetting(apps: unknown): OwnerOpeningSetting {
   if (typeof closedApps === "string") return { state: "invalid", reason: closedApps }
   // Off by default, and with no account or no bot to check against there is nothing to open for.
   if (o.enabled !== true) return { state: "off" }
-  return { state: "on", telegramIds, telegramBotIds, closedApps }
+  const launcher = launcherSetting(o.launcher)
+  if (o.launcher !== undefined && !launcher) return { state: "invalid", reason: "invalid apps.ownerOpening.launcher" }
+  return { state: "on", telegramIds, telegramBotIds, closedApps, ...(launcher ? { launcher } : {}) }
 }
 
 /** Reads the setting afresh. Anything that fails to read is "invalid". */
