@@ -457,6 +457,36 @@ describe("generic OAuth for imported MCPs", () => {
     expect(stored.clientInformation.client_id).toBe(DEFAULT_CLIENT_METADATA_URL)
   })
 
+  it("prefers the fixed loopback callback port and falls back to an ephemeral port when it is busy", async () => {
+    const probe = createServer()
+    await new Promise<void>((resolve, reject) => {
+      probe.once("error", reject)
+      probe.listen(0, "127.0.0.1", () => resolve())
+    })
+    const preferred = (probe.address() as AddressInfo).port
+    await new Promise<void>(resolve => probe.close(() => resolve()))
+
+    await useServer({ clientMetadataDocumentSupported: true, registration: false })
+    await login(undefined, { callbackPort: preferred })
+    expect(server.authorizeRequests[0]!.redirect_uri).toBe(
+      `http://127.0.0.1:${preferred}/callback`
+    )
+
+    const blocker = createServer()
+    await new Promise<void>((resolve, reject) => {
+      blocker.once("error", reject)
+      blocker.listen(preferred, "127.0.0.1", () => resolve())
+    })
+    try {
+      await login(undefined, { callbackPort: preferred })
+      const fallback = server.authorizeRequests[1]!.redirect_uri!
+      expect(fallback).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/)
+      expect(new URL(fallback).port).not.toBe(String(preferred))
+    } finally {
+      await new Promise<void>(resolve => blocker.close(() => resolve()))
+    }
+  })
+
   it("accepts an explicit client metadata URL overriding the default", async () => {
     const custom = "https://oauth.example/client-metadata.json"
     await useServer({

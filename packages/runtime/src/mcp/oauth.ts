@@ -326,6 +326,9 @@ export interface McpOAuthLoginOptions {
   clientMetadataUrl?: string
   /** Pre-registered public client_id (mutually exclusive with `clientMetadataUrl`). */
   clientId?: string
+  /** Preferred loopback port for the callback listener; falls back to an
+   *  ephemeral port when busy. Defaults to `DEFAULT_LOGIN_CALLBACK_PORT`. */
+  callbackPort?: number
   /** Called with the consent URL once discovery + registration are done;
    *  print and/or open it. The scope being requested is in `url.searchParams`. */
   onAuthorizationUrl: (url: URL) => void | Promise<void>
@@ -394,6 +397,12 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       `oauth: invalid client metadata URL '${opts.clientMetadataUrl}' — use an HTTPS URL with a non-root path`
     )
   }
+  if (
+    opts.callbackPort !== undefined &&
+    (!Number.isInteger(opts.callbackPort) || opts.callbackPort < 1 || opts.callbackPort > 65_535)
+  ) {
+    throw new Error("oauth: callbackPort must be an integer between 1 and 65535")
+  }
   let provider: McpOAuthProvider | undefined
   const stateOk = async (s: string): Promise<boolean> => {
     const expected = await provider?.expectedState()
@@ -402,16 +411,18 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
   const callback = await listenForCallback(
     opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS,
     stateOk,
-    DEFAULT_LOGIN_CALLBACK_PORT
+    opts.callbackPort ?? DEFAULT_LOGIN_CALLBACK_PORT
   )
   // The token/registration endpoint can reject a client with invalid_client
-  // after the SDK has already invalidated and lost the error — watch the HTTP
+  // after the SDK has already invalidated and lost the error — watch POST
   // responses so the refusal still gets a clear message instead of a generic
-  // retry failure.
+  // retry failure. Cleared before each auth() attempt and only used when the
+  // thrown error carries no structured OAuth error of its own.
   let refusal: { error: string; description?: string } | undefined
   const fetchFn: typeof fetch = async (input, init) => {
     const response = await fetch(input, init)
-    if (!response.ok) {
+    const isPost = (init?.method ?? "GET").toUpperCase() === "POST"
+    if (isPost && !response.ok) {
       try {
         const body = (await response.clone().json()) as {
           error?: unknown
@@ -448,6 +459,7 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       fetchFn,
       ...(opts.scope ? { scope: opts.scope } : {}),
     }
+    refusal = undefined
     const first = await auth(provider, authOpts)
     if (first === "AUTHORIZED") return await grantedOf(provider)
     const manual = new AbortController()
@@ -465,6 +477,7 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     } finally {
       manual.abort()
     }
+    refusal = undefined
     const second = await auth(provider, { ...authOpts, authorizationCode: code })
     if (second !== "AUTHORIZED") throw new Error("oauth: authorization code exchange did not complete")
     return await grantedOf(provider)
@@ -506,10 +519,12 @@ function describeLoginFailure(error: unknown, ctx: LoginFailureContext): Error {
         ...(error instanceof Error ? { description: error.message } : {}),
       }
     : undefined
+  // Prefer a structured error from the SDK/callback; the captured HTTP refusal
+  // is only a fallback for the SDK's post-invalidation generic retry error.
   const refused =
-    ctx.refusal ??
     (fromCallback && CLIENT_REFUSAL_ERRORS.has(fromCallback.error) ? fromCallback : undefined) ??
-    (fromSdk && CLIENT_REFUSAL_ERRORS.has(fromSdk.error) ? fromSdk : undefined)
+    (fromSdk && CLIENT_REFUSAL_ERRORS.has(fromSdk.error) ? fromSdk : undefined) ??
+    ctx.refusal
   if (refused) {
     const which = ctx.clientId
       ? `pre-registered client_id "${ctx.clientId}"`

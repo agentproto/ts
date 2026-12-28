@@ -21,6 +21,11 @@ and update `client_id` in it, then pass that URL with
 (or the default `DEFAULT_CLIENT_METADATA_URL` in
 `packages/runtime/src/mcp/oauth.ts`).
 
+**Deploy this URL before shipping a release that uses it as the default.**
+The default path tells SEP-991-capable authorization servers to fetch
+`https://agentproto.sh/oauth/client-metadata.json`; if the site does not serve
+the JSON there yet, those logins are refused with the client-refusal error.
+
 The document is deliberately generic: `client_name` is `agentproto`, it is a
 public client (`token_endpoint_auth_method: "none"`), it requests
 `authorization_code` and `refresh_token` grants, and `code_challenge_methods_supported`
