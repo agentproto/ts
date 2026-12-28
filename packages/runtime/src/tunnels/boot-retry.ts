@@ -167,7 +167,6 @@ function isNetworkError(e: unknown): boolean {
     return true
   }
   if (rec.name === "TimeoutError") return true
-  if (rec.name === "AbortError" && typeof rec.cause !== "object") return true
   if (typeof rec.message === "string" && NETWORK_MESSAGE.test(rec.message)) return true
   return false
 }

@@ -105,6 +105,32 @@ const ok = { ok: true }
 const rateLimited = () =>
   new ProvisionerError(429, "rate_limited", "cloudflare-provisioned: provision failed (429): too many requests")
 
+function makeHeldPickRegistry(
+  rec: Rec,
+  handler: (opts: ProviderStartOptions, n: number) => unknown,
+  path: string,
+  holdOnCall = 2,
+) {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  let picks = 0
+  const reg = new (class extends TunnelRegistry {
+    protected override async pickProviderForTest(): Promise<RemoteProvider> {
+      picks += 1
+      if (picks === holdOnCall) await gate
+      return mockProvider(rec, handler)
+    }
+  })({
+    persistPath: path,
+    workspace: tmp,
+    bootRetry: FAST_RETRY,
+  })
+  live.push(reg)
+  return { reg, release, picks: () => picks }
+}
+
 async function flush(n = 100): Promise<void> {
   for (let i = 0; i < n; i++) await new Promise<void>(resolve => setImmediate(resolve))
 }
@@ -441,6 +467,65 @@ describe("boot autostart retries", () => {
     expect(reg.get("tun_prov")?.status).toBe("error")
     expect(reg.get("tun_prov")?.retryAt).toBeTruthy()
   })
+
+  for (const action of ["stop", "delete"] as const) {
+    it(`${action} during an in-flight retry attempt does not spawn a tunnel`, async () => {
+      const path = writeTunnels([fixture({})])
+      const rec: Rec = { starts: [], stops: 0 }
+      const { reg, release, picks } = makeHeldPickRegistry(
+        rec,
+        (_o, n) => (n === 1 ? rateLimited() : ok),
+        path,
+      )
+
+      await reg.restoreOnBoot()
+      expect(rec.starts).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(75)
+      await flush(20)
+      expect(picks()).toBe(2) // retry is suspended inside pickProviderForTest
+
+      if (action === "stop") await reg.stop("tun_prov")
+      else await reg.delete("tun_prov")
+
+      release()
+      await flush(20)
+      expect(rec.starts).toHaveLength(1)
+      if (action === "stop") {
+        expect(reg.get("tun_prov")?.status).toBe("stopped")
+        expect(reg.get("tun_prov")?.retryAt).toBeUndefined()
+      } else {
+        expect(reg.get("tun_prov")).toBeUndefined()
+      }
+    })
+  }
+
+  it("cancelled in-flight retry failure leaves the descriptor stopped, not error", async () => {
+    const path = writeTunnels([fixture({})])
+    const rec: Rec = { starts: [], stops: 0 }
+    let fail!: () => void
+    const failure = new Promise<Error>(resolve => {
+      fail = () => resolve(rateLimited())
+    })
+    const reg = makeRegistry(
+      rec,
+      (_o, n) => (n === 1 ? rateLimited() : failure),
+      {},
+      path,
+    )
+
+    await reg.restoreOnBoot()
+    await vi.advanceTimersByTimeAsync(75)
+    await flush(20)
+    expect(rec.starts).toHaveLength(2) // retry is in flight inside provider.start
+
+    await reg.stop("tun_prov")
+    fail()
+    await flush(20)
+    expect(rec.starts).toHaveLength(2)
+    expect(reg.get("tun_prov")).toMatchObject({ status: "stopped" })
+    expect(reg.get("tun_prov")?.lastError).toBeUndefined()
+    expect(reg.get("tun_prov")?.retryAt).toBeUndefined()
+  })
 })
 
 describe("boot retry policy helpers", () => {
@@ -461,6 +546,12 @@ describe("boot retry policy helpers", () => {
     expect(
       classifyBootStartError(Object.assign(new Error("too many requests"), { retryAfterMs: 1234 })),
     ).toEqual({ transient: true, retryAfterMs: 1234 })
+    expect(
+      classifyBootStartError(Object.assign(new Error("operation aborted"), { name: "AbortError" })).transient,
+    ).toBe(false)
+    expect(
+      classifyBootStartError(Object.assign(new Error("operation timed out"), { name: "TimeoutError" })).transient,
+    ).toBe(true)
   })
 
   it("backoff grows fast then slows to a bounded jittered pace, and Retry-After wins", () => {

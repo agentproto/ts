@@ -73,12 +73,12 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
         {
           label: "Active tunnels only",
           args: { onlyActive: true },
-          outcome: "Returns `{ tunnels }` in a compact projection (id, name, label, provider, targetPort, publicUrl, url, access, status, hostname).",
+          outcome: "Returns `{ tunnels }` in a compact projection (id, name, label, provider, targetPort, publicUrl, url, access, status, retryAt, retryAttempt, hostname).",
         },
         {
           label: "Full descriptors, one page",
           args: { full: true, limit: 20 },
-          outcome: "Adds pid, stoppedAt, lastError, retryAt, retryAttempt, targetHost, autostart, tunnelId and credentialsFile; paged with a cursor.",
+          outcome: "Adds pid, stoppedAt, lastError, targetHost, autostart, tunnelId and credentialsFile; paged with a cursor.",
         },
       ],
       returns: "`tunnels[].id` and `.name`, accepted as `tunnelId` by the other tools.",

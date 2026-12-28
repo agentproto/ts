@@ -621,8 +621,9 @@ export class TunnelRegistry {
    * error re-thrown (callers that want best-effort — e.g. boot restore —
    * catch it). Shared by `create` and `restoreOnBoot`.
    */
-  private async startEntry(entry: TunnelEntry): Promise<void> {
+  private async startEntry(entry: TunnelEntry, isActive: () => boolean = () => true): Promise<void> {
     const { desc, provider } = entry
+    if (!isActive()) return
     // Re-checked on every start: an autostart tunnel restored at boot must
     // not come back unguarded if bearer mode was turned off since.
     try {
@@ -652,6 +653,7 @@ export class TunnelRegistry {
     delete desc.retryAt
     delete desc.retryAttempt
     entry.secrets = await this.credentialSecrets(desc)
+    if (!isActive()) { this.markStopped(desc); return }
     const redact = (line: string): string => redactSecrets(line, entry.secrets ?? [])
     this.schedulePersist()
 
@@ -659,6 +661,7 @@ export class TunnelRegistry {
     await mkdir(join(workspaceDir, ".agentproto"), { recursive: true }).catch(() => {
       // ignore if already exists or not writable
     })
+    if (!isActive()) { this.markStopped(desc); return }
 
     // Public opts out of the guard entirely — the provider forwards
     // straight to the real target, same as before this field existed.
@@ -676,6 +679,11 @@ export class TunnelRegistry {
         onLog: line => this.onLog?.(line),
       })
       const handle = await guard.start()
+      if (!isActive()) {
+        await guard.stop().catch(() => {})
+        this.markStopped(desc)
+        return
+      }
       target = { host: "127.0.0.1", port: handle.port }
       guardToken = handle.token
       desc.expiresAt = handle.expiresAt
@@ -702,9 +710,9 @@ export class TunnelRegistry {
         // best-effort — the provider start already failed
       })
       // The provider saw a `stop()` land mid-start and already reaped its
-      // own process. That is an abort, not a failure: settle as `stopped`
-      // (so autostart relaunches it on the next boot) and resolve.
-      if (err instanceof TunnelStartAbortedError) {
+      // own process, or the attempt was cancelled while in flight. That is
+      // an abort, not a failure: settle as `stopped` and resolve.
+      if (err instanceof TunnelStartAbortedError || !isActive()) {
         this.bootRetry.cancel(entry, false)
         this.markStopped(desc)
         return
@@ -716,11 +724,10 @@ export class TunnelRegistry {
       throw new TunnelStartFailure(message, classifyBootStartError(err))
     }
 
-    // The registry was shut down while this start was still in flight
-    // (shutdown only stops entries already `starting`/`active`). Do not
-    // leak the freshly-spawned child: stop it right away and keep the
-    // descriptor (and the entry) from ever going `active`.
-    if (this.closed) {
+    // The registry was shut down or the attempt was cancelled while this
+    // start was in flight. Do not leak the freshly-spawned child: stop it
+    // right away and keep the descriptor from going `active`.
+    if (this.closed || !isActive()) {
       // `shutdown()` may already have stopped this provider; third-party
       // providers must tolerate a repeat `stop()`.
       await provider.stop().catch(() => {
@@ -834,11 +841,10 @@ export class TunnelRegistry {
     try {
       if (provisioned) {
         await this.provisionedSpacer.run(async () => {
-          if (!active()) return
-          await this.bootStartAttempt(entry)
+          if (active()) await this.bootStartAttempt(entry, active)
         })
       } else {
-        await this.bootStartAttempt(entry)
+        await this.bootStartAttempt(entry, active)
       }
       if (active()) this.bootRetry.clear(entry, true)
     } catch (err) {
@@ -867,15 +873,20 @@ export class TunnelRegistry {
     }
   }
 
-  private async bootStartAttempt(entry: TunnelEntry): Promise<void> {
+  private async bootStartAttempt(entry: TunnelEntry, isActive: () => boolean): Promise<void> {
     // A child that survived an abrupt daemon exit is reused in place —
     // never spawn a duplicate cloudflared for the same tunnel.
     entry.secrets = await this.credentialSecrets(entry.desc)
-    if (await this.adoptExistingProcess(entry)) return
+    if (!isActive()) return
+    const adopted = await this.adoptExistingProcess(entry)
+    if (!isActive()) { if (adopted) await entry.provider.stop().catch(() => {}); return }
+    if (adopted) return
     // loadFromDisk left a stub here; build the real provider now (async —
     // may dynamic-import a third-party package or read creds).
-    entry.provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
-    await this.startEntry(entry)
+    const built = await this.pickProviderForTest(entry.desc.provider, entry.desc)
+    if (!isActive()) return
+    entry.provider = built
+    await this.startEntry(entry, isActive)
   }
 
   private async runBootRetry(entry: TunnelEntry, attempt: number, token: number): Promise<void> {
