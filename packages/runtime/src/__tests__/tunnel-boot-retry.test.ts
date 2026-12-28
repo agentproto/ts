@@ -135,6 +135,13 @@ async function flush(n = 100): Promise<void> {
   for (let i = 0; i < n; i++) await new Promise<void>(resolve => setImmediate(resolve))
 }
 
+// Wait for real I/O without moving the fake retry clock.
+async function waitForState(check: () => boolean): Promise<void> {
+  const deadline = performance.now() + 2_000
+  while (!check() && performance.now() < deadline) await flush(1)
+  expect(check()).toBe(true)
+}
+
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "tunnel-boot-retry-"))
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
@@ -166,7 +173,7 @@ describe("boot autostart retries", () => {
     await flush()
     expect(rec.starts).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(1)
-    await flush()
+    await waitForState(() => reg.get("tun_prov")?.status === "active")
     expect(rec.starts).toHaveLength(2)
     desc = reg.get("tun_prov")!
     expect(desc.status).toBe("active")
@@ -190,7 +197,7 @@ describe("boot autostart retries", () => {
     await flush()
     expect(rec.starts).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(1)
-    await flush()
+    await waitForState(() => reg.get("tun_prov")?.status === "active")
     expect(rec.starts).toHaveLength(2)
     expect(reg.get("tun_prov")?.status).toBe("active")
   })
@@ -322,7 +329,7 @@ describe("boot autostart retries", () => {
     expect(bad.retryAt).toBeTruthy()
 
     await vi.advanceTimersByTimeAsync(75)
-    await flush()
+    await waitForState(() => reg.get("tun_bad")?.status === "active")
     expect(rec.starts).toHaveLength(3)
     expect(reg.get("tun_bad")).toMatchObject({ status: "active", publicUrl: "https://bad.example.test" })
     expect(reg.get("tun_bad")?.retryAt).toBeUndefined()
@@ -338,7 +345,8 @@ describe("boot autostart retries", () => {
     const reg = makeRegistry(rec, () => ok, { bootRetry: { ...FAST_RETRY, provisionedSpacingMs: 250 } }, path)
 
     const boot = reg.restoreOnBoot()
-    await flush()
+    await waitForState(() => reg.get("tun_p1")?.status === "active")
+    await flush(1)
     expect(rec.starts).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(249)
     await flush()
@@ -415,8 +423,15 @@ describe("boot autostart retries", () => {
     let steps = 0
     while (reg.get("tun_prov")?.status !== "active" && Date.now() - start < 16 * 60_000 && steps < 100) {
       steps += 1
+      const retryAttempt = reg.get("tun_prov")?.retryAttempt
+      const retryAt = reg.get("tun_prov")?.retryAt
       await vi.advanceTimersByTimeAsync(30_000)
-      await flush(20)
+      if (retryAt && Date.parse(retryAt) <= Date.now()) {
+        await waitForState(() => {
+          const desc = reg.get("tun_prov")
+          return desc?.status === "active" || (desc?.retryAttempt ?? 0) > (retryAttempt ?? 0)
+        })
+      }
     }
     expect(reg.get("tun_prov")?.status).toBe("active")
     const elapsed = Date.now() - start
@@ -452,11 +467,7 @@ describe("boot autostart retries", () => {
       await vi.advanceTimersByTimeAsync(delay)
       // Provider startup includes real filesystem I/O. Wait for the next retry
       // to be scheduled before advancing the fake clock again.
-      const deadline = performance.now() + 1_000
-      while (reg.get("tun_prov")?.retryAttempt !== completedAttempts && performance.now() < deadline) {
-        await flush(1)
-      }
-      expect(reg.get("tun_prov")?.retryAttempt).toBe(completedAttempts)
+      await waitForState(() => reg.get("tun_prov")?.retryAttempt === completedAttempts)
     }
 
     await reg.restoreOnBoot()
@@ -488,8 +499,7 @@ describe("boot autostart retries", () => {
       await reg.restoreOnBoot()
       expect(rec.starts).toHaveLength(1)
       await vi.advanceTimersByTimeAsync(75)
-      await flush(20)
-      expect(picks()).toBe(2) // retry is suspended inside pickProviderForTest
+      await waitForState(() => picks() === 2) // retry is suspended inside pickProviderForTest
 
       if (action === "stop") await reg.stop("tun_prov")
       else if (action === "delete") await reg.delete("tun_prov")
@@ -516,8 +526,7 @@ describe("boot autostart retries", () => {
       const { reg, release, picks } = makeHeldPickRegistry(rec, () => ok, path, 1)
 
       const boot = reg.restoreOnBoot()
-      await flush(20)
-      expect(picks()).toBe(1)
+      await waitForState(() => picks() === 1)
       expect(rec.starts).toHaveLength(0)
 
       if (action === "stop") await reg.stop("tun_prov")
@@ -525,7 +534,6 @@ describe("boot autostart retries", () => {
       else await reg.start("tun_prov")
 
       release()
-      await flush(20)
       await boot
       expect(rec.starts).toHaveLength(action === "start" ? 1 : 0)
       if (action === "stop") {
@@ -546,8 +554,7 @@ describe("boot autostart retries", () => {
     const reg = makeRegistry(rec, (_opts, n) => n === 1 ? gate : ok, {}, writeTunnels([fixture({})]))
 
     const boot = reg.restoreOnBoot()
-    await flush(20)
-    expect(rec.starts).toHaveLength(1)
+    await waitForState(() => rec.starts.length === 1)
     await reg.stop("tun_prov")
     const started = await reg.start("tun_prov")
     release()
@@ -568,11 +575,9 @@ describe("boot autostart retries", () => {
     const reg = makeRegistry(rec, () => failure, {}, path)
 
     const boot = reg.restoreOnBoot()
-    await flush(20)
-    expect(rec.starts).toHaveLength(1)
+    await waitForState(() => rec.starts.length === 1)
     await reg.stop("tun_prov")
     fail()
-    await flush(20)
     await boot
     expect(rec.starts).toHaveLength(1)
     expect(reg.get("tun_prov")).toMatchObject({ status: "stopped" })
@@ -596,8 +601,7 @@ describe("boot autostart retries", () => {
 
     await reg.restoreOnBoot()
     await vi.advanceTimersByTimeAsync(75)
-    await flush(20)
-    expect(rec.starts).toHaveLength(2) // retry is in flight inside provider.start
+    await waitForState(() => rec.starts.length === 2) // retry is in flight inside provider.start
 
     await reg.stop("tun_prov")
     fail()
