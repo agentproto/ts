@@ -244,32 +244,23 @@ export class TunnelStartFailure extends Error {
 
 export interface BootRetryEntry {
   desc: TunnelDescriptor
-  bootRetry?: { timer: ReturnType<typeof setTimeout>; token: number }
-  bootRetryToken?: number
+  bootRetry?: ReturnType<typeof setTimeout>
+  generation?: number
 }
 
 export interface BootRetryManagerDeps<E extends BootRetryEntry> {
   config: ResolvedBootRetryOptions
   onLog?: (line: string) => void
   onChange: () => void
-  run: (entry: E, attempt: number, token: number) => Promise<void>
+  run: (entry: E, attempt: number, generation: number) => Promise<void>
 }
 
-/** Owns per-entry boot retry timers/tokens and their status bookkeeping. */
+/** Owns per-entry boot retry timers and their status bookkeeping. */
 export class BootRetryManager<E extends BootRetryEntry> {
-  private seq = 0
-
   constructor(private readonly deps: BootRetryManagerDeps<E>) {}
 
   get config(): ResolvedBootRetryOptions {
     return this.deps.config
-  }
-
-  /** Start a guarded initial boot attempt for `entry` and return its token. */
-  beginAttempt(entry: E): number {
-    const token = ++this.seq
-    entry.bootRetryToken = token
-    return token
   }
 
   schedule(
@@ -278,19 +269,20 @@ export class BootRetryManager<E extends BootRetryEntry> {
     retryAfterMs: number | undefined,
     message: string,
   ): void {
-    if (entry.bootRetry) clearTimeout(entry.bootRetry.timer)
+    if (entry.bootRetry) clearTimeout(entry.bootRetry)
     const delay = bootRetryDelayMs(failedAttempt, retryAfterMs, this.deps.config)
-    const token = ++this.seq
-    entry.bootRetryToken = token
+    const generation = entry.generation ?? 0
     const desc = entry.desc
     desc.status = "error"
     desc.retryAt = new Date(Date.now() + delay).toISOString()
     desc.retryAttempt = failedAttempt
     const timer = setTimeout(() => {
-      void this.fire(entry, failedAttempt + 1, token)
+      if (entry.generation !== generation) return
+      entry.bootRetry = undefined
+      void this.deps.run(entry, failedAttempt + 1, generation)
     }, delay)
     if (timer.unref) timer.unref()
-    entry.bootRetry = { timer, token }
+    entry.bootRetry = timer
     if (failedAttempt <= this.deps.config.maxRetries) {
       this.deps.onLog?.(
         `[tunnel] autostart retry scheduled for ${desc.name ?? desc.id} in ${delay}ms ` +
@@ -305,29 +297,14 @@ export class BootRetryManager<E extends BootRetryEntry> {
     this.deps.onChange()
   }
 
-  private async fire(entry: E, attempt: number, token: number): Promise<void> {
-    if (entry.bootRetryToken !== token) return
-    entry.bootRetry = undefined
-    try {
-      await this.deps.run(entry, attempt, token)
-    } finally {
-      if (entry.bootRetryToken === token) {
-        entry.bootRetryToken = undefined
-        entry.bootRetry = undefined
-      }
-    }
-  }
-
-  /** Cancel a pending/in-flight retry and clear the descriptor's retry status. */
+  /** Cancel a pending timer and clear its retry metadata. */
   cancel(entry: E, persist = true): void {
-    if (entry.bootRetry) clearTimeout(entry.bootRetry.timer)
+    if (entry.bootRetry) clearTimeout(entry.bootRetry)
     const had =
       entry.bootRetry !== undefined ||
-      entry.bootRetryToken !== undefined ||
       entry.desc.retryAt !== undefined ||
       entry.desc.retryAttempt !== undefined
     entry.bootRetry = undefined
-    entry.bootRetryToken = undefined
     delete entry.desc.retryAt
     delete entry.desc.retryAttempt
     if (had && persist) this.deps.onChange()

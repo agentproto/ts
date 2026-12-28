@@ -224,8 +224,9 @@ interface TunnelEntry {
   /** Credential values scrubbed from provider log lines / errors. */
   secrets?: string[]
   /** Pending boot autostart retry timer (if any) and its identity token. */
-  bootRetry?: { timer: ReturnType<typeof setTimeout>; token: number }
-  bootRetryToken?: number
+  bootRetry?: ReturnType<typeof setTimeout>
+  generation?: number
+  deleting?: boolean
 }
 
 const PUBLIC_ACCESS_WARNING =
@@ -369,7 +370,9 @@ export class TunnelRegistry {
       config: bootRetryConfig,
       onLog: line => this.onLog?.(line),
       onChange: () => this.schedulePersist(),
-      run: (entry, attempt, token) => this.runBootRetry(entry, attempt, token),
+      run: async (entry, attempt, generation) => {
+        if (this.ownsAttempt(entry, generation)) await this.bootStartEntry(entry, attempt)
+      },
     })
     this.provisionedSpacer = new ProvisionedStartSpacer(bootRetryConfig.provisionedSpacingMs)
 
@@ -541,6 +544,7 @@ export class TunnelRegistry {
     const { autostart: _autostart, ...rest } = input
     const entry = this.findEntryByKey(input.key)
     if (!entry) return this.create(rest)
+    if (entry.deleting) throw new Error(`tunnel "${entry.desc.id}" is being deleted`)
     const desc = entry.desc
     const provider = input.provider ?? "quick"
     if (normalizeProviderSlug(desc.provider) !== normalizeProviderSlug(provider)) {
@@ -562,7 +566,8 @@ export class TunnelRegistry {
     this.assertHostnameNotSplit(request, targetHost, input.targetPort, access, desc.id)
     if (live) await this.stop(desc.id)
     else if (changed) await this.stop(desc.id)
-    if (!changed && (await this.adoptExistingProcess(entry))) return { ...desc }
+    const generation = this.advanceGeneration(entry)
+    if (!changed && this.adoptExistingProcess(entry)) return { ...desc }
 
     desc.targetPort = input.targetPort
     desc.targetHost = targetHost
@@ -605,8 +610,10 @@ export class TunnelRegistry {
     desc.publicUrl = ""
     delete desc.url
     this.schedulePersist()
-    entry.provider = await this.pickProviderForTest(desc.provider, desc)
-    await this.startEntry(entry)
+    const built = await this.pickProviderForTest(desc.provider, desc)
+    if (!this.ownsAttempt(entry, generation)) return { ...desc }
+    entry.provider = built
+    await this.startEntry(entry, generation)
     return { ...desc }
   }
 
@@ -622,8 +629,18 @@ export class TunnelRegistry {
    * error re-thrown (callers that want best-effort — e.g. boot restore —
    * catch it). Shared by `create` and `restoreOnBoot`.
    */
-  private async startEntry(entry: TunnelEntry, isActive: () => boolean = () => true): Promise<void> {
+  private ownsAttempt(entry: TunnelEntry, generation: number): boolean {
+    return !this.closed && entry.generation === generation && this.tunnels.get(entry.desc.id) === entry
+  }
+
+  private advanceGeneration(entry: TunnelEntry): number {
+    entry.generation = (entry.generation ?? 0) + 1
+    return entry.generation
+  }
+
+  private async startEntry(entry: TunnelEntry, generation = this.advanceGeneration(entry)): Promise<void> {
     const { desc, provider } = entry
+    const isActive = () => this.ownsAttempt(entry, generation)
     if (!isActive()) return
     // Re-checked on every start: an autostart tunnel restored at boot must
     // not come back unguarded if bearer mode was turned off since.
@@ -653,16 +670,17 @@ export class TunnelRegistry {
     delete desc.health
     delete desc.retryAt
     delete desc.retryAttempt
-    entry.secrets = await credentialSecretsFor(this.readCreds, desc)
-    if (!isActive()) { this.markStopped(desc); return }
-    const redact = (line: string): string => redactSecrets(line, entry.secrets ?? [])
+    const secrets = await credentialSecretsFor(this.readCreds, desc)
+    if (!isActive()) return
+    entry.secrets = secrets
+    const redact = (line: string): string => redactSecrets(line, secrets)
     this.schedulePersist()
 
     const workspaceDir = this.workspace
     await mkdir(join(workspaceDir, ".agentproto"), { recursive: true }).catch(() => {
       // ignore if already exists or not writable
     })
-    if (!isActive()) { this.markStopped(desc); return }
+    if (!isActive()) return
 
     // Public opts out of the guard entirely — the provider forwards
     // straight to the real target, same as before this field existed.
@@ -682,7 +700,6 @@ export class TunnelRegistry {
       const handle = await guard.start()
       if (!isActive()) {
         await guard.stop().catch(() => {})
-        this.markStopped(desc)
         return
       }
       target = { host: "127.0.0.1", port: handle.port }
@@ -699,7 +716,7 @@ export class TunnelRegistry {
         tunnel: identityOf(desc),
         onHealth: health => {
           // Ignore late probes landing after a stop.
-          if (desc.status !== "active" && desc.status !== "starting") return
+          if (!isActive() || (desc.status !== "active" && desc.status !== "starting")) return
           desc.health = health.reason
             ? { ...health, reason: redact(health.reason) }
             : health
@@ -713,7 +730,8 @@ export class TunnelRegistry {
       // The provider saw a `stop()` land mid-start and already reaped its
       // own process, or the attempt was cancelled while in flight. That is
       // an abort, not a failure: settle as `stopped` and resolve.
-      if (err instanceof TunnelStartAbortedError || !isActive()) {
+      if (!isActive()) return
+      if (err instanceof TunnelStartAbortedError) {
         this.bootRetry.cancel(entry, false)
         this.markStopped(desc)
         return
@@ -728,7 +746,7 @@ export class TunnelRegistry {
     // The registry was shut down or the attempt was cancelled while this
     // start was in flight. Do not leak the freshly-spawned child: stop it
     // right away and keep the descriptor from going `active`.
-    if (this.closed || !isActive()) {
+    if (!isActive()) {
       // `shutdown()` may already have stopped this provider; third-party
       // providers must tolerate a repeat `stop()`.
       await provider.stop().catch(() => {
@@ -739,7 +757,6 @@ export class TunnelRegistry {
       } catch {
         // swallow
       }
-      this.markStopped(desc)
       return
     }
 
@@ -767,6 +784,7 @@ export class TunnelRegistry {
     desc.stoppedAt = new Date().toISOString()
     desc.pid = null
     delete desc.pidIdentity
+    delete desc.health
     delete desc.url
     delete desc.lastError
     delete desc.retryAt
@@ -803,10 +821,11 @@ export class TunnelRegistry {
       this.reapOrphan(entry)
     }
     const toStart = entries.filter(
-      e => this.shouldRestoreOnBoot(e.desc) &&
+      e => !e.deleting && this.shouldRestoreOnBoot(e.desc) &&
         (e.desc.status === "stopped" || e.desc.status === "error"),
-    )
-    for (const entry of toStart) {
+    ).map(entry => ({ entry, generation: entry.generation }))
+    for (const { entry, generation } of toStart) {
+      if (this.closed || entry.generation !== generation || this.tunnels.get(entry.desc.id) !== entry) continue
       // Autostart eligibility is data-driven: a provider whose public URL is
       // NOT stable across restarts (e.g. cloudflare-quick) gets a fresh URL on
       // relaunch, defeating the point — skip it. Read by slug so it holds even
@@ -830,24 +849,22 @@ export class TunnelRegistry {
       this.onLog?.(
         `[tunnel] autostart: relaunching ${entry.desc.name ?? entry.desc.id} → ${entry.desc.hostname ?? "?"}`,
       )
-      const token = this.bootRetry.beginAttempt(entry)
-      await this.bootStartEntry(entry, 1, token)
-      if (entry.bootRetryToken === token) entry.bootRetryToken = undefined
+      await this.bootStartEntry(entry, 1)
     }
   }
 
   /** One boot autostart attempt (initial or retry) plus retry scheduling. */
-  private async bootStartEntry(entry: TunnelEntry, attempt: number, token: number): Promise<void> {
-    if (this.closed || entry.bootRetryToken !== token) return
-    const active = (): boolean => !this.closed && entry.bootRetryToken === token
+  private async bootStartEntry(entry: TunnelEntry, attempt: number): Promise<void> {
+    const generation = this.advanceGeneration(entry)
+    const active = () => this.ownsAttempt(entry, generation)
     const provisioned = normalizeProviderSlug(entry.desc.provider) === CLOUDFLARE_PROVISIONED_SLUG
     try {
       if (provisioned) {
         await this.provisionedSpacer.run(async () => {
-          if (active()) await this.bootStartAttempt(entry, active)
+          if (active()) await this.bootStartAttempt(entry, generation)
         })
       } else {
-        await this.bootStartAttempt(entry, active)
+        await this.bootStartAttempt(entry, generation)
       }
       if (active()) this.bootRetry.clear(entry, true)
     } catch (err) {
@@ -876,30 +893,17 @@ export class TunnelRegistry {
     }
   }
 
-  private async bootStartAttempt(entry: TunnelEntry, isActive: () => boolean): Promise<void> {
-    // A child that survived an abrupt daemon exit is reused in place —
-    // never spawn a duplicate cloudflared for the same tunnel.
-    entry.secrets = await credentialSecretsFor(this.readCreds, entry.desc)
-    if (!isActive()) return
-    const adopted = await this.adoptExistingProcess(entry)
-    if (!isActive()) {
-      if (adopted) { await entry.provider.stop().catch(() => {}); this.markStopped(entry.desc) }
-      return
-    }
-    if (adopted) return
-    // loadFromDisk left a stub here; build the real provider now (async —
-    // may dynamic-import a third-party package or read creds).
+  private async bootStartAttempt(entry: TunnelEntry, generation: number): Promise<void> {
+    // Reuse a surviving connector before building a new provider.
+    if (!this.ownsAttempt(entry, generation)) return
+    const secrets = await credentialSecretsFor(this.readCreds, entry.desc)
+    if (!this.ownsAttempt(entry, generation)) return
+    entry.secrets = secrets
+    if (this.adoptExistingProcess(entry)) return
     const built = await this.pickProviderForTest(entry.desc.provider, entry.desc)
-    if (!isActive()) return
+    if (!this.ownsAttempt(entry, generation)) return
     entry.provider = built
-    await this.startEntry(entry, isActive)
-  }
-
-  private async runBootRetry(entry: TunnelEntry, attempt: number, token: number): Promise<void> {
-    if (this.closed || entry.bootRetryToken !== token) return
-    if (!this.tunnels.has(entry.desc.id)) return
-    if (entry.desc.status !== "error") return
-    await this.bootStartEntry(entry, attempt, token)
+    await this.startEntry(entry, generation)
   }
 
   /**
@@ -925,7 +929,7 @@ export class TunnelRegistry {
    * previous daemon, so the old connector is stopped and a fresh one starts
    * behind a new guard. The same holds for an unknown access mode.
    */
-  private async adoptExistingProcess(entry: TunnelEntry): Promise<boolean> {
+  private adoptExistingProcess(entry: TunnelEntry): boolean {
     const pid = entry.orphanPid
     const identity = entry.orphanIdentity
     entry.orphanPid = undefined
@@ -962,7 +966,7 @@ export class TunnelRegistry {
     entry.guard = undefined
     entry.provider = makeAdoptedProvider(
       pid,
-      () => this.ownsProcess(pid, desc.provider, desc.pidIdentity),
+      () => this.ownsProcess(pid, desc.provider, liveIdentity),
       this.killProcess,
     )
     this.onLog?.(
@@ -983,6 +987,7 @@ export class TunnelRegistry {
     if (!entry) {
       throw new Error(`no tunnel "${idOrName}" — use tunnel_list to see current ids`)
     }
+    if (entry.deleting) throw new Error(`tunnel "${idOrName}" is being deleted`)
     if (entry.desc.status === "active" || entry.desc.status === "starting") {
       throw new Error(`tunnel "${idOrName}" is already active`)
     }
@@ -992,12 +997,18 @@ export class TunnelRegistry {
     // Claim the slot before the first await so a concurrent start/restore
     // sees it as starting instead of spawning a second connector.
     entry.desc.status = "starting"
-    entry.secrets = await credentialSecretsFor(this.readCreds, entry.desc)
-    if (await this.adoptExistingProcess(entry)) return { ...entry.desc }
+    const generation = this.advanceGeneration(entry)
     try {
-      entry.provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
-      await this.startEntry(entry)
+      const secrets = await credentialSecretsFor(this.readCreds, entry.desc)
+      if (!this.ownsAttempt(entry, generation)) return { ...entry.desc }
+      entry.secrets = secrets
+      if (this.adoptExistingProcess(entry)) return { ...entry.desc }
+      const provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
+      if (!this.ownsAttempt(entry, generation)) return { ...entry.desc }
+      entry.provider = provider
+      await this.startEntry(entry, generation)
     } catch (err) {
+      if (!this.ownsAttempt(entry, generation)) return { ...entry.desc }
       const message = redactSecrets(
         err instanceof Error ? err.message : String(err),
         entry.secrets ?? [],
@@ -1032,29 +1043,18 @@ export class TunnelRegistry {
   async stop(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
+    const generation = this.advanceGeneration(entry)
     this.bootRetry.cancel(entry)
     this.reapOrphan(entry)
     if (entry.desc.status === "stopped") return true
 
-    try {
-      await entry.provider.stop()
-    } catch {
-      // swallow — provider may already be dead
+    const { provider, guard } = entry
+    await provider.stop().catch(() => {})
+    await guard?.stop().catch(() => {})
+    if (this.ownsAttempt(entry, generation)) {
+      entry.guard = undefined
+      this.markStopped(entry.desc)
     }
-    try {
-      await entry.guard?.stop()
-    } catch {
-      // swallow — best-effort cleanup
-    }
-    entry.guard = undefined
-
-    entry.desc.status = "stopped"
-    entry.desc.stoppedAt = new Date().toISOString()
-    delete entry.desc.health
-    delete entry.desc.pidIdentity
-    delete entry.desc.retryAt
-    delete entry.desc.retryAttempt
-    this.schedulePersist()
     return true
   }
 
@@ -1069,31 +1069,36 @@ export class TunnelRegistry {
   async delete(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
-    this.bootRetry.cancel(entry)
-    await this.stop(idOrName)
-    const ownsRemoteState = HOSTNAME_LIST_SLUGS.has(normalizeProviderSlug(entry.desc.provider))
-    let prov: RemoteProvider | null = entry.provider.destroy ? entry.provider : null
-    if (!prov) {
-      try {
-        prov = await this.pickProviderForTest(entry.desc.provider, entry.desc)
-      } catch (err) {
-        // Can't build the provider: only a problem if it owns remote state.
-        if (ownsRemoteState) throw err
-        prov = null
+    if (entry.deleting) throw new Error(`tunnel "${idOrName}" is being deleted`)
+    entry.deleting = true
+    try {
+      await this.stop(idOrName)
+      const ownsRemoteState = HOSTNAME_LIST_SLUGS.has(normalizeProviderSlug(entry.desc.provider))
+      let prov: RemoteProvider | null = entry.provider.destroy ? entry.provider : null
+      if (!prov) {
+        try {
+          prov = await this.pickProviderForTest(entry.desc.provider, entry.desc)
+        } catch (err) {
+          // Can't build the provider: only a problem if it owns remote state.
+          if (ownsRemoteState) throw err
+          prov = null
+        }
       }
-    }
-    if (prov?.destroy) {
-      try {
-        await prov.destroy(identityOf(entry.desc))
-      } catch (err) {
-        entry.desc.lastError = err instanceof Error ? err.message : String(err)
-        this.schedulePersist()
-        throw err
+      if (prov?.destroy) {
+        try {
+          await prov.destroy(identityOf(entry.desc))
+        } catch (err) {
+          entry.desc.lastError = err instanceof Error ? err.message : String(err)
+          this.schedulePersist()
+          throw err
+        }
       }
+      this.tunnels.delete(entry.desc.id)
+      this.schedulePersist()
+      return true
+    } finally {
+      entry.deleting = false
     }
-    this.tunnels.delete(entry.desc.id)
-    this.schedulePersist()
-    return true
   }
 
   /**
@@ -1183,7 +1188,10 @@ export class TunnelRegistry {
 
   async shutdown(): Promise<void> {
     this.closed = true
-    for (const entry of this.tunnels.values()) this.bootRetry.cancel(entry, false)
+    for (const entry of this.tunnels.values()) {
+      this.advanceGeneration(entry)
+      this.bootRetry.cancel(entry, false)
+    }
     const active = Array.from(this.tunnels.values()).filter(
       e =>
         e.desc.status === "starting" ||
@@ -1207,8 +1215,7 @@ export class TunnelRegistry {
           // swallow
         }
         e.guard = undefined
-        e.desc.status = "stopped"
-        e.desc.stoppedAt = new Date().toISOString()
+        this.markStopped(e.desc)
       }),
     )
     // Flush persist timer if scheduled

@@ -468,8 +468,8 @@ describe("boot autostart retries", () => {
     expect(reg.get("tun_prov")?.retryAt).toBeTruthy()
   })
 
-  for (const action of ["stop", "delete"] as const) {
-    it(`${action} during an in-flight retry attempt does not spawn a tunnel`, async () => {
+  for (const action of ["stop", "delete", "start"] as const) {
+    it(`${action} during an in-flight retry attempt supersedes the pending attempt`, async () => {
       const path = writeTunnels([fixture({})])
       const rec: Rec = { starts: [], stops: 0 }
       const { reg, release, picks } = makeHeldPickRegistry(
@@ -485,22 +485,25 @@ describe("boot autostart retries", () => {
       expect(picks()).toBe(2) // retry is suspended inside pickProviderForTest
 
       if (action === "stop") await reg.stop("tun_prov")
-      else await reg.delete("tun_prov")
+      else if (action === "delete") await reg.delete("tun_prov")
+      else await reg.start("tun_prov")
 
       release()
       await flush(20)
-      expect(rec.starts).toHaveLength(1)
+      expect(rec.starts).toHaveLength(action === "start" ? 2 : 1)
       if (action === "stop") {
         expect(reg.get("tun_prov")?.status).toBe("stopped")
         expect(reg.get("tun_prov")?.retryAt).toBeUndefined()
-      } else {
+      } else if (action === "delete") {
         expect(reg.get("tun_prov")).toBeUndefined()
+      } else {
+        expect(reg.get("tun_prov")).toMatchObject({ status: "active", pid: 4242 })
       }
     })
   }
 
-  for (const action of ["stop", "delete"] as const) {
-    it(`${action} during an in-flight initial boot attempt cancels it without spawning`, async () => {
+  for (const action of ["stop", "delete", "start"] as const) {
+    it(`${action} during an in-flight initial boot attempt supersedes the pending attempt`, async () => {
       const path = writeTunnels([fixture({})])
       const rec: Rec = { starts: [], stops: 0 }
       const { reg, release, picks } = makeHeldPickRegistry(rec, () => ok, path, 1)
@@ -511,20 +514,42 @@ describe("boot autostart retries", () => {
       expect(rec.starts).toHaveLength(0)
 
       if (action === "stop") await reg.stop("tun_prov")
-      else await reg.delete("tun_prov")
+      else if (action === "delete") await reg.delete("tun_prov")
+      else await reg.start("tun_prov")
 
       release()
       await flush(20)
       await boot
-      expect(rec.starts).toHaveLength(0)
+      expect(rec.starts).toHaveLength(action === "start" ? 1 : 0)
       if (action === "stop") {
         expect(reg.get("tun_prov")?.status).toBe("stopped")
         expect(reg.get("tun_prov")?.retryAt).toBeUndefined()
-      } else {
+      } else if (action === "delete") {
         expect(reg.get("tun_prov")).toBeUndefined()
+      } else {
+        expect(reg.get("tun_prov")).toMatchObject({ status: "active", pid: 4242 })
       }
     })
   }
+
+  it("cleans up a late boot result without changing a newer manual start", async () => {
+    const rec: Rec = { starts: [], stops: 0 }
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const reg = makeRegistry(rec, (_opts, n) => n === 1 ? gate : ok, {}, writeTunnels([fixture({})]))
+
+    const boot = reg.restoreOnBoot()
+    await flush(20)
+    expect(rec.starts).toHaveLength(1)
+    await reg.stop("tun_prov")
+    const started = await reg.start("tun_prov")
+    release()
+    await boot
+
+    expect(reg.get("tun_prov")).toEqual(started)
+    expect(rec.starts).toHaveLength(2)
+    expect(rec.stops).toBe(2)
+  })
 
   it("stop during an in-flight initial start that fails leaves stopped, not error", async () => {
     const path = writeTunnels([fixture({})])
