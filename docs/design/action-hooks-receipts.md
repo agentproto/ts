@@ -465,8 +465,7 @@ The receipt store owns, and the outbox never sees:
   stores never share a row or a path.
 - Its retention values, which start equal to the outbox values (`done` rows
   reaped after 24 hours, 7 days for non-terminal rows, 2000 rows) and can
-  differ per receipt class. `dead` rows are kept until the row cap evicts
-  them, matching the outbox which reaps only `delivered`.
+  differ per receipt class. `dead` rows are reaped after 30 days.
 
 The outbox keeps, unchanged:
 
@@ -788,6 +787,7 @@ export interface ReactionReceiptStoreOptions {
   persist?: boolean
   log?: (line: string) => void
   doneReapMs?: number
+  deadReapMs?: number
   nonTerminalAgeOutMs?: number
   rowCap?: number
 }

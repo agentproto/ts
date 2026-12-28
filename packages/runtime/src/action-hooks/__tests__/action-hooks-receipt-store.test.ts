@@ -434,6 +434,51 @@ describe("ReactionReceiptStore", () => {
     expect(store.get(pendingYoung)?.status).toBe("pending")
   })
 
+  it("sweep reaps dead rows older than deadReapMs and keeps young dead, pending and running rows", async () => {
+    const dir = tmp()
+    const file = join(dir, "receipts.json")
+    const c = clock(1_000_000)
+    const store = createReactionReceiptStore({
+      filePath: file,
+      nowMs: c.now,
+      debounceMs: 60_000,
+      doneReapMs: 100_000,
+      deadReapMs: 30 * 24 * 60 * 60 * 1000,
+      nonTerminalAgeOutMs: 365 * 24 * 60 * 60 * 1000,
+      log: () => {},
+    })
+
+    const deadOld = keyOf({ occurrenceId: "dead-old" })
+    await store.insertPending(input({ occurrenceId: "dead-old" }))
+    await store.markDead(deadOld, "command exited with code 1")
+    c.advance(31 * 24 * 60 * 60 * 1000)
+
+    const deadYoung = keyOf({ occurrenceId: "dead-young" })
+    await store.insertPending(input({ occurrenceId: "dead-young" }))
+    await store.markDead(deadYoung, "max_attempts")
+    const pendingKey = keyOf({ occurrenceId: "pending-open" })
+    await store.insertPending(input({ occurrenceId: "pending-open" }))
+    const runningKey = keyOf({ occurrenceId: "running-open" })
+    await store.insertPending(input({ occurrenceId: "running-open" }))
+    await store.markRunning(runningKey)
+
+    c.advance(1_000)
+    store.sweep()
+
+    expect(store.get(deadOld)).toBeUndefined()
+    expect(store.get(deadYoung)?.status).toBe("dead")
+    expect(store.get(pendingKey)?.status).toBe("pending")
+    expect(store.get(runningKey)?.status).toBe("running")
+
+    store.flushSync()
+    const reopened = reopen(file, c, {
+      deadReapMs: 30 * 24 * 60 * 60 * 1000,
+      nonTerminalAgeOutMs: 365 * 24 * 60 * 60 * 1000,
+    })
+    expect(reopened.get(deadOld)).toBeUndefined()
+    expect(reopened.get(deadYoung)?.status).toBe("dead")
+  })
+
   it("sweep evicts the oldest terminal rows until the row cap holds", async () => {
     const dir = tmp()
     const file = join(dir, "receipts.json")
