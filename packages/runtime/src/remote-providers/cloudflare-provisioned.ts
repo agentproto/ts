@@ -74,6 +74,7 @@ import type {
   TunnelProviderHandle,
 } from "./types.js"
 import { TunnelStartAbortedError } from "./types.js"
+import { parseRetryAfterMs } from "../tunnels/boot-retry.js"
 
 export const CLOUDFLARE_PROVISIONED_SLUG = "cloudflare-provisioned"
 
@@ -210,12 +211,20 @@ export class ProvisionerError extends Error {
   readonly status: number
   readonly code: string
   readonly checkoutUrl?: string
-  constructor(status: number, code: string, message: string, checkoutUrl?: string) {
+  readonly retryAfterMs?: number
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    checkoutUrl?: string,
+    retryAfterMs?: number,
+  ) {
     super(message)
     this.name = "ProvisionerError"
     this.status = status
     this.code = code
     if (checkoutUrl) this.checkoutUrl = checkoutUrl
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs
   }
 }
 
@@ -311,7 +320,8 @@ export function cloudflareProvisionedTunnelProvider(
     if (res.status === 402) {
       msg += body.checkoutUrl ? ` — subscribe at ${body.checkoutUrl}` : " — a subscription is required"
     }
-    return new ProvisionerError(res.status, code, msg, body.checkoutUrl)
+    const retryAfterMs = parseRetryAfterMs(res.headers?.get?.("retry-after"))
+    return new ProvisionerError(res.status, code, msg, body.checkoutUrl, retryAfterMs)
   }
 
   const put = async (tunnel: TunnelIdentity, hostnames: string[], svc: string | null): Promise<PutResult> => {
