@@ -244,9 +244,16 @@ export async function readUsageJournalSessions(
     const missing = (error as NodeJS.ErrnoException).code === "ENOENT"
     return { sessions: new Map(), startMs: 0, skipped: 0, unreadable: missing ? 0 : 1 }
   }
-  const seenEventIds = new Set<string>()
-  const sessions = new Map<string, UsageJournalSession>()
-  let startMs = 0
+  // One record per `eventId`, and the LAST write wins. A journal-ahead record
+  // (the process died between the append and the transcript line) and the
+  // transcript's next snapshot can share an `eventId`, because a restart
+  // re-derives the next sequence number from the file and reuses it. Both are
+  // real writes; the later one is the cumulative reading the transcript
+  // actually holds and it already contains the earlier spend, so keeping it —
+  // rather than the orphan — is what keeps a journal-served total equal to the
+  // transcript's instead of below it. Records stay in write order: the survivor
+  // sits where its last write happened.
+  const byEventId = new Map<string, ParsedJournalRecord>()
   let skipped = 0
   let unreadable = 0
   for (const name of names) {
@@ -254,20 +261,24 @@ export async function readUsageJournalSessions(
     skipped += read.skipped
     if (read.unreadable) unreadable += 1
     for (const record of read.records) {
-      if (seenEventIds.has(record.eventId)) continue
-      seenEventIds.add(record.eventId)
-      if (startMs === 0 || record.tsMs < startMs) startMs = record.tsMs
-      let session = sessions.get(record.sessionId)
-      if (!session) {
-        session = { sessionId: record.sessionId, snapshots: [], latestTsMs: 0, firstTsMs: 0, exact: true }
-        sessions.set(record.sessionId, session)
-      }
-      session.snapshots.push(record.snapshot)
-      if (record.tsMs > session.latestTsMs) session.latestTsMs = record.tsMs
-      if (session.firstTsMs === 0 || record.tsMs < session.firstTsMs) session.firstTsMs = record.tsMs
-      if (!record.exact) session.exact = false
-      if (record.harness !== undefined) session.harness = record.harness
+      byEventId.delete(record.eventId)
+      byEventId.set(record.eventId, record)
     }
+  }
+  const sessions = new Map<string, UsageJournalSession>()
+  let startMs = 0
+  for (const record of byEventId.values()) {
+    if (startMs === 0 || record.tsMs < startMs) startMs = record.tsMs
+    let session = sessions.get(record.sessionId)
+    if (!session) {
+      session = { sessionId: record.sessionId, snapshots: [], latestTsMs: 0, firstTsMs: 0, exact: true }
+      sessions.set(record.sessionId, session)
+    }
+    session.snapshots.push(record.snapshot)
+    if (record.tsMs > session.latestTsMs) session.latestTsMs = record.tsMs
+    if (session.firstTsMs === 0 || record.tsMs < session.firstTsMs) session.firstTsMs = record.tsMs
+    if (!record.exact) session.exact = false
+    if (record.harness !== undefined) session.harness = record.harness
   }
   return { sessions, startMs, skipped, unreadable }
 }
