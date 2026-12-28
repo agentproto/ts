@@ -17,7 +17,12 @@
  * of messages and an honest notice for whatever is left out.
  */
 
-import { readablePreview, readableValue, type ReadablePreview } from "@agentproto/reach/preview"
+import {
+  hasPreviewConventionKeys,
+  readablePreview,
+  readableValue,
+  type ReadablePreview,
+} from "@agentproto/reach/preview"
 
 import type { BridgeApprovalRecord } from "./host.js"
 
@@ -263,6 +268,7 @@ function clipLabel(value: string, max: number): string {
  *  every section and link (the full-text fallback renders the whole request),
  *  so `moreSections` and `moreLinks` stay 0. */
 function readConvention(preview: Record<string, unknown>, full = false): ConventionPreview | undefined {
+  if (!hasPreviewConventionKeys(preview)) return undefined
   const summary = typeof preview.summary === "string" ? preview.summary : undefined
   const sectionsRaw = Array.isArray(preview.sections) ? preview.sections : undefined
   const linksRaw = Array.isArray(preview.links) ? preview.links : undefined
@@ -488,7 +494,7 @@ function plainPreviewHtml(
   return assemble(
     cuts.map((cut, i) => {
       const unit = units[i]!
-      const html = escapeHtml(cut.text)
+      const html = textToHtml(cut.text)
       const mark = notice(cut)
       if (!mark) return html
       const inline = unit.label !== undefined && !unit.multiline && !cut.text.includes("\n")
@@ -532,8 +538,8 @@ function compactFreePreviewHtml(
       if (!field.multiline && field.value.length <= COMPACT_EXTRA_VALUE_CHARS * 2) {
         const line =
           label !== undefined
-            ? `<b>${escapeHtml(label)}</b>: ${escapeHtml(field.value)}`
-            : escapeHtml(field.value)
+            ? `<b>${escapeHtml(label)}</b>: ${textToHtml(field.value)}`
+            : textToHtml(field.value)
         units.push({ line, hidden: 0, source })
       } else if (label !== undefined) {
         units.push({ line: `<b>${escapeHtml(label)}</b>:`, hidden: field.value.length, source })
@@ -562,7 +568,7 @@ function compactFreePreviewHtml(
   while (included > 0 && visibleLength(html) > budget) {
     included -= 1
     const dropped = units[included]!
-    hidden += dropped.source
+    hidden = hidden - dropped.hidden + dropped.source
     html = assemble(included, hidden)
   }
   if (visibleLength(html) > budget && hidden === 0) {
@@ -805,11 +811,7 @@ export function splitCardMessages(html: string, limit = MAX_BODY_CHARS): string[
   return messages
 }
 
-/** The whole request as Telegram HTML: every section, link and field in
- *  full, no cut, nothing that points at the approval page. This is the
- *  fallback of a setup with no `approvals.uiBaseUrl`: the chat itself
- *  carries the substance of the request. No footer: the caller closes with
- *  `cardTailHtml`. */
+/** A free-form preview as Telegram HTML for the full-text fallback: every block in full. */
 function readableFullHtml(readable: ReadablePreview): string {
   const parts: string[] = []
   if (readable.summary !== undefined) parts.push(textToHtml(readable.summary))
@@ -830,6 +832,11 @@ function readableFullHtml(readable: ReadablePreview): string {
   return parts.join("\n\n")
 }
 
+/** The whole request as Telegram HTML: every section, link and field in
+ *  full, no cut, nothing that points at the approval page. This is the
+ *  fallback of a setup with no `approvals.uiBaseUrl`: the chat itself
+ *  carries the substance of the request. No footer: the caller closes with
+ *  `cardTailHtml`. */
 export function describeApprovalFull(
   record: BridgeApprovalRecord,
   attachments: readonly AttachmentLine[] = [],

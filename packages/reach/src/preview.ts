@@ -78,6 +78,42 @@ const isScalar = (v: unknown): boolean =>
 const LONG_FIELD_CHARS = 120
 const MAX_ITEM_TITLE_CHARS = 80
 const SUMMARY_KEYS = new Set(["summary", "resume"])
+/** The keys of the `{ summary, sections }` preview convention. */
+export const PREVIEW_CONVENTION_KEYS = ["summary", "sections", "links", "attachments"] as const
+
+/** True when an object carries at least one convention key, whatever its shape
+ *  (a renderer counts a malformed one instead of reading it as free-form). */
+export function hasPreviewConventionKeys(preview: unknown): boolean {
+  return isRecordValue(preview) && PREVIEW_CONVENTION_KEYS.some(key => key in preview)
+}
+
+/** True when a preview follows the convention: at least one convention key is
+ *  present and every convention key it carries has the expected shape. */
+export function followsPreviewConvention(preview: unknown): boolean {
+  if (preview === undefined) return true
+  if (!isRecordValue(preview)) return false
+  if (!PREVIEW_CONVENTION_KEYS.some(key => preview[key] !== undefined)) return false
+  const { summary, sections, links, attachments } = preview
+  if (summary !== undefined && typeof summary !== "string") return false
+  if (sections !== undefined) {
+    if (!Array.isArray(sections)) return false
+    for (const item of sections) {
+      if (!isRecordValue(item) || typeof item.title !== "string") return false
+      if (typeof item.text !== "string" && typeof item.body !== "string") return false
+    }
+  }
+  if (links !== undefined) {
+    if (!Array.isArray(links)) return false
+    for (const item of links) {
+      if (!isRecordValue(item) || typeof item.label !== "string" || typeof item.url !== "string") return false
+    }
+  }
+  if (attachments !== undefined) {
+    if (!Array.isArray(attachments)) return false
+    if (attachments.length > 0 && !attachments.every(item => attachmentNameOf(item) !== undefined)) return false
+  }
+  return true
+}
 
 /** Literal `\n` / `\r\n` sequences an agent wrote in a JSON string become real line breaks. */
 function decodeEscapedBreaks(text: string): string {
@@ -91,7 +127,7 @@ function scalarText(value: unknown): string {
 }
 
 /** Any value as readable text: never JSON, lists joined with commas, records as `label: value` lines. */
-function valueLines(value: unknown, depth: number): string {
+function valueLines(value: unknown): string {
   if (value === null || value === undefined) return ""
   if (isScalar(value)) return scalarText(value)
   if (Array.isArray(value)) {
@@ -99,7 +135,7 @@ function valueLines(value: unknown, depth: number): string {
     if (items.length === 0) return ""
     if (items.every(isScalar)) return items.map(scalarText).filter(Boolean).join(", ")
     return items
-      .map(item => valueLines(item, depth + 1))
+      .map(item => valueLines(item))
       .filter(text => text !== "")
       .join("\n\n")
   }
@@ -107,7 +143,7 @@ function valueLines(value: unknown, depth: number): string {
     const lines: string[] = []
     for (const [key, child] of Object.entries(value)) {
       if (key === "presentation" || child === null || child === undefined) continue
-      const text = valueLines(child, depth + 1)
+      const text = valueLines(child)
       if (text === "") continue
       lines.push(text.includes("\n") || text.length > LONG_FIELD_CHARS ? `${key}:\n${text}` : `${key}: ${text}`)
     }
@@ -118,7 +154,7 @@ function valueLines(value: unknown, depth: number): string {
 
 /** One arbitrary preview value as text and whether it reads as a paragraph. */
 export function readableValue(value: unknown): { text: string; multiline: boolean } {
-  const text = valueLines(value, 0)
+  const text = valueLines(value)
   return { text, multiline: text.includes("\n") || text.length > LONG_FIELD_CHARS }
 }
 

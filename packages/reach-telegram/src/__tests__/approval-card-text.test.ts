@@ -156,6 +156,33 @@ describe("a free-form preview, same shape as a real dunning request (invented da
     expect(joined).not.toContain("\\n")
   })
 
+  it("renders Markdown inside a free-form value instead of showing raw markup", () => {
+    const markdown = {
+      ...record,
+      preview: { note: "**bold** and `code`, see [offer](https://example.test/o)" },
+    }
+    const html = describeApproval(markdown as never)
+    expect(html).toContain("<b>bold</b>")
+    expect(html).toContain("<code>code</code>")
+    expect(html).toContain('<a href="https://example.test/o">offer</a>')
+    expect(plain(html)).not.toContain("**bold**")
+  })
+
+  it("counts exactly the characters left out when the compact card drops whole items", () => {
+    const items = Array.from({ length: 200 }, (_, i) => ({
+      agency: `Studio ${String(i).padStart(3, "0")}`,
+      body: "x".repeat(500),
+    }))
+    const long = { ...record, preview: { messages: items } }
+    const text = plain(describeApproval(long as never))
+    const shown = (text.match(/^Studio \d{3}$/gm) ?? []).length
+    expect(shown).toBeGreaterThan(0)
+    expect(shown).toBeLessThan(items.length)
+    const fieldsPerItem = "body".length + 2 + 500
+    const expected = items.length * fieldsPerItem + (items.length - shown) * "Studio 000".length
+    expect(text).toContain(`[cut here: ${expected} more characters.`)
+  })
+
   it("a long single field travels whole in the fallback, every occurrence kept", () => {
     const long = { ...record, preview: { description: "long text ".repeat(600) } }
     const { messages, hidden } = describeApprovalMessages(long as never)

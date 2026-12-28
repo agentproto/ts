@@ -13,6 +13,7 @@
  * back to the operator.
  */
 
+import { followsPreviewConvention } from "@agentproto/reach"
 import { isWithheldFor, mayReadByReach, seenBy, withheld } from "./isolated-view.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
@@ -92,25 +93,6 @@ type McpTextResult = { content: Array<{ type: "text"; text: string }> }
 
 function jsonContent(payload: unknown): McpTextResult {
   return { content: [{ type: "text", text: JSON.stringify(payload) }] }
-}
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-
-/** True when a preview follows the `{ summary, sections }` convention every card and page render. */
-export function followsPreviewConvention(preview: unknown): boolean {
-  if (preview === undefined) return true
-  if (!isPlainObject(preview)) return false
-  const { summary, sections } = preview
-  if (summary !== undefined && typeof summary !== "string") return false
-  if (sections !== undefined) {
-    if (!Array.isArray(sections)) return false
-    for (const item of sections) {
-      if (!isPlainObject(item) || typeof item.title !== "string") return false
-      if (typeof item.text !== "string" && typeof item.body !== "string") return false
-    }
-  }
-  return (typeof summary === "string" && summary.trim() !== "") || Array.isArray(sections)
 }
 
 /** The advisory returned (with the request still accepted) for a free-form preview. */

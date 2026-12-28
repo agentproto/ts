@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest"
 
-import { attachmentNameOf, readablePreview, readableValue, reachContentFromPreview } from "../preview.js"
+import {
+  attachmentNameOf,
+  followsPreviewConvention,
+  hasPreviewConventionKeys,
+  readablePreview,
+  readableValue,
+  reachContentFromPreview,
+} from "../preview.js"
 
 describe("reachContentFromPreview", () => {
   it("keeps the convention: summary, sections, https links, bare attachment names", () => {
@@ -134,6 +141,23 @@ describe("readablePreview: a free-form preview read as text, never JSON", () => 
 
   it("empty and nullish previews say nothing", () => {
     for (const empty of [undefined, null, "", {}, []]) expect(readablePreview(empty).blocks).toEqual([])
+  })
+})
+
+describe("preview convention predicates", () => {
+  it("detects convention keys and requires every carried key to have the expected shape", () => {
+    expect(hasPreviewConventionKeys({ summary: 42 })).toBe(true)
+    expect(hasPreviewConventionKeys({ note: "free form" })).toBe(false)
+    expect(followsPreviewConvention(undefined)).toBe(true)
+    expect(followsPreviewConvention({ summary: "s" })).toBe(true)
+    expect(followsPreviewConvention({ sections: [{ title: "T", text: "x" }] })).toBe(true)
+    expect(followsPreviewConvention({ links: [{ label: "Docs", url: "https://example.test/docs" }] })).toBe(true)
+    expect(followsPreviewConvention({ attachments: ["report.pdf"] })).toBe(true)
+    expect(followsPreviewConvention({ summary: 42 })).toBe(false)
+    expect(followsPreviewConvention({ summary: "s", links: { label: "x" } })).toBe(false)
+    expect(followsPreviewConvention({ summary: "s", attachments: "report.pdf" })).toBe(false)
+    expect(followsPreviewConvention({ sections: "x" })).toBe(false)
+    expect(followsPreviewConvention({ note: "free form" })).toBe(false)
   })
 })
 

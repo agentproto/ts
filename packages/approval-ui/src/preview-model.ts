@@ -8,7 +8,12 @@
  * out, a compact card must not offer "Approve": the person has not read it all.
  */
 
-import { readablePreview, reachContentFromPreview, type ReadablePreview } from "@agentproto/reach/preview"
+import {
+  hasPreviewConventionKeys,
+  readablePreview,
+  reachContentFromPreview,
+  type ReadablePreview,
+} from "@agentproto/reach/preview"
 
 import { cleanBlock, cleanLine, safeHttpsUrl } from "./text.js"
 
@@ -107,8 +112,7 @@ export const FULL: Bounds = {
 export function describePreview(preview: unknown, title: string, bounds: Bounds): PreviewModel {
   const raw = isRecord(preview) ? preview : {}
   const absent = (v: unknown): boolean => v === undefined || v === null
-  const CONVENTION_KEYS = ["summary", "sections", "links", "attachments"] as const
-  const carriesConvention = isRecord(preview) && CONVENTION_KEYS.some(key => key in preview)
+  const carriesConvention = hasPreviewConventionKeys(preview)
   const leftOut: LeftOut = { sections: 0, cuts: 0, links: 0, files: 0, other: 0, malformed: 0 }
   const rawCount = (key: string): number => (Array.isArray(raw[key]) ? (raw[key] as unknown[]).length : 0)
 
