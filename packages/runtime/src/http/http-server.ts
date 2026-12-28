@@ -481,6 +481,15 @@ export interface RuntimeHttpServerHandle {
 export async function startHttpServer(
   opts: RuntimeHttpServerOptions,
 ): Promise<RuntimeHttpServerHandle> {
+  const launcher = await ownerOpeningFor(opts)?.launcherSetting()
+  if (launcher && launcherHostConflict(launcher, [
+    process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN ?? "",
+    ...(opts.tunnels?.list() ?? []).flatMap(tunnel => [
+      tunnel.publicUrl,
+      ...(tunnel.hostname ? [`https://${tunnel.hostname}`] : []),
+      ...(tunnel.hostnames ?? []).map(name => `https://${name}`),
+    ]),
+  ])) throw new Error("Owner launcher hostname conflicts with an app interface hostname")
   const startedAt = opts.meta.startedAt ?? Date.now()
   const requestTiming = createRequestTiming()
   const instanceId = loadInstanceId()
@@ -2303,6 +2312,12 @@ export async function startHttpServer(
       try {
         const url = req.url ?? "/"
         const path = url.split("?")[0] ?? "/"
+        if (launcher && reachedLauncherHost(launcher, req)) {
+          res.writeHead(421, { "content-type": "application/json", "cache-control": "no-store" })
+          res.end(JSON.stringify({ error: "launcher_host_reserved" }))
+          return
+        }
+        if (await handleOwnerLauncher(opts, launcher, req, res, path, isLoopback(req) && validateHost(req))) return
         emitForwardedRequestDiagnostic(req, url, opts.events)
 
         // MCP App sandbox origin (R1/R2), answered before CORS and every allowlist (`http/edge.ts`); then, for every route and `/mcp`, a device token not valid here.
@@ -5435,6 +5450,10 @@ export async function startHttpServer(
   //   client → server: {kind:"ping"}              (no-op keepalive)
   const wss = new WebSocketServer({ noServer: true })
   server.on("upgrade", (req, socket, head) => {
+    if (launcher && reachedLauncherHost(launcher, req)) {
+      rejectUpgrade(socket, 403, "launcher_host_reserved")
+      return
+    }
     // R1/R2 for WebSocket: a sandbox host or a sandbox Origin never upgrades.
     const edgeRefusal = edgeUpgradeRefusal(req, mcpSandbox, opts.appIsolation); if (edgeRefusal !== undefined) {
       rejectUpgrade(socket, 403, edgeRefusal)
@@ -8921,6 +8940,8 @@ import { handleNativeInbound, handleProviderInbound, journaledInbound } from "..
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
+import { handleOwnerLauncher, launcherHostConflict, reachedLauncherHost } from "./routes/owner-launcher.js"
+import { ownerOpeningFor } from "./routes/owner-opening.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 
 /**

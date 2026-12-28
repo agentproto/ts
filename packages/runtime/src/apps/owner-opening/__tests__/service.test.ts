@@ -271,3 +271,70 @@ describe("owner opening: the audit", () => {
     for (const e of r.audit) if (e.reason) expect(e.reason).toMatch(/^[a-z_]+$/)
   })
 })
+
+describe("owner launcher grants", () => {
+  const C = "@acme/calendar"
+  const launcher = { appId: A, origin: "https://launcher.example.com", credentialFile: "/launcher.key", allowedApps: [A, B, C] }
+
+  async function start(r: Rig) {
+    r.setting.value = on({ launcher })
+    r.apps.set(C, {})
+    const result = await r.svc.startLauncher(r.proof(), launcher, undefined)
+    if (!result.ok) throw new Error(result.error)
+    return result
+  }
+
+  it("opens three allowed apps using ordinary single-use codes and audits each launch", async () => {
+    const r = rig()
+    const { grant } = await start(r)
+    for (const appId of [A, B, C]) {
+      const result = await r.svc.launch(grant, appId, launcher, undefined)
+      if (!result.ok) throw new Error(result.error)
+      expect(result).toMatchObject({ appId, expiresAtMs: r.clock.ms + CODE_TTL_MS })
+      expect(await r.svc.redeem(result.code, appId, undefined)).toMatchObject({ ok: true })
+      expect(await r.svc.redeem(result.code, appId, undefined)).toEqual({ ok: false, error: "code_invalid" })
+    }
+    expect(r.audit.filter(event => event.route === "launch").map(event => event.appId)).toEqual([A, B, C])
+  })
+
+  it("binds exchanges atomically, rejects replay and refuses either direction across modes", async () => {
+    const r = rig()
+    r.setting.value = on({ launcher })
+    const normal = r.proof()
+    await r.svc.exchange(normal, A, undefined)
+    expect(await r.svc.startLauncher(normal, launcher, undefined)).toEqual({ ok: false, error: "proof_bound" })
+
+    const launchProof = r.proof()
+    const [first, second, ordinary] = await Promise.all([
+      r.svc.startLauncher(launchProof, launcher, undefined),
+      r.svc.startLauncher(launchProof, launcher, undefined),
+      r.svc.exchange(launchProof, A, undefined),
+    ])
+    expect(first.ok).toBe(true)
+    expect(second).toEqual({ ok: false, error: "proof_bound" })
+    expect(ordinary).toEqual({ ok: false, error: "proof_bound" })
+  })
+
+  it("rechecks the owner, bot and allowed list, and expires with the proof", async () => {
+    const r = rig()
+    const { grant, expiresAtMs } = await start(r)
+    for (const changed of [on({ launcher, telegramIds: [] }), on({ launcher, telegramBotIds: [] }),
+      on({ launcher: { ...launcher, allowedApps: [A] } })]) {
+      r.setting.value = changed
+      expect(await r.svc.launch(grant, B, launcher, undefined)).toEqual({ ok: false, error: "launcher_target_denied" })
+    }
+    r.setting.value = on({ launcher })
+    r.clock.ms = expiresAtMs
+    expect(await r.svc.launch(grant, B, launcher, undefined)).toEqual({ ok: false, error: "launcher_grant_invalid" })
+  })
+
+  it("enforces the session count atomically and the owner rate across grants", async () => {
+    const r = rig()
+    for (const expected of [10, 10, 0]) {
+      const { grant } = await start(r)
+      const results = await Promise.all(Array.from({ length: 11 }, () => r.svc.launch(grant, B, launcher, undefined)))
+      expect(results.filter(result => result.ok)).toHaveLength(expected)
+      expect(results.filter(result => !result.ok).every(result => result.error === "launcher_limit")).toBe(true)
+    }
+  })
+})

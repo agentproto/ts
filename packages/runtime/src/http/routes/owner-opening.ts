@@ -121,7 +121,7 @@ export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMe
  * The landing sub-path when the address names none: `ui.remote.page` of the installed app, read with the same strict parser as the address
  * (a value that does not parse, or an app that is not installed, lands on `/ui`; the page never says whether the app exists).
  */
-function landingSegments(registry: AppRegistry | undefined, appId: string): readonly string[] {
+export function landingSegments(registry: AppRegistry | undefined, appId: string): readonly string[] {
   const decoded = decode(appId)
   const id = decoded === undefined || registry === undefined ? undefined : resolveInstalledAppId(registry, decoded)
   const page = id === undefined ? undefined : registry?.getApp(id)?.ui?.remote?.page

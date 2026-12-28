@@ -1,0 +1,98 @@
+import { timingSafeEqual } from "node:crypto"
+import { constants } from "node:fs"
+import { open } from "node:fs/promises"
+import type { IncomingMessage, ServerResponse } from "node:http"
+
+import type { LauncherSetting } from "../../apps/owner-opening/settings.js"
+import { resolvePublicBase } from "../../public-origins.js"
+import { readBoundedJson } from "../http-request-body.js"
+import { landingSegments, MAX_OPEN_BODY_BYTES, ownerOpeningFor, type OwnerOpeningHost } from "./owner-opening.js"
+
+function hostname(base: string): string | undefined {
+  try {
+    return new URL(base).hostname.replace(/\.$/, "")
+  } catch {
+    return undefined
+  }
+}
+
+export function launcherHostConflict(launcher: LauncherSetting, bases: readonly string[]): boolean {
+  const name = hostname(launcher.origin)
+  if (!name) return true
+  return name === "localhost" || name.endsWith(".localhost") || name === "[::1]" ||
+    name === "0.0.0.0" || name.startsWith("127.") || bases.some(base => hostname(base) === name)
+}
+
+export function reachedLauncherHost(launcher: LauncherSetting, req: IncomingMessage): boolean {
+  const name = hostname(launcher.origin)
+  return hostname(resolvePublicBase(req.headers, "").origin) === name ||
+    hostname(`http://${req.headers.host}`) === name
+}
+
+async function credentialMatches(file: string, header: string | undefined): Promise<boolean> {
+  const candidate = /^Launcher ([A-Za-z0-9_-]{43})$/.exec(header ?? "")?.[1]
+  if (!candidate) return false
+  try {
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const stat = await handle.stat()
+      if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 || stat.size > 44) return false
+      const value = (await handle.readFile("utf8")).replace(/\n$/, "")
+      return /^[A-Za-z0-9_-]{43}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(candidate))
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return false
+  }
+}
+
+export async function handleOwnerLauncher(
+  host: OwnerOpeningHost,
+  launcher: LauncherSetting | undefined,
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  loopback: boolean,
+): Promise<boolean> {
+  const exchange = path === "/owner-launcher/exchange"
+  if (!exchange && path !== "/owner-launcher/launch") return false
+  const send = (status: number, body: object): true => {
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "referrer-policy": "no-referrer" })
+    res.end(JSON.stringify(body))
+    return true
+  }
+  const svc = ownerOpeningFor(host)
+  const fail = (status: number, error: string) => {
+    svc?.audit({ ok: false, route: exchange ? "launcher_exchange" : "launch", reason: error, ip: req.socket.remoteAddress })
+    return send(status, { ok: false, error })
+  }
+  const live = launcher && await svc?.launcherSetting()
+  if (!svc || !launcher || !live || live.origin !== launcher.origin) return fail(404, "launcher_disabled")
+  if (!loopback || req.headers.origin !== live.origin) return fail(403, "launcher_origin_denied")
+  if (req.method !== "POST") return fail(405, "method_not_allowed")
+  if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return fail(415, "unsupported_media_type")
+  if (!svc.postLimiter.take("owner-launcher", svc.now())) return fail(429, "rate_limited")
+  if (!await credentialMatches(live.credentialFile, req.headers.authorization)) return fail(403, "launcher_credential_denied")
+  let body: unknown
+  try {
+    body = await readBoundedJson(req, MAX_OPEN_BODY_BYTES)
+  } catch {
+    return fail(400, "bad_request")
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return fail(400, "bad_request")
+  const data = body as Record<string, unknown>
+  if (exchange) {
+    if (typeof data.proof !== "string") return fail(400, "bad_request")
+    const result = await svc.startLauncher(data.proof, live, req.socket.remoteAddress)
+    return send(result.ok ? 200 : result.error === "busy" ? 503 : 403, result)
+  }
+  if (typeof data.grant !== "string" || typeof data.appId !== "string") return fail(400, "bad_request")
+  const result = await svc.launch(data.grant, data.appId, live, req.socket.remoteAddress)
+  if (!result.ok) return send(result.error === "launcher_limit" ? 429 : 403, result)
+  const landing = landingSegments(host.appRegistry, encodeURIComponent(result.appId))
+  const base = resolvePublicBase(req.headers).baseUrl
+  const suffix = landing.length ? `/${landing.map(encodeURIComponent).join("/")}` : ""
+  const url = `${base}/apps/${encodeURIComponent(result.appId)}/ui${suffix}#ownerCode=${encodeURIComponent(result.code)}`
+  return send(200, { ok: true, url, expiresAtMs: result.expiresAtMs, appId: result.appId })
+}
