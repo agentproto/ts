@@ -196,3 +196,12 @@ agent_start({ sandbox: { provider: "e2b", config: { onTimeout: "pause", pausedRe
 ## License
 
 MIT — see [LICENSE](./LICENSE).
+
+### Traffic-triggered resume
+
+Set `config.autoResume: true` to let E2B resume a newly created sandbox on
+supported inbound traffic. This requires `onTimeout: "pause"`. Omit the
+option to use E2B's default, or set it to `false` to opt out explicitly.
+Reconnecting to an existing sandbox does not change its lifecycle settings.
+Ordinary requests to publicly accessible sandbox ports can resume the
+sandbox before the application checks the request.

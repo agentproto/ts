@@ -171,6 +171,19 @@ describe("e2bSandboxProvider.boot", () => {
       expect(DEFAULT_PAUSED_RETENTION_MS).toBe(7 * 24 * 60 * 60_000)
     })
 
+    it.each([true, false])("passes an explicit autoResume value of %s to E2B", async autoResume => {
+      const { opts } = await bootWith({ provider: "e2b", config: { autoResume } })
+      expect(opts.lifecycle).toMatchObject({ onTimeout: "pause", autoResume })
+    })
+
+    it("rejects auto-resume with a kill timeout before creating a sandbox", async () => {
+      await expect(bootWith({
+        provider: "e2b",
+        config: { onTimeout: "kill", autoResume: true },
+      })).rejects.toThrow("config.autoResume requires")
+      expect(sandboxCreateMock).not.toHaveBeenCalled()
+    })
+
     it("still pauses on timeout when the spec declares pause_after_idle", async () => {
       const { opts, DEFAULT_PAUSED_RETENTION_MS } = await bootWith({
         provider: "e2b",

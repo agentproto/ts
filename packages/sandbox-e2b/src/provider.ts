@@ -151,6 +151,8 @@ interface E2bSandboxConfig {
    *  instead of being wiped; an explicit value overrides it. See
    *  {@link resolveOnTimeout}. */
   onTimeout?: "pause" | "kill"
+  /** Enable E2B traffic-triggered resume for newly created sandboxes. Requires pause on timeout. */
+  autoResume?: boolean
   /** How long e2b keeps a box it PAUSED before deleting it: the box's
    *  `lifecycle.pausedRetentionMs`, in milliseconds. It is the only thing that
    *  bounds a `"pause"` box's afterlife — e2b otherwise keeps a paused box
@@ -327,6 +329,7 @@ function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
     timeoutMs: typeof config.timeoutMs === "number" ? config.timeoutMs : undefined,
     connectTimeoutMs: typeof config.connectTimeoutMs === "number" ? config.connectTimeoutMs : undefined,
     onTimeout: config.onTimeout === "pause" || config.onTimeout === "kill" ? config.onTimeout : undefined,
+    autoResume: typeof config.autoResume === "boolean" ? config.autoResume : undefined,
     pausedRetentionMs: readPausedRetentionMs(config.pausedRetentionMs),
     healthProbeTimeoutMs:
       typeof config.healthProbeTimeoutMs === "number" ? config.healthProbeTimeoutMs : undefined,
@@ -1174,6 +1177,9 @@ export const e2bSandboxProvider: SandboxProvider = {
     const workspace = config.workspace ?? DEFAULT_WORKSPACE
 
     const onTimeout = resolveOnTimeout(config)
+    if (config.autoResume && onTimeout !== "pause") {
+      throw new Error('e2b sandbox: config.autoResume requires onTimeout: "pause"')
+    }
     const pausedRetentionMs = resolvePausedRetentionMs(config, onTimeout)
     const metadata = buildSandboxMetadata(config)
     if (opts.signal?.aborted) throw new SandboxBootCancelledError()
@@ -1181,7 +1187,11 @@ export const e2bSandboxProvider: SandboxProvider = {
       apiKey: process.env.E2B_API_KEY,
       envs: opts.env,
       timeoutMs: config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
-      lifecycle: { onTimeout, ...(pausedRetentionMs !== undefined ? { pausedRetentionMs } : {}) },
+      lifecycle: {
+        onTimeout,
+        ...(config.autoResume !== undefined ? { autoResume: config.autoResume } : {}),
+        ...(pausedRetentionMs !== undefined ? { pausedRetentionMs } : {}),
+      },
       ...(metadata ? { metadata } : {}),
     }).catch((err: unknown) => {
       if (isTemplateNotFound(err)) throw templateNotFoundError(template, err)
