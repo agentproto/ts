@@ -233,7 +233,10 @@ describe("boot autostart retries", () => {
     expect(reg.get("tun_429")?.retryAt).toBeTruthy()
 
     await vi.advanceTimersByTimeAsync(60_000)
-    await flush()
+    // The retry attempt runs real workspace I/O (`mkdir`) between the fake
+    // timer firing and `provider.start`; wait for the observable state instead
+    // of assuming a fixed number of event-loop turns covers that I/O.
+    await waitForState(() => reg.get("tun_429")?.status === "active")
     expect(rec.starts).toHaveLength(3)
     expect(reg.get("tun_403")?.status).toBe("error")
     expect(seen.get("f.example.test")).toBe(1)
