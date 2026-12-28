@@ -79,12 +79,16 @@ update cursor. There is one reader per bot: a `409` polling conflict stops the
 reader and reports `poll_conflict`; dedicate a bot to one reader (including
 across hosts and when another reader, such as a separate authority process,
 polls the same bot). The connection directory is locked to one instance: a
-second instance is refused (`store_locked`) until the owner stops, and a lock
-left by a crashed process is reclaimed. If a process crashes during a lock
-operation, it can leave `lock.json.guard` behind. Stop all daemons using the
-directory before removing that guard and restarting. If the connection index cannot be
-read, mutations and reconciliation stay suspended without overwriting or
-deleting anything until it can be read again.
+second instance is refused (`store_locked`) until the owner releases the lock,
+and a lock left by a crashed process is reclaimed. If shutdown reaches its
+wait limit, Reach keeps the lock while a write is in flight or a live process
+holds the guard, then completes the release in the background.
+
+A crash during a lock operation can leave `lock.json.guard` behind. The daemon
+log and the Reach CLI show the path and removal command. Stop all daemons using
+the directory before removing the guard and restarting. If the connection index
+cannot be read, mutations and reconciliation stay suspended until it can be read
+again.
 
 ## `test` — send a new test card
 

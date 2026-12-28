@@ -104,7 +104,7 @@ export interface ReachConnectInitial {
 
 export type ReachConnectStartResult =
   | { ok: true; connect: ReachConnectInitial }
-  | { ok: false; error: ConnectErrorCode; existingId?: string }
+  | { ok: false; error: ConnectErrorCode; message?: string; existingId?: string }
 
 export type ReachConnectionState =
   | "active"
@@ -130,7 +130,7 @@ export interface ReachConnectionStatus {
 
 export type ReachStartTestResult =
   | { ok: true; id: string; connectionId: string; kind: string; expiresAt: string }
-  | { ok: false; error: ConnectErrorCode }
+  | { ok: false; error: ConnectErrorCode; message?: string }
 
 export interface ReachConnectOrchestrator {
   readonly generation: string
@@ -216,7 +216,7 @@ interface RuntimeReception {
   error?: ConnectErrorCode
 }
 
-type ReadyResult = { ok: true } | { ok: false; error: ConnectErrorCode }
+type ReadyResult = { ok: true } | { ok: false; error: ConnectErrorCode; message?: string }
 
 function constantTimeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a, "utf8")
@@ -414,20 +414,26 @@ export function createReachConnectOrchestrator(
     return !stagingPending
   }
 
+  async function releaseStoreLock(): Promise<void> {
+    await store.releaseLock(owner)
+    lockHeld = false
+  }
+
   function ensureStarted(): Promise<void> {
     if (stopping) return Promise.reject(new Error("cancelled"))
     if (!initialStart) {
       initialStart = (async () => {
         await store.acquireLock(owner)
+        lockHeld = true
         if (stopping) {
           try {
-            await store.releaseLock(owner)
+            await releaseStoreLock()
           } catch (err) {
             report(err)
+            stopPromise = undefined
           }
           throw new Error("cancelled")
         }
-        lockHeld = true
         try {
           await serialize(async () => {
             if (stopping) return
@@ -453,7 +459,10 @@ export function createReachConnectOrchestrator(
       await ensureStarted()
     } catch (err) {
       report(err)
-      return { ok: false, error: err instanceof ReachStoreLockedError ? "store_locked" : "store_failed" }
+      if (err instanceof ReachStoreLockedError) {
+        return { ok: false, error: "store_locked", ...(err.detail ? { message: err.detail } : {}) }
+      }
+      return { ok: false, error: "store_failed" }
     }
     if (ready) return { ok: true }
     try {
@@ -994,7 +1003,7 @@ export function createReachConnectOrchestrator(
     acceptPlaintextStorage?: boolean
   }): Promise<ReachConnectStartResult> {
     const readyResult = await ensureReady()
-    if (!readyResult.ok) return { ok: false, error: readyResult.error }
+    if (!readyResult.ok) return readyResult
     if (stopping) return { ok: false, error: "cancelled" }
     const descriptor = descriptorMap.get(input.kind)
     if (!descriptor) return { ok: false, error: "unknown_kind" }
@@ -1169,7 +1178,10 @@ export function createReachConnectOrchestrator(
 
   async function listConnections(): Promise<ReachConnectionStatus[]> {
     const readyResult = await ensureReady()
-    if (!readyResult.ok) throw new Error(readyResult.error)
+    if (!readyResult.ok) {
+      if (readyResult.error === "store_locked") throw new ReachStoreLockedError(undefined, readyResult.message)
+      throw new Error(readyResult.error)
+    }
     let backend: { id: string; label: string; osEncrypted: boolean }
     try {
       backend = await boundedSecretCall(() => secrets.backend())
@@ -1230,7 +1242,7 @@ export function createReachConnectOrchestrator(
 
   async function startTest(connectionId: string): Promise<ReachStartTestResult> {
     const readyResult = await ensureReady()
-    if (!readyResult.ok) return { ok: false, error: readyResult.error }
+    if (!readyResult.ok) return readyResult
     if (stopping) return { ok: false, error: "cancelled" }
     return serialize(async () => {
       if (stopping) return { ok: false as const, error: "cancelled" as const }
@@ -1297,11 +1309,13 @@ export function createReachConnectOrchestrator(
     stopPromise = (async () => {
       const jobs = [...pollers.values()]
       const mutations = chain
-      // A filesystem operation already in flight can commit after stop returns.
+      // Let in-flight writes settle before releasing, even after stop returns.
       const release = lockHeld
-        ? mutations.finally(() => store.releaseLock(owner).catch(report))
+        ? mutations.then(releaseStoreLock).catch(err => {
+            report(err)
+            stopPromise = undefined
+          })
         : undefined
-      lockHeld = false
       const drain = Promise.allSettled([
         ...jobs.map(job => job.done),
         release ?? mutations,

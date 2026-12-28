@@ -1057,18 +1057,18 @@ describe("reach connect orchestrator", () => {
       )
       await didPause
       expect(existsSync(join(dir, "lock.json"))).toBe(false)
-      await storeB.acquireLock("owner-b")
+      await expect(storeB.acquireLock("owner-b")).rejects.toBeInstanceOf(ReachStoreLockedError)
       release()
-      expect(await aResult).toBeInstanceOf(ReachStoreLockedError)
+      expect(await aResult).toBeNull()
       const lock = JSON.parse(readFileSync(join(dir, "lock.json"), "utf8")) as {
         pid: number
         owner: string
         startedAt: string
       }
-      expect(lock.owner).toBe("owner-b")
+      expect(lock.owner).toBe("owner-a")
       expect(lock.pid).toBe(process.pid)
       expect(lock.startedAt).toBeTruthy()
-      await storeB.releaseLock("owner-b")
+      await storeA.releaseLock("owner-a")
     } finally {
       release()
       rmSync(dir, { recursive: true, force: true })
@@ -1125,6 +1125,25 @@ describe("reach connect orchestrator", () => {
       release()
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it("continues releasing the store after a live guard outlasts the shutdown budget", async () => {
+    const h = track(makeHarness({ stopWaitMs: 30 }))
+    await h.orchestrator.start()
+    const lockPath = join(h.dir, "lock.json")
+    const guardPath = `${lockPath}.guard`
+    writeFileSync(guardPath, readFileSync(lockPath))
+    try {
+      await h.orchestrator.stop()
+      await new Promise(resolve => setTimeout(resolve, 400))
+      expect(existsSync(lockPath)).toBe(true)
+    } finally {
+      rmSync(guardPath)
+    }
+    await until(async () => !existsSync(lockPath))
+    const next = createFileReachConnectionStore({ dir: h.dir })
+    await next.acquireLock("next")
+    await next.releaseLock("next")
   })
 
   it("reports the recovery command when a crashed process leaves a store guard", async () => {

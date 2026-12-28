@@ -3,7 +3,7 @@
  * foreign-origin requests fail; a valid loopback request works; tokens never
  * appear in replies or logs.
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer, type Server } from "node:http"
@@ -120,7 +120,7 @@ describe("/reach routes", () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  async function boot(over: { verifyThrows?: boolean } = {}): Promise<string> {
+  async function boot(over: { verifyThrows?: boolean; storeBlocked?: boolean } = {}): Promise<string> {
     const port = await freePort()
     orchestrator = createReachConnectOrchestrator({
       descriptors: new Map([["fake", fakeDescriptor(over)]]),
@@ -131,7 +131,11 @@ describe("/reach routes", () => {
       pollTimeoutMs: 20,
       onError: err => console.warn(String(err)),
     })
-    await orchestrator.start()
+    if (over.storeBlocked) {
+      await expect(orchestrator.start()).rejects.toThrow("store guard remains")
+    } else {
+      await orchestrator.start()
+    }
     const reach = orchestrator
     server = createServer((req, res) => {
       const path = (req.url ?? "/").split("?")[0] ?? "/"
@@ -153,6 +157,29 @@ describe("/reach routes", () => {
 
   const auth = { authorization: `Bearer ${TOKEN}` }
   const jsonHeaders = { ...auth, "content-type": "application/json" }
+
+  it("returns guard recovery instructions to the authenticated CLI", async () => {
+    const guard = join(dir, "lock.json.guard")
+    writeFileSync(guard, "unreadable")
+    const base = await boot({ storeBlocked: true })
+    const requests = [
+      fetch(`${base}/reach/connections`, { headers: auth }),
+      fetch(`${base}/reach/connect`, {
+        method: "POST",
+        headers: jsonHeaders,
+        body: JSON.stringify({ kind: "fake", proof: PROOF }),
+      }),
+      fetch(`${base}/reach/connections/example/test`, { method: "POST", headers: auth }),
+    ]
+    for (const response of await Promise.all(requests)) {
+      expect(response.status).toBe(409)
+      const body = await response.json() as { error: string; message: string }
+      expect(body.error).toBe("store_locked")
+      expect(body.message).toContain(guard)
+      expect(body.message).toContain(process.platform === "win32" ? "Remove-Item -LiteralPath" : "rm --")
+      expect(body.message).not.toContain(PROOF)
+    }
+  })
 
   it("refuses unauthenticated, remote, foreign-origin and oversized requests", async () => {
     const base = await boot()

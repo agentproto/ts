@@ -93,7 +93,7 @@ export class ReachStoreUnreadableError extends Error {
 /** Another live instance owns the connection directory. */
 export class ReachStoreLockedError extends Error {
   readonly code = "store_locked" as const
-  constructor(readonly pid?: number, detail?: string) {
+  constructor(readonly pid?: number, readonly detail?: string) {
     super(
       detail ?? (pid !== undefined
         ? `reach connection store is locked by another instance (pid ${pid})`
@@ -312,12 +312,13 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
     }
   }
 
-  async function createExclusive(path: string, data: string): Promise<boolean> {
+  async function createExclusive(path: string, data: string, beforePublish?: () => Promise<void> | void): Promise<boolean> {
     await ensureDir()
     const temp = join(dir, `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`)
     try {
       await writeFile(temp, data, { encoding: "utf8", mode: 0o600, flag: "wx" })
       await chmod(temp, 0o600)
+      await beforePublish?.()
       try {
         await link(temp, path)
         return true
@@ -355,25 +356,29 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
 
   /** Short-lived advisory guard serializing every lock inspect/create/reclaim
    *  and release across processes. Never published empty (temp + hard link). */
-  async function acquireGuard(record: LockRecord): Promise<LockRecord> {
+  async function acquireGuard(record: LockRecord, releasing = false): Promise<LockRecord> {
     const guard: LockRecord = {
       ...record,
       owner: `guard:${record.owner}`,
       token: `${record.token}:guard`,
     }
-    for (let attempt = 0; attempt < 50; attempt++) {
+    const deadline = releasing ? Infinity : performance.now() + 250
+    do {
       if (await createExclusive(guardPath, JSON.stringify(guard))) return guard
       const holder = await readLockFile(guardPath)
       if (holder.state === "missing") continue
       if (holder.state === "unreadable") throw guardRecoveryError()
       if (await holderIsAlive(holder.record)) {
-        await new Promise(resolve => setTimeout(resolve, 5))
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, 25)
+          if (releasing) timer.unref()
+        })
         continue
       }
       // Never remove a guard owned by another process. A check followed by
       // rename or unlink cannot prove that the path still names that guard.
       throw guardRecoveryError()
-    }
+    } while (performance.now() < deadline)
     throw new ReachStoreLockedError()
   }
 
@@ -425,25 +430,23 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
     async acquireLock(owner) {
       await ensureDir()
       const record = makeLockRecord(owner)
-      const pre = await readLockFile(lockPath)
-      if (pre.state === "ok" && !(await holderIsAlive(pre.record))) {
-        await opts.hooks?.beforeLockReclaim?.()
-      }
-      await opts.hooks?.beforeLockPublish?.()
       for (let attempt = 0; attempt < 8; attempt++) {
+        const observed = await readLockFile(lockPath)
+        if (observed.state === "unreadable") throw new ReachStoreLockedError()
+        if (observed.state === "ok") {
+          if (await holderIsAlive(observed.record)) throw new ReachStoreLockedError(observed.record.pid)
+          await opts.hooks?.beforeLockReclaim?.()
+        }
         const guard = await acquireGuard(record)
         try {
-          if (await createExclusive(lockPath, JSON.stringify(record))) return
-          const holder = await readLockFile(lockPath)
-          if (holder.state === "missing") continue
-          if (holder.state === "unreadable") throw new ReachStoreLockedError()
-          if (await holderIsAlive(holder.record)) throw new ReachStoreLockedError(holder.record.pid)
-          // Confirmed dead under the guard: no other acquirer or releaser can
-          // touch lock.json until this guard is released.
-          await unlink(lockPath).catch(err => {
-            if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
-          })
-          if (await createExclusive(lockPath, JSON.stringify(record))) return
+          const current = await readLockFile(lockPath)
+          if (current.state === "unreadable") throw new ReachStoreLockedError()
+          if (current.state === "ok") {
+            if (observed.state !== "ok" || JSON.stringify(current.record) !== JSON.stringify(observed.record)) continue
+            // The dead owner observed outside the guard still owns the slot.
+            await unlink(lockPath)
+          }
+          if (await createExclusive(lockPath, JSON.stringify(record), opts.hooks?.beforeLockPublish)) return
           throw new ReachStoreLockedError()
         } finally {
           await releaseGuardFile(guard)
@@ -452,7 +455,7 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
       throw new ReachStoreLockedError()
     },
     async releaseLock(owner) {
-      const guard = await acquireGuard(makeLockRecord(`release:${owner}`))
+      const guard = await acquireGuard(makeLockRecord(`release:${owner}`), true)
       try {
         const current = await readLockFile(lockPath)
         if (current.state === "ok" && current.record.owner === owner) {

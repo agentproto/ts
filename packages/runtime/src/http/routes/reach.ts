@@ -8,7 +8,7 @@
  *
  * Every route is direct-loopback only, refuses foreign browser origins, and
  * requires the daemon bearer token when one is configured. Bodies are bounded
- * and errors are fixed strings: a token or proof never appears in a reply or
+ * and errors use fixed strings or store recovery instructions. A token or proof never appears in a reply or
  * a log. The pairing code is returned once, in the POST /reach/connect reply.
  */
 
@@ -18,6 +18,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { ConnectErrorCode } from "@agentproto/reach"
 import { isLoopbackDirect } from "../../operator-proof/loopback.js"
 import type { ReachConnectOrchestrator } from "../../reach/connect/orchestrator.js"
+import { ReachStoreLockedError } from "../../reach/connect/store.js"
 import { readBoundedJson } from "../http-request-body.js"
 
 export const REACH_CONNECT_BODY_LIMIT = 8192
@@ -207,7 +208,7 @@ export async function handleReachRoutes(
       if (!result.ok) {
         sendJson(res, ERROR_STATUS[result.error], {
           error: result.error,
-          message: ERROR_MESSAGES[result.error],
+          message: result.message ?? ERROR_MESSAGES[result.error],
           ...(result.existingId !== undefined ? { existingId: result.existingId } : {}),
         })
         return true
@@ -278,7 +279,7 @@ export async function handleReachRoutes(
       }
       const result = await deps.orchestrator.startTest(id)
       if (!result.ok) {
-        sendJson(res, ERROR_STATUS[result.error], { error: result.error, message: ERROR_MESSAGES[result.error] })
+        sendJson(res, ERROR_STATUS[result.error], { error: result.error, message: result.message ?? ERROR_MESSAGES[result.error] })
         return true
       }
       sendJson(res, 200, { id: result.id, connectionId: result.connectionId, kind: result.kind, expiresAt: result.expiresAt })
@@ -290,6 +291,10 @@ export async function handleReachRoutes(
   } catch (err) {
     if (err instanceof Error && err.message === "body_too_large") {
       sendError(res, 413, "body_too_large", "request body is too large")
+      return true
+    }
+    if (err instanceof ReachStoreLockedError) {
+      sendJson(res, ERROR_STATUS.store_locked, { error: "store_locked", message: err.detail ?? ERROR_MESSAGES.store_locked })
       return true
     }
     if (err instanceof Error && (err.message === "store_locked" || err.message === "store_failed")) {
