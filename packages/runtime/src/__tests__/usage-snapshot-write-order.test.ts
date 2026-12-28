@@ -10,7 +10,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -61,6 +61,22 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
+/** Every journal record written, whatever day file the write landed in: the
+ *  writer picks it from the `ts` it stamps, so a second clock read here could
+ *  disagree across midnight. */
+function journalRecords(): Array<{ transcriptSeq: number; ts: string }> {
+  const dir = join(home, ".agentproto", "usage")
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter(name => name.startsWith("records-") && name.endsWith(".jsonl"))
+    .flatMap(name =>
+      readFileSync(join(dir, name), "utf8")
+        .split("\n")
+        .filter(l => l.trim() !== "")
+        .map(l => JSON.parse(l) as { transcriptSeq: number; ts: string }),
+    )
+}
+
 describe("usage_snapshot write order", () => {
   it("writes the journal record before the transcript line, with the same seq and ts", async () => {
     const writer = createTranscriptWriter({ baseDir: transcripts })
@@ -75,13 +91,7 @@ describe("usage_snapshot write order", () => {
       .filter(l => l.includes("usage_snapshot"))
       .map(l => JSON.parse(l) as { seq: number; ts: string })
     expect(line).toHaveLength(1)
-    const journal = readFileSync(
-      join(home, ".agentproto", "usage", `records-${new Date().toISOString().slice(0, 10)}.jsonl`),
-      "utf8",
-    )
-      .split("\n")
-      .filter(l => l.trim() !== "")
-      .map(l => JSON.parse(l) as { transcriptSeq: number; ts: string })
+    const journal = journalRecords()
     expect(journal).toHaveLength(1)
     // Same pair, so the mirror really is a mirror and not a second measurement.
     expect(journal[0]!.transcriptSeq).toBe(line[0]!.seq)
@@ -102,13 +112,7 @@ describe("usage_snapshot write order", () => {
     // The reserved sequence matches what the transcript itself stamps: dense,
     // no gap, no reuse — reserving it before the write does not disturb it.
     expect(seqs).toEqual([1, 2])
-    const journal = readFileSync(
-      join(home, ".agentproto", "usage", `records-${new Date().toISOString().slice(0, 10)}.jsonl`),
-      "utf8",
-    )
-      .split("\n")
-      .filter(l => l.trim() !== "")
-      .map(l => (JSON.parse(l) as { transcriptSeq: number }).transcriptSeq)
+    const journal = journalRecords().map(r => r.transcriptSeq)
     expect(journal).toEqual([1, 2])
     await writer.close?.("sess_order")
   })

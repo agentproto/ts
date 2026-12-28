@@ -339,9 +339,8 @@ async function importSessionTranscript(pass: ImportPass, sessionId: string): Pro
  * pass that ends clean stamps `usage/.complete-through`; any other outcome
  * retracts it.
  *
- * A chunked caller (the background drain in `usage-backfill.ts`) does the same
- * work in slices with the same accounting; this stays the all-at-once form
- * behind `agentproto usage import`.
+ * A chunked caller does the same work in slices, with the same accounting; this
+ * stays the all-at-once form behind `agentproto usage import`.
  */
 export async function importUsageJournal(opts?: UsageImportOptions): Promise<UsageImportResult> {
   const transcriptBaseDir = opts?.transcriptBaseDir ?? defaultTranscriptBaseDir()
