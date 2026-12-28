@@ -28,6 +28,8 @@
 * /pairings*
 * /permissions*
 * /policies/*
+* /reach*
+* /reach/*
 * /remote*
 * /routine-defs/*
 * /sandboxes*
@@ -71,6 +73,7 @@ GET /^\/devices\/([^/]+)\/sessions$/
 GET /^\/devices\/([^/]+)\/sessions\/([^/]+)\/output$/
 GET /^\/mcps\/proxy\/tools\/(.+)$/
 GET /^\/policies\/([^/]+)\/wait$/
+GET /^\/reach\/connect\/([^/]+)$/
 GET /^\/sandboxes\/([^/]+)\/alive$/
 GET /^\/scopes\/([^/]+)\/apps$/
 GET /^\/sessions\/([^/]+)\/artifacts\/([^/]+)$/
@@ -117,6 +120,7 @@ GET /pairings/pending
 GET /permissions
 GET /permissions/grants
 GET /presets
+GET /reach/connections
 GET /reactions
 GET /remote/status
 GET /routines
@@ -197,6 +201,7 @@ POST /^\/permissions\/([^/]+)$/
 POST /^\/permissions\/[^/]+$/
 POST /^\/policies\/([^/]+)\/ack$/
 POST /^\/policies\/([^/]+)\/cancel$/
+POST /^\/reach\/connections\/([^/]+)\/test$/
 POST /^\/routine-defs\/(.+)\/enabled$/
 POST /^\/routine-defs\/(.+)\/trigger$/
 POST /^\/routine-defs\/.+\/enabled$/
@@ -249,6 +254,7 @@ POST /pairings/offer
 POST /pairings/purge-revoked
 POST /pairings/reconnect
 POST /providers/reload
+POST /reach/connect
 POST /remote/disable
 POST /remote/enable
 POST /routine-defs/reconcile

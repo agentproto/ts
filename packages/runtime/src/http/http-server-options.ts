@@ -33,6 +33,7 @@ import type { ResolvedMessagingDefaults } from "../config/messaging-defaults.js"
 import type { ModelCooldownEntry } from "../model-cooldowns.js"
 import type { OrchestratorMcpServerFactory, OrchestratorScope } from "../orchestration/orchestrator-gateway.js"
 import type { PairingRegistry } from "../devices/pairing-registry.js"
+import type { ReachConnectOrchestrator } from "../reach/connect/orchestrator.js"
 import type { ProfileGateMode } from "../accounts/profile-gate.js"
 import type { RequireProofAction } from "../permissions/proof-gate.js"
 import type { RemoteController } from "../remote-controller.js"
@@ -482,6 +483,9 @@ export interface RuntimeHttpServerOptions {
    *  MCP `pair_offer` / `pair_list` / `pair_revoke` tools call. Without it the
    *  routes 404. */
   pairings?: PairingRegistry
+  /** Optional — when wired, exposes `/reach/connect*` and `/reach/connections*`
+   *  for the local CLI: pairing progress, connection status and test cards. */
+  reachConnect?: ReachConnectOrchestrator
   /** Optional — when wired alongside `pairings`, layers registered HOSTS
    *  (reverse pairing, DEVICES-PLAN PR-C) into `/devices` and enables
    *  `POST /devices/add` + `POST /devices/:id/exec`. Same service the MCP

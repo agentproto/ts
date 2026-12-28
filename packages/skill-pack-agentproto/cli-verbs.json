@@ -65,6 +65,9 @@
     "presets": {
       "exception": "no skill presents this verb yet"
     },
+    "reach": {
+      "exception": "operator-managed messaging setup and diagnostics, documented in docs/cli/verbs/reach.md"
+    },
     "run": {
       "skill": "ap-adapters"
     },

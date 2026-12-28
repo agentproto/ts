@@ -74,6 +74,7 @@ import { runAcp } from "./commands/acp.js"
 import { runOperatorCredential } from "./commands/operator-credential.js"
 import { runPair } from "./commands/pair.js"
 import { runDevices } from "./commands/devices.js"
+import { runReach } from "./commands/reach.js"
 import { runRendezvous } from "./commands/rendezvous.js"
 import { runSandbox } from "./commands/sandbox.js"
 import { runLlm } from "./commands/llm.js"
@@ -251,6 +252,8 @@ Usage:
   agentproto devices   list   [--json]
   agentproto devices   rename <fingerprint|name> <new-name>
   agentproto devices   revoke <fingerprint|name>
+  agentproto reach     connect <kind> | status [--json] | test <id> [--json]
+                     connect a messaging bot from the terminal and run test cards
   agentproto rendezvous serve [--port <n>] [--host <ip>]
   agentproto sandbox   list [--json] | attach <provider> <sandboxId> | rm <id|label> [--box] | gc [--apply]
   agentproto sandbox   exec <provider> [--sandbox-id <id>] [--env-profile NAME=<profile>] [--file <local>:<box>] -- <command...>
@@ -368,6 +371,7 @@ const VERBS = new Set([
   "pair",
   "operator-credential",
   "devices",
+  "reach",
   "rendezvous",
   "sandbox",
   "llm",
@@ -537,6 +541,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runPair(rest)
     case "devices":
       return runDevices(rest)
+    case "reach":
+      return runReach(rest)
     case "rendezvous":
       return runRendezvous(rest)
     case "sandbox":

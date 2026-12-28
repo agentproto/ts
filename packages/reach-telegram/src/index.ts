@@ -27,3 +27,8 @@ export {
 } from "./permission-bridge.js"
 export { attachmentKind, MAX_PHOTO_BYTES } from "./attachments.js"
 export { APPROVAL_CHANNEL, ADAPTER_ID } from "./host.js"
+export {
+  createTelegramConnectDescriptor,
+  TELEGRAM_CONNECT_KIND,
+  type TelegramConnectDescriptorOptions,
+} from "./connect.js"

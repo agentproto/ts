@@ -1,4 +1,5 @@
 export * from "./types.js"
+export * from "./connect-types.js"
 export {
   reachContentFromPreview,
   readablePreview,
