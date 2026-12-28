@@ -1,6 +1,7 @@
 /**
- * Generic OAuth 2.1 for imported MCP servers (RFC 9728 discovery, RFC 7591
- * dynamic client registration, PKCE). Works for any remote MCP that answers
+ * Generic OAuth 2.1 for imported MCP servers (RFC 9728 discovery, SEP-991
+ * Client ID Metadata Documents or RFC 7591 dynamic client registration, PKCE).
+ * Works for any remote MCP that answers
  * 401 + `WWW-Authenticate: Bearer resource_metadata=…`.
  *
  * Two modes share one provider:
@@ -30,8 +31,57 @@ import { getMcpCredentialDeps } from "./credential-deps.js"
 
 export const MCP_OAUTH_CLIENT_NAME = "agentproto"
 
+/** Public URL of the Client ID Metadata Document (SEP-991) hosted on the
+ *  agentproto site: static JSON mirroring `docs/mcp/oauth-client-metadata.json`. */
+export const DEFAULT_CLIENT_METADATA_URL = "https://agentproto.sh/oauth/client-metadata.json"
+
+/** Fixed loopback port listed in the metadata document's `redirect_uris`.
+ *  RFC 8252 §7.3 requires authorization servers to accept any port on
+ *  `127.0.0.1` redirects, but a server doing literal exact matching against
+ *  the document's list needs the port to agree, so the login listener prefers
+ *  this port and falls back to an ephemeral one if it is already taken. */
+export const DEFAULT_LOGIN_CALLBACK_PORT = 33418
+
 /** Placeholder `redirect_uri` for daemon mode, where no flow ever starts. */
 const DAEMON_REDIRECT_URL = "http://127.0.0.1/callback"
+
+/** The OAuth 2.0 `/authorize` error codes that mean "this server refuses the
+ *  client" rather than "the user said no" or "the request was malformed". */
+const CLIENT_REFUSAL_ERRORS = new Set([
+  "invalid_client",
+  "unauthorized_client",
+  "invalid_client_metadata",
+  "invalid_redirect_uri",
+])
+
+/** SEP-991 requires an HTTPS URL with a non-root path, no credentials and no
+ *  fragment (query strings are discouraged; the SDK's own check is just
+ *  https + path). */
+export function isValidClientMetadataUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return (
+      url.protocol === "https:" &&
+      url.pathname !== "/" &&
+      url.username === "" &&
+      url.password === "" &&
+      url.hash === ""
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Thrown when the authorization endpoint redirects back with an OAuth error. */
+class McpOAuthAuthorizationDeniedError extends Error {
+  constructor(
+    readonly code: string,
+    readonly description?: string
+  ) {
+    super(`oauth: authorization denied (${code})`)
+    this.name = "McpOAuthAuthorizationDeniedError"
+  }
+}
 
 /** Keychain ref of an import's OAuth state (same `<path>#<account>` shape as
  *  `mcpSecretRef`). */
@@ -76,6 +126,13 @@ export interface McpOAuthProviderOptions {
   serverUrl: string
   scope?: string
   io: McpOAuthSecretIO
+  /** Client ID Metadata Document URL to present to servers that advertise
+   *  `client_id_metadata_document_supported`. Defaults to
+   *  `DEFAULT_CLIENT_METADATA_URL`. Ignored when `clientId` is set. */
+  clientMetadataUrl?: string
+  /** Pre-registered public client_id; takes priority over metadata documents
+   *  and dynamic client registration. */
+  clientId?: string
   /** Present only for the interactive login; absent = daemon mode. */
   interactive?: {
     redirectUrl: string
@@ -96,6 +153,15 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
   get redirectUrl(): string {
     return this.opts.interactive?.redirectUrl ?? DAEMON_REDIRECT_URL
+  }
+
+  /** SEP-991: the SDK reads this only when the server's authorization-server
+   *  metadata says `client_id_metadata_document_supported: true`; otherwise it
+   *  keeps using dynamic client registration (or the stored/pre-registered
+   *  client info, which always comes first). */
+  get clientMetadataUrl(): string | undefined {
+    if (this.opts.clientId) return undefined
+    return this.opts.clientMetadataUrl ?? DEFAULT_CLIENT_METADATA_URL
   }
 
   get clientMetadata(): OAuthClientMetadata {
@@ -159,6 +225,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
     const info = (await this.load())?.clientInformation
     if (info) return info
+    if (this.opts.clientId) return { client_id: this.opts.clientId }
     if (!this.opts.interactive) {
       throw new McpOAuthLoginRequiredError(this.opts.alias, "no stored client")
     }
@@ -255,6 +322,10 @@ export interface McpOAuthLoginOptions {
   serverUrl: string
   scope?: string
   io: McpOAuthSecretIO
+  /** Override the Client ID Metadata Document URL for this login. */
+  clientMetadataUrl?: string
+  /** Pre-registered public client_id (mutually exclusive with `clientMetadataUrl`). */
+  clientId?: string
   /** Called with the consent URL once discovery + registration are done;
    *  print and/or open it. The scope being requested is in `url.searchParams`. */
   onAuthorizationUrl: (url: URL) => void | Promise<void>
@@ -293,7 +364,7 @@ export async function parseAuthorizationCallback(
   }
   const q = url.searchParams
   const error = q.get("error")
-  if (error) throw new Error(`oauth: authorization denied (${error})`)
+  if (error) throw new McpOAuthAuthorizationDeniedError(error, q.get("error_description") ?? undefined)
   const code = q.get("code")
   const state = q.get("state")
   if (!code) throw new Error("oauth: the pasted callback URL has no authorization code")
@@ -304,28 +375,79 @@ export async function parseAuthorizationCallback(
 }
 
 /**
- * Interactive login: fresh DCR + PKCE consent on a one-shot loopback
- * listener (127.0.0.1, ephemeral port, `state`-checked). Starts from a clean
- * slate so the registered `redirect_uri` always matches the listener.
+ * Interactive login: PKCE consent on a one-shot loopback listener
+ * (127.0.0.1, preferred fixed port with ephemeral fallback, `state`-checked).
+ * Starts from a clean slate so the registered `redirect_uri` always matches
+ * the listener. The client id comes from (in priority order) `clientId`, a
+ * Client ID Metadata Document when the server advertises one, or dynamic
+ * client registration.
  */
 export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAuthLoginResult> {
+  if (opts.clientId !== undefined && opts.clientMetadataUrl !== undefined) {
+    throw new Error("oauth: pass either clientId or clientMetadataUrl, not both")
+  }
+  if (opts.clientId !== undefined && opts.clientId.trim() === "") {
+    throw new Error("oauth: clientId must not be empty")
+  }
+  if (opts.clientMetadataUrl !== undefined && !isValidClientMetadataUrl(opts.clientMetadataUrl)) {
+    throw new Error(
+      `oauth: invalid client metadata URL '${opts.clientMetadataUrl}' — use an HTTPS URL with a non-root path`
+    )
+  }
   let provider: McpOAuthProvider | undefined
   const stateOk = async (s: string): Promise<boolean> => {
     const expected = await provider?.expectedState()
     return expected !== undefined && expected === s
   }
-  const callback = await listenForCallback(opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS, stateOk)
+  const callback = await listenForCallback(
+    opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS,
+    stateOk,
+    DEFAULT_LOGIN_CALLBACK_PORT
+  )
+  // The token/registration endpoint can reject a client with invalid_client
+  // after the SDK has already invalidated and lost the error — watch the HTTP
+  // responses so the refusal still gets a clear message instead of a generic
+  // retry failure.
+  let refusal: { error: string; description?: string } | undefined
+  const fetchFn: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init)
+    if (!response.ok) {
+      try {
+        const body = (await response.clone().json()) as {
+          error?: unknown
+          error_description?: unknown
+        }
+        if (typeof body?.error === "string" && CLIENT_REFUSAL_ERRORS.has(body.error)) {
+          refusal = {
+            error: body.error,
+            ...(typeof body.error_description === "string"
+              ? { description: body.error_description }
+              : {}),
+          }
+        }
+      } catch {
+        // not a JSON OAuth error response
+      }
+    }
+    return response
+  }
   try {
     provider = new McpOAuthProvider({
       importId: opts.importId,
       alias: opts.alias,
       serverUrl: opts.serverUrl,
       ...(opts.scope ? { scope: opts.scope } : {}),
+      ...(opts.clientMetadataUrl ? { clientMetadataUrl: opts.clientMetadataUrl } : {}),
+      ...(opts.clientId ? { clientId: opts.clientId } : {}),
       io: opts.io,
       interactive: { redirectUrl: callback.redirectUrl, onAuthorize: opts.onAuthorizationUrl },
     })
     await provider.reset()
-    const authOpts = { serverUrl: opts.serverUrl, ...(opts.scope ? { scope: opts.scope } : {}) }
+    const authOpts = {
+      serverUrl: opts.serverUrl,
+      fetchFn,
+      ...(opts.scope ? { scope: opts.scope } : {}),
+    }
     const first = await auth(provider, authOpts)
     if (first === "AUTHORIZED") return await grantedOf(provider)
     const manual = new AbortController()
@@ -346,9 +468,71 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     const second = await auth(provider, { ...authOpts, authorizationCode: code })
     if (second !== "AUTHORIZED") throw new Error("oauth: authorization code exchange did not complete")
     return await grantedOf(provider)
+  } catch (error) {
+    throw describeLoginFailure(error, {
+      redirectUrl: callback.redirectUrl,
+      ...(opts.clientId ? { clientId: opts.clientId } : {}),
+      ...(opts.clientMetadataUrl
+        ? { metadataUrl: opts.clientMetadataUrl }
+        : { metadataUrl: DEFAULT_CLIENT_METADATA_URL }),
+      ...(refusal ? { refusal } : {}),
+    })
   } finally {
     callback.close()
   }
+}
+
+interface LoginFailureContext {
+  redirectUrl: string
+  clientId?: string
+  metadataUrl: string
+  refusal?: { error: string; description?: string }
+}
+
+/** Turn SDK/flow failures into actionable messages, especially a server
+ *  refusing our client_id (metadata document or pre-registered id). */
+function describeLoginFailure(error: unknown, ctx: LoginFailureContext): Error {
+  const fromCallback =
+    error instanceof McpOAuthAuthorizationDeniedError
+      ? { error: error.code, ...(error.description ? { description: error.description } : {}) }
+      : undefined
+  const errorCode =
+    error && typeof error === "object" && "errorCode" in error && typeof error.errorCode === "string"
+      ? error.errorCode
+      : undefined
+  const fromSdk = errorCode
+    ? {
+        error: errorCode,
+        ...(error instanceof Error ? { description: error.message } : {}),
+      }
+    : undefined
+  const refused =
+    ctx.refusal ??
+    (fromCallback && CLIENT_REFUSAL_ERRORS.has(fromCallback.error) ? fromCallback : undefined) ??
+    (fromSdk && CLIENT_REFUSAL_ERRORS.has(fromSdk.error) ? fromSdk : undefined)
+  if (refused) {
+    const which = ctx.clientId
+      ? `pre-registered client_id "${ctx.clientId}"`
+      : `client metadata document ${ctx.metadataUrl}`
+    const detail = `(${refused.error}${refused.description ? `: ${refused.description}` : ""})`
+    const hint = ctx.clientId
+      ? `Check that the client_id is registered on this server and allows the redirect URI ${ctx.redirectUrl}.`
+      : `Check that ${ctx.metadataUrl} is publicly reachable over HTTPS and lists the exact redirect URI ${ctx.redirectUrl}; ` +
+        `alternatively pass a client_id already registered at the server with --client-id.`
+    return new Error(`oauth: the authorization server refused the client ${detail} — ${which} was not accepted. ${hint}`)
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.includes("does not support dynamic client registration")) {
+    return new Error(
+      "oauth: this authorization server does not advertise client ID metadata documents and does not support dynamic client registration — pass --client-id with a client_id already registered at the server"
+    )
+  }
+  if (message.includes("clientMetadataUrl must be a valid HTTPS URL")) {
+    return new Error(
+      `oauth: invalid client metadata URL ${ctx.metadataUrl} — use an HTTPS URL with a non-root path`
+    )
+  }
+  return error instanceof Error ? error : new Error(message)
 }
 
 async function grantedOf(provider: McpOAuthProvider): Promise<McpOAuthLoginResult> {
@@ -367,7 +551,8 @@ interface CallbackListener {
  *  shown, so a fast callback can never race ahead of the waiter. */
 async function listenForCallback(
   timeoutMs: number,
-  stateOk: (state: string) => Promise<boolean>
+  stateOk: (state: string) => Promise<boolean>,
+  preferredPort?: number
 ): Promise<CallbackListener> {
   let settle!: { resolve: (v: { code: string; state: string }) => void; reject: (e: Error) => void }
   const result = new Promise<{ code: string; state: string }>((resolve, reject) => {
@@ -388,7 +573,9 @@ async function listenForCallback(
       const q = url.searchParams
       const error = q.get("error")
       if (error) {
-        settle.reject(new Error(`oauth: authorization denied (${error})`))
+        settle.reject(
+          new McpOAuthAuthorizationDeniedError(error, q.get("error_description") ?? undefined)
+        )
         res.writeHead(400, { "content-type": "text/plain" }).end("authorization denied")
         return
       }
@@ -405,8 +592,21 @@ async function listenForCallback(
     })()
   })
   await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => resolve())
+    const listen = (port: number, allowFallback: boolean): void => {
+      const onError = (err: NodeJS.ErrnoException): void => {
+        if (allowFallback && err.code === "EADDRINUSE") {
+          listen(0, false)
+          return
+        }
+        reject(err)
+      }
+      server.once("error", onError)
+      server.listen(port, "127.0.0.1", () => {
+        server.removeListener("error", onError)
+        resolve()
+      })
+    }
+    listen(preferredPort ?? 0, preferredPort !== undefined)
   })
   const port = (server.address() as AddressInfo).port
   return {

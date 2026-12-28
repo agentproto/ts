@@ -8,7 +8,13 @@ import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
 import type { ImportedMcpsConfig } from "@agentproto/runtime/mcp-imports"
 import { loginMcpOAuth, type McpOAuthSecretIO } from "@agentproto/runtime/mcp-oauth"
 import { PassThrough } from "node:stream"
-import { mcpLogin, mcpLogout, parseLoginTimeout, readPastedCallback } from "../commands/mcp.js"
+import {
+  mcpLogin,
+  mcpLogout,
+  parseLoginArgs,
+  parseLoginTimeout,
+  readPastedCallback,
+} from "../commands/mcp.js"
 
 const URL_RO = "https://mcp.example/multi-organization/mcp"
 
@@ -287,6 +293,51 @@ describe("mcp login / logout", () => {
     await mcpLogin("bank", { url: URL_RO }, plain.deps)
     expect(plain.calls[0]).not.toHaveProperty("timeoutMs")
     expect(plain.calls[0]).not.toHaveProperty("manualCallback")
+  })
+
+  it("passes clientId or clientMetadataUrl through to the login", async () => {
+    const withId = harness()
+    await mcpLogin("bank", { url: URL_RO, clientId: "registered-42" }, withId.deps)
+    expect(withId.calls[0]!.clientId).toBe("registered-42")
+    expect(withId.calls[0]).not.toHaveProperty("clientMetadataUrl")
+
+    const withUrl = harness()
+    await mcpLogin(
+      "bank",
+      { url: URL_RO, clientMetadataUrl: "https://example.test/client.json" },
+      withUrl.deps
+    )
+    expect(withUrl.calls[0]!.clientMetadataUrl).toBe("https://example.test/client.json")
+    expect(withUrl.calls[0]).not.toHaveProperty("clientId")
+  })
+})
+
+describe("parseLoginArgs", () => {
+  it("parses --client-id and --client-metadata-url", () => {
+    expect(parseLoginArgs(["bank", "--client-id", "registered-42"])).toMatchObject({
+      key: "bank",
+      clientId: "registered-42",
+    })
+    expect(
+      parseLoginArgs(["bank", "--client-metadata-url", "https://example.test/client.json"])
+    ).toMatchObject({
+      key: "bank",
+      clientMetadataUrl: "https://example.test/client.json",
+    })
+  })
+
+  it("rejects both together and a missing value", () => {
+    expect(
+      parseLoginArgs([
+        "bank",
+        "--client-id",
+        "x",
+        "--client-metadata-url",
+        "https://example.test/client.json",
+      ]).error
+    ).toMatch(/mutually exclusive/)
+    expect(parseLoginArgs(["bank", "--client-id"]).error).toMatch(/needs a value/)
+    expect(parseLoginArgs(["bank", "--client-metadata-url"]).error).toMatch(/needs a value/)
   })
 })
 

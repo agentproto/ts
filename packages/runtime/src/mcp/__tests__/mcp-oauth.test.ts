@@ -20,17 +20,39 @@ import { setMcpCredentialDeps } from "../credential-deps.js"
 import { resolveImportConnection } from "../import-resolve.js"
 import { loadImportedMcps, saveImportedMcps, type ImportedMcpEntry } from "../imports.js"
 import {
+  DEFAULT_CLIENT_METADATA_URL,
+  DEFAULT_LOGIN_CALLBACK_PORT,
+  isValidClientMetadataUrl,
   loginMcpOAuth,
   mcpOAuthRef,
   McpOAuthLoginRequiredError,
   type McpOAuthSecretIO,
 } from "../oauth.js"
 
+interface FakeOAuthOptions {
+  /** Advertise SEP-991 support in authorization-server metadata. */
+  clientMetadataDocumentSupported?: boolean
+  /** Register the `/register` endpoint (default true, as before). */
+  registration?: boolean
+  /** Refuse the client at the authorize redirect or the token endpoint. */
+  refuseClient?: "authorize" | "token"
+  /** Expected client_id on authorize/token requests, enforced by the fake AS. */
+  expectedClientId?: string
+}
+
 interface FakeOAuthServer {
   url: string
   origin: string
   registrations: Array<Record<string, unknown>>
   authorizeScopes: string[]
+  authorizeRequests: Array<{
+    client_id: string | null
+    redirect_uri: string | null
+    code_challenge_method: string | null
+    code_challenge: string | null
+    scope: string | null
+  }>
+  tokenClientIds: Array<string | null>
   validAccess: Set<string>
   refreshTokens: Set<string>
   tokenGrants: string[]
@@ -47,13 +69,15 @@ const json = (res: ServerResponse, status: number, value: unknown, headers: Reco
   res.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(value))
 }
 
-async function startFakeOAuthMcp(): Promise<FakeOAuthServer> {
+async function startFakeOAuthMcp(opts: FakeOAuthOptions = {}): Promise<FakeOAuthServer> {
   const codes = new Map<string, { challenge: string; redirect: string }>()
   const state: FakeOAuthServer = {
     url: "",
     origin: "",
     registrations: [],
     authorizeScopes: [],
+    authorizeRequests: [],
+    tokenClientIds: [],
     validAccess: new Set(),
     refreshTokens: new Set(),
     tokenGrants: [],
@@ -74,7 +98,10 @@ async function startFakeOAuthMcp(): Promise<FakeOAuthServer> {
         issuer: state.origin,
         authorization_endpoint: `${state.origin}/authorize`,
         token_endpoint: `${state.origin}/token`,
-        registration_endpoint: `${state.origin}/register`,
+        ...(opts.registration === false ? {} : { registration_endpoint: `${state.origin}/register` }),
+        ...(opts.clientMetadataDocumentSupported
+          ? { client_id_metadata_document_supported: true }
+          : {}),
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
@@ -88,14 +115,32 @@ async function startFakeOAuthMcp(): Promise<FakeOAuthServer> {
     }
     if (u.pathname === "/authorize") {
       state.authorizeScopes.push(u.searchParams.get("scope") ?? "")
+      state.authorizeRequests.push({
+        client_id: u.searchParams.get("client_id"),
+        redirect_uri: u.searchParams.get("redirect_uri"),
+        code_challenge_method: u.searchParams.get("code_challenge_method"),
+        code_challenge: u.searchParams.get("code_challenge"),
+        scope: u.searchParams.get("scope"),
+      })
+      const redirect = u.searchParams.get("redirect_uri") ?? ""
+      const stateParam = u.searchParams.get("state") ?? ""
+      const clientId = u.searchParams.get("client_id")
+      if (opts.refuseClient === "authorize" || (opts.expectedClientId && clientId !== opts.expectedClientId)) {
+        const back = new URL(redirect)
+        back.searchParams.set("error", "invalid_client")
+        back.searchParams.set("error_description", "client not recognized")
+        back.searchParams.set("state", stateParam)
+        res.writeHead(302, { location: back.toString() }).end()
+        return
+      }
       const code = `code-${++n}`
       codes.set(code, {
         challenge: u.searchParams.get("code_challenge") ?? "",
-        redirect: u.searchParams.get("redirect_uri") ?? "",
+        redirect,
       })
-      const back = new URL(u.searchParams.get("redirect_uri") ?? "")
+      const back = new URL(redirect)
       back.searchParams.set("code", code)
-      back.searchParams.set("state", u.searchParams.get("state") ?? "")
+      back.searchParams.set("state", stateParam)
       res.writeHead(302, { location: back.toString() }).end()
       return
     }
@@ -103,6 +148,16 @@ async function startFakeOAuthMcp(): Promise<FakeOAuthServer> {
       const form = new URLSearchParams(await body(req))
       const grant = form.get("grant_type") ?? ""
       state.tokenGrants.push(grant)
+      state.tokenClientIds.push(form.get("client_id"))
+      if (
+        opts.refuseClient === "token" ||
+        (opts.expectedClientId && form.get("client_id") !== opts.expectedClientId)
+      ) {
+        return json(res, 401, {
+          error: "invalid_client",
+          error_description: "client not recognized by this server",
+        })
+      }
       if (grant === "authorization_code") {
         const rec = codes.get(form.get("code") ?? "")
         const verifier = form.get("code_verifier") ?? ""
@@ -216,7 +271,7 @@ describe("generic OAuth for imported MCPs", () => {
     await server.close()
   })
 
-  const login = (scope?: string) =>
+  const login = (scope?: string, extra: Partial<Parameters<typeof loginMcpOAuth>[0]> = {}) =>
     loginMcpOAuth({
       importId: "manual:cli:bank",
       alias: "bank",
@@ -225,7 +280,13 @@ describe("generic OAuth for imported MCPs", () => {
       io,
       onAuthorizationUrl: approve,
       timeoutMs: 10_000,
+      ...extra,
     })
+
+  const useServer = async (opts: FakeOAuthOptions): Promise<void> => {
+    await server.close()
+    server = await startFakeOAuthMcp(opts)
+  }
 
   it("logs in with DCR + PKCE, then the daemon path lists tools using the stored state", async () => {
     const res = await login()
@@ -233,6 +294,8 @@ describe("generic OAuth for imported MCPs", () => {
     expect(server.registrations).toHaveLength(1)
     expect(server.registrations[0]!.token_endpoint_auth_method).toBe("none")
     expect(server.authorizeScopes[0]).toContain("accounts.read")
+    expect(server.authorizeRequests[0]!.client_id).toBe("client-1")
+    expect(server.authorizeRequests[0]!.code_challenge_method).toBe("S256")
 
     const { config } = await resolveImportConnection(entryFor(server), {
       resolveMcpSecret: io.read,
@@ -375,6 +438,129 @@ describe("generic OAuth for imported MCPs", () => {
     })
   })
 
+  it("uses the Client ID Metadata Document when the server advertises SEP-991 and does not register dynamically", async () => {
+    await useServer({
+      clientMetadataDocumentSupported: true,
+      registration: false,
+      expectedClientId: DEFAULT_CLIENT_METADATA_URL,
+    })
+    const res = await login()
+    expect(res.grantedScope).toBe("accounts.read offline_access")
+    expect(server.registrations).toHaveLength(0)
+    const authorize = server.authorizeRequests[0]!
+    expect(authorize.client_id).toBe(DEFAULT_CLIENT_METADATA_URL)
+    expect(authorize.code_challenge_method).toBe("S256")
+    expect(authorize.code_challenge).toBeTruthy()
+    expect(authorize.redirect_uri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/)
+    expect(server.tokenClientIds).toEqual([DEFAULT_CLIENT_METADATA_URL])
+    const stored = JSON.parse(io.data.get(mcpOAuthRef("manual:cli:bank"))!)
+    expect(stored.clientInformation.client_id).toBe(DEFAULT_CLIENT_METADATA_URL)
+  })
+
+  it("accepts an explicit client metadata URL overriding the default", async () => {
+    const custom = "https://oauth.example/client-metadata.json"
+    await useServer({
+      clientMetadataDocumentSupported: true,
+      registration: false,
+      expectedClientId: custom,
+    })
+    await login(undefined, { clientMetadataUrl: custom })
+    expect(server.registrations).toHaveLength(0)
+    expect(server.authorizeRequests[0]!.client_id).toBe(custom)
+  })
+
+  it("uses a pre-registered client_id instead of the metadata document or DCR", async () => {
+    await useServer({
+      clientMetadataDocumentSupported: true,
+      registration: false,
+      expectedClientId: "registered-client-42",
+    })
+    await login(undefined, { clientId: "registered-client-42" })
+    expect(server.registrations).toHaveLength(0)
+    expect(server.authorizeRequests[0]!.client_id).toBe("registered-client-42")
+    expect(server.tokenClientIds).toEqual(["registered-client-42"])
+    const stored = JSON.parse(io.data.get(mcpOAuthRef("manual:cli:bank"))!)
+    expect(stored.clientInformation.client_id).toBe("registered-client-42")
+  })
+
+  it("keeps dynamic registration when the server does not advertise client metadata documents", async () => {
+    // A metadata URL is configured/exposed, but without the server flag the SDK
+    // must still fall back to RFC 7591 registration.
+    await login(undefined, { clientMetadataUrl: "https://oauth.example/client-metadata.json" })
+    expect(server.registrations).toHaveLength(1)
+    expect(server.authorizeRequests[0]!.client_id).toBe("client-1")
+  })
+
+  it("explains clearly when the server refuses the client at the authorize redirect", async () => {
+    await useServer({
+      clientMetadataDocumentSupported: true,
+      registration: false,
+      refuseClient: "authorize",
+    })
+    const err = await login().then(
+      () => {
+        throw new Error("expected login to be refused")
+      },
+      (e: Error) => e
+    )
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toMatch(/refused the client \(invalid_client: client not recognized\)/)
+    expect(err.message).toContain(DEFAULT_CLIENT_METADATA_URL)
+    expect(err.message).toMatch(/--client-id/)
+  })
+
+  it("explains clearly when the server refuses the client at the token endpoint", async () => {
+    await useServer({
+      clientMetadataDocumentSupported: true,
+      registration: false,
+      refuseClient: "token",
+    })
+    const err = await login().then(
+      () => {
+        throw new Error("expected login to be refused")
+      },
+      (e: Error) => e
+    )
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toMatch(/refused the client \(invalid_client: client not recognized by this server\)/)
+    expect(err.message).toContain(DEFAULT_CLIENT_METADATA_URL)
+    expect(err.message).not.toMatch(/Existing OAuth client information is required/)
+    expect(err.message).toMatch(/--client-id/)
+  })
+
+  it("refreshes the token after a restart using the stored metadata-document client_id", async () => {
+    await useServer({
+      clientMetadataDocumentSupported: true,
+      registration: false,
+      expectedClientId: DEFAULT_CLIENT_METADATA_URL,
+    })
+    await login()
+    server.validAccess.clear()
+    // Simulate a daemon restart: a fresh secret IO over the same backing store
+    // and fresh provider instances, with no in-memory state carried over.
+    const restartedIO = memoryIO()
+    for (const [k, v] of io.data) restartedIO.data.set(k, v)
+    const { config } = await resolveImportConnection(entryFor(server), {
+      resolveMcpSecret: restartedIO.read,
+      storeMcpSecret: restartedIO.write,
+    })
+    const client = await openMcpClient(config, {
+      label: 'import "bank"',
+      oauthSecrets: restartedIO,
+    })
+    try {
+      expect((await client.listTools()).tools.map(t => t.name)).toEqual(["list_accounts"])
+    } finally {
+      await client.close()
+    }
+    expect(server.tokenGrants).toEqual(["authorization_code", "refresh_token"])
+    expect(server.tokenClientIds).toEqual([DEFAULT_CLIENT_METADATA_URL, DEFAULT_CLIENT_METADATA_URL])
+    expect(server.registrations).toHaveLength(0)
+    const stored = JSON.parse(restartedIO.data.get(mcpOAuthRef("manual:cli:bank"))!)
+    expect(stored.clientInformation.client_id).toBe(DEFAULT_CLIENT_METADATA_URL)
+    expect(server.validAccess.has(stored.tokens.access_token)).toBe(true)
+  })
+
   it("requests an explicit scope when configured", async () => {
     await login("accounts.read")
     expect(server.authorizeScopes[0]).toBe("accounts.read")
@@ -439,6 +625,7 @@ describe("generic OAuth for imported MCPs", () => {
   })
 
   it("keeps secrets out of imported-mcps.json (entry only carries auth.type/scope)", async () => {
+
     await login()
     const e = entryFor(server, { auth: { type: "oauth", scope: "accounts.read" } })
     const dir = await mkdtemp(join(tmpdir(), "mcp-oauth-"))
@@ -450,5 +637,52 @@ describe("generic OAuth for imported MCPs", () => {
     const stored = JSON.parse(io.data.get(mcpOAuthRef(e.id))!)
     expect(raw).not.toContain(stored.tokens.access_token)
     expect(raw).not.toContain(stored.tokens.refresh_token)
+  })
+})
+
+describe("Client ID Metadata Document", () => {
+  it("ships a SEP-991 conformant public-client document whose client_id equals the default URL", async () => {
+    const raw = await readFile(
+      new URL("../../../../../docs/mcp/oauth-client-metadata.json", import.meta.url),
+      "utf8"
+    )
+    expect(Buffer.byteLength(raw)).toBeLessThan(5 * 1024)
+    const doc = JSON.parse(raw) as Record<string, unknown>
+    expect(doc.client_id).toBe(DEFAULT_CLIENT_METADATA_URL)
+    expect(isValidClientMetadataUrl(String(doc.client_id))).toBe(true)
+    expect(doc.client_name).toBe("agentproto")
+    expect(doc.token_endpoint_auth_method).toBe("none")
+    expect(doc.grant_types).toEqual(["authorization_code", "refresh_token"])
+    expect(doc.response_types).toEqual(["code"])
+    expect(doc.code_challenge_methods_supported).toEqual(["S256"])
+    expect(doc.redirect_uris).toEqual([`http://127.0.0.1:${DEFAULT_LOGIN_CALLBACK_PORT}/callback`])
+    expect(doc).not.toHaveProperty("client_secret")
+    expect(doc).not.toHaveProperty("client_secret_expires_at")
+  })
+
+  it("rejects metadata URLs a conformant server would not fetch", () => {
+    expect(isValidClientMetadataUrl("https://agentproto.sh/oauth/client-metadata.json")).toBe(true)
+    expect(isValidClientMetadataUrl("http://agentproto.sh/oauth/client-metadata.json")).toBe(false)
+    expect(isValidClientMetadataUrl("https://agentproto.sh/")).toBe(false)
+    expect(isValidClientMetadataUrl("https://user:pw@agentproto.sh/oauth/client.json")).toBe(false)
+    expect(isValidClientMetadataUrl("https://agentproto.sh/oauth/client.json#frag")).toBe(false)
+    expect(isValidClientMetadataUrl("not a url")).toBe(false)
+  })
+
+  it("rejects mutually exclusive or invalid login options before touching the network", async () => {
+    const io = memoryIO()
+    const base = {
+      importId: "manual:cli:bank",
+      alias: "bank",
+      serverUrl: "https://mcp.example/mcp",
+      io,
+      onAuthorizationUrl: () => {},
+    }
+    await expect(
+      loginMcpOAuth({ ...base, clientId: "x", clientMetadataUrl: "https://example.sh/c.json" })
+    ).rejects.toThrow(/not both/)
+    await expect(
+      loginMcpOAuth({ ...base, clientMetadataUrl: "http://example.sh/c.json" })
+    ).rejects.toThrow(/HTTPS URL/)
   })
 })

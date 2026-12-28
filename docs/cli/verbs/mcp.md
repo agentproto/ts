@@ -5,6 +5,7 @@ agentproto mcp migrate-secrets [--apply]
 agentproto mcp mount-default <adapter> <importId...>
 agentproto mcp login <alias|importId> [--url <url>] [--scope "a b"] [--no-open]
                      [--timeout <duration>] [--manual|--paste]
+                     [--client-metadata-url <https://…>] [--client-id <id>]
 agentproto mcp logout <alias|importId>
 ```
 
@@ -110,17 +111,23 @@ second reads `linked` or `already linked`. Running sessions are not affected.
 ```text
 agentproto mcp login <alias|importId> [--url <url>] [--scope "a b"] [--no-open]
                      [--timeout <duration>] [--manual|--paste]
+                     [--client-metadata-url <https://…>] [--client-id <id>]
 agentproto mcp logout <alias|importId>
 ```
 
 Remote (http/sse) MCPs that accept no API key or static header can
-authenticate with OAuth 2.1 (RFC 9728 resource-metadata discovery, RFC 7591
-dynamic client registration, PKCE). `login` runs the whole consent:
+authenticate with OAuth 2.1 (RFC 9728 resource-metadata discovery, PKCE). For
+client registration it uses, in order: a pre-registered `--client-id`, an
+OAuth Client ID Metadata Document (SEP-991) when the authorization server
+advertises `client_id_metadata_document_supported: true`, or RFC 7591 dynamic
+client registration. `login` runs the whole consent:
 
-1. discovers the server and registers a client;
+1. discovers the server and resolves the client (pre-registered, metadata
+   document, or dynamic registration);
 2. prints the authorization URL and the requested scopes, then waits on a
    one-shot `127.0.0.1` loopback listener (opens a browser unless
-   `--no-open`);
+   `--no-open`; it prefers port `33418` — the port listed in `agentproto`'s
+   metadata document — and falls back to an ephemeral port if that is busy);
 3. stores the client + tokens as **one OS-keychain item per import** — never
    in `imported-mcps.json`;
 4. verifies with `tools/list`, and only then records
@@ -133,6 +140,8 @@ dynamic client registration, PKCE). `login` runs the whole consent:
 | `--no-open` | off | Print the URL without opening a browser. |
 | `--timeout <duration>` | `5m` | How long to wait for the consent (`90s`, `30m`, `2h`; a bare number is seconds). Min 10s, max 2h; anything else is rejected. |
 | `--manual` (`--paste`) | off | Also accept the callback URL pasted on stdin (see below). |
+| `--client-metadata-url <url>` | `https://agentproto.sh/oauth/client-metadata.json` | HTTPS URL of the SEP-991 Client ID Metadata Document to present when the server advertises support. |
+| `--client-id <id>` | — | Use a client_id already registered at the server instead (mutually exclusive with `--client-metadata-url`). |
 
 **Manual mode.** When the browser is on another machine (SSH, remote box), the
 loopback redirect can't reach the listener. After consent the browser lands on

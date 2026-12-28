@@ -16,13 +16,15 @@
  *
  *   login <alias|importId> [--url <url>] [--scope "a b"] [--no-open]
  *         [--timeout <duration>] [--manual|--paste]
+ *         [--client-metadata-url <https://…>] [--client-id <id>]
  *                               OAuth login for a remote (http/sse) MCP that
  *                               answers 401 + resource_metadata. Discovers the
- *                               server, registers a client, prints the consent
- *                               URL + requested scopes, waits for the loopback
- *                               callback, stores tokens in the keychain and
- *                               verifies with tools/list. --url creates a
- *                               manual import when the alias is unknown.
+ *                               server, uses a pre-registered client, a Client
+ *                               ID Metadata Document, or dynamic registration,
+ *                               prints the consent URL + requested scopes, waits
+ *                               for the loopback callback, stores tokens in the
+ *                               keychain and verifies with tools/list. --url
+ *                               creates a manual import when the alias is unknown.
  *
  *   logout <alias|importId>     Forget the stored OAuth state (keychain).
  *
@@ -56,6 +58,7 @@ Usage:
   agentproto mcp mount-default <adapter> <importId...>
   agentproto mcp login <alias|importId> [--url <url>] [--scope "a b"] [--no-open]
                        [--timeout <duration>] [--manual|--paste]
+                       [--client-metadata-url <https://…>] [--client-id <id>]
   agentproto mcp logout <alias|importId>
 
 migrate-secrets lists the header/env values in imported-mcps.json that would
@@ -76,6 +79,10 @@ are revoked it reports "oauth login required" until you run login again.
 --manual (alias --paste) also accepts the full callback URL pasted on stdin after consent, next
 to the loopback listener (for a browser on another machine); the state is
 checked and neither code nor state is ever printed.
+--client-metadata-url <https://…/client-metadata.json> uses that Client ID
+Metadata Document when the server advertises SEP-991 support (default is the
+document hosted on the agentproto site). --client-id <id> uses a client_id
+already registered at the server instead (mutually exclusive with the URL).
 `
 
 export interface MigrateSecretsDeps {
@@ -270,7 +277,7 @@ function findEntry(config: ImportedMcpsConfig, key: string): ImportedMcpEntry | 
 /** Core of `mcp login` — injected stores/network so tests use a fake server. */
 export async function mcpLogin(
   key: string,
-  opts: { url?: string; scope?: string },
+  opts: { url?: string; scope?: string; clientMetadataUrl?: string; clientId?: string },
   deps: McpLoginDeps
 ): Promise<McpLoginReport> {
   const config = await deps.load()
@@ -311,6 +318,8 @@ export async function mcpLogin(
     alias: entry.alias,
     serverUrl: url,
     ...(scope ? { scope } : {}),
+    ...(opts.clientMetadataUrl ? { clientMetadataUrl: opts.clientMetadataUrl } : {}),
+    ...(opts.clientId ? { clientId: opts.clientId } : {}),
     io: deps.io,
     onAuthorizationUrl: deps.onAuthorizationUrl,
     ...(deps.timeoutMs ? { timeoutMs: deps.timeoutMs } : {}),
@@ -356,13 +365,15 @@ function openInBrowser(url: string): void {
   }
 }
 
-function parseLoginArgs(rest: readonly string[]): {
+export function parseLoginArgs(rest: readonly string[]): {
   key?: string
   url?: string
   scope?: string
   noOpen: boolean
   timeoutMs?: number
   manual: boolean
+  clientMetadataUrl?: string
+  clientId?: string
   error?: string
 } {
   let key: string | undefined
@@ -371,15 +382,25 @@ function parseLoginArgs(rest: readonly string[]): {
   let noOpen = false
   let manual = false
   let timeoutMs: number | undefined
+  let clientMetadataUrl: string | undefined
+  let clientId: string | undefined
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!
     if (a === "--no-open") noOpen = true
     else if (a === "--manual" || a === "--paste") manual = true
-    else if (a === "--url" || a === "--scope" || a === "--timeout") {
+    else if (
+      a === "--url" ||
+      a === "--scope" ||
+      a === "--timeout" ||
+      a === "--client-metadata-url" ||
+      a === "--client-id"
+    ) {
       const v = rest[++i]
       if (!v) return { noOpen, manual, error: `${a} needs a value` }
       if (a === "--url") url = v
       else if (a === "--scope") scope = v
+      else if (a === "--client-metadata-url") clientMetadataUrl = v
+      else if (a === "--client-id") clientId = v
       else {
         try {
           timeoutMs = parseLoginTimeout(v)
@@ -391,11 +412,20 @@ function parseLoginArgs(rest: readonly string[]): {
     else if (!key) key = a
     else return { noOpen, manual, error: `unexpected argument '${a}'` }
   }
+  if (clientId && clientMetadataUrl) {
+    return {
+      noOpen,
+      manual,
+      error: "--client-id and --client-metadata-url are mutually exclusive",
+    }
+  }
   return {
     ...(key ? { key } : {}),
     ...(url ? { url } : {}),
     ...(scope ? { scope } : {}),
     ...(timeoutMs ? { timeoutMs } : {}),
+    ...(clientMetadataUrl ? { clientMetadataUrl } : {}),
+    ...(clientId ? { clientId } : {}),
     noOpen,
     manual,
   }
@@ -458,7 +488,12 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
     }
     const r = await mcpLogin(
       args.key,
-      { ...(args.url ? { url: args.url } : {}), ...(args.scope ? { scope: args.scope } : {}) },
+      {
+        ...(args.url ? { url: args.url } : {}),
+        ...(args.scope ? { scope: args.scope } : {}),
+        ...(args.clientMetadataUrl ? { clientMetadataUrl: args.clientMetadataUrl } : {}),
+        ...(args.clientId ? { clientId: args.clientId } : {}),
+      },
       {
         load: () => loadImportedMcps(),
         save: c => saveImportedMcps(c),
