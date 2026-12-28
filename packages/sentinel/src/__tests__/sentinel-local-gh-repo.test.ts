@@ -463,6 +463,39 @@ describe("local-gh repo scope", () => {
     expect(r.events[0]!.data).not.toHaveProperty("failed")
   })
 
+  it("stays silent while a newer run of a failing workflow is still going", async () => {
+    // A rerun of the failed workflow is in progress on the same head (suite 41
+    // over the failed suite 30): GitHub's merge box is pending and the rerun may
+    // supersede the failure, so the watch must not announce the old red.
+    let now = Date.parse("2026-10-05T12:00:00Z")
+    const prs: FakePr[] = []
+    const provider = localGhSentinelProvider({ minPollIntervalMs: 0, gh: fakeGh(prs), nowMs: () => now })
+    let handle = await provider.create(repoSpec(), DELIVERY)
+    handle = (await step(provider, handle)).handle
+
+    now += 60_000
+    prs.push(pr(5, { createdAt: "2026-10-05T12:00:30Z" }))
+    handle = (await step(provider, handle)).handle
+
+    now += 60_000
+    prs[0]!.checks = [{ name: "build", workflow: "CI", databaseId: 20, conclusion: "success" }]
+    prs[0]!.suites = [
+      { app: "GitHub Actions", workflow: "CI", status: "COMPLETED", conclusion: "FAILURE", databaseId: 30 },
+      { app: "GitHub Actions", workflow: "CI", status: "IN_PROGRESS", databaseId: 41 },
+    ]
+    expect((await step(provider, handle)).types).toEqual([])
+
+    now += 60_000
+    prs[0]!.suites = [
+      { app: "GitHub Actions", workflow: "CI", status: "COMPLETED", conclusion: "FAILURE", databaseId: 30 },
+      { app: "GitHub Actions", workflow: "CI", status: "COMPLETED", conclusion: "SUCCESS", databaseId: 41 },
+    ]
+    const r = await step(provider, handle)
+    expect(r.types).toEqual(["github.check_suite.completed#5"])
+    expect(r.events[0]!.data).toMatchObject({ conclusion: "success" })
+    expect(r.events[0]!.data).not.toHaveProperty("failed")
+  })
+
   it("does not read a cancelled suite as a failure, nor a still-running one as a verdict", async () => {
     let now = Date.parse("2026-10-05T12:00:00Z")
     const prs: FakePr[] = []

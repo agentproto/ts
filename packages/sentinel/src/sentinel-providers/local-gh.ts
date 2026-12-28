@@ -463,6 +463,20 @@ function diffSnapshots(
 
 const REPO_PRS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url isDraft state merged closedAt createdAt headRefOid headRefName author{login} reviews(last:50){nodes{databaseId author{login} state submittedAt}} commits(last:1){nodes{commit{checkSuites(first:30){nodes{databaseId status conclusion app{name} workflowRun{workflow{name}}}} statusCheckRollup{contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status databaseId checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}}}}}`
 
+/** One check suite of the head commit. Every suite is kept, settled or not: a
+ *  newer run of a workflow supersedes the one before it (`latestSuites`), so an
+ *  in-progress rerun must be visible to suppress the failure it is replacing. */
+interface HeadSuite {
+  app: string
+  workflow?: string
+  /** GitHub's suite status (`COMPLETED` once it has a conclusion). */
+  status: string
+  conclusion: string | null
+  /** GitHub check suite database id, which orders two runs of one workflow on
+   *  the same head, exactly as it does for check runs. */
+  id?: number
+}
+
 interface RepoPr {
   number: number
   title: string
@@ -471,10 +485,8 @@ interface RepoPr {
   draft: boolean
   createdAt: string
   snapshot: PrStatusSnapshot
-  /** Check suites of the head commit that have settled, for natural keys and
-   *  the CI verdict. `id` orders two runs of one workflow on the same head (a
-   *  rerun), exactly as it does for check runs. */
-  suites: Array<{ app: string; workflow?: string; conclusion: string; id?: number }>
+  /** Check suites of the head commit, for the CI verdict and natural keys. */
+  suites: HeadSuite[]
   /** A workflow run of the head commit has not completed yet. */
   workflowsRunning: boolean
 }
@@ -549,11 +561,12 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
     .map(n => {
       const contexts = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
       const suites = (n.commits?.nodes?.[0]?.commit?.checkSuites?.nodes ?? []).flatMap(x =>
-        x && (x.status ?? "").toUpperCase() === "COMPLETED" && x.conclusion && x.app?.name
+        x?.app?.name
           ? [{
               app: x.app.name,
               ...(x.workflowRun?.workflow?.name ? { workflow: x.workflowRun.workflow.name } : {}),
-              conclusion: x.conclusion.toLowerCase(),
+              status: (x.status ?? "").toUpperCase(),
+              conclusion: x.conclusion ? x.conclusion.toLowerCase() : null,
               ...(typeof x.databaseId === "number" ? { id: x.databaseId } : {}),
             }]
           : [],
@@ -594,11 +607,11 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
     })
 }
 
-/** The head's settled suites as check-like rows, so `latestCheckRuns` can judge
- *  them the way GitHub does: grouped by workflow (by its reporting app when the
- *  suite runs no workflow), only the newest run survives — a rerun that passed
- *  supersedes the failure it replaced. */
-function suiteRows(suites: RepoPr["suites"]): CheckRunLike[] {
+/** The head's suites as check-like rows, so `latestCheckRuns` can judge them the
+ *  way GitHub does: grouped by workflow (by its reporting app when the suite
+ *  runs no workflow), only the newest run survives — a rerun that passed
+ *  supersedes the failure it replaced, and one still going supersedes it too. */
+function suiteRows(suites: readonly HeadSuite[]): CheckRunLike[] {
   return suites.map(s => ({
     name: s.workflow ?? s.app,
     conclusion: s.conclusion,
@@ -606,23 +619,36 @@ function suiteRows(suites: RepoPr["suites"]): CheckRunLike[] {
   }))
 }
 
-/** Only the newest run of each workflow among the head's settled suites. A
- *  superseded one is not part of the head's state: neither for the verdict nor
- *  for what the event reports, since a stale `failure` kept there would mint a
- *  natural key that later reads as an already-reported red. */
-function latestSuites(suites: RepoPr["suites"]): RepoPr["suites"] {
+/** Only the newest run of each workflow among the head's suites, settled or
+ *  not: a superseded suite is not part of the head's state. */
+function latestSuites(suites: readonly HeadSuite[]): HeadSuite[] {
   const rows = suiteRows(suites)
   const kept = new Set(latestCheckRuns(rows))
   return suites.filter((_, i) => kept.has(rows[i]!))
 }
 
-/** What is failing on the head: the failed check runs, then the workflows whose
- *  suite failed without running a single job (no check run exists to name
- *  them). */
-function failingNames(checks: PrStatusSnapshot["checks"], suites: RepoPr["suites"]): string[] {
-  const names = (checks ?? []).filter(c => FAILING.has(c.conclusion ?? "")).map(c => c.name)
-  for (const s of latestSuites(suites)) if (FAILING_SUITE.has(s.conclusion)) names.push(s.workflow ?? s.app)
-  return names.sort()
+/** A suite GitHub has finished, with a conclusion to judge. */
+const isSettled = (s: HeadSuite): s is HeadSuite & { conclusion: string } =>
+  s.status === "COMPLETED" && s.conclusion !== null
+
+/** The head's settled suites as the event reports them. A superseded `failure`
+ *  left in there would mint a natural key that later reads as an
+ *  already-reported red. */
+function reportedSuites(suites: readonly HeadSuite[]): Array<{ app: string; workflow?: string; conclusion: string }> {
+  return latestSuites(suites).flatMap(s =>
+    isSettled(s) ? [{ app: s.app, ...(s.workflow ? { workflow: s.workflow } : {}), conclusion: s.conclusion }] : [],
+  )
+}
+
+/** What is failing on the head: the failed check runs, then the workflow of
+ *  every failing suite — the only name a suite that failed without running a
+ *  single job has, since it produces no check run. Deduped, sorted. */
+function failingNames(checks: PrStatusSnapshot["checks"], suites: readonly HeadSuite[]): string[] {
+  const names = new Set((checks ?? []).filter(c => FAILING.has(c.conclusion ?? "")).map(c => c.name))
+  for (const s of latestSuites(suites)) {
+    if (isSettled(s) && FAILING_SUITE.has(s.conclusion)) names.add(s.workflow ?? s.app)
+  }
+  return [...names].sort()
 }
 
 /** `failure` as soon as one check fails (no need to wait for the rest),
@@ -634,14 +660,16 @@ function failingNames(checks: PrStatusSnapshot["checks"], suites: RepoPr["suites
 function ciVerdict(
   checks: PrStatusSnapshot["checks"],
   workflowsRunning: boolean,
-  suites: RepoPr["suites"] = [],
+  suites: readonly HeadSuite[] = [],
 ): "none" | "pending" | "success" | "failure" | "neutral" {
   // A settled suite can fail with NO job at all: a workflow file GitHub cannot
   // parse dies before registering a single check run, so a rollup over check
   // runs alone reads a false green over it while GitHub's merge box is red.
   // Only the failure side is read from the suites — a suite says a workflow
-  // failed, not that the head is mergeable (the runs and check runs say that).
-  if (latestSuites(suites).some(s => FAILING_SUITE.has(s.conclusion))) return "failure"
+  // failed, not that the head is mergeable (the runs and check runs say that) —
+  // and only the NEWEST run of each counts: a rerun still going, or one that
+  // passed, supersedes the failure it replaced.
+  if (latestSuites(suites).some(s => isSettled(s) && FAILING_SUITE.has(s.conclusion))) return "failure"
   if (!checks || checks.length === 0) return "none"
   const failing = checks.filter(c => rollupConclusion([c.conclusion]) === "failure")
   if (failing.length > 0) return "failure"
@@ -723,6 +751,7 @@ function diffRepoPr(prev: RepoPrState, pr: RepoPr, repo: string): { events: Sent
     const key = `${now.headSha ?? ""}:${verdict}`
     if ((verdict === "success" || verdict === "failure" || verdict === "neutral") && key !== ciReported) {
       const failed = failingNames(now.checks, pr.suites)
+      const suites = reportedSuites(pr.suites)
       events.push(
         makeEvent({
           idParts: [prTag, "ci", now.headSha ?? "", verdict],
@@ -737,7 +766,7 @@ function diffRepoPr(prev: RepoPrState, pr: RepoPr, repo: string): { events: Sent
             repo,
             number: pr.number,
             ...(now.headSha ? { head_sha: now.headSha } : {}),
-            ...(pr.suites.length ? { suites: latestSuites(pr.suites) } : {}),
+            ...(suites.length ? { suites } : {}),
             ...(failed.length ? { failed } : {}),
           },
           summary: `CI ${verdict} for ${prTag}`,
