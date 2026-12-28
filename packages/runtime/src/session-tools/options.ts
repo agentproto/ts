@@ -7,6 +7,9 @@ import type { RegisterAgentToolsOptions } from "../agent-tools.js"; import type 
 import type { CronScheduler } from "../automation/cron-scheduler.js"
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import type { McpObservationStore } from "../mcp/session-observer.js"
+import type { AppRegistry } from "../apps/registry.js"
+import type { RemoteController } from "../remote-controller.js"
+import type { WorkflowSourcesDeps } from "../workflows/sources.js"
 import type { TaskLedger } from "../orchestration/task-ledger.js"
 import { type ProcessStatsService } from "../host/process-stats.js"
 import { type HostLoadService } from "../host/load.js"
@@ -80,6 +83,14 @@ export interface RegisterSessionToolsOptions extends PermissionsCallerOptions {
    *  let the operator drive imported MCPs (chrome-devtools, goose-bridge,
    *  …) through the daemon as a single MCP entry point. */
   mcpProxy?: McpProxyRegistry
+  /** Capability catalogue (`capabilities_catalog`) wiring: installed apps,
+   *  remote tunnel status, the real registered-tool count, optional workflow
+   *  definition sources and the daemon version. */
+  appRegistry?: AppRegistry
+  remote?: RemoteController
+  listRegisteredToolIds?: () => Promise<string[]>
+  workflowDefinitionSources?: WorkflowSourcesDeps
+  daemonVersion?: string
   /** Forwarded to `registerAgentTools` — see
    *  `RegisterAgentToolsOptions.deviceMirrorSync`. */
   deviceMirrorSync?: RegisterAgentToolsOptions["deviceMirrorSync"]

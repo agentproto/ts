@@ -5125,7 +5125,7 @@ export async function createGateway(
     // singletons on the gateway, same closure-rebind pattern.
     registerSessionTools(server, {
       registry: sessions, sessionEvents,
-      mcpObservations,
+      mcpObservations, appRegistry, remote, listRegisteredToolIds, ...(opts.version ? { daemonVersion: opts.version } : {}),
       workspace,
       mcpProxy,
       sessionScreencast,

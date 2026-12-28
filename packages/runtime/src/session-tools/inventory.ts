@@ -6,6 +6,7 @@ import { discoverMcps } from "../mcp/discovery.js"
 import type { DiscoveredMcp } from "../mcp/discovery.js"
 import { loadImportedMcps, type ImportedMcpEntry } from "../mcp/imports.js"
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
+import { buildCapabilitiesCatalog } from "../catalog/builder.js"
 import { parseWindow, rollupUsage } from "../accounts/usage-rollup.js"
 import { sharedEgressMeter } from "../egress-meter.js"
 import { collectSessionSnapshots, enrichRollupWithAccountCredits, enrichRollupWithProviderQuota } from "../accounts/usage-rollup-service.js"
@@ -362,6 +363,44 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
       })
       return {
         content: [{ type: "text", text: JSON.stringify(inventory) }],
+      }
+    }
+  )
+
+  // ── capabilities_catalog ─────────────────────────────────────────
+  // Read-only capability catalogue: workflows, MCP servers/bundles and the
+  // daemon's own MCP status, built by the same shared builder as the HTTP
+  // twin (`GET /capabilities/catalog`) and the inventory projection above.
+  server.tool(
+    "capabilities_catalog",
+    "Read-only capability catalogue of this daemon: workflow definitions " +
+      "(installed apps, registered workspaces, daemon home), MCP imports and " +
+      "discovered servers as items, capability bundles, and the daemon MCP " +
+      "status (endpoints, real registered-tool count, modernEra/deferredTools " +
+      "config, remote tunnel status without its token, live sessions aggregated " +
+      "from the in-memory observation store since daemon boot) plus the skills " +
+      "block. Never writes, imports a workflow entry module, connects to a " +
+      "pending MCP or starts anything; a failing source is an `error` on its " +
+      "block alone. Secrets, and upstream MCP commands, args, env, URLs and headers are never " +
+      "returned (the remote tunnel status carries its public URL, never its bearer token); " +
+      "absolute paths only with `full: true`.",
+    { full: z.boolean().optional().describe("Include absolute paths (local tools only).") },
+    async (input: { full?: boolean }) => {
+      const catalog = await buildCapabilitiesCatalog({
+        registry,
+        ...(mcpProxy ? { mcpProxy } : {}),
+        ...(listAgentAdapters ? { listAgentAdapters } : {}),
+        ...(ctx.opts.mcpObservations ? { mcpObservations: ctx.opts.mcpObservations } : {}),
+        ...(ctx.opts.remote ? { remote: ctx.opts.remote } : {}),
+        ...(ctx.opts.listRegisteredToolIds ? { listRegisteredToolIds: ctx.opts.listRegisteredToolIds } : {}),
+        ...(ctx.opts.appRegistry ? { appRegistry: ctx.opts.appRegistry } : {}),
+        ...(ctx.opts.workflowDefinitionSources ? { workflowDefinitionSources: ctx.opts.workflowDefinitionSources } : {}),
+        ...(ctx.opts.daemonVersion ? { version: ctx.opts.daemonVersion } : {}),
+        ...(ctx.workspace ? { workspace: ctx.workspace } : {}),
+        ...(input.full !== undefined ? { full: input.full } : {}),
+      })
+      return {
+        content: [{ type: "text", text: JSON.stringify(catalog) }],
       }
     }
   )

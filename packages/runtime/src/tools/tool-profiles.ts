@@ -414,6 +414,7 @@ export const FULL_ONLY_TOOLS: readonly string[] = [
   "browser_screenshot",
   "browser_scroll",
   "browser_select",
+  "capabilities_catalog",
   "capabilities_inventory",
   "capability_discover",
   "catalog_diff",
