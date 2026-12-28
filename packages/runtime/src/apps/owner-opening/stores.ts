@@ -1,7 +1,6 @@
 /**
- * The memory of the owner opening: proofs bound to their first app, single-use codes, session keys, and the rate limiter. Every map is
- * bounded and held in the daemon's memory only (a restart cuts every code and key). A secret is never kept as given: codes and keys are
- * looked up by their sha256.
+ * The bounded in-memory stores for owner opening. The persistent runtime uses a durable proof binding store.
+ * A restart cuts every grant, code and key. These secrets are looked up by their sha256.
  */
 
 import { createHash, randomBytes } from "node:crypto"
@@ -11,10 +10,17 @@ export const sha256hex = (s: string): string => createHash("sha256").update(s).d
 /** `prefix` + 32 random bytes, base64url: unguessable, opaque, and of a kind no other token of the daemon has. */
 export const newSecret = (prefix: string): string => `${prefix}${randomBytes(32).toString("base64url")}`
 
+export const MAX_PROOF_BINDINGS = 4096
+export type ProofBindingMode = "app" | "launcher"
+export type ProofBindingResult = "bound" | "other_app" | "full" | "unavailable"
+export interface ProofBindingStore {
+  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number, mode?: ProofBindingMode): ProofBindingResult
+}
+
 /** Proofs remembered until they expire: a proof opens the first app it is used for, and that one again, never another. */
-export class ProofBindings {
-  private readonly byProof = new Map<string, { appId: string; expiresAtMs: number; mode: "app" | "launcher" }>()
-  constructor(private readonly max = 4096) {}
+export class ProofBindings implements ProofBindingStore {
+  private readonly byProof = new Map<string, { appId: string; expiresAtMs: number; mode: ProofBindingMode }>()
+  constructor(private readonly max = MAX_PROOF_BINDINGS) {}
 
   private sweep(nowMs: number): void {
     for (const [hash, b] of this.byProof) if (b.expiresAtMs <= nowMs) this.byProof.delete(hash)
@@ -24,7 +30,7 @@ export class ProofBindings {
    * Binds the proof to `appId` unless it is bound to another one. Never evicts a live binding to make room: forgetting one would let its
    * proof open a second app, so a full table refuses a new proof instead (`full`).
    */
-  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number, mode: "app" | "launcher" = "app"): "bound" | "other_app" | "full" {
+  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number, mode: ProofBindingMode = "app"): ProofBindingResult {
     const have = this.byProof.get(proofHash)
     if (have && have.expiresAtMs > nowMs) return mode === "app" && have.mode === mode && have.appId === appId ? "bound" : "other_app"
     if (this.byProof.size >= this.max) this.sweep(nowMs)

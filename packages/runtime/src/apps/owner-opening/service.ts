@@ -16,6 +16,7 @@ import type { KeyObject } from "node:crypto"
 
 import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
 import { verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
+import { DurableProofBindings } from "./proof-bindings.js"
 import { readOwnerOpeningFromConfig, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
 import { newSecret, ProofBindings, RateLimiter, SecretTable, WindowCounter, type Grant } from "./stores.js"
 
@@ -44,6 +45,7 @@ export interface OwnerAuditEntry {
   count?: number
 }
 export type OwnerAuditLogger = (entry: OwnerAuditEntry) => void
+type LauncherIngressRefusal = "launcher_direct_loopback_required" | "launcher_origin_denied"
 
 /** One structured line per opening and per refusal, like `defaultAppLinkAuthLogger`. The app id is printed only when it is a plain id (it comes from the URL). */
 export function defaultOwnerAuditLogger(entry: OwnerAuditEntry): void {
@@ -69,6 +71,8 @@ export interface OwnerOpeningDeps {
   /** Test seam: only code that builds the service can set it; no setting or environment variable reaches it. */
   telegramPublicKey?: KeyObject
   verifyProof?: typeof verifyTelegramProof
+  /** Durable binding state shared by daemons with the same home. Ephemeral runtimes omit it. */
+  proofBindingsPath?: string
   /** Per minute: the POSTs per client (default 20), and the refused POSTs overall (default 3000), a cost guard that never turns a valid request away. */
   postLimits?: { perClient: number; refusedOverall: number }
   /** Calls running at once per key (default 8). */
@@ -107,6 +111,7 @@ export interface OwnerOpening {
   /** The same withdrawal checks for ANOTHER app the key's holder reaches through `ui.crossApp`: switch, listed id, installed, not closed by the owner, `access.remote`, not isolated. */
   checkTargetApp(telegramUserId: string, appId: string): Promise<{ ok: true; appId: string } | { ok: false }>
   audit: OwnerAuditLogger
+  auditLauncherIngressRefusal(route: "launcher_exchange" | "launch", reason: LauncherIngressRefusal): void
   /** The cheap form of the key check, before the body is read: `expired` (unknown or expired), `wrong_app`, or `ok`. Synchronous: nothing is read from the setting. */
   keyShape(key: string, appId: string): "ok" | "expired" | "wrong_app"
   /** One of the calls a key may run at once (8). Undefined when they are all taken. The returned function gives the slot back; call it once, when the work really ended. */
@@ -156,7 +161,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const verifyProof = deps.verifyProof ?? verifyTelegramProof
   const verify = (proof: string, botIds: readonly string[], nowMs: number) =>
     verifyProof(proof, { botIds, nowMs, ...(deps.telegramPublicKey ? { publicKey: deps.telegramPublicKey } : {}) })
-  const bindings = new ProofBindings()
+  const bindings = deps.proofBindingsPath ? new DurableProofBindings(deps.proofBindingsPath) : new ProofBindings()
   const codes = new SecretTable<Grant & { launcher?: LauncherGrant }>(512)
   const launcherGrants = new SecretTable<LauncherGrant>(512)
   const ownerLaunches = new RateLimiter(20)
@@ -166,6 +171,11 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const running = new Map<string, number>()
   const maxRunning = deps.callSlotsPerKey ?? 8
   const refusals = new WindowCounter(deps.postLimits?.refusedOverall ?? 3000)
+  // Unauthenticated ingress reports have their own bounded, metadata-free audit budget.
+  const launcherIngressAudit = {
+    launcher_direct_loopback_required: new WindowCounter(1),
+    launcher_origin_denied: new WindowCounter(1),
+  }
 
   /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once the setting is read. */
   function evaluate(setting: OwnerOpeningSetting, telegramUserId: string, appIdIn: string): { ok: true; appId: string } | { ok: false; refusal: AccessRefusal } {
@@ -218,7 +228,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     }
     const bound = bindings.bind(proof.proofHash, verdict.appId, proof.expiresAtMs, nowMs)
     if (bound === "other_app") return refuse("proof_bound", "proof_bound_to_other_app", proof.userId)
-    if (bound === "full") return refuse("busy", "binding_table_full", proof.userId)
+    if (bound !== "bound") return refuse("busy", bound === "full" ? "binding_table_full" : "binding_store_unavailable", proof.userId)
     const code = newSecret(CODE_PREFIX)
     const expiresAtMs = nowMs + CODE_TTL_MS
     codes.put(code, { appId: verdict.appId, telegramUserId: proof.userId, expiresAtMs }, nowMs)
@@ -263,6 +273,9 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   }
 
   return {
+    auditLauncherIngressRefusal(route, reason) {
+      if (launcherIngressAudit[reason].charge(now())) sink({ ok: false, route, reason })
+    },
     async launcherSetting() {
       const setting = await readSetting()
       return setting.state === "on" ? setting.launcher : undefined
@@ -278,7 +291,8 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       const verdict = evaluate(setting, proof.userId, launcher.appId)
       if (!verdict.ok) return refuse("launcher_access_denied")
       const bound = bindings.bind(proof.proofHash, verdict.appId, proof.expiresAtMs, t, "launcher")
-      if (bound !== "bound") return refuse(bound === "full" ? "busy" : "proof_bound")
+      if (bound === "other_app") return refuse("proof_bound")
+      if (bound !== "bound") return launcherRefusal(route, "busy", ip, verdict.appId, proof.userId)
       const grant = newSecret("aol_")
       launcherGrants.put(grant, { launcher, appId: verdict.appId, telegramUserId: proof.userId, botId: proof.botId, expiresAtMs: proof.expiresAtMs, remaining: 10 }, t)
       audit({ ok: true, route, appId: verdict.appId, telegramUserId: proof.userId, ip })

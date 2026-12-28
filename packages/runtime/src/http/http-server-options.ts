@@ -635,7 +635,7 @@ export interface RuntimeHttpServerOptions {
   appRegistry?: AppRegistry
   /** Apps served on an origin of their own (`apps.isolated`, read strictly by the host) and the built-in ones that must be. Absent: none. */
   appIsolation?: import("./edge.js").IsolationInput
-  /** Test seam of the owner opening (`apps.ownerOpening`): its clock, setting reader, audit sink, limits and Telegram key. Never set by the daemon. */
+  /** Owner opening's durable binding path and optional test overrides for the clock, settings, audit, limits and Telegram key. */
   ownerOpening?: import("./routes/owner-opening.js").OwnerOpeningHost["ownerOpening"]
   /** Device grants of apps served on their own origin (`POST /apps/<id>/device-grant/*`). Absent: those routes answer 503. */
   deviceGrants?: import("../apps/device-grant/service.js").DeviceGrantService

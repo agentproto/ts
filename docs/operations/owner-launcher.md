@@ -33,10 +33,11 @@ Without it, the returned links use the loopback address.
 
 The launcher identity must be an installed app eligible for owner opening.
 The launcher origin is one exact HTTPS origin, with no path or trailing slash.
-At startup, the runtime disables the launcher and logs a warning if its hostname
-conflicts with the configured public app base, loopback, or a starting or active
-tunnel to the runtime port. The daemon still starts and reserves the hostname. Requests addressed to the
-reserved hostname receive 421 from the runtime (403 for WebSocket upgrades).
+At startup, a local hostname disables the launcher and leaves local routing
+available. A conflict with the configured public app base or a starting or active
+tunnel to the runtime port also disables the launcher. The runtime still reserves
+that public hostname and answers requests addressed to it with 421 (403 for
+WebSocket upgrades).
 Keep the launcher hostname dedicated even when owner opening is disabled or its
 configuration is invalid, and when adding a tunnel or pairing later.
 
@@ -76,6 +77,12 @@ the next tool call. Ordinary app keys retain their usual authorization rules.
 One grant allows ten launches, with an additional limit of twenty launches
 per owner per minute across grants.
 
+The runtime stores live proof bindings under its state directory. A restart
+clears launcher grants, opening codes and session keys. The proof stays bound
+to its original app and mode until expiry, so start a fresh launcher login
+with a new proof after a restart. If the binding store is unavailable, the
+runtime refuses new exchanges until it can record bindings again.
+
 ## Browser requirements
 
 Keep the runtime credential and launcher grant on the server. Give the
@@ -89,6 +96,8 @@ tap. Deny framing on the launcher page and send
 `Cross-Origin-Opener-Policy: same-origin`. Apply a per-client rate limit
 to the public proof exchange before forwarding any request to the runtime.
 The runtime applies separate authenticated request budgets to exchange and launch.
+The runtime logs one refused direct-loopback or Origin check per kind per minute,
+with just the route and a fixed reason.
 
 When collecting a proof in the browser, strip it from the launch page's
 fragment immediately and submit it only to the launcher service. Never put
