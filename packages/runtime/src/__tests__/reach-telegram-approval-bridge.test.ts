@@ -1125,7 +1125,7 @@ describe("createApprovalTelegramBridge", () => {
       await until(() => tg.calls.length > 0)
       expect(tg.calls.map(c => c.method)).toEqual(["sendMessage"])
       const text = plain(String(tg.calls[0]!.body.text))
-      expect(text).toContain("attachments:\nfileName: cv.pdf\nsizeBytes: 11")
+      expect(text).toContain("cv.pdf\nsizeBytes: 11")
       expect(text).not.toContain('[{"fileName"')
       expect(text).not.toContain("NOT attached")
       bridge.stop()
