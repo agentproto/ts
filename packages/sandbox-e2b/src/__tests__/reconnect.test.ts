@@ -209,6 +209,73 @@ describe("e2bSandboxProvider.connect", () => {
     expect(resumed.lifetimeMs).toBe(30 * 60_000)
   })
 
+  it("never shortens a running box's deadline that was extended beyond the reconnect lifetime", async () => {
+    const sandbox = fakeSandbox()
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockResolvedValue({ ok: true })
+    // The box's deadline sits 2h out (extended externally, e.g. extendTimeout):
+    // reconnecting with the 45-minute default must leave it untouched.
+    const endAt = new Date(Date.now() + 2 * 60 * 60_000)
+    sandboxGetInfoMock.mockResolvedValue({ sandboxId: "sbx_abc", state: "running", endAt })
+
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const resumed = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
+
+    expect(sandbox.setTimeout).not.toHaveBeenCalled()
+    expect(resumed.lifetimeMs).toBeGreaterThan(60 * 60_000)
+    // The deadline had to be read BEFORE connecting/waking the box.
+    expect(sandboxGetInfoMock.mock.invocationCallOrder[0]!).toBeLessThan(
+      sandboxConnectMock.mock.invocationCallOrder[0]!,
+    )
+  })
+
+  it("extends a running box whose deadline is sooner than the reconnect lifetime", async () => {
+    const sandbox = fakeSandbox()
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockResolvedValue({ ok: true })
+    sandboxGetInfoMock.mockResolvedValue({
+      sandboxId: "sbx_abc",
+      state: "running",
+      endAt: new Date(Date.now() + 5 * 60_000),
+    })
+
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const resumed = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
+
+    expect(sandbox.setTimeout).toHaveBeenCalledWith(45 * 60_000)
+    expect(resumed.lifetimeMs).toBe(45 * 60_000)
+  })
+
+  it("keeps re-arming a PAUSED box with the reconnect lifetime, even if its old endAt is far out", async () => {
+    const sandbox = fakeSandbox()
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockResolvedValue({ ok: true })
+    sandboxGetInfoMock.mockResolvedValue({
+      sandboxId: "sbx_abc",
+      state: "paused",
+      endAt: new Date(Date.now() + 2 * 60 * 60_000),
+    })
+
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const resumed = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
+
+    expect(sandbox.setTimeout).toHaveBeenCalledWith(45 * 60_000)
+    expect(resumed.lifetimeMs).toBe(45 * 60_000)
+  })
+
+  it("falls back to the current re-arm behavior when reading the deadline fails, without failing the connect", async () => {
+    const sandbox = fakeSandbox()
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockResolvedValue({ ok: true })
+    sandboxGetInfoMock.mockRejectedValue(new Error("e2b API 503"))
+
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const resumed = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
+
+    expect(sandbox.setTimeout).toHaveBeenCalledWith(45 * 60_000)
+    expect(resumed.mcpUrl).toBe("https://sbx-abc-18790.e2b.dev/mcp")
+  })
+
   it("re-arms a resumed box with config.connectTimeoutMs, leaving a fresh boot's lifetime alone", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
