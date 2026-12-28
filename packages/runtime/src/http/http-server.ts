@@ -5153,6 +5153,10 @@ export async function startHttpServer(
           if (handled) return
         }
 
+        if (opts.reachConnect && path.startsWith("/reach")) {
+          if (await handleReachRoutes(req, res, path, { orchestrator: opts.reachConnect, ...(opts.token !== undefined ? { token: opts.token } : {}) })) return
+        }
+
         if (opts.cronScheduler && path.startsWith("/cron")) {
           if (await dispatchAutomationRoutes(req, res, path, { cronScheduler: opts.cronScheduler }, { refuseUnlessAuthorizedWrite })) return
         }
@@ -8923,21 +8927,7 @@ export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, 
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
 import { prepareOwnerLauncher } from "./routes/owner-launcher.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
-/**
- * Map a `POST /sessions/:id/kill` body's optional `reason` field (the HTTP
- * twin of `agent_kill`'s `reason` MCP arg) onto the `SessionEndReason` the
- * kill should carry. `"completed"` / `"stopped"` map onto
- * `operator-completed` / `operator-stopped`; anything else (missing body,
- * wrong type, unrecognized string) falls back to `operator-stopped` — the
- * kill is still tagged as a deliberate operator action, just without a
- * stated outcome.
- */
-function parseOperatorKillReason(body: unknown): "operator-completed" | "operator-stopped" {
-  const raw =
-    body && typeof body === "object" ? (body as Record<string, unknown>).reason : undefined
-  return raw === "completed" ? "operator-completed" : "operator-stopped"
-}
-
+import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
 import { createRequestTiming, emitForwardedRequestDiagnostic } from "./request-timing.js"
 import { isJsonContentType } from "./content-type.js"
@@ -8961,6 +8951,7 @@ import { handleTasks } from "./routes/tasks.js"
 import { handlePermissions, resolveDelegationGateMode, resolveProfileGateMode, resolveStdioMountGateMode } from "./routes/permissions.js"
 import { handlePairings } from "./routes/pairings.js"
 import { handleDevices } from "./routes/devices.js"
+import { handleReachRoutes } from "./routes/reach.js"
 import { crossAppCallRoute, handleAppUiToolCall, handleAppLinkAuth, handleApps, handleSetupFieldRoute } from "./routes/apps.js"
 import {  } from "./routes/shared.js"
 export { HOST_SCOPE_HEADER } from "./routes/shared.js"

@@ -408,6 +408,10 @@ import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
 import type { ApprovalRecord } from "./approvals/types.js"
 import { createApprovalTelegramBridge } from "@agentproto/reach-telegram"
+import { createReachConnectOrchestrator } from "./reach/connect/orchestrator.js"
+import { createDefaultReachConnectDescriptors } from "./reach/connect/adapters.js"
+import { createKeychainReachSecretStore } from "./reach/connect/secrets.js"
+import { createFileReachConnectionStore } from "./reach/connect/store.js"
 import {
   createReachRouter,
   applyReachAnswer,
@@ -2290,28 +2294,7 @@ export interface CreateGatewayOptions {
   deviceSpawnAllow?: boolean
 }
 
-/** Default crash-detect sweep interval (crash-detect PR-1) when
- *  `crashDetectIntervalMs` is left unset — detection is default-on, so this
- *  is what actually arms the sweep for the common case of a caller never
- *  touching the knob. 30s is frequent enough to notice a crashed parked
- *  session promptly without meaningfully taxing an idle daemon. */
-const DEFAULT_CRASH_DETECT_INTERVAL_MS = 30_000
-
-/** Default turn-liveness watchdog threshold (turn-liveness-watchdog
- *  chantier) when `turnStallAfterMs` is left unset — detection is
- *  default-on, same reasoning as `DEFAULT_CRASH_DETECT_INTERVAL_MS`. 5
- *  minutes is generous enough that a slow-starting turn or a burst of
- *  legitimate thinking time never trips it, while still catching a dead
- *  stream long before the 36-minute silence that motivated this chantier. */
-const DEFAULT_TURN_STALL_AFTER_MS = 5 * 60_000
-
-/** Sweep interval used when `sandboxGoneRestartDefault` is on and no explicit
- *  `restartSweepIntervalMs` was configured — the opt-in is meaningless while
- *  the sweep that EXECUTES a scheduled fresh-box move is unarmed, so it arms
- *  one rather than silently doing nothing. Same cadence as the crash-detect
- *  sweep: frequent enough to move a dead-box session promptly, cheap enough
- *  to run forever. Never applies to a caller that didn't opt in. */
-const DEFAULT_SANDBOX_GONE_RESTART_SWEEP_MS = 30_000
+import { DEFAULT_CRASH_DETECT_INTERVAL_MS, DEFAULT_SANDBOX_GONE_RESTART_SWEEP_MS, DEFAULT_TURN_STALL_AFTER_MS } from "./lifecycle/default-timing.js"
 
 /**
  * Default always-on set when `deferredTools` is enabled without an
@@ -6030,6 +6013,15 @@ export async function createGateway(
     dir: persist ? resolveReachTellDir() : join(mkdtempSync(join(tmpdir(), "agentproto-reach-")), "reach"),
   })
 
+  // REACH connections: local CLI pairing, durable status and test cards.
+  const reachConnect = createReachConnectOrchestrator({
+    descriptors: createDefaultReachConnectDescriptors(),
+    store: createFileReachConnectionStore(persist ? {} : { dir: join(mkdtempSync(join(tmpdir(), "agentproto-reach-connect-")), "reach") }),
+    secrets: createKeychainReachSecretStore(),
+    onError: err => console.warn(`reach connect: ${err instanceof Error ? err.message : String(err)}`),
+  })
+  await reachConnect.start()
+
   // E99: one `[heap]` line every few minutes (AGENTPROTO_HEAP_LOG_INTERVAL_MS,
   // 0 = off) with heapUsed/rss, the floor after the last major GC, live
   // handles, and the sizes of the long-lived structures below; the same
@@ -6108,6 +6100,7 @@ export async function createGateway(
   const http = await startHttpServer({
     port,
     bind: opts.bind,
+    reachConnect,
     mcpObservations,
     heapDiagnostics: { report: () => heapMonitor.report(), snapshot: () => writeHeapSnapshotGuarded() },
     // Auth is read on every request via this getter. `opts.auth`
@@ -6942,6 +6935,7 @@ export async function createGateway(
       // Stop the llm-endpoint proxy child (if running) before HTTP tears down.
       await llmEndpoint?.shutdown()
       await remote.shutdown()
+      reachConnect.stop()
       await http.stop()
     },
   }

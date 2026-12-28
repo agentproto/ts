@@ -462,13 +462,15 @@ export function httpPostJson<T>(
 
 export function httpGetJson<T = unknown>(
   url: string,
-  opts?: { signal?: AbortSignal },
+  opts?: { signal?: AbortSignal; token?: string },
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const u = new URL(url)
     const lib = u.protocol === "https:" ? https : http
+    const headers: Record<string, string> = {}
+    if (opts?.token) headers.authorization = `Bearer ${opts.token}`
     lib
-      .get(u, { signal: opts?.signal }, res => {
+      .get(u, { signal: opts?.signal, ...(Object.keys(headers).length > 0 ? { headers } : {}) }, res => {
         let body = ""
         res.setEncoding("utf8")
         res.on("data", c => (body += c))
