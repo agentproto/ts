@@ -902,8 +902,21 @@ export function createTranscriptWriter(opts?: {
       // Order after any buffered text/thought so on-disk order matches
       // wall-clock order.
       flushBuffers(sessionId, state)
-      const written = writeRecord(sessionId, state, {
+      // Reserve this record's sequence and timestamp, then write the JOURNAL
+      // first. The pair (transcript line, journal mirror) cannot be atomic, and
+      // a kill between the two must not leave a transcript snapshot the journal
+      // never saw: the journal is what a windowed rollup reads once it is proven
+      // complete, so a journal-ahead record is a real spend that still counts,
+      // while a transcript-ahead one would be dropped from the total.
+      const seq = state.seq + 1
+      const ts = new Date().toISOString()
+      // Synchronous append — a caller that returns has handed the kernel its
+      // bytes. Failures are counted inside, never thrown at the turn.
+      appendUsageJournal({ sessionId, transcriptSeq: seq, ts, usage, ...(desc ? { descriptor: desc } : {}) })
+      writeRecord(sessionId, state, {
         kind: "usage_snapshot",
+        seq,
+        ts,
         sessionId,
         // Omit absent fields so a missing value never reads as a measured 0.
         ...(usage.model !== undefined ? { model: usage.model } : {}),
@@ -919,10 +932,6 @@ export function createTranscriptWriter(opts?: {
         ...(usage.paidCostUsd !== undefined ? { paidCostUsd: usage.paidCostUsd } : {}),
         source: usage.source,
       })
-      // The journal mirrors this exact line: same `ts`, same transcript `seq`.
-      // Synchronous append — a caller that returns has handed the kernel its
-      // bytes. Failures are counted inside, never thrown at the turn.
-      appendUsageJournal({ sessionId, transcriptSeq: written.seq, ts: written.ts, usage, ...(desc ? { descriptor: desc } : {}) })
     },
     recordUsageGeneration(sessionId, generations) {
       if (sealed) return

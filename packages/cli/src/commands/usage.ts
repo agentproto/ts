@@ -163,8 +163,22 @@ async function runImport(argv: readonly string[]): Promise<number> {
         `${result.failed} failed, ${result.invalid} invalid ` +
         `(${result.snapshotsFound} snapshots in ${result.sessionsScanned} sessions)\n`,
     )
+    if (result.unreadable > 0 || result.diverged > 0) {
+      // The journal was NOT called complete, and saying so is the point of the
+      // command: an operator who asked for a full import must learn why it is
+      // not one, and that rollups keep reading transcripts.
+      process.stdout.write(
+        `usage import: not marked complete — ` +
+          // "source" covers both a transcript that could not be read and a
+          // sessions directory that could not even be listed.
+          `${result.unreadable} transcript source(s) unreadable, ` +
+          `${result.diverged} snapshot(s) the journal cannot represent\n`,
+      )
+    }
   }
-  return result.failed > 0 ? 1 : 0
+  // An unreadable transcript or an unrepresentable snapshot means the store was
+  // not fully journaled: same exit status as a failed append.
+  return result.failed > 0 || result.unreadable > 0 || result.diverged > 0 ? 1 : 0
 }
 
 function flagValue(argv: readonly string[], flag: string): string | undefined {
