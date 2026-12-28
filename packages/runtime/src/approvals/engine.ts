@@ -59,7 +59,7 @@ import { admitIntake, withIntake, type RequestIntake } from "./request-intake/ad
 import type { OwnerProof } from "./request-intake/owner.js"
 import { createReopen } from "./request-intake/reopen.js"
 import { checkConsumeBinding, type ConsumeBinding } from "./request-intake/consume-binding.js"
-import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "./request-intake/demandeur.js"
+import { isSameAttestedOperator } from "./request-intake/demandeur.js"
 import { findApprovalForCall, findRefusal, findReusable, type ApprovalForCallQuery, type RefusalQuery, type RequestClass, type ReuseQuery } from "./request-intake/lookup.js"
 import { readingText } from "./reading-text.js"
 import { refusalReason } from "./refusal-reason.js"
@@ -1218,11 +1218,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       const owner = "sessionId" in existing.requestedBy ? normalizeAgent(existing.requestedBy.agentId) : undefined
       const caller = "sessionId" in requester ? normalizeAgent(opts.agentIdOfSession?.(requester.sessionId)) : undefined
       // A request born of a call (it carries `operationId`) is also the attested operator's own.
-      const sameAttestedOperator = existing.operationId !== undefined && isSameDemandeur(
-        demandeurOfRecord(existing),
-        demandeurOfRequester(requester, recognisedOperatorOfSession),
-      )
-      if (!(existing.consumableByAgent && owner && caller === owner) && !sameAttestedOperator) {
+      if (!(existing.consumableByAgent && owner && caller === owner) &&
+          !isSameAttestedOperator(existing, requester, recognisedOperatorOfSession)) {
         throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
       }
       viaAgent = true
@@ -1284,12 +1281,12 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     // Synchronous transition, like `decideCore`: no await before the write.
     const existing = liveGet(id)
     if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
-    // The local operator principal may withdraw anyone's pending request; a
-    // session still only its own (`approval_cancel` never sets the override).
+    // The local operator principal may withdraw anyone's pending request; a session only its own, or one
+    // a later session of its attested operator asked for (`approval_cancel` never sets the override).
     const operatorOverride = opts?.operatorOverride === true && "operator" in requester && !("appDevice" in existing.requestedBy)
-    if (!operatorOverride && !sameRequester(existing.requestedBy, requester)) {
-      throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
-    }
+    const ownRequest = sameRequester(existing.requestedBy, requester)
+    const viaSuccessor = !operatorOverride && !ownRequest && isSameAttestedOperator(existing, requester, recognisedOperatorOfSession)
+    if (!operatorOverride && !ownRequest && !viaSuccessor) throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
     if (existing.status !== "pending") {
       throw new ApprovalError("approval_not_pending", `approval ${id} is "${existing.status}", not pending`)
     }
@@ -1301,7 +1298,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       cancelledAt: new Date().toISOString(),
       ...(supersedeBy ? { supersedeBy } : {}),
       ...(cancelReason ? { cancelReason } : {}),
-      ...("sessionId" in requester && sameRequester(existing.requestedBy, requester) ? { cancelledBySession: requester.sessionId } : {}),
+      ...("sessionId" in requester ? { cancelledBySession: requester.sessionId } : {}),
+      ...(viaSuccessor ? { cancelledBySuccessor: true } : {}),
     }
     approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
@@ -1320,6 +1318,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         ...(cancelReason ? { reason: cancelReason } : {}),
         // Withdrawn by the operator on a request it did not make.
         ...(operatorOverride && !sameRequester(existing.requestedBy, requester) ? { byOperator: true } : {}),
+        // Withdrawn by a later session of the requesting operator, not by the requester itself.
+        ...(viaSuccessor ? { viaSuccessor: true } : {}),
       },
     })
     return record

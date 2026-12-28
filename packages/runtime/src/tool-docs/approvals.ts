@@ -163,7 +163,7 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         "The cancelled record, or `{ error, message }` with `error` `approval_not_found`, `not_requester` or `approval_not_pending`.",
       pitfalls: [
         "Only a `pending` request can be cancelled; an approved, denied, expired or consumed one is refused as `approval_not_pending` and never altered.",
-        "From this tool only the requester may cancel (the local operator can also withdraw any pending request over `POST /approvals/:id/cancel`). Cancelling is not a decision and signs nothing; a cancelled request can never be decided or consumed.",
+        "From this tool only the requester may cancel, or a session carrying the same attested operator as the requester for an approval the daemon wrote with an `operationId` (every `approval_request` and `POST /approvals` request now has one): the record then carries `cancelledBySession` and `cancelledBySuccessor: true`. The local operator can also withdraw any pending request over `POST /approvals/:id/cancel`. Another operator, a session launched without a proved operator, an identity that was only claimed, the shared `claude-desktop` name and an app's device key are all still refused as `not_requester`. Cancelling is not a decision and signs nothing; a cancelled request can never be decided or consumed.",
         "`supersedeBy` is recorded as given and not checked against an existing request.",
       ],
       aip: [7],

@@ -402,7 +402,9 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
 
   server.tool(
     "approval_cancel",
-    "Cancel a PENDING approval you yourself requested, usually because a newer request replaces it " +
+    "Cancel a PENDING approval you requested, or one requested by a session carrying the same " +
+      "attested operator as you (the agent identity the daemon proved at launch, for an approval that " +
+      "carries an `operationId`, as every new one does), usually because a newer request replaces it " +
       "(pass its id as `supersedeBy`). A cancelled approval can never be decided or consumed, and the " +
       "cards announced for it are closed. This is not a decision and signs nothing; it only ever moves " +
       "a request away from authorization.",
