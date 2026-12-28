@@ -127,8 +127,6 @@ describe("openrouterBatchDriver.results", () => {
       { customId: "b1", outcome: "expired" },
     ])
   })
-})
-
 
   it("survives a restart for a terminal provider batch without inline results", async () => {
     let submitCall = 0
@@ -158,6 +156,7 @@ describe("openrouterBatchDriver.results", () => {
       { customId: "b1", outcome: "canceled" },
     ])
   })
+})
 
 describe("openrouterBatchDriver.cancel", () => {
   it("throws BatchUnsupportedError — cancel is undocumented for openrouter batches", async () => {

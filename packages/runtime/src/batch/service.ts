@@ -34,6 +34,7 @@ import {
 import { profileAllowsModelId } from "../accounts/profile-model-allowlist.js"
 import { SLOT_REF_PREFIX } from "../accounts/slot-ref.js"
 import { AccountSlotError, AccountSlotExhaustedError, resolveProfileRef } from "../accounts/slots.js"
+import { agentprotoHome } from "../agentproto-home.js"
 import { createBatchDriver, nativeDriverForEndpoint, type ResumableBatchDriver } from "./driver-factory.js"
 import { BatchJobRegistry } from "./job-registry.js"
 import { BatchPoller, DEFAULT_BATCH_POLL_INTERVAL_MS } from "./poller.js"
@@ -1049,6 +1050,32 @@ export class BatchService {
 
 export function createBatchService(opts?: BatchServiceOptions): BatchService {
   return new BatchService(opts)
+}
+
+/** Build the gateway's batch service and re-attach to the jobs left open on
+ *  disk. A failed re-attach must not keep the daemon down, but it must not be
+ *  silent either: the jobs stay under `<agentprotoHome>/batches/` and the next
+ *  start picks them up. */
+export async function openGatewayBatchService(workspace: string): Promise<BatchService> {
+  const service = new BatchService({ requestsFileRoots: [workspace, agentprotoHome()] })
+  try {
+    await service.start()
+  } catch (err) {
+    console.warn(
+      `[batch] could not re-attach to open batch jobs: ${err instanceof Error ? err.message : String(err)}; ` +
+        `they stay on disk for the next start`,
+    )
+  }
+  return service
+}
+
+/** Stop the service without letting a failure skip the rest of a daemon
+ *  teardown: the poller is already stopped, and the next start resumes the
+ *  batches this one held. */
+export function stopGatewayBatchService(service: BatchService): Promise<void> {
+  return service.stop().catch(err => {
+    console.warn(`[batch] stopping the batch service failed: ${err instanceof Error ? err.message : String(err)}`)
+  })
 }
 
 /** Re-exported for tests that build a minimal record by hand. */
