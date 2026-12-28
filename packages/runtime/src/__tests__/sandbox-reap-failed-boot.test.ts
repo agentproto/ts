@@ -13,7 +13,7 @@ import { mkdtemp, rm, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createServer, type AddressInfo } from "node:net"
-import type { BootedSandbox, SandboxProvider } from "@agentproto/sandbox"
+import { SandboxBootCancelledError, type BootedSandbox, type SandboxProvider } from "@agentproto/sandbox"
 
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
@@ -154,6 +154,7 @@ describe("failed-boot sandbox reaping", () => {
   it("keeps a retained box when connecting to its daemon fails after creation", async () => {
     const fake = makeDeadBoxProvider({ pause: true })
     fake.provider.protectFromExpiry = async () => undefined
+    fake.provider.pause = async id => { fake.pauses.push(id) }
     const result = await spawnAgentSession(
       { ...deps, resolveSandboxProvider: async () => makeHandle(fake.provider) },
       { adapter: "anything", cwd: workspace, sandbox: { provider: "fake", config: { retain: true } } },
@@ -163,6 +164,42 @@ describe("failed-boot sandbox reaping", () => {
     expect(fake.stops).toEqual([])
     expect(fake.pauses).toEqual(["sbx_dead_fresh"])
     expect(readSandboxLedger(ledgerPath)).toMatchObject([{ sandboxId: "sbx_dead_fresh", state: "paused" }])
+  })
+
+  it("rejects config.retain when the provider does not expose pause()", async () => {
+    const fake = makeDeadBoxProvider({ pause: true })
+    fake.provider.protectFromExpiry = async () => undefined
+    const result = await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async () => makeHandle(fake.provider) },
+      { adapter: "anything", cwd: workspace, sandbox: { provider: "fake", config: { retain: true } } },
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("sandbox_spec_invalid")
+    expect(result.message).toMatch(/does not support config\.retain/)
+    expect(fake.pauses).toEqual([])
+    expect(fake.stops).toEqual([])
+  })
+
+  it("a cancelled retained boot reports sandbox_boot_cancelled and stamps the ledger paused", async () => {
+    const fake = makeDeadBoxProvider({ pause: true })
+    fake.provider.protectFromExpiry = async () => undefined
+    fake.provider.pause = async id => { fake.pauses.push(id) }
+    fake.provider.boot = async (_spec, opts) => {
+      opts.onRetainedSandboxCreated?.("sbx_cancelled_retained")
+      throw new SandboxBootCancelledError("sandbox boot cancelled", "sbx_cancelled_retained")
+    }
+    const result = await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async () => makeHandle(fake.provider) },
+      { adapter: "anything", cwd: workspace, sandbox: { provider: "fake", config: { retain: true } } },
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("sandbox_boot_cancelled")
+    expect(readSandboxLedger(ledgerPath)).toMatchObject([
+      { sandboxId: "sbx_cancelled_retained", state: "paused" },
+    ])
+    expect(fake.stops).toEqual([])
   })
 
   it("the box's own agent_start failing kills the box and marks the ledger stopped", { timeout: 30_000 }, async () => {

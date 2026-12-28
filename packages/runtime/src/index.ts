@@ -943,7 +943,7 @@ export {
   type SandboxLedgerEntry,
   type SandboxLedgerState,
 } from "./sandbox/ledger.js"
-export { isSandboxRetained, retainSandbox } from "./sandbox/retention.js"
+export { isSandboxRetained, releaseSandboxRetention, retainSandbox } from "./sandbox/retention.js"
 export {
   collectGcCandidates,
   reapGcEntry,

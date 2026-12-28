@@ -527,7 +527,7 @@ export async function bootSandboxAgentSession(opts: {
       }
     : spec
   const retain = spec.config?.retain === true
-  if (retain && (!handle.provider.protectFromExpiry || reuseSandboxId !== undefined)) {
+  if (retain && (!handle.provider.protectFromExpiry || !handle.provider.pause || reuseSandboxId !== undefined)) {
     return {
       ok: false,
       code: "sandbox_spec_invalid",
@@ -669,7 +669,7 @@ export async function bootSandboxAgentSession(opts: {
         markFailedBootLedger({
           sandboxId: err.sandboxId,
           provider: failedBootProvider(err, providerSlug),
-          state: "stopped",
+          state: isSandboxRetained(err.sandboxId) ? "paused" : "stopped",
           ...(opts.label ? { label: opts.label } : {}),
           ...(boxCwd ? { cwd: boxCwd } : {}),
         })

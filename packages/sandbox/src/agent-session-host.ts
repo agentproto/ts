@@ -808,11 +808,13 @@ export async function createSandboxAgentSessionHost(
     // spawn just created (nothing earlier lives in it). Then rethrow
     // annotated so the caller can stamp the ledger with the actual outcome.
     const retained = opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId) === true
-    const pauseIt = retained || (booted.pause !== undefined && opts.sandboxId !== undefined)
+    const pauseIt = (retained || opts.sandboxId !== undefined) && booted.pause !== undefined
     const cleanedUp = pauseIt ? "paused" : "stopped"
     if (pauseIt) {
-      await booted.pause?.().catch(() => undefined)
+      await booted.pause!().catch(() => undefined)
     } else {
+      // Includes a retained box whose provider exposes no pause(): fall back
+      // to an explicit stop instead of leaving it running unaccounted-for.
       await booted.stop().catch(() => undefined)
     }
     throw new SandboxHostBootFailedError(
@@ -855,7 +857,10 @@ export async function createSandboxAgentSessionHost(
     async stop(): Promise<void> {
       await closeHostThen(async () => {
         if (opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId)) {
-          await booted.pause?.()
+          if (!booted.pause) {
+            throw new Error(`Sandbox "${booted.sandboxId}" is retained, but its provider exposes no pause().`)
+          }
+          await booted.pause()
         } else {
           await booted.stop()
         }

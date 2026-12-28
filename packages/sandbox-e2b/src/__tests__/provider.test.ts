@@ -123,10 +123,12 @@ describe("e2bSandboxProvider.boot", () => {
       })
       const onRetainedSandboxCreated = vi.fn()
       const { e2bSandboxProvider } = await import("../provider.js")
-      await expect(e2bSandboxProvider.boot(
+      const err = await e2bSandboxProvider.boot(
         { provider: "e2b", config: { retain: true } },
         { env: {}, signal: abort.signal, onRetainedSandboxCreated },
-      )).rejects.toThrow("sbx_abc")
+      ).catch((e: unknown) => e)
+      expect(err).toMatchObject({ name: "SandboxBootCancelledError", sandboxId: "sbx_abc" })
+      expect((err as Error).message).toContain('Retained sandbox "sbx_abc"')
       expect(onRetainedSandboxCreated).toHaveBeenCalledWith("sbx_abc")
       expect(pause).toHaveBeenCalledWith({ keepMemory: true })
       expect(sandbox.kill).not.toHaveBeenCalled()

@@ -46,6 +46,7 @@ import {
   reconcileSandboxLedger,
   removeSandboxLedgerEntry,
   reapGcEntry,
+  releaseSandboxRetention,
   retainSandbox,
   runSandboxOrphanGcPass,
   sandboxGcShouldPause,
@@ -589,6 +590,7 @@ async function runRm(args: readonly string[]): Promise<number> {
   }
 
   removeSandboxLedgerEntry(entry.sandboxId)
+  if (values.box) releaseSandboxRetention(entry.sandboxId)
   if (values.json) {
     process.stdout.write(
       JSON.stringify({ ok: true, removed: entry.sandboxId, boxStopped: !!values.box }, null, 2) +

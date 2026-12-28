@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync } from "node:fs"
+import { lstatSync, mkdirSync, rmSync } from "node:fs"
 import type { SandboxProbeResult } from "@agentproto/sandbox"
 import { recordSandboxState, sandboxLedgerPath } from "./ledger.js"
 
@@ -10,6 +10,10 @@ function markerPath(sandboxId: string, ledgerPath = sandboxLedgerPath()): string
 
 export function retainSandbox(sandboxId: string, ledgerPath?: string): void {
   mkdirSync(markerPath(sandboxId, ledgerPath), { recursive: true, mode: 0o700 })
+}
+
+export function releaseSandboxRetention(sandboxId: string, ledgerPath?: string): void {
+  rmSync(markerPath(sandboxId, ledgerPath), { recursive: true, force: true })
 }
 
 export function isSandboxRetained(sandboxId: string, ledgerPath?: string): boolean {
@@ -41,8 +45,13 @@ export async function releaseSandboxAfterFailure(
 ): Promise<void> {
   const retained = isSandboxRetained(host.sandboxId)
   if (retained) {
+    if (!host.pause) {
+      console.warn(`[sandbox] retained sandbox "${host.sandboxId}" has no pause(); stopping it explicitly instead of leaving it running`)
+      await host.stop().catch(() => undefined)
+      recordSandboxState(host.sandboxId, "stopped")
+      return
+    }
     try {
-      if (!host.pause) return
       await host.pause()
       recordSandboxState(host.sandboxId, "paused")
     } catch (err) {

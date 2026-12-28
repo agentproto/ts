@@ -1234,7 +1234,10 @@ export const e2bSandboxProvider: SandboxProvider = {
     } catch (err) {
       if (retained) {
         await sandbox.pause({ keepMemory: true }).catch(() => undefined)
-        throw new Error(`Retained sandbox "${sandbox.sandboxId}": ${err instanceof Error ? err.message : String(err)}`, { cause: err })
+        // Preserve the original error object (name, sandboxId, provider, code)
+        // so callers such as the cancelled-boot path keep their contract.
+        if (err instanceof Error) err.message = `Retained sandbox "${sandbox.sandboxId}": ${err.message}`
+        throw err
       }
       await sandbox.kill().catch(() => undefined)
       throw err
