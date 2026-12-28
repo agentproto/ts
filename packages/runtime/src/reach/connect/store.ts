@@ -111,6 +111,22 @@ function isSecretRef(value: unknown): value is ReachSecretRef {
   return isRecord(value) && typeof value.service === "string" && typeof value.account === "string"
 }
 
+function isNullableString(value: unknown): boolean {
+  return value === undefined || typeof value === "string"
+}
+
+function isTestResult(value: unknown): value is ReachTestResult {
+  return (
+    isRecord(value) &&
+    typeof value.testId === "string" &&
+    (value.status === "completed" || value.status === "failed") &&
+    isNullableString(value.answer) &&
+    isNullableString(value.startedAt) &&
+    isNullableString(value.answeredAt) &&
+    isNullableString(value.error)
+  )
+}
+
 function isConnectionRecord(value: unknown): value is ReachConnectionRecord {
   return (
     isRecord(value) &&
@@ -118,11 +134,17 @@ function isConnectionRecord(value: unknown): value is ReachConnectionRecord {
     typeof value.id === "string" &&
     typeof value.kind === "string" &&
     typeof value.botId === "string" &&
+    isNullableString(value.username) &&
+    isNullableString(value.name) &&
     typeof value.chatId === "string" &&
     typeof value.senderId === "string" &&
     typeof value.createdAt === "string" &&
     isSecretRef(value.secretRef) &&
-    (value.secretBackend === undefined || typeof value.secretBackend === "string")
+    isNullableString(value.secretBackend) &&
+    isNullableString(value.cursor) &&
+    (value.recentUpdateIds === undefined ||
+      (Array.isArray(value.recentUpdateIds) && value.recentUpdateIds.every(x => typeof x === "string"))) &&
+    (value.lastTest === undefined || isTestResult(value.lastTest))
   )
 }
 

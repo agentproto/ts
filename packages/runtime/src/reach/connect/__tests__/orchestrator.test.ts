@@ -1080,6 +1080,72 @@ describe("reach connect orchestrator", () => {
     }
   })
 
+  it("releases the lock if stop is called while acquireLock is in flight", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-stop-start-"))
+    let release!: () => void
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    let paused!: () => void
+    const didPause = new Promise<void>(resolve => {
+      paused = resolve
+    })
+    const slowStore = createFileReachConnectionStore({
+      dir,
+      hooks: {
+        beforeLockPublish: async () => {
+          paused()
+          await gate
+        },
+      },
+    })
+    const h = track(makeHarness({ store: slowStore, dir }))
+    try {
+      const starting = h.orchestrator.start()
+      await didPause
+      await h.orchestrator.stop()
+      release()
+      await starting
+      expect(existsSync(join(dir, "lock.json"))).toBe(false)
+      const next = track(makeHarness({ store: createFileReachConnectionStore({ dir }), dir }))
+      await next.orchestrator.start()
+      await next.orchestrator.stop()
+    } finally {
+      release()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("rejects malformed optional record fields as an unreadable index", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-bad-index-"))
+    const store = createFileReachConnectionStore({ dir })
+    try {
+      writeFileSync(
+        join(dir, "connections.json"),
+        JSON.stringify({
+          version: 1,
+          connections: [
+            {
+              version: 1,
+              id: "rc_bad",
+              kind: "fake",
+              botId: "bot",
+              chatId: "c",
+              senderId: "s",
+              createdAt: new Date().toISOString(),
+              secretRef: { service: "agentproto-reach", account: "fake:bot" },
+              recentUpdateIds: "not-an-array",
+            },
+          ],
+        }),
+        { mode: 0o600 },
+      )
+      await expect(store.loadConnections()).rejects.toThrow(/invalid entry/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("reclaims a lock whose pid now names an unrelated live process", async () => {
     const dir = mkdtempSync(join(tmpdir(), "reach-connect-lock-pid-reuse-"))
     writeFileSync(

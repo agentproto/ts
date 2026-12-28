@@ -413,6 +413,14 @@ export function createReachConnectOrchestrator(
     if (!initialStart) {
       initialStart = (async () => {
         await store.acquireLock(owner)
+        if (stopping) {
+          try {
+            await store.releaseLock(owner)
+          } catch (err) {
+            report(err)
+          }
+          return
+        }
         lockHeld = true
         try {
           await serialize(async () => {
