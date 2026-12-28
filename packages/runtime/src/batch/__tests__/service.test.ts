@@ -1005,6 +1005,42 @@ describe("BatchService", () => {
     expect(await service.cancel(res.jobId)).toMatchObject({ ok: false, error: "upstream_error" })
   })
 
+  it("keeps the poller armed after a stale empty open-jobs read", async () => {
+    const driver = new SimulatedDriver()
+    const service = serviceWith(stateDir, driver)
+    const originalOpen = service.registry.open.bind(service.registry)
+    let releaseOpen!: () => void
+    const openGate = new Promise<void>(resolve => (releaseOpen = resolve))
+    let readTaken!: () => void
+    const readSnapshot = new Promise<void>(resolve => (readTaken = resolve))
+    // Take a real (empty) snapshot, then hold it: this is the read a start() or
+    // a tick began before the job existed.
+    const openSpy = vi.spyOn(service.registry, "open").mockImplementation(async () => {
+      const snapshot = await originalOpen()
+      readTaken()
+      await openGate
+      return snapshot
+    })
+    const starting = service.start()
+    await readSnapshot
+    const res = await service.submit(await submitInput())
+    expect(res).toMatchObject({ ok: true })
+    if (!res.ok) throw new Error(res.message)
+    expect(service.polling).toBe(true)
+    releaseOpen()
+    await starting
+    openSpy.mockRestore()
+    // The stale empty snapshot must not disarm the poller for the saved job.
+    expect(service.polling).toBe(true)
+    driver.completeAll(0)
+    await service.pollOnce()
+    expect(await service.status(res.jobId)).toMatchObject({
+      ok: true,
+      job: { state: "completed", counts: { succeeded: 2 } },
+    })
+    await service.stop()
+  })
+
   it("ignores an updatePoller left pending by stop", async () => {
     const driver = new SimulatedDriver()
     const service = serviceWith(stateDir, driver)

@@ -664,9 +664,17 @@ export class BatchService {
     // The job just saved is open, so arm the poller from that fact: a registry
     // read here could fail transiently and leave the poller off with nothing to
     // wake it before another submit or a restart.
-    this.poller.setActive(true)
+    this.armPoller()
 
     return this.existingSubmitResult(record, true)
+  }
+
+  /** Arm the poller for a job known to be open, without reading the registry —
+   *  and invalidate every open-jobs read still pending, so a snapshot taken
+   *  before this job was saved cannot disarm it again. */
+  private armPoller(): void {
+    this.pollerEpoch += 1
+    this.poller.setActive(true)
   }
 
   /** Give an abandoned batch back: stop its background work, cancel it at the

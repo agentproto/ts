@@ -102,8 +102,20 @@ and gives the batch back — its emulation run is aborted, the provider batch is
 cancelled and whatever the store wrote for it is removed — because the caller
 never learns the job id. A submit that notices the stop before it gets that far
 does nothing at all. `cancel()` answers the same shutdown error once the service
-is stopped. The poller is disarmed last, behind a bumped generation, so an
-open-jobs read left pending by a submit or by the last tick cannot arm it again.
+is stopped.
+
+That barrier is unconditional, on purpose: a provider call already in flight is
+awaited rather than abandoned, so `stop()` (and the daemon teardown that awaits
+it) waits for that call to return or to hit its own client timeout. Anything
+weaker would let a batch keep writing under `<agentprotoHome>/batches/` after the
+daemon considers itself gone.
+
+The poller is disarmed last, behind a bumped generation. Two things arm it
+without reading the registry: `stop()` never does, and `submitNew()` arms it
+directly from the job it just saved (a read there can fail transiently and leave
+an open job unpolled). Both bump the generation, so an open-jobs read still
+pending from `start()`, from the last tick or from a `closeJob()` cannot arm or
+disarm the poller behind them.
 
 `idempotencyKey` is scoped to the resolved profile and to a fingerprint of
 the requests and completion sink; it is checked against stored jobs and
