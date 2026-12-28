@@ -12,12 +12,14 @@
 import type { TunnelDescriptor } from "./registry.js"
 
 export interface BootRetryOptions {
-  /** Maximum number of retries after the initial boot attempt. Default 5. */
+  /** Number of fast exponential retries before switching to the slow pace. Default 5. */
   maxRetries?: number
   /** First exponential delay before jitter. Default 1000ms. */
   baseDelayMs?: number
-  /** Upper bound for one retry delay. Default 60000ms. */
+  /** Upper bound for one fast-phase retry delay. Default 60000ms. */
   maxDelayMs?: number
+  /** Slow-phase retry interval (jittered, never above this). Default 300000ms (5 min). */
+  slowDelayMs?: number
   /** Upper bound applied to a server-provided `Retry-After`. Default 300000ms. */
   maxRetryAfterMs?: number
   /** Jitter source, 0..1. Default `Math.random` (injectable for tests). */
@@ -30,6 +32,7 @@ export interface ResolvedBootRetryOptions {
   maxRetries: number
   baseDelayMs: number
   maxDelayMs: number
+  slowDelayMs: number
   maxRetryAfterMs: number
   random: () => number
   provisionedSpacingMs: number
@@ -39,6 +42,7 @@ export const DEFAULT_BOOT_RETRY: ResolvedBootRetryOptions = {
   maxRetries: 5,
   baseDelayMs: 1_000,
   maxDelayMs: 60_000,
+  slowDelayMs: 300_000,
   maxRetryAfterMs: 300_000,
   random: () => Math.random(),
   provisionedSpacingMs: 500,
@@ -49,6 +53,7 @@ export function resolveBootRetryOptions(opts?: BootRetryOptions): ResolvedBootRe
     maxRetries: opts?.maxRetries ?? DEFAULT_BOOT_RETRY.maxRetries,
     baseDelayMs: opts?.baseDelayMs ?? DEFAULT_BOOT_RETRY.baseDelayMs,
     maxDelayMs: opts?.maxDelayMs ?? DEFAULT_BOOT_RETRY.maxDelayMs,
+    slowDelayMs: opts?.slowDelayMs ?? DEFAULT_BOOT_RETRY.slowDelayMs,
     maxRetryAfterMs: opts?.maxRetryAfterMs ?? DEFAULT_BOOT_RETRY.maxRetryAfterMs,
     random: opts?.random ?? DEFAULT_BOOT_RETRY.random,
     provisionedSpacingMs: opts?.provisionedSpacingMs ?? DEFAULT_BOOT_RETRY.provisionedSpacingMs,
@@ -204,8 +209,10 @@ export function classifyBootStartError(err: unknown): BootRetryClassification {
 /**
  * Delay before the next boot retry. `attempt` is the number of failures so
  * far (1 for the first retry). `Retry-After` wins when present (bounded by
- * `maxRetryAfterMs`); otherwise the delay grows exponentially, is jittered
- * between 50% and 100% of its nominal value, and never exceeds `maxDelayMs`.
+ * `maxRetryAfterMs`). Otherwise the first `maxRetries` retries grow
+ * exponentially up to `maxDelayMs`; after that retries continue indefinitely
+ * at `slowDelayMs` (the cap) while the failure stays transient. In both
+ * phases the delay is jittered between 50% and 100% of its nominal value.
  */
 export function bootRetryDelayMs(
   attempt: number,
@@ -215,11 +222,13 @@ export function bootRetryDelayMs(
   if (retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
     return Math.min(cfg.maxRetryAfterMs, Math.max(0, Math.round(retryAfterMs)))
   }
-  const exp = cfg.baseDelayMs * 2 ** Math.max(0, attempt - 1)
-  const bounded = Math.min(cfg.maxDelayMs, exp)
+  const nominal =
+    attempt <= cfg.maxRetries
+      ? Math.min(cfg.maxDelayMs, cfg.baseDelayMs * 2 ** Math.max(0, attempt - 1))
+      : cfg.slowDelayMs
   const rawJitter = cfg.random()
   const jitter = Number.isFinite(rawJitter) ? Math.min(1, Math.max(0, rawJitter)) : 0.5
-  return Math.max(1, Math.round(bounded * (0.5 + 0.5 * jitter)))
+  return Math.max(1, Math.round(nominal * (0.5 + 0.5 * jitter)))
 }
 
 /** Error thrown by a failed tunnel start that preserves its retry classification. */
@@ -271,16 +280,22 @@ export class BootRetryManager<E extends BootRetryEntry> {
     desc.status = "error"
     desc.retryAt = new Date(Date.now() + delay).toISOString()
     desc.retryAttempt = failedAttempt
-    entry.bootRetry = {
-      timer: setTimeout(() => {
-        void this.fire(entry, failedAttempt + 1, token)
-      }, delay),
-      token,
+    const timer = setTimeout(() => {
+      void this.fire(entry, failedAttempt + 1, token)
+    }, delay)
+    if (timer.unref) timer.unref()
+    entry.bootRetry = { timer, token }
+    if (failedAttempt <= this.deps.config.maxRetries) {
+      this.deps.onLog?.(
+        `[tunnel] autostart retry scheduled for ${desc.name ?? desc.id} in ${delay}ms ` +
+          `(attempt ${failedAttempt}/${this.deps.config.maxRetries}): ${message}`,
+      )
+    } else if (failedAttempt === this.deps.config.maxRetries + 1) {
+      this.deps.onLog?.(
+        `[tunnel] autostart fast retries exhausted for ${desc.name ?? desc.id}; ` +
+          `retrying about every ${this.deps.config.slowDelayMs}ms (jittered) while the failure is transient: ${message}`,
+      )
     }
-    this.deps.onLog?.(
-      `[tunnel] autostart retry scheduled for ${desc.name ?? desc.id} in ${delay}ms ` +
-        `(attempt ${failedAttempt}/${this.deps.config.maxRetries}): ${message}`,
-    )
     this.deps.onChange()
   }
 
@@ -343,7 +358,8 @@ export class ProvisionedStartSpacer {
         const wait = this.spacingMs - (Date.now() - this.lastStartAt)
         if (wait > 0) {
           await new Promise<void>(resolve => {
-            setTimeout(resolve, wait)
+            const timer = setTimeout(resolve, wait)
+            if (timer.unref) timer.unref()
           })
         }
       }

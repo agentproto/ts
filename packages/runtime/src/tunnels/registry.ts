@@ -855,14 +855,11 @@ export class TunnelRegistry {
         entry.secrets ?? [],
       )
       const label = entry.desc.name ?? entry.desc.id
-      this.onLog?.(`[tunnel] autostart failed for ${label}: ${message}`)
-      if (!info.transient) {
-        this.bootRetry.clear(entry, true)
-        return
-      }
       const maxRetries = this.bootRetry.config.maxRetries
-      if (attempt > maxRetries) {
-        this.onLog?.(`[tunnel] autostart giving up for ${label} after ${maxRetries} retries: ${message}`)
+      if (!info.transient || attempt <= maxRetries + 1) {
+        this.onLog?.(`[tunnel] autostart failed for ${label}: ${message}`)
+      }
+      if (!info.transient) {
         this.bootRetry.clear(entry, true)
         return
       }

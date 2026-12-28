@@ -354,31 +354,92 @@ describe("boot autostart retries", () => {
     expect(joined).toContain("[redacted]")
   })
 
-  it("gives up after the bounded number of retries and clears retry status", async () => {
+  it("network down for 10 minutes: slow retries keep going and the tunnel starts by itself", async () => {
     const path = writeTunnels([fixture({})])
     const rec: Rec = { starts: [], stops: 0 }
+    const logs: string[] = []
+    const start = Date.now()
+    const networkError = () =>
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), {
+          code: "ECONNREFUSED",
+        }),
+      })
     const reg = makeRegistry(
       rec,
-      () => rateLimited(),
-      { bootRetry: { ...FAST_RETRY, maxRetries: 2, baseDelayMs: 100, random: () => 1 } },
+      () => (Date.now() - start < 10 * 60_000 ? networkError() : ok),
+      {
+        onLog: line => logs.push(line),
+        bootRetry: {
+          maxRetries: 5,
+          baseDelayMs: 1_000,
+          maxDelayMs: 60_000,
+          slowDelayMs: 300_000,
+          random: () => 0.5,
+          provisionedSpacingMs: 0,
+        },
+      },
       path,
     )
 
     await reg.restoreOnBoot()
     expect(rec.starts).toHaveLength(1)
-    await vi.advanceTimersByTimeAsync(100)
-    // attempt 1 retry (100ms * 1)
-    await flush()
-    expect(rec.starts).toHaveLength(2)
-    expect(reg.get("tun_prov")?.retryAttempt).toBe(2)
-    await vi.advanceTimersByTimeAsync(200) // attempt 2 retry (200ms * 1)
-    await flush()
-    expect(rec.starts).toHaveLength(3)
-    expect(reg.get("tun_prov")?.retryAt).toBeUndefined()
-    await vi.advanceTimersByTimeAsync(60_000)
-    await flush()
-    expect(rec.starts).toHaveLength(3)
     expect(reg.get("tun_prov")?.status).toBe("error")
+
+    let steps = 0
+    while (reg.get("tun_prov")?.status !== "active" && Date.now() - start < 16 * 60_000 && steps < 100) {
+      steps += 1
+      await vi.advanceTimersByTimeAsync(30_000)
+      await flush(20)
+    }
+    expect(reg.get("tun_prov")?.status).toBe("active")
+    const elapsed = Date.now() - start
+    expect(elapsed).toBeGreaterThanOrEqual(10 * 60_000)
+    expect(elapsed).toBeLessThanOrEqual(10 * 60_000 + 300_000)
+    expect(rec.starts.length).toBeGreaterThanOrEqual(7)
+    expect(reg.get("tun_prov")?.retryAt).toBeUndefined()
+    expect(logs.some(l => l.includes("fast retries exhausted"))).toBe(true)
+  })
+
+  it("does not repeat a log line on every slow retry", async () => {
+    const path = writeTunnels([fixture({})])
+    const rec: Rec = { starts: [], stops: 0 }
+    const logs: string[] = []
+    const reg = makeRegistry(
+      rec,
+      () => rateLimited(),
+      {
+        onLog: line => logs.push(line),
+        bootRetry: {
+          maxRetries: 2,
+          baseDelayMs: 100,
+          maxDelayMs: 400,
+          slowDelayMs: 1_000,
+          random: () => 0.5,
+          provisionedSpacingMs: 0,
+        },
+      },
+      path,
+    )
+
+    await reg.restoreOnBoot()
+    await vi.advanceTimersByTimeAsync(75) // fast retry 1
+    await flush(20)
+    await vi.advanceTimersByTimeAsync(150) // fast retry 2, then enters slow phase
+    await flush(20)
+    expect(rec.starts).toHaveLength(3)
+    expect(logs.filter(l => l.includes("fast retries exhausted")).length).toBe(1)
+
+    const logsBefore = logs.length
+    const startsBefore = rec.starts.length
+    await vi.advanceTimersByTimeAsync(750) // slow retry 1
+    await flush(20)
+    await vi.advanceTimersByTimeAsync(750) // slow retry 2
+    await flush(20)
+    expect(rec.starts).toHaveLength(startsBefore + 2)
+    expect(logs.length).toBe(logsBefore)
+    expect(reg.get("tun_prov")?.status).toBe("error")
+    expect(reg.get("tun_prov")?.retryAt).toBeTruthy()
   })
 })
 
@@ -402,19 +463,30 @@ describe("boot retry policy helpers", () => {
     ).toEqual({ transient: true, retryAfterMs: 1234 })
   })
 
-  it("backoff grows, is bounded and jittered, and Retry-After wins", () => {
-    const cfg = resolveBootRetryOptions({ baseDelayMs: 100, maxDelayMs: 1_000, random: () => 0.5 })
-    const delays = [1, 2, 3, 4, 5, 6].map(a => bootRetryDelayMs(a, undefined, cfg))
-    expect(delays[0]).toBe(75)
-    for (let i = 1; i < delays.length; i++) {
-      expect(delays[i]!).toBeGreaterThanOrEqual(delays[i - 1]!)
-      expect(delays[i]!).toBeLessThanOrEqual(1_000)
+  it("backoff grows fast then slows to a bounded jittered pace, and Retry-After wins", () => {
+    const cfg = resolveBootRetryOptions({
+      maxRetries: 5,
+      baseDelayMs: 100,
+      maxDelayMs: 1_000,
+      slowDelayMs: 300_000,
+      random: () => 0.5,
+    })
+    const fast = [1, 2, 3, 4, 5].map(a => bootRetryDelayMs(a, undefined, cfg))
+    expect(fast[0]).toBe(75)
+    for (let i = 1; i < fast.length; i++) {
+      expect(fast[i]!).toBeGreaterThanOrEqual(fast[i - 1]!)
+      expect(fast[i]!).toBeLessThanOrEqual(1_000)
     }
-    expect(delays[3]).toBeGreaterThan(delays[1]!)
-    const low = resolveBootRetryOptions({ baseDelayMs: 100, random: () => 0 })
-    const high = resolveBootRetryOptions({ baseDelayMs: 100, random: () => 1 })
+    expect(fast[3]).toBeGreaterThan(fast[1]!)
+    // after the fast phase, retries continue at the slow capped pace
+    expect(bootRetryDelayMs(6, undefined, cfg)).toBe(225_000)
+    expect(bootRetryDelayMs(60, undefined, cfg)).toBe(225_000)
+    const low = resolveBootRetryOptions({ baseDelayMs: 100, slowDelayMs: 300_000, random: () => 0 })
+    const high = resolveBootRetryOptions({ baseDelayMs: 100, slowDelayMs: 300_000, random: () => 1 })
     expect(bootRetryDelayMs(1, undefined, low)).toBe(50)
     expect(bootRetryDelayMs(1, undefined, high)).toBe(100)
+    expect(bootRetryDelayMs(6, undefined, low)).toBe(150_000)
+    expect(bootRetryDelayMs(6, undefined, high)).toBe(300_000)
     expect(bootRetryDelayMs(1, 4_321, cfg)).toBe(4_321)
   })
 })
