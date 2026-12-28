@@ -7,11 +7,6 @@
       "reason": "link-token scoping: argument-level refinement of ui.tools, keyed by tool id, enforced only for calls made under a valid AIP-53 scoped link/session token; pending upstream spec PR"
     },
     {
-      "file": "aip-53/draft/APP.schema.json",
-      "field": "properties.ui.properties.remote",
-      "reason": "owner opening from a messaging client: ui.remote.open/close/page narrow or widen what the owner session key may call on this app; ratified upstream (AIP-53 1.5.0), the entry is dropped by the next spec sync (--prune-ratified)"
-    },
-    {
       "file": "aip-62/draft/REVIEW.schema.json",
       "field": "$defs.agentCheck.properties.fallbackPresets",
       "reason": "review lane fallback: ordered fallback reviewer presets tried when the primary reviewer is unavailable; pending upstream spec PR"
