@@ -285,7 +285,7 @@ export function createReachConnectOrchestrator(
   const receptions = new Map<string, RuntimeReception>()
 
   // Provider, store and secret errors may carry a URL or value: only the
-  // error's class name reaches the log sink, never its message.
+  // error's class name reaches the error reporter, never its message.
   const report = (err: unknown): void => {
     onError(new Error(err instanceof Error && err.name ? err.name : "error"))
   }
