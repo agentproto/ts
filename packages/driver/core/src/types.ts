@@ -129,13 +129,16 @@ export interface ExecuteArgs {
   /** Caller-set abort signal — MUST be honoured. */
   signal: AbortSignal
   /**
-   * The ceiling the host applies to this call, in ms — the contract's `timeoutMs`
-   * narrowed by the `timeout_override_ms` of the implementation or of the driver
-   * (AIP-30). `runTool` always sets it and aborts `signal` when it is reached, so a
-   * provider that ignores the abort is answered with a timeout error regardless; a
-   * provider that owns a stop of its own (a CLI driver's subprocess tree) uses it as
-   * the delay it must not exceed, and then reports the timeout itself. Absent when a
-   * caller drives a driver directly rather than through `runTool`.
+   * The ceiling the host applies to this call, in ms — the tightest one anyone
+   * declared: the contract's `timeoutMs`, the `timeout_override_ms` of the
+   * implementation or of the driver (AIP-30), or the host's own value for the call.
+   * Absent when nobody declared one (no ceiling is invented), and when a caller drives
+   * a driver directly rather than through `runTool`.
+   *
+   * When present `runTool` aborts `signal` at it, so a provider that ignores the abort
+   * is answered with a timeout error regardless; a provider that owns a stop of its own
+   * (a CLI driver's subprocess tree) uses it as the delay it must not exceed, and then
+   * reports the timeout itself.
    */
   deadlineMs?: number
 }

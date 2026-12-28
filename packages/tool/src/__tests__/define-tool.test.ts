@@ -23,7 +23,10 @@ describe("defineTool — basic shape", () => {
     expect(tool.approval).toBe("auto")
     expect(tool.riskLevel).toBe(0)
     expect(tool.costClass).toBe("trivial")
-    expect(tool.timeoutMs).toBe(30_000)
+    // No implicit ceiling: an author who declares none has not asked for a bound,
+    // and `runTool` must not invent one (a search, a download or a card waiting on a
+    // person may legitimately run long).
+    expect(tool.timeoutMs).toBeUndefined()
     expect(tool.mutates).toEqual([])
     expect(tool.idempotent).toBe(false)
     expect(tool.driverConstraints.forbid).toEqual([])

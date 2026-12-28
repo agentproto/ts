@@ -114,13 +114,19 @@ the streams are torn down.
 
 ## The call's ceiling, and what a timeout says
 
-One call gets one deadline. `runTool` computes it from the tool contract's
-`timeout_ms` — narrowed, never widened, by the `timeout_override_ms` of the
-implementation or of the driver (AIP-30) — and hands it to the driver as
-`deadlineMs`. A driver invoked outside `runTool` falls back to its own
-`timeoutOverrideMs`, then to `DEFAULT_CLI_CALL_TIMEOUT_MS` (60 000 ms) — the
-documented default AIP-53's "Call timeout" asks every host to have, and asks
-to be no lower than a minute, since a binary may legitimately take minutes.
+One call gets one deadline, and only when somebody asked for one. `runTool`
+takes the tightest ceiling anyone declared — the contract's `timeout_ms`, the
+implementation's or the driver's `timeout_override_ms` (AIP-30: an override
+narrows, never widens), or the host's own value for that call — and hands it to
+the driver as `deadlineMs`. A contract that declares **none** declares no bound:
+nothing is invented, and this package's documented default below is then the only
+clock, so a search, a download or a render that legitimately runs long is not cut
+by a default nobody chose.
+
+A driver invoked outside `runTool` falls back to its own `timeoutOverrideMs`,
+then to `DEFAULT_CLI_CALL_TIMEOUT_MS` (60 000 ms) — the documented default
+AIP-53's "Call timeout" asks every host to have, and asks to be no lower than a
+minute, since a binary may legitimately take minutes.
 
 A tool that needs longer says so where the spec already lets it: `timeout_ms`
 in its TOOL.md. Nothing else cuts it — the ceiling is not a heuristic on

@@ -144,6 +144,22 @@ describe("defineCliDriver — the call's ceiling", () => {
     expect(output).toBe("late but fine")
   }, 20_000)
 
+  it("applies no bound of its own when nobody declared one — only the driver's default", async () => {
+    // A tool that declares no ceiling must not be cut by an invented 30 s. The driver's
+    // own default (60 s) is the only clock, so a cancel is still a cancel, not a timeout.
+    const controller = new AbortController()
+    const script = `process.stderr.write("working\\n"); setTimeout(() => {}, 60000)`
+    setTimeout(() => controller.abort(), 400)
+    const failure = await runTool({
+      tool: tool("run-tool"),
+      candidates: [driver(script)],
+      input: {},
+      signal: controller.signal,
+    }).catch((err: Error) => err)
+    expect((failure as Error & { code?: string }).code).toBe("upstream_error")
+    expect((failure as Error).message).not.toContain("timed out")
+  }, 20_000)
+
   it("reports a plain failure as one, not as a timeout", async () => {
     const failure = await runTool({
       tool: tool("run-tool", 5_000),

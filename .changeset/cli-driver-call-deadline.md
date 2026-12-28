@@ -3,6 +3,7 @@
 "@agentproto/driver": minor
 "@agentproto/runtime": patch
 "@agentproto/worktree": patch
+"@agentproto/tool": patch
 ---
 
 A tool call served by a CLI driver is now bounded by a deadline the driver owns,
@@ -25,10 +26,17 @@ since `runTool` awaited the dispatch without racing the abort.
   `timeout_ms` is not cut.
 - `@agentproto/driver`: `runTool` enforces the ceiling itself instead of
   trusting the provider to honour its abort — a provider that ignores the signal
-  still answers its caller with `tool '<id>' timed out after <ms> ms`. New
-  optional `timeoutMs` on `runTool` (the host's per-call decision) and
-  `deadlineMs` on `ExecuteArgs`. `timeout_override_ms` now narrows the contract
-  ceiling instead of replacing it, as AIP-30 states.
+  still answers its caller with `tool '<id>' timed out after <ms> ms`. **A ceiling
+  applies only when one is declared** (contract, implementation, driver, or the
+  host's per-call `timeoutMs`); an undeclared one is not a bound, so a provider
+  whose work legitimately runs long — a search, a download, a provision, a card
+  waiting on a person — is not cut by a default nobody asked for. New optional
+  `timeoutMs` on `runTool` and `deadlineMs` on `ExecuteArgs`.
+  `timeout_override_ms` now narrows the contract ceiling instead of replacing it,
+  as AIP-30 states.
+- `@agentproto/tool`: `defineTool` no longer invents a 30 s ceiling;
+  `ToolHandle.timeoutMs` is `undefined` unless the author declared one. The
+  field's meaning is unchanged for contracts that do declare it.
 - `@agentproto/runtime`: an app's bundled tool call that may detach into a
   background job keeps the raised ceiling a detachable call gets everywhere else,
   instead of being cut at its contract's `timeout_ms` once nobody waits on it.

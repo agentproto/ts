@@ -130,7 +130,9 @@ describe("runBundledAppTool — one ceiling per call, a background call keeps it
 
     const plainDir = join(dir, "plain")
     const plainSink = join(dir, "plain.token")
-    await buildSlowApp(plainDir, { timeoutMs: 400, ms: 250, tokenSink: plainSink })
+    // A ceiling wide enough that node's own startup cannot eat it under a loaded batch:
+    // what is measured here is the token's TTL, not how fast a child boots.
+    await buildSlowApp(plainDir, { timeoutMs: 2_000, ms: 600, tokenSink: plainSink })
     const plainTtl = await readExpiry(plainDir, plainSink, false)
 
     const detachDir = join(dir, "detach")
@@ -138,7 +140,7 @@ describe("runBundledAppTool — one ceiling per call, a background call keeps it
     await buildSlowApp(detachDir, { timeoutMs: 400, ms: 900, tokenSink: detachSink })
     const detachTtl = await readExpiry(detachDir, detachSink, true)
 
-    expect(plainTtl).toBeLessThan(2_000)
+    expect(plainTtl).toBeLessThan(5_000)
     expect(detachTtl).toBeGreaterThan(60_000)
     expect(detachTtl).toBeLessThanOrEqual(DETACHABLE_CALL_TIMEOUT_MS)
   }, 30_000)

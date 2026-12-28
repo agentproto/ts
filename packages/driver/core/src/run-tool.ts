@@ -111,22 +111,31 @@ export async function runTool<TInput, TOutput, TContext extends ToolContext>(arg
       message: `provider '${provider.id}' has no execute['${tool.id}'] body`,
     })
   }
-  // AIP-30: `timeout_override_ms` narrows the contract ceiling, never widens it, so
-  // the tightest declared bound is the one that applies. A host's per-call
-  // `timeoutMs` is not an override but its own decision for this call (a call that
-  // may detach into a background job), so it wins outright.
+  // A ceiling applies only when somebody declares one — the contract, the
+  // implementation, the driver, or the host for this call. Nobody declaring one is not
+  // a silent 30 s: a call that legitimately runs long (a search, a download, a card
+  // waiting on a person) must not be cut by a default nobody asked for, and providers
+  // that own a stop of their own (a CLI driver, 60 s) still apply theirs.
   const declared = [tool.timeoutMs, implementsEntry.timeoutOverrideMs, provider.timeoutOverrideMs]
     .filter((ms): ms is number => typeof ms === "number")
-  const timeoutMs = args.timeoutMs ?? Math.min(...declared)
-  const rawOutput = await runWithTimeout({ toolId: tool.id, timeoutMs, parentSignal: signal }, async sig =>
-    executeFn({
-      input: mapped,
-      context: contextValidation.value,
-      driverCtx,
-      signal: sig,
-      deadlineMs: timeoutMs,
-    })
-  )
+  const timeoutMs = args.timeoutMs ?? (declared.length > 0 ? Math.min(...declared) : undefined)
+  const rawOutput =
+    timeoutMs === undefined
+      ? await executeFn({
+          input: mapped,
+          context: contextValidation.value,
+          driverCtx,
+          signal,
+        })
+      : await runWithTimeout({ toolId: tool.id, timeoutMs, parentSignal: signal }, async sig =>
+          executeFn({
+            input: mapped,
+            context: contextValidation.value,
+            driverCtx,
+            signal: sig,
+            deadlineMs: timeoutMs,
+          })
+        )
 
   // 6. Validate output. Throws ToolError on mismatch.
   return validateOutput(tool, rawOutput)

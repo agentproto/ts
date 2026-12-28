@@ -74,7 +74,7 @@ export async function runBundledAppTool(
     // detachable call. The call token takes it too, or it would expire (and refuse the
     // tool's own app calls) while the tool is still working.
     const timeoutMs = currentDetachContext() !== undefined
-      ? Math.max(bundledTool.timeoutMs, DETACHABLE_CALL_TIMEOUT_MS)
+      ? Math.max(bundledTool.timeoutMs ?? 0, DETACHABLE_CALL_TIMEOUT_MS)
       : undefined
     // A call token goes only to a tool whose driver asks for it by name; it dies with the call, however the call ends.
     const declared = appManifestOf(approvalContext?.installed)
