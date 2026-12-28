@@ -55,15 +55,7 @@
     "hash": "1e8ee12c0e92eec55b367b5c1ec9f107157516e1ce52529b05e6a2c77450b4a2",
     "fetchedAt": "2026-11-02"
   },
-  "google/gemini-3-pro-image-preview": {
-    "hash": "1e8ee12c0e92eec55b367b5c1ec9f107157516e1ce52529b05e6a2c77450b4a2",
-    "fetchedAt": "2026-11-02"
-  },
   "google/gemini-3.1-flash-image": {
-    "hash": "9a8d67a674eeb5c7fb49c42c318320ce40ffaf2060b2cc405ffce2e7c20ee450",
-    "fetchedAt": "2026-11-02"
-  },
-  "google/gemini-3.1-flash-image-preview": {
     "hash": "9a8d67a674eeb5c7fb49c42c318320ce40ffaf2060b2cc405ffce2e7c20ee450",
     "fetchedAt": "2026-11-02"
   },

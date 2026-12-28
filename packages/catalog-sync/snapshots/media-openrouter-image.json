@@ -181,15 +181,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1372,
-            "win_rate": 61.6,
+            "elo": 1373,
+            "win_rate": 61.7,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1387,
-            "win_rate": 66.9,
+            "win_rate": 67.1,
             "rank": 1
           }
         ]
@@ -266,15 +266,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1372,
-            "win_rate": 61.6,
+            "elo": 1373,
+            "win_rate": 61.7,
             "rank": 4
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1387,
-            "win_rate": 66.9,
+            "win_rate": 67.1,
             "rank": 1
           }
         ]
@@ -479,14 +479,14 @@
             "arena": "models",
             "category": "image",
             "elo": 1379,
-            "win_rate": 56.7,
+            "win_rate": 56.5,
             "rank": 3
           },
           {
             "arena": "models",
             "category": "imageediting",
-            "elo": 1327,
-            "win_rate": 60.4,
+            "elo": 1326,
+            "win_rate": 60.3,
             "rank": 4
           }
         ]
@@ -545,15 +545,15 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1399,
-            "win_rate": 59.3,
+            "elo": 1398,
+            "win_rate": 59,
             "rank": 2
           },
           {
             "arena": "models",
             "category": "imageediting",
             "elo": 1345,
-            "win_rate": 62.9,
+            "win_rate": 62.8,
             "rank": 2
           }
         ]
@@ -1856,8 +1856,8 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1364,
-            "win_rate": 57.4,
+            "elo": 1363,
+            "win_rate": 57.3,
             "rank": 5
           },
           {
@@ -1937,7 +1937,7 @@
           {
             "arena": "models",
             "category": "image",
-            "elo": 1350,
+            "elo": 1349,
             "win_rate": 57.1,
             "rank": 6
           },
@@ -3757,108 +3757,6 @@
       }
     },
     {
-      "id": "google/gemini-3.1-flash-image-preview",
-      "canonical_slug": "google/gemini-3.1-flash-image-preview-20260226",
-      "hugging_face_id": "",
-      "is_open_weight": false,
-      "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image Preview)",
-      "created": 1772119558,
-      "description": "Gemini 3.1 Flash Image Preview, a.k.a. \"Nano Banana 2,\" is Google’s latest state of the art image generation and editing model, delivering Pro-level visual quality at Flash speed. It combines...",
-      "context_length": 65536,
-      "architecture": {
-        "modality": "text+image->text+image",
-        "input_modalities": [
-          "image",
-          "text"
-        ],
-        "output_modalities": [
-          "image",
-          "text"
-        ],
-        "tokenizer": "Gemini",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0.0000005",
-        "completion": "0.000003",
-        "image_output": "0.00006",
-        "web_search": "0.014"
-      },
-      "top_provider": {
-        "context_length": 65536,
-        "max_completion_tokens": 58982,
-        "is_moderated": false
-      },
-      "per_request_limits": null,
-      "supported_parameters": [
-        "include_reasoning",
-        "max_tokens",
-        "reasoning",
-        "reasoning_effort",
-        "response_format",
-        "seed",
-        "structured_outputs",
-        "temperature",
-        "top_p"
-      ],
-      "default_parameters": {
-        "temperature": null,
-        "top_p": null,
-        "top_k": null,
-        "frequency_penalty": null,
-        "presence_penalty": null,
-        "repetition_penalty": null
-      },
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": "2026-12-28",
-      "links": {
-        "details": "/api/v1/models/google/gemini-3.1-flash-image-preview-20260226/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/chat/completions",
-        "/api/v1/completions",
-        "/api/v1/messages",
-        "/api/v1/responses",
-        "/api/v1/images"
-      ],
-      "benchmarks": {
-        "design_arena": [
-          {
-            "arena": "models",
-            "category": "graphicdesign",
-            "elo": 1319,
-            "win_rate": 66.3,
-            "rank": 4
-          },
-          {
-            "arena": "models",
-            "category": "image",
-            "elo": 1319,
-            "win_rate": 65.1,
-            "rank": 7
-          },
-          {
-            "arena": "models",
-            "category": "logo",
-            "elo": 1303,
-            "win_rate": 62.9,
-            "rank": 4
-          }
-        ]
-      },
-      "reasoning": {
-        "mandatory": false,
-        "default_enabled": true,
-        "supported_efforts": [
-          "high",
-          "minimal",
-          "none"
-        ],
-        "default_effort": "minimal"
-      }
-    },
-    {
       "id": "sourceful/riverflow-v2-pro",
       "canonical_slug": "sourceful/riverflow-v2-pro-20260130",
       "hugging_face_id": "",
@@ -4302,111 +4200,6 @@
       }
     },
     {
-      "id": "google/gemini-3-pro-image-preview",
-      "canonical_slug": "google/gemini-3-pro-image-preview-20251120",
-      "hugging_face_id": "",
-      "is_open_weight": false,
-      "name": "Google: Nano Banana Pro (Gemini 3 Pro Image Preview)",
-      "created": 1763653797,
-      "description": "Nano Banana Pro is Google’s most advanced image-generation and editing model, built on Gemini 3 Pro. It extends the original Nano Banana with significantly improved multimodal reasoning, real-world grounding, and...",
-      "context_length": 65536,
-      "architecture": {
-        "modality": "text+image->text+image",
-        "input_modalities": [
-          "image",
-          "text"
-        ],
-        "output_modalities": [
-          "image",
-          "text"
-        ],
-        "tokenizer": "Gemini",
-        "instruct_type": null
-      },
-      "pricing": {
-        "prompt": "0.000002",
-        "completion": "0.000012",
-        "image": "0.000002",
-        "image_output": "0.00012",
-        "audio": "0.000002",
-        "input_audio_cache": "0.0000002",
-        "web_search": "0.014",
-        "internal_reasoning": "0.000012",
-        "input_cache_read": "0.0000002",
-        "input_cache_write": "0.000000375"
-      },
-      "top_provider": {
-        "context_length": 65536,
-        "max_completion_tokens": 32768,
-        "is_moderated": false
-      },
-      "per_request_limits": null,
-      "supported_parameters": [
-        "include_reasoning",
-        "max_tokens",
-        "reasoning",
-        "response_format",
-        "seed",
-        "stop",
-        "structured_outputs",
-        "temperature",
-        "top_p"
-      ],
-      "default_parameters": {
-        "temperature": null,
-        "top_p": null,
-        "frequency_penalty": null
-      },
-      "supported_voices": null,
-      "knowledge_cutoff": null,
-      "expiration_date": "2026-12-28",
-      "links": {
-        "details": "/api/v1/models/google/gemini-3-pro-image-preview-20251120/endpoints"
-      },
-      "endpoints": [
-        "/api/v1/chat/completions",
-        "/api/v1/completions",
-        "/api/v1/messages",
-        "/api/v1/responses",
-        "/api/v1/images"
-      ],
-      "benchmarks": {
-        "design_arena": [
-          {
-            "arena": "models",
-            "category": "graphicdesign",
-            "elo": 1309,
-            "win_rate": 65.8,
-            "rank": 5
-          },
-          {
-            "arena": "models",
-            "category": "image",
-            "elo": 1287,
-            "win_rate": 62.1,
-            "rank": 8
-          },
-          {
-            "arena": "models",
-            "category": "logo",
-            "elo": 1281,
-            "win_rate": 61,
-            "rank": 6
-          },
-          {
-            "arena": "models",
-            "category": "imageediting",
-            "elo": 1277,
-            "win_rate": 66,
-            "rank": 6
-          }
-        ]
-      },
-      "reasoning": {
-        "mandatory": true
-      }
-    },
-    {
       "id": "google/gemini-2.5-flash-image",
       "canonical_slug": "google/gemini-2.5-flash-image",
       "hugging_face_id": "",
@@ -4721,7 +4514,7 @@
       ]
     }
   ],
-  "total_count": 81,
+  "total_count": 79,
   "links": {
     "next": null
   }
