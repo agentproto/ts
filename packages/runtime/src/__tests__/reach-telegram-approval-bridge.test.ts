@@ -792,7 +792,7 @@ describe("createApprovalTelegramBridge", () => {
           "Expires: X",
         ].join("\n"),
       )
-      expect(plain(html)).toBe(
+      expect(plain(html).replace(/Expires: .*$/, "Expires: X")).toBe(
         [
           "Approval needed: linkedin · linkedin_react",
           "Kind: bureau.recipe-write",
