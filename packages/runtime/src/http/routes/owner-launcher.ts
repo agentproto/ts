@@ -2,12 +2,50 @@ import { timingSafeEqual } from "node:crypto"
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
+import type { Duplex } from "node:stream"
 
 import type { LauncherSetting } from "../../apps/owner-opening/settings.js"
 import { PUBLIC_BASE_HEADER, resolvePublicBase } from "../../public-origins.js"
+import { rejectUpgrade } from "../http-pty-websocket.js"
 import { readBoundedJson } from "../http-request-body.js"
+import type { RuntimeHttpServerOptions } from "../http-server-options.js"
 import { landingSegments, MAX_OPEN_BODY_BYTES, ownerOpeningFor, type OwnerOpeningHost } from "./owner-opening.js"
 import { HOST_SCOPE_HEADER } from "./shared.js"
+
+export async function prepareOwnerLauncher(
+  opts: RuntimeHttpServerOptions,
+  isDirectLoopback: (req: IncomingMessage) => boolean,
+) {
+  const launcher = await ownerOpeningFor(opts)?.launcherSetting()
+  const launcherConflict = launcher && launcherHostConflict(launcher, [
+    process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN ?? "",
+    ...(opts.tunnels?.list() ?? []).filter(tunnel => tunnel.targetPort === opts.port &&
+      (tunnel.status === "starting" || tunnel.status === "active")).flatMap(tunnel => [
+      tunnel.publicUrl,
+      ...(tunnel.hostname ? [`https://${tunnel.hostname}`] : []),
+      ...(tunnel.hostnames ?? []).map(name => `https://${name}`),
+    ]),
+  ])
+  if (launcherConflict) console.warn("Owner launcher disabled: hostname conflicts with an app interface hostname")
+
+  return {
+    async handleHttp(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+      if (launcher && reachedLauncherHost(launcher, req)) {
+        res.writeHead(421, { "content-type": "application/json", "cache-control": "no-store" })
+        res.end(JSON.stringify({ error: "launcher_host_reserved" }))
+        return true
+      }
+      return handleOwnerLauncher(opts, launcherConflict ? undefined : launcher, req, res, path, isDirectLoopback(req))
+    },
+    rejectUpgrade(req: IncomingMessage, socket: Duplex): boolean {
+      if (launcher && reachedLauncherHost(launcher, req)) {
+        rejectUpgrade(socket, 403, "launcher_host_reserved")
+        return true
+      }
+      return false
+    },
+  }
+}
 
 function hostname(base: string): string | undefined {
   try {
