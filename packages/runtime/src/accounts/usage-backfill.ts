@@ -352,6 +352,43 @@ export function resetUsageJournalBackfillState(): void {
 }
 
 /**
+ * The daemon's wiring for the drain: read the plan from the environment, start
+ * it, and report what it does on the console. It lives here rather than at the
+ * call site because `index.ts` is under a line freeze — and the whole point of
+ * this feature is that boot pays for one timer, not for a block of wiring.
+ * Returns `undefined` when the drain is disabled or this process already runs
+ * one.
+ */
+export function startUsageJournalBackfillInBackground(
+  env: NodeJS.ProcessEnv,
+): UsageBackfillRun | undefined {
+  const plan = usageBackfillOptionsFromEnv(env)
+  if (!plan.enabled) return undefined
+  return startUsageJournalBackfill({
+    chunkSize: plan.chunkSize,
+    pauseMs: plan.pauseMs,
+    initialDelayMs: plan.initialDelayMs,
+    onProgress: info => {
+      if (info.done) {
+        console.log(
+          `[usage-backfill] last chunk: ${info.sessions} session(s), ` +
+            `${info.imported} record(s) added`,
+        )
+      }
+    },
+    onComplete: () =>
+      console.log(
+        "[usage-backfill] journal complete: windowed usage rollups read the journal, not transcripts",
+      ),
+    onError: err =>
+      console.warn(
+        `[usage-backfill] chunk failed, will resume on next start: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      ),
+  })
+}
+
+/**
  * The drain's plan, read from the environment the daemon was started with:
  *
  *  - `AGENTPROTO_USAGE_BACKFILL=off` (or `0`) disables it entirely;

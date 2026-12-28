@@ -229,11 +229,7 @@ import { createAppEventRouter } from "./apps/events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
 import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
 import { setUsageJournalFsync } from "./accounts/usage-journal.js"
-import {
-  startUsageJournalBackfill,
-  usageBackfillOptionsFromEnv,
-  type UsageBackfillRun,
-} from "./accounts/usage-backfill.js"
+import { startUsageJournalBackfillInBackground } from "./accounts/usage-backfill.js"
 import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
 import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
 import {
@@ -1313,12 +1309,6 @@ export {
 export { readUsageSnapshots } from "./accounts/usage-snapshot-log.js"
 export { readUsageGenerations } from "./accounts/usage-generation-log.js"
 export { importUsageJournal, type UsageImportOptions, type UsageImportResult } from "./accounts/usage-import.js"
-export {
-  startUsageJournalBackfill,
-  usageBackfillOptionsFromEnv,
-  type UsageBackfillOptions,
-  type UsageBackfillRun,
-} from "./accounts/usage-backfill.js"
 export { buildSessionReport } from "./sessions/report.js"
 export type {
   SessionReport,
@@ -6361,7 +6351,6 @@ export async function createGateway(
   })
 
   heartbeat.start()
-
   // Idle agent-session reaper (PR-6). Only armed when the knob is on
   // (`idleReapAfterMs > 0`); off by default. Sweeps on a fixed cadence —
   // min(threshold, 60s) so a short threshold still gets a timely sweep and a
@@ -6405,7 +6394,6 @@ export async function createGateway(
     }, intervalMs)
     idleReapTimer.unref?.()
   }
-
   // Automatic periodic `sandbox gc` (no-lost-work plan, item (c)): the CLI
   // command stays operator-driven, but a box whose origin session DIED
   // (error/killed/exited) bills/idles on the provider until someone runs
@@ -6450,7 +6438,6 @@ export async function createGateway(
     })
     console.log(`[sandbox-gc] automatic dead-session box gc every ${sandboxGcIntervalMs}ms`)
   }
-
   // On-disk session retention sweep (session-retention.ts), followed by the
   // adapter-config cache sweep. Deletes terminal
   // session dirs past their age threshold — review lanes after 7 days by
@@ -6524,44 +6511,7 @@ export async function createGateway(
     retentionTimer = setInterval(runRetention, retentionIntervalMs)
     retentionTimer.unref?.()
   }
-
-  // Automatic usage-journal backfill (accounts/usage-backfill.ts). The journal
-  // is what lets a windowed `usage_rollup` answer without re-reading a
-  // transcript per session, but only a COMPLETE import may claim it — so an
-  // install that never ran `agentproto usage import` keeps paying the slow
-  // path forever. This drains it in the background instead. Nothing here
-  // touches the disk before the first tick (10 s after the listener is up, so
-  // `/health` answers first): boot cost is one `setTimeout`. Each tick imports
-  // a small chunk and then pauses; `.backfill-cursor` makes an interrupted
-  // pass resumable and `.backfill.lock` keeps a single instance. The manual
-  // command still works for whoever wants it done now.
-  // AGENTPROTO_USAGE_BACKFILL=off (or 0/false) disables it.
-  const usageBackfillPlan = usageBackfillOptionsFromEnv(process.env)
-  let usageBackfill: UsageBackfillRun | null = null
-  if (usageBackfillPlan.enabled) {
-    usageBackfill = startUsageJournalBackfill({
-      chunkSize: usageBackfillPlan.chunkSize,
-      pauseMs: usageBackfillPlan.pauseMs,
-      initialDelayMs: usageBackfillPlan.initialDelayMs,
-      onProgress: info => {
-        if (info.done) {
-          console.log(
-            `[usage-backfill] last chunk: ${info.sessions} session(s), ` +
-              `${info.imported} record(s) added`,
-          )
-        }
-      },
-      onComplete: () =>
-        console.log(
-          "[usage-backfill] journal complete: windowed usage rollups read the journal, not transcripts",
-        ),
-      onError: err =>
-        console.warn(
-          `[usage-backfill] chunk failed, will resume on next start: ` +
-            `${err instanceof Error ? err.message : String(err)}`,
-        ),
-    }) ?? null
-  }
+  const usageBackfill = startUsageJournalBackfillInBackground(process.env)
 
   // Crash-detect sweep (crash-detect PR-1). DEFAULT ON — armed whenever
   // `crashDetectIntervalMs > 0`, which it is unless a caller explicitly
@@ -6882,8 +6832,6 @@ export async function createGateway(
       if (idleReapTimer) clearInterval(idleReapTimer)
       // Stop the automatic dead-session-box gc sweep (no-lost-work plan).
       sandboxGcTimer?.stop()
-      // Drop the usage-journal backfill: the cursor on disk is the resume
-      // point, so a chunk interrupted here is redone by the next start.
       usageBackfill?.stop()
       if (retentionBootTimer) clearTimeout(retentionBootTimer)
       if (retentionTimer) clearInterval(retentionTimer)
