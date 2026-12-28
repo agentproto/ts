@@ -187,9 +187,11 @@ describe("mcp login / logout", () => {
         login: loginMcpOAuth,
         onAuthorizationUrl: async url => {
           // Stand-in for Jeremy's click: follow the consent URL exactly
-          // like a browser would (authorize → 302 → loopback callback).
+          // like a browser would (authorize → 302 → loopback callback). The
+          // callback page only answers after the code exchange, so don't
+          // await it before the login proceeds.
           const r = await fetch(url, { redirect: "manual" })
-          await fetch(r.headers.get("location")!)
+          void fetch(r.headers.get("location")!).catch(() => {})
         },
         verify: async entry => {
           // Mirrors the production `verify` in ../commands/mcp.ts: must

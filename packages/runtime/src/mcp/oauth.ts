@@ -19,7 +19,7 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { createServer, type Server } from "node:http"
+import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
 import type {
@@ -480,9 +480,12 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     refusal = undefined
     const second = await auth(provider, { ...authOpts, authorizationCode: code })
     if (second !== "AUTHORIZED") throw new Error("oauth: authorization code exchange did not complete")
-    return await grantedOf(provider)
+    const granted = await grantedOf(provider)
+    // The browser page says "received" only once the code exchange succeeded.
+    await callback.complete({ ok: true })
+    return granted
   } catch (error) {
-    throw describeLoginFailure(error, {
+    const described = describeLoginFailure(error, {
       redirectUrl: callback.redirectUrl,
       ...(opts.clientId ? { clientId: opts.clientId } : {}),
       ...(opts.clientMetadataUrl
@@ -490,6 +493,8 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
         : { metadataUrl: DEFAULT_CLIENT_METADATA_URL }),
       ...(refusal ? { refusal } : {}),
     })
+    await callback.complete({ ok: false, message: described.message })
+    throw described
   } finally {
     callback.close()
   }
@@ -555,15 +560,29 @@ async function grantedOf(provider: McpOAuthProvider): Promise<McpOAuthLoginResul
   return scope ? { grantedScope: scope } : {}
 }
 
+type CallbackOutcome = { ok: true } | { ok: false; message: string }
+
 interface CallbackListener {
   redirectUrl: string
   /** Settles on the first valid callback; rejects on denial or timeout. */
   result: Promise<{ code: string; state: string }>
+  /** Finish the browser response of the accepted callback (a no-op when the
+   *  code came from the manual paste path or the connection is gone). */
+  complete(outcome: CallbackOutcome): Promise<void>
   close(): void
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(
+    /[&<>"']/g,
+    ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!
+  )
+}
+
 /** The listener (and its result promise) exist before the consent URL is
- *  shown, so a fast callback can never race ahead of the waiter. */
+ *  shown, so a fast callback can never race ahead of the waiter. The URL is
+ *  single-use (later callbacks get 410) and time-bound (closed on timeout),
+ *  and the browser only gets its final page after the code exchange result. */
 async function listenForCallback(
   timeoutMs: number,
   stateOk: (state: string) => Promise<boolean>,
@@ -574,6 +593,8 @@ async function listenForCallback(
     settle = { resolve, reject }
   })
   result.catch(() => {})
+  let used = false
+  let pendingResponse: ServerResponse | undefined
   const timer = setTimeout(
     () => settle.reject(new Error(`oauth: no authorization response within ${Math.round(timeoutMs / 1000)}s`)),
     timeoutMs
@@ -584,26 +605,44 @@ async function listenForCallback(
       res.writeHead(404).end()
       return
     }
+    if (used) {
+      res
+        .writeHead(410, { "content-type": "text/plain; charset=utf-8" })
+        .end("callback already used")
+      return
+    }
     void (async () => {
       const q = url.searchParams
       const error = q.get("error")
       if (error) {
+        used = true
         settle.reject(
           new McpOAuthAuthorizationDeniedError(error, q.get("error_description") ?? undefined)
         )
-        res.writeHead(400, { "content-type": "text/plain" }).end("authorization denied")
+        res
+          .writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+          .end("authorization denied")
         return
       }
       const code = q.get("code")
       const state = q.get("state")
       if (!code || !state || !(await stateOk(state))) {
-        res.writeHead(400, { "content-type": "text/plain" }).end("invalid authorization response")
+        res
+          .writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+          .end("invalid authorization response")
         return
       }
+      // Re-check after the async state validation: two concurrent callbacks
+      // must not both be accepted.
+      if (used) {
+        res
+          .writeHead(410, { "content-type": "text/plain; charset=utf-8" })
+          .end("callback already used")
+        return
+      }
+      used = true
+      pendingResponse = res
       settle.resolve({ code, state })
-      res
-        .writeHead(200, { "content-type": "text/html; charset=utf-8" })
-        .end("<p>agentproto: authorization received. You can close this tab.</p>")
     })()
   })
   await new Promise<void>((resolve, reject) => {
@@ -627,8 +666,29 @@ async function listenForCallback(
   return {
     redirectUrl: `http://127.0.0.1:${port}/callback`,
     result,
+    async complete(outcome) {
+      const res = pendingResponse
+      pendingResponse = undefined
+      if (!res || res.destroyed) return
+      const body = outcome.ok
+        ? "<p>agentproto: authorization received. You can close this tab.</p>"
+        : `<p>agentproto: authorization failed — ${escapeHtml(outcome.message)}</p>`
+      res.writeHead(outcome.ok ? 200 : 400, { "content-type": "text/html; charset=utf-8" })
+      await new Promise<void>(resolve => {
+        let done = false
+        const finish = (): void => {
+          if (done) return
+          done = true
+          resolve()
+        }
+        res.once("close", finish)
+        res.end(body, finish)
+      })
+    },
     close() {
       clearTimeout(timer)
+      if (pendingResponse && !pendingResponse.destroyed) pendingResponse.destroy()
+      pendingResponse = undefined
       server.close()
       server.closeAllConnections?.()
     },

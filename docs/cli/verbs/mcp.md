@@ -125,11 +125,12 @@ client registration. `login` runs the whole consent:
 1. discovers the server and resolves the client (pre-registered, metadata
    document, or dynamic registration);
 2. prints the authorization URL and the requested scopes, then waits on a
-   one-shot `127.0.0.1` loopback listener (opens a browser unless
+   single-use, time-bound `127.0.0.1` loopback listener (opens a browser unless
    `--no-open`; it prefers port `33418` — the port listed in `agentproto`'s
    metadata document — and falls back to an ephemeral port if that is busy);
 3. stores the client + tokens as **one OS-keychain item per import** — never
-   in `imported-mcps.json`;
+   in `imported-mcps.json`; the browser page reports success only after the
+   authorization-code exchange succeeds, and shows the error if it fails;
 4. verifies with `tools/list`, and only then records
    `auth: { type: "oauth" }` on the import.
 

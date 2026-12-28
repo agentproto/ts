@@ -38,6 +38,8 @@ interface FakeOAuthOptions {
   refuseClient?: "authorize" | "token"
   /** Expected client_id on authorize/token requests, enforced by the fake AS. */
   expectedClientId?: string
+  /** Delay the token endpoint response to observe in-flight browser waits. */
+  tokenDelayMs?: number
 }
 
 interface FakeOAuthServer {
@@ -146,6 +148,7 @@ async function startFakeOAuthMcp(opts: FakeOAuthOptions = {}): Promise<FakeOAuth
     }
     if (u.pathname === "/token" && req.method === "POST") {
       const form = new URLSearchParams(await body(req))
+      if (opts.tokenDelayMs) await new Promise(r => setTimeout(r, opts.tokenDelayMs))
       const grant = form.get("grant_type") ?? ""
       state.tokenGrants.push(grant)
       state.tokenClientIds.push(form.get("client_id"))
@@ -232,10 +235,12 @@ function memoryIO(): McpOAuthSecretIO & { data: Map<string, string> } {
   }
 }
 
-/** Follow the consent URL like a browser: authorize → 302 → loopback callback. */
+/** Follow the consent URL like a browser: authorize → 302 → loopback callback.
+ *  The callback response is only sent after the code exchange, so it must not
+ *  be awaited here (this runs before the login proceeds to the exchange). */
 const approve = async (url: URL): Promise<void> => {
   const r = await fetch(url, { redirect: "manual" })
-  await fetch(r.headers.get("location")!)
+  void fetch(r.headers.get("location")!).catch(() => {})
 }
 
 function entryFor(server: FakeOAuthServer, over: Partial<ImportedMcpEntry> = {}): ImportedMcpEntry {
@@ -345,7 +350,7 @@ describe("generic OAuth for imported MCPs", () => {
         const bad = new URL(good)
         bad.searchParams.set("state", "forged")
         wrongStatus = (await fetch(bad)).status
-        await fetch(good)
+        void fetch(good).catch(() => {})
       },
     })
     expect(wrongStatus).toBe(400)
@@ -556,6 +561,101 @@ describe("generic OAuth for imported MCPs", () => {
     expect(err.message).toContain(DEFAULT_CLIENT_METADATA_URL)
     expect(err.message).not.toMatch(/Existing OAuth client information is required/)
     expect(err.message).toMatch(/--client-id/)
+  })
+
+  it("shows 'received' on the browser page only after the code exchange succeeds", async () => {
+    await useServer({
+      clientMetadataDocumentSupported: true,
+      registration: false,
+      tokenDelayMs: 120,
+    })
+    let callbackResponse: Promise<Response> | undefined
+    let callbackSettled = false
+    await login(undefined, {
+      onAuthorizationUrl: async url => {
+        const r = await fetch(url, { redirect: "manual" })
+        callbackResponse = fetch(r.headers.get("location")!).then(res => {
+          callbackSettled = true
+          return res
+        })
+        // The callback reached the listener while the token exchange is still
+        // pending: the browser page must not have said "received" yet.
+        await new Promise(resolve => setTimeout(resolve, 40))
+        expect(callbackSettled).toBe(false)
+      },
+    })
+    const res = await callbackResponse!
+    expect(res.status).toBe(200)
+    expect(await res.text()).toContain("authorization received")
+  })
+
+  it("shows a clear error page (and no 'received') when the code exchange is refused", async () => {
+    await useServer({
+      clientMetadataDocumentSupported: true,
+      registration: false,
+      refuseClient: "token",
+    })
+    let callbackResponse: Promise<Response> | undefined
+    const err = await login(undefined, {
+      onAuthorizationUrl: async url => {
+        const r = await fetch(url, { redirect: "manual" })
+        callbackResponse = fetch(r.headers.get("location")!)
+      },
+    }).then(
+      () => {
+        throw new Error("expected login to be refused")
+      },
+      (e: Error) => e
+    )
+    expect(err.message).toMatch(/refused the client/)
+    const res = await callbackResponse!
+    expect(res.status).toBe(400)
+    const html = await res.text()
+    expect(html).toContain("authorization failed")
+    expect(html).toContain("invalid_client")
+    expect(html).not.toContain("authorization received")
+  })
+
+  it("accepts only one callback on the loopback URL (single-use)", async () => {
+    await useServer({ clientMetadataDocumentSupported: true, registration: false })
+    let firstResponse: Promise<Response> | undefined
+    let secondResponse: Promise<Response> | undefined
+    await login(undefined, {
+      onAuthorizationUrl: async url => {
+        const r = await fetch(url, { redirect: "manual" })
+        const callback = r.headers.get("location")!
+        firstResponse = fetch(callback)
+        // Let the first callback be accepted and stay pending for its response.
+        await new Promise(resolve => setTimeout(resolve, 30))
+        secondResponse = fetch(callback)
+      },
+    })
+    const first = await firstResponse!
+    const second = await secondResponse!
+    expect(first.status).toBe(200)
+    expect(await first.text()).toContain("authorization received")
+    expect(second.status).toBe(410)
+    expect(await second.text()).toContain("already used")
+  })
+
+  it("closes the loopback listener at the timeout so a late callback cannot arrive", async () => {
+    await useServer({ clientMetadataDocumentSupported: true, registration: false })
+    let callbackUrl: URL | undefined
+    const err = await login(undefined, {
+      timeoutMs: 200,
+      onAuthorizationUrl: async url => {
+        const r = await fetch(url, { redirect: "manual" })
+        callbackUrl = new URL(r.headers.get("location")!)
+      },
+    }).then(
+      () => {
+        throw new Error("expected login to time out")
+      },
+      (e: Error) => e
+    )
+    expect(err.message).toMatch(/no authorization response within/)
+    await expect(fetch(callbackUrl!)).rejects.toThrow()
+    expect(server.tokenGrants).toEqual([])
   })
 
   it("refreshes the token after a restart using the stored metadata-document client_id", async () => {
