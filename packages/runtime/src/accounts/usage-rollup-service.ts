@@ -257,8 +257,9 @@ async function collectJournalSessionSnapshots(
  * and every mirrored counter is projected) AND the journal provably holds the
  * session from its first snapshot. Two ways to be sure of the latter:
  *
- *  - a record at or before the window start: the reducer's baseline is in hand,
- *    and older snapshots cannot change a cumulative delta; or
+ *  - a record STRICTLY before the window start: the reducer's baseline is the
+ *    last snapshot with `ts < windowStart` and a snapshot AT the start is the
+ *    first in-window one, so equality would leave it no baseline; or
  *  - the session STARTED at or after the journal's oldest record: it did not
  *    exist when the journal was already recording, so its first snapshot was
  *    mirrored like every later one.

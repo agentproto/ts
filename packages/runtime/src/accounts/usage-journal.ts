@@ -414,10 +414,15 @@ function fsyncParentDirectory(filePath: string): void {
  * decimals is readable but truncates (`toFixed(12)` turns
  * `0.12139080000000001` into `0.1213908`). So: the smallest `d` for which
  * `Number(value.toFixed(d)) === value`, searched from 0 up. Every double has one
- * within 17 decimals; past 20 (`decimalString`'s cap) there is nothing readable
- * left to try, so the shortest exact form wins even if it is exponential. A
- * value that is not a finite number is OMITTED rather than written as
- * `NaN`/`Infinity`.
+ * within 17 decimals, and the search stops at 20: `toFixed` accepts up to 100,
+ * so past 20 it only spends time.
+ *
+ * Neither fallback spells a number exponentially. At or above `1e21` the value
+ * is an integer by definition, so its exact `BigInt` digits are written (`1e21`
+ * becomes `1000000000000000000000.0`). Below `1e-20` no decimal form reads back
+ * as that double, and the amount is written as a plain `0.0` rather than as
+ * `1e-21` — it is under the smallest unit any account can bill. A value that is
+ * not a finite number is OMITTED rather than written as `NaN`/`Infinity`.
  */
 function decimalString(value: number): string | undefined {
   if (!Number.isFinite(value)) return undefined

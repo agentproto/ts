@@ -57,8 +57,9 @@ export interface UsageImportResult {
   invalid: number
   /** Appends that failed (also counted by the journal health). */
   failed: number
-  /** Transcripts that could NOT be read (missing is not unreadable). Any of one
-   *  means the pass cannot prove the journal complete. */
+  /** Sources the pass could not read: a transcript (missing is not unreadable),
+   *  or the sessions directory itself when it could not even be listed. Any one
+   *  of them means the pass cannot prove the journal complete. */
   unreadable: number
   /** Snapshot lines the rollup counts and the journal could not represent (no
    *  integer `seq`, unparseable `ts`), so this pass could not journal them. */
@@ -187,11 +188,6 @@ async function readExistingEventIds(dir: string): Promise<Set<string>> {
   return ids
 }
 
-/**
- * Walk every session transcript under `transcriptBaseDir` and append the
- * `usage_snapshot` lines not yet in the journal. Replayable: a second run
- * appends nothing. Never modifies a transcript or an existing journal line.
- */
 /** Everything one import pass shares between transcripts. */
 interface ImportPass {
   transcriptBaseDir: string
@@ -337,16 +333,24 @@ async function importSessionTranscript(pass: ImportPass, sessionId: string): Pro
 }
 
 /**
- * Backfill the journal from every transcript, in one pass. The chunked
- * background driver (`usage-backfill.ts`) does the same work in slices and
- * resumes across restarts; this one stays the manual, all-at-once form behind
- * `agentproto usage import`.
+ * Walk every session transcript under `transcriptBaseDir` and append the
+ * `usage_snapshot` lines not yet in the journal. Replayable: a second run
+ * appends nothing. Never modifies a transcript or an existing journal line. A
+ * pass that ends clean stamps `usage/.complete-through`; any other outcome
+ * retracts it.
+ *
+ * A chunked caller (the background drain in `usage-backfill.ts`) does the same
+ * work in slices with the same accounting; this stays the all-at-once form
+ * behind `agentproto usage import`.
  */
 export async function importUsageJournal(opts?: UsageImportOptions): Promise<UsageImportResult> {
   const transcriptBaseDir = opts?.transcriptBaseDir ?? defaultTranscriptBaseDir()
-  const pass = await openPass(transcriptBaseDir, opts?.writtenAt ?? new Date().toISOString())
+  let pass: ImportPass
   let clean = true
   try {
+    // Inside the try like everything else: a pass that cannot even read the
+    // journal's existing ids has proved nothing, so the claim goes too.
+    pass = await openPass(transcriptBaseDir, opts?.writtenAt ?? new Date().toISOString())
     const sessionIds = await listImportableSessions(transcriptBaseDir)
     if (sessionIds === undefined) {
       // The store could not be listed: this pass cannot prove anything.

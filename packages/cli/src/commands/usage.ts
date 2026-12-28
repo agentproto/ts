@@ -169,7 +169,9 @@ async function runImport(argv: readonly string[]): Promise<number> {
       // not one, and that rollups keep reading transcripts.
       process.stdout.write(
         `usage import: not marked complete — ` +
-          `${result.unreadable} transcript(s) unreadable, ` +
+          // "source" covers both a transcript that could not be read and a
+          // sessions directory that could not even be listed.
+          `${result.unreadable} transcript source(s) unreadable, ` +
           `${result.diverged} snapshot(s) the journal cannot represent\n`,
       )
     }
