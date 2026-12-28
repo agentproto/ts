@@ -188,10 +188,15 @@ tools:
     }
   })
 
-  it("renvoie { error: 'agent_not_found' } quand l'AGENT.md est absent", async () => {
+  it("renvoie { error: 'agent_not_found' } quand l'AGENT.md est absent, avec les chemins cherchés et les agents présents", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "agentproto-e2e-inspect-"))
     let client: Client | undefined
     try {
+      await mkdir(join(workspace, ".agents", "writer"), { recursive: true })
+      await writeFile(
+        join(workspace, ".agents", "writer", "AGENT.md"),
+        `---\nschema: agent/v1\nid: writer\ndescription: Test writer agent\nmodel: m\n---\n`,
+      )
       const { server } = await createMcpServer({
         specs: [toolSpec, driverSpec],
         workspace,
@@ -206,6 +211,10 @@ tools:
       // avec isError:true et { error, message } dans le texte JSON.
       expect(result.error).toBe("agent_not_found")
       expect(typeof result.message).toBe("string")
+      expect(result.message).toContain(join(workspace, ".agents", "ghost", "AGENT.md"))
+      expect(result.message).toContain(join(workspace, ".agentproto", "agents", "ghost", "AGENT.md"))
+      expect(result.message).toContain("Available agents: writer")
+      expect(result.availableAgents).toEqual(["writer"])
     } finally {
       await client?.close()
       rmSync(workspace, { recursive: true, force: true })

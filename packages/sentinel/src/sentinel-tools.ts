@@ -498,7 +498,16 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
       subject: z.string().optional().describe("Raw subject: \"github:owner/repo#42\" or \"session:sess_x\". Mutually exclusive with prUrl."),
       prUrl: z.string().optional().describe("https://github.com/owner/repo/pull/N — sugar for subject+types+until."),
       sessionId: z.string().optional().describe("Delivery target session. Defaults to the caller."),
-      types: z.array(z.string()).optional().describe("Type globs. Defaults to the provider's defaults."),
+      types: z
+        .array(z.string())
+        .optional()
+        .describe(
+          "Event type globs; defaults to the provider's defaults. A `session:` subject accepts only " +
+            "`session.turn.ended`, `session.awaiting_input` and `session.exited` — any other value is " +
+            "refused with `unknown_types`. A `github:` subject accepts `github.<event>.<action>` names " +
+            "documented for the provider (for example `github.pull_request.closed`, " +
+            "`github.check_suite.completed`); an unknown type is refused and nothing is created.",
+        ),
       urgency: urgencyField.optional().describe("Inbox delivery urgency. Default \"next-turn\"."),
       until: untilField.optional().describe("Lifetime. Default \"subject_terminal\" (prUrl / session subject), else \"never\"."),
       batchMs: z.number().int().min(0).optional().describe("Coalesce a burst into ONE message after this many ms. Default 0."),

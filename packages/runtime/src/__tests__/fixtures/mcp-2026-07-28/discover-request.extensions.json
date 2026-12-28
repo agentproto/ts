@@ -9,6 +9,7 @@
       "surface": "gateway",
       "title": "discover announces the Tasks and Skills extensions and the resources capability",
       "capability": "client: extensions.io.modelcontextprotocol/tasks",
+      "given": "skills",
       "expect": {
         "httpStatus": 200,
         "resultType": "complete",

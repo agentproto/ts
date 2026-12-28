@@ -290,6 +290,7 @@ describe("skill_get", () => {
     expect((unknown as { isError?: boolean }).isError).toBe(true)
     const text = (r: unknown) => (r as { content: Array<{ text: string }> }).content[0]!.text
     expect(text(refused).replace("ap-open", "X")).toBe(text(unknown).replace("ap-ghost", "X"))
+    expect(text(unknown)).toContain("skill_imported_list")
 
     await close()
   })

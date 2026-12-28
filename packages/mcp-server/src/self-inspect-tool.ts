@@ -16,6 +16,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { join } from "node:path"
+import { access, readdir } from "node:fs/promises"
 import { agentVerbs } from "@agentproto/agent"
 import { toolVerbs } from "@agentproto/tool"
 import { routineVerbs } from "@agentproto/routine"
@@ -113,6 +114,32 @@ export async function summarizeRoutineRef(
   return { id: JSON.stringify(raw), description: "(unknown ref shape)" }
 }
 
+/** Agent ids that have an AGENT.md in either supported workspace directory. */
+async function discoverAgentIds(workspace: string): Promise<string[]> {
+  const ids = new Set<string>()
+  for (const dir of [
+    join(workspace, ".agents"),
+    join(workspace, ".agentproto", "agents"),
+  ]) {
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      try {
+        await access(join(dir, entry.name, "AGENT.md"))
+        ids.add(entry.name)
+      } catch {
+        // not an agent folder
+      }
+    }
+  }
+  return [...ids].sort()
+}
+
 /**
  * Core logic, extracted for testability.
  * Throws with `{ error, message }` on `agent_not_found`.
@@ -143,12 +170,17 @@ export async function selfInspect(
     }
   }
   if (!handle || !agentPath) {
+    const availableAgents = await discoverAgentIds(workspace)
+    const listed =
+      availableAgents.length > 0
+        ? `Available agents: ${availableAgents.join(", ")}.`
+        : `No agents are defined yet under ${join(workspace, ".agents")} or ${join(workspace, ".agentproto", "agents")}.`
     const e = new Error(
-      `No AGENT.md found for agent '${agentId}' at any of: ${candidatePaths.join(", ")}. ` +
-        `Ensure an AGENT.md exists at <workspace>/.agents/${agentId}/AGENT.md ` +
-        `or <workspace>/.agentproto/agents/${agentId}/AGENT.md.`,
-    )
-    ;(e as NodeJS.ErrnoException).code = "agent_not_found"
+      `No AGENT.md found for agent '${agentId}'. Looked in: ${candidatePaths.join(", ")}. ` +
+        `${listed} Create <workspace>/.agents/${agentId}/AGENT.md (or use an existing agent id above).`,
+    ) as NodeJS.ErrnoException & { availableAgents?: string[] }
+    e.code = "agent_not_found"
+    e.availableAgents = availableAgents
     throw e
   }
 
@@ -204,11 +236,20 @@ export function registerSelfInspectTool(
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
+        const availableAgents = (err as { availableAgents?: string[] } | null)?.availableAgents
         return {
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify({ error: "agent_not_found", message }, null, 2),
+              text: JSON.stringify(
+                {
+                  error: "agent_not_found",
+                  message,
+                  ...(availableAgents ? { availableAgents } : {}),
+                },
+                null,
+                2,
+              ),
             },
           ],
           isError: true,

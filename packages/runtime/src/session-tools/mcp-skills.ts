@@ -449,6 +449,17 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
         }
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err)
+        if (reason.includes("unknown skill:")) {
+          const present = (await catalog.skillViews().catch(() => [])).map(view => view.frontmatter.name)
+          const hint =
+            present.length > 0
+              ? ` Skills visible here: ${present.join(", ")} (the registry is in skill_imported_list).`
+              : " No imported skill is registered or visible to this caller (see skill_imported_list)."
+          return {
+            content: [{ type: "text", text: `skill_get: ${reason}.${hint}` }],
+            isError: true,
+          }
+        }
         return {
           content: [{ type: "text", text: `skill_get: ${reason}.` }],
           isError: true,

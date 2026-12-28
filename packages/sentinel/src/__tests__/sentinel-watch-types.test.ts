@@ -358,18 +358,35 @@ describe("sentinel_watch MCP tool", () => {
   type Handler = (input: Record<string, unknown>) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>
   function tool(deps: SentinelWatchDeps) {
     let handler: Handler | undefined
-    const server = { tool: (name: string, _d: string, _s: unknown, h: Handler) => void (name === "sentinel_watch" && (handler = h)) } as unknown as McpServer
+    let schema: Record<string, { description?: string }> | undefined
+    const server = {
+      tool: (name: string, _d: string, s: Record<string, { description?: string }>, h: Handler) => {
+        if (name !== "sentinel_watch") return
+        handler = h
+        schema = s
+      },
+    } as unknown as McpServer
     registerSentinelTools(server, {
       store: deps.store,
       runtime: { pollOnce: async () => {} },
       resolveProvider: deps.resolveProvider,
       isSessionAlive: () => true,
     })
-    return async (input: Record<string, unknown>) => {
+    const call = async (input: Record<string, unknown>) => {
       const res = await handler!(input)
       return { isError: res.isError, body: JSON.parse(res.content[0]!.text) as Record<string, unknown> }
     }
+    return Object.assign(call, { schema: () => schema })
   }
+
+  it("names the session provider event types in the types field description", () => {
+    const { deps } = build()
+    const description = tool(deps).schema()?.types?.description ?? ""
+    expect(description).toContain("session.turn.ended")
+    expect(description).toContain("session.awaiting_input")
+    expect(description).toContain("session.exited")
+    expect(description).toContain("unknown_types")
+  })
 
   it("refuses an invented type with ok:false/unknown_types and stores nothing", async () => {
     const { store, deps } = build()

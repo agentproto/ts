@@ -15,7 +15,11 @@ sessions (claude-code, claude-sdk, hermes, codex, …) as first-class processes
 with a turn lifecycle, and also provides a real PTY terminal, one-shot shell
 commands, cron, task boards, completion policies, apps, and workflows.
 
-- The daemon runs on the user's host at `http://127.0.0.1:18790`.
+- The daemon runs on the user's host on its configured port (default 18790).
+  Do not assume 18790: discover the live URL with `agentproto daemon status` or
+  from `~/.agentproto/runtime.json` (`AGENTPROTO_DAEMON_URL` overrides both).
+  Examples in this skill family use `http://127.0.0.1:18790`; replace it with
+  the actual daemon URL when the port differs.
 - When things feel dead, check `daemon_health` (or `GET /health`) FIRST before
   blaming an adapter or a model.
 - Sessions register under a workspace root; the workspace groups sessions,
@@ -43,6 +47,15 @@ commands, cron, task boards, completion policies, apps, and workflows.
 2. Open the grouper — it names the primitive that owns the mechanics.
 3. Open the primitive for tool signatures and recipes.
 4. Playbooks chain several primitives end-to-end when the process is fixed.
+
+The skills named in the routing table and the index below are the other cards
+of the `agentproto-plugin` pack. They exist only where that whole pack is
+installed: if opening one answers "unknown skill" or "not found", install the
+family with `agentproto install skill/agentproto-pack --pack agentproto-plugin`
+(or check `agentproto install skill/agentproto-pack --list`). Until then use
+the daemon's own tools directly — `tool_search` finds a tool, `tool_help`
+documents it, and `list_tunnel_adapters` / `skill_imported_list` show what is
+present — instead of retrying a missing skill.
 
 ## Routing table: goal → where to go
 

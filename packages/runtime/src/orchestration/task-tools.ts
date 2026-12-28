@@ -356,7 +356,14 @@ export function registerTaskTools(
       status: z
         .enum(TASK_STATUSES)
         .optional()
-        .describe("Target status; done→pending reopens."),
+        .describe(
+          "Target status. Allowed moves: pending → in_progress | cancelled; " +
+            "in_progress → pending | done | failed | cancelled | awaiting_approval; " +
+            "awaiting_approval → in_progress | cancelled; done → pending (reopens); " +
+            "failed and cancelled are terminal. pending → done is refused: claim the " +
+            "task first (task_claim or status in_progress), then mark it done. " +
+            "Details: tool_help {name:\"task_update\"}.",
+        ),
       title: z.string().optional().describe("New title (creator/operator)."),
       description: z.string().optional().describe("New description (creator/operator)."),
       blockedBy: jsonTolerant(z.array(z.string()))

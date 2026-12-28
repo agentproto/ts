@@ -12,6 +12,9 @@ import { mkdtemp, mkdir, rm, symlink, writeFile, readFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
@@ -101,8 +104,8 @@ describe("MCP Skills extension on /mcp (modern era)", () => {
       mcpModern: {
         enabled: true,
         extensions: {},
-        decorateServer: server => {
-          if (skillsEnabled) registerServedSkills(server, paths)
+        decorateServer: async server => {
+          if (skillsEnabled) await registerServedSkills(server, paths)
         },
       },
       conversations: { async open() {}, async appendTurn() {}, async read() { return { meta: {} as never, turns: [] } }, async list() { return [] }, pathFor: (id: string) => id },
@@ -316,6 +319,51 @@ describe("skills catalog (unit)", () => {
     work = await mkdtemp(join(tmpdir(), "mcp-skills-unit-"))
     try {
       expect(await createSkillsCatalog(paths()).list({})).toEqual({ skills: [] })
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it("announces no skill-file resource template when no skill is present", async () => {
+    work = await mkdtemp(join(tmpdir(), "mcp-skills-unit-"))
+    try {
+      const server = new McpServer({ name: "empty-skills", version: "0" })
+      await registerServedSkills(server, paths())
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      await server.connect(serverTransport)
+      const client = new Client({ name: "empty-skills-client", version: "0" })
+      await client.connect(clientTransport)
+      try {
+        const caps = client.getServerCapabilities() as { extensions?: Record<string, unknown>; resources?: unknown } | undefined
+        expect(caps?.extensions?.[EXT]).toEqual({})
+        expect(caps?.resources).toBeUndefined()
+      } finally {
+        await client.close()
+        await server.close()
+      }
+    } finally {
+      await cleanup()
+    }
+  })
+
+  it("announces the extension and the skill-file template when a skill is present", async () => {
+    await setup(["open"])
+    try {
+      const server = new McpServer({ name: "one-skill", version: "0" })
+      await registerServedSkills(server, paths())
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      await server.connect(serverTransport)
+      const client = new Client({ name: "one-skill-client", version: "0" })
+      await client.connect(clientTransport)
+      try {
+        const caps = client.getServerCapabilities() as { extensions?: Record<string, unknown> } | undefined
+        expect(caps?.extensions?.[EXT]).toEqual({})
+        const templates = (await client.listResourceTemplates()).resourceTemplates
+        expect(templates.map(t => t.uriTemplate)).toContain("skill://{name}/{+path}")
+      } finally {
+        await client.close()
+        await server.close()
+      }
     } finally {
       await cleanup()
     }

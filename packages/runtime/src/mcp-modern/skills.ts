@@ -410,9 +410,16 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
   }
 }
 
-/** Mount the extension on one per-request server. */
-export function registerServedSkills(server: McpServer, options: SkillsCatalogOptions = {}): SkillsCatalog {
+/**
+ * Mount the extension on one per-request server. The extension itself stays
+ * announced (`skills/list` answers the present skills, possibly none), but the
+ * `skill-file` resource template and the resources capability are announced
+ * only when the caller has at least one servable skill — an empty registry or
+ * a caller hidden from every skill sees no readable `skill://` resource.
+ */
+export async function registerServedSkills(server: McpServer, options: SkillsCatalogOptions = {}): Promise<SkillsCatalog> {
   const catalog = createSkillsCatalog({ ...options, callerFilter: options.callerFilter ?? aip53SkillFilter })
-  registerSkillsMethods(server, catalog)
+  const served = await catalog.skillViews()
+  registerSkillsMethods(server, catalog, { resources: served.length > 0 })
   return catalog
 }

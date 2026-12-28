@@ -273,7 +273,35 @@ export function createVerbs<
     ctx: ResolveContext = {},
   ): Promise<THandle> {
     if ("inline" in block) {
-      return spec.define(block.inline)
+      const inline = block.inline as unknown
+      if (inline === null || typeof inline !== "object" || Array.isArray(inline)) {
+        throw new Error(
+          `${spec.name}.resolve (AIP-${spec.aip}): an inline block must be an object with the ${spec.name} fields, e.g. { inline: { id: "my-${spec.name}", ... } }`,
+        )
+      }
+      const record = inline as Record<string, unknown>
+      const hasIdentity = ["id", "slug", "name"].some((key) => {
+        const value = record[key]
+        return typeof value === "string" && value.trim() !== ""
+      })
+      if (!hasIdentity) {
+        throw new Error(
+          `${spec.name}.resolve (AIP-${spec.aip}): the inline block is missing a valid "id" field. ` +
+            `Pass { inline: { id: "my-${spec.name}", ... } } with the ${spec.name} fields.`,
+        )
+      }
+      try {
+        return spec.define(block.inline)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (/invalid id 'undefined'/.test(message)) {
+          throw new Error(
+            `${spec.name}.resolve (AIP-${spec.aip}): the inline block is missing a valid "id" field. ` +
+              `Pass { inline: { id: "my-${spec.name}", ... } } with the ${spec.name} fields.`,
+          )
+        }
+        throw err
+      }
     }
     if ("file" in block) {
       const baseDir = ctx.baseDir ?? "."
@@ -284,14 +312,15 @@ export function createVerbs<
     if ("ref" in block) {
       if (!ctx.resolveRef) {
         throw new Error(
-          `${spec.name}.resolve (AIP-${spec.aip}): block has \`ref: '${block.ref}'\` but no resolveRef provided in context — registries must inject their own resolver`,
+          `${spec.name}.resolve (AIP-${spec.aip}): cannot resolve { ref: "${block.ref}" } because no registry resolver is available here. ` +
+            `Use { inline: { id: "...", ... } } with the ${spec.name} fields or { file: "path/to/${filename}" } instead.`,
         )
       }
       const resolved = await ctx.resolveRef(block.ref)
       return spec.define(resolved as TParams)
     }
     throw new Error(
-      `${spec.name}.resolve (AIP-${spec.aip}): block must have one of inline | ref | file`,
+      `${spec.name}.resolve (AIP-${spec.aip}): block must have exactly one of inline | ref | file.`,
     )
   }
 

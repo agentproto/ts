@@ -1210,10 +1210,17 @@ export function createTaskLedger(opts: {
     if (wantsStatus && input.status !== undefined) {
       const target = input.status
       if (!ALLOWED_TRANSITIONS[task.status].includes(target)) {
+        const allowed = ALLOWED_TRANSITIONS[task.status]
+        const hint =
+          task.status === "pending"
+            ? ` A task must be claimed first (task_claim, or task_update status in_progress), then moved from in_progress to ${target}.`
+            : ""
         return {
           ok: false,
           conflict: false,
-          error: `invalid transition ${task.status} → ${target}`,
+          error:
+            `invalid transition ${task.status} → ${target}: allowed from ${task.status}: ` +
+            `${allowed.length > 0 ? allowed.join(", ") : "none (terminal status)"}.${hint}`,
         }
       }
       // cancel + reopen are manager verbs.

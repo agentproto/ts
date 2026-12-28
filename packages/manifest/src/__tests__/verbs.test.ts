@@ -172,10 +172,20 @@ describe("createVerbs — resolve (inline | ref | file)", () => {
     }
   })
 
-  it("ref throws without a resolveRef in ctx", async () => {
+  it("inline without an id explains the missing field instead of invalid id 'undefined'", async () => {
     await expect(
-      verbs.resolve({ ref: "@acme/runners/python-3.12" }),
-    ).rejects.toThrow(/no resolveRef provided/)
+      verbs.resolve({ inline: { description: "No identity" } as unknown as FakeParams }),
+    ).rejects.toThrow(/inline block is missing a valid "id" field/)
+    await expect(
+      verbs.resolve({ inline: { description: "No identity" } as unknown as FakeParams }),
+    ).rejects.not.toThrow(/undefined/)
+  })
+
+  it("ref without a resolver explains the alternatives and names the ref", async () => {
+    const failure = verbs.resolve({ ref: "@acme/runners/python-3.12" })
+    await expect(failure).rejects.toThrow(/cannot resolve \{ ref: "@acme\/runners\/python-3\.12" \}/)
+    await expect(failure).rejects.toThrow(/Use \{ inline:/)
+    await expect(failure).rejects.toThrow(/\{ file: "path\/to\/FAKE\.md" \}/)
   })
 
   it("ref dispatches via the ctx.resolveRef registry", async () => {
