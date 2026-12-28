@@ -129,6 +129,41 @@ describe("telegram connect descriptor", () => {
     expect(calls[0]?.url).toContain(TOKEN) // fake URL only; nothing returns it
   })
 
+  it("keeps the long poll open for timeoutMs plus the grace, not just the grace", async () => {
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 60)
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer)
+            reject(new DOMException("Aborted", "AbortError"))
+          },
+          { once: true },
+        )
+      })
+      return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })
+    }) as typeof fetch
+    const descriptor = createTelegramConnectDescriptor({ fetchImpl, requestGraceMs: 20 })
+    expect(await descriptor.poll({ proof: TOKEN, timeoutMs: 100, cursor: "7" })).toEqual({
+      ok: true,
+      updates: [],
+    })
+  })
+
+  it("maps a refused send to send_failed while a refused credential stays proof_refused", async () => {
+    const { fetchImpl } = fakeTelegram({
+      sendMessage: () => ({ status: 400, json: { ok: false, error_code: 400, description: "Bad Request: chat not found" } }),
+      getMe: () => ({ status: 400, json: { ok: false, error_code: 400, description: "Bad Request: invalid token" } }),
+    })
+    const descriptor = createTelegramConnectDescriptor({ fetchImpl })
+    expect(await descriptor.testCard.send({ proof: TOKEN, chatId: "777", testId: "abcdef" })).toEqual({
+      ok: false,
+      error: "send_failed",
+    })
+    expect(await descriptor.verify(TOKEN)).toEqual({ ok: false, error: "proof_refused" })
+  })
+
   it("resumes from the saved cursor and stops on polling conflict", async () => {
     const resumed = fakeTelegram({
       getUpdates: () => ({ json: { ok: true, result: [] } }),

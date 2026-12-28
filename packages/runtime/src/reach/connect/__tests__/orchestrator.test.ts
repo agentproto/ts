@@ -471,11 +471,17 @@ describe("reach connect orchestrator", () => {
     const unreadable = await restarted.orchestrator.listConnections()
     expect(unreadable[0]?.state).toBe("secret_unreadable")
     expect(unreadable[0]?.error).toBe("secret_unreadable")
-    const brokenTest = await restarted.orchestrator.startTest(connectionId)
-    if (!brokenTest.ok) throw new Error("startTest failed")
-    await until(async () => (await restarted.orchestrator.getProgress(brokenTest.id))?.status === "failed")
-    expect((await restarted.orchestrator.getProgress(brokenTest.id))?.error).toBe("secret_unreadable")
+    expect(await restarted.orchestrator.startTest(connectionId)).toEqual({
+      ok: false,
+      error: "secret_unreadable",
+    })
     h.secrets.failRead = false
+    restarted.provider.sendCardFailure = { error: "send_failed" }
+    expect(await restarted.orchestrator.startTest(connectionId)).toEqual({
+      ok: false,
+      error: "send_failed",
+    })
+    restarted.provider.sendCardFailure = undefined
 
     h.secrets.backendId = "unsupported"
     const refused = await restarted.orchestrator.connect({ kind: "fake", proof: "x" })

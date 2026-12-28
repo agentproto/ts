@@ -52,8 +52,8 @@ const PROOF_PROMPTS: Record<string, string> = {
   telegram: "Telegram bot token from @BotFather",
 }
 
-const CONNECT_WAIT_CAP_MS = 10 * 60_000
-const TEST_WAIT_CAP_MS = 5 * 60_000
+const CONNECT_WAIT_CAP_MS = 20 * 60_000
+const TEST_WAIT_CAP_MS = 10 * 60_000
 const POLL_INTERVAL_MS = 500
 const REQUEST_TIMEOUT_MS = 10_000
 
@@ -62,6 +62,7 @@ interface ReachProgress {
   kind?: string
   status: string
   error?: string
+  expiresAt?: string
   connectionId?: string
   bot?: { id: string; username?: string; name?: string }
   test?: { state: string; answer?: string; answeredAt?: string; error?: string }
@@ -141,11 +142,11 @@ async function waitForProgress(
   baseUrl: string,
   token: string | undefined,
   id: string,
-  deadline: number,
+  deadlineOf: () => number,
   onProgress: (progress: ReachProgress) => void,
 ): Promise<ReachProgress | { error: "timeout" }> {
   for (;;) {
-    const remaining = deadline - Date.now()
+    const remaining = deadlineOf() - Date.now()
     if (remaining <= 0) return { error: "timeout" }
     try {
       const progress = await httpGetJson<ReachProgress>(
@@ -162,7 +163,7 @@ async function waitForProgress(
       if (/^HTTP 4\d\d:/.test(message)) throw err
       // Daemon offline or transient error: keep waiting until the deadline.
     }
-    const left = deadline - Date.now()
+    const left = deadlineOf() - Date.now()
     if (left <= 0) return { error: "timeout" }
     await sleep(Math.min(POLL_INTERVAL_MS, left))
   }
@@ -281,17 +282,22 @@ async function runConnect(args: readonly string[]): Promise<number> {
       `This code is a one-time bearer code: keep it private and do not share it. It expires at ${initial.expiresAt}.\n`,
   )
 
+  const startedAt = Date.now()
+  const overallDeadline = startedAt + timeoutMs
   const expires = Date.parse(initial.expiresAt)
-  const deadline = Math.min(
-    Date.now() + timeoutMs,
-    Number.isFinite(expires) ? expires + 5000 : Date.now() + timeoutMs,
-  )
+  let deadline = Math.min(overallDeadline, Number.isFinite(expires) ? expires + 5000 : overallDeadline)
   let announcedPaired = false
   try {
-    const final = await waitForProgress(report.found.url, report.found.token, initial.id, deadline, progress => {
-      if (progress.status === "paired" && !announcedPaired) {
-        announcedPaired = true
-        process.stdout.write("Paired. Press a button on the test card in Telegram.\n")
+    const final = await waitForProgress(report.found.url, report.found.token, initial.id, () => deadline, progress => {
+      if (progress.status === "paired") {
+        // Pairing extends the session to a fresh test window.
+        if (progress.expiresAt && Number.isFinite(Date.parse(progress.expiresAt))) {
+          deadline = Math.min(overallDeadline, Date.parse(progress.expiresAt) + 5000)
+        }
+        if (!announcedPaired) {
+          announcedPaired = true
+          process.stdout.write("Paired. Press a button on the test card in Telegram.\n")
+        }
       }
     })
     if ("error" in final) {
@@ -434,7 +440,7 @@ async function runTest(args: readonly string[]): Promise<number> {
     Number.isFinite(expires) ? expires + 5000 : Date.now() + timeoutMs,
   )
   try {
-    const final = await waitForProgress(report.found.url, report.found.token, started.id, deadline, () => {})
+    const final = await waitForProgress(report.found.url, report.found.token, started.id, () => deadline, () => {})
     if ("error" in final) {
       printProgressFailure(final, "test")
       return 1

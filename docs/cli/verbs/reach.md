@@ -43,8 +43,9 @@ The pairing only accepts messages in a private bot conversation. A callback is
 accepted only from the paired chat and sender, for the active card's test, and
 only once.
 
-`--timeout <seconds>` bounds how long the command waits for the answer (at
-most ten minutes); the wait is bounded even if the daemon goes offline.
+`--timeout <seconds>` bounds how long the command waits for the answer
+(default at most twenty minutes, covering the pairing code window and the
+extended test window); the wait is bounded even if the daemon goes offline.
 
 ## `status` — saved connections
 
@@ -82,7 +83,7 @@ agentproto reach test <connection-id> --json
 Sends a new test card to an already-connected bot without asking for the token
 again. The daemon reads the token from the secret store. A stale button from an
 older card or from before a restart is rejected cleanly. The answer is printed
-when the button is pressed. `--timeout` bounds the wait (at most five minutes).
+when the button is pressed. `--timeout` bounds the wait (at most ten minutes).
 
 ## Errors
 

@@ -205,6 +205,15 @@ describe("agentproto reach", () => {
     expect(err.join("")).toContain("agentproto reach test <id>")
   })
 
+  it("does not claim a test card was sent when the daemon refuses to start the test", async () => {
+    httpPostJson.mockRejectedValue(
+      new Error('HTTP 502: {"error":"send_failed","message":"the test card could not be sent"}'),
+    )
+    expect(await runReach(["test", "rc_1"])).toBe(1)
+    expect(out.join("")).not.toContain("Test card sent")
+    expect(err.join("")).toContain("send_failed")
+  })
+
   it("prints no-daemon errors for status and test", async () => {
     discoverDaemon.mockResolvedValue({ found: null, stale: [] })
     expect(await runReach(["status"])).toBe(2)

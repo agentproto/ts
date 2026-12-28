@@ -946,8 +946,16 @@ export function createReachConnectOrchestrator(
       const conn = findConnection(connectionId)
       if (!conn) return { ok: false as const, error: "not_found" as const }
       const descriptor = descriptorMap.get(conn.kind)
-      const id = newProgressId()
+      if (!descriptor || descriptor.contract !== CONNECT_CONTRACT_VERSION) {
+        return { ok: false as const, error: "internal_error" as const }
+      }
+      const read = await readSecret(conn.secretRef)
+      if (!read.ok) return { ok: false as const, error: read.error }
       const testId = newTestId()
+      const sent = await sendTestCard(descriptor, { proof: read.value, chatId: conn.chatId, testId })
+      if (!sent.ok) return { ok: false as const, error: sent.error }
+
+      const id = newProgressId()
       const createdAt = now()
       const expiresAt = createdAt + testTtlMs
       const session: TestSession = {
@@ -972,37 +980,18 @@ export function createReachConnectOrchestrator(
           prevSession.error = "expired"
         }
       }
-      if (!descriptor || descriptor.contract !== CONNECT_CONTRACT_VERSION) {
-        session.status = "failed"
-        session.error = "internal_error"
-        return { ok: true as const, id, connectionId: conn.id, kind: conn.kind, expiresAt: new Date(expiresAt).toISOString() }
-      }
       const active: ActiveTest = {
         testId,
         connectionId: conn.id,
         chatId: conn.chatId,
         senderId: conn.senderId,
+        ...(sent.messageId !== undefined ? { messageId: sent.messageId } : {}),
         progressId: id,
         startedAt: createdAt,
         expiresAt,
         answered: false,
       }
       activeTests.set(conn.id, active)
-      const read = await readSecret(conn.secretRef)
-      if (!read.ok) {
-        activeTests.delete(conn.id)
-        session.status = "failed"
-        session.error = read.error
-        return { ok: true as const, id, connectionId: conn.id, kind: conn.kind, expiresAt: new Date(expiresAt).toISOString() }
-      }
-      const sent = await sendTestCard(descriptor, { proof: read.value, chatId: conn.chatId, testId })
-      if (!sent.ok) {
-        activeTests.delete(conn.id)
-        session.status = "failed"
-        session.error = sent.error
-      } else if (sent.messageId !== undefined) {
-        active.messageId = sent.messageId
-      }
       return { ok: true as const, id, connectionId: conn.id, kind: conn.kind, expiresAt: new Date(expiresAt).toISOString() }
     })
   }

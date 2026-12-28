@@ -38,7 +38,8 @@ export interface TelegramConnectDescriptorOptions {
   fetchImpl?: typeof fetch
   /** API root, injectable for tests. Default `https://api.telegram.org`. */
   apiBase?: string
-  /** Extra time added to the caller's abort signal for one request. */
+  /** Extra time added to the caller's budget for one request; long polls get
+   *  `timeoutMs + requestGraceMs`, other calls just this budget. */
   requestGraceMs?: number
 }
 
@@ -53,7 +54,7 @@ interface TelegramFailureBody {
   result?: unknown
 }
 
-function mapFailure(status: number, body: TelegramFailureBody): TelegramCallResult {
+function mapFailure(status: number, body: TelegramFailureBody, method: string): TelegramCallResult {
   const errorCode = typeof body.error_code === "number" ? body.error_code : undefined
   const description = typeof body.description === "string" ? body.description.toLowerCase() : ""
   if (status === 409 && description.includes("webhook")) {
@@ -61,6 +62,10 @@ function mapFailure(status: number, body: TelegramFailureBody): TelegramCallResu
   }
   if (status === 409 || errorCode === 409 || description.includes("terminated by other getupdates")) {
     return { ok: false, error: "poll_conflict", retryable: false, aborted: false }
+  }
+  const sendMethod = method === "sendMessage" || method === "answerCallbackQuery"
+  if (sendMethod && (status === 400 || status === 403 || errorCode === 400 || errorCode === 403)) {
+    return { ok: false, error: "send_failed", retryable: false, aborted: false }
   }
   if (status === 401 || status === 403 || status === 404 || status === 400 || errorCode === 401 || errorCode === 403) {
     return { ok: false, error: "proof_refused", retryable: false, aborted: false }
@@ -135,9 +140,10 @@ export function createTelegramConnectDescriptor(opts: TelegramConnectDescriptorO
     method: string,
     body: Record<string, unknown> | undefined,
     signal?: AbortSignal,
+    budgetMs: number = requestGraceMs,
   ): Promise<TelegramCallResult> {
     if (!proof) return { ok: false, error: "proof_refused", retryable: false, aborted: false }
-    const timeout = AbortSignal.timeout(requestGraceMs)
+    const timeout = AbortSignal.timeout(Math.max(1, budgetMs))
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
     let res: Response
     try {
@@ -157,7 +163,7 @@ export function createTelegramConnectDescriptor(opts: TelegramConnectDescriptorO
     } catch {
       json = {}
     }
-    if (!res.ok || json.ok !== true) return mapFailure(res.status, json)
+    if (!res.ok || json.ok !== true) return mapFailure(res.status, json, method)
     return { ok: true, result: json.result }
   }
 
@@ -267,7 +273,13 @@ export function createTelegramConnectDescriptor(opts: TelegramConnectDescriptorO
         allowed_updates: ["message", "callback_query"],
       }
       if (boundary !== undefined && /^-?\d+$/.test(boundary)) body.offset = Number(boundary)
-      const response = await call(request.proof, "getUpdates", body, request.signal)
+      const response = await call(
+        request.proof,
+        "getUpdates",
+        body,
+        request.signal,
+        request.timeoutMs + requestGraceMs,
+      )
       if (!response.ok) {
         if (response.aborted && response.error === "network_error") return { ok: true, updates: [] }
         return { ok: false, error: response.error, ...(response.retryable ? { retryable: true } : {}) }
