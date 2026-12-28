@@ -155,33 +155,109 @@ describe("e2bSandboxProvider.boot", () => {
     const bootWith = async (bootSpec: SandboxSpec) => {
       sandboxCreateMock.mockResolvedValue(fakeSandbox())
       fetchMock.mockResolvedValue({ ok: true }) // daemon already healthy
-      const { e2bSandboxProvider } = await import("../provider.js")
+      const { e2bSandboxProvider, DEFAULT_PAUSED_RETENTION_MS } = await import("../provider.js")
       await e2bSandboxProvider.boot(bootSpec, { env: {} })
-      return sandboxCreateMock.mock.calls[0]?.[1] as Record<string, unknown>
+      return { opts: sandboxCreateMock.mock.calls[0]?.[1] as Record<string, unknown>, DEFAULT_PAUSED_RETENTION_MS }
     }
 
     it("pauses on timeout by default, so a forgotten box keeps its state", async () => {
-      const opts = await bootWith({ provider: "e2b", config: {} })
-      expect(opts.lifecycle).toEqual({ onTimeout: "pause" })
+      const { opts, DEFAULT_PAUSED_RETENTION_MS } = await bootWith({ provider: "e2b", config: {} })
+      expect(opts.lifecycle).toEqual({
+        onTimeout: "pause",
+        // a paused box is kept until it is killed unless it carries a
+        // retention, so every pause boot sets one: 7 days by default
+        pausedRetentionMs: DEFAULT_PAUSED_RETENTION_MS,
+      })
+      expect(DEFAULT_PAUSED_RETENTION_MS).toBe(7 * 24 * 60 * 60_000)
     })
 
     it("still pauses on timeout when the spec declares pause_after_idle", async () => {
-      const opts = await bootWith({ provider: "e2b", config: {}, lifecycle: { pause_after_idle: "idle-120" } })
-      expect(opts.lifecycle).toEqual({ onTimeout: "pause" })
+      const { opts, DEFAULT_PAUSED_RETENTION_MS } = await bootWith({
+        provider: "e2b",
+        config: {},
+        lifecycle: { pause_after_idle: "idle-120" },
+      })
+      expect(opts.lifecycle).toEqual({ onTimeout: "pause", pausedRetentionMs: DEFAULT_PAUSED_RETENTION_MS })
     })
 
     it("lets an explicit config.onTimeout win over the default", async () => {
-      const opts = await bootWith({
+      const { opts } = await bootWith({
         provider: "e2b",
         config: { onTimeout: "kill" },
         lifecycle: { pause_after_idle: "idle-120" },
       })
+      // nothing to retain: a "kill" box never pauses, so no retention is sent
       expect(opts.lifecycle).toEqual({ onTimeout: "kill" })
     })
 
     it("ignores an invalid config.onTimeout and keeps the pause default", async () => {
-      const opts = await bootWith({ provider: "e2b", config: { onTimeout: "explode" } })
-      expect(opts.lifecycle).toEqual({ onTimeout: "pause" })
+      const { opts, DEFAULT_PAUSED_RETENTION_MS } = await bootWith({ provider: "e2b", config: { onTimeout: "explode" } })
+      expect(opts.lifecycle).toEqual({ onTimeout: "pause", pausedRetentionMs: DEFAULT_PAUSED_RETENTION_MS })
+    })
+  })
+
+  describe("paused retention", () => {
+    const bootWith = async (config: Record<string, unknown>) => {
+      sandboxCreateMock.mockResolvedValue(fakeSandbox())
+      fetchMock.mockResolvedValue({ ok: true }) // daemon already healthy
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await e2bSandboxProvider.boot({ provider: "e2b", config }, { env: {} })
+      return sandboxCreateMock.mock.calls[0]?.[1] as { lifecycle?: Record<string, unknown> }
+    }
+
+    it("defaults to 7 days, so a box resumed within the week still has its state", async () => {
+      expect((await bootWith({})).lifecycle).toEqual({
+        onTimeout: "pause",
+        pausedRetentionMs: 7 * 24 * 60 * 60_000,
+      })
+    })
+
+    it("uses config.pausedRetentionMs when set", async () => {
+      expect((await bootWith({ pausedRetentionMs: 24 * 60 * 60_000 })).lifecycle).toEqual({
+        onTimeout: "pause",
+        pausedRetentionMs: 24 * 60 * 60_000,
+      })
+    })
+
+    it("keeps paused boxes indefinitely with config.pausedRetentionMs: null", async () => {
+      // e2b's own default: no retention field at all, so the box stays until
+      // it is killed explicitly
+      expect((await bootWith({ pausedRetentionMs: null })).lifecycle).toEqual({ onTimeout: "pause" })
+    })
+
+    it("accepts e2b's exact bounds, 1 hour and 100 years", async () => {
+      const hour = 60 * 60_000
+      const century = 100 * 365 * 24 * 60 * 60_000
+      expect((await bootWith({ pausedRetentionMs: hour })).lifecycle?.pausedRetentionMs).toBe(hour)
+      sandboxCreateMock.mockClear()
+      expect((await bootWith({ pausedRetentionMs: century })).lifecycle?.pausedRetentionMs).toBe(century)
+    })
+
+    it("sends no retention for a kill box", async () => {
+      const opts = await bootWith({ onTimeout: "kill", pausedRetentionMs: 24 * 60 * 60_000 })
+      expect(opts.lifecycle).toEqual({ onTimeout: "kill" })
+    })
+
+    it.each([
+      ["below 1 hour", 59 * 60_000],
+      ["above 100 years", 100 * 365 * 24 * 60 * 60_000 + 60_000],
+      ["not a whole number of seconds", 90 * 60_000 + 500],
+      ["not finite", Number.POSITIVE_INFINITY],
+    ])("fails the boot on an out-of-bounds retention (%s) instead of retaining forever", async (_label, value) => {
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(e2bSandboxProvider.boot({ provider: "e2b", config: { pausedRetentionMs: value } }, { env: {} })).rejects.toThrow(
+        /config\.pausedRetentionMs/,
+      )
+      // a rejected retention creates nothing: no box to leak
+      expect(sandboxCreateMock).not.toHaveBeenCalled()
+    })
+
+    it("fails the boot on a wrongly typed retention rather than falling back to the default", async () => {
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(
+        e2bSandboxProvider.boot({ provider: "e2b", config: { pausedRetentionMs: "7d" } }, { env: {} }),
+      ).rejects.toThrow(/config\.pausedRetentionMs must be a number of milliseconds or null/)
+      expect(sandboxCreateMock).not.toHaveBeenCalled()
     })
   })
 

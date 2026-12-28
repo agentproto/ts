@@ -139,7 +139,12 @@ box that has been idle this long is reaped, and its box goes with it.
   (override with the provider's `config.onTimeout`). A resumed box's re-armed
   lifetime on `connect()` is tunable with `config.connectTimeoutMs` (default:
   `config.timeoutMs`, then 45 min), so reconnects can get a shorter runway
-  without shortening a fresh boot.
+  without shortening a fresh boot. A paused box is kept until it is killed
+  unless it carries a paused retention, so every `"pause"` boot sets one:
+  `config.pausedRetentionMs` (default 7 days, `null` to keep paused boxes
+  indefinitely, e2b's bounds of 1 hour to 100 years enforced at boot). A box
+  resumed within that window still has its state; a forgotten one is deleted
+  by e2b instead of accumulating.
 - **Never reaped** while busy, awaiting input or a permission decision, blocked
   on a command or sub-agent, running a background task, parent of a live child
   session, archived, or `keepAlive`.

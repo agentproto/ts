@@ -144,6 +144,37 @@ Loopback bind is enough inside the VM — e2b's edge handles forwarding. See
 `SandboxPortExposureUnsupportedError` in `@agentproto/sandbox` for the error
 thrown when calling `exposePort()` on a provider that does not support exposure.
 
+## Paused retention
+
+A box is created with `lifecycle.onTimeout: "pause"`, so a box that outlives
+its `timeoutMs` is parked with its disk and memory intact instead of being
+destroyed. e2b keeps a paused box until it is killed — no TTL of its own — so
+every forgotten box would pile up. This provider therefore also sets the box's
+paused retention on every `"pause"` boot:
+
+```ts
+// default: a paused box is deleted after 7 days paused and unused
+agent_start({ sandbox: { provider: "e2b", config: {} } })
+
+// shorter: an abandoned box goes after a day
+agent_start({ sandbox: { provider: "e2b", config: { pausedRetentionMs: 24 * 60 * 60_000 } } })
+
+// no retention: paused boxes stay until they are killed (e2b's own default)
+agent_start({ sandbox: { provider: "e2b", config: { onTimeout: "pause", pausedRetentionMs: null } } })
+```
+
+- `config.pausedRetentionMs` is in milliseconds, must be a whole number of
+  seconds, and must fall inside e2b's bounds: 1 hour to 100 years. A value
+  outside them fails the boot with the accepted range rather than silently
+  keeping boxes forever.
+- The clock restarts every time a run of the box ends, so a box that is
+  resumed and paused again gets a fresh window.
+- It applies only when the effective `onTimeout` is `"pause"`; a
+  `config.onTimeout: "kill"` box never pauses and sends no retention.
+- `connect()` does not re-set it: the retention is a create-time property that
+  survives a resume (`Sandbox.setPausedRetention` is left to callers who want
+  to change it on an existing box).
+
 ## Notes
 
 - The daemon's own origin allowlist defaults to `localhost:*`; this provider
