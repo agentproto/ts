@@ -15,11 +15,11 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { parseToolManifest, type ToolManifest } from "@agentproto/tool"
 import { parseDriverManifest, type DriverManifest } from "@agentproto/driver/manifest"
+import { normalizeToolId } from "@agentproto/driver"
 import type { CapabilityItem, CatalogDeps, ToolsCatalogBlock } from "./types.js"
 import { redactPaths } from "./redact.js"
 
 const AUTHORING_MARKER = ".authoring.json"
-const SUPPORTED_DRIVER_KINDS: ReadonlySet<string> = new Set(["cli", "http"])
 
 export interface ToolsCatalogResult {
   items: CapabilityItem[]
@@ -38,8 +38,17 @@ interface ToolCandidate {
   appId?: string
 }
 
+interface DriverEntry {
+  id: string
+  folderId: string
+  path: string
+  manifest: DriverManifest
+  /** Normalized, deduplicated tool ids this driver implements. */
+  implements: string[]
+}
+
 interface DriverScan {
-  byTool: Map<string, Array<{ id: string; folderId: string; path: string; manifest: DriverManifest }>>
+  byTool: Map<string, DriverEntry[]>
   invalidByFolder: Map<string, string>
 }
 
@@ -133,11 +142,12 @@ function scanDrivers(baseDir: string): DriverScan {
     if (!existsSync(driverPath)) continue
     try {
       const manifest = parseDriverManifest(readFileSync(driverPath, "utf8"))
-      const entry = { id: manifest.frontmatter.id, folderId, path: driverPath, manifest }
-      for (const impl of manifest.frontmatter.implements) {
-        const list = byTool.get(impl.tool) ?? []
+      const implementsIds = [...new Set(manifest.frontmatter.implements.map(impl => normalizeToolId(impl.tool)))]
+      const entry: DriverEntry = { id: manifest.frontmatter.id, folderId, path: driverPath, manifest, implements: implementsIds }
+      for (const toolId of implementsIds) {
+        const list = byTool.get(toolId) ?? []
         list.push(entry)
-        byTool.set(impl.tool, list)
+        byTool.set(toolId, list)
       }
     } catch (err) {
       invalidByFolder.set(folderId, errorMessage(err))
@@ -155,6 +165,31 @@ function secretNames(manifest: DriverManifest): string[] {
   return Array.isArray(env) ? env.filter((name): name is string => typeof name === "string") : []
 }
 
+function driverSupport(manifest: DriverManifest): { supported: boolean; reason?: string } {
+  const kind = manifest.frontmatter.kind
+  if (kind === "cli") {
+    const cli = (manifest.frontmatter.metadata as { cli?: unknown } | undefined)?.cli
+    const bin = cli && typeof cli === "object" ? (cli as { bin?: unknown }).bin : undefined
+    if (typeof bin !== "string" || bin.trim() === "") {
+      return { supported: false, reason: "driver kind 'cli' has no metadata.cli.bin" }
+    }
+    return { supported: true }
+  }
+  if (kind === "http") {
+    const http = (manifest.frontmatter.metadata as { http?: unknown } | undefined)?.http
+    const meta = http && typeof http === "object" ? (http as { baseUrl?: unknown; base_url?: unknown }) : undefined
+    const base = meta?.baseUrl ?? meta?.base_url
+    if (typeof base !== "string" || base.trim() === "") {
+      return { supported: false, reason: "driver kind 'http' has no metadata.http.baseUrl" }
+    }
+    return { supported: true }
+  }
+  return {
+    supported: false,
+    reason: `driver kind '${kind}' is not executable by this host (only cli and http drivers execute)`,
+  }
+}
+
 function approvalOf(frontmatter: ToolManifest["frontmatter"]): string {
   if (frontmatter.approval !== undefined) return frontmatter.approval
   return (frontmatter.mutates?.length ?? 0) > 0 ? "on-mutate" : "auto"
@@ -166,6 +201,8 @@ function toolKey(provenance: Provenance, id: string, appId?: string): string {
   return `tool:workspace:${encodeURIComponent(id)}`
 }
 
+/** Opaque identifier for a paired driver. Drivers are a detail of tool items
+ *  (no separate catalogue items), so this key resolves to no `items[].key`. */
 function driverKey(provenance: Provenance, driverId: string, appId?: string): string {
   const owner = provenance === "app" ? (appId ?? "") : provenance === "created" ? "created" : "workspace"
   return `driver:${encodeURIComponent(owner)}:${encodeURIComponent(driverId)}`
@@ -253,11 +290,15 @@ export function buildToolsCatalog(deps: Pick<CatalogDeps, "appRegistry" | "works
       itemErrors.push(toolError)
     } else if (toolManifest !== undefined) {
       const id = toolManifest.frontmatter.id
+      const normalizedId = normalizeToolId(id)
       const drivers = driversFor(candidate.baseDir)
-      const candidates = drivers.byTool.get(id) ?? []
+      const candidates = drivers.byTool.get(normalizedId) ?? []
       const driver = candidates[0]
       if (!driver) {
-        const invalid = drivers.invalidByFolder.get(candidate.id) ?? drivers.invalidByFolder.get(id)
+        const invalid =
+          drivers.invalidByFolder.get(candidate.id) ??
+          drivers.invalidByFolder.get(id) ??
+          drivers.invalidByFolder.get(normalizedId)
         const reason =
           invalid !== undefined
             ? redactPaths(`driver '${candidate.id}' could not be parsed: ${invalid}`, full, [
@@ -273,7 +314,7 @@ export function buildToolsCatalog(deps: Pick<CatalogDeps, "appRegistry" | "works
       } else {
         const fm = driver.manifest.frontmatter
         const kind = fm.kind
-        const supported = SUPPORTED_DRIVER_KINDS.has(kind)
+        const support = driverSupport(driver.manifest)
         const secrets = secretNames(driver.manifest)
         driverKind = kind
         driverKeyValue = driverKey(provenance, driver.id, candidate.appId)
@@ -281,14 +322,15 @@ export function buildToolsCatalog(deps: Pick<CatalogDeps, "appRegistry" | "works
         driverDetail = {
           id: driver.id,
           kind,
-          supported,
-          implements: fm.implements.map(entry => entry.tool),
+          supported: support.supported,
+          implements: driver.implements,
           secretNames: secrets,
         }
-        if (!supported) {
-          warning = `driver kind '${kind}' is not executable by this host (only cli and http drivers execute)`
+        if (!support.supported) {
+          warning = support.reason
           statusState = "error"
           statusReason = warning
+          if (warning !== undefined) itemErrors.push(warning)
         }
       }
     }

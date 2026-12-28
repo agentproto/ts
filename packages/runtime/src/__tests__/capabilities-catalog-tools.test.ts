@@ -124,6 +124,11 @@ beforeEach(() => {
   write(join(ws, ".agentproto/tools/bad-driver/.authoring.json"), marker())
   write(join(ws, ".agentproto/drivers/bad-driver/DRIVER.md"), "not a driver manifest")
 
+  // cli driver without metadata.cli.bin is not supported/executable.
+  write(join(ws, ".agentproto/tools/no-bin/TOOL.md"), toolDoc("no-bin"))
+  write(join(ws, ".agentproto/tools/no-bin/.authoring.json"), marker())
+  write(join(ws, ".agentproto/drivers/no-bin/DRIVER.md"), driverDoc("no-bin", "no-bin", "cli"))
+
   // Workspace hand-authored tool without a marker -> provenance workspace.
   write(join(ws, ".agentproto/tools/manual/TOOL.md"), toolDoc("manual"))
   write(
@@ -131,11 +136,11 @@ beforeEach(() => {
     driverDoc("manual", "manual", "cli", ["metadata:", "  cli:", "    bin: node", "    argv: [x.js]"]),
   )
 
-  // App tool paired with a driver whose id/folder differ but declares implements.
+  // App tool paired with a driver whose id/folder differ and whose implements uses the documented path form.
   write(join(appDir, ".agentproto/tools/note-search/TOOL.md"), toolDoc("note-search"))
   write(
     join(appDir, ".agentproto/drivers/note-http/DRIVER.md"),
-    driverDoc("note-http", "note-search", "http", [
+    driverDoc("note-http", "./tools/note-search/TOOL.md", "http", [
       "auth:",
       "  state:",
       "    env: [NOTES_KEY]",
@@ -169,8 +174,14 @@ describe("capabilities catalogue — tools and paired drivers", () => {
     const byKey = new Map(catalog.items.map(item => [item.key, item]))
 
     expect(catalog.version).toBe(3)
-    expect(catalog.counts.tool).toBe(7)
-    expect(catalog.blocks.tools.errors?.map(e => e.tool).sort()).toEqual(["bad-driver", "broken", "no-driver"])
+    expect(catalog.counts.tool).toBe(8)
+    expect(catalog.blocks.tools.errors?.map(e => e.tool).sort()).toEqual([
+      "bad-driver",
+      "broken",
+      "mcp-tool",
+      "no-bin",
+      "no-driver",
+    ])
 
     const created = byKey.get("tool:created:count-lines")!
     expect(created).toMatchObject({
@@ -202,6 +213,11 @@ describe("capabilities catalogue — tools and paired drivers", () => {
     const broken = byKey.get("tool:created:broken")!
     expect(broken.status.state).toBe("error")
     expect(broken.details.invalid).toBe(true)
+
+    const noBin = byKey.get("tool:created:no-bin")!
+    expect(noBin.status.state).toBe("error")
+    expect(String(noBin.status.reason)).toContain("metadata.cli.bin")
+    expect(noBin).toMatchObject({ details: { driverKind: "cli", driver: { kind: "cli", supported: false } } })
 
     const badDriver = byKey.get("tool:created:bad-driver")!
     expect(badDriver.status.state).toBe("error")
