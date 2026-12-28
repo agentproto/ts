@@ -216,7 +216,10 @@ describe("inbox + inbox_wait", () => {
     await until(() => parentAgent.sent.length === 1)
     expect(parentAgent.sent[0]).toContain(`<agentproto-inbox unread="1">`)
     expect(parentAgent.sent[0]).toContain(`${sent.messageId} from child ${a.id} (a) [report]`)
-    expect(parentAgent.sent[0]!.endsWith("human: status?")).toBe(true)
+    // The digest is clearly separated and placed AFTER the prompt, not above it.
+    expect(parentAgent.sent[0]!.startsWith("human: status?")).toBe(true)
+    expect(parentAgent.sent[0]).toContain("human: status?\n\n<agentproto-inbox unread=\"1\">")
+    expect(parentAgent.sent[0]!.endsWith("</agentproto-inbox>")).toBe(true)
     parentAgent.finishTurn()
     await until(() => registry.get(parent.id)?.busy === false)
     await registry.enqueuePrompt(parent.id, "human: again", {})

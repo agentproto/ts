@@ -301,7 +301,7 @@ export interface TranscriptWriter extends SessionObserver {
   recordPrompt(
     sessionId: string,
     message: unknown,
-    opts?: { source?: string; system?: string; messages?: readonly SessionMessage[] }
+    opts?: { source?: string; system?: string; messages?: readonly SessionMessage[]; userPrompt?: unknown }
   ): void
   /** Sender-side `session-message-sent` record — see SessionObserver. */
   recordSessionMessageSent(sessionId: string, record: SessionMessageSentRecord): void
@@ -529,21 +529,26 @@ export function createTranscriptWriter(opts?: {
       if (sealed) return
       const state = getState(sessionId)
       flushBuffers(sessionId, state)
+      // `userPrompt` is the caller's own ask when host decorations (the
+      // daemon-attested sender envelope, an inbox digest appended after the
+      // prompt) live in `message`: the adapter still receives `message`, while
+      // the transcript records the ask itself.
+      const subject = opts?.userPrompt !== undefined ? opts.userPrompt : message
       // Content blocks (image/resource) — `opts.system` is only ever set for
       // a plain-string composed prompt (a block-shaped `agent_start` prompt
       // SKIPS preamble composition entirely, see `SpawnAgentSessionInput.
       // prompt`'s doc), so the string-based preamble-stripping below stays
       // string-only and untouched by the block case.
       const blocks: unknown[] | undefined =
-        typeof message === "string" ? undefined : Array.isArray(message) ? message : [message]
+        typeof subject === "string" ? undefined : Array.isArray(subject) ? subject : [subject]
       // Readable text for downstream consumers (session-titler, transcript
       // previews) that just want a string — pulled from `text` blocks only,
       // same convention as `session-title.ts`'s own extraction. Non-text
       // blocks are never stringified into this field; they're recorded
       // structurally below instead (`blocks`/`attachments`).
       const text =
-        typeof message === "string"
-          ? message
+        typeof subject === "string"
+          ? subject
           : (blocks ?? [])
               .filter((b): b is Record<string, unknown> => isRecord(b) && typeof b.text === "string")
               .map(b => b.text as string)
@@ -563,7 +568,7 @@ export function createTranscriptWriter(opts?: {
       // hold, fall back to recording the FULL text rather than producing
       // corrupted output.
       let userText = text
-      if (opts?.system) {
+      if (opts?.system && opts.userPrompt === undefined) {
         if (text.startsWith(opts.system)) {
           userText = text.slice(opts.system.length).replace(/^\n\n/, "")
         } else {

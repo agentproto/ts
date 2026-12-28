@@ -160,11 +160,12 @@ export const agentToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`delivery` (`delivered`, `queued-mid-turn`, `duplicate`, ...), `pending`, `queueId`, and a `hint` when the prompt is parked behind a running turn.",
+        "`delivery` (`delivered`, `queued-mid-turn`, `duplicate`, ...), `pending`, `queueId`, and a `hint` when the prompt is parked behind a running turn. A prompt sent by another session reaches the target wrapped in the daemon-attested `<agentproto-message>` envelope (sender session id, label, relation — the same envelope `message_send` uses), while an operator prompt (UI, CLI, Telegram) stays raw text. A slash command is always sent verbatim with its leading `/`.",
       pitfalls: [
         "Compaction holds prompts until it finishes, even with `interrupt: true` or an expired `deliverWithin`.",
         "Stale operator and parent prompts move ahead of child wakes. The daemon retries opted-in steering on long turns.",
         "A call from another agent session is refused unless the caller owns the target (spawned it), is an ancestor, or is listed in its `allowPromptFrom`.",
+        "An unread `fyi` inbox notice is delivered after the prompt in its own block (and as a `system-prompt` slice), never ahead of the prompt where it could read as the prompt's sender.",
         "Leaving `interrupt` unset uses the daemon default (`defaults.agentPromptInterrupt`, false unless configured).",
       ],
     },
