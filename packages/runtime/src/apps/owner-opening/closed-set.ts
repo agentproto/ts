@@ -232,6 +232,8 @@ export const NOT_OPENED_YET: readonly ClosedEntry[] = group("not opened yet", [
   "app_session_tree",
   // Not opened yet: what they return has not been judged field by field.
   "app_modules", "conversation_read", "session_evidence", "session_usage", "session_context_status", "session_capabilities", "session_queue_list", "agent_sessions_list", "cron_get",
+  // Read WORKFLOW.md definitions (frontmatter, steps, errors that may name a host path): nobody has judged their output for the owner's key yet.
+  "workflow_definition_get", "workflow_definition_list",
 ])
 
 const CLOSED_BY_NAME: ReadonlyMap<string, string> = new Map(CLOSED_HOST_TOOLS.map(e => [e.tool, e.reason]))
