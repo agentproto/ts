@@ -371,10 +371,11 @@ describe("persisted incremental usage_snapshot cache", () => {
     ["corrupted record", (file: string) => {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as {
         version: number
-        entries: Record<string, { records: unknown[] }>
+        entries: Record<string, { fields: string[]; rows: unknown[][] }>
       }
       const firstEntry = Object.values(parsed.entries)[0]!
-      firstEntry.records[0] = { ts: 42, source: "bogus" }
+      // A row with a `ts` the projection rejects: the whole entry is condemned.
+      firstEntry.rows[0]![firstEntry.fields.indexOf("ts")] = 42
       return JSON.stringify(parsed)
     }],
   ])("falls back to a full read when the persisted cache has %s", async (_label, corrupt) => {

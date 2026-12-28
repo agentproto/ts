@@ -27,6 +27,7 @@
  */
 
 import { existsSync, writeFileSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import { join } from "node:path"
 
 import {
@@ -206,6 +207,20 @@ function forgottenPath(id: string, baseDir?: string): string {
 
 export function isForgottenSession(id: string, baseDir?: string): boolean {
   return isSafeSessionDirName(id) && existsSync(forgottenPath(id, baseDir))
+}
+
+/** {@link isForgottenSession} over `fs/promises`, for a caller walking a window
+ *  of thousands of sessions (the usage rollup's disk-only rows): the sync
+ *  version blocks the event loop once per session, the async one joins the
+ *  same bounded pool as the sidecar reads it runs beside. */
+export async function isForgottenSessionAsync(id: string, baseDir?: string): Promise<boolean> {
+  if (!isSafeSessionDirName(id)) return false
+  try {
+    await stat(forgottenPath(id, baseDir))
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Suppress discovery while preserving the transcript for direct file access. */
