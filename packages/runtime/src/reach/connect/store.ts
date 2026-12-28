@@ -14,11 +14,14 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { chmod, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises"
+import { execFileSync } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { chmod, link, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
 import type { ConnectErrorCode } from "@agentproto/reach"
 import { agentprotoHome } from "../../agentproto-home.js"
+import { isPidReused, launchedPid, type PidIdentity } from "../../sessions/pid-identity.js"
 import type { ReachSecretRef } from "./secrets.js"
 
 export interface ReachTestResult {
@@ -40,6 +43,8 @@ export interface ReachConnectionRecord {
   chatId: string
   senderId: string
   secretRef: ReachSecretRef
+  /** Backend that actually stored the secret; reads and deletes target it. */
+  secretBackend?: string
   createdAt: string
   cursor?: string
   recentUpdateIds?: string[]
@@ -49,7 +54,20 @@ export interface ReachConnectionRecord {
 export interface ReachStagingEntry {
   connectionId: string
   secretRef: ReachSecretRef
+  /** Backend that received (or was about to receive) the secret. */
+  backend: string
   createdAt: string
+}
+
+/** Test-only timing hooks for the cross-process lock races. */
+export interface ReachLockTestHooks {
+  beforeLockPublish?: () => Promise<void> | void
+  beforeLockReclaim?: () => Promise<void> | void
+}
+
+export interface ReachConnectionStoreOptions {
+  dir?: string
+  hooks?: ReachLockTestHooks
 }
 
 export interface ReachConnectionStore {
@@ -103,7 +121,8 @@ function isConnectionRecord(value: unknown): value is ReachConnectionRecord {
     typeof value.chatId === "string" &&
     typeof value.senderId === "string" &&
     typeof value.createdAt === "string" &&
-    isSecretRef(value.secretRef)
+    isSecretRef(value.secretRef) &&
+    (value.secretBackend === undefined || typeof value.secretBackend === "string")
   )
 }
 
@@ -112,6 +131,7 @@ function isStagingEntry(value: unknown): value is ReachStagingEntry {
     isRecord(value) &&
     typeof value.connectionId === "string" &&
     typeof value.createdAt === "string" &&
+    typeof value.backend === "string" &&
     isSecretRef(value.secretRef)
   )
 }
@@ -129,7 +149,110 @@ export function defaultReachConnectDir(): string {
   return join(agentprotoHome(), "reach")
 }
 
-export function createFileReachConnectionStore(opts: { dir?: string } = {}): ReachConnectionStore {
+interface LockRecord {
+  pid: number
+  owner: string
+  token?: string
+  startedAt: string
+  processStartedAt?: number
+  pidIdentity?: PidIdentity
+}
+
+type LockRead = { state: "missing" } | { state: "unreadable" } | { state: "ok"; record: LockRecord }
+
+async function processStartTimeMs(pid: number): Promise<number | undefined> {
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+      const close = stat.lastIndexOf(")")
+      if (close < 0) return undefined
+      const fields = stat.slice(close + 2).trim().split(/\s+/)
+      const ticks = Number.parseInt(fields[19] ?? "", 10)
+      const procStat = readFileSync("/proc/stat", "utf8")
+      const btimeLine = procStat.split("\n").find(line => line.startsWith("btime "))
+      const btime = btimeLine ? Number.parseInt(btimeLine.slice(6).trim(), 10) : Number.NaN
+      if (!Number.isFinite(ticks) || !Number.isFinite(btime)) return undefined
+      return btime * 1000 + ticks * 10
+    } catch {
+      // fall through to ps
+    }
+  }
+  try {
+    const out = execFileSync("ps", ["-p", String(pid), "-o", "lstart="], {
+      encoding: "utf8",
+      timeout: 1000,
+      env: { ...process.env, LC_ALL: "C" },
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim()
+    if (!out) return undefined
+    const ms = Date.parse(out)
+    return Number.isFinite(ms) ? ms : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function lockMatches(a: LockRecord, b: LockRecord): boolean {
+  return a.pid === b.pid && a.owner === b.owner && a.startedAt === b.startedAt && a.token === b.token
+}
+
+async function holderIsAlive(record: LockRecord): Promise<boolean> {
+  if (!isPidAlive(record.pid)) return false
+  if (record.pidIdentity && isPidReused(record.pid, record.pidIdentity)) return false
+  const actualStart = await processStartTimeMs(record.pid)
+  if (actualStart !== undefined) {
+    const toleranceMs = 2500
+    if (
+      typeof record.processStartedAt === "number" &&
+      Math.abs(actualStart - record.processStartedAt) > toleranceMs
+    ) {
+      return false
+    }
+    const lockAt = Date.parse(record.startedAt)
+    if (Number.isFinite(lockAt) && lockAt + toleranceMs < actualStart) return false
+  }
+  return true
+}
+
+async function readLockFile(path: string): Promise<LockRead> {
+  let raw: string
+  try {
+    raw = await readFile(path, "utf8")
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing" }
+    return { state: "unreadable" }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw) as unknown
+  } catch {
+    return { state: "unreadable" }
+  }
+  if (!isRecord(parsed)) return { state: "unreadable" }
+  const pid = parsed.pid
+  const owner = parsed.owner
+  const startedAt = parsed.startedAt
+  if (
+    typeof pid !== "number" ||
+    !Number.isInteger(pid) ||
+    pid <= 0 ||
+    typeof owner !== "string" ||
+    typeof startedAt !== "string"
+  ) {
+    return { state: "unreadable" }
+  }
+  const record: LockRecord = {
+    pid,
+    owner,
+    startedAt,
+    ...(typeof parsed.token === "string" ? { token: parsed.token } : {}),
+    ...(typeof parsed.processStartedAt === "number" ? { processStartedAt: parsed.processStartedAt } : {}),
+    ...(isRecord(parsed.pidIdentity) ? { pidIdentity: parsed.pidIdentity as PidIdentity } : {}),
+  }
+  return { state: "ok", record }
+}
+
+export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions = {}): ReachConnectionStore {
   const dir = opts.dir ?? defaultReachConnectDir()
   const connectionsPath = join(dir, REACH_CONNECTIONS_FILE)
   const stagingPath = join(dir, REACH_STAGING_FILE)
@@ -170,6 +293,26 @@ export function createFileReachConnectionStore(opts: { dir?: string } = {}): Rea
     }
   }
 
+  async function createExclusive(path: string, data: string): Promise<boolean> {
+    await ensureDir()
+    const temp = join(dir, `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`)
+    try {
+      await writeFile(temp, data, { encoding: "utf8", mode: 0o600, flag: "wx" })
+      await chmod(temp, 0o600)
+      await opts.hooks?.beforeLockPublish?.()
+      try {
+        await link(temp, path)
+        return true
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") return false
+        throw err
+      }
+    } finally {
+      await unlink(temp).catch(() => undefined)
+    }
+  }
+
+  // --- lock helpers below ---
   return {
     async loadConnections() {
       const data = await readJsonStrict(connectionsPath, "reach connection index")
@@ -203,56 +346,57 @@ export function createFileReachConnectionStore(opts: { dir?: string } = {}): Rea
     },
     async acquireLock(owner) {
       await ensureDir()
-      for (let attempt = 0; attempt < 3; attempt++) {
-        let handle: Awaited<ReturnType<typeof open>>
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const record: LockRecord = {
+          pid: process.pid,
+          owner,
+          token: randomBytes(8).toString("hex"),
+          startedAt: new Date().toISOString(),
+          processStartedAt: Math.round(Date.now() - process.uptime() * 1000),
+          ...(() => {
+            const identity = launchedPid(process.pid).pidIdentity
+            return identity ? { pidIdentity: identity } : {}
+          })(),
+        }
+        if (await createExclusive(lockPath, JSON.stringify(record))) return
+        const holder = await readLockFile(lockPath)
+        if (holder.state === "missing") continue
+        if (holder.state === "unreadable") throw new ReachStoreLockedError()
+        if (await holderIsAlive(holder.record)) throw new ReachStoreLockedError(holder.record.pid)
+        await opts.hooks?.beforeLockReclaim?.()
+        // Break a dead lock by renaming it to a private name (only one racer
+        // wins the rename), then verify it is still the dead holder's record.
+        const grave = `${lockPath}.stale-${record.token}`
         try {
-          handle = await open(lockPath, "wx", 0o600)
+          await rename(lockPath, grave)
         } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
-          let raw: string
-          try {
-            raw = await readFile(lockPath, "utf8")
-          } catch (readErr) {
-            if ((readErr as NodeJS.ErrnoException).code === "ENOENT") continue
-            throw readErr
-          }
-          let parsed: { pid?: unknown } | undefined
-          try {
-            parsed = JSON.parse(raw) as { pid?: unknown }
-          } catch {
-            parsed = undefined
-          }
-          const pid = typeof parsed?.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0
-            ? parsed.pid
-            : undefined
-          if (pid !== undefined && isPidAlive(pid)) throw new ReachStoreLockedError(pid)
-          // Dead owner (or torn lock file from a crash): reclaim it.
-          await unlink(lockPath).catch(err => {
-            if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
-          })
+          if ((err as NodeJS.ErrnoException).code === "ENOENT") continue
+          throw err
+        }
+        const moved = await readLockFile(grave)
+        if (moved.state === "ok" && lockMatches(moved.record, holder.record)) {
+          await unlink(grave).catch(() => undefined)
           continue
         }
+        // The slot changed between the read and the rename (a live owner):
+        // put it back when the slot is free, then report it as locked.
         try {
-          await handle.writeFile(JSON.stringify({ pid: process.pid, owner, startedAt: new Date().toISOString() }))
-          await chmod(lockPath, 0o600).catch(() => undefined)
-        } finally {
-          await handle.close()
+          await link(grave, lockPath)
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
         }
-        return
+        await unlink(grave).catch(() => undefined)
+        const current = await readLockFile(lockPath)
+        throw new ReachStoreLockedError(current.state === "ok" ? current.record.pid : holder.record.pid)
       }
       throw new ReachStoreLockedError()
     },
     async releaseLock(owner) {
-      try {
-        const raw = await readFile(lockPath, "utf8")
-        const parsed = JSON.parse(raw) as { owner?: unknown }
-        if (parsed.owner !== owner) return
-        await unlink(lockPath)
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code
-        if (code === "ENOENT" || err instanceof SyntaxError) return
-        throw err
-      }
+      const current = await readLockFile(lockPath)
+      if (current.state !== "ok" || current.record.owner !== owner) return
+      await unlink(lockPath).catch(err => {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+      })
     },
   }
 }

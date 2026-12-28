@@ -33,19 +33,21 @@ function freePort(): Promise<number> {
 
 function fakeSecrets(): ReachSecretStore {
   const values = new Map<string, string>()
+  const key = (backend: string, ref: { service: string; account: string }) =>
+    `${backend}\u0000${ref.service}:${ref.account}`
   return {
     async backend() {
       return { id: "fake-keychain", label: "Fake Keychain", osEncrypted: true }
     },
-    async write(ref, value) {
-      values.set(`${ref.service}:${ref.account}`, value)
+    async write(ref, value, opts) {
+      values.set(key(opts.backendId, ref), value)
     },
-    async read(ref) {
-      const value = values.get(`${ref.service}:${ref.account}`)
+    async read(ref, opts = {}) {
+      const value = values.get(key(opts.backendId ?? "fake-keychain", ref))
       return value !== undefined ? { ok: true, value } : { ok: false, error: "secret_unreadable" }
     },
-    async delete(ref) {
-      values.delete(`${ref.service}:${ref.account}`)
+    async delete(ref, backendId) {
+      values.delete(key(backendId, ref))
     },
   }
 }

@@ -40,6 +40,7 @@ const ERROR_MESSAGES: Record<ConnectErrorCode, string> = {
   storage_unsupported: "no supported secret storage on this host",
   plaintext_storage_required:
     "this host has no encrypted secret store; plaintext storage must be accepted explicitly before a pairing code is generated",
+  storage_changed: "secret storage changed after the pairing code was generated; run the command again",
   storage_cleanup_pending: "a previous secret could not be removed yet; retry later",
   store_locked: "the reach connection store is locked by another instance",
   store_failed: "the connection metadata could not be read or saved",
@@ -63,6 +64,7 @@ const ERROR_STATUS: Record<ConnectErrorCode, number> = {
   secret_write_failed: 500,
   storage_unsupported: 501,
   plaintext_storage_required: 409,
+  storage_changed: 409,
   storage_cleanup_pending: 409,
   store_locked: 409,
   store_failed: 500,

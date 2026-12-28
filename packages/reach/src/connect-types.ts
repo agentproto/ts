@@ -23,6 +23,7 @@ export const CONNECT_ERROR_CODES = [
   "secret_write_failed",
   "storage_unsupported",
   "plaintext_storage_required",
+  "storage_changed",
   "storage_cleanup_pending",
   "store_locked",
   "store_failed",

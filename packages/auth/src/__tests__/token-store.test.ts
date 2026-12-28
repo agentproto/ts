@@ -3,7 +3,18 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 // promisify(execFile) is applied at module load — mock the whole module with a
 // callback-style fn so the default util.promisify wrapping resolves with the
 // first post-error argument.
-const { execFileMock } = vi.hoisted(() => ({ execFileMock: vi.fn() }))
+const { execFileMock } = vi.hoisted(() => {
+  const mock = vi.fn()
+  const original = mock.mockImplementation.bind(mock)
+  // Promisified execFile passes `(cmd, args, options, callback)`; legacy
+  // three-argument test mocks expect `(cmd, args, callback)`.
+  mock.mockImplementation = ((fn: (...args: unknown[]) => unknown) =>
+    original((...callArgs: unknown[]) => {
+      if (fn.length >= 4) return fn(...callArgs)
+      return fn(callArgs[0], callArgs[1], callArgs[callArgs.length - 1])
+    })) as typeof mock.mockImplementation
+  return { execFileMock: mock }
+})
 vi.mock("node:child_process", () => ({ execFile: execFileMock }))
 
 import {
@@ -75,6 +86,22 @@ describe("readKeychainToken", () => {
         cb(null, { stdout: "\n" }),
     )
     await expect(readKeychainToken("svc", "acct")).resolves.toBeUndefined()
+  })
+
+  it("bounds the Keychain call with a timeout and passes the abort signal", async () => {
+    const controller = new AbortController()
+    let seen: { timeout?: number; signal?: AbortSignal } | undefined
+    execFileMock.mockImplementation(
+      (_cmd: string, _args: string[], opts: { timeout?: number; signal?: AbortSignal }, cb: (e: unknown, r: unknown) => void) => {
+        seen = opts
+        cb(null, { stdout: "tok-123\n" })
+      },
+    )
+    await expect(
+      readKeychainToken("svc", "acct", { signal: controller.signal, timeoutMs: 1234 }),
+    ).resolves.toBe("tok-123")
+    expect(seen?.timeout).toBe(1234)
+    expect(seen?.signal).toBe(controller.signal)
   })
 })
 

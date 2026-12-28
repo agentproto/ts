@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -15,7 +15,7 @@ import {
   type ReachConnectOrchestrator,
   type ReachConnectOrchestratorOptions,
 } from "../orchestrator.js"
-import type { ReachSecretRef, ReachSecretStore } from "../secrets.js"
+import { StorageChangedError, type ReachSecretRef, type ReachSecretStore } from "../secrets.js"
 import {
   createFileReachConnectionStore,
   ReachStoreLockedError,
@@ -112,18 +112,26 @@ function fakeProvider(kind = "fake"): FakeProvider {
 interface FakeSecrets extends ReachSecretStore {
   values: Map<string, string>
   deleted: ReachSecretRef[]
+  deleteCalls: Array<{ ref: ReachSecretRef; backendId: string }>
   failWrite: boolean
   failRead: boolean
   failDelete: boolean
   backendId: string
 }
 
+function secretKey(backendId: string, ref: ReachSecretRef | string): string {
+  const id = typeof ref === "string" ? ref : `${ref.service}:${ref.account}`
+  return `${backendId}\u0000${id}`
+}
+
 function fakeSecrets(): FakeSecrets {
   const values = new Map<string, string>()
   const deleted: ReachSecretRef[] = []
+  const deleteCalls: Array<{ ref: ReachSecretRef; backendId: string }> = []
   const store: FakeSecrets = {
     values,
     deleted,
+    deleteCalls,
     failWrite: false,
     failRead: false,
     failDelete: false,
@@ -135,20 +143,25 @@ function fakeSecrets(): FakeSecrets {
         osEncrypted: store.backendId !== "linux-file" && store.backendId !== "unsupported",
       }
     },
-    async write(ref, value) {
+    async write(ref, value, opts) {
+      if (opts.backendId !== store.backendId) {
+        throw new StorageChangedError(opts.backendId, store.backendId)
+      }
       if (store.failWrite) throw new Error("write failed")
-      values.set(`${ref.service}:${ref.account}`, value)
+      values.set(secretKey(opts.backendId, ref), value)
     },
-    async read(ref) {
-      if (store.backendId === "unsupported") return { ok: false, error: "storage_unsupported" }
+    async read(ref, opts = {}) {
+      const backendId = opts.backendId ?? store.backendId
+      if (backendId === "unsupported") return { ok: false, error: "storage_unsupported" }
       if (store.failRead) return { ok: false, error: "secret_unreadable" }
-      const value = values.get(`${ref.service}:${ref.account}`)
+      const value = values.get(secretKey(backendId, ref))
       return typeof value === "string" && value !== "" ? { ok: true, value } : { ok: false, error: "secret_unreadable" }
     },
-    async delete(ref) {
+    async delete(ref, backendId) {
+      deleteCalls.push({ ref, backendId })
       if (store.failDelete) throw new Error("delete refused")
       deleted.push(ref)
-      values.delete(`${ref.service}:${ref.account}`)
+      values.delete(secretKey(backendId, ref))
     },
   }
   return store
@@ -536,14 +549,15 @@ describe("reach connect orchestrator", () => {
     const staging: ReachStagingEntry = {
       connectionId: "rc_interrupted",
       secretRef: { service: "agentproto-reach", account: "fake:bot-9" },
+      backend: "fake-keychain",
       createdAt: new Date(h4.clock.t).toISOString(),
     }
     await h4.store.writeStaging(staging)
-    h4.secrets.values.set("agentproto-reach:fake:bot-9", "orphan-secret")
+    h4.secrets.values.set(secretKey("fake-keychain", "agentproto-reach:fake:bot-9"), "orphan-secret")
     const h5 = track(makeHarness({ store: h4.store, secrets: h4.secrets, dir: h4.dir }))
     await h4.orchestrator.stop()
     await h5.orchestrator.start()
-    expect(h5.secrets.values.has("agentproto-reach:fake:bot-9")).toBe(false)
+    expect(h5.secrets.values.has(secretKey("fake-keychain", "agentproto-reach:fake:bot-9"))).toBe(false)
     expect(await h4.store.readStaging()).toBeUndefined()
   })
 
@@ -565,7 +579,7 @@ describe("reach connect orchestrator", () => {
       lastTest: { testId: "aaaa1111", status: "completed", answer: "confirm" },
     }
     await store.saveConnections([recordA])
-    secrets.values.set("agentproto-reach:fake:bot-A", "secret-a")
+    secrets.values.set(secretKey("fake-keychain", "agentproto-reach:fake:bot-A"), "secret-a")
     const before = readFileSync(join(dir, "connections.json"), "utf8")
     let failLoad = true
     const flaky: ReachConnectionStore = {
@@ -606,7 +620,9 @@ describe("reach connect orchestrator", () => {
       const blocked = await orchestrator.connect({ kind: "fake", proof: "proof-b" })
       expect(blocked).toEqual({ ok: false, error: "store_failed" })
       expect(readFileSync(join(dir, "connections.json"), "utf8")).toBe(before)
-      expect([...secrets.values.keys()]).toEqual(["agentproto-reach:fake:bot-A"])
+      expect([...secrets.values.keys()]).toEqual([
+        secretKey("fake-keychain", "agentproto-reach:fake:bot-A"),
+      ])
       expect(await store.readStaging()).toBeUndefined()
 
       failLoad = false
@@ -644,9 +660,10 @@ describe("reach connect orchestrator", () => {
     await store.writeStaging({
       connectionId: "rc_a",
       secretRef: { service: "agentproto-reach", account: "fake:bot-A" },
+      backend: "fake-keychain",
       createdAt: new Date(1_700_000_000_000).toISOString(),
     })
-    secrets.values.set("agentproto-reach:fake:bot-A", "secret-a")
+    secrets.values.set(secretKey("fake-keychain", "agentproto-reach:fake:bot-A"), "secret-a")
     let failLoad = true
     const flaky: ReachConnectionStore = {
       loadConnections: async () => {
@@ -669,12 +686,12 @@ describe("reach connect orchestrator", () => {
     })
     try {
       await orchestrator.start()
-      expect(secrets.values.get("agentproto-reach:fake:bot-A")).toBe("secret-a")
+      expect(secrets.values.get(secretKey("fake-keychain", "agentproto-reach:fake:bot-A"))).toBe("secret-a")
       expect(await store.readStaging()).toBeDefined()
       failLoad = false
       const listed = await orchestrator.listConnections()
       expect(listed.map(c => c.id)).toEqual(["rc_a"])
-      expect(secrets.values.get("agentproto-reach:fake:bot-A")).toBe("secret-a")
+      expect(secrets.values.get(secretKey("fake-keychain", "agentproto-reach:fake:bot-A"))).toBe("secret-a")
       expect(await store.readStaging()).toBeUndefined()
     } finally {
       await orchestrator.stop()
@@ -878,5 +895,213 @@ describe("reach connect orchestrator", () => {
     await until(async () => (await h.orchestrator.listConnections())[0]?.state === "poll_conflict")
     expect((await h.orchestrator.listConnections())[0]?.error).toBe("poll_conflict")
     expect(await h.store.loadConnections()).toHaveLength(1)
+  })
+
+  it("refuses a backend change at write time without writing anything or falling back to plaintext", async () => {
+    const h = track(makeHarness())
+    await h.orchestrator.start()
+    const started = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
+    if (!started.ok) throw new Error("connect failed")
+    h.secrets.backendId = "linux-file" // Secret Service vanished after the code was generated
+    h.provider.queue.push(messageUpdate(1, "s", started.connect.pairingCode))
+    await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "failed")
+    const progress = await h.orchestrator.getProgress(started.connect.id)
+    expect(progress?.error).toBe("storage_changed")
+    expect(h.secrets.values.size).toBe(0)
+    expect(h.secrets.deleteCalls).toHaveLength(0)
+    expect(await h.store.loadConnections()).toEqual([])
+    expect(await h.store.readStaging()).toBeUndefined()
+  })
+
+  it("writes the backend used into the journal and deletes from that backend after the default changes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-journal-backend-"))
+    const realStore = createFileReachConnectionStore({ dir })
+    let failSave = true
+    const failing: ReachConnectionStore = {
+      loadConnections: () => realStore.loadConnections(),
+      saveConnections: async connections => {
+        if (failSave) throw new Error("disk full")
+        await realStore.saveConnections(connections)
+      },
+      readStaging: () => realStore.readStaging(),
+      writeStaging: entry => realStore.writeStaging(entry),
+      clearStaging: () => realStore.clearStaging(),
+      acquireLock: owner => realStore.acquireLock(owner),
+      releaseLock: owner => realStore.releaseLock(owner),
+    }
+    const h = track(makeHarness({ store: failing }))
+    try {
+      h.secrets.backendId = "linux-file"
+      await h.orchestrator.start()
+      const started = await h.orchestrator.connect({
+        kind: "fake",
+        proof: "secret-proof",
+        acceptPlaintextStorage: true,
+      })
+      if (!started.ok) throw new Error("connect failed")
+      h.secrets.failDelete = true
+      h.provider.queue.push(messageUpdate(1, "s", started.connect.pairingCode))
+      await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "failed")
+      expect((await h.orchestrator.getProgress(started.connect.id))?.error).toBe("store_failed")
+      expect((await realStore.readStaging())?.backend).toBe("linux-file")
+      const ref = { service: "agentproto-reach", account: "fake:bot-1" }
+      expect(h.secrets.values.get(secretKey("linux-file", ref))).toBe("secret-proof")
+
+      await h.orchestrator.stop()
+      failSave = false
+      h.secrets.failDelete = false
+      h.secrets.backendId = "fake-keychain" // Secret Service is back; the journal still targets the file backend
+      const restarted = track(makeHarness({ store: failing, secrets: h.secrets }))
+      await restarted.orchestrator.start()
+      expect(h.secrets.values.get(secretKey("linux-file", ref))).toBeUndefined()
+      expect(await realStore.readStaging()).toBeUndefined()
+      expect(h.secrets.deleteCalls.at(-1)?.backendId).toBe("linux-file")
+    } finally {
+      await h.orchestrator.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("bounds a hanging secret-store call and stop releases the lock after the bounded wait", async () => {
+    const h = track(makeHarness({ secretOpTimeoutMs: 30 }))
+    await h.orchestrator.start()
+    const started = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
+    if (!started.ok) throw new Error("connect failed")
+    h.provider.queue.push(messageUpdate(1, "s", started.connect.pairingCode))
+    await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "paired")
+    const connectionId = (await h.orchestrator.listConnections())[0]!.id
+    const realRead = h.secrets.read.bind(h.secrets)
+    h.secrets.read = () => new Promise(() => undefined)
+    const timedOut = await h.orchestrator.startTest(connectionId)
+    expect(timedOut).toEqual({ ok: false, error: "secret_unreadable" })
+
+    h.secrets.read = () => new Promise(() => undefined)
+    const pending = h.orchestrator.startTest(connectionId)
+    await new Promise(resolve => setTimeout(resolve, 15))
+    const stopWaitMs = 40
+    const startedAt = Date.now()
+    await h.orchestrator.stop()
+    expect(Date.now() - startedAt).toBeLessThan(1000)
+    expect(existsSync(join(h.dir, "lock.json"))).toBe(false)
+    expect(await pending).toEqual({ ok: false, error: "cancelled" })
+    h.secrets.read = realRead
+  })
+
+  it("never exposes an empty lock file and refuses a concurrent first writer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-lock-publish-"))
+    let release!: () => void
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    let paused!: () => void
+    const didPause = new Promise<void>(resolve => {
+      paused = resolve
+    })
+    const storeA = createFileReachConnectionStore({
+      dir,
+      hooks: {
+        beforeLockPublish: async () => {
+          paused()
+          await gate
+        },
+      },
+    })
+    const storeB = createFileReachConnectionStore({ dir })
+    try {
+      const aResult = storeA.acquireLock("owner-a").then(
+        () => null,
+        err => err,
+      )
+      await didPause
+      expect(existsSync(join(dir, "lock.json"))).toBe(false)
+      await storeB.acquireLock("owner-b")
+      release()
+      expect(await aResult).toBeInstanceOf(ReachStoreLockedError)
+      const lock = JSON.parse(readFileSync(join(dir, "lock.json"), "utf8")) as {
+        pid: number
+        owner: string
+        startedAt: string
+      }
+      expect(lock.owner).toBe("owner-b")
+      expect(lock.pid).toBe(process.pid)
+      expect(lock.startedAt).toBeTruthy()
+      await storeB.releaseLock("owner-b")
+    } finally {
+      release()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("reclaims a dead lock without dropping a live lock taken in between", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-lock-reclaim-"))
+    writeFileSync(
+      join(dir, "lock.json"),
+      JSON.stringify({
+        pid: 999999,
+        owner: "dead-owner",
+        token: "dead-token",
+        startedAt: new Date(Date.now() - 60_000).toISOString(),
+      }),
+      { mode: 0o600 },
+    )
+    let release!: () => void
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    let paused!: () => void
+    const didPause = new Promise<void>(resolve => {
+      paused = resolve
+    })
+    const storeB = createFileReachConnectionStore({
+      dir,
+      hooks: {
+        beforeLockReclaim: async () => {
+          paused()
+          await gate
+        },
+      },
+    })
+    const storeA = createFileReachConnectionStore({ dir })
+    try {
+      const bResult = storeB.acquireLock("owner-b").then(
+        () => null,
+        err => err,
+      )
+      await didPause
+      await storeA.acquireLock("owner-a")
+      release()
+      expect(await bResult).toBeInstanceOf(ReachStoreLockedError)
+      const lock = JSON.parse(readFileSync(join(dir, "lock.json"), "utf8")) as { owner: string }
+      expect(lock.owner).toBe("owner-a")
+      await storeA.releaseLock("owner-a")
+    } finally {
+      release()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("reclaims a lock whose pid now names an unrelated live process", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-lock-pid-reuse-"))
+    writeFileSync(
+      join(dir, "lock.json"),
+      JSON.stringify({
+        pid: process.pid,
+        owner: "old-owner",
+        token: "old-token",
+        startedAt: "2000-01-01T00:00:00.000Z",
+        processStartedAt: Date.parse("2000-01-01T00:00:00.000Z"),
+      }),
+      { mode: 0o600 },
+    )
+    const store = createFileReachConnectionStore({ dir })
+    try {
+      await store.acquireLock("new-owner")
+      const lock = JSON.parse(readFileSync(join(dir, "lock.json"), "utf8")) as { owner: string; pid: number }
+      expect(lock.owner).toBe("new-owner")
+      expect(lock.pid).toBe(process.pid)
+      await store.releaseLock("new-owner")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

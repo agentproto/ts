@@ -27,7 +27,13 @@ import type {
 } from "@agentproto/reach"
 import { CONNECT_CONTRACT_VERSION } from "@agentproto/reach"
 
-import { reachSecretRef, type ReachSecretReadResult, type ReachSecretRef, type ReachSecretStore } from "./secrets.js"
+import {
+  reachSecretRef,
+  StorageChangedError,
+  type ReachSecretReadResult,
+  type ReachSecretRef,
+  type ReachSecretStore,
+} from "./secrets.js"
 import {
   ReachStoreLockedError,
   type ReachConnectionRecord,
@@ -59,6 +65,10 @@ export interface ReachConnectOrchestratorOptions {
   verifyRetryDelaysMs?: readonly number[]
   pollRetryDelaysMs?: readonly number[]
   sendRetryDelaysMs?: readonly number[]
+  /** Bound on one secret-store call (default 10 s). */
+  secretOpTimeoutMs?: number
+  /** Bound on waiting for in-flight jobs/queue during stop (default 5 s). */
+  stopWaitMs?: number
   onError?: (err: unknown) => void
 }
 
@@ -139,6 +149,8 @@ interface ConnectSession {
   descriptor: ConnectDescriptor
   bot: ConnectIdentity
   botKey: string
+  /** Backend announced to the caller; frozen for the pairing write. */
+  backendId: string
   code?: string
   createdAt: number
   expiresAt: number
@@ -246,6 +258,8 @@ export function createReachConnectOrchestrator(
   const verifyRetryDelays = opts.verifyRetryDelaysMs ?? DEFAULT_VERIFY_RETRY_DELAYS_MS
   const pollRetryDelays = opts.pollRetryDelaysMs ?? DEFAULT_POLL_RETRY_DELAYS_MS
   const sendRetryDelays = opts.sendRetryDelaysMs ?? DEFAULT_SEND_RETRY_DELAYS_MS
+  const secretOpTimeoutMs = opts.secretOpTimeoutMs ?? 10_000
+  const stopWaitMs = opts.stopWaitMs ?? 5_000
   const onError = opts.onError ?? (() => {})
 
   const owner = randomBytes(8).toString("hex")
@@ -269,9 +283,37 @@ export function createReachConnectOrchestrator(
   const report = (err: unknown): void => {
     onError(new Error(err instanceof Error && err.name ? err.name : "error"))
   }
-  async function readSecret(ref: ReachSecretRef): Promise<ReachSecretReadResult> {
+  async function boundedSecretCall<T>(
+    fn: () => Promise<T>,
+    signal: AbortSignal = stopController.signal,
+  ): Promise<T> {
+    if (signal.aborted) throw new Error("cancelled")
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
     try {
-      return await secrets.read(ref)
+      return await Promise.race([
+        fn(),
+        new Promise<never>((_, reject) => {
+          onAbort = () => reject(new Error("cancelled"))
+          signal.addEventListener("abort", onAbort, { once: true })
+          timer = setTimeout(() => reject(new Error("timeout")), secretOpTimeoutMs)
+          timer.unref?.()
+        }),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      if (onAbort) signal.removeEventListener("abort", onAbort)
+    }
+  }
+
+  async function readSecret(ref: ReachSecretRef, backendId?: string): Promise<ReachSecretReadResult> {
+    try {
+      return await boundedSecretCall(() =>
+        secrets.read(ref, {
+          ...(backendId !== undefined ? { backendId } : {}),
+          signal: stopController.signal,
+        }),
+      )
     } catch (err) {
       report(err)
       return { ok: false, error: "secret_unreadable" }
@@ -296,7 +338,9 @@ export function createReachConnectOrchestrator(
 
   async function cleanupStagingEntry(entry: ReachStagingEntry): Promise<void> {
     try {
-      await secrets.delete(entry.secretRef)
+      await boundedSecretCall(() =>
+        secrets.delete(entry.secretRef, entry.backend, { signal: stopController.signal }),
+      )
       await store.clearStaging()
       stagingPending = false
     } catch (err) {
@@ -330,7 +374,7 @@ export function createReachConnectOrchestrator(
     for (const conn of connections) {
       const botKey = `${conn.kind}:${conn.botId}`
       if (pollers.has(botKey)) continue
-      const read = await readSecret(conn.secretRef)
+      const read = await readSecret(conn.secretRef, conn.secretBackend)
       if (!read.ok) continue
       spawnConnectionPoller(conn, read.value)
     }
@@ -591,10 +635,19 @@ export function createReachConnectOrchestrator(
       failConnectSession(session, "storage_cleanup_pending")
       return
     }
+    if (stopping) {
+      failConnectSession(session, "cancelled")
+      return
+    }
     const connectionId = `rc_${randomBytes(12).toString("hex")}`
     const secretRef: ReachSecretRef = reachSecretRef(session.kind, session.bot.botId)
     const createdAt = new Date(now()).toISOString()
-    const staging: ReachStagingEntry = { connectionId, secretRef, createdAt }
+    const staging: ReachStagingEntry = {
+      connectionId,
+      secretRef,
+      backend: session.backendId,
+      createdAt,
+    }
     const record: ReachConnectionRecord = {
       version: 1,
       id: connectionId,
@@ -605,6 +658,7 @@ export function createReachConnectOrchestrator(
       chatId: event.chatId,
       senderId: event.senderId,
       secretRef,
+      secretBackend: session.backendId,
       createdAt,
       cursor: update.nextCursor,
       recentUpdateIds: [update.updateId],
@@ -617,12 +671,46 @@ export function createReachConnectOrchestrator(
       failConnectSession(session, "store_failed")
       return
     }
+    if (stopping) {
+      try {
+        await store.clearStaging()
+        stagingPending = false
+      } catch (clearErr) {
+        report(clearErr)
+        stagingPending = true
+      }
+      failConnectSession(session, "cancelled")
+      return
+    }
     try {
-      await secrets.write(secretRef, job.proof)
+      await boundedSecretCall(() =>
+        secrets.write(secretRef, job.proof, {
+          backendId: session.backendId,
+          signal: stopController.signal,
+        }),
+      )
     } catch (err) {
+      if (err instanceof StorageChangedError) {
+        // Nothing was written: retire the journal without touching any backend.
+        report(err)
+        try {
+          await store.clearStaging()
+          stagingPending = false
+        } catch (clearErr) {
+          report(clearErr)
+          stagingPending = true
+        }
+        failConnectSession(session, "storage_changed")
+        return
+      }
       report(err)
       await cleanupStagingEntry(staging)
       failConnectSession(session, "secret_write_failed")
+      return
+    }
+    if (stopping) {
+      await cleanupStagingEntry(staging)
+      failConnectSession(session, "cancelled")
       return
     }
     connections.push(record)
@@ -899,7 +987,7 @@ export function createReachConnectOrchestrator(
     const proof = input.proof
     let backend: Awaited<ReturnType<ReachSecretStore["backend"]>>
     try {
-      backend = await secrets.backend()
+      backend = await boundedSecretCall(() => secrets.backend())
     } catch (err) {
       report(err)
       return { ok: false, error: "storage_unsupported" }
@@ -958,6 +1046,7 @@ export function createReachConnectOrchestrator(
         descriptor,
         bot: identity,
         botKey,
+        backendId: backend.id,
         code,
         createdAt,
         expiresAt,
@@ -1068,7 +1157,7 @@ export function createReachConnectOrchestrator(
     if (!readyResult.ok) throw new Error(readyResult.error)
     let backend: { id: string; label: string; osEncrypted: boolean }
     try {
-      backend = await secrets.backend()
+      backend = await boundedSecretCall(() => secrets.backend())
     } catch {
       backend = { id: "unsupported", label: "no secret backend", osEncrypted: false }
     }
@@ -1082,7 +1171,7 @@ export function createReachConnectOrchestrator(
         state = "storage_unsupported"
         error = "storage_unsupported"
       } else {
-        const read = await readSecret(conn.secretRef)
+        const read = await readSecret(conn.secretRef, conn.secretBackend)
         if (!read.ok && read.error === "storage_unsupported") {
           state = "storage_unsupported"
           error = "storage_unsupported"
@@ -1136,10 +1225,12 @@ export function createReachConnectOrchestrator(
       if (!descriptor || descriptor.contract !== CONNECT_CONTRACT_VERSION) {
         return { ok: false as const, error: "internal_error" as const }
       }
-      const read = await readSecret(conn.secretRef)
+      const read = await readSecret(conn.secretRef, conn.secretBackend)
+      if (stopping) return { ok: false as const, error: "cancelled" as const }
       if (!read.ok) return { ok: false as const, error: read.error }
       const testId = newTestId()
       const sent = await sendTestCard(descriptor, { proof: read.value, chatId: conn.chatId, testId })
+      if (stopping) return { ok: false as const, error: "cancelled" as const }
       if (!sent.ok) return { ok: false as const, error: sent.error }
 
       const id = newProgressId()
@@ -1190,8 +1281,22 @@ export function createReachConnectOrchestrator(
     for (const job of pollers.values()) job.abort.abort()
     stopPromise = (async () => {
       const jobs = [...pollers.values()]
-      await Promise.allSettled(jobs.map(job => job.done))
-      await chain.catch(() => undefined)
+      const drain = Promise.allSettled([
+        ...jobs.map(job => job.done),
+        chain.catch(() => undefined),
+      ])
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          drain,
+          new Promise<void>(resolve => {
+            timer = setTimeout(resolve, stopWaitMs)
+            timer.unref?.()
+          }),
+        ])
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
       for (const job of jobs) job.proof = ""
       pollers.clear()
       activeTests.clear()

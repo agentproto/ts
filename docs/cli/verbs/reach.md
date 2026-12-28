@@ -111,6 +111,7 @@ The CLI and daemon use fixed error codes; no error echoes a token.
 | `secret_write_failed` | the secret could not be saved; nothing was connected |
 | `storage_unsupported` | no supported secret storage on this host |
 | `plaintext_storage_required` | only the unencrypted Linux file fallback is available; accept it explicitly before a code is generated |
+| `storage_changed` | the secret-storage backend changed after the code was generated; run the command again |
 | `storage_cleanup_pending` | a previous secret could not be removed yet; retry later |
 | `store_locked` | another instance holds the connection directory |
 | `store_failed` | connection metadata could not be read or saved; partial writes rolled back |

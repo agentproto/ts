@@ -41,6 +41,11 @@ export interface LinuxTokenDeps {
   runSecretTool?: (args: string[], input?: string) => Promise<SecretToolResult>
   /** Sink for the one-time "plaintext file" notice; defaults to stderr. */
   notice?: (text: string) => void
+  /** Force a backend instead of probing (a frozen backend for one write or
+   *  delete); the probe never falls back silently when this is set. */
+  backend?: LinuxSecretBackend
+  signal?: AbortSignal
+  timeoutMs?: number
 }
 
 /** Which backend a Linux host resolves to. */
@@ -67,13 +72,18 @@ export function linuxFile(service: string, account: string, deps?: LinuxTokenDep
 function runSecretTool(args: string[], input?: string, deps?: LinuxTokenDeps): Promise<SecretToolResult> {
   if (deps?.runSecretTool) return deps.runSecretTool(args, input)
   return new Promise((resolve, reject) => {
-    const child = execFile("secret-tool", args, { timeout: 10_000 }, (err, stdout, stderr) => {
-      if (err) {
-        reject(Object.assign(err, { stderr }))
-        return
-      }
-      resolve({ stdout, stderr })
-    })
+    const child = execFile(
+      "secret-tool",
+      args,
+      { timeout: deps?.timeoutMs ?? 10_000, ...(deps?.signal ? { signal: deps.signal } : {}) },
+      (err, stdout, stderr) => {
+        if (err) {
+          reject(Object.assign(err, { stderr }))
+          return
+        }
+        resolve({ stdout, stderr })
+      },
+    )
     if (input !== undefined) {
       // A secret-tool that exits before consuming stdin closes the pipe on
       // us: swallow the EPIPE here (the exec callback still surfaces the real
@@ -110,6 +120,7 @@ function showPlaintextNotice(deps?: LinuxTokenDeps): void {
 export async function detectLinuxSecretBackend(
   deps?: LinuxTokenDeps,
 ): Promise<LinuxSecretBackend> {
+  if (deps?.backend) return deps.backend
   try {
     await runSecretTool(["lookup", "service", "agentproto-probe"], undefined, deps)
     return "libsecret"

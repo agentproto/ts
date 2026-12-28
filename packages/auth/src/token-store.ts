@@ -54,23 +54,40 @@ export function resolveAccount(
   return account.replace("{server}", server)
 }
 
+export interface KeychainCallOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+const DEFAULT_KEYCHAIN_TIMEOUT_MS = 15_000
+
+function execOptions(opts?: KeychainCallOptions): { timeout: number; signal?: AbortSignal } {
+  return {
+    timeout: opts?.timeoutMs ?? DEFAULT_KEYCHAIN_TIMEOUT_MS,
+    ...(opts?.signal ? { signal: opts.signal } : {}),
+  }
+}
+
 /** Read a token from the platform key store. Returns undefined if not found. */
 export async function readKeychainToken(
   service: string,
   account: string,
+  opts?: KeychainCallOptions,
 ): Promise<string | undefined> {
   if (process.platform === "win32") return readDpapiToken(service, account)
-  if (process.platform === "linux") return readLinuxToken(service, account)
+  if (process.platform === "linux") {
+    return readLinuxToken(service, account, {
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+      ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    })
+  }
   assertKeychainSupported()
   try {
-    const { stdout } = await exec("security", [
-      "find-generic-password",
-      "-s",
-      service,
-      "-a",
-      account,
-      "-w",
-    ])
+    const { stdout } = await exec(
+      "security",
+      ["find-generic-password", "-s", service, "-a", account, "-w"],
+      execOptions(opts),
+    )
     const t = stdout.replace(/\n$/, "")
     return t || undefined
   } catch {
@@ -96,9 +113,13 @@ export function securityAddLine(service: string, account: string, token: string)
  *  arguments: `execFile` puts the whole command line in its message. With `-i`,
  *  `security` exits with the status of the last command it read
  *  (`real-key-store.test.ts` checks it on macOS). */
-export function runSecurityWrite(args: string[], input?: string): Promise<void> {
+export function runSecurityWrite(
+  args: string[],
+  input?: string,
+  opts?: KeychainCallOptions,
+): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = execFile("security", args, (err, _stdout, stderr) => {
+    const child = execFile("security", args, execOptions(opts), (err, _stdout, stderr) => {
       if (!err) return resolve()
       const detail = String(stderr ?? "").trim() || `exit ${err.code ?? "unknown"}`
       reject(new Error(`agentproto auth: cannot write to the macOS Keychain: ${detail}`))
@@ -112,10 +133,21 @@ export function runSecurityWrite(args: string[], input?: string): Promise<void> 
 /** Read the entry back and fail unless it holds `token`: a second check, for
  *  callers that never look again, that does not rely on the exit status. `-w`
  *  prints a value that is not printable ASCII as hex. */
-export async function assertKeychainHolds(service: string, account: string, token: string): Promise<void> {
+export async function assertKeychainHolds(
+  service: string,
+  account: string,
+  token: string,
+  opts?: KeychainCallOptions,
+): Promise<void> {
   let held: string | undefined
   try {
-    held = (await exec("security", ["find-generic-password", "-s", service, "-a", account, "-w"])).stdout.replace(/\n$/, "")
+    held = (
+      await exec(
+        "security",
+        ["find-generic-password", "-s", service, "-a", account, "-w"],
+        execOptions(opts),
+      )
+    ).stdout.replace(/\n$/, "")
   } catch (err) {
     const { code, stderr } = err as { code?: number | string; stderr?: string }
     // 44 is errSecItemNotFound: nothing there. Anything else says nothing about the value.
@@ -128,7 +160,7 @@ export async function assertKeychainHolds(service: string, account: string, toke
   throw new Error("agentproto auth: the macOS Keychain did not keep the value that was written")
 }
 
-export interface WriteKeychainTokenOptions {
+export interface WriteKeychainTokenOptions extends KeychainCallOptions {
   /** Default true. On macOS, a value that does not fit `security -i` stdin
    *  falls back to an argument; false refuses that write instead. */
   allowArgumentFallback?: boolean
@@ -146,26 +178,40 @@ export async function writeKeychainToken(
   opts: WriteKeychainTokenOptions = {},
 ): Promise<void> {
   if (process.platform === "win32") return writeDpapiToken(service, account, token)
-  if (process.platform === "linux") return writeLinuxToken(service, account, token)
+  if (process.platform === "linux") {
+    return writeLinuxToken(service, account, token, {
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    })
+  }
   assertKeychainSupported()
   const line = securityAddLine(service, account, token)
   if (line === undefined && opts.allowArgumentFallback === false) {
     throw new Error("agentproto auth: the credential cannot be passed to the macOS Keychain on stdin; refusing to put it in a command argument")
   }
-  if (line !== undefined) await runSecurityWrite(["-i"], `${line}\n`)
-  else await runSecurityWrite(["add-generic-password", "-U", "-s", service, "-a", account, "-w", token, "-D", "agentproto auth token"])
-  await assertKeychainHolds(service, account, token)
+  if (line !== undefined) await runSecurityWrite(["-i"], `${line}\n`, opts)
+  else await runSecurityWrite(["add-generic-password", "-U", "-s", service, "-a", account, "-w", token, "-D", "agentproto auth token"], undefined, opts)
+  await assertKeychainHolds(service, account, token, opts)
 }
 
 /** Whether an entry exists, without reading its value. Unlike
  *  `readKeychainToken`, a key store that cannot answer throws: it must not pass
  *  for an empty slot. */
-export async function hasKeychainToken(service: string, account: string): Promise<boolean> {
+export async function hasKeychainToken(
+  service: string,
+  account: string,
+  opts?: KeychainCallOptions,
+): Promise<boolean> {
   if (process.platform === "win32") return hasDpapiToken(service, account)
-  if (process.platform === "linux") return hasLinuxToken(service, account)
+  if (process.platform === "linux") {
+    return hasLinuxToken(service, account, {
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+      ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    })
+  }
   assertKeychainSupported()
   try {
-    await exec("security", ["find-generic-password", "-s", service, "-a", account])
+    await exec("security", ["find-generic-password", "-s", service, "-a", account], execOptions(opts))
     return true
   } catch (err) {
     const { code, stderr } = err as { code?: number | string; stderr?: string }
@@ -180,18 +226,22 @@ export async function hasKeychainToken(service: string, account: string): Promis
 export async function deleteKeychainToken(
   service: string,
   account: string,
+  opts?: KeychainCallOptions,
 ): Promise<boolean> {
   if (process.platform === "win32") return deleteDpapiToken(service, account)
-  if (process.platform === "linux") return deleteLinuxToken(service, account)
+  if (process.platform === "linux") {
+    return deleteLinuxToken(service, account, {
+      ...(opts?.signal ? { signal: opts.signal } : {}),
+      ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    })
+  }
   assertKeychainSupported()
   try {
-    await exec("security", [
-      "delete-generic-password",
-      "-s",
-      service,
-      "-a",
-      account,
-    ])
+    await exec(
+      "security",
+      ["delete-generic-password", "-s", service, "-a", account],
+      execOptions(opts),
+    )
     return true
   } catch (err) {
     const { code, stderr } = err as { code?: number | string; stderr?: string }

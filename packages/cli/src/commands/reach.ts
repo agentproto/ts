@@ -122,6 +122,8 @@ function formatError(code: string | undefined, context: "connect" | "test"): str
       return "no supported secret storage on this host"
     case "plaintext_storage_required":
       return "no encrypted secret storage on this host; rerun and accept plaintext storage (--accept-plaintext-storage) or decline"
+    case "storage_changed":
+      return "secret storage changed after the pairing code was generated; run the command again"
     case "storage_cleanup_pending":
       return "a previous secret could not be removed yet; retry later"
     case "store_locked":
