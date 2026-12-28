@@ -159,6 +159,19 @@ describe("history page", () => {
     expect(missing.doc.querySelector("[data-counter=filed][data-period=week]")!.textContent).not.toMatch(/0/)
   })
 
+  it("gives each total its period name, so a stacked phone row keeps its meaning", async () => {
+    const { doc } = mount(handlers(), "#/history")
+    await settle()
+    const labels = (key: string) => {
+      const cells = doc.querySelectorAll(`[data-slot=totals] td[data-counter=${key}]`)
+      return Array.from({ length: cells.length }, (_, i) => cells[i]!.getAttribute("data-label"))
+    }
+    expect(labels("filed")).toEqual(["Today", "This week", "This month"])
+    expect(labels("drafts_created")).toEqual(["Today", "This week", "This month"])
+    // The row keeps its own heading; the period headers may be hidden on a phone but stay in the markup.
+    expect(doc.querySelector("[data-slot=totals] thead th")?.textContent).toBe("Today")
+  })
+
   it("lists one line per pass with its families, what was left and held", async () => {
     const runs = [row("run-a", { by_family: [line("promotions", { filed: 3, remaining: 4, held_by_guard: 2 }), line("social", { filed: 0, remaining: 1, held_by_guard: 0 })] })]
     const { doc } = mount(handlers({ runs: list({ runs }) }), "#/history")

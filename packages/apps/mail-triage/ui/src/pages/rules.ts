@@ -6,10 +6,11 @@ import { renderSkeleton } from "../view.js"
 
 export type RulesState = { kind: "loading" } | { kind: "error" } | { kind: "ready"; rules: RulesView }
 
-function family(f: RuleFamily, index: number): string {
+function family(f: RuleFamily): string {
   const query = f.query === null ? `<span class="muted">${escapeHtml(t("rules.family.off"))}</span>` : `<code data-slot="query">${escapeHtml(f.query)}</code>`
   const label = f.labelName === null ? escapeHtml(t("rules.family.noLabel")) : escapeHtml(f.labelName)
-  return `<li class="as-field" data-family="${escapeHtml(f.id)}" data-enabled="${f.enabled}"><b>${index + 1}. ${escapeHtml(f.name)}</b>
+  // The ordered list numbers the families; repeating the number here printed it twice.
+  return `<li class="as-field" data-family="${escapeHtml(f.id)}" data-enabled="${f.enabled}"><b>${escapeHtml(f.name)}</b>
 <dl><dt>${escapeHtml(t("rules.family.label"))}</dt><dd data-slot="label">${label}</dd>
 <dt>${escapeHtml(t("rules.family.query"))}</dt><dd>${query}</dd>
 <dt>${escapeHtml(t("rules.family.action"))}</dt><dd data-slot="action">${escapeHtml(f.action)}</dd>
