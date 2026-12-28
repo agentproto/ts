@@ -6104,7 +6104,6 @@ export async function createGateway(
   const stopGhReconciler: () => Promise<void> = process.env.AGENTPROTO_NO_EGRESS_RECONCILE
     ? async () => undefined
     : startGhReconciler()
-
   const http = await startHttpServer({
     port,
     bind: opts.bind,
@@ -6205,6 +6204,7 @@ export async function createGateway(
     approvalsAttachmentDir: approvalFolder,
     ...(workflowRunner ? { workflowRunner } : {}),
     appRegistry, appIsolation: isolationInput, pageCalls, ...(deviceGrants.service ? { deviceGrants: deviceGrants.service } : {}),
+    ...(persist ? { ownerOpening: { proofBindingsPath: join(agentprotoHome(), "owner-opening", "proof-bindings.sqlite") } } : {}),
     performAppInstall: performInstall,
     listRegisteredToolIds,
     // Same dispatch pair registerAppTools gets above — the REST

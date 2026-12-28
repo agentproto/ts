@@ -9,6 +9,7 @@ import { PUBLIC_BASE_HEADER, resolvePublicBase } from "../../public-origins.js"
 import { rejectUpgrade } from "../http-pty-websocket.js"
 import { readBoundedJson } from "../http-request-body.js"
 import type { RuntimeHttpServerOptions } from "../http-server-options.js"
+import { isLocalNetworkHost } from "../local-network-host.js"
 import { landingSegments, MAX_OPEN_BODY_BYTES, ownerOpeningFor, type OwnerOpeningHost } from "./owner-opening.js"
 import { HOST_SCOPE_HEADER } from "./shared.js"
 
@@ -16,7 +17,7 @@ export async function prepareOwnerLauncher(
   opts: RuntimeHttpServerOptions,
   isDirectLoopback: (req: IncomingMessage) => boolean,
 ) {
-  const launcher = await ownerOpeningFor(opts)?.launcherSetting()
+  let launcher = await ownerOpeningFor(opts)?.launcherSetting()
   const launcherConflict = launcher && launcherHostConflict(launcher, [
     process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN ?? "",
     ...(opts.tunnels?.list() ?? []).filter(tunnel => tunnel.targetPort === opts.port &&
@@ -26,7 +27,12 @@ export async function prepareOwnerLauncher(
       ...(tunnel.hostnames ?? []).map(name => `https://${name}`),
     ]),
   ])
-  if (launcherConflict) console.warn("Owner launcher disabled: hostname conflicts with an app interface hostname")
+  if (launcherConflict === "local") {
+    console.warn("Owner launcher disabled: a dedicated, non-local hostname is required")
+    launcher = undefined
+  } else if (launcherConflict) {
+    console.warn("Owner launcher disabled: hostname conflicts with an app interface hostname")
+  }
 
   return {
     async handleHttp(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
@@ -55,11 +61,10 @@ function hostname(base: string): string | undefined {
   }
 }
 
-export function launcherHostConflict(launcher: LauncherSetting, bases: readonly string[]): boolean {
+export function launcherHostConflict(launcher: LauncherSetting, bases: readonly string[]): "local" | "public" | undefined {
   const name = hostname(launcher.origin)
-  if (!name) return true
-  return name === "localhost" || name.endsWith(".localhost") || name === "[::1]" ||
-    name === "0.0.0.0" || name.startsWith("127.") || bases.some(base => hostname(base) === name)
+  if (!name || isLocalNetworkHost(name)) return "local"
+  return bases.some(base => hostname(base) === name) ? "public" : undefined
 }
 
 export function reachedLauncherHost(launcher: LauncherSetting, req: IncomingMessage): boolean {
@@ -96,6 +101,7 @@ export async function handleOwnerLauncher(
 ): Promise<boolean> {
   const exchange = path === "/owner-launcher/exchange"
   if (!exchange && path !== "/owner-launcher/launch") return false
+  const route = exchange ? "launcher_exchange" : "launch"
   const send = (status: number, body: object): true => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "referrer-policy": "no-referrer" })
     res.end(JSON.stringify(body))
@@ -103,12 +109,15 @@ export async function handleOwnerLauncher(
   }
   const svc = ownerOpeningFor(host)
   const fail = (status: number, error: string) => {
-    svc?.audit({ ok: false, route: exchange ? "launcher_exchange" : "launch", reason: error, ip: req.socket.remoteAddress })
+    svc?.audit({ ok: false, route, reason: error, ip: req.socket.remoteAddress })
     return send(status, { ok: false, error })
   }
   if (!svc || !launcher) return fail(404, "launcher_disabled")
-  if (!loopback || req.headers[HOST_SCOPE_HEADER] !== undefined || req.headers[PUBLIC_BASE_HEADER] !== undefined ||
-      req.headers.origin !== launcher.origin) return send(403, { ok: false, error: "launcher_origin_denied" })
+  const relay = !loopback || req.headers[HOST_SCOPE_HEADER] !== undefined || req.headers[PUBLIC_BASE_HEADER] !== undefined
+  if (relay || req.headers.origin !== launcher.origin) {
+    svc.auditLauncherIngressRefusal(route, relay ? "launcher_direct_loopback_required" : "launcher_origin_denied")
+    return send(403, { ok: false, error: "launcher_origin_denied" })
+  }
   if (req.method !== "POST") return fail(405, "method_not_allowed")
   if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return fail(415, "unsupported_media_type")
   const live = await svc.launcherSetting()

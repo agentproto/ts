@@ -1,5 +1,9 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
+import { DurableProofBindings } from "../proof-bindings.js"
 import { createOwnerOpening, KEY_TTL_MS, CODE_TTL_MS, type OwnerAuditEntry, type OwnerOpening, type OwnerOpeningRegistry } from "../service.js"
 import type { OwnerOpeningSetting } from "../settings.js"
 import { newTestTelegramKeys, proofFields, signProof } from "../../../__tests__/helpers/telegram-ed25519-fixture.js"
@@ -30,7 +34,7 @@ const on = (over: Partial<Extract<OwnerOpeningSetting, { state: "on" }>> = {}): 
 })
 
 let seq = 0
-function rig(): Rig {
+function rig(proofBindingsPath?: string): Rig {
   const audit: OwnerAuditEntry[] = []
   const setting: Rig["setting"] = { value: on() }
   const apps: Rig["apps"] = new Map([[A, {}], [B, {}]])
@@ -47,6 +51,7 @@ function rig(): Rig {
     now: () => clock.ms,
     audit: e => audit.push(e),
     telegramPublicKey: keys.publicKey,
+    proofBindingsPath,
   })
   return {
     svc, audit, setting, apps, clock, isolation,
@@ -138,6 +143,22 @@ describe("owner opening: proof to code", () => {
     expect([x.ok, y.ok].filter(Boolean)).toHaveLength(1)
     const lost = x.ok ? y : x
     expect(lost).toEqual({ ok: false, error: "proof_bound" })
+  })
+
+  it("reuses space only at expiry in a full durable binding store", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-proof-bindings-"))
+    try {
+      const path = join(dir, "bindings.sqlite")
+      const first = new DurableProofBindings(path, 1)
+      expect(first.bind("proof-a", A, 2000, 1000)).toBe("bound")
+
+      const restarted = new DurableProofBindings(path, 1)
+      expect(restarted.bind("proof-b", B, 3000, 1999)).toBe("full")
+      expect(restarted.bind("proof-a", B, 2000, 1999)).toBe("other_app")
+      expect(restarted.bind("proof-b", B, 3000, 2000)).toBe("bound")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it("does not bind a proof that was refused", async () => {
@@ -275,6 +296,46 @@ describe("owner opening: the audit", () => {
 describe("owner launcher grants", () => {
   const C = "@acme/calendar"
   const launcher = { appId: A, origin: "https://launcher.example.com", credentialFile: "/launcher.key", allowedApps: [A, B, C] }
+
+  it("preserves app and launcher proof bindings across restarts while discarding grants and codes", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-proof-bindings-"))
+    try {
+      const path = join(dir, "bindings.sqlite")
+      const first = rig(path)
+      first.setting.value = on({ launcher })
+      const appProof = first.proof()
+      const launcherProof = first.proof()
+      const exchange = await first.svc.exchange(appProof, A, undefined)
+      const launched = await first.svc.startLauncher(launcherProof, launcher, undefined)
+      if (!exchange.ok || !launched.ok) throw new Error("Initial exchange failed")
+
+      const restarted = rig(path)
+      restarted.setting.value = on({ launcher })
+      expect(await restarted.svc.exchange(appProof, A, undefined)).toMatchObject({ ok: true, appId: A })
+      expect(await restarted.svc.exchange(appProof, B, undefined)).toEqual({ ok: false, error: "proof_bound" })
+      expect(await restarted.svc.startLauncher(appProof, launcher, undefined)).toEqual({ ok: false, error: "proof_bound" })
+      expect(await restarted.svc.startLauncher(launcherProof, launcher, undefined)).toEqual({ ok: false, error: "proof_bound" })
+      expect(await restarted.svc.exchange(launcherProof, A, undefined)).toEqual({ ok: false, error: "proof_bound" })
+      expect(await restarted.svc.redeem(exchange.code, A, undefined)).toEqual({ ok: false, error: "code_invalid" })
+      expect(await restarted.svc.launch(launched.grant, B, launcher, undefined)).toEqual({ ok: false, error: "launcher_grant_invalid" })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses both exchange modes when the binding store is unreadable", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-proof-bindings-"))
+    try {
+      const path = join(dir, "bindings.sqlite")
+      await writeFile(path, "invalid state", { mode: 0o600 })
+      const r = rig(path)
+      r.setting.value = on({ launcher })
+      expect(await r.svc.exchange(r.proof(), A, undefined)).toEqual({ ok: false, error: "busy" })
+      expect(await r.svc.startLauncher(r.proof(), launcher, undefined)).toEqual({ ok: false, error: "busy" })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 
   async function start(r: Rig) {
     r.setting.value = on({ launcher })

@@ -210,11 +210,32 @@ describe("AIP-53 owner opening — HTTP surface", () => {
             relay.close()
           }
         }
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const denied = await fetch(base + path, { method: "POST", headers: { ...headers, origin: "https://sibling.example.com" }, body })
+          expect(denied.status).toBe(403)
+        }
+        expect(audit).toEqual([
+          { ok: false, route: "launcher_exchange", reason: "launcher_direct_loopback_required" },
+          { ok: false, route: "launcher_exchange", reason: "launcher_origin_denied" },
+        ])
         const invalid = await fetch(base + path, { method: "POST", headers: { ...headers, authorization: "Launcher invalid" }, body })
         expect(invalid.status).toBe(403)
         expect((await fetch(base + path, { method: "POST", headers, body })).status).toBe(200)
-      }, { ownerOpening: { ...ownerOpening, postLimits: { perClient: 1, refusedOverall: 100 } } })
+      }, { ownerOpening: { ...ownerOpening, audit: entry => audit.push(entry), postLimits: { perClient: 1, refusedOverall: 100 } } })
     })
+
+    it.each(["127.0.0.1", "localhost", "app.localhost", "[::ffff:7f00:1]", "192.168.1.1"])(
+      "disables the launcher and leaves local routing available for %s",
+      async host => {
+        const origin = `https://${host}:8443`
+        const readSetting = async () => on({ launcher: { appId: A, origin, credentialFile: "/launcher.key", allowedApps: [B] } })
+        await withServer(async base => {
+          expect((await fetch(base + "/owner-launcher/exchange", { headers: { origin } })).status).toBe(404)
+          expect((await fetch(base + "/health", { headers: { "x-forwarded-host": `${host}:8443` } })).status).toBe(200)
+          expect((await fetch(base + "/health")).status).toBe(200)
+        }, { ownerOpening: { ...ownerOpening, readSetting } })
+      },
+    )
 
     it("disables the launcher and reserves its hostname when the public app base conflicts", async () => {
       const previous = process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN
