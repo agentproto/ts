@@ -94,6 +94,31 @@ function jsonContent(payload: unknown): McpTextResult {
   return { content: [{ type: "text", text: JSON.stringify(payload) }] }
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+
+/** True when a preview follows the `{ summary, sections }` convention every card and page render. */
+export function followsPreviewConvention(preview: unknown): boolean {
+  if (preview === undefined) return true
+  if (!isPlainObject(preview)) return false
+  const { summary, sections } = preview
+  if (summary !== undefined && typeof summary !== "string") return false
+  if (sections !== undefined) {
+    if (!Array.isArray(sections)) return false
+    for (const item of sections) {
+      if (!isPlainObject(item) || typeof item.title !== "string") return false
+      if (typeof item.text !== "string" && typeof item.body !== "string") return false
+    }
+  }
+  return (typeof summary === "string" && summary.trim() !== "") || Array.isArray(sections)
+}
+
+/** The advisory returned (with the request still accepted) for a free-form preview. */
+export const PREVIEW_CONVENTION_WARNING =
+  'preview does not follow the { summary, sections } convention; it was accepted and rendered as readable text. ' +
+  'Expected shape: { summary: "one-line summary", sections: [{ title: "Section title", text: "Section body" }] } ' +
+  '(optional: links: [{ label, url }] with https urls, attachments, presentation: "native" | "webview").'
+
 /** Only include `_meta.ui.resourceUri` while the approval is still
  *  pending — once decided the card resource is no longer re-registered on
  *  a fresh `/mcp` connection (see `index.ts`'s per-request loop), so
@@ -168,7 +193,10 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       target: z.string().min(1).optional().describe('A requestable target id, e.g. "action:pull-request:merge". Absent for a free request.'),
       kind: z.string().min(1).optional().describe('Free string naming the action class, e.g. "send", "spend", "publish". Required without `target`.'),
       title: z.string().min(1).optional().describe("One line, UI-ready: what a human is deciding. Required without `target`."),
-      preview: jsonTolerant(z.unknown()).optional().describe("JSON-ready preview for a UI to render (opaque to the engine). Required without `target`."),
+      preview: jsonTolerant(z.unknown()).optional().describe(
+        'JSON-ready preview for a UI to render (opaque to the engine). Preferred shape: { summary, sections: [{ title, text }] } ' +
+          '(optional links and attachments). A free-form preview is accepted with a warning and rendered as readable text. Required without `target`.',
+      ),
       payload: jsonTolerant(z.unknown()).optional().describe(
         "The exact payload the gated action will run with. Hashed (sha256, canonical JSON) and pinned — " +
           "`approval_consume` must pass byte-identical content back. Required, except with `exception` (the daemon kept the content): " +
@@ -313,10 +341,15 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           },
           requester(),
         )
+        const previewWarning =
+          input.target === undefined && kind !== CREATED_TOOL_APPROVAL_KIND && !followsPreviewConvention(input.preview)
+            ? PREVIEW_CONVENTION_WARNING
+            : undefined
         return jsonContent({
           ...(isWithheldFor(record, mayReadByReach) ? withheld(record) : withCardMeta(record)),
           ...(reused ? { reused: true } : {}),
           ...(input.wake !== false ? wakeReport(record, reused) : {}),
+          ...(previewWarning !== undefined ? { warning: previewWarning } : {}),
         })
       } catch (err) {
         if (err instanceof ApprovalError) {

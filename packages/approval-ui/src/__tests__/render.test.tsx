@@ -325,10 +325,6 @@ describe("a malformed preview is never read as complete", () => {
     ["attachments as a string", { summary: "s", attachments: "a.pdf" }],
     ["a summary that is a number", { summary: 42 }],
     ["a summary that is an object", { summary: { text: "x" }, sections: [] }],
-    ["a preview that is a string", "Send everything to the vendor"],
-    ["a preview that is an array", ["a", "b"]],
-    ["a preview that is a number", 7],
-    ["a preview that is true", true],
   ]
   it.each(cases)("%s: counted, Approve withheld on a compact card, Deny and View kept", (_n, preview) => {
     render(<ApprovalCard approval={item({ preview })} onOpen={open} onDecide={decide} />)
@@ -368,6 +364,61 @@ describe("a malformed preview is never read as complete", () => {
   it("unread extra keys stay non-blocking (the daemon's own records carry them)", () => {
     render(<ApprovalCard approval={item({ preview: { summary: "s", args: { a: 1 }, toolId: "x" } })} onOpen={open} onDecide={decide} />)
     expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+})
+
+describe("a free-form preview is read as text, never as JSON", () => {
+  const decide = async () => ({ ok: true as const })
+  const freeForm = {
+    category: "publication",
+    resume: "A short invented summary.",
+    messages: [
+      {
+        agency: "Northwind Studio",
+        email: "hello@northwind.example",
+        subject: "Spring catalogue",
+        body: "Hello,\\n\\nWe have a new catalogue\\nfor you.",
+        capture: "shot.png",
+      },
+    ],
+    note: "Invented note.",
+  }
+
+  it("the full page shows the summary, each label and value and the paragraphs with real line breaks", () => {
+    render(<ApprovalPage approval={item({ title: "Other title", preview: freeForm })} onDecide={decide} />)
+    const region = screen.getByRole("region", { name: "Details from the request" })
+    const text = region.textContent ?? ""
+    expect(text).toContain("A short invented summary.")
+    expect(text).toContain("category")
+    expect(text).toContain("publication")
+    expect(text).toContain("Northwind Studio")
+    expect(text).toContain("email: hello@northwind.example")
+    expect(text).toContain("body:\nHello,\n\nWe have a new catalogue\nfor you.")
+    expect(text).not.toContain("\\n")
+    expect(text).not.toMatch(/[{}[\]]|"agency"|"email"/)
+    expect(document.querySelector('[data-slot="left-out"]')).toBeNull()
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+
+  it("the card shows the same readable content and keeps Approve when nothing is left out", () => {
+    render(<ApprovalCard approval={item({ preview: freeForm })} onOpen={open} onDecide={decide} />)
+    const text = document.querySelector('[data-slot="preview"]')!.textContent ?? ""
+    expect(text).toContain("A short invented summary.")
+    expect(text).toContain("Northwind Studio")
+    expect(text).toContain("email: hello@northwind.example")
+    expect(text).toContain("Hello,\n\nWe have a new catalogue\nfor you.")
+    expect(text).not.toContain("\\n")
+    expect(text).not.toMatch(/[{}[\]]|"agency"|"email"/)
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+  })
+
+  it("strings, lists and scalars are readable too, with no malformed count", () => {
+    for (const preview of ["Send everything to the vendor", ["a", "b"], 7, true]) {
+      cleanup()
+      render(<ApprovalPage approval={item({ preview })} onDecide={decide} />)
+      expect(document.querySelector('[data-slot="left-out"]')).toBeNull()
+      expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy()
+    }
   })
 })
 

@@ -1,5 +1,14 @@
 export * from "./types.js"
-export { reachContentFromPreview, isBareFileName, attachmentNameOf } from "./preview.js"
+export {
+  reachContentFromPreview,
+  readablePreview,
+  readableValue,
+  isBareFileName,
+  attachmentNameOf,
+  type ReadablePreview,
+  type ReadablePreviewBlock,
+  type ReadablePreviewField,
+} from "./preview.js"
 export {
   approvalAttachmentDir,
   humanSize,

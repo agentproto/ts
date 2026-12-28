@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { attachmentNameOf, reachContentFromPreview } from "../preview.js"
+import { attachmentNameOf, readablePreview, readableValue, reachContentFromPreview } from "../preview.js"
 
 describe("reachContentFromPreview", () => {
   it("keeps the convention: summary, sections, https links, bare attachment names", () => {
@@ -80,6 +80,60 @@ describe("reachContentFromPreview section body alias", () => {
       { title: "B", text: "from text" },
       { title: "C", text: "wins" },
     ])
+  })
+})
+
+describe("readablePreview: a free-form preview read as text, never JSON", () => {
+  it("a list of objects: one block per item, first short field as title, other fields as label: value, long text as a paragraph", () => {
+    const preview = [
+      {
+        agency: "Northwind Studio",
+        email: "hello@northwind.example",
+        subject: "Spring catalogue",
+        body: "Hello,\\n\\nWe have a new catalogue for you.\\nIt ships next week.",
+        capture: "shot.png",
+      },
+    ]
+    const readable = readablePreview(preview)
+    expect(readable.blocks).toHaveLength(1)
+    expect(readable.blocks[0]!.title).toBe("Northwind Studio")
+    const fields = Object.fromEntries(readable.blocks[0]!.fields.map(f => [f.label, f]))
+    expect(fields.email).toMatchObject({ value: "hello@northwind.example", multiline: false })
+    expect(fields.subject).toMatchObject({ value: "Spring catalogue", multiline: false })
+    expect(fields.body!.value).toBe("Hello,\n\nWe have a new catalogue for you.\nIt ships next week.")
+    expect(fields.body!.value).not.toContain("\\n")
+    expect(fields.body!.multiline).toBe(true)
+    expect(fields.capture!.value).toBe("shot.png")
+    expect(fields.body!.value).not.toMatch(/[{}[\]]/)
+  })
+
+  it("a plain object: label: value fields, the resume/summary field lifted as summary", () => {
+    const readable = readablePreview({
+      category: "publication",
+      resume: "A short invented summary",
+      messages: [{ agency: "Northwind Studio", subject: "Hello" }],
+      note: "First line\\nSecond line",
+    })
+    expect(readable.summary).toBe("A short invented summary")
+    expect(readable.blocks[0]!.fields).toEqual(
+      expect.arrayContaining([{ label: "category", value: "publication", multiline: false }]),
+    )
+    expect(readable.blocks.some(b => b.title === "Northwind Studio")).toBe(true)
+    const note = readable.blocks.flatMap(b => b.fields).find(f => f.label === "note")
+    expect(note).toMatchObject({ value: "First line\nSecond line", multiline: true })
+  })
+
+  it("nested objects and lists never become JSON", () => {
+    expect(readableValue({ likes: 3, tags: ["a", "b"] })).toEqual({ text: "likes: 3\ntags: a, b", multiline: true })
+    const readable = readablePreview({ counts: { likes: 3 }, tags: ["a", "b"] })
+    const text = readable.blocks.flatMap(b => [b.title ?? "", ...b.fields.map(f => `${f.label}: ${f.value}`)]).join("\n")
+    expect(text).not.toMatch(/[{}[\]]/)
+    expect(text).toContain("likes: 3")
+    expect(text).toContain("tags: a, b")
+  })
+
+  it("empty and nullish previews say nothing", () => {
+    for (const empty of [undefined, null, "", {}, []]) expect(readablePreview(empty).blocks).toEqual([])
   })
 })
 

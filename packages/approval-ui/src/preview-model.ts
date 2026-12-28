@@ -8,7 +8,7 @@
  * out, a compact card must not offer "Approve": the person has not read it all.
  */
 
-import { reachContentFromPreview } from "@agentproto/reach/preview"
+import { readablePreview, reachContentFromPreview, type ReadablePreview } from "@agentproto/reach/preview"
 
 import { cleanBlock, cleanLine, safeHttpsUrl } from "./text.js"
 
@@ -107,23 +107,41 @@ export const FULL: Bounds = {
 export function describePreview(preview: unknown, title: string, bounds: Bounds): PreviewModel {
   const raw = isRecord(preview) ? preview : {}
   const absent = (v: unknown): boolean => v === undefined || v === null
-  const content = reachContentFromPreview(preview, title)
-  const malformed = (key: string, ok: (v: unknown) => boolean): number => (absent(raw[key]) || ok(raw[key]) ? 0 : 1)
+  const CONVENTION_KEYS = ["summary", "sections", "links", "attachments"] as const
+  const carriesConvention = isRecord(preview) && CONVENTION_KEYS.some(key => key in preview)
   const leftOut: LeftOut = { sections: 0, cuts: 0, links: 0, files: 0, other: 0, malformed: 0 }
-
   const rawCount = (key: string): number => (Array.isArray(raw[key]) ? (raw[key] as unknown[]).length : 0)
 
+  const convention = carriesConvention ? reachContentFromPreview(preview, title) : undefined
+  const readable: ReadablePreview | undefined = carriesConvention ? undefined : readablePreview(preview)
+  const rawSummary = convention ? convention.summary : readable?.summary
   // The summary: not repeated when it is the title said again.
-  const summaryLine = cleanLine(content.summary, bounds.summary)
+  const summaryLine = rawSummary !== undefined ? cleanLine(rawSummary, bounds.summary) : undefined
   const titleLine = cleanLine(title, 10_000).text
   const summary =
-    summaryLine.text === "" || cleanLine(content.summary, 10_000).text === titleLine
+    summaryLine === undefined || summaryLine.text === "" || cleanLine(rawSummary!, 10_000).text === titleLine
       ? undefined
       : { text: summaryLine.text, cut: summaryLine.cut }
   if (summary?.cut) leftOut.cuts += 1
 
   const sections: ShownSection[] = []
-  const parsedSections = content.sections ?? []
+  const parsedSections: Array<{ title: string; text: string }> = convention
+    ? (convention.sections ?? [])
+    : (readable?.blocks ?? []).flatMap(block => {
+        if (block.title !== undefined && block.title !== "") {
+          const text = block.fields
+            .map(field =>
+              field.label === undefined
+                ? field.value
+                : field.multiline
+                  ? `${field.label}:\n${field.value}`
+                  : `${field.label}: ${field.value}`,
+            )
+            .join("\n")
+          return [{ title: block.title, text }]
+        }
+        return block.fields.map(field => ({ title: field.label ?? "", text: field.value }))
+      })
   for (const s of parsedSections.slice(0, bounds.sections)) {
     const t = cleanLine(s.title, bounds.sectionTitle)
     const x = cleanBlock(s.text, bounds.sectionText)
@@ -131,10 +149,12 @@ export function describePreview(preview: unknown, title: string, bounds: Bounds)
     if (t.cut) leftOut.cuts += 1
     if (x.cut) leftOut.cuts += 1
   }
-  leftOut.sections = rawCount("sections") - sections.length
+  leftOut.sections = carriesConvention
+    ? rawCount("sections") - sections.length
+    : parsedSections.length - sections.length
 
   const links: ShownLink[] = []
-  const parsedLinks = content.links ?? []
+  const parsedLinks = convention?.links ?? []
   const usable = parsedLinks.flatMap(l => {
     const url = safeHttpsUrl(l.url)
     return url ? [{ label: l.label, url }] : []
@@ -145,26 +165,41 @@ export function describePreview(preview: unknown, title: string, bounds: Bounds)
   // Refused by the parser or by the https rule, or simply not listed.
   leftOut.links = rawCount("links") - links.length
 
-  const parsedFiles = (content.attachments ?? []).map(a => a.name)
-  const files = bounds.listExtras ? parsedFiles.slice(0, bounds.files).map(n => cleanLine(n, 120).text) : []
-  leftOut.files = rawCount("attachments") - files.length
+  let files: string[] = []
+  if (convention) {
+    const parsedFiles = (convention.attachments ?? []).map(a => a.name)
+    files = bounds.listExtras ? parsedFiles.slice(0, bounds.files).map(n => cleanLine(n, 120).text) : []
+    leftOut.files = rawCount("attachments") - files.length
 
-  leftOut.other = !bounds.countUnread ? 0 : Object.keys(raw).filter(k => !KNOWN_KEYS.includes(k)).length
+    leftOut.other = !bounds.countUnread ? 0 : Object.keys(raw).filter(k => !KNOWN_KEYS.includes(k)).length
 
-  // Content the parser drops without a word: a known key of the wrong shape, or a preview that is not
-  // an object and says something. An absent preview, an empty text and an empty list say nothing.
-  const isList = Array.isArray
-  const says = (v: unknown): boolean =>
-    typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.length > 0 : !absent(v) && v !== false
-  leftOut.malformed =
-    (isRecord(preview) || !says(preview) ? 0 : 1) +
-    malformed("summary", v => typeof v === "string") +
-    malformed("sections", isList) +
-    malformed("links", isList) +
-    malformed("attachments", isList) +
-    // A section with both `body` and a different `text`: the parser keeps `body` and drops `text`.
-    (Array.isArray(raw.sections) ? raw.sections.filter(droppedText).length : 0)
+    // Content the parser drops without a word: a known key of the wrong shape, or a preview that is not
+    // an object and says something. An absent preview, an empty text and an empty list say nothing.
+    const isList = Array.isArray
+    const says = (v: unknown): boolean =>
+      typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.length > 0 : !absent(v) && v !== false
+    const malformed = (key: string, ok: (v: unknown) => boolean): number => (absent(raw[key]) || ok(raw[key]) ? 0 : 1)
+    leftOut.malformed =
+      (isRecord(preview) || !says(preview) ? 0 : 1) +
+      malformed("summary", v => typeof v === "string") +
+      malformed("sections", isList) +
+      malformed("links", isList) +
+      malformed("attachments", isList) +
+      // A section with both `body` and a different `text`: the parser keeps `body` and drops `text`.
+      (Array.isArray(raw.sections) ? raw.sections.filter(droppedText).length : 0)
+  } else {
+    // A free-form preview has no links or files of its own; every key it carries is shown as text.
+    leftOut.other = 0
+    leftOut.malformed = 0
+  }
 
   const complete = Object.values(leftOut).every(n => n === 0)
-  return { ...(summary ? { summary } : {}), sections, links, files, leftOut, complete }
+  return {
+    ...(summary ? { summary } : {}),
+    sections,
+    links,
+    files,
+    leftOut,
+    complete,
+  }
 }

@@ -96,6 +96,9 @@ describe("a reminder card", () => {
     await bridge.announce(apr.id)
     const buttons = keys(tg.calls[0]!)
     expect(buttons.map(b => b.text)).toEqual(["Approve", "Refuse", "Later: tomorrow", "Later: in 3 days", "Drop it"])
+    // Each deferral sits on its own row, so three of them never share the button width.
+    const rows = (tg.calls[0]!.body.reply_markup as { inline_keyboard: unknown[][] }).inline_keyboard
+    expect(rows.map(row => row.length)).toEqual([2, 1, 1, 1])
     const waitButtons = buttons.slice(2)
     for (const b of waitButtons) {
       expect(b.callback_data).toContain("fu_0123456789abcdef0123")
@@ -166,6 +169,33 @@ describe("a reminder card", () => {
     await bridge.handleUpdate(tap(oldRefuse))
     expect(tg.calls.at(-1)).toMatchObject({ method: "answerCallbackQuery", body: { text: "Already handled or expired." } })
     expect(engine.get(apr.id)?.status).toBe("approved")
+  })
+
+  it("shortens a long deferral label with a visible ellipsis so Telegram never cuts it", async () => {
+    bridge.stop()
+    const long = createApprovalTelegramBridge({
+      events: bus,
+      engine,
+      telegramCreds: creds,
+      alias: "default",
+      chatId: CHAT,
+      allowedUserIds: [OWNER],
+      fetchImpl: tg.fetchImpl,
+      announceOnRequested: false,
+      waitActions: {
+        optionsFor: () => ({
+          waitId: "fu_0123456789abcdef0123",
+          options: [{ id: "snooze:later", label: "Later: in three whole days and a bit more" }],
+        }),
+        answer: async () => ({ ok: true }),
+      },
+    })
+    long.start()
+    await long.announce(request().id)
+    const buttons = keys(tg.calls[0]!)
+    expect(buttons[2]!.text).toBe("Later: in three whole days…")
+    expect(buttons[2]!.text.length).toBeLessThanOrEqual(28)
+    long.stop()
   })
 
   it("without the host's wait actions the card is unchanged", async () => {

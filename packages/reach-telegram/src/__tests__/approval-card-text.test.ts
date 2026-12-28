@@ -7,7 +7,15 @@
 
 import { describe, expect, it } from "vitest"
 
-import { describeApproval, describeApprovalFull, htmlToPlain, splitCardMessages } from "../approval-card-text.js"
+import {
+  describeApproval,
+  describeApprovalFull,
+  describeApprovalMessages,
+  humanExpiry,
+  htmlToPlain,
+  promisesApprovalPage,
+  splitCardMessages,
+} from "../approval-card-text.js"
 
 function plain(html: string): string {
   return html
@@ -51,6 +59,111 @@ describe("who asked, on the card", () => {
     } as never))
     expect(text).toContain("Requested by a page of the app @acme/notes (key abababababab), not by the operator")
     expect(text).not.toContain("Requested by the operator")
+  })
+})
+
+describe("a free-form preview, same shape as a real dunning request (invented data)", () => {
+  const record = {
+    id: "apr_freeform",
+    title: "Review the outbound campaign",
+    kind: "send",
+    channels: ["telegram"],
+    status: "pending",
+    requestedBy: { sessionId: "sess_invented_123" },
+    expiresAt: "2026-12-30T17:40:00Z",
+    preview: {
+      category: "publication",
+      resume: "A short invented summary of the campaign.",
+      messages: [
+        {
+          agency: "Northwind Studio",
+          email: "hello@northwind.example",
+          subject: "Spring catalogue",
+          body: "Hello,\\n\\nWe have a new catalogue for you.\\nIt ships next week.",
+          capture: "shot.png",
+        },
+      ],
+      note: "Invented note for the renderer.",
+    },
+  }
+
+  it("renders readable blocks, real line breaks, labels and no JSON, session id or ISO expiry", () => {
+    const html = describeApproval(record as never)
+    const text = plain(html)
+    expect(text).toContain("A short invented summary of the campaign.")
+    expect(text).toContain("category: publication")
+    expect(html).toContain("<b>Northwind Studio</b>")
+    expect(text).toContain("email: hello@northwind.example")
+    expect(text).toContain("subject: Spring catalogue")
+    expect(text).toContain("body:\nHello,\n\nWe have a new catalogue for you.\nIt ships next week.")
+    expect(text).toContain("note: Invented note for the renderer.")
+    expect(text).not.toContain("\\n")
+    expect(text).not.toMatch(/[{}[\]]|"agency"|"email"/)
+    expect(text).not.toContain("sess_invented_123")
+    expect(text).toContain("Requested by: an agent session")
+    expect(text).not.toContain("2026-12-30T17:40:00Z")
+    expect(text).toContain("Expires: 30 Dec 2026, 17:40 UTC")
+    expect(text).toContain("shot.png")
+  })
+
+  it("the full-text fallback renders the same blocks, readable and whole", () => {
+    const text = plain(describeApprovalFull(record as never))
+    expect(text).toContain("Northwind Studio\nemail: hello@northwind.example")
+    expect(text).toContain("body:\nHello,\n\nWe have a new catalogue for you.")
+    expect(text).not.toContain("\\n")
+    expect(text).not.toMatch(/[{}[\]]|"agency"/)
+  })
+
+  it("when too long, the card is short (title, summary, item titles) and points at the page", () => {
+    const long = {
+      ...record,
+      preview: {
+        ...record.preview,
+        messages: Array.from({ length: 8 }, (_, i) => ({
+          agency: `Invented Studio ${i + 1}`,
+          email: `hello${i + 1}@example.invalid`,
+          subject: `Subject ${i + 1}`,
+          body: "A long invented paragraph. ".repeat(80),
+        })),
+      },
+    }
+    const html = describeApproval(long as never)
+    const text = plain(html)
+    expect(text.length).toBeLessThanOrEqual(1800)
+    expect(promisesApprovalPage(html)).toBe(true)
+    expect(text).toContain("A short invented summary of the campaign.")
+    expect(text).toContain("Invented Studio 1")
+    expect(text).toContain("Invented Studio 8")
+    expect(text).not.toContain("hello1@example.invalid")
+    expect(text).not.toContain("A long invented paragraph.")
+    expect(text).toMatch(/\[cut here: \d+ more characters\./)
+    expect(htmlToPlain(html)).not.toContain("\\n")
+  })
+
+  it("with no page configured, the fallback sends the whole readable request in messages", () => {
+    const { messages, hidden } = describeApprovalMessages(record as never)
+    expect(hidden).toBe(0)
+    const joined = plain(messages.join("\n"))
+    expect(joined).toContain("Northwind Studio")
+    expect(joined).toContain("We have a new catalogue for you.")
+    expect(joined).not.toContain("\\n")
+  })
+
+  it("a long single field travels whole in the fallback, every occurrence kept", () => {
+    const long = { ...record, preview: { description: "long text ".repeat(600) } }
+    const { messages, hidden } = describeApprovalMessages(long as never)
+    expect(hidden).toBe(0)
+    expect(messages.length).toBeGreaterThan(1)
+    const joined = plain(messages.join("\n"))
+    expect(joined.split("long text").length - 1).toBe(600)
+    expect(joined).not.toContain("sess_invented_123")
+  })
+})
+
+describe("humanExpiry", () => {
+  it("writes an ISO timestamp as a readable UTC date, and keeps an unparseable one as written", () => {
+    expect(humanExpiry("2026-12-30T17:40:00Z")).toBe("30 Dec 2026, 17:40 UTC")
+    expect(humanExpiry("not a date")).toBe("not a date")
   })
 })
 

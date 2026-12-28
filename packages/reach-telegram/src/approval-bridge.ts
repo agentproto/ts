@@ -92,6 +92,16 @@ const CALLBACK_PREFIX = "apr:"
  *  applied by the host to the judge of the subject. */
 const WAIT_CALLBACK_PREFIX = "wt:"
 const WAIT_CALLBACK = /^(fu_[a-z0-9]{1,40}):(drop|snooze:[a-z0-9-]{1,16})$/
+/** Telegram cuts an inline button's text instead of wrapping it; a "later"
+ *  label longer than this is shortened with a visible ellipsis, and each
+ *  deferral gets its own row so three of them never share the width. */
+const MAX_WAIT_BUTTON_CHARS = 28
+
+function waitButtonLabel(label: string): string {
+  const flat = label.replace(/\s+/g, " ").trim()
+  if (flat.length <= MAX_WAIT_BUTTON_CHARS) return flat
+  return `${flat.slice(0, MAX_WAIT_BUTTON_CHARS - 1).trimEnd()}…`
+}
 /** Older tokens kept per approval so a tap on a replaced card still routes. */
 const MAX_PREVIOUS_TOKENS = 8
 /** Telegram caps a media caption at 1024 characters. */
@@ -423,10 +433,13 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     }
     if (!offer || offer.options.length === 0) return []
     const waitId = offer.waitId
-    const button = (o: { id: string; label: string }) => ({ text: o.label, callback_data: `${WAIT_CALLBACK_PREFIX}${waitId}:${o.id}` })
-    const later = offer.options.filter(o => o.id !== "drop").map(button)
+    const button = (o: { id: string; label: string }) => ({
+      text: waitButtonLabel(o.label),
+      callback_data: `${WAIT_CALLBACK_PREFIX}${waitId}:${o.id}`,
+    })
+    const later = offer.options.filter(o => o.id !== "drop").map(o => [button(o)])
     const drop = offer.options.filter(o => o.id === "drop").map(button)
-    return [...(later.length > 0 ? [later] : []), ...(drop.length > 0 ? [drop] : [])]
+    return [...later, ...(drop.length > 0 ? [drop] : [])]
   }
 
   async function postCard(
