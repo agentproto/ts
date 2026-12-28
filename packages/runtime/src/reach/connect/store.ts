@@ -93,11 +93,11 @@ export class ReachStoreUnreadableError extends Error {
 /** Another live instance owns the connection directory. */
 export class ReachStoreLockedError extends Error {
   readonly code = "store_locked" as const
-  constructor(readonly pid?: number) {
+  constructor(readonly pid?: number, detail?: string) {
     super(
-      pid !== undefined
+      detail ?? (pid !== undefined
         ? `reach connection store is locked by another instance (pid ${pid})`
-        : "reach connection store is locked by another instance",
+        : "reach connection store is locked by another instance"),
     )
     this.name = "ReachStoreLockedError"
   }
@@ -212,10 +212,6 @@ async function processStartTimeMs(pid: number): Promise<number | undefined> {
   } catch {
     return undefined
   }
-}
-
-function lockMatches(a: LockRecord, b: LockRecord): boolean {
-  return a.pid === b.pid && a.owner === b.owner && a.startedAt === b.startedAt && a.token === b.token
 }
 
 async function holderIsAlive(record: LockRecord): Promise<boolean> {
@@ -346,6 +342,17 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
     }
   }
 
+  function guardRecoveryError(): ReachStoreLockedError {
+    const command = process.platform === "win32"
+      ? `Remove-Item -LiteralPath '${guardPath.replaceAll("'", "''")}'`
+      : `rm -- '${guardPath.replaceAll("'", "'\\''")}'`
+    return new ReachStoreLockedError(
+      undefined,
+      `Reach Connect could not start because its store guard remains at ${JSON.stringify(guardPath)}. ` +
+        `Stop all daemons using this directory, verify no process is using it, then run: ${command}`,
+    )
+  }
+
   /** Short-lived advisory guard serializing every lock inspect/create/reclaim
    *  and release across processes. Never published empty (temp + hard link). */
   async function acquireGuard(record: LockRecord): Promise<LockRecord> {
@@ -358,30 +365,14 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
       if (await createExclusive(guardPath, JSON.stringify(guard))) return guard
       const holder = await readLockFile(guardPath)
       if (holder.state === "missing") continue
-      if (holder.state === "unreadable") throw new ReachStoreLockedError()
+      if (holder.state === "unreadable") throw guardRecoveryError()
       if (await holderIsAlive(holder.record)) {
         await new Promise(resolve => setTimeout(resolve, 5))
         continue
       }
-      const grave = `${guardPath}.stale-${guard.token}`
-      try {
-        await rename(guardPath, grave)
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") continue
-        throw err
-      }
-      const moved = await readLockFile(grave)
-      if (moved.state === "ok" && lockMatches(moved.record, holder.record)) {
-        await unlink(grave).catch(() => undefined)
-        continue
-      }
-      try {
-        await link(grave, guardPath)
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
-      }
-      await unlink(grave).catch(() => undefined)
-      throw new ReachStoreLockedError()
+      // Never remove a guard owned by another process. A check followed by
+      // rename or unlink cannot prove that the path still names that guard.
+      throw guardRecoveryError()
     }
     throw new ReachStoreLockedError()
   }

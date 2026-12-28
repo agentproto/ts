@@ -191,6 +191,11 @@ interface ActiveTest {
   answered: boolean
 }
 
+type TestClickOutcome =
+  | { kind: "ignore" }
+  | { kind: "reject"; text: string }
+  | { kind: "accept"; active: ActiveTest; parsed: ConnectTestAnswer }
+
 interface PollerJob {
   botKey: string
   descriptor: ConnectDescriptor
@@ -201,6 +206,7 @@ interface PollerJob {
   cursor?: string
   connectionId?: string
   pairingSessionId?: string
+  pendingAnswer?: { updateId: string; outcome: Extract<TestClickOutcome, { kind: "accept" }>; answeredAt: number }
   processed: Set<string>
   done: Promise<void>
 }
@@ -814,11 +820,6 @@ export function createReachConnectOrchestrator(
     job.cursor = update.nextCursor
   }
 
-  type TestClickOutcome =
-    | { kind: "ignore" }
-    | { kind: "reject"; text: string }
-    | { kind: "accept"; active: ActiveTest; parsed: ConnectTestAnswer }
-
   async function evaluateTestCallback(
     job: PollerJob,
     conn: ReachConnectionRecord,
@@ -871,9 +872,13 @@ export function createReachConnectOrchestrator(
       }
       const event = update.event
       if (event.kind === "callback") {
-        const outcome = await evaluateTestCallback(job, conn, event)
+        const pending = job.pendingAnswer
+        const outcome = pending?.updateId === update.updateId
+          ? pending.outcome
+          : await evaluateTestCallback(job, conn, event)
         if (outcome.kind === "accept") {
-          const answeredAt = now()
+          const answeredAt = pending?.updateId === update.updateId ? pending.answeredAt : now()
+          job.pendingAnswer = { updateId: update.updateId, outcome, answeredAt }
           const result: ReachTestResult = {
             testId: outcome.active.testId,
             status: "completed",
@@ -885,7 +890,8 @@ export function createReachConnectOrchestrator(
           // success or acknowledging the click. A failed save leaves the update
           // unprocessed so the next poll retries it.
           await persistConnectionRecord(job, update, { ...conn, lastTest: result })
-          activeTests.delete(conn.id)
+          delete job.pendingAnswer
+          if (activeTests.get(conn.id) === outcome.active) activeTests.delete(conn.id)
           const session = sessions.get(outcome.active.progressId)
           if (session?.type === "connect") {
             session.status = "completed"
@@ -1290,9 +1296,15 @@ export function createReachConnectOrchestrator(
     for (const job of pollers.values()) job.abort.abort()
     stopPromise = (async () => {
       const jobs = [...pollers.values()]
+      const mutations = chain
+      // A filesystem operation already in flight can commit after stop returns.
+      const release = lockHeld
+        ? mutations.finally(() => store.releaseLock(owner).catch(report))
+        : undefined
+      lockHeld = false
       const drain = Promise.allSettled([
         ...jobs.map(job => job.done),
-        chain.catch(() => undefined),
+        release ?? mutations,
       ])
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
@@ -1311,14 +1323,6 @@ export function createReachConnectOrchestrator(
       activeTests.clear()
       for (const conn of connections) {
         receptions.set(conn.id, { state: "stopped" })
-      }
-      if (lockHeld) {
-        lockHeld = false
-        try {
-          await store.releaseLock(owner)
-        } catch (err) {
-          report(err)
-        }
       }
     })()
     return stopPromise

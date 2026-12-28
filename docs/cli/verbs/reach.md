@@ -80,7 +80,9 @@ reader and reports `poll_conflict`; dedicate a bot to one reader (including
 across hosts and when another reader, such as a separate authority process,
 polls the same bot). The connection directory is locked to one instance: a
 second instance is refused (`store_locked`) until the owner stops, and a lock
-left by a crashed process is reclaimed. If the connection index cannot be
+left by a crashed process is reclaimed. If a process crashes during a lock
+operation, it can leave `lock.json.guard` behind. Stop all daemons using the
+directory before removing that guard and restarting. If the connection index cannot be
 read, mutations and reconciliation stay suspended without overwriting or
 deleting anything until it can be read again.
 

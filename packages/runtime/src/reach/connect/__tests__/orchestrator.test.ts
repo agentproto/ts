@@ -484,11 +484,16 @@ describe("reach connect orchestrator", () => {
       expect(h.provider.acks.some(a => a.text === "Test recorded.")).toBe(false)
       expect((await h.orchestrator.getProgress(started.connect.id))?.test?.state).toBe("waiting")
       expect(JSON.stringify(await realStore.loadConnections())).not.toContain('"answer":"confirm"')
+      const receivedAt = h.clock.t
+      h.clock.t += 24 * 60 * 60 * 1000
       failSave = false
       h.provider.queue.push(callbackUpdate(2, "s", testId, "confirm"))
       await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "completed")
       expect(h.provider.acks.at(-1)?.text).toBe("Test recorded.")
-      expect((await realStore.loadConnections())[0]?.lastTest).toMatchObject({ answer: "confirm" })
+      expect((await realStore.loadConnections())[0]?.lastTest).toMatchObject({
+        answer: "confirm",
+        answeredAt: new Date(receivedAt).toISOString(),
+      })
     } finally {
       await h.orchestrator.stop()
       rmSync(dir, { recursive: true, force: true })
@@ -987,6 +992,44 @@ describe("reach connect orchestrator", () => {
     h.secrets.read = realRead
   })
 
+  it("holds the store lock until an in-flight save finishes after stop times out", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-stop-save-"))
+    const realStore = createFileReachConnectionStore({ dir })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let saving = false
+    const h = track(makeHarness({
+      dir,
+      stopWaitMs: 30,
+      store: {
+        ...realStore,
+        saveConnections: async records => {
+          saving = true
+          await gate
+          await realStore.saveConnections(records)
+        },
+      },
+    }))
+    const contender = createFileReachConnectionStore({ dir })
+    try {
+      await h.orchestrator.start()
+      const started = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
+      if (!started.ok) throw new Error("connect failed")
+      h.provider.queue.push(messageUpdate(1, "s", started.connect.pairingCode))
+      await until(async () => saving)
+      await h.orchestrator.stop()
+      await expect(contender.acquireLock("contender")).rejects.toThrow()
+      release()
+      await until(async () => !existsSync(join(dir, "lock.json")))
+      await contender.acquireLock("contender")
+      await contender.releaseLock("contender")
+    } finally {
+      release()
+      await h.orchestrator.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("never exposes an empty lock file and refuses a concurrent first writer", async () => {
     const dir = mkdtempSync(join(tmpdir(), "reach-connect-lock-publish-"))
     let release!: () => void
@@ -1082,6 +1125,24 @@ describe("reach connect orchestrator", () => {
       release()
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it("reports the recovery command when a crashed process leaves a store guard", async () => {
+    const h = track(makeHarness())
+    const guard = join(h.dir, "lock.json.guard")
+    writeFileSync(guard, JSON.stringify({
+      pid: 2_147_483_647,
+      owner: "crashed",
+      token: "guard",
+      startedAt: new Date().toISOString(),
+    }))
+    await expect(h.orchestrator.start()).rejects.toThrow(guard)
+    await expect(h.orchestrator.start()).rejects.toThrow(
+      process.platform === "win32" ? "Remove-Item -LiteralPath" : "rm --",
+    )
+    expect(existsSync(guard)).toBe(true)
+    rmSync(guard)
+    await h.orchestrator.start()
   })
 
   it("releases the lock if stop is called while acquireLock is in flight", async () => {
