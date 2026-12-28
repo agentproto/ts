@@ -137,7 +137,6 @@ function fakeRoutineRegistrar(routines: RoutineFrontmatter[]) {
     reconcile: async () => ({ registered: [], skipped: [], removed: [], errors: [] }),
     trigger: async () => ({ ok: true, summary: "stub" }),
     list: () => routines,
-    inspect: async () => ({ routines: [], errors: [] }),
     eventBindings: () => [],
     setAppRoutineEnabled: async () => ({ registered: [], skipped: [], removed: [], errors: [] }),
     settled: () => true,

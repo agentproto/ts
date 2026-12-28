@@ -63,7 +63,7 @@ export function createDaemonRoutineRegistrar(
       ),
     agentRoutines: async read => {
       const result = await readAgentRoutines(read)
-      cardWatcher.sync(result.cardOwners.keys(), result.entries.map(entry => entry.file))
+      if (read.observeOnly !== true) cardWatcher.sync(result.cardOwners.keys(), result.entries.map(entry => entry.file))
       return result
     },
     appRoutineEnabled: hostId => {

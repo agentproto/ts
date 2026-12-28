@@ -102,7 +102,7 @@ export async function buildCatalogSnapshot(deps: CatalogDeps = {}): Promise<Cata
     workflowCatalog = buildWorkflowCatalog(sources, deps.full === true)
     if (deps.workflowRunner) {
       try {
-        attachWorkflowRuns(workflowCatalog, deps.workflowRunner.list(), deps.workspace)
+        attachWorkflowRuns(workflowCatalog, deps.workflowRunner.list(), deps.workspace, deps.full === true)
       } catch (err) {
         workflowsError = `workflow runs failed: ${errorMessage(err)}`
       }
@@ -127,7 +127,7 @@ export async function buildCatalogSnapshot(deps: CatalogDeps = {}): Promise<Cata
 
   const inventory = inventoryFromParts(parts)
   const catalog: CapabilityCatalog = {
-    version: 1,
+    version: 2,
     generatedAt,
     counts,
     items,

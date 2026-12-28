@@ -13,6 +13,7 @@ import type { WorkflowDefinition } from "@agentproto/workflow/registry"
 import type { WorkflowRun } from "../orchestration/workflow-runner.js"
 import { scanDaemonWorkflows, type WorkflowSourcesDeps } from "../workflows/sources.js"
 import type { CapabilityItem, CapabilityRelation } from "./types.js"
+import { redactPaths } from "./redact.js"
 
 export interface WorkflowCatalogEntry {
   itemKey: string
@@ -158,43 +159,55 @@ interface RunSummary {
   error?: string
 }
 
-function runSummary(run: WorkflowRun): RunSummary {
+function runSummary(run: WorkflowRun, full: boolean, workspace?: string): RunSummary {
   return {
     runId: run.runId,
     workflowId: run.workflowId,
     status: run.status,
     startedAt: run.startedAt,
     ...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
-    ...(run.error !== undefined ? { error: clipError(run.error) } : {}),
+    ...(run.error !== undefined
+      ? { error: clipError(redactPaths(run.error, full, [workspace])) }
+      : {}),
   }
 }
 
-/** Attach recent runs and the latest error to each matching workflow item. */
+const SCOPE_RANK: Record<WorkflowCatalogEntry["scope"], number> = { workspace: 0, app: 1, created: 2 }
+
+/** Attach recent runs and the latest error to the single matching workflow item. */
 export function attachWorkflowRuns(
   workflow: WorkflowCatalogResult,
   runs: readonly WorkflowRun[],
   workspace?: string,
+  full = false,
 ): void {
   if (runs.length === 0) return
-  const byPath = new Map<string, WorkflowCatalogEntry[]>()
+  const byPath = new Map<string, WorkflowCatalogEntry>()
   const byId = new Map<string, WorkflowCatalogEntry[]>()
   for (const entry of workflow.entries) {
-    byPath.set(entry.pathKey, [...(byPath.get(entry.pathKey) ?? []), entry])
+    if (!byPath.has(entry.pathKey)) byPath.set(entry.pathKey, entry)
     byId.set(entry.id, [...(byId.get(entry.id) ?? []), entry])
   }
   const matchedRuns = new Map<string, WorkflowRun[]>()
   for (const run of runs) {
-    let matched: WorkflowCatalogEntry[] = []
+    let matched: WorkflowCatalogEntry | undefined
     if (typeof run.path === "string" && run.path.length > 0) {
-      matched = byPath.get(canonicalWorkflowPath(run.path, workspace)) ?? []
+      matched = byPath.get(canonicalWorkflowPath(run.path, workspace))
     }
-    if (matched.length === 0) {
+    if (matched === undefined) {
       const candidates = byId.get(run.workflowId) ?? []
-      const byApp = run.appId !== undefined ? candidates.filter(e => e.owner === run.appId) : []
-      matched = byApp.length > 0 ? byApp : candidates
+      if (run.appId !== undefined) {
+        matched = candidates.find(e => e.scope === "app" && e.owner === run.appId)
+      } else if (candidates.length === 1) {
+        matched = candidates[0]
+      } else if (candidates.length > 1) {
+        const best = Math.min(...candidates.map(e => SCOPE_RANK[e.scope]))
+        const top = candidates.filter(e => SCOPE_RANK[e.scope] === best)
+        if (top.length === 1) matched = top[0]
+      }
     }
-    for (const entry of matched) {
-      matchedRuns.set(entry.itemKey, [...(matchedRuns.get(entry.itemKey) ?? []), run])
+    if (matched !== undefined) {
+      matchedRuns.set(matched.itemKey, [...(matchedRuns.get(matched.itemKey) ?? []), run])
     }
   }
   for (const [itemKey, list] of matchedRuns) {
@@ -203,7 +216,7 @@ export function attachWorkflowRuns(
     const sorted = [...list].sort(
       (a, b) => b.startedAt.localeCompare(a.startedAt) || b.runId.localeCompare(a.runId),
     )
-    const summaries = sorted.map(runSummary)
+    const summaries = sorted.map(run => runSummary(run, full, workspace))
     const lastFailed = summaries.find(summary => summary.error !== undefined)
     item.details.recentRuns = summaries.slice(0, 5)
     item.details.lastRun = summaries[0]

@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMcpServer } from "@agentproto/mcp-server"
-import { createRoutineRegistrar, type AppRoutineSource } from "../automation/routine-registrar.js"
+import { createRoutineRegistrar, type AppRoutineSource, type RoutineRegistrar } from "../automation/routine-registrar.js"
 import type { CronJob, CronScheduler } from "../automation/cron-scheduler.js"
 import { buildCapabilitiesCatalog, buildCatalogSnapshot } from "../catalog/builder.js"
 import type { CatalogDeps } from "../catalog/types.js"
@@ -54,6 +54,7 @@ let appEnabled: boolean
 let runs: Array<Record<string, unknown>>
 let routineFile: string
 let appRoutineFile: string
+let appEventFile: string
 
 const write = (file: string, content: string): string => {
   mkdirSync(join(file, ".."), { recursive: true })
@@ -136,12 +137,19 @@ function setup() {
     appDir: join(ws, "appdir"),
     workflows: [],
   }
+  const appEvent: AppRoutineSource = {
+    appId: "@acme/runner",
+    id: "app-event",
+    file: appEventFile,
+    appDir: join(ws, "appdir"),
+    workflows: [],
+  }
   registrar = createRoutineRegistrar({
     workspace: ws,
     cronScheduler: scheduler,
     dispatchTool: async () => ({}),
-    appRoutines: () => [app],
-    appRoutineEnabled: id => id === "@acme/runner/app-nightly" && appEnabled,
+    appRoutines: () => [app, appEvent],
+    appRoutineEnabled: id => appEnabled && id.startsWith("@acme/runner/"),
   })
 }
 
@@ -227,6 +235,17 @@ beforeEach(() => {
     "  workflow:",
     "    file: .workflows/other/WORKFLOW.md",
   ])
+  writeRoutine(workspaceRoutines, "disabled-action", [
+    "schema: routine/v1",
+    "id: disabled-action",
+    "description: disabled with an unresolvable target",
+    "enabled: false",
+    "schedule:",
+    "  kind: cron",
+    '  cron: "0 7 * * *"',
+    "target:",
+    "  action: aip39:some-action",
+  ])
   routineFile = write(join(workspaceRoutines, "broken/ROUTINE.md"), "not a manifest")
   appRoutineFile = writeRoutine(join(ws, "appdir/.agentproto/routines"), "app-nightly", [
     "schema: routine/v1",
@@ -235,6 +254,16 @@ beforeEach(() => {
     "schedule:",
     "  kind: cron",
     '  cron: "0 6 * * *"',
+    "target:",
+    "  tool: workflow_list",
+  ])
+  appEventFile = writeRoutine(join(ws, "appdir/.agentproto/routines"), "app-event", [
+    "schema: routine/v1",
+    "id: app-event",
+    "description: app event routine",
+    "schedule:",
+    "  kind: event",
+    "  on: session:turn-end",
     "target:",
     "  tool: workflow_list",
   ])
@@ -317,14 +346,26 @@ describe("capabilities catalogue — schedules and runs", () => {
       details: { effectiveEnabled: false, appId: "@acme/runner" },
     })
     appEnabled = true
-    const inspected = await registrar.inspect()
-    expect(inspected.routines.find(r => r.id === "@acme/runner/app-nightly")?.effectiveEnabled).toBe(true)
+    const inspected = await registrar.inspect?.()
+    expect(inspected?.routines.find(r => r.id === "@acme/runner/app-nightly")?.effectiveEnabled).toBe(true)
+    // inspect() is read-only: it does not record owners in the reconciler's lookup memory.
+    expect(registrar.appsOfRoutine("@acme/runner/app-nightly")).toEqual([])
     const catalogActive = await buildCapabilitiesCatalog(deps())
     expect(catalogActive.items.find(i => i.key === appKey)).toMatchObject({
       status: { state: "active" },
       details: { effectiveEnabled: true },
     })
+    // An app routine with an event schedule is skipped by reconcile(): paused, never active.
+    const appEventKey = `routine:${encodeURIComponent("@acme/runner/app-event")}`
+    expect(catalogActive.items.find(i => i.key === appEventKey)).toMatchObject({
+      status: { state: "paused", reason: "app routine with an event schedule is not registered yet (cron only)" },
+      details: { effectiveEnabled: true },
+    })
     expect(snapshot.inventory.mcp.imported).toEqual([])
+
+    // Enablement is judged first: a disabled routine with an unresolvable target stays paused, not error.
+    expect(byKey.get("routine:disabled-action")).toMatchObject({ status: { state: "paused" } })
+    expect(byKey.get("routine:disabled-action")!.status.reason).toBe("enabled: false in its file")
 
     // Workflow whose only attached trigger is paused derives paused.
     expect(byKey.get("routine:paused-wf")).toMatchObject({ status: { state: "paused" } })
@@ -341,6 +382,83 @@ describe("capabilities catalogue — schedules and runs", () => {
     expect(readFileSync(routineFile, "utf8")).toBe(routineBefore)
     expect(readFileSync(appRoutineFile, "utf8")).toBe(appBefore)
     expect(catalog.blocks.schedules.error).toBeUndefined()
+  })
+
+  it("redacts absolute paths in schedule errors/reasons unless full and ignores pseudo-path global errors as items", async () => {
+    const secretPath = join(ws, ".routines", "secret", "ROUTINE.md")
+    const fakeRegistrar = {
+      inspect: async () => ({
+        routines: [
+          {
+            schema: "routine/v1",
+            id: "bad-target",
+            description: "d",
+            version: "1.0.0",
+            schedule: { kind: "cron", cron: "0 0 * * *" },
+            target: { tool: "workflow_list" },
+            enabled: true,
+            effectiveEnabled: true,
+            owner: "workspace",
+            source: "workspace",
+            file: secretPath,
+            targetError: `ENOENT: no such file or directory, open '${secretPath}'`,
+          },
+        ],
+        errors: [
+          { file: "apps", error: "app routines not readable: ENOENT /tmp/apps-abs" },
+          { file: secretPath, error: `ENOENT: no such file or directory, open '${secretPath}'` },
+        ],
+      }),
+    } as unknown as Pick<RoutineRegistrar, "inspect">
+    const hidden = await buildCapabilitiesCatalog({ ...deps(), routineRegistrar: fakeRegistrar })
+    const json = JSON.stringify(hidden)
+    expect(json).not.toContain(secretPath)
+    expect(hidden.items.some(i => i.key === "routine:apps" || i.key === "routine:.")).toBe(false)
+    const bad = hidden.items.find(i => i.key === "routine:bad-target")
+    expect(bad).toMatchObject({ status: { state: "error" } })
+    expect(String(bad?.status.reason)).toContain("<path>")
+    expect(hidden.blocks.schedules.errors).toHaveLength(2)
+    expect(hidden.blocks.schedules.errors?.[0]?.error).toContain("<path>")
+    expect(hidden.blocks.schedules.errors?.[0]).not.toHaveProperty("path")
+
+    const shown = await buildCapabilitiesCatalog({ ...deps(), routineRegistrar: fakeRegistrar, full: true })
+    expect(JSON.stringify(shown)).toContain(secretPath)
+    expect(shown.blocks.schedules.errors?.[1]).toMatchObject({ path: secretPath })
+  })
+
+  it("attaches a pathless run to at most one definition when two workflows share an id", async () => {
+    const ws2 = mkdtempSync(join(tmpdir(), "cap-catalog-schedules-2-"))
+    try {
+      write(join(ws, ".workflows/dup/WORKFLOW.md"), doc("dup"))
+      write(join(ws2, ".workflows/dup/WORKFLOW.md"), doc("dup"))
+      const sourcesAmb = {
+        apps: () => [],
+        workspaces: () => [{ slug: "one", path: ws }, { slug: "two", path: ws2 }],
+        homeDir: () => join(ws, "home"),
+      }
+      const run = { runId: "run-dup", workflowId: "dup", status: "done", startedAt: "2026-12-28T10:00:00Z", stages: [] }
+      const catalog = await buildCapabilitiesCatalog({
+        ...deps(),
+        workflowDefinitionSources: sourcesAmb,
+        workflowRunner: { list: () => [run] as never },
+      })
+      const dups = catalog.items.filter(i => i.kind === "workflow" && i.details.id === "dup")
+      expect(dups).toHaveLength(2)
+      for (const dup of dups) expect(dup.details.lastRun).toBeUndefined()
+
+      const withPath = { ...run, runId: "run-dup-path", path: join(ws2, ".workflows/dup/WORKFLOW.md") }
+      const catalogPath = await buildCapabilitiesCatalog({
+        ...deps(),
+        workflowDefinitionSources: sourcesAmb,
+        workflowRunner: { list: () => [withPath] as never },
+      })
+      const dupsPath = catalogPath.items.filter(i => i.kind === "workflow" && i.details.id === "dup")
+      expect(dupsPath.filter(d => (d.details.lastRun as { runId?: string } | undefined)?.runId === "run-dup-path")).toHaveLength(1)
+      expect(dupsPath.find(d => d.source.ownerId === "two")?.details.lastRun).toMatchObject({ runId: "run-dup-path" })
+      expect(dupsPath.find(d => d.source.ownerId === "one")?.details.lastRun).toBeUndefined()
+    } finally {
+      rmSync(ws2, { recursive: true, force: true })
+    }
   })
 
   it("keeps schedules errors isolated from workflows and creates/deletes nothing over GET /capabilities/catalog", async () => {

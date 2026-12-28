@@ -249,9 +249,11 @@ export interface RoutineRegistrar {
    * Read-only scan of every routine source (workspace `.routines/`, installed
    * apps, agent cards) without reconciling: no cron job is created, updated or
    * deleted, no state is persisted, and `effectiveEnabled` reflects consent,
-   * the file's `enabled` flag and an app's `routineState`.
+   * the file's `enabled` flag and an app's `routineState`. Optional on the
+   * interface so older/mock registrars remain assignable; the daemon's
+   * implementation always provides it.
    */
-  inspect(): Promise<RoutineInspectResult>
+  inspect?(): Promise<RoutineInspectResult>
   /** Event bindings resolved by the last `reconcile()` (empty before the first call). */
   eventBindings(): ResolvedEventBinding[]
   /** True only when no read is under way and the last full read could read the apps: otherwise the owners below may be incomplete. */
@@ -298,7 +300,7 @@ export function createRoutineRegistrar(opts: {
   appRoutines?: () => readonly AppRoutineSource[]
   /** Reads the routines agent cards declare (off until a person consents). `claimedFiles` are routine files
    *  the other sources already declare: a card entry naming one is ignored. Absent = no agent source. */
-  agentRoutines?: (read: { claimedFiles: ReadonlySet<string>; knownCardOwners?: ReadonlyMap<string, string> }) => Promise<AgentRoutineRead>
+  agentRoutines?: (read: { claimedFiles: ReadonlySet<string>; knownCardOwners?: ReadonlyMap<string, string>; observeOnly?: boolean }) => Promise<AgentRoutineRead>
   /** Durable file with the person's consent to each agent routine (bound to schedule + target).
    *  Omit to keep it in memory only. */
   agentConsentPath?: string
@@ -368,7 +370,7 @@ export function createRoutineRegistrar(opts: {
   // pauses the routine: the consent is kept, and writing it back to true (or removing it) runs the same consent again.
   const isOn = (p: ParsedRoutine): boolean => (p.agent || p.app ? consented(p) : true) && p.frontmatter.enabled !== false
 
-  const parseAll = async (): Promise<{
+  const parseAll = async (readOpts: { recordSeen?: boolean; observeOnly?: boolean } = {}): Promise<{
     parsed: ParsedRoutine[]
     errors: ReconcileResult["errors"]
     /** routine id -> owner, for every entry a source declares, valid or not. */
@@ -388,6 +390,7 @@ export function createRoutineRegistrar(opts: {
     const errors: ReconcileResult["errors"] = []
     const declared = new Map<string, string>()
     const unreadable = new Set<string>()
+    const noteSeen = readOpts.recordSeen === false ? () => {} : see
     let appsUnreadable = false
     let scanned: Array<{ id: string; file: string }> = []
     try {
@@ -397,7 +400,7 @@ export function createRoutineRegistrar(opts: {
       errors.push({ file: routinesDir, error: `routines folder not readable: ${err instanceof Error ? err.message : String(err)}` })
     }
     for (const { id, file } of scanned) {
-      declared.set(id, WORKSPACE_OWNER); see(id, WORKSPACE_OWNER)
+      declared.set(id, WORKSPACE_OWNER); noteSeen(id, WORKSPACE_OWNER)
       let source: string
       try {
         source = readFileSync(file, "utf8")
@@ -409,7 +412,7 @@ export function createRoutineRegistrar(opts: {
       try {
         const manifest = parseRoutineManifest(source)
         // The cron label uses the file's own id, which may differ from the folder name (and contain `/`).
-        declared.set(manifest.frontmatter.id, WORKSPACE_OWNER); see(manifest.frontmatter.id, WORKSPACE_OWNER)
+        declared.set(manifest.frontmatter.id, WORKSPACE_OWNER); noteSeen(manifest.frontmatter.id, WORKSPACE_OWNER)
         parsed.push({ file, frontmatter: manifest.frontmatter, owner: WORKSPACE_OWNER })
       } catch (err) {
         errors.push({ file, error: err instanceof Error ? err.message : String(err) })
@@ -425,7 +428,7 @@ export function createRoutineRegistrar(opts: {
     for (const app of apps) {
       const hostId = `${app.appId}/${app.id}`
       const owner = appOwner(app.appId)
-      declared.set(hostId, owner); see(hostId, owner)
+      declared.set(hostId, owner); noteSeen(hostId, owner)
       let source: string
       try {
         source = readFileSync(app.file, "utf8")
@@ -459,14 +462,18 @@ export function createRoutineRegistrar(opts: {
       }
       const claimedFiles = new Set(parsed.map(p => canonical(p.file)))
       try {
-        const read = await opts.agentRoutines({ claimedFiles, knownCardOwners })
+        const read = await opts.agentRoutines({
+          claimedFiles,
+          knownCardOwners,
+          ...(readOpts.observeOnly === true ? { observeOnly: true } : {}),
+        })
         errors.push(...read.errors)
         cardOwners = read.cardOwners
         for (const owner of read.unreadable) unreadable.add(owner)
         agentsUnreadable = read.walkFailed || read.unknownUnreadable
         appAgentsUnreadable = read.appAgentsUnreadable
         for (const entry of read.entries) {
-          declared.set(entry.name, entry.owner); see(entry.name, entry.owner)
+          declared.set(entry.name, entry.owner); noteSeen(entry.name, entry.owner)
           const item: ParsedRoutine = { file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry }
           Object.assign(item, fingerprintsOf(item))
           parsed.push(item)
@@ -925,10 +932,10 @@ export function createRoutineRegistrar(opts: {
       }))
     },
 
-    async inspect() {
+    inspect() {
       inFlight++
-      try {
-        const { parsed, errors } = await parseAll()
+      return exclusive(async () => {
+        const { parsed, errors } = await parseAll({ recordSeen: false, observeOnly: true })
         const routines: RoutineInspectEntry[] = parsed.map(p => {
           const effectiveEnabled = isOn(p)
           let targetCall: RoutineDispatchTool | undefined
@@ -956,9 +963,9 @@ export function createRoutineRegistrar(opts: {
           }
         })
         return { routines, errors: errors.map(e => ({ ...e })) }
-      } finally {
+      }).finally(() => {
         inFlight--
-      }
+      })
     },
 
     eventBindings() {

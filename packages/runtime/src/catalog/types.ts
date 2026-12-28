@@ -199,7 +199,7 @@ export interface SchedulesCatalogBlock {
 }
 
 export interface CapabilityCatalog {
-  version: 1
+  version: 2
   generatedAt: string
   counts: Record<CapabilityKind, number>
   items: CapabilityItem[]

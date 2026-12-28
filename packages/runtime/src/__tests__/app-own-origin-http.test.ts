@@ -828,7 +828,7 @@ describe("the routine and cron routes follow the app a routine or a job was made
       run: async (id: string) => { effects.push(`run ${id}`); return { fired: true } }, shutdown() {},
     }
     fakeRegistrar = {
-      list: () => [], inspect: async () => ({ routines: [], errors: [] }), reconcile: async () => ({ registered: [], skipped: [], removed: [], errors: [] }), trigger: async () => ({ ok: true, summary: "x" }),
+      list: () => [], reconcile: async () => ({ registered: [], skipped: [], removed: [], errors: [] }), trigger: async () => ({ ok: true, summary: "x" }),
       setAppRoutineEnabled: async (ref: string) => { effects.push(`enable ${ref}`); return { registered: [], skipped: [], removed: [], errors: [] } },
       eventBindings: () => [], settled: () => true, appsOfRoutine: () => [], appsOfJob: () => [], routineOfJob: () => undefined, actingApp: () => undefined,
     }

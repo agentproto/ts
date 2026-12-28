@@ -12,6 +12,7 @@ import type { CronJob } from "../automation/cron-scheduler.js"
 import { cronJobHealth } from "../automation/cron-action.js"
 import type { CapabilityItem, CapabilityRelation, CatalogDeps, SchedulesCatalogBlock } from "./types.js"
 import { canonicalWorkflowPath, type WorkflowCatalogEntry } from "./workflows.js"
+import { redactPaths } from "./redact.js"
 
 export interface ScheduleCatalogResult {
   items: CapabilityItem[]
@@ -25,8 +26,10 @@ function clipError(text: string, max = 500): string {
 function routineErrorId(err: { file: string; error: string }): string | undefined {
   const named = /routine '([^']+)'/.exec(err.error)
   if (named) return named[1]
+  if (err.file === "apps" || err.file === "agents") return undefined
+  if (!/\.md$/i.test(err.file)) return undefined
   const folder = basename(dirname(err.file))
-  return folder.length > 0 && folder !== ".routines" ? folder : undefined
+  return folder.length > 0 && folder !== "." && folder !== ".." && folder !== ".routines" ? folder : undefined
 }
 
 function routineTargetSummary(entry: RoutineInspectEntry, full: boolean): Record<string, unknown> {
@@ -55,15 +58,9 @@ function routineTargetSummary(entry: RoutineInspectEntry, full: boolean): Record
 }
 
 function routineState(entry: RoutineInspectEntry): { state: "active" | "paused" | "error"; reason?: string } {
-  if (entry.targetError !== undefined) return { state: "error", reason: entry.targetError }
   const sched = entry.schedule as { kind?: unknown } | undefined
   const kind = sched && typeof sched === "object" ? sched.kind : undefined
-  if (kind !== "cron" && kind !== "event") {
-    return {
-      state: "error",
-      reason: `schedule.kind '${String(kind ?? "unknown")}' is not supported by the runtime registrar`,
-    }
-  }
+  // Enablement first: reconcile() skips a disabled/unconsented routine before judging its target or schedule kind.
   if (!entry.effectiveEnabled) {
     const reason =
       entry.consentRevoked ??
@@ -75,6 +72,16 @@ function routineState(entry: RoutineInspectEntry): { state: "active" | "paused" 
             ? "agent routine has no consent"
             : "enabled: false in its file")
     return { state: "paused", reason }
+  }
+  if (entry.appId !== undefined && kind === "event") {
+    return { state: "paused", reason: "app routine with an event schedule is not registered yet (cron only)" }
+  }
+  if (entry.targetError !== undefined) return { state: "error", reason: entry.targetError }
+  if (kind !== "cron" && kind !== "event") {
+    return {
+      state: "error",
+      reason: `schedule.kind '${String(kind ?? "unknown")}' is not supported by the runtime registrar`,
+    }
   }
   return { state: "active" }
 }
@@ -118,7 +125,7 @@ export async function buildScheduleCatalog(
 
   // ── routines ─────────────────────────────────────────────────────────
   let inspection: RoutineInspectResult | undefined
-  if (deps.routineRegistrar === undefined) {
+  if (deps.routineRegistrar?.inspect === undefined) {
     blockError = "routine registrar not wired"
   } else {
     try {
@@ -162,7 +169,12 @@ export async function buildScheduleCatalog(
         ...(full ? { path: entry.file } : {}),
         origin: "manifest",
       },
-      status: { ...state, ...(state.reason !== undefined ? { reason: clipError(state.reason) } : {}) },
+      status: {
+        ...state,
+        ...(state.reason !== undefined
+          ? { reason: clipError(redactPaths(state.reason, full, [deps.workspace, entry.file])) }
+          : {}),
+      },
       relations,
       details: {
         id,
@@ -197,8 +209,11 @@ export async function buildScheduleCatalog(
   const seenErrorKeys = new Set<string>()
   for (const err of inspection?.errors ?? []) {
     const id = routineErrorId(err)
+    const said = clipError(redactPaths(err.error, full, [deps.workspace, err.file]))
+    errors.push({ ...(id !== undefined ? { id } : {}), error: said, ...(full ? { path: err.file } : {}) })
+    const isRoutineFile = /\.md$/i.test(err.file)
+    if (id === undefined && !isRoutineFile) continue
     const key = `routine:${encodeURIComponent(id ?? `invalid:${basename(dirname(err.file))}`)}`
-    errors.push({ ...(id !== undefined ? { id } : {}), error: clipError(err.error), ...(full ? { path: err.file } : {}) })
     if (seenErrorKeys.has(key)) continue
     seenErrorKeys.add(key)
     const item: CapabilityItem = {
@@ -207,12 +222,12 @@ export async function buildScheduleCatalog(
       ref: { kind: "routine", ...(id !== undefined ? { id } : {}), invalid: true },
       name: id ?? basename(dirname(err.file)),
       source: { scope: "workspace", ...(full ? { path: err.file } : {}), origin: "manifest" },
-      status: { state: "error", reason: clipError(err.error) },
+      status: { state: "error", reason: said },
       relations: [],
       details: {
         ...(id !== undefined ? { id } : {}),
         invalid: true,
-        error: clipError(err.error),
+        error: said,
         ...(full ? { path: err.file } : {}),
       },
     }
@@ -322,7 +337,9 @@ export async function buildScheduleCatalog(
   return {
     items: [...routineItems, ...cronItems],
     block: {
-      ...(blockError !== undefined ? { error: blockError } : {}),
+      ...(blockError !== undefined
+        ? { error: clipError(redactPaths(blockError, full, [deps.workspace])) }
+        : {}),
       ...(errors.length > 0 ? { errors } : {}),
     },
   }
