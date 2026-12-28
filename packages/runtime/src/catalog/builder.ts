@@ -11,6 +11,7 @@ import { buildDaemonMcpStatus, EMPTY_MCP, readMcpData, type McpData } from "./mc
 import { buildSkillsInventory, EMPTY_SKILLS } from "./skills.js"
 import { attachWorkflowRuns, buildWorkflowCatalog, type WorkflowCatalogResult } from "./workflows.js"
 import { buildScheduleCatalog, type ScheduleCatalogResult } from "./schedules.js"
+import { buildToolsCatalog, type ToolsCatalogResult } from "./tools.js"
 import type {
   CapabilitiesInventory,
   CapabilitiesInventoryDeps,
@@ -118,8 +119,20 @@ export async function buildCatalogSnapshot(deps: CatalogDeps = {}): Promise<Cata
     scheduleResult = { items: [], block: { error: errorMessage(err) } }
   }
 
+  let toolResult: ToolsCatalogResult = { items: [], block: {} }
+  try {
+    toolResult = buildToolsCatalog(deps)
+  } catch (err) {
+    toolResult = { items: [], block: { error: errorMessage(err) } }
+  }
+
   const daemon = await buildDaemonMcpStatus(deps, parts.mcpData?.config, parts.mcpData?.importedCount ?? 0)
-  const items = [...workflowCatalog.items, ...scheduleResult.items, ...(parts.mcpData?.items ?? [])].sort((a, b) =>
+  const items = [
+    ...workflowCatalog.items,
+    ...scheduleResult.items,
+    ...toolResult.items,
+    ...(parts.mcpData?.items ?? []),
+  ].sort((a, b) =>
     a.kind === b.kind ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : a.kind < b.kind ? -1 : 1,
   )
   const counts = emptyCounts()
@@ -127,13 +140,14 @@ export async function buildCatalogSnapshot(deps: CatalogDeps = {}): Promise<Cata
 
   const inventory = inventoryFromParts(parts)
   const catalog: CapabilityCatalog = {
-    version: 2,
+    version: 3,
     generatedAt,
     counts,
     items,
     blocks: {
       workflows: { ...(workflowsError ? { error: workflowsError } : {}) },
       schedules: scheduleResult.block,
+      tools: toolResult.block,
       mcp: {
         ...(parts.mcpError ? { error: parts.mcpError } : {}),
         bundles: parts.mcpData?.bundles ?? [],

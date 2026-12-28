@@ -377,7 +377,8 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
       "(installed apps, registered workspaces, daemon home; recent runs, last " +
       "error, declared unwired triggers and pause derived from attached " +
       "triggers), routines (effective state) and cron jobs with routine/job/" +
-      "workflow links, MCP imports and discovered servers as items, capability " +
+      "workflow links, created and app-bundled tools (with paired driver " +
+      "kind/support/secret names), MCP imports and discovered servers as items, capability " +
       "bundles, and the daemon MCP status (endpoints, real registered-tool " +
       "count, modernEra/deferredTools config, remote tunnel status without its " +
       "token, live sessions aggregated from the in-memory observation store " +
