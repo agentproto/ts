@@ -462,6 +462,22 @@ describe("generic OAuth for imported MCPs", () => {
     expect(stored.clientInformation.client_id).toBe(DEFAULT_CLIENT_METADATA_URL)
   })
 
+  it("uses the default loopback port 33418 when callbackPort is omitted", async ctx => {
+    const probe = createServer()
+    const free = await new Promise<boolean>(resolve => {
+      probe.once("error", () => resolve(false))
+      probe.listen(DEFAULT_LOGIN_CALLBACK_PORT, "127.0.0.1", () => resolve(true))
+    })
+    if (!free) {
+      ctx.skip()
+      return
+    }
+    await new Promise<void>(resolve => probe.close(() => resolve()))
+    await useServer({ clientMetadataDocumentSupported: true, registration: false })
+    await login()
+    expect(server.authorizeRequests[0]!.redirect_uri).toBe("http://127.0.0.1:33418/callback")
+  })
+
   it("prefers the fixed loopback callback port and falls back to an ephemeral port when it is busy", async () => {
     const probe = createServer()
     await new Promise<void>((resolve, reject) => {
@@ -777,6 +793,7 @@ describe("Client ID Metadata Document", () => {
       "utf8"
     )
     expect(Buffer.byteLength(raw)).toBeLessThan(5 * 1024)
+    expect(DEFAULT_LOGIN_CALLBACK_PORT).toBe(33418)
     const doc = JSON.parse(raw) as Record<string, unknown>
     expect(doc.client_id).toBe(DEFAULT_CLIENT_METADATA_URL)
     expect(isValidClientMetadataUrl(String(doc.client_id))).toBe(true)
