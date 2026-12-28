@@ -55,7 +55,7 @@ import { createHash } from "node:crypto"
 import type { GhRunner, PrStatusSnapshot } from "../local-types.js"
 import { sentinelPlatform } from "../platform.js"
 import { GITHUB_DEFAULT_PR_TYPES } from "../sentinel-github-normalize.js"
-import { latestChecks, type CheckRunLike } from "../sentinel-latest-checks.js"
+import { latestChecks, latestCheckRuns, type CheckRunLike } from "../sentinel-latest-checks.js"
 import { githubFeedCapabilities } from "../sentinel-natural-key.js"
 import type {
   DeliveryPreference,
@@ -240,6 +240,12 @@ function rollupConclusion(conclusions: readonly (string | null)[]): string {
 
 /** Conclusions that make a check count as failing for the CI rollup. */
 const FAILING = new Set(["failure", "timed_out", "action_required"])
+
+/** Suite conclusions that make a check suite count as failing: `FAILING`, plus
+ *  `startup_failure` — a conclusion only a whole suite carries, for a run
+ *  GitHub never got to start, which is exactly the shape of a workflow file it
+ *  cannot parse (a failed suite with no job, hence no check run at all). */
+const FAILING_SUITE = new Set([...FAILING, "startup_failure"])
 
 /** Comma-join check names for a summary line, capped at 5 then `+N more`. */
 function checkNamesForSummary(names: readonly string[]): string {
@@ -455,7 +461,7 @@ function diffSnapshots(
 
 // ── Repo scope (one GraphQL call per repo per tick) ─────────────────────
 
-const REPO_PRS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url isDraft state merged closedAt createdAt headRefOid headRefName author{login} reviews(last:50){nodes{databaseId author{login} state submittedAt}} commits(last:1){nodes{commit{checkSuites(first:30){nodes{status conclusion app{name} workflowRun{workflow{name}}}} statusCheckRollup{contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status databaseId checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}}}}}`
+const REPO_PRS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url isDraft state merged closedAt createdAt headRefOid headRefName author{login} reviews(last:50){nodes{databaseId author{login} state submittedAt}} commits(last:1){nodes{commit{checkSuites(first:30){nodes{databaseId status conclusion app{name} workflowRun{workflow{name}}}} statusCheckRollup{contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status databaseId checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}}}}}`
 
 interface RepoPr {
   number: number
@@ -465,8 +471,10 @@ interface RepoPr {
   draft: boolean
   createdAt: string
   snapshot: PrStatusSnapshot
-  /** Check suites of the head commit that have settled, for natural keys. */
-  suites: Array<{ app: string; workflow?: string; conclusion: string }>
+  /** Check suites of the head commit that have settled, for natural keys and
+   *  the CI verdict. `id` orders two runs of one workflow on the same head (a
+   *  rerun), exactly as it does for check runs. */
+  suites: Array<{ app: string; workflow?: string; conclusion: string; id?: number }>
   /** A workflow run of the head commit has not completed yet. */
   workflowsRunning: boolean
 }
@@ -485,6 +493,7 @@ interface GqlContext {
 interface GqlCheckSuite {
   status?: string
   conclusion?: string | null
+  databaseId?: number | null
   app?: { name?: string } | null
   workflowRun?: { workflow?: { name?: string } | null } | null
 }
@@ -541,7 +550,12 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
       const contexts = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []
       const suites = (n.commits?.nodes?.[0]?.commit?.checkSuites?.nodes ?? []).flatMap(x =>
         x && (x.status ?? "").toUpperCase() === "COMPLETED" && x.conclusion && x.app?.name
-          ? [{ app: x.app.name, ...(x.workflowRun?.workflow?.name ? { workflow: x.workflowRun.workflow.name } : {}), conclusion: x.conclusion.toLowerCase() }]
+          ? [{
+              app: x.app.name,
+              ...(x.workflowRun?.workflow?.name ? { workflow: x.workflowRun.workflow.name } : {}),
+              conclusion: x.conclusion.toLowerCase(),
+              ...(typeof x.databaseId === "number" ? { id: x.databaseId } : {}),
+            }]
           : [],
       )
       // Only suites backed by a workflow run count: an installed app that never
@@ -580,6 +594,37 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
     })
 }
 
+/** The head's settled suites as check-like rows, so `latestCheckRuns` can judge
+ *  them the way GitHub does: grouped by workflow (by its reporting app when the
+ *  suite runs no workflow), only the newest run survives — a rerun that passed
+ *  supersedes the failure it replaced. */
+function suiteRows(suites: RepoPr["suites"]): CheckRunLike[] {
+  return suites.map(s => ({
+    name: s.workflow ?? s.app,
+    conclusion: s.conclusion,
+    ...(s.id !== undefined ? { id: s.id } : {}),
+  }))
+}
+
+/** Only the newest run of each workflow among the head's settled suites. A
+ *  superseded one is not part of the head's state: neither for the verdict nor
+ *  for what the event reports, since a stale `failure` kept there would mint a
+ *  natural key that later reads as an already-reported red. */
+function latestSuites(suites: RepoPr["suites"]): RepoPr["suites"] {
+  const rows = suiteRows(suites)
+  const kept = new Set(latestCheckRuns(rows))
+  return suites.filter((_, i) => kept.has(rows[i]!))
+}
+
+/** What is failing on the head: the failed check runs, then the workflows whose
+ *  suite failed without running a single job (no check run exists to name
+ *  them). */
+function failingNames(checks: PrStatusSnapshot["checks"], suites: RepoPr["suites"]): string[] {
+  const names = (checks ?? []).filter(c => FAILING.has(c.conclusion ?? "")).map(c => c.name)
+  for (const s of latestSuites(suites)) if (FAILING_SUITE.has(s.conclusion)) names.push(s.workflow ?? s.app)
+  return names.sort()
+}
+
 /** `failure` as soon as one check fails (no need to wait for the rest),
  *  `pending` while any is still running, else the settled rollup.
  *
@@ -589,7 +634,14 @@ async function fetchRepoPrs(gh: GhRunner, repo: string, now: () => Date): Promis
 function ciVerdict(
   checks: PrStatusSnapshot["checks"],
   workflowsRunning: boolean,
+  suites: RepoPr["suites"] = [],
 ): "none" | "pending" | "success" | "failure" | "neutral" {
+  // A settled suite can fail with NO job at all: a workflow file GitHub cannot
+  // parse dies before registering a single check run, so a rollup over check
+  // runs alone reads a false green over it while GitHub's merge box is red.
+  // Only the failure side is read from the suites — a suite says a workflow
+  // failed, not that the head is mergeable (the runs and check runs say that).
+  if (latestSuites(suites).some(s => FAILING_SUITE.has(s.conclusion))) return "failure"
   if (!checks || checks.length === 0) return "none"
   const failing = checks.filter(c => rollupConclusion([c.conclusion]) === "failure")
   if (failing.length > 0) return "failure"
@@ -667,10 +719,10 @@ function diffRepoPr(prev: RepoPrState, pr: RepoPr, repo: string): { events: Sent
 
   let ciReported = prev.ciReported
   if (now.state === "open") {
-    const verdict = ciVerdict(now.checks, pr.workflowsRunning)
+    const verdict = ciVerdict(now.checks, pr.workflowsRunning, pr.suites)
     const key = `${now.headSha ?? ""}:${verdict}`
     if ((verdict === "success" || verdict === "failure" || verdict === "neutral") && key !== ciReported) {
-      const failed = (now.checks ?? []).filter(c => rollupConclusion([c.conclusion]) === "failure").map(c => c.name)
+      const failed = failingNames(now.checks, pr.suites)
       events.push(
         makeEvent({
           idParts: [prTag, "ci", now.headSha ?? "", verdict],
@@ -685,7 +737,7 @@ function diffRepoPr(prev: RepoPrState, pr: RepoPr, repo: string): { events: Sent
             repo,
             number: pr.number,
             ...(now.headSha ? { head_sha: now.headSha } : {}),
-            ...(pr.suites.length ? { suites: pr.suites } : {}),
+            ...(pr.suites.length ? { suites: latestSuites(pr.suites) } : {}),
             ...(failed.length ? { failed } : {}),
           },
           summary: `CI ${verdict} for ${prTag}`,
@@ -727,7 +779,7 @@ function diffRepo(
     const prev = known?.[key]
     if (!prev) {
       const closed = pr.snapshot.state !== "open"
-      const verdict = ciVerdict(pr.snapshot.checks, pr.workflowsRunning)
+      const verdict = ciVerdict(pr.snapshot.checks, pr.workflowsRunning, pr.suites)
       const silent = !known || (pr.createdAt !== "" && pr.createdAt < baselinedAt)
       if (!silent) {
         const prTag = `${repo}#${pr.number}`
