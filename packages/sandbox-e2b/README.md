@@ -171,9 +171,29 @@ agent_start({ sandbox: { provider: "e2b", config: { onTimeout: "pause", pausedRe
   resumed and paused again gets a fresh window.
 - It applies only when the effective `onTimeout` is `"pause"`; a
   `config.onTimeout: "kill"` box never pauses and sends no retention.
-- `connect()` does not re-set it: the retention is a create-time property that
-  survives a resume (`Sandbox.setPausedRetention` is left to callers who want
-  to change it on an existing box).
+- Retention survives a resume. To change it on an existing box, use
+  `Sandbox.setPausedRetention` or the protection command below.
+
+## Retained sandboxes
+
+Set `sandbox.config.retain: true` when creating an E2B sandbox:
+
+```ts
+agent_start({ sandbox: { provider: "e2b", config: { retain: true } } })
+```
+
+The daemon records protection before it starts setup in the box. Session
+teardown and garbage collection pause the box when the last session leaves.
+E2B pauses it at its runtime deadline and keeps it paused indefinitely.
+Use `agentproto sandbox rm <sandboxId> --box` to explicitly delete it.
+
+For an existing ledger entry, run `agentproto sandbox protect <sandboxId>`
+using its full ID and the same agentproto home as the daemon. The command
+records local protection and asks E2B to remove paused expiry. It reports
+partial protection if the provider refuses the update or the runtime timeout
+action cannot be confirmed as `pause`. An existing E2B runtime timeout action
+of `kill` can still delete the box. The command leaves the running session
+in place.
 
 ## Notes
 

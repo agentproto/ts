@@ -20,6 +20,7 @@ import type { SandboxProviderBox } from "@agentproto/sandbox"
 import type { SandboxProviderHandle } from "./providers/types.js"
 import type { SandboxLedgerEntry, SandboxLedgerState } from "./ledger.js"
 import { readSandboxLedger, recordSandboxState, recordSessionDetach } from "./ledger.js"
+import { isSandboxRetained } from "./retention.js"
 
 /** Host session statuses after which a session can never use its box again. */
 export const DEAD_SESSION_STATUSES: ReadonlySet<string> = new Set(["error", "killed", "exited"])
@@ -305,7 +306,9 @@ export async function reapGcEntry(
   // to free. `pause` does the same when the provider has a control-plane
   // pause, else keeps the connect path. An id-already-gone outcome is a
   // NO-OP success.
-  if (opts.pause === true && handle.provider.pause) {
+  const retained = isSandboxRetained(entry.sandboxId, opts.ledgerPath)
+  const pause = retained || opts.pause === true
+  if (pause && handle.provider.pause) {
     try {
       await handle.provider.pause(entry.sandboxId)
     } catch (err) {
@@ -319,7 +322,7 @@ export async function reapGcEntry(
     recordSandboxState(entry.sandboxId, "paused", opts.ledgerPath)
     return { ok: true, action: "paused" }
   }
-  if (opts.pause !== true && handle.provider.remove) {
+  if (!pause && handle.provider.remove) {
     try {
       // ALREADY FORCED ON PURPOSE: the pass only picked this row because
       // every attaché's session status is terminal (collectGcCandidates),
@@ -360,8 +363,11 @@ export async function reapGcEntry(
     }
     return { ok: false, error: `connect to "${entry.sandboxId}" failed — ${message}` }
   }
-  const action: "paused" | "stopped" =
-    opts.pause === true && booted.pause ? "paused" : "stopped"
+  const stillRetained = retained || isSandboxRetained(entry.sandboxId, opts.ledgerPath)
+  if (stillRetained && !booted.pause) {
+    return { ok: false, error: `provider "${entry.provider}" cannot pause retained sandbox "${entry.sandboxId}".` }
+  }
+  const action = (pause || stillRetained) && booted.pause ? "paused" : "stopped"
   try {
     if (action === "paused") await booted.pause!()
     else await booted.stop()
@@ -510,7 +516,8 @@ export async function runSandboxGcPass(
     // Honour the session's recorded teardown: a `pause` teardown keeps the
     // box pausable, never deletes it (2026-10-23: the row asked for pause and
     // the pass deleted it). A kill/unset teardown still deletes, as before.
-    const pause = sandboxGcShouldPause(candidate.entry, lineage)
+    const retained = isSandboxRetained(candidate.entry.sandboxId, deps.ledgerPath)
+    const pause = retained || sandboxGcShouldPause(candidate.entry, lineage)
     // A paused row older than the bound is NOT kept: the session is gone and
     // the snapshot holds provider capacity nobody will reconnect to. Reap it
     // with the default (kill) path so a paused box cannot live forever.
@@ -518,6 +525,7 @@ export async function runSandboxGcPass(
     const expiredPaused =
       candidate.entry.state === "paused" &&
       pause &&
+      !retained &&
       (!Number.isFinite(pausedAgeMs) || pausedAgeMs >= pausedMaxAgeMs)
     // An already paused row whose teardown is pause needs no provider call:
     // pausing it again every interval is a round-trip for no state change.

@@ -31,6 +31,7 @@ import type { AgentSessionLike, AgentStreamEvent, SandboxDetachRecord, SandboxRe
 import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, DISK_GUARD_MIN_FREE_FRACTION,   DISK_GUARD_PROBE_TIMEOUT_MS, buildDiskFreeCommand, diskFreeFraction, isFullyDelivered, parseDiskFree, rescueWarranted, type SandboxCheckpointerRunOpts, type SandboxDeliveryRecord } from "./delivery.js"
 import { buildWorktreeRemoveCommand } from "./workspace-remote.js"
 import { recordSandboxReap, recordSandboxState, recordSessionDetach } from "./ledger.js"
+import { isSandboxRetained, observeSandboxState } from "./retention.js"
 import type { BoxLoginRefreshOutcome } from "../accounts/box-login-bridge.js"
 
 /** `session_monitor`'s max accepted long-poll window (`orchestration-tools.ts`). */
@@ -260,7 +261,7 @@ export interface SandboxAgentSessionProxyOpts {
     | "exec"
   > &
     Partial<
-      Pick<SandboxAgentSessionHost, "close" | "extendTimeout" | "lifetimeMs" | "authHeaders" | "setModel">
+      Pick<SandboxAgentSessionHost, "close" | "probe" | "extendTimeout" | "lifetimeMs" | "authHeaders" | "setModel">
     >
   /** Session id on the BOX's own daemon (from `host.start(...)`) — NOT this
    *  proxy's local session id (the registry mints its own on `spawnAgent`). */
@@ -1291,6 +1292,7 @@ export function createSandboxAgentSessionProxy(
     return true
   }
   let deadError: Error | undefined
+  let watchdogBoxState: Awaited<ReturnType<typeof observeSandboxState>> | undefined
   const disconnectListeners: Array<(err: Error) => void> = []
   if (opts.watchdog) {
     const probe = opts.watchdog.probe ?? (() => probeBoxDaemonHealth(host.mcpUrl))
@@ -1322,20 +1324,15 @@ export function createSandboxAgentSessionProxy(
           // `nextDeadlineAt`, and the expiry check below would never see it.
           const knownDeadlineAt = nextDeadlineAt
           stopTimers()
-          // An idle box whose DEADLINE has already passed was deliberately
-          // left to expire — the provider reaping it then is the expected
-          // lifecycle, not a crash (sess_795b8c58 / e39cd4da / 7d29436b,
-          // 2026-10-16: three e2b sessions ended exactly at the box's 1h
-          // account cap after the work was delivered, misclassified as
-          // "crashed"). Tag the death so the registry ends the row with
-          // `endedReason: "sandbox-expired"` instead of `crashed`.
+          watchdogBoxState = "unknown"
+          watchdogBoxState = await observeSandboxState(host.probe)
+          if (closed) return
           const expired = knownDeadlineAt !== undefined && Date.now() >= knownDeadlineAt
           deadError = expired
             ? new SandboxBoxExpiredError(
                 `sandbox box for remote session "${remoteSessionId}" reached its ` +
                   `${Math.round(boxLifetimeMs / 60_000)}-minute lifetime deadline while idle — ` +
-                  "the provider reaped it as scheduled (expected expiry, not a crash; " +
-                  "work was left delivered by the session's checkpoints).",
+                  `expected expiry of the session. Provider box state: ${watchdogBoxState}.`,
               )
             : new Error(
                 `sandbox proxy: the box daemon for remote session "${remoteSessionId}" ` +
@@ -1344,8 +1341,7 @@ export function createSandboxAgentSessionProxy(
                     : `did not answer its health check ${silent} times in a row`) +
                   " (crash, OOM, or the box is gone).",
               )
-          // Last-chance rescue while the VM may still be up.
-          await runCheckpoint(turnsSent)
+          if (watchdogBoxState !== "paused" && watchdogBoxState !== "gone") await runCheckpoint(turnsSent)
           if (closed) return
           for (const listener of disconnectListeners.splice(0)) {
             try {
@@ -1354,16 +1350,10 @@ export function createSandboxAgentSessionProxy(
               // a listener's failure is its own
             }
           }
-          // SESSION-DEATH RELEASE — the work was just checkpointed (and is
-          // therefore pushed/bundled); the box must REALLY go away: leaving
-          // it (e2b bills it; the computer provider's suspend holds its
-          // RAM snapshot) exhausts the host's capacity until `sandbox gc`
-          // can no longer even answer (`capacity exhausted (available
-          // 511)`, 2026-10-20). The registry has already been told (the
-          // listeners above); a restart of this session boots a FRESH box
-          // from the checkpoints, so nothing is lost by freeing this one.
+          // Release the provider resources after notifying the registry.
+          // Teardown still honors the box's durable retention marker.
           try {
-            await deathReleaser?.close({ deathRelease: true })
+            await deathReleaser?.close()
           } catch (err) {
             console.warn("[sandbox-proxy] failed to release the box after its session died:", err)
           }
@@ -1487,15 +1477,7 @@ export function createSandboxAgentSessionProxy(
     async close(closeOpts?: {
       daemonShutdown?: boolean
       idleReap?: { idleMs: number; sessionId?: string }
-      /**
-       * SESSION-DEATH release: the session itself died (crashed, killed,
-       * errored) and the watchdog declared the box dead. The work was just
-       * delivered/rescued; the box must be REALLY released — a paused
-       * (RAM-held) box for a dead session is exactly the leak that later
-       * answers every boot with "capacity exhausted (available 511)"
-       * (computer provider, 2026-10-20), and even a dead e2b box keeps
-       * billing. Forces teardown to KILL/STOP, never pause.
-       */
+      /** An explicit session kill can request immediate disposable-box release. */
       deathRelease?: boolean
     }): Promise<void> {
       if (closed) return
@@ -1531,24 +1513,16 @@ export function createSandboxAgentSessionProxy(
       // A detached proxy must never kill the box session it deliberately
       // left running (a late safety-net close on the way out of the process).
       if (detached) return
-      // PAUSE (not kill) when the lifecycle policy says this box is
-      // meant to be reused later — falls back to `stop()` when the
-      // provider never exposed a `pause()` (e.g. `local`, or a policy
-      // that resolved to "pause" against a non-pausable provider): a
-      // teardown must never silently no-op and leak the box.
-      //
-      // An idle reap whose work was NOT durably checkpointed (no work branch /
-      // tarball target, or the final checkpoint failed or timed out) pauses
-      // regardless of policy: stopping would destroy the only copy of the
-      // session's uncommitted/unpushed work, and the reaped row's prompt-time
-      // revival re-attaches the paused box.
+      if (watchdogBoxState === "paused" || watchdogBoxState === "gone") {
+        const ledger = opts.ledger
+        if (ledger?.sessionId) recordSessionDetach(ledger.sandboxId, ledger.sessionId)
+        if (ledger) recordSandboxState(ledger.sandboxId, watchdogBoxState, undefined, true)
+        await host.close?.()
+        return
+      }
+      // Idle reap preserves uncheckpointed work so a later prompt can
+      // re-attach to the paused box.
       const keepBoxForRecovery = closeOpts?.idleReap !== undefined && !workSecured
-      const pauseFn =
-        (lifecyclePolicy?.teardown === "pause" && closeOpts?.deathRelease !== true) ||
-        keepBoxForRecovery
-          ? host.pause
-          : undefined
-      const pauseTeardown = pauseFn !== undefined
       // AIP-36 shared-box amendment — teardown = DETACH first, destroy last:
       // only the LAST live session to close() tears the box down (stop/pause
       // + ledger terminal stamp); the others leave it running. No ledger
@@ -1601,13 +1575,27 @@ export function createSandboxAgentSessionProxy(
             console.warn("[sandbox-proxy] failed to remove the detaching session's worktree:", err)
           }
         }
+        const mayStop = watchdogBoxState === undefined ||
+          (watchdogBoxState === "running" && lifecyclePolicy?.destroyAfterDisconnect === true &&
+            await observeSandboxState(host.probe) === "running")
+        const retained = opts.ledger !== undefined && isSandboxRetained(opts.ledger.sandboxId)
+        const pause = (
+          retained || keepBoxForRecovery ||
+          (lifecyclePolicy?.teardown === "pause" && closeOpts?.deathRelease !== true)
+        ) ? host.pause : undefined
+        let released = false
         try {
           if (!survivorsLeft) {
-            if (pauseFn) {
-              await pauseFn()
-            } else {
+            if (pause) {
+              await pause()
+            } else if (retained) {
+              throw new Error(`Cannot pause retained sandbox "${opts.ledger?.sandboxId}".`)
+            } else if (mayStop) {
               await host.stop()
+            } else {
+              await host.close?.()
             }
+            released = true
           } else if (host.detach) {
             // Survivors keep the box running, but THIS session must still
             // release the provider-side slot it took at attach. Skipping it
@@ -1623,8 +1611,8 @@ export function createSandboxAgentSessionProxy(
           // survivor-detach skips the stop/pause — the box keeps running
           // for the others, so this must NOT stamp a terminal state over
           // the row.
-          if (opts.ledger && !survivorsLeft) {
-            const finalState = pauseTeardown ? "paused" : "stopped"
+          if (opts.ledger && !survivorsLeft && (released || !retained) && (pause || mayStop)) {
+            const finalState = pause ? "paused" : "stopped"
             if (closeOpts?.idleReap) {
               recordSandboxReap(opts.ledger.sandboxId, finalState, closeOpts.idleReap)
             } else {

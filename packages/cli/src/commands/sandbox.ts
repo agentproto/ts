@@ -37,6 +37,7 @@ import {
   attachSandbox,
   buildMcpConfigSnippet,
   collectGcCandidates,
+  isSandboxRetained,
   liveSessionBoxIds,
   makeSandboxCredsStore,
   makeSandboxResolver,
@@ -45,6 +46,7 @@ import {
   reconcileSandboxLedger,
   removeSandboxLedgerEntry,
   reapGcEntry,
+  retainSandbox,
   runSandboxOrphanGcPass,
   sandboxGcShouldPause,
   type SandboxGcLiveSession,
@@ -69,6 +71,7 @@ const USAGE = `agentproto sandbox — connect to sandbox providers
 Usage:
   agentproto sandbox list [--json] [--no-probe] [--reconcile]
   agentproto sandbox attach <provider> <sandboxId> [--config-json <json>] [--keep-alive] [--json]
+  agentproto sandbox protect <sandboxId> [--json]
   agentproto sandbox rm <sandboxId|label|id-prefix> [--box] [--yes] [--json]
   agentproto sandbox gc [--apply] [--pause] [--json]
   agentproto sandbox checkpoint-gc [--repo <dir>] [--dry-run] [--apply] [--json]
@@ -113,6 +116,9 @@ attach Connects to an ALREADY-EXISTING sandbox (e.g. a Box or e2b sandbox
                            if it already defaults to that. No-op for
                            providers without an equivalent.
   --json                Print only the descriptor + mcpConfig, as JSON.
+
+protect  Keep the sandbox with this exact ID through session teardown and
+         garbage collection. Report whether provider-side expiry was removed.
 
 rm     Removes the LEDGER ENTRY for the given box (resolved by exact label,
        sandboxId, or unique id prefix) — non-destructive, the box itself is
@@ -289,6 +295,7 @@ export async function runSandbox(
 
   const sub = args[0]
   if (sub === "attach") return runAttach(args.slice(1))
+  if (sub === "protect") return runProtect(args.slice(1))
   if (sub === "list") return runList(args.slice(1))
   if (sub === "rm") return runRm(args.slice(1))
   if (sub === "gc") return runGc(args.slice(1), gcDeps)
@@ -301,7 +308,7 @@ export async function runSandbox(
     return 0
   }
   process.stderr.write(
-    `agentproto sandbox: unknown subcommand "${sub}"\n` + `  Known: list, attach, rm, gc, checkpoint-gc, exec, egress-health\n`,
+    `agentproto sandbox: unknown subcommand "${sub}"\n` + `  Known: list, attach, protect, rm, gc, checkpoint-gc, exec, egress-health\n`,
   )
   return 2
 }
@@ -559,6 +566,10 @@ async function runRm(args: readonly string[]): Promise<number> {
     return 1
   }
 
+  if (!values.box && isSandboxRetained(entry.sandboxId)) {
+    return fail(`Sandbox "${entry.sandboxId}" is retained. Use ` +
+      `\`agentproto sandbox rm ${entry.sandboxId} --box\` to explicitly delete it.`)
+  }
   if (values.box) {
     const confirmed =
       values.yes ||
@@ -591,6 +602,49 @@ async function runRm(args: readonly string[]): Promise<number> {
       : `sandbox ${entry.sandboxId} removed from the ledger (box untouched)\n`,
   )
   return 0
+}
+
+async function runProtect(args: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { json: { type: "boolean" } },
+  })
+  const [sandboxId] = positionals
+  if (!sandboxId || positionals.length !== 1) {
+    process.stderr.write("Usage: agentproto sandbox protect <sandboxId> [--json]\n")
+    return 2
+  }
+  const entry = readSandboxLedger().find(row => row.sandboxId === sandboxId)
+  let retained = false
+  const report = (message: string, exitCode: number): number => {
+    if (values.json) process.stdout.write(JSON.stringify({ sandboxId, retained, message }) + "\n")
+    else (exitCode === 0 ? process.stdout : process.stderr).write(message + "\n")
+    return exitCode
+  }
+  if (!entry || entry.state === "stopped" || entry.state === "gone") {
+    return report(`No live ledger entry for sandbox "${sandboxId}". Supply its exact ID.`, 1)
+  }
+  try {
+    retainSandbox(sandboxId)
+    retained = true
+  } catch (err) {
+    return report(`Could not record protection for sandbox "${sandboxId}": ${err}`, 1)
+  }
+
+  const protectedMessage = `Sandbox "${sandboxId}" is protected from automatic agentproto deletion.`
+  try {
+    const resolveProvider = makeSandboxResolver(makeSandboxCredsStore())
+    const handle = await resolveProvider(entry.provider)
+    if (!handle?.provider.protectFromExpiry) {
+      return report(`${protectedMessage} Provider "${entry.provider}" does not support removing expiry here.`, 1)
+    }
+    const warning = await handle.provider.protectFromExpiry(sandboxId)
+    if (warning) return report(`${protectedMessage} ${warning}`, 1)
+    return report(`${protectedMessage} Provider-side paused expiry was removed.`, 0)
+  } catch (err) {
+    return report(`${protectedMessage} Provider-side expiry protection could not be verified: ${err}`, 1)
+  }
 }
 
 async function confirmInteractive(prompt: string): Promise<boolean> {
@@ -912,6 +966,7 @@ async function runGc(args: readonly string[], cliDeps?: SandboxGcCliDeps): Promi
     // as before.
     const pause =
       values.pause === true ||
+      isSandboxRetained(c.entry.sandboxId) ||
       sandboxGcShouldPause(c.entry, lineage ?? new Map())
     // Already paused with a pause teardown: leave it untouched (a repeat
     // pause call every run is a round-trip for no state change). A paused

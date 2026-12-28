@@ -943,6 +943,7 @@ export {
   type SandboxLedgerEntry,
   type SandboxLedgerState,
 } from "./sandbox/ledger.js"
+export { isSandboxRetained, retainSandbox } from "./sandbox/retention.js"
 export {
   collectGcCandidates,
   reapGcEntry,
@@ -6400,9 +6401,8 @@ export async function createGateway(
   // `sandbox gc --apply` — and a dead session never will. Reap those rows on
   // the daemon (1 h cadence, AGENTPROTO_SANDBOX_GC_INTERVAL_MS overrides;
   // non-positive disables). Capacity-free: the reaper prefers the provider's
-  // `remove` (control-plane destroy, no resume). Unref'd + never overlapped,
-  // same shapes as the reaper above. Always armed (unlike the idle-reaper's
-  // opt-in): it only ever GRAVES boxes whose session is already dead.
+  // `remove` for disposable boxes and pauses retained boxes. The timer is
+  // unref'd and passes never overlap.
   const sandboxGcIntervalMs = parseSandboxGcInterval(process.env.AGENTPROTO_SANDBOX_GC_INTERVAL_MS)
   let sandboxGcTimer: { stop(): void } | null = null
   if (sandboxGcIntervalMs > 0) {

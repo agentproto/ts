@@ -51,6 +51,7 @@ import { resolveSharedBoxWorktreeTeardown } from "./workspace-remote.js"
 import { loadConfig } from "../config/config.js"
 import type { SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 import { recordSandboxState } from "./ledger.js"
+import { isSandboxRetained } from "./retention.js"
 import { resolveSandboxSecretFromBroker } from "../lifecycle/restart-core.js"
 import { sandboxConfigForReattach } from "./session-holder.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
@@ -258,6 +259,7 @@ export async function runSandboxReattachPass(opts: {
         provider: handle.provider,
         spec,
         sandboxId,
+        isSandboxRetained,
         secrets: { slugs: [], resolver: resolveSandboxSecretFromBroker },
       })
     } catch (err) {

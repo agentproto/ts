@@ -32,6 +32,7 @@
 import type { SandboxProviderBox } from "@agentproto/sandbox"
 import { GONE_RE, isGoneError } from "./gc.js"
 import type { SandboxGcProviderHandle } from "./gc.js"
+import { isSandboxRetained } from "./retention.js"
 
 /** Host session statuses after which a session can never hold a box again. */
 const DEAD_SESSION_STATUSES: ReadonlySet<string> = new Set(["error", "killed", "exited"])
@@ -101,6 +102,7 @@ export function collectProviderOrphanCandidates(opts: {
   for (const box of opts.boxes) {
     if (opts.liveBoxIds.has(box.id)) continue
     if (opts.registryBoxIds.has(box.id)) continue
+    if (isSandboxRetained(box.id)) continue
     const ageMs = ageOf(box, now)
     if (ageMs === undefined) continue
     if (ageMs < graceMs) continue
@@ -323,6 +325,9 @@ export async function reapSandboxOrphan(
       ok: false,
       error: `provider "${candidate.provider}" cannot destroy a box without a control-plane remove().`,
     }
+  }
+  if (isSandboxRetained(candidate.boxId)) {
+    return { ok: false, error: `Sandbox "${candidate.boxId}" is retained.` }
   }
   try {
     await handle.provider.remove(candidate.boxId, { force: true })

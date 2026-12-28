@@ -265,6 +265,8 @@ export async function exposePort(booted: BootedSandbox, port: number): Promise<{
 /** Env resolved from secrets, handed to `provider.boot`. */
 export interface SandboxBootOpts {
   env: Record<string, string>
+  /** Persist the id of a retained box before uploading files or running setup. */
+  onRetainedSandboxCreated?: (sandboxId: string) => void
   /**
    * How the provider should expose the daemon's port. `"public"` (the
    * default when omitted) is boot-and-drive's ephemeral, provider-owned,
@@ -553,6 +555,9 @@ export interface SandboxUsageWindow {
  */
 export interface SandboxProvider {
   boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox>
+  /** Supports `config.retain` at boot and removes paused expiry on an
+   *  existing box. Returns a warning if provider-side protection is partial. */
+  protectFromExpiry?(sandboxId: string): Promise<string | undefined>
   /** Reconnect to an already-booted (possibly paused) sandbox instead of
    *  booting a fresh one — the reuse path (`agent_start.sandbox.reuse`).
    *  Optional: providers that can't reconnect (e.g. the `local` passthrough,
@@ -665,6 +670,9 @@ export interface CreateSandboxAgentSessionHostOpts {
   provider: SandboxProvider
   spec: SandboxSpec
   secrets: SandboxSecretsConfig
+  onRetainedSandboxCreated?: SandboxBootOpts["onRetainedSandboxCreated"]
+  /** Consult the host's durable retention policy during failure cleanup. */
+  isSandboxRetained?: (sandboxId: string) => boolean
   /** Reconnect to this existing sandbox id instead of booting a fresh box —
    *  requires `provider.connect`; throws a clear error otherwise. */
   sandboxId?: string
@@ -681,6 +689,8 @@ export interface CreateSandboxAgentSessionHostOpts {
 }
 
 export type SandboxAgentSessionHost = DaemonAgentSessionHost & {
+  /** Read the provider's control plane without waking the sandbox. */
+  probe?(): Promise<SandboxProbeResult>
   /** The booted sandbox daemon's MCP endpoint (`BootedSandbox.mcpUrl`) —
    *  surfaced so a caller can drive the box's OTHER daemon tools (app_install,
    *  command_execute, …) the same way the session host drives agent_start. */
@@ -768,6 +778,7 @@ export async function createSandboxAgentSessionHost(
   } else {
     booted = await opts.provider.boot(opts.spec, {
       env,
+      ...(opts.onRetainedSandboxCreated ? { onRetainedSandboxCreated: opts.onRetainedSandboxCreated } : {}),
       ...(opts.log ? { log: opts.log } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
       ...(opts.egressHealth ? { egressHealth: opts.egressHealth } : {}),
@@ -796,10 +807,11 @@ export async function createSandboxAgentSessionHost(
     // there before this spawn, so keep it reconnectable), kill a box this
     // spawn just created (nothing earlier lives in it). Then rethrow
     // annotated so the caller can stamp the ledger with the actual outcome.
-    const pauseIt = booted.pause !== undefined && opts.sandboxId !== undefined
+    const retained = opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId) === true
+    const pauseIt = retained || (booted.pause !== undefined && opts.sandboxId !== undefined)
     const cleanedUp = pauseIt ? "paused" : "stopped"
-    if (pauseIt && booted.pause) {
-      await booted.pause().catch(() => undefined)
+    if (pauseIt) {
+      await booted.pause?.().catch(() => undefined)
     } else {
       await booted.stop().catch(() => undefined)
     }
@@ -828,6 +840,7 @@ export async function createSandboxAgentSessionHost(
     ...host,
     mcpUrl: booted.mcpUrl,
     sandboxId: booted.sandboxId,
+    ...(opts.provider.probe ? { probe: () => opts.provider.probe!(booted.sandboxId) } : {}),
     ...(booted.provider !== undefined ? { provider: booted.provider } : {}),
     ...(booted.choice !== undefined ? { choice: booted.choice } : {}),
     ...(headers ? { authHeaders: headers } : {}),
@@ -840,7 +853,13 @@ export async function createSandboxAgentSessionHost(
     ...(booted.extendTimeout ? { extendTimeout: booted.extendTimeout.bind(booted) } : {}),
     ...(booted.lifetimeMs !== undefined ? { lifetimeMs: booted.lifetimeMs } : {}),
     async stop(): Promise<void> {
-      await closeHostThen(() => booted.stop())
+      await closeHostThen(async () => {
+        if (opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId)) {
+          await booted.pause?.()
+        } else {
+          await booted.stop()
+        }
+      })
     },
     ...(booted.pause
       ? {

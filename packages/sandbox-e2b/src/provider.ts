@@ -1173,16 +1173,17 @@ function orBootCancelled<T>(work: () => Promise<T>, signal: AbortSignal | undefi
 /** `e2bSandboxProvider.boot`/`.connect` — see module docs. */
 export const e2bSandboxProvider: SandboxProvider = {
   async boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
+    const retained = spec.config?.retain === true
     const config = readE2bConfig(spec)
     const template = resolveTemplate(config)
     const port = config.port ?? DEFAULT_PORT
     const workspace = config.workspace ?? DEFAULT_WORKSPACE
 
-    const onTimeout = resolveOnTimeout(config)
+    const onTimeout = retained ? "pause" : resolveOnTimeout(config)
     if (config.autoResume && onTimeout !== "pause") {
       throw new Error('e2b sandbox: config.autoResume requires onTimeout: "pause"')
     }
-    const pausedRetentionMs = resolvePausedRetentionMs(config, onTimeout)
+    const pausedRetentionMs = retained ? undefined : resolvePausedRetentionMs(config, onTimeout)
     const metadata = buildSandboxMetadata(config)
     if (opts.signal?.aborted) throw new SandboxBootCancelledError()
     const sandbox = await Sandbox.create(template, {
@@ -1207,6 +1208,7 @@ export const e2bSandboxProvider: SandboxProvider = {
     // (observed live 2026-09-05, six leaked boxes). This single catch is the
     // only owner of that cleanup — `ensureDaemonHealthy` never kills.
     try {
+      if (retained) opts.onRetainedSandboxCreated?.(sandbox.sandboxId)
       return await orBootCancelled(async () => {
         const host = sandbox.getHost(port)
         if (config.uploads) await uploadFiles(sandbox, config.uploads)
@@ -1230,9 +1232,23 @@ export const e2bSandboxProvider: SandboxProvider = {
         )
       }, opts.signal, sandbox.sandboxId)
     } catch (err) {
+      if (retained) {
+        await sandbox.pause({ keepMemory: true }).catch(() => undefined)
+        throw new Error(`Retained sandbox "${sandbox.sandboxId}": ${err instanceof Error ? err.message : String(err)}`, { cause: err })
+      }
       await sandbox.kill().catch(() => undefined)
       throw err
     }
+  },
+
+  async protectFromExpiry(sandboxId: string): Promise<string | undefined> {
+    const opts = { apiKey: process.env.E2B_API_KEY }
+    await Sandbox.setPausedRetention(sandboxId, null, opts)
+    const info = await Sandbox.getInfo(sandboxId, opts)
+    if (info.lifecycle?.onTimeout !== "pause") {
+      return "Paused expiry was removed. E2B cannot change the run-timeout action here. Verify that it is set to pause. A kill action can still delete this box at its run deadline."
+    }
+    return undefined
   },
 
   async connect(sandboxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
@@ -1272,9 +1288,8 @@ export const e2bSandboxProvider: SandboxProvider = {
       // prolong a deadline, never shorten one that was pushed further out
       // (e.g. by `extendTimeout`). `config.connectTimeoutMs` can give
       // reconnects a shorter runway; it falls back to the boot lifetime.
-      // The paused retention is NOT re-set here: it is a create-time property
-      // that survives a resume, e2b restarts its clock every time a run ends,
-      // and writing it would mean touching a box this call did not create.
+      // Paused retention survives resume. E2B restarts its clock when a run
+      // ends, and reconnect leaves the stored setting alone.
       if (arm.armTimeout) await sandbox.setTimeout(requestedLifetimeMs)
       const host = sandbox.getHost(port)
       // Not re-run on connect: the profile.d file (and the swap file) written

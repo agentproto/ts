@@ -117,6 +117,7 @@ import { mintRemoteParentForBox, revokeParentRelayGrant } from "../orchestration
 import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 import { sandboxConfigForReattach } from "../sandbox/session-holder.js"
 import { recordSandboxBoot, recordSessionDetach } from "../sandbox/ledger.js"
+import { isSandboxRetained } from "../sandbox/retention.js"
 import { createBoxLoginRefresher, type BoxLoginRefreshOutcome } from "../accounts/box-login-bridge.js"
 import { findWorkspace, loadWorkspacesConfig, workspaceRemotePort } from "../config/workspaces-config.js"
 import { SANDBOX_BRANCH_PREFIX, resolveSharedBoxWorktreeTeardown } from "../sandbox/workspace-remote.js"
@@ -1708,15 +1709,12 @@ async function restartAgentSessionOnce(
         provider: handle.provider,
         spec,
         sandboxId: boxSandboxId,
+        isSandboxRetained,
         secrets: { slugs: [], resolver: resolveSandboxSecretFromBroker },
       })
     } catch (err) {
-      // The box is GONE (provider not-found), or it came back without a
-      // healthy daemon and the provider reclaimed it: either way there is no
-      // box left to re-attach. A session whose work lives on a workspace
-      // remote can still go on — boot a NEW box, re-clone, and check the
-      // work branch out again (pushed commits + the last checkpoint snapshot,
-      // see `sandbox-delivery.ts`).
+      // If the box is gone or its daemon is unhealthy, a workspace with a
+      // remote can recover from its work branch and checkpoint in a fresh box.
       const boxGone = isSandboxBoxGoneError(err) || err instanceof SandboxHostBootFailedError
       let freshBlocker: string | undefined
       if (boxGone) {

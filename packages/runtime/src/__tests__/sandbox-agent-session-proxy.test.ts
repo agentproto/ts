@@ -12,7 +12,9 @@
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { createSandboxAgentSessionProxy } from "../sandbox/agent-session-proxy.js"
+import { sandboxLedgerPath } from "../sandbox/ledger.js"
 import type { AgentStreamEvent } from "../sessions/sessions.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]
@@ -30,6 +32,23 @@ function makeHost(overrides: Partial<FakeHost> = {}): FakeHost {
     ...overrides,
   }
 }
+
+it("pauses a retained box on session kill even if its ledger is unreadable", async () => {
+  const ledger = sandboxLedgerPath()
+  mkdirSync(`${ledger}.retained/box-sbx_unique`, { recursive: true })
+  writeFileSync(ledger, "{invalid")
+  const host = makeHost({ pause: vi.fn(async () => {}) })
+  const proxy = createSandboxAgentSessionProxy({
+    host,
+    remoteSessionId: "remote_1",
+    ledger: { sandboxId: "sbx_unique", provider: "e2b" },
+  })
+
+  await proxy.close({ deathRelease: true })
+
+  expect(host.pause).toHaveBeenCalledOnce()
+  expect(host.stop).not.toHaveBeenCalled()
+})
 
 async function collect(iter: AsyncIterable<AgentStreamEvent>): Promise<AgentStreamEvent[]> {
   const events: AgentStreamEvent[] = []

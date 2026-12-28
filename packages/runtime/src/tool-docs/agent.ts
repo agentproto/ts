@@ -97,7 +97,7 @@ export const agentToolDoc = defineToolFamilyDoc({
             prompt: "Run the test suite and report failures.",
           },
           outcome:
-            "The daemon boots the box, clones the workspace's remote into it and spawns the harness there; `sandboxId` and `sandboxProvider` appear on the descriptor.",
+            "The daemon boots the box, clones the workspace's remote into it and spawns the harness there; `sandboxId` and `sandboxProvider` appear on the descriptor. With E2B, set `sandbox.config.retain: true` to pause the box after its last session and keep it indefinitely. Use `agentproto sandbox protect <sandboxId>` on an existing box.",
         },
         {
           label: "Spawn an executor for a task",

@@ -57,7 +57,8 @@ function makeDeadBoxProvider(opts: { pause?: boolean } = {}): {
       : {}),
   })
   const provider: SandboxProvider = {
-    async boot() {
+    async boot(_spec, opts) {
+      opts.onRetainedSandboxCreated?.("sbx_dead_fresh")
       return boot("sbx_dead_fresh")
     },
     async connect(sandboxId) {
@@ -148,6 +149,20 @@ describe("failed-boot sandbox reaping", () => {
 
     const entry = readSandboxLedger(ledgerPath).find(e => e.sandboxId === "sbx_prior_box")
     expect(entry?.state).toBe("paused")
+  })
+
+  it("keeps a retained box when connecting to its daemon fails after creation", async () => {
+    const fake = makeDeadBoxProvider({ pause: true })
+    fake.provider.protectFromExpiry = async () => undefined
+    const result = await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async () => makeHandle(fake.provider) },
+      { adapter: "anything", cwd: workspace, sandbox: { provider: "fake", config: { retain: true } } },
+    )
+
+    expect(result.ok).toBe(false)
+    expect(fake.stops).toEqual([])
+    expect(fake.pauses).toEqual(["sbx_dead_fresh"])
+    expect(readSandboxLedger(ledgerPath)).toMatchObject([{ sandboxId: "sbx_dead_fresh", state: "paused" }])
   })
 
   it("the box's own agent_start failing kills the box and marks the ledger stopped", { timeout: 30_000 }, async () => {

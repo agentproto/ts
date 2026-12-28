@@ -9,13 +9,18 @@
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   createSandboxAgentSessionProxy,
   isSandboxBoxExpiredError,
   probeBoxDaemonHealth,
   type BoxLiveness,
 } from "../sandbox/agent-session-proxy.js"
-import type { AgentStreamEvent } from "../sessions/sessions.js"
+import { runSandboxGcPass } from "../sandbox/gc.js"
+import { readSandboxLedger, recordSandboxBoot } from "../sandbox/ledger.js"
+import { createSessionsRegistry, type AgentStreamEvent } from "../sessions/sessions.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]
 
@@ -198,6 +203,98 @@ describe("sandbox proxy — watchdog expiry classification", () => {
     expect(errors[0]?.message).toMatch(/failed its health check 2 times/)
     await proxy.close()
   })
+
+  it.each([false, true])("keeps an idle box after provider auto-pause (retained: %s)", async retained => {
+    vi.useFakeTimers()
+    const dir = mkdtempSync(join(tmpdir(), "retained-watchdog-"))
+    const ledgerPath = join(dir, "sandboxes.json")
+    vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", ledgerPath)
+    const registry = createSessionsRegistry({ persist: false, transcriptDir: dir })
+    try {
+      const sandboxId = "sbx_retained"
+      const deadline = Date.now() + LIFETIME_MS
+      let exists = true
+      const stop = vi.fn(async () => { exists = false })
+      const pause = vi.fn(async () => {})
+      const providerState = () => {
+        if (!exists) throw new Error("404 sandbox not found")
+        return Date.now() >= deadline ? "paused" : "running"
+      }
+      const readBoxState = vi.fn(async () => ({ alive: true, state: providerState() }))
+      const proxy = createSandboxAgentSessionProxy({
+        host: makeHost({ ...expiryHost(), stop, pause, probe: readBoxState }),
+        remoteSessionId: "remote_1",
+        lifecyclePolicy: { teardown: "kill" },
+        ledger: { sandboxId, provider: "e2b" },
+        watchdog: { probe: async () => providerState() === "paused" ? "dead" : "alive" },
+      })
+      const session = registry.spawnAgent({
+        workspaceSlug: "default",
+        cwd: dir,
+        agentSession: proxy,
+        adapterSlug: "claude-code",
+        remote: true,
+        sandboxId,
+        sandboxProvider: "e2b",
+      })
+      recordSandboxBoot({ sandboxId, provider: "e2b", state: "booted", originSessionId: session.id })
+      if (retained) mkdirSync(`${ledgerPath}.retained/box-${sandboxId}`, { recursive: true })
+
+      await vi.advanceTimersByTimeAsync(LIFETIME_MS - 1)
+      expect(providerState()).toBe("running")
+      await vi.advanceTimersByTimeAsync(1)
+      expect(providerState()).toBe("paused")
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(registry.get(session.id)).toMatchObject({ status: "exited", endedReason: "sandbox-expired" })
+      expect(providerState()).toBe("paused")
+      expect(readBoxState).toHaveBeenCalledOnce()
+      expect(pause).not.toHaveBeenCalled()
+      expect(readSandboxLedger()).toMatchObject([{ sandboxId, state: "paused" }])
+
+      if (!retained) {
+        expect(stop).not.toHaveBeenCalled()
+        return
+      }
+      const sweep = () => runSandboxGcPass({
+        fetchSessionStatuses: () => new Map([[session.id, registry.get(session.id)!.status]]),
+        resolveProvider: async () => ({ provider: { pause, remove: stop } }),
+        pausedMaxAgeMs: 0,
+      })
+      expect(await sweep()).toMatchObject({ kept: 1, stopped: 0 })
+      expect(await sweep()).toMatchObject({ kept: 1, stopped: 0 })
+      expect(providerState()).toBe("paused")
+      expect(stop).not.toHaveBeenCalled()
+    } finally {
+      registry.shutdown()
+      vi.unstubAllEnvs()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    { state: "running", explicit: true, stopped: true },
+    { state: "running", explicit: false, stopped: false },
+    { state: "paused", explicit: true, stopped: false },
+    { state: undefined, explicit: true, stopped: false },
+  ])("after disconnect, provider state $state and explicit destroy $explicit lead to stop $stopped",
+    async ({ state, explicit, stopped }) => {
+      vi.useFakeTimers()
+      const stop = vi.fn(async () => {})
+      const probe = vi.fn(async () => {
+        if (state === undefined) throw new Error("provider unavailable")
+        return { alive: true, state }
+      })
+      createSandboxAgentSessionProxy({
+        host: makeHost({ stop, probe }),
+        remoteSessionId: "remote_1",
+        lifecyclePolicy: { teardown: "kill", ...(explicit ? { destroyAfterDisconnect: true } : {}) },
+        watchdog: { probe: async () => "dead", intervalMs: 1_000, failureThreshold: 1 },
+      })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(probe).toHaveBeenCalled()
+      expect(stop).toHaveBeenCalledTimes(stopped ? 1 : 0)
+    },
+  )
 
   /** A turn in flight keeps renewing the box: the expiry classification must
    *  travel with the pushed-out deadline, so a box dying past the ORIGINAL

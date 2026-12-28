@@ -17,6 +17,8 @@ export interface SandboxLifecyclePolicy {
    *  paused-and-billed. Pause is an explicit opt-in — see
    *  `resolveLifecyclePolicy`'s doc. */
   teardown: "kill" | "pause"
+  /** Explicit `destroy_on` permits watchdog cleanup of a confirmed running box. */
+  destroyAfterDisconnect?: true
   /** Idle window in milliseconds, parsed from the AIP-37 `idle-<seconds>`
    *  event name. Undefined when the spec doesn't declare
    *  `lifecycle.pause_after_idle`. */
@@ -39,7 +41,7 @@ const IDLE_EVENT_PATTERN = /^idle-(\d+)$/
  * outright the box must not survive session close).
  */
 export function resolveLifecyclePolicy(spec: SandboxHandle, reuse: boolean): SandboxLifecyclePolicy {
-  if (spec.lifecycle?.destroy_on) return { teardown: "kill" }
+  if (spec.lifecycle?.destroy_on) return { teardown: "kill", destroyAfterDisconnect: true }
 
   const pauseAfterIdleMs = parseIdleAfterMs(spec.lifecycle?.pause_after_idle)
   const teardown: "kill" | "pause" = pauseAfterIdleMs !== undefined || reuse ? "pause" : "kill"
