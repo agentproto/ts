@@ -14,6 +14,8 @@ import { importUsageJournal } from "../accounts/usage-import.js"
 import {
   appendUsageJournal,
   resetUsageJournalState,
+  USAGE_JOURNAL_SCHEMA,
+  usageJournalCompleteThrough,
   usageJournalId,
   usageJournalPath,
 } from "../accounts/usage-journal.js"
@@ -150,7 +152,7 @@ describe("importUsageJournal", () => {
       [2, 4, SNAPSHOT_TS_2, "sess_import"],
     ])
     expect(records[0]).toMatchObject({
-      schema: "agentproto/usage/v1",
+      schema: USAGE_JOURNAL_SCHEMA,
       eventId: `${usageJournalId()}:sess_import:2`,
       account: "team",
       harness: "claude-code",
@@ -177,6 +179,26 @@ describe("importUsageJournal", () => {
     expect(second).toEqual({ ...first, imported: 0, alreadyPresent: 2 })
     expect(journalLines(dayFile)).toHaveLength(2)
     expect(readFileSync(transcriptPath, "utf8")).toBe(transcriptBefore)
+  })
+
+  it("marks the journal complete only after a clean pass", async () => {
+    writeSession(
+      "sess_complete",
+      [
+        JSON.stringify({
+          seq: 1,
+          ts: SNAPSHOT_TS_1,
+          kind: "usage_snapshot",
+          sessionId: "sess_complete",
+          costUsd: 0.5,
+          source: "computed",
+        }),
+      ],
+      false,
+    )
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+    await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(usageJournalCompleteThrough()).toBe(Date.parse(IMPORT_TS))
   })
 
   it("returns zero counts for a missing transcript root and skips directories without events.jsonl", async () => {

@@ -7,13 +7,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
   appendUsageJournal,
+  markUsageJournalComplete,
   resetUsageJournalState,
+  USAGE_JOURNAL_SCHEMA_V1,
+  usageJournalCompleteThrough,
+  usageJournalId,
   usageJournalPath,
 } from "../accounts/usage-journal.js"
 import { readUsageJournalSessions, resetUsageJournalReadCache } from "../accounts/usage-journal-read.js"
@@ -31,6 +35,7 @@ type DescStub = {
   adapterSlug?: string
   origin?: string
   sandboxId?: string
+  startedAt?: string
 }
 
 const DESCS: DescStub[] = [
@@ -115,6 +120,20 @@ function fakeRegistry(
     },
     transcriptBaseDir: baseDir,
   } as unknown as SessionsRegistry
+}
+
+/** A transcript base dir holding one recent (mtime = NOW) `events.jsonl` per
+ *  id, so a windowed collect considers those sessions' transcripts. */
+function recentTranscriptDir(ids: readonly string[]): string {
+  const base = mkdtempSync(join(tmpdir(), "usage-rollup-journal-sessions-"))
+  for (const id of ids) {
+    mkdirSync(join(base, id), { recursive: true })
+    const events = join(base, id, "events.jsonl")
+    writeFileSync(events, "")
+    const when = new Date(NOW)
+    utimesSync(events, when, when)
+  }
+  return base
 }
 
 let home: string
@@ -267,13 +286,204 @@ describe("usage rollup from the journal", () => {
     expect(rollup.byProfile.map(e => e.profileRef)).toEqual(["unknown"])
   })
 
+  /** A record as the PREVIOUS journal version wrote it: money at twelve
+   *  decimals, which cannot reproduce the transcript's double. */
+  function legacyRecord(
+    sessionId: string,
+    seq: number,
+    ts: string,
+    usage: { costUsd?: string; paidCostUsd?: string; tokensIn?: number; tokensOut?: number },
+  ): void {
+    const line = {
+      schema: USAGE_JOURNAL_SCHEMA_V1,
+      eventId: `${usageJournalId()}:${sessionId}:${seq}`,
+      seq,
+      ts,
+      transcriptSeq: seq,
+      sessionId,
+      source: "computed",
+      usage,
+    }
+    appendFileSync(usageJournalPath(ts), `${JSON.stringify(line)}\n`, "utf8")
+  }
+
+  it("serves a window from the journal alone when its records are the exact projection", async () => {
+    markUsageJournalComplete("2026-07-25T00:00:00.000Z")
+    journalTheSnapshots(["sess_a"], DESCS)
+    const base = recentTranscriptDir(["sess_a"])
+    try {
+      const sinceMs = NOW - 24 * 60 * 60 * 1000
+      const transcriptOnly = rollupUsage(
+        await collectTranscriptSnapshots(fakeRegistry(DESCS.slice(0, 1), SNAPSHOTS, { baseDir: base }), {
+          sinceMs,
+        }),
+        { window: "1d", nowMs: NOW },
+      )
+      const readIds: string[] = []
+      const merged = await collectSessionSnapshots(
+        fakeRegistry(DESCS.slice(0, 1), SNAPSHOTS, { baseDir: base, readIds }),
+        { sinceMs },
+      )
+      // No transcript was opened, and the numbers are the transcript's.
+      expect(readIds).toEqual([])
+      expect(rollupUsage(merged, { window: "1d", nowMs: NOW })).toEqual(transcriptOnly)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the transcript until a complete import has proved the journal whole", async () => {
+    // Exact records, a pre-window baseline in hand — everything but the marker
+    // that says the journal holds every snapshot that existed. Without it the
+    // reader cannot know what it is missing, so the transcript stays the source.
+    journalTheSnapshots(["sess_a"], DESCS)
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+    const base = recentTranscriptDir(["sess_a"])
+    try {
+      const readIds: string[] = []
+      const out = await collectSessionSnapshots(
+        fakeRegistry(DESCS.slice(0, 1), SNAPSHOTS, { baseDir: base, readIds }),
+        { sinceMs: NOW - 24 * 60 * 60 * 1000 },
+      )
+      expect(readIds).toEqual(["sess_a"])
+      expect(out.map(s => s.sessionId)).toEqual(["sess_a"])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("falls back to the transcript for a session whose journal records are the older version", async () => {
+    legacyRecord("sess_v1", 1, "2026-07-20T00:00:00.000Z", { costUsd: "0.1213908", tokensIn: 10 })
+    legacyRecord("sess_v1", 2, "2026-07-24T00:00:00.000Z", { costUsd: "1.5", tokensIn: 30 })
+    const base = recentTranscriptDir(["sess_v1"])
+    try {
+      const readIds: string[] = []
+      const out = await collectSessionSnapshots(
+        fakeRegistry(
+          [{ id: "sess_v1", kind: "agent-cli" }],
+          {
+            sess_v1: [
+              // The transcript carries the digits the journal dropped.
+              { ts: "2026-07-20T00:00:00.000Z", costUsd: 0.12139080000000001, tokensIn: 10, source: "computed" },
+              { ts: "2026-07-24T00:00:00.000Z", costUsd: 1.5, tokensIn: 30, source: "computed" },
+            ],
+          },
+          { baseDir: base, readIds },
+        ),
+        { sinceMs: NOW - 24 * 60 * 60 * 1000 },
+      )
+      expect(readIds).toEqual(["sess_v1"])
+      expect(out[0]?.snapshots[0]?.costUsd).toBe(0.12139080000000001)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("serves a session that started after the journal did, even with no pre-window record", async () => {
+    // sess_older gives the journal its oldest record; sess_new starts after it
+    // and has no snapshot before the window, so its baseline is legitimately 0.
+    markUsageJournalComplete("2026-07-25T00:00:00.000Z")
+    journalTheSnapshots(["sess_a"], DESCS)
+    appendUsageJournal({
+      sessionId: "sess_new",
+      transcriptSeq: 1,
+      ts: "2026-07-24T00:00:00.000Z",
+      usage: { costUsd: 2, tokensIn: 100, source: "computed" },
+    })
+    const base = recentTranscriptDir(["sess_new"])
+    try {
+      const descriptors: DescStub[] = [
+        { id: "sess_new", kind: "agent-cli", startedAt: "2026-07-23T00:00:00.000Z" },
+      ]
+      const snapshots = {
+        sess_new: [{ ts: "2026-07-24T00:00:00.000Z", costUsd: 2, tokensIn: 100, source: "computed" as const }],
+      }
+      const readIds: string[] = []
+      const out = await collectSessionSnapshots(
+        fakeRegistry(descriptors, snapshots, { baseDir: base, readIds }),
+        { sinceMs: NOW - 24 * 60 * 60 * 1000 },
+      )
+      expect(readIds).toEqual([])
+      const only = out.filter(s => s.sessionId === "sess_new")
+      expect(rollupUsage(only, { window: "1d", nowMs: NOW }).total.spentUsd).toBeCloseTo(2, 10)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the transcript for a session that predates the journal and has no pre-window record", async () => {
+    // The journal starts with sess_a at 07-20; a session that STARTED before
+    // that and only shows up inside the window cannot prove its own baseline.
+    markUsageJournalComplete("2026-07-25T00:00:00.000Z")
+    journalTheSnapshots(["sess_a"], DESCS)
+    appendUsageJournal({
+      sessionId: "sess_pre",
+      transcriptSeq: 9,
+      ts: "2026-07-24T00:00:00.000Z",
+      usage: { costUsd: 5, source: "computed" },
+    })
+    const base = recentTranscriptDir(["sess_pre"])
+    try {
+      const descriptors: DescStub[] = [
+        { id: "sess_pre", kind: "agent-cli", startedAt: "2026-07-01T00:00:00.000Z" },
+      ]
+      const snapshots = {
+        sess_pre: [
+          { ts: "2026-07-10T00:00:00.000Z", costUsd: 4, source: "computed" as const },
+          { ts: "2026-07-24T00:00:00.000Z", costUsd: 5, source: "computed" as const },
+        ],
+      }
+      const readIds: string[] = []
+      const out = await collectSessionSnapshots(
+        fakeRegistry(descriptors, snapshots, { baseDir: base, readIds }),
+        { sinceMs: NOW - 24 * 60 * 60 * 1000 },
+      )
+      expect(readIds).toEqual(["sess_pre"])
+      // The pre-window baseline came from the transcript, so the delta is 1.
+      const only = out.filter(s => s.sessionId === "sess_pre")
+      expect(rollupUsage(only, { window: "1d", nowMs: NOW }).total.spentUsd).toBeCloseTo(1, 10)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it("projects every counter the writer mirrors, so a served session is not thinner", async () => {
+    appendUsageJournal({
+      sessionId: "sess_counters",
+      transcriptSeq: 1,
+      ts: "2026-07-24T00:00:00.000Z",
+      usage: {
+        costUsd: 0.5,
+        tokensIn: 10,
+        tokensOut: 20,
+        turns: 3,
+        toolCalls: 5,
+        durationMs: 1_500,
+        contextSize: 200_000,
+        contextUsed: 12_345,
+        source: "computed",
+      },
+    })
+    const { sessions } = await readUsageJournalSessions()
+    expect(sessions.get("sess_counters")?.snapshots[0]).toMatchObject({
+      turns: 3,
+      toolCalls: 5,
+      durationMs: 1_500,
+      contextSize: 200_000,
+      contextUsed: 12_345,
+      costUsd: 0.5,
+      tokensIn: 10,
+      tokensOut: 20,
+    })
+  })
+
   it("deduplicates records by eventId and skips malformed lines", async () => {
     journalTheSnapshots(["sess_a"], DESCS)
     const dayFile = usageJournalPath(SNAPSHOTS.sess_a![0]!.ts)
     const firstLine = readFileSync(dayFile, "utf8").split("\n")[0]!
     appendFileSync(dayFile, `${firstLine}\n${firstLine}\n{not json\n`, "utf8")
     resetUsageJournalReadCache()
-    const sessions = await readUsageJournalSessions()
+    const { sessions } = await readUsageJournalSessions()
     expect(sessions.get("sess_a")?.snapshots).toHaveLength(2)
   })
 })

@@ -30,6 +30,14 @@
  * part of `eventId`, which makes a record stable across a re-read while still
  * being unique per installation.
  *
+ * Completeness is a separate claim from the records themselves. A journal can
+ * be missing a session's EARLIER snapshots (written before the journal existed,
+ * before the last backfill) and no record says so — so a reader may only serve a
+ * rollup from the journal alone once a complete import has stamped
+ * `usage/.complete-through` through {@link markUsageJournalComplete}. Until then
+ * (`usageJournalCompleteThrough()` returns `undefined`) the transcript stays the
+ * source of the numbers.
+ *
  * Failure is counted, never swallowed silently: a write that throws bumps
  * {@link usageJournalHealth}'s `failed` counter and records the last error,
  * and that snapshot is exposed on the usage rollup (`journalHealth`) so a
@@ -45,8 +53,21 @@ import { dirname, join } from "node:path"
 import { agentprotoHome } from "../agentproto-home.js"
 import type { SessionUsage } from "./usage.js"
 
-/** Version tag on every record — a consumer reads this before anything else. */
-export const USAGE_JOURNAL_SCHEMA = "agentproto/usage/v1"
+/** Version tag on every record — a consumer reads this before anything else.
+ *
+ *  v2 (this one) makes the record a FAITHFUL projection of its `usage_snapshot`
+ *  line: money round-trips through `decimalString` without losing a digit, so a
+ *  reader can serve a rollup from the journal alone and get the same numbers the
+ *  transcript would produce. v1 wrote money at twelve decimals, which dropped
+ *  the last digits of a double (`0.1213908` where the transcript holds
+ *  `0.12139080000000001`); a v1 record therefore cannot be trusted to the last
+ *  unit and its session is still read from the transcript. */
+export const USAGE_JOURNAL_SCHEMA = "agentproto/usage/v2"
+
+/** The previous record version, still read (files written before v2 exist on
+ *  every installation that predates it) but never used to serve a rollup: see
+ *  {@link USAGE_JOURNAL_SCHEMA}. */
+export const USAGE_JOURNAL_SCHEMA_V1 = "agentproto/usage/v1"
 
 /** The descriptor fields a record copies. Narrow on purpose: the journal takes
  *  no dependency on the whole `SessionDescriptor`, so the writer cannot start
@@ -141,6 +162,39 @@ export function usageJournalHealth(): UsageJournalHealth {
 }
 
 /** Where the journal lives: per-install state under the agentproto home. */
+/** Companion file recording that a COMPLETE import finished: every
+ *  `usage_snapshot` line that existed at that instant is in the journal. It is
+ *  the only thing that lets a reader serve a rollup from the journal alone — a
+ *  journal can be missing a session's earlier snapshots (written before the
+ *  journal existed, or before the last import), and nothing inside the records
+ *  says so. */
+const JOURNAL_COMPLETE_FILE = ".complete-through"
+
+/** Record that everything up to `at` is journaled. Best effort: a journal that
+ *  cannot be marked simply keeps serving the rollup from transcripts. */
+export function markUsageJournalComplete(at: string = new Date().toISOString()): void {
+  try {
+    mkdirSync(usageJournalDir(), { recursive: true })
+    writeFileSync(join(usageJournalDir(), JOURNAL_COMPLETE_FILE), `${at}\n`, "utf8")
+  } catch {
+    // Not marking is safe: readers keep falling back to transcripts.
+  }
+}
+
+/** Instant of the last complete import, or `undefined` when the journal was
+ *  never proven complete. This does not check that the journal is not STALE
+ *  (sessions appended to since then): those writes are journaled live by the
+ *  same call that writes the transcript line. */
+export function usageJournalCompleteThrough(): number | undefined {
+  try {
+    const raw = readFileSync(join(usageJournalDir(), JOURNAL_COMPLETE_FILE), "utf8").trim()
+    const ms = Date.parse(raw)
+    return Number.isNaN(ms) ? undefined : ms
+  } catch {
+    return undefined
+  }
+}
+
 export function usageJournalDir(): string {
   return join(agentprotoHome(), "usage")
 }
@@ -304,18 +358,29 @@ function fsyncParentDirectory(filePath: string): void {
 }
 
 /**
- * `18.421` / `0.0000001` — plain decimal notation, twelve decimals of
- * resolution, trailing zeros trimmed (a decimal point always remains). Twelve
- * keeps sub-microdollar amounts (a single cheap turn on a small model) from
- * rounding away to `0`, and fixed notation never produces `1e-7`, which no
- * amount reader accepts. A value that is not a finite number is OMITTED rather
- * than written as `NaN`/`Infinity`.
+ * `18.421` / `0.0000001` — plain decimal notation, in the FEWEST decimals that
+ * still read back as the very same `number`, with a decimal point always
+ * present.
+ *
+ * Round-tripping is the point: `${value}` is the shortest exact form but spells
+ * small amounts `1e-7`, which no amount reader wants, while a fixed number of
+ * decimals is readable but truncates (`toFixed(12)` turns
+ * `0.12139080000000001` into `0.1213908`). So: the smallest `d` for which
+ * `Number(value.toFixed(d)) === value`, searched from 0 up. Every double has one
+ * within 17 decimals; past 20 (`decimalString`'s cap) there is nothing readable
+ * left to try, so the shortest exact form wins even if it is exponential. A
+ * value that is not a finite number is OMITTED rather than written as
+ * `NaN`/`Infinity`.
  */
 function decimalString(value: number): string | undefined {
   if (!Number.isFinite(value)) return undefined
-  const fixed = value.toFixed(12)
-  const trimmed = fixed.includes(".") ? fixed.replace(/0+$/, "").replace(/\.$/, ".0") : fixed
-  return trimmed
+  for (let digits = 0; digits <= 20; digits++) {
+    const fixed = value.toFixed(digits)
+    // `toFixed` falls back to exponential notation above 1e21; keep looking.
+    if (fixed.includes("e")) break
+    if (Number(fixed) === value) return fixed.includes(".") ? fixed : `${fixed}.0`
+  }
+  return String(value)
 }
 
 const JOURNAL_NUMERIC_KEYS = [

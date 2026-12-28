@@ -34,6 +34,7 @@ import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/tran
 import type { SessionUsage, UsageBilling, UsageSource } from "./usage.js"
 import {
   appendUsageJournal,
+  markUsageJournalComplete,
   usageJournalDir,
   usageJournalHealth,
   usageJournalId,
@@ -186,6 +187,7 @@ async function readExistingEventIds(dir: string): Promise<Set<string>> {
  */
 export async function importUsageJournal(opts?: UsageImportOptions): Promise<UsageImportResult> {
   const transcriptBaseDir = opts?.transcriptBaseDir ?? defaultTranscriptBaseDir()
+  let readErrors = 0
   const writtenAt = opts?.writtenAt ?? new Date().toISOString()
   const dir = usageJournalDir()
   const journalId = usageJournalId()
@@ -268,9 +270,15 @@ export async function importUsageJournal(opts?: UsageImportOptions): Promise<Usa
       }
     } catch {
       // A read error mid-transcript keeps the records imported so far.
+      readErrors += 1
     } finally {
       rl.close()
     }
   }
+  // A clean pass means the journal now holds every snapshot that existed when
+  // it ran: from here on a reader may serve a rollup from it alone. A pass with
+  // a failed append or an unreadable transcript proves nothing, so the marker
+  // is left alone.
+  if (result.failed === 0 && readErrors === 0) markUsageJournalComplete(writtenAt)
   return result
 }

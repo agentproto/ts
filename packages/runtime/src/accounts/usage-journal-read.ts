@@ -13,6 +13,13 @@
  * or unreadable journal simply yields no sessions, which lets the collector
  * fall back to the transcripts.
  *
+ * Two record versions are read: the current one (`USAGE_JOURNAL_SCHEMA`), whose
+ * money is the exact double re-encoded (see `decimalString`), and the first one
+ * (`USAGE_JOURNAL_SCHEMA_V1`), whose twelve-decimal money cannot reproduce the
+ * transcript's last digits. A session holding any v1 record is reported
+ * `exact: false`, and the collector keeps its transcript: serving it would move
+ * the totals.
+ *
  * The reader deliberately does NOT map `account` to `profileRef`: a journal
  * record's `account` is the descriptor's `accessProfile.profileRef` OR its
  * `accessSlot` name, and the two are not interchangeable. Attribution comes
@@ -23,7 +30,7 @@
 import { readFile, readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 
-import { usageJournalDir, USAGE_JOURNAL_SCHEMA } from "./usage-journal.js"
+import { usageJournalDir, USAGE_JOURNAL_SCHEMA, USAGE_JOURNAL_SCHEMA_V1 } from "./usage-journal.js"
 import type { UsageSnapshotRecord } from "./usage-rollup.js"
 
 const JOURNAL_FILE_RE = /^records-\d{4}-\d{2}-\d{2}\.jsonl$/
@@ -34,6 +41,9 @@ interface ParsedJournalRecord {
   ts: string
   tsMs: number
   harness?: string
+  /** `false` for a v1 record: money was written at twelve decimals, so its
+   *  amounts are not the exact doubles the transcript holds. */
+  exact: boolean
   snapshot: UsageSnapshotRecord
 }
 
@@ -58,6 +68,25 @@ export interface UsageJournalSession {
   snapshots: UsageSnapshotRecord[]
   /** Timestamp of the newest snapshot, or 0 when there is none. */
   latestTsMs: number
+  /** Timestamp of the OLDEST snapshot, or 0 when there is none. A rollup window
+   *  that starts at or after it has the session's pre-window baseline here, so
+   *  its transcript does not have to be read. */
+  firstTsMs: number
+  /** Every record of this session was written by the CURRENT schema version, so
+   *  its amounts are the exact doubles the transcript holds and every counter
+   *  the writer mirrors is projected. A session holding one v1 record is not
+   *  exact: reading it would move the totals, so its transcript stays the
+   *  source. */
+  exact: boolean
+}
+
+/** The journal as a whole: its sessions, and how far back it provably reaches. */
+export interface UsageJournalRead {
+  sessions: Map<string, UsageJournalSession>
+  /** Timestamp of the OLDEST record in the whole journal, or 0 when it holds
+   *  none. A session that STARTED at or after this instant began while the
+   *  journal was already recording, so the journal saw its first snapshot. */
+  startMs: number
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -93,7 +122,7 @@ function parseJournalLine(line: string): ParsedJournalRecord | undefined {
     return undefined
   }
   if (!isRecord(raw)) return undefined
-  if (raw.schema !== USAGE_JOURNAL_SCHEMA) return undefined
+  if (raw.schema !== USAGE_JOURNAL_SCHEMA && raw.schema !== USAGE_JOURNAL_SCHEMA_V1) return undefined
   if (typeof raw.eventId !== "string" || raw.eventId === "") return undefined
   if (typeof raw.sessionId !== "string" || raw.sessionId === "") return undefined
   if (typeof raw.ts !== "string") return undefined
@@ -107,6 +136,9 @@ function parseJournalLine(line: string): ParsedJournalRecord | undefined {
   if (costUsd !== undefined) snapshot.costUsd = costUsd
   const paidCostUsd = decimalNumber(usage.paidCostUsd)
   if (paidCostUsd !== undefined) snapshot.paidCostUsd = paidCostUsd
+  // Every cumulative counter `usage-journal.ts` writes, so a journal record
+  // projects to the same shape a transcript line does. A field the writer did
+  // not store stays ABSENT here, exactly as it reads in the transcript.
   const numericFields = [
     "tokensIn",
     "tokensOut",
@@ -120,6 +152,11 @@ function parseJournalLine(line: string): ParsedJournalRecord | undefined {
     "textWallMs",
     "reasoningWallTokens",
     "reasoningWallMs",
+    "turns",
+    "toolCalls",
+    "durationMs",
+    "contextSize",
+    "contextUsed",
   ] as const satisfies readonly (keyof UsageSnapshotRecord)[]
   for (const key of numericFields) {
     const value = finiteNumber(usage[key])
@@ -136,6 +173,7 @@ function parseJournalLine(line: string): ParsedJournalRecord | undefined {
     sessionId: raw.sessionId,
     ts: raw.ts,
     tsMs,
+    exact: raw.schema === USAGE_JOURNAL_SCHEMA,
     ...(typeof raw.harness === "string" ? { harness: raw.harness } : {}),
     snapshot,
   }
@@ -172,32 +210,36 @@ function isJournalFile(name: string): boolean {
 }
 
 /** Read and group every valid journal record by session. Never throws: a
- *  missing directory is an empty map, a malformed line is skipped. */
+ *  missing directory is an empty journal, a malformed line is skipped. */
 export async function readUsageJournalSessions(
   dir: string = usageJournalDir(),
-): Promise<Map<string, UsageJournalSession>> {
+): Promise<UsageJournalRead> {
   let names: string[]
   try {
     names = (await readdir(dir)).filter(isJournalFile).sort()
   } catch {
-    return new Map()
+    return { sessions: new Map(), startMs: 0 }
   }
   const seenEventIds = new Set<string>()
   const sessions = new Map<string, UsageJournalSession>()
+  let startMs = 0
   for (const name of names) {
     const records = await readDayFile(join(dir, name))
     for (const record of records) {
       if (seenEventIds.has(record.eventId)) continue
       seenEventIds.add(record.eventId)
+      if (startMs === 0 || record.tsMs < startMs) startMs = record.tsMs
       let session = sessions.get(record.sessionId)
       if (!session) {
-        session = { sessionId: record.sessionId, snapshots: [], latestTsMs: 0 }
+        session = { sessionId: record.sessionId, snapshots: [], latestTsMs: 0, firstTsMs: 0, exact: true }
         sessions.set(record.sessionId, session)
       }
       session.snapshots.push(record.snapshot)
       if (record.tsMs > session.latestTsMs) session.latestTsMs = record.tsMs
+      if (session.firstTsMs === 0 || record.tsMs < session.firstTsMs) session.firstTsMs = record.tsMs
+      if (!record.exact) session.exact = false
       if (record.harness !== undefined) session.harness = record.harness
     }
   }
-  return sessions
+  return { sessions, startMs }
 }
