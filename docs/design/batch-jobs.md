@@ -169,14 +169,43 @@ does not support cancellation (OpenRouter) answers `unsupported` without
 changing the job. A successful cancel closes the job `canceled` and records
 cancelled results for items the provider had not settled.
 
-## 4. Costs (next change)
+## 4. Costs
 
-The cost guard is the next change on top of this service: an upfront high
-estimate from request text size and `max_tokens` priced through
-`calculateLLMCost(modelId, usage, { billing: "batch" })`, a mandatory
-`maxCostUsd`, refusal of unpriced routes unless `allowUnpriced: true`, the
-expired-resubmit check against the remaining ceiling, and the real cost from
-returned usage journaled with `billing: "batch"`.
+`maxCostUsd` is mandatory: there is no batch without a ceiling. Before any
+credential read, job write or provider call, `guardBatchCost` makes a high
+estimate — input tokens from the text size at a generous 3 characters per
+token plus per-request overhead, output counted at `max_tokens` — priced
+through `calculateLLMCost(modelId, usage, { billing: "batch" })`. No tariff
+lives in the daemon. A model without a published batch rate is refused with
+`unpriced_route` unless `allowUnpriced: true`; an estimate above the ceiling
+is refused with `cost_ceiling` and both amounts. A refusal writes no job and
+calls no driver.
+
+An expired resubmission goes through the same guard against what remains of
+the ceiling (ceiling minus actual spend of the results received so far). A
+refusal is recorded on the job as `resubmitRefusal` (`code`, `message`,
+`estimatedCostUsd`, `remainingUsd`) and the job closes with the expired items
+still listed.
+
+When a job closes, the real cost is computed from the returned usage (input,
+output and cache tokens per succeeded result) at the batch tariff, stored as
+`actualCostUsd`, and appended to the usage journal as one line with
+`billing: "batch"` and `source: "batch"`, keyed by `batchJobId` and grouped under
+the job id where a session id would sit (a batch has no session of its own, and
+its single line is its own cumulative reading). The journal reader and the
+rollup accept both values, so the spend is visible to `readUsageJournalSessions`
+and to the usage rollup: a rejected line would be a spend no report can see, and
+it would also count as a torn write, which forces every session back to its
+transcript. The line names a `model` only when the batch used exactly one — a
+mixed-model batch has no single model, and a comma-joined key would land a bogus
+row in the rollup's per-model grouping.
+
+The append itself is **at-least-once**: it happens before the record carrying
+`usageJournaled` is saved, so a process death between the two makes the retry
+append the same `eventId` again. Readers dedupe by `eventId` (last write wins),
+so totals are never doubled and the file can simply hold two identical lines.
+Writing the flag first would lose the line on a crash, which is worse than a
+duplicate the reader folds away.
 
 ## 5. Wake-up delivery (next change)
 

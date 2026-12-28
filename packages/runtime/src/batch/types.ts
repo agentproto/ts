@@ -58,15 +58,14 @@ export const completionSinkSchema = z.discriminatedUnion("kind", [
  *  than stored without a delivery path. */
 export const SUPPORTED_SINK_KINDS: readonly string[] = ["inbox", "task"]
 
-/** Request shape shared by the service and the tools. `maxCostUsd` becomes
- *  mandatory with the cost guard; the service currently records it when
- *  given. */
+/** Request shape shared by the service and the tools. `maxCostUsd` is
+ *  mandatory: there is no batch without a spending ceiling. */
 export const batchSubmitInputSchema = z.object({
   requests: z.array(batchRequestSchema).optional(),
   requestsFile: z.string().min(1).optional(),
   profileRef: z.string().min(1),
   onComplete: completionSinkSchema,
-  maxCostUsd: z.number().finite().nonnegative().optional(),
+  maxCostUsd: z.number().finite().nonnegative(),
   label: z.string().optional(),
   idempotencyKey: z.string().min(1).optional(),
   resubmitExpired: z.number().int().min(0).max(1).optional(),

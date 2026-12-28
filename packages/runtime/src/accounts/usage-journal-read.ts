@@ -119,12 +119,28 @@ function decimalNumber(value: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined
 }
 
-function isBilling(value: unknown): value is "subscription" | "api-key" | "free" | "unknown" {
-  return value === "subscription" || value === "api-key" || value === "free" || value === "unknown"
+function isBilling(value: unknown): value is "subscription" | "api-key" | "free" | "unknown" | "batch" {
+  return (
+    value === "subscription" ||
+    value === "api-key" ||
+    value === "free" ||
+    value === "unknown" ||
+    // A batch job's own usage line (`appendBatchUsageJournal`): there is no
+    // session and no subscription behind it, only the provider's batch charge.
+    value === "batch"
+  )
 }
 
 function isSource(value: unknown): value is UsageSnapshotRecord["source"] {
-  return value === "adapter" || value === "computed" || value === "no-pricing" || value === "none"
+  return (
+    value === "adapter" ||
+    value === "computed" ||
+    value === "no-pricing" ||
+    value === "none" ||
+    // Same line, carrying an authoritative `costUsd`: a record this reader
+    // rejects is a spend no rollup can see, and it also counts as a torn write.
+    value === "batch"
+  )
 }
 
 function parseJournalLine(line: string): ParsedJournalRecord | undefined {
