@@ -261,9 +261,13 @@ export interface ApprovalRecord {
   /** Why it was cancelled, when the cancel said (trimmed, at most
    *  {@link APPROVAL_CANCEL_REASON_MAX} characters). */
   cancelReason?: string
-  /** The session that cancelled its own request (`approval_cancel`), so the wake does not tell
+  /** The session that cancelled the request (`approval_cancel`), so the wake does not tell
    *  that session about its own act. Absent for an operator's cancel. */
   cancelledBySession?: string
+  /** Set at cancel when a LATER session of the requesting operator withdrew the request rather
+   *  than the requester itself: the audit trail of that widening, as `consumedBy.viaAgent` is
+   *  for consume. Absent for the requester's own cancel and for an operator's cancel. */
+  cancelledBySuccessor?: true
   /** Set only by `recordDelegatedAnswer`: the request was answered elsewhere and this cancel
    *  records it. Never derived from the free-text `cancelReason`. */
   delegatedAnswer?: true

@@ -321,8 +321,22 @@ an optional `reason` (a string of at most 500 characters once trimmed, else
 `approval:cancelled` event and the audit entry (which also marks
 `byOperator` when the operator withdrew a session's request). A request that
 carries an approval link token is refused with `403 approval_link_forbidden`:
-a link never cancels. A session's `approval_cancel` still only cancels its own
-requests.
+a link never cancels. A session's `approval_cancel` cancels its own requests.
+
+The same tool also cancels a request a LATER session of the same attested
+operator asked for, under the rule `approval_consume` already applies: the
+record must carry an `operationId` (every `approval_request` and
+`POST /approvals` request now has one), and the daemon must have proved the
+same launch operator for the requesting session and for the caller. The
+record then names who withdrew it (`cancelledBySession`, with
+`cancelledBySuccessor: true` when it was not the requester itself) and the
+audit entry marks `viaSuccessor`, as `consumedBy.viaAgent` records the consume
+widening. Nothing else widens: another operator, a session launched without a
+proved operator, an operator that was only claimed (declared by a producer, or
+named at launch without the proof), the shared `claude-desktop` name and an
+app's device key are all still refused `not_requester`. A record that carries
+no `operationId` is never widened either. Withdrawing authorises nothing: it
+only moves a request away from authorization.
 
 This is broader than the old same-requester rule, on purpose: any caller the
 daemon treats as the operator (a local process on loopback, as for `/tasks`

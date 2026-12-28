@@ -5,7 +5,7 @@
  * the agent launched, never gets more than the identified agent's own right.
  */
 
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -13,8 +13,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { agentIdentityOf } from "../agent-identity.js"
 import { createApprovalsEngine, type ApprovalsEngine, type DelegationGrant } from "../approvals/engine.js"
 import { delegateCallerOfSession } from "../approvals/delegate-tool.js"
+import { canonicalPayloadFor, payloadSha256 } from "../approvals/canonical.js"
 import { WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/registry.js"
-import { ApprovalDelegateError } from "../approvals/types.js"
+import { ApprovalDelegateError, ApprovalNotPendingError } from "../approvals/types.js"
 import { isRequesterOperator, recordIdentityOf } from "../approvals/record-identity.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { demandeurOfRecord, demandeurOfRequester, isSameDemandeur } from "../approvals/request-intake/demandeur.js"
@@ -302,5 +303,142 @@ describe("a launcher gives a child only its own identity", () => {
       ok: true,
       operator: "operator:finance",
     })
+  })
+})
+
+describe("approval_cancel: a later session of the same attested operator withdraws a request", () => {
+  const BUILDER = "operator:builder"
+  let home: string
+  let engine: ApprovalsEngine
+
+  const engineFor = (): ApprovalsEngine =>
+    createApprovalsEngine({
+      homeDir: home,
+      sessionEvents: createSessionEventBus(),
+      channels: [WEB_CLICK_CHANNEL],
+      operatorOfSession: id => recognisedOperatorOf(id, registry[id]),
+      provedOperatorOfSession: id => attestedOperatorOf(id, registry[id]),
+      namedOperatorOfSession: id => namedOperatorOf(id, registry[id]),
+    })
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "approval-cancel-successor-"))
+    for (const k of Object.keys(registry)) delete registry[k]
+    Object.assign(registry, {
+      sess_req: { kind: "agent", operator: BUILDER, operatorProved: true },
+      sess_req_again: { kind: "agent", operator: BUILDER, operatorProved: true },
+      sess_other_operator: { kind: "agent", operator: BRAIN, operatorProved: true },
+      sess_unproved: { kind: "agent", operator: BUILDER, operatorProved: false },
+      "claude-desktop": { kind: "external", operator: BUILDER },
+    } satisfies Record<string, Row>)
+    engine = engineFor()
+  })
+
+  afterEach(() => {
+    engine.dispose()
+    rmSync(home, { recursive: true, force: true })
+    resetApprovalsRegistryForTests()
+  })
+
+  /** A request born of a call (it carries the daemon's `operationId`), opened by `sess_req`. */
+  const open = (n = Math.random()) =>
+    engine.openRequest(
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n }, intake: { operationId: "op_cancel" } },
+      { sessionId: "sess_req" },
+    ).record
+
+  const auditLog = () => readFileSync(join(home, "audit", "audit-log.jsonl"), "utf8")
+
+  const expectRefused = async (id: string, sessionId: string) => {
+    await expect(engine.cancel(id, { sessionId }), sessionId).rejects.toMatchObject({ code: "not_requester" })
+    expect(engine.get(id)?.status, sessionId).toBe("pending")
+  }
+
+  it("the requester's next session cancels it, and the record, the event and the audit name that session", async () => {
+    const record = open()
+    const cancelled = await engine.cancel(record.id, { sessionId: "sess_req_again" })
+    expect(cancelled.status).toBe("cancelled")
+    expect(cancelled.cancelledBySession).toBe("sess_req_again")
+    expect(cancelled.cancelledBySuccessor).toBe(true)
+    const log = auditLog()
+    expect(log).toContain("approval.cancelled")
+    expect(log).toContain("sess_req_again")
+    expect(log).toContain('"viaSuccessor":true')
+  })
+
+  it("the requester's own cancel stays a plain one", async () => {
+    const record = open()
+    const cancelled = await engine.cancel(record.id, { sessionId: "sess_req" })
+    expect(cancelled.cancelledBySession).toBe("sess_req")
+    expect("cancelledBySuccessor" in cancelled).toBe(false)
+    expect(auditLog()).not.toContain("viaSuccessor")
+  })
+
+  it("withdrawing authorises nothing: the successor cannot decide or consume what it cancelled", async () => {
+    const record = open()
+    const payload = engine.getPayload(record.id)
+    await engine.cancel(record.id, { sessionId: "sess_req_again" })
+    await expect(
+      engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "x", userAgent: "x" }),
+    ).rejects.toBeInstanceOf(ApprovalNotPendingError)
+    expect(() => engine.consume(record.id, { sessionId: "sess_req_again" }, payload)).toThrowError(
+      expect.objectContaining({ code: "approval_not_approved" }),
+    )
+  })
+
+  it("another operator, a launch that was not proved, and the shared Desktop name are still refused", async () => {
+    for (const sessionId of ["sess_other_operator", "sess_unproved", "sess_unknown", "claude-desktop"]) {
+      await expectRefused(open().id, sessionId)
+    }
+  })
+
+  it("a record that carries no operationId is never widened", async () => {
+    const legacy = engine.request(
+      { kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: 2 } },
+      { sessionId: "sess_req" },
+    )
+    expect(legacy.operationId).toBeUndefined()
+    await expectRefused(legacy.id, "sess_req_again")
+  })
+
+  it("a claimed operator is not an attested one", async () => {
+    // The producer only NAMED a session: the daemon proved no operator for that request.
+    const named = engine.request(
+      {
+        kind: "send", target: TARGET, title: "t", preview: {}, payload: { n: 3 },
+        originSessionId: "sess_req", intake: { operationId: "op_named" },
+      },
+      { operator: true },
+    )
+    expect(named.declaredOperator).toBe(BUILDER)
+    await expectRefused(named.id, "sess_req_again")
+    // And a row that says the launch was not proved names no operator at all.
+    await expectRefused(open().id, "sess_unproved")
+  })
+
+  it("an app-device request stays refused to every session", async () => {
+    const id = "apr_device_cancel"
+    const payload = { key: "demo" }
+    mkdirSync(join(home, id))
+    writeFileSync(join(home, id, "request.json"), JSON.stringify({
+      id,
+      kind: "app_device_grant",
+      title: "Device key",
+      preview: {},
+      payloadHash: payloadSha256(payload),
+      status: "pending",
+      requestedBy: { appDevice: { appId: "@demo/keys", deviceId: "ab".repeat(32) } },
+      channels: [WEB_CLICK_CHANNEL],
+      requestedAt: new Date().toISOString(),
+      operationId: "op_device",
+    }), "utf8")
+    writeFileSync(join(home, id, "payload.json"), canonicalPayloadFor(payload), "utf8")
+    const reloaded = engineFor()
+    try {
+      await expect(reloaded.cancel(id, { sessionId: "sess_req_again" })).rejects.toMatchObject({ code: "not_requester" })
+      expect(reloaded.get(id)?.status).toBe("pending")
+    } finally {
+      reloaded.dispose()
+    }
   })
 })

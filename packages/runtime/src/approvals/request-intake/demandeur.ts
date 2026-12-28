@@ -57,6 +57,18 @@ export function isSameDemandeur(a: Demandeur, b: Demandeur): boolean {
   return a.operator !== undefined && a.operator === b.operator
 }
 
+/** A request born of a call (it carries `operationId`) is also the attested operator's own: a later
+ *  session of that operator may consume it or withdraw it, as the requester itself may. Read by
+ *  `consume` (once the answer is approved) and by `cancel` (while pending), and by nothing else. */
+export function isSameAttestedOperator(
+  record: Pick<ApprovalRecord, "requestedBy" | "originOperator" | "declaredOperator" | "operationId">,
+  requester: ApprovalRequester,
+  recognisedOperatorOfSession: (sessionId: string) => string | undefined,
+): boolean {
+  if (record.operationId === undefined) return false
+  return isSameDemandeur(demandeurOfRecord(record), demandeurOfRequester(requester, recognisedOperatorOfSession))
+}
+
 /** Can a repeat of a call find a request of this requester at all? */
 export function canBeRecognised(d: Demandeur): boolean {
   return !d.shared && !d.operatorPrincipal && (d.sessionId !== undefined || d.operator !== undefined || d.device !== undefined)
