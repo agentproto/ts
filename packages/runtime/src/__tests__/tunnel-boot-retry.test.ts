@@ -448,20 +448,27 @@ describe("boot autostart retries", () => {
       path,
     )
 
+    const advanceRetry = async (delay: number, completedAttempts: number) => {
+      await vi.advanceTimersByTimeAsync(delay)
+      // Provider startup includes real filesystem I/O. Wait for the next retry
+      // to be scheduled before advancing the fake clock again.
+      const deadline = performance.now() + 1_000
+      while (reg.get("tun_prov")?.retryAttempt !== completedAttempts && performance.now() < deadline) {
+        await flush(1)
+      }
+      expect(reg.get("tun_prov")?.retryAttempt).toBe(completedAttempts)
+    }
+
     await reg.restoreOnBoot()
-    await vi.advanceTimersByTimeAsync(75) // fast retry 1
-    await flush(20)
-    await vi.advanceTimersByTimeAsync(150) // fast retry 2, then enters slow phase
-    await flush(20)
+    await advanceRetry(75, 2)
+    await advanceRetry(150, 3)
     expect(rec.starts).toHaveLength(3)
     expect(logs.filter(l => l.includes("fast retries exhausted")).length).toBe(1)
 
     const logsBefore = logs.length
     const startsBefore = rec.starts.length
-    await vi.advanceTimersByTimeAsync(750) // slow retry 1
-    await flush(20)
-    await vi.advanceTimersByTimeAsync(750) // slow retry 2
-    await flush(20)
+    await advanceRetry(750, 4)
+    await advanceRetry(750, 5)
     expect(rec.starts).toHaveLength(startsBefore + 2)
     expect(logs.length).toBe(logsBefore)
     expect(reg.get("tun_prov")?.status).toBe("error")
