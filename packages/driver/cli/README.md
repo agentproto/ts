@@ -124,22 +124,33 @@ clock, so a search, a download or a render that legitimately runs long is not cu
 by a default nobody chose.
 
 A driver invoked outside `runTool` falls back to its own `timeoutOverrideMs`,
-then to `DEFAULT_CLI_CALL_TIMEOUT_MS` (60 000 ms) — the documented default
+then to `DEFAULT_CLI_CALL_TIMEOUT_MS` (30 minutes) — the documented default
 AIP-53's "Call timeout" asks every host to have, and asks to be no lower than a
 minute, since a binary may legitimately take minutes.
 
-A tool that needs longer says so where the spec already lets it: `timeout_ms`
-in its TOOL.md. Nothing else cuts it — the ceiling is not a heuristic on
-output, it is the only clock this driver runs.
+That default is deliberately long, because this driver cannot see the work
+behind a call nobody bounded: a bundled tool, a tool an agent generated through
+`create_tool`, and a third-party tool all arrive with no `timeout_ms`, a bundled
+id may not even declare one in its APP.md (AIP-53 keeps that field for
+`imported:` ids), and `timeout_override_ms` may only narrow (AIP-30). A short
+default would therefore cut an install, a build, a download or an index whose
+author had no way to ask for more. Thirty minutes is the order the host already
+uses for a call whose duration nobody bounds.
+
+A tool that knows its work is short — or long — says so where the spec already
+lets it: `timeout_ms` in its TOOL.md, which wins over this default. Nothing else
+cuts the call: the ceiling is not a heuristic on output, it is the only clock
+this driver runs.
 
 At the deadline the WHOLE process group is stopped — SIGTERM, then SIGKILL for
 a survivor after a short grace — and the call rejects with a `CliDriverError`
-of code `timeout` that names the tool, the delay, and the child's last few
-lines of output:
+of code `timeout` that names the tool, the delay, the child's last few lines of
+output, and the declaration that lifts the ceiling:
 
 ```
-tool 'render-page' timed out after 60000 ms; the command and its children
-were stopped. Last output:
+tool 'render-page' timed out after 1800000 ms; the command and its children
+were stopped. declare 'timeout_ms' on the tool to let it run longer. Last
+output:
 chrome: renderer did not answer
 ```
 

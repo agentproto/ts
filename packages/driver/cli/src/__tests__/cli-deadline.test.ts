@@ -192,6 +192,45 @@ describe("defineCliDriver — a driver called outside runTool", () => {
   it("documents a default no shorter than the minute AIP-53 asks for", () => {
     expect(DEFAULT_CLI_CALL_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000)
   })
+
+  it("keeps that default long enough that an undeclared call is never cut mid-work", () => {
+    // The default is the only clock a call nobody bounded gets, and this driver
+    // cannot see the work: a bundled tool, a tool `create_tool` generated and a
+    // third-party tool all arrive with no `timeout_ms`, and AIP-53 forbids a
+    // bundled id from declaring one in its APP.md. Anything shorter than the
+    // order the host uses for an unbounded call would cut an install, a build or
+    // a download that its author could not have asked more time for.
+    expect(DEFAULT_CLI_CALL_TIMEOUT_MS).toBe(30 * 60_000)
+  })
+
+  it("names the declaration that lifts the ceiling when a call runs past it", async () => {
+    const provider = driver(`process.stderr.write("indexing\\n"); setTimeout(() => {}, 60000)`)
+    const execute = provider.execute["run-tool"] as (args: ExecuteArgs) => Promise<unknown>
+    const failure = await execute({
+      input: {},
+      context: {},
+      driverCtx: { secrets: {}, authState: "authed", providerId: provider.id, driverKind: "cli", implementsEntry: provider.implements[0]! },
+      signal: new AbortController().signal,
+      deadlineMs: 300,
+    }).catch((err: Error) => err)
+    expect((failure as Error & { code?: string }).code).toBe("timeout")
+    // An author whose tool is genuinely long must learn where to say so: the
+    // error is the only place the operator sees, and it names the field.
+    expect((failure as Error).message).toContain("declare 'timeout_ms' on the tool to let it run longer")
+    expect((failure as Error).message).toContain("indexing")
+  }, 20_000)
+
+  it("is beaten by the ceiling a tool declares, even a short one", async () => {
+    // The inverse of the default above: whoever knows the work bounds it, and the
+    // declaration wins over this package's own clock.
+    const failure = await runTool({
+      tool: tool("run-tool", 300),
+      candidates: [driver(`process.stderr.write("still here\\n"); setTimeout(() => {}, 60000)`)],
+      input: {},
+    }).catch((err: Error) => err)
+    expect((failure as Error & { code?: string }).code).toBe("timeout")
+    expect((failure as Error).message).toContain("timed out after 300 ms")
+  }, 20_000)
 })
 
 describe("defineCliDriver — a cancel is not a timeout", () => {

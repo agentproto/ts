@@ -6,8 +6,9 @@ description: >-
   Lists passes, newest first and paginated, with filters on the period, the
   family and failures, plus the totals for the day, the week and the month
   and the health of the triage.
-version: 0.3.0
+version: 0.3.1
 approval: auto
+timeout_ms: 30000
 inputs:
   type: object
   properties:

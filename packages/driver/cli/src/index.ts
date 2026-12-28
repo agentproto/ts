@@ -36,14 +36,22 @@ export const SPEC_NAME = "cli/v1" as const
  *
  * A binary the driver spawns has no deadline of its own: it either answers or it
  * does not, and a call that hangs leaves its caller — an app screen, a workflow
- * step, an agent — waiting with nothing to report. AIP-53's "Call timeout" makes a
- * documented host default mandatory for exactly that reason and asks for at least
- * 60 s, since a tool may legitimately run for minutes; 60 s is that default, and
- * `runTool` hands the ceiling it computed from the contract's `timeout_ms` (or the
- * driver's narrower `timeout_override_ms`, AIP-30), so a tool that declares more
- * is never cut here.
+ * step, an agent — waiting with nothing to report. AIP-53's "Call timeout" asks a
+ * host for a documented default for exactly that reason, and for no less than a
+ * minute, since a tool may legitimately run for minutes.
+ *
+ * The default sits at the long end of that range rather than at the minute floor,
+ * because this driver cannot see the work behind a call nobody bounded. Bundled
+ * tools, tools an agent generates through `create_tool`, and third-party tools all
+ * arrive here with no `timeout_ms`: a bundled id may not even declare one in its
+ * APP.md (AIP-53 keeps that field for `imported:` ids), and `timeout_override_ms`
+ * may only narrow (AIP-30), so a short default would cut an install, a build, a
+ * download or an index that its author had no way to ask more time for. Thirty
+ * minutes is the order this host already uses for a call whose duration nobody
+ * bounds (`DETACHABLE_CALL_TIMEOUT_MS` in `@agentproto/runtime`); a tool that knows
+ * its work is short narrows it with `timeout_ms`, and that declaration wins here.
  */
-export const DEFAULT_CLI_CALL_TIMEOUT_MS = 60_000
+export const DEFAULT_CLI_CALL_TIMEOUT_MS = 30 * 60_000
 
 export interface CliDriverDefinition
   extends Omit<DriverDefinition, "kind" | "execute"> {
@@ -381,15 +389,18 @@ function isTimeoutReason(reason: unknown): boolean {
 const TIMEOUT_TAIL_MAX = 600
 
 /**
- * The error a call that ran past its ceiling reports: the tool, the delay, and
- * what the child last wrote, so the caller can tell a hang from a slow job
- * without reading the daemon's logs (AIP-53 "Call timeout", §3). stderr keeps
- * priority as the diagnosing channel; stdout is what some binaries use instead.
+ * The error a call that ran past its ceiling reports: the tool, the delay, what
+ * the child last wrote, and the one declaration that lifts the ceiling — so the
+ * caller can tell a hang from a slow job without reading the daemon's logs
+ * (AIP-53 "Call timeout", §3), and an author whose tool is genuinely long learns
+ * where to say so instead of guessing. stderr keeps priority as the diagnosing
+ * channel; stdout is what some binaries use instead.
  */
 function timeoutMessage(toolId: string, deadlineMs: number, stdout: string, stderr: string): string {
   const head = `tool '${toolId}' timed out after ${deadlineMs} ms; the command and its children were stopped`
+  const hint = `declare 'timeout_ms' on the tool to let it run longer`
   const tail = lastLines(stderr.trim() ? stderr : stdout)
-  return tail ? `${head}. Last output:\n${tail}` : `${head}, and wrote nothing.`
+  return tail ? `${head}. ${hint}. Last output:\n${tail}` : `${head}. ${hint}, and it wrote nothing.`
 }
 
 /** The last few non-empty lines of `text`, capped: the part of a long dump that
