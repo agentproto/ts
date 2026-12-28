@@ -69,8 +69,8 @@ export interface UsageJournalSession {
   /** Timestamp of the newest snapshot, or 0 when there is none. */
   latestTsMs: number
   /** Timestamp of the OLDEST snapshot, or 0 when there is none. A rollup window
-   *  that starts at or after it has the session's pre-window baseline here, so
-   *  its transcript does not have to be read. */
+   *  that starts strictly after it has the session's pre-window baseline here,
+   *  so its transcript does not have to be read. */
   firstTsMs: number
   /** Every record of this session was written by the CURRENT schema version, so
    *  its amounts are the exact doubles the transcript holds and every counter

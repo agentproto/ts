@@ -121,6 +121,36 @@ describe("usage journal", () => {
     expect(record.usage.costUsd).not.toContain("e")
   })
 
+  it("round-trips every double exactly, and never spells an amount exponentially", () => {
+    // The encoder's contract: the string reads back as the SAME double, in
+    // plain decimal notation — a ledger reader that only parses decimals must
+    // never meet `1e-7` or `1e+21`.
+    const cases: Array<{ value: number; exact: boolean }> = [
+      { value: 0, exact: true },
+      { value: 18, exact: true },
+      { value: 18.421, exact: true },
+      { value: 1e-7, exact: true },
+      { value: 0.1 + 0.2, exact: true },
+      { value: 0.12139080000000001, exact: true },
+      { value: Number.MAX_SAFE_INTEGER, exact: true },
+      { value: 1e21, exact: true },
+      // Below 1e-20 no decimal form reads back as this double; it is written as
+      // a plain zero rather than as `1e-21`.
+      { value: 1e-21, exact: false },
+    ]
+    for (const { value, exact } of cases) {
+      rmSync(usageJournalPath(TS), { force: true })
+      resetUsageJournalState()
+      appendUsageJournal({ sessionId: "s", transcriptSeq: 1, ts: TS, usage: usage({ costUsd: value }) })
+      const record = JSON.parse(lines()[0]!) as { usage: { costUsd: string } }
+      const written = record.usage.costUsd
+      expect(written).not.toContain("e")
+      expect(written).toContain(".")
+      if (exact) expect(Number(written)).toBe(value)
+      else expect(Number(written)).toBe(0)
+    }
+  })
+
   it("keeps the full cumulative activity, context and timing block", () => {
     appendUsageJournal({
       sessionId: "sess_full",

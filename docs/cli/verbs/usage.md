@@ -77,15 +77,23 @@ daemon before importing: the journal has one writer, and the command refuses
 with exit `1` while a daemon is found. The command exits `1` if an append or a
 journal read failed.
 
-A run that ends with no failed append and no unreadable transcript also stamps
-`usage/.complete-through`: from that instant the journal is known to hold every
-`usage_snapshot` that existed, and `usage_rollup` can answer a window from the
-journal alone instead of opening a transcript per session. Until that marker
-exists the rollup keeps reading transcripts, and it does so per session anyway
-for a session whose journal records predate the current record version, or whose
-history starts before the journal did. The marker is a claim about history, not
-a promise about the future: sessions that run afterwards are journaled as they
-write, so no second import is needed for them.
+A run that ends with no failed append, no unreadable transcript and no snapshot
+it could not represent also stamps `usage/.complete-through`: from that instant
+the journal is known to hold every `usage_snapshot` that existed, and
+`usage_rollup` can answer a window from the journal alone instead of opening a
+transcript per session. Until that marker exists the rollup keeps reading
+transcripts, and it does so per session anyway for a session whose journal
+records predate the current record version, or whose history starts before the
+journal did. The marker is a claim about history, not a promise about the
+future: sessions that run afterwards are journaled as they write, so no second
+import is needed for them.
+
+The claim is retractable, and gets retracted: a failed append (live or during an
+import) deletes the marker, and so does an import pass that could not journal
+everything. That is deliberate — the in-process failure counter resets on
+restart, so a marker left standing after a lost line would serve a total quietly
+missing a snapshot, with no transcript fallback. A deleted marker is recoverable
+in one command; a wrong number nobody sees is not.
 
 ## See also
 

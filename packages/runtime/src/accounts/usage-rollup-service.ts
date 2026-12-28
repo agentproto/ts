@@ -267,7 +267,12 @@ function journalServes(
   sinceMs: number,
 ): boolean {
   if (!journalClean || !session.exact) return false
-  if (session.firstTsMs > 0 && session.firstTsMs <= sinceMs) return true
+  // STRICTLY before the window: the reducer's baseline is the last snapshot
+  // with `ts < windowStart`, and a snapshot AT the window start counts as the
+  // first in-window one. Serving a session whose journal history begins exactly
+  // at the window start would hand the reducer no baseline and count its whole
+  // cumulative amount as in-window spend.
+  if (session.firstTsMs > 0 && session.firstTsMs < sinceMs) return true
   const startedAtMs = desc?.startedAt !== undefined ? Date.parse(desc.startedAt) : Number.NaN
   return journalStartMs > 0 && !Number.isNaN(startedAtMs) && startedAtMs >= journalStartMs
 }

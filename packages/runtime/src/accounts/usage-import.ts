@@ -34,6 +34,7 @@ import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/tran
 import type { SessionUsage, UsageBilling, UsageSource } from "./usage.js"
 import {
   appendUsageJournal,
+  invalidateUsageJournalComplete,
   markUsageJournalComplete,
   usageJournalDir,
   usageJournalHealth,
@@ -188,6 +189,8 @@ async function readExistingEventIds(dir: string): Promise<Set<string>> {
 export async function importUsageJournal(opts?: UsageImportOptions): Promise<UsageImportResult> {
   const transcriptBaseDir = opts?.transcriptBaseDir ?? defaultTranscriptBaseDir()
   let readErrors = 0
+  /** Snapshot lines the rollup counts but this pass could not journal. */
+  let diverged = 0
   const writtenAt = opts?.writtenAt ?? new Date().toISOString()
   const dir = usageJournalDir()
   const journalId = usageJournalId()
@@ -217,7 +220,11 @@ export async function importUsageJournal(opts?: UsageImportOptions): Promise<Usa
     const eventsPath = sessionEventsPath(sessionId, transcriptBaseDir)
     try {
       await access(eventsPath)
-    } catch {
+    } catch (error) {
+      // A session without a transcript is not a failure. Anything else (EACCES,
+      // EIO, a dangling mount) means this session's snapshots were NOT
+      // journaled, so the pass cannot claim to be complete.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") readErrors += 1
       continue
     }
     result.sessionsScanned += 1
@@ -236,17 +243,25 @@ export async function importUsageJournal(opts?: UsageImportOptions): Promise<Usa
           continue
         }
         if (!isRecord(raw) || raw.kind !== "usage_snapshot") continue
-        if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq) || typeof raw.ts !== "string") {
-          result.invalid += 1
-          continue
-        }
-        if (Number.isNaN(Date.parse(raw.ts))) {
-          result.invalid += 1
-          continue
-        }
         const usage = usageFromSnapshot(raw)
         if (!usage) {
+          // No money, no tokens: this line contributes nothing to any rollup, so
+          // skipping it cannot move a total.
           result.invalid += 1
+          continue
+        }
+        // The importer needs an integer `seq` (it is part of the `eventId`) and
+        // a parseable `ts`. The TRANSCRIPT reader needs neither, so a line
+        // rejected here is a snapshot the rollup counts and the journal does
+        // not hold: the pass must not be called complete over it.
+        if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq)) {
+          result.invalid += 1
+          diverged += 1
+          continue
+        }
+        if (typeof raw.ts !== "string" || Number.isNaN(Date.parse(raw.ts))) {
+          result.invalid += 1
+          diverged += 1
           continue
         }
         result.snapshotsFound += 1
@@ -277,8 +292,14 @@ export async function importUsageJournal(opts?: UsageImportOptions): Promise<Usa
   }
   // A clean pass means the journal now holds every snapshot that existed when
   // it ran: from here on a reader may serve a rollup from it alone. A pass with
-  // a failed append or an unreadable transcript proves nothing, so the marker
-  // is left alone.
-  if (result.failed === 0 && readErrors === 0) markUsageJournalComplete(writtenAt)
+  // a failed append, an unreadable transcript or a snapshot it could not
+  // represent proves nothing — and since any earlier marker described a journal
+  // this run may just have left incomplete, that marker goes too. Retracting is
+  // what makes the claim survive a restart: the failure counters do not.
+  if (result.failed === 0 && readErrors === 0 && diverged === 0) {
+    markUsageJournalComplete(writtenAt)
+  } else {
+    invalidateUsageJournalComplete()
+  }
   return result
 }

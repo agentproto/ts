@@ -411,6 +411,48 @@ describe("usage rollup from the journal", () => {
     }
   })
 
+  it("keeps the transcript when the journal's oldest record sits exactly at the window start", async () => {
+    // The reducer's baseline is the last snapshot STRICTLY before the window
+    // start; a snapshot AT the start is the first in-window one. Serving this
+    // session would hand the reducer no baseline and count its whole cumulative
+    // amount as in-window spend — so equality is not enough, only "older".
+    const sinceMs = NOW - 24 * 60 * 60 * 1000
+    const atStart = new Date(sinceMs).toISOString()
+    const before = new Date(sinceMs - 60 * 60 * 1000).toISOString()
+    const snapshots: Record<string, UsageSnapshotRecord[]> = {
+      sess_edge: [
+        { ts: before, costUsd: 1, tokensIn: 1_000, tokensOut: 100, source: "computed" },
+        { ts: atStart, costUsd: 2, tokensIn: 2_000, tokensOut: 200, source: "computed" },
+      ],
+    }
+    const desc: DescStub = { id: "sess_edge", kind: "agent-cli" }
+    markUsageJournalComplete("2026-07-25T00:00:00.000Z")
+    // Only the record AT the window start is journaled: the transcript's older
+    // baseline is exactly what the journal would be missing.
+    appendUsageJournal({
+      sessionId: "sess_edge",
+      transcriptSeq: 2,
+      ts: atStart,
+      usage: { source: "computed", costUsd: 2, tokensIn: 2_000, tokensOut: 200 },
+    })
+    const base = recentTranscriptDir(["sess_edge"])
+    try {
+      const transcriptOnly = rollupUsage(
+        await collectTranscriptSnapshots(fakeRegistry([desc], snapshots, { baseDir: base }), { sinceMs }),
+        { window: "1d", nowMs: NOW },
+      )
+      const readIds: string[] = []
+      const merged = await collectSessionSnapshots(
+        fakeRegistry([desc], snapshots, { baseDir: base, readIds }),
+        { sinceMs },
+      )
+      expect(readIds).toEqual(["sess_edge"])
+      expect(rollupUsage(merged, { window: "1d", nowMs: NOW })).toEqual(transcriptOnly)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   it("keeps the transcript for a session that predates the journal and has no pre-window record", async () => {
     // The journal starts with sess_a at 07-20; a session that STARTED before
     // that and only shows up inside the window cannot prove its own baseline.

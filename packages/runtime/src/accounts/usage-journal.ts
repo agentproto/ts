@@ -46,7 +46,7 @@
  * cost a turn.
  */
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
 
@@ -161,13 +161,18 @@ export function usageJournalHealth(): UsageJournalHealth {
   return { ...health }
 }
 
-/** Where the journal lives: per-install state under the agentproto home. */
 /** Companion file recording that a COMPLETE import finished: every
  *  `usage_snapshot` line that existed at that instant is in the journal. It is
  *  the only thing that lets a reader serve a rollup from the journal alone — a
  *  journal can be missing a session's earlier snapshots (written before the
  *  journal existed, or before the last import), and nothing inside the records
- *  says so. */
+ *  says so.
+ *
+ *  The claim is RETRACTABLE: a failed append or an import pass that could not
+ *  journal everything deletes this file (see
+ *  {@link invalidateUsageJournalComplete}). A claim that outlived the state it
+ *  described is worse than no claim at all — it would serve a total that is
+ *  quietly missing a snapshot. */
 const JOURNAL_COMPLETE_FILE = ".complete-through"
 
 /** Record that everything up to `at` is journaled. Best effort: a journal that
@@ -178,6 +183,27 @@ export function markUsageJournalComplete(at: string = new Date().toISOString()):
     writeFileSync(join(usageJournalDir(), JOURNAL_COMPLETE_FILE), `${at}\n`, "utf8")
   } catch {
     // Not marking is safe: readers keep falling back to transcripts.
+  }
+}
+
+/**
+ * Take the claim back. Called where the journal may now be missing a line: an
+ * append that threw, or an import pass that could not journal every snapshot.
+ *
+ * The retraction is a FILE deletion on purpose: `usageJournalHealth` is
+ * process-local, so a failed write in a previous daemon run is invisible after
+ * a restart. Without this, that restart would find `health.failed === 0` and
+ * the old marker on disk, and serve a session whose last snapshots never made
+ * it — silently, with no transcript fallback. Deleting the marker cannot be
+ * lost the same way.
+ */
+export function invalidateUsageJournalComplete(): void {
+  try {
+    // Unlinking a file that is already gone is not an error to report.
+    unlinkSync(join(usageJournalDir(), JOURNAL_COMPLETE_FILE))
+  } catch {
+    // Nothing to retract, or the journal directory is unreachable — in which
+    // case it cannot be read either.
   }
 }
 
@@ -195,6 +221,7 @@ export function usageJournalCompleteThrough(): number | undefined {
   }
 }
 
+/** Where the journal lives: per-install state under the agentproto home. */
 export function usageJournalDir(): string {
   return join(agentprotoHome(), "usage")
 }
@@ -374,13 +401,25 @@ function fsyncParentDirectory(filePath: string): void {
  */
 function decimalString(value: number): string | undefined {
   if (!Number.isFinite(value)) return undefined
+  // 20 is the cap because no double needs more than 17 decimals to round-trip
+  // and `toFixed` accepts up to 100: past 20 the search only spends time.
   for (let digits = 0; digits <= 20; digits++) {
     const fixed = value.toFixed(digits)
-    // `toFixed` falls back to exponential notation above 1e21; keep looking.
+    // `toFixed` switches to exponential notation at or above 1e21; the loop is
+    // only useful while it renders plain decimals.
     if (fixed.includes("e")) break
     if (Number(fixed) === value) return fixed.includes(".") ? fixed : `${fixed}.0`
   }
-  return String(value)
+  // Neither branch may spell an amount exponentially — a ledger reader that
+  // parses decimal notation would read `1e-21` as 0 and `1e+21` as garbage.
+  if (Math.abs(value) >= 1e21) {
+    // Integral by definition at this magnitude, so BigInt renders it exactly.
+    return `${BigInt(value).toString()}.0`
+  }
+  // Below 1e-20 there is no decimal form that reads back as this double; the
+  // amount is under the smallest unit any account can bill, so it is written
+  // as a plain zero rather than as an exponential one-hundredth of nothing.
+  return "0.0"
 }
 
 const JOURNAL_NUMERIC_KEYS = [
@@ -488,6 +527,10 @@ export function appendUsageJournal(input: {
     health.failed += 1
     health.lastError = error instanceof Error ? error.message : String(error)
     health.lastErrorAt = new Date().toISOString()
+    // This line never reached the journal, so any "the journal is complete"
+    // claim is now false — and would still be false after a restart, since the
+    // failure counter is not persisted.
+    invalidateUsageJournalComplete()
   }
 }
 

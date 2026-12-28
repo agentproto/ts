@@ -14,6 +14,7 @@ import { importUsageJournal } from "../accounts/usage-import.js"
 import {
   appendUsageJournal,
   resetUsageJournalState,
+  usageJournalHealth,
   USAGE_JOURNAL_SCHEMA,
   usageJournalCompleteThrough,
   usageJournalId,
@@ -230,6 +231,93 @@ describe("importUsageJournal", () => {
     const result = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
     expect(result).toMatchObject({ sessionsScanned: 0, snapshotsFound: 0, imported: 0 })
     expect(existsSync(usageJournalPath(IMPORT_TS))).toBe(false)
+  })
+
+  it("does not stamp the marker when a transcript cannot be read", async () => {
+    // A directory where the transcript should be: `access` succeeds, the read
+    // fails, so the pass proves nothing about the store.
+    mkdirSync(join(transcripts, "sess_broken", "events.jsonl"), { recursive: true })
+    const result = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(result.failed).toBe(0)
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+  })
+
+  it("does not stamp the marker for a snapshot the journal cannot represent", async () => {
+    // The transcript reader keeps a snapshot without an integer `seq`; the
+    // importer cannot mint an `eventId` for it, so the journal would be missing
+    // a record the rollup counts.
+    writeSession(
+      "sess_no_seq",
+      [
+        JSON.stringify({ ts: SNAPSHOT_TS_1, kind: "usage_snapshot", sessionId: "sess_no_seq", costUsd: 0.5, source: "computed" }),
+      ],
+      false,
+    )
+    const result = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(result.invalid).toBe(1)
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+  })
+
+  it("does not stamp the marker when an append fails", async () => {
+    writeSession(
+      "sess_append_fail",
+      [JSON.stringify({ seq: 1, ts: SNAPSHOT_TS_1, kind: "usage_snapshot", sessionId: "sess_append_fail", costUsd: 0.5, source: "computed" })],
+      false,
+    )
+    // The day file the pass appends to is a directory: every append fails.
+    mkdirSync(usageJournalPath(IMPORT_TS), { recursive: true })
+    const result = await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(result.failed).toBe(1)
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+  })
+
+  it("retracts a previous marker when a later pass cannot journal everything", async () => {
+    writeSession(
+      "sess_retract",
+      [JSON.stringify({ seq: 1, ts: SNAPSHOT_TS_1, kind: "usage_snapshot", sessionId: "sess_retract", costUsd: 0.5, source: "computed" })],
+      false,
+    )
+    await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(usageJournalCompleteThrough()).toBe(Date.parse(IMPORT_TS))
+
+    // A later pass over a store it cannot finish must not leave the old claim
+    // standing: readers would serve a journal that is now incomplete.
+    mkdirSync(join(transcripts, "sess_later", "events.jsonl"), { recursive: true })
+    await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+
+    // And a clean pass puts it back.
+    rmSync(join(transcripts, "sess_later"), { recursive: true, force: true })
+    await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(usageJournalCompleteThrough()).toBe(Date.parse(IMPORT_TS))
+  })
+
+  it("retracts the marker when a live append fails", async () => {
+    // A daemon that cannot write a line can no longer claim its journal holds
+    // everything — and the claim must not survive the restart that follows,
+    // because `usageJournalHealth` (the in-process guard) resets to zero.
+    writeSession(
+      "sess_live_fail",
+      [JSON.stringify({ seq: 1, ts: SNAPSHOT_TS_1, kind: "usage_snapshot", sessionId: "sess_live_fail", costUsd: 0.5, source: "computed" })],
+      false,
+    )
+    await importUsageJournal({ transcriptBaseDir: transcripts, writtenAt: IMPORT_TS })
+    expect(usageJournalCompleteThrough()).toBe(Date.parse(IMPORT_TS))
+
+    // Make the next append fail, then pretend the daemon restarted.
+    const dayFile = usageJournalPath(IMPORT_TS)
+    rmSync(dayFile, { force: true })
+    mkdirSync(dayFile, { recursive: true })
+    appendUsageJournal({
+      sessionId: "sess_live_fail",
+      transcriptSeq: 2,
+      ts: SNAPSHOT_TS_2,
+      writtenAt: IMPORT_TS,
+      usage: { source: "computed", costUsd: 0.1 },
+    })
+    resetUsageJournalState()
+    expect(usageJournalHealth().failed).toBe(0)
+    expect(usageJournalCompleteThrough()).toBeUndefined()
   })
 
   it("falls back to the event ts when writtenAt is not an ISO date", () => {
