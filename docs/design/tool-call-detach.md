@@ -695,6 +695,7 @@ session or the config says.
 - **A call forced synchronous by the 16-job cap** runs normally and its result
   carries `_meta["io.agentproto/detach"]: { detached: false, reason: "job-cap", message }`.
 - **`approval_consume`, `permissions_respond`** and the `tool_job_*` tools.
+- **Job launchers that answer at once with an id** (`batch_submit`, floor reason `job-submit`): they return quickly, so they are never detached.
 - **A tool declaring an `outputSchema`**, until the detached shape is part of
   its schema.
 

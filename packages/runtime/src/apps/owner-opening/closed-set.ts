@@ -207,6 +207,8 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
     "agent_set_prompt_policy", "agent_start", "agentproto_session_chat", "app_apply", "app_call", "app_module_call", "app_install", "app_install_plan", "app_install_plan_apply",
     "app_link_mint", "app_provision", "app_resync", "app_run", "app_setup_run", "app_stop", "app_tool_call", "app_unapply", "app_uninstall", "app_updates",
     "app_data_migrate", "app_data_purge", "app_data_relocate", "app_data_write", "app_state_append",
+    // Spend the owner's key on paid model calls and cancel host work already queued for it: rule 8, spending.
+    "batch_cancel", "batch_submit",
     "create_agent", "create_driver", "create_tool", "created_tool_call", "delete_driver", "delete_tool", "load_driver", "update_driver",
     "conversation_cancel", "conversation_close", "conversation_export", "conversation_locate", "conversation_open", "conversation_run", "conversation_turn",
     "desktop_conversation_ask", "desktop_conversation_create", "cron_create", "cron_delete", "cron_run", "cron_update",
@@ -234,6 +236,9 @@ export const NOT_OPENED_YET: readonly ClosedEntry[] = group("not opened yet", [
   "app_modules", "conversation_read", "session_evidence", "session_usage", "session_context_status", "session_capabilities", "session_queue_list", "agent_sessions_list", "cron_get",
   // Read WORKFLOW.md definitions (frontmatter, steps, errors that may name a host path): nobody has judged their output for the owner's key yet.
   "workflow_definition_get", "workflow_definition_list",
+  // Batch jobs: `profileRef` names the account that pays, `onComplete` carries a session to wake, `resultsPath` is a host path, and
+  // `batch_results` hands back raw model output, the same material conversation_read and transcript_read keep closed. Not opened yet.
+  "batch_list", "batch_results", "batch_status",
 ])
 
 const CLOSED_BY_NAME: ReadonlyMap<string, string> = new Map(CLOSED_HOST_TOOLS.map(e => [e.tool, e.reason]))
