@@ -242,6 +242,7 @@ POST /llm-endpoint/restart
 POST /mcp-app-sandbox/views
 POST /mcps/proxy/call
 POST /model/complete
+POST /owner-launcher/exchange
 POST /pairings/confirm
 POST /pairings/decline
 POST /pairings/offer
