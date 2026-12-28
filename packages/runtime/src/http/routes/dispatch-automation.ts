@@ -10,7 +10,9 @@ import { handleCron } from "./cron.js"
 import { handleRoutinesListing, handleRoutineDefs } from "./routines.js"
 import { handleWorkflowDefinitions } from "./workflow-definitions.js"
 import { handleWorkflows } from "./workflows.js"
+import { handleCapabilitiesCatalog } from "./capabilities-catalog.js"
 import type { WorkflowSourcesDeps } from "../../workflows/sources.js"
+import type { CatalogDeps } from "../../catalog/types.js"
 
 export interface DispatchAutomationRouteHelpers {
   refuseUnlessAuthorizedWrite(req: IncomingMessage, res: ServerResponse, label: string): boolean
@@ -18,8 +20,18 @@ export interface DispatchAutomationRouteHelpers {
 
 export type DispatchAutomationRouteOptions = Pick<
   RuntimeHttpServerOptions,
-  "routineRegistrar" | "workflowRunner" | "cronScheduler" | "appRegistry" | "workflowDefinitionSources"
->
+  | "routineRegistrar"
+  | "workflowRunner"
+  | "cronScheduler"
+  | "appRegistry"
+  | "workflowDefinitionSources"
+  | "sessions"
+  | "mcpProxy"
+  | "listAgentAdapters"
+  | "mcpObservations"
+  | "remote"
+  | "listRegisteredToolIds"
+> & { meta?: RuntimeHttpServerOptions["meta"] }
 
 export async function dispatchAutomationRoutes(
   req: IncomingMessage,
@@ -28,6 +40,24 @@ export async function dispatchAutomationRoutes(
   opts: DispatchAutomationRouteOptions,
   helpers: DispatchAutomationRouteHelpers,
 ): Promise<boolean> {
+  // Capability catalogue — GET /capabilities/catalog, the HTTP twin of the
+  // MCP `capabilities_catalog` tool (one shared builder).
+  if (path === "/capabilities/catalog") {
+    const catalogDeps: CatalogDeps = {
+      ...(opts.sessions ? { registry: opts.sessions } : {}),
+      ...(opts.mcpProxy ? { mcpProxy: opts.mcpProxy } : {}),
+      ...(opts.listAgentAdapters ? { listAgentAdapters: opts.listAgentAdapters } : {}),
+      ...(opts.mcpObservations ? { mcpObservations: opts.mcpObservations } : {}),
+      ...(opts.remote ? { remote: opts.remote } : {}),
+      ...(opts.listRegisteredToolIds ? { listRegisteredToolIds: opts.listRegisteredToolIds } : {}),
+      ...(opts.appRegistry ? { appRegistry: opts.appRegistry } : {}),
+      ...(opts.workflowDefinitionSources ? { workflowDefinitionSources: opts.workflowDefinitionSources } : {}),
+      ...(opts.meta?.workspace ? { workspace: opts.meta.workspace } : {}),
+      ...(opts.meta?.version ? { version: opts.meta.version } : {}),
+    }
+    return handleCapabilitiesCatalog(req, res, path, catalogDeps)
+  }
+
   // Workflow definition reads — GET /workflow-definitions[/:ref], the HTTP
   // twins of `workflow_definition_list` / `workflow_definition_get`.
   if (path === "/workflow-definitions" || path.startsWith("/workflow-definitions/")) {

@@ -34,7 +34,7 @@ registerSessionTools > registerTranscriptsTools > registerPaginatedListTool > re
 registerSessionTools > registerContinuationTools: session_checkpoint, session_continue_fresh, session_command_self, session_handoff, session_migrate, session_compact
 registerSessionTools > registerInventoryTools: usage_rollup
 registerSessionTools > registerInventoryTools > registerPaginatedListTool > registerBuiltinTool: terminal_sessions_list, command_list, mcp_discovered_list, mcp_imported_list
-registerSessionTools > registerInventoryTools: capabilities_inventory
+registerSessionTools > registerInventoryTools: capabilities_inventory, capabilities_catalog
 registerSessionTools > registerMcpSkillsTools: mcp_import, mcp_imported_remove
 registerSessionTools > registerMcpSkillsTools > registerPaginatedListTool > registerBuiltinTool: skill_imported_list
 registerSessionTools > registerMcpSkillsTools: skill_import, skill_imported_remove, skill_resync, skill_get, mcp_imported_status

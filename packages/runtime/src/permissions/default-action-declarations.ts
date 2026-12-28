@@ -43,6 +43,7 @@ export const READ_ONLY_NATIVE_TOOLS: readonly string[] = [
   "branch_gc_status",
   "branch_gc_verdict_get",
   "bundle_list",
+  "capabilities_catalog",
   "capabilities_inventory",
   "capability_discover",
   "catalog_models",

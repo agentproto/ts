@@ -88,6 +88,24 @@ export const introspectionToolDoc = defineToolFamilyDoc({
         "A section that failed carries an `error` field instead of failing the whole call.",
       ],
     },
+    capabilities_catalog: {
+      effect: "read",
+      examples: [
+        {
+          label: "Read the capability catalogue",
+          args: {},
+          outcome:
+            "Returns `{ version, generatedAt, counts, items, blocks }`: workflow definitions and MCP servers as items, with `blocks.workflows`, `blocks.mcp` (bundles and daemon MCP status) and `blocks.skills`.",
+        },
+      ],
+      returns:
+        "`items[]` (`key`, `kind`, `ref`, `name`, `source`, `status`, `relations`, `details`), `counts`, `blocks.mcp.bundles`, `blocks.mcp.daemon` (`endpoints`, `tools.count`, `config`, `remote` without token, `sessions`, `observation`), `blocks.skills`.",
+      pitfalls: [
+        "Read-only: never writes, never imports a workflow entry module, never connects to a pending MCP and never starts anything.",
+        "A section that failed carries an `error` field instead of failing the whole call; secrets, commands, args, env, URLs and headers are never returned.",
+        "Absolute paths are included only with `full: true`; `daemon.tools.count` is the real registered-tool count, not `/health.registered`.",
+      ],
+    },
     self_inspect: {
       effect: "read",
       examples: [

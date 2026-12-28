@@ -95,6 +95,7 @@ GET /activities
 GET /adapters
 GET /approvals/routing
 GET /brain/query
+GET /capabilities/catalog
 GET /capabilities/inventory
 GET /catalog/models
 GET /conversations
