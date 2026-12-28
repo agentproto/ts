@@ -153,8 +153,11 @@ describe("collectSessionSnapshots", () => {
   })
 
   // E99: every read streams one whole transcript; an unbounded fan-out over a
-  // daemon's thousands of sessions held them all in heap at once.
-  it("reads at most 8 transcripts at a time and keeps the registry order", async () => {
+  // daemon's thousands of sessions held them all in heap at once. The order is
+  // the canonical one (session id), not the registry's: the reducer adds money
+  // in the order it is handed, so the same store must sum in the same sequence
+  // whether the journal served part of it or nothing at all.
+  it("reads at most 8 transcripts at a time, in canonical session order", async () => {
     let inFlight = 0
     let maxInFlight = 0
     const ids = Array.from({ length: 50 }, (_, i) => `s${i}`)
@@ -170,7 +173,7 @@ describe("collectSessionSnapshots", () => {
       transcriptBaseDir: EMPTY_SESSIONS_DIR,
     } as unknown as SessionsRegistry
     const out = await collectSessionSnapshots(registry)
-    expect(out.map(s => s.sessionId)).toEqual(ids)
+    expect(out.map(s => s.sessionId)).toEqual([...ids].sort())
     expect(maxInFlight).toBeLessThanOrEqual(8)
   })
 

@@ -379,3 +379,65 @@ export async function importUsageJournal(opts?: UsageImportOptions): Promise<Usa
   }
   return pass.result
 }
+/** The sessions one chunk of the background backfill covers. */
+export interface UsageImportChunkOptions {
+  transcriptBaseDir?: string
+  /** Resume after this session id (exclusive); `undefined` starts a pass. */
+  after?: string
+  /** Sessions per chunk. */
+  limit: number
+  writtenAt?: string
+}
+
+export interface UsageImportChunkResult {
+  /** Session ids the chunk walked over, in order. */
+  sessionIds: string[]
+  /** Where the next chunk resumes (the last id walked, or `after`). */
+  nextAfter?: string
+  /** No session id sorts after this chunk: the pass is over. */
+  done: boolean
+  /** No transcript in this chunk failed to read. */
+  clean: boolean
+  result: UsageImportResult
+}
+
+/**
+ * One slice of a whole-store backfill: the next `limit` session directories
+ * after `after`, in the same lexicographic order, so a pass can be stopped and
+ * picked up later without redoing work or skipping a session. A session created
+ * after the cursor passed its place is not lost — it is journaled live as it
+ * runs; the next full pass (the cursor is dropped when one ends) picks up
+ * anything a crashed run left behind.
+ */
+export async function importUsageJournalChunk(opts: UsageImportChunkOptions): Promise<UsageImportChunkResult> {
+  const transcriptBaseDir = opts.transcriptBaseDir ?? defaultTranscriptBaseDir()
+  const all = await listImportableSessions(transcriptBaseDir)
+  const after = opts.after
+  const pass = await openPass(transcriptBaseDir, opts.writtenAt ?? new Date().toISOString())
+  if (all === undefined) {
+    // Unlistable store: nothing walked, and nothing proven.
+    pass.result.unreadable += 1
+    return {
+      sessionIds: [],
+      ...(after !== undefined ? { nextAfter: after } : {}),
+      done: true,
+      clean: false,
+      result: pass.result,
+    }
+  }
+  const remaining = after === undefined ? all : all.filter(id => id > after)
+  const sessionIds = remaining.slice(0, Math.max(1, opts.limit))
+  let clean = true
+  for (const sessionId of sessionIds) {
+    if (!(await importSessionTranscript(pass, sessionId))) clean = false
+  }
+  if (pass.result.diverged > 0) clean = false
+  const last = sessionIds[sessionIds.length - 1]
+  return {
+    sessionIds,
+    ...(last !== undefined ? { nextAfter: last } : after !== undefined ? { nextAfter: after } : {}),
+    done: remaining.length <= sessionIds.length,
+    clean,
+    result: pass.result,
+  }
+}

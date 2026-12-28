@@ -104,6 +104,40 @@ complete, naming how many transcripts were unreadable and how many snapshots the
 journal cannot represent. Passing `--json` prints the same counters
 (`unreadable`, `diverged`) beside the rest of the result.
 
+## The daemon drains it in the background
+
+The command is the way to do it now; the daemon does it anyway, on its own,
+once the import becomes unavoidable — an install that never runs the command
+would otherwise pay the transcript sweep on every windowed rollup forever.
+
+Ten seconds after the HTTP listener is up (so `/health` answers first), the
+daemon starts a drain of the same import, one small chunk at a time, with a
+pause between chunks: it never competes with a turn for the disk, and the boot
+path itself only arms a timer — no directory scan, no lock, no transcript
+before the first tick. Three files under `usage/` make it safe:
+
+- `.backfill-cursor` holds the last session id walked, so a drain cut short by
+  a restart resumes there instead of starting over;
+- `.backfill.lock` holds the owning pid, so a second daemon leaves the work
+  alone (and a lock left by a dead pid is taken over);
+- `.complete-through` is stamped by the last chunk of a pass that imported
+  cleanly, and only then — a pass that hit an unreadable transcript or a failed
+  append retracts it, so readers fall back again instead of trusting a journal
+  that just proved it is missing a line.
+
+No history file is ever deleted, and the drain only appends records that are
+not in the journal yet, so it is safe to run next to the command or to a
+previous drain.
+
+Knobs, all optional:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGENTPROTO_USAGE_BACKFILL` | on | `off`, `0` or `false` disables the drain |
+| `AGENTPROTO_USAGE_BACKFILL_CHUNK` | `200` | sessions imported per tick |
+| `AGENTPROTO_USAGE_BACKFILL_PAUSE_MS` | `250` | pause between two ticks |
+| `AGENTPROTO_USAGE_BACKFILL_DELAY_MS` | `10000` | wait before the first tick |
+
 ## See also
 
 - [`sessions.md`](./sessions.md) — `sessions` surfaces per-session usage

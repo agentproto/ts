@@ -322,7 +322,11 @@ export async function collectSessionSnapshots(
     ...opts,
     ...(served.size > 0 ? { skipTranscriptFor: served } : {}),
   })
-  if (journalSessions.length === 0) return transcriptSessions
+  // No early return on an empty journal: the transcript-only list is NOT in
+  // session-id order (live rows first, then disk-only ones), and the reducer
+  // adds money in the order it is handed. Falling through keeps one canonical
+  // order whether or not the journal served anything, so the same store yields
+  // the same total — bit for bit — before and after the journal fills up.
   const byId = new Map<string, SessionSnapshots>()
   for (const session of transcriptSessions) byId.set(session.sessionId, session)
   for (const session of journalSessions) {
