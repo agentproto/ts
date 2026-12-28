@@ -586,20 +586,20 @@ function requesterLine(by: BridgeApprovalRecord["requestedBy"] | undefined): str
   return "Requested by: unknown"
 }
 
-/** An ISO expiry as a person reads it, in UTC; an unparseable one stays as written. */
+/** An ISO expiry as a person reads it, in the host machine's time zone with its
+ *  abbreviation; an unparseable one stays as written. */
 export function humanExpiry(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
-  const formatted = new Intl.DateTimeFormat("en-GB", {
+  return new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
-    timeZone: "UTC",
+    timeZoneName: "short",
   }).format(date)
-  return `${formatted} UTC`
 }
 
 /** The footer every card ends with: who asked, and when it expires. */

@@ -313,9 +313,7 @@ export function loadApprovalRouting(
   }
   const warnings: string[] = []
   const route = opts.route
-  // A legacy telegram setting targets these route entries, by id, never by kind.
-  const telegramIds = route?.filter(entry => entry.kind === "telegram").map(entry => entry.id) ?? []
-  const derived = convertLegacy(config, routing, telegramIds, warnings)
+  const derived = convertLegacy(config, routing, route, warnings)
   refuseChannelsOnBypass(config, routing, derived, warnings)
   if (route !== undefined) dropAbsentChannels(routing, new Set(route.map(entry => entry.id)), warnings)
   return { routing, warnings }
@@ -352,7 +350,7 @@ export function reachRoutesForPrincipal(
 function convertLegacy(
   config: AgentprotoConfig,
   routing: ApprovalRoutingConfig,
-  telegramIds: readonly string[],
+  route: readonly ApprovalRouteEntryRef[] | undefined,
   warnings: string[],
 ): Set<string> {
   const cards = getConfigKey(config, "approvals.telegramApprovalCards")
@@ -360,9 +358,18 @@ function convertLegacy(
   routing.owner = owner
   const converted: string[] = []
   const derived = new Set<string>()
+  // A legacy telegram setting targets route entries by id, never by kind.
+  const routeIds = route?.map(entry => entry.id) ?? []
+  const telegramIds = route?.filter(entry => entry.kind === "telegram").map(entry => entry.id) ?? []
+  const hasOtherChannels = route?.some(entry => entry.kind !== "telegram") ?? false
+  // The legacy setting only knew about the daemon's Telegram card. On a route
+  // that also carries another channel, pinning the converted line to the
+  // Telegram entries alone would silently narrow the route: keep every route
+  // channel, in route order, and say so in the load warnings.
+  const channels = hasOtherChannels && telegramIds.length > 0 ? routeIds : telegramIds
   const addLine = (key: string, label: string): void => {
     if (owner[key] !== undefined) return
-    owner[key] = { channels: [...telegramIds] }
+    owner[key] = { channels: [...channels] }
     derived.add(`owner.${key}`)
     converted.push(`${label} -> ${key}`)
   }
@@ -371,6 +378,12 @@ function convertLegacy(
   if (telegramIds.length === 0) {
     warnings.push(
       `approvals.routing: converted legacy settings (${converted.join(", ")}) but reach.routes.owner has no telegram entry; those lines fall back to the session chat surface only. Prefer approvals.routing.`,
+    )
+    return derived
+  }
+  if (hasOtherChannels) {
+    warnings.push(
+      `approvals.routing: converted legacy settings into routing lines on the whole route (${routeIds.map(id => `"${id}"`).join(", ")}), keeping every channel in route order because reach.routes.owner also has non-telegram entries: ${converted.join(", ")}. Prefer approvals.routing.`,
     )
     return derived
   }

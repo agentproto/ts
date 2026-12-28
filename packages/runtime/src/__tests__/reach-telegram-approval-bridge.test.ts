@@ -164,7 +164,7 @@ describe("createApprovalTelegramBridge", () => {
     expect(text).toContain("Requested by: an agent session")
     expect(text).not.toContain("sess_abc")
     expect(text).toContain("Expires:")
-    expect(text).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC/)
+    expect(text).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
     const keys = buttons(send)
     expect(keys.map(b => b.text)).toEqual(["Approve", "Refuse"])
     for (const b of keys) {
@@ -229,7 +229,7 @@ describe("createApprovalTelegramBridge", () => {
     expect(joined).toContain("Requested by: an agent session")
     expect(joined).not.toContain("Session: sess_abc")
     expect(joined).not.toContain(record.expiresAt!)
-    expect(joined).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC/)
+    expect(joined).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
     // The last message alone carries the decision: native buttons, no Voir ghost.
     const last = sends[sends.length - 1]!
     expect(buttons(last).map(b => b.text)).toEqual(["Approve", "Refuse"])
@@ -288,7 +288,7 @@ describe("createApprovalTelegramBridge", () => {
     expect(last).toContain("Requested by: an agent session")
     expect(last).not.toContain("Session: sess_abc")
     expect(last).not.toContain(record.expiresAt!)
-    expect(last).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC/)
+    expect(last).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
     expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
     expect(engine.get(record.id)?.status).toBe("pending")
     bridge.stop()
@@ -451,7 +451,7 @@ describe("createApprovalTelegramBridge", () => {
     expect(text).toContain("Requested by: an agent session")
     expect(text).not.toContain("Session: sess_abc")
     expect(text).not.toContain(record.expiresAt!)
-    expect(text).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC/)
+    expect(text).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
 
     const { ticket } = engine.mintCardTicket(record.id)
     await engine.decideByChannel(record.id, "deny", UI_CARD_CHANNEL, evidence, { ticket: ticket })

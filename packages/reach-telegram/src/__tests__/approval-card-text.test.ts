@@ -88,22 +88,29 @@ describe("a free-form preview, same shape as a real dunning request (invented da
   }
 
   it("renders readable blocks, real line breaks, labels and no JSON, session id or ISO expiry", () => {
-    const html = describeApproval(record as never)
-    const text = plain(html)
-    expect(text).toContain("A short invented summary of the campaign.")
-    expect(text).toContain("category: publication")
-    expect(html).toContain("<b>Northwind Studio</b>")
-    expect(text).toContain("email: hello@northwind.example")
-    expect(text).toContain("subject: Spring catalogue")
-    expect(text).toContain("body:\nHello,\n\nWe have a new catalogue for you.\nIt ships next week.")
-    expect(text).toContain("note: Invented note for the renderer.")
-    expect(text).not.toContain("\\n")
-    expect(text).not.toMatch(/[{}[\]]|"agency"|"email"/)
-    expect(text).not.toContain("sess_invented_123")
-    expect(text).toContain("Requested by: an agent session")
-    expect(text).not.toContain("2026-12-30T17:40:00Z")
-    expect(text).toContain("Expires: 30 Dec 2026, 17:40 UTC")
-    expect(text).toContain("shot.png")
+    const previousTz = process.env.TZ
+    process.env.TZ = "Europe/Paris"
+    try {
+      const html = describeApproval(record as never)
+      const text = plain(html)
+      expect(text).toContain("A short invented summary of the campaign.")
+      expect(text).toContain("category: publication")
+      expect(html).toContain("<b>Northwind Studio</b>")
+      expect(text).toContain("email: hello@northwind.example")
+      expect(text).toContain("subject: Spring catalogue")
+      expect(text).toContain("body:\nHello,\n\nWe have a new catalogue for you.\nIt ships next week.")
+      expect(text).toContain("note: Invented note for the renderer.")
+      expect(text).not.toContain("\\n")
+      expect(text).not.toMatch(/[{}[\]]|"agency"|"email"/)
+      expect(text).not.toContain("sess_invented_123")
+      expect(text).toContain("Requested by: an agent session")
+      expect(text).not.toContain("2026-12-30T17:40:00Z")
+      expect(text).toContain("Expires: 30 Dec 2026, 18:40 CET")
+      expect(text).toContain("shot.png")
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ
+      else process.env.TZ = previousTz
+    }
   })
 
   it("the full-text fallback renders the same blocks, readable and whole", () => {
@@ -161,9 +168,17 @@ describe("a free-form preview, same shape as a real dunning request (invented da
 })
 
 describe("humanExpiry", () => {
-  it("writes an ISO timestamp as a readable UTC date, and keeps an unparseable one as written", () => {
-    expect(humanExpiry("2026-12-30T17:40:00Z")).toBe("30 Dec 2026, 17:40 UTC")
-    expect(humanExpiry("not a date")).toBe("not a date")
+  it("writes an ISO timestamp in the host time zone with its abbreviation, and keeps an unparseable one as written", () => {
+    const previousTz = process.env.TZ
+    process.env.TZ = "Europe/Paris"
+    try {
+      expect(humanExpiry("2026-12-30T17:40:00Z")).toBe("30 Dec 2026, 18:40 CET")
+      expect(humanExpiry("2026-07-30T17:40:00Z")).toBe("30 Jul 2026, 19:40 CEST")
+      expect(humanExpiry("not a date")).toBe("not a date")
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ
+      else process.env.TZ = previousTz
+    }
   })
 })
 
