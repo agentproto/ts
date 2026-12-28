@@ -4909,9 +4909,7 @@ export async function startHttpServer(
           if (handled) return
         }
 
-        if (opts.routineRegistrar && path === "/routines") {
-          if (await dispatchAutomationRoutes(req, res, path, { routineRegistrar: opts.routineRegistrar }, { refuseUnlessAuthorizedWrite })) return
-        }
+        if (await dispatchAutomationRoutes(req, res, path, { ...(opts.routineRegistrar ? { routineRegistrar: opts.routineRegistrar } : {}), ...(opts.appRegistry ? { appRegistry: opts.appRegistry } : {}), ...(opts.workflowDefinitionSources ? { workflowDefinitionSources: opts.workflowDefinitionSources } : {}) }, { refuseUnlessAuthorizedWrite })) return
 
         // GET /reactions — reaction runner health plus the wiring accessor.
         if (opts.reactions && path === "/reactions") {

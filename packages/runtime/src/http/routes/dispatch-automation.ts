@@ -8,7 +8,9 @@ import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { RuntimeHttpServerOptions } from "../http-server-options.js"
 import { handleCron } from "./cron.js"
 import { handleRoutinesListing, handleRoutineDefs } from "./routines.js"
+import { handleWorkflowDefinitions } from "./workflow-definitions.js"
 import { handleWorkflows } from "./workflows.js"
+import type { WorkflowSourcesDeps } from "../../workflows/sources.js"
 
 export interface DispatchAutomationRouteHelpers {
   refuseUnlessAuthorizedWrite(req: IncomingMessage, res: ServerResponse, label: string): boolean
@@ -16,7 +18,7 @@ export interface DispatchAutomationRouteHelpers {
 
 export type DispatchAutomationRouteOptions = Pick<
   RuntimeHttpServerOptions,
-  "routineRegistrar" | "workflowRunner" | "cronScheduler"
+  "routineRegistrar" | "workflowRunner" | "cronScheduler" | "appRegistry" | "workflowDefinitionSources"
 >
 
 export async function dispatchAutomationRoutes(
@@ -26,6 +28,16 @@ export async function dispatchAutomationRoutes(
   opts: DispatchAutomationRouteOptions,
   helpers: DispatchAutomationRouteHelpers,
 ): Promise<boolean> {
+  // Workflow definition reads — GET /workflow-definitions[/:ref], the HTTP
+  // twins of `workflow_definition_list` / `workflow_definition_get`.
+  if (path === "/workflow-definitions" || path.startsWith("/workflow-definitions/")) {
+    const sources: WorkflowSourcesDeps = {
+      apps: () => opts.appRegistry?.listApps() ?? [],
+      ...opts.workflowDefinitionSources,
+    }
+    return handleWorkflowDefinitions(req, res, path, sources)
+  }
+
   // GET /routines — AIP-41 routine DEFINITIONS from the registrar.
   // Mirrors the MCP `routine_list` tool (orchestration-tools.ts).
   if (opts.routineRegistrar && path === "/routines") {

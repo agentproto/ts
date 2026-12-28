@@ -11,6 +11,10 @@ agentproto workflow run-file <path>
                           [--workspace-slug <slug>] [--cache-key <key>] [--json]
 agentproto workflow status <runId> [--json]
 agentproto workflow list   [--json]
+agentproto workflow definitions [--scope workspace|app|created]
+                            [--limit <n>] [--cursor <token>] [--full]
+                            [--compact] [--json]
+agentproto workflow definition <ref> [--validate] [--full] [--json]
 agentproto workflow cancel <runId> [--json]
 agentproto workflow resolve <runId> (--approve | --reject)
                             [--approval-id <id>] [--who <name>] [--note <text>]
@@ -90,6 +94,37 @@ record. Exit `3` when the run id doesn't exist.
 List all runs (running, awaiting-\*, done, failed, cancelled) via
 `GET /workflows` — id, workflow id, status, start/end. `--json` prints the
 full list.
+
+### `definitions`
+
+List the WORKFLOW.md **definitions** the daemon knows (not runs) via
+`GET /workflow-definitions`: registered workspaces (`.workflows/`,
+`.agentproto/workflows/`), installed apps and the daemon home. Each row has a
+qualified ref (`ws:<slug>/<id>`, `app:<appId>/<id>`, `created:<id>`), its
+scope, status (`ok` or `error` with the reason) and the refs it shadows.
+Read-only; absolute paths only with `--full`.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--scope <scope>` | — | Only one scope: `workspace`, `app` or `created`. |
+| `--limit <n>` | — | Page size (1–200). |
+| `--cursor <token>` | — | Opaque token from a prior call's `nextCursor`. |
+| `--full` | `false` | Include absolute paths and raw records. |
+| `--compact` | `true` | Compact projection (use `--no-compact` to opt out). |
+
+### `definition`
+
+Read one definition by bare id or qualified ref via
+`GET /workflow-definitions/:ref`: summary, inputs, outputs, steps (id and
+kind), declared triggers and routines. `--validate` builds the workflow from
+its manifest and reports a failure as a `loadError` line instead of failing;
+no `entry` module is imported. Exit `3` when the ref does not resolve.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `<ref>` | *(required)* | Bare id or qualified ref (`ws:<slug>/<id>`, `app:<appId>/<id>`, `created:<id>`). |
+| `--validate` | `false` | Also build the workflow from its manifest and report `loadError`. |
+| `--full` | `false` | Include the absolute path of the WORKFLOW.md. |
 
 ### `cancel`
 
