@@ -44,16 +44,20 @@ export async function observeSandboxState(
 }
 
 export async function releaseSandboxAfterFailure(
-  host: { sandboxId: string; pause?(): Promise<void>; stop(): Promise<void> },
+  host: { sandboxId: string; pause?(): Promise<void>; stop(opts?: { force?: boolean }): Promise<void> },
   pauseOnReuse = false,
 ): Promise<void> {
   const retained = isSandboxRetained(host.sandboxId)
   if (retained) {
     if (!host.pause) {
       console.warn(`[sandbox] retained sandbox "${host.sandboxId}" has no pause(); stopping it explicitly instead of leaving it running`)
-      await host.stop().catch(() => undefined)
-      recordSandboxState(host.sandboxId, "stopped")
-      releaseSandboxRetention(host.sandboxId)
+      try {
+        await host.stop({ force: true })
+        recordSandboxState(host.sandboxId, "stopped")
+        releaseSandboxRetention(host.sandboxId)
+      } catch (err) {
+        console.warn(`[sandbox] could not stop retained sandbox "${host.sandboxId}"; keeping its marker: ${err}`)
+      }
       return
     }
     try {

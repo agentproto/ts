@@ -8,7 +8,7 @@
  *   - the box's own `agent_start` failing → box killed, ledger "stopped"
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdtemp, rm, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -17,7 +17,8 @@ import { SandboxBootCancelledError, type BootedSandbox, type SandboxProvider } f
 
 import { spawnAgentSession, type SpawnAgentSessionDeps } from "../spawn/session-spawn.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
-import { readSandboxLedger } from "../sandbox/ledger.js"
+import { readSandboxLedger, recordSandboxBoot } from "../sandbox/ledger.js"
+import { isSandboxRetained, releaseSandboxAfterFailure, retainSandbox } from "../sandbox/retention.js"
 import type { SandboxProviderHandle } from "../sandbox/providers/types.js"
 
 const DEAD_MCP_URL = "http://127.0.0.1:9/mcp" // discard port — ECONNREFUSED
@@ -221,6 +222,62 @@ describe("failed-boot sandbox reaping", () => {
       { sandboxId: "sbx_cancelled_retained", state: "paused" },
     ])
     expect(fake.stops).toEqual([])
+  })
+
+  it("a retained daemon-connect failure with no pause() uses a raw stop, stamps stopped and releases the marker", async () => {
+    const fake = makeDeadBoxProvider({ pause: false })
+    fake.provider.protectFromExpiry = async () => undefined
+    fake.provider.pause = async () => undefined
+    const result = await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async () => makeHandle(fake.provider) },
+      { adapter: "anything", cwd: workspace, sandbox: { provider: "fake", config: { retain: true } } },
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("sandbox_boot_failed")
+    expect(fake.stops).toEqual(["sbx_dead_fresh"])
+    expect(fake.pauses).toEqual([])
+    expect(readSandboxLedger(ledgerPath)).toMatchObject([{ sandboxId: "sbx_dead_fresh", state: "stopped" }])
+    expect(isSandboxRetained("sbx_dead_fresh")).toBe(false)
+  })
+
+  it("a failed pause on retained boot keeps the callback ledger row booted and its marker", async () => {
+    const fake = makeDeadBoxProvider({ pause: true })
+    fake.provider.protectFromExpiry = async () => undefined
+    fake.provider.pause = async () => undefined
+    fake.provider.boot = async (_spec, opts) => {
+      opts.onRetainedSandboxCreated?.("sbx_pause_failed")
+      const err = new Error("pause refused") as Error & { retainedPauseFailed?: boolean }
+      err.retainedPauseFailed = true
+      throw err
+    }
+    const result = await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async () => makeHandle(fake.provider) },
+      { adapter: "anything", cwd: workspace, sandbox: { provider: "fake", config: { retain: true } } },
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("sandbox_boot_failed")
+    expect(readSandboxLedger(ledgerPath).find(e => e.sandboxId === "sbx_pause_failed")?.state).toBe("booted")
+    expect(isSandboxRetained("sbx_pause_failed")).toBe(true)
+  })
+
+  it("releaseSandboxAfterFailure without pause() calls stop({force:true}); a failed stop keeps the marker", async () => {
+    recordSandboxBoot({ sandboxId: "sbx_force_ok", provider: "fake", state: "booted" })
+    retainSandbox("sbx_force_ok")
+    const stopOk = vi.fn(async () => {})
+    await releaseSandboxAfterFailure({ sandboxId: "sbx_force_ok", stop: stopOk })
+    expect(stopOk).toHaveBeenCalledWith({ force: true })
+    expect(readSandboxLedger(ledgerPath).find(e => e.sandboxId === "sbx_force_ok")?.state).toBe("stopped")
+    expect(isSandboxRetained("sbx_force_ok")).toBe(false)
+
+    recordSandboxBoot({ sandboxId: "sbx_force_fail", provider: "fake", state: "booted" })
+    retainSandbox("sbx_force_fail")
+    const stopFail = vi.fn(async () => { throw new Error("stop refused") })
+    await releaseSandboxAfterFailure({ sandboxId: "sbx_force_fail", stop: stopFail })
+    expect(stopFail).toHaveBeenCalledWith({ force: true })
+    expect(readSandboxLedger(ledgerPath).find(e => e.sandboxId === "sbx_force_fail")?.state).toBe("booted")
+    expect(isSandboxRetained("sbx_force_fail")).toBe(true)
   })
 
   it("the box's own agent_start failing kills the box and marks the ledger stopped", { timeout: 30_000 }, async () => {

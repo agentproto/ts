@@ -309,7 +309,7 @@ describe("sandbox proxy — watchdog expiry classification", () => {
     const proxy = createSandboxAgentSessionProxy({
       host: makeHost({ stop, probe: providerState }),
       remoteSessionId: "remote_1",
-      lifecyclePolicy: { teardown: "kill", destroyAfterDisconnect: true },
+      lifecyclePolicy: { teardown: "kill" },
       watchdog: { probe: health, intervalMs: 30_000, failureThreshold: 1 },
     })
     const listener = vi.fn()
@@ -322,12 +322,11 @@ describe("sandbox proxy — watchdog expiry classification", () => {
   })
 
   it.each([
-    { state: "running", explicit: true, stopped: true },
-    { state: "running", explicit: false, stopped: true },
-    { state: "paused", explicit: true, stopped: false },
-    { state: undefined, explicit: true, stopped: false },
-  ])("after disconnect, provider state $state and explicit destroy $explicit lead to stop $stopped",
-    async ({ state, explicit, stopped }) => {
+    { state: "running", stopped: true },
+    { state: "paused", stopped: false },
+    { state: undefined, stopped: false },
+  ])("after disconnect, provider state $state leads to stop $stopped under default kill policy",
+    async ({ state, stopped }) => {
       vi.useFakeTimers()
       const stop = vi.fn(async () => {})
       const probe = vi.fn(async () => {
@@ -337,7 +336,7 @@ describe("sandbox proxy — watchdog expiry classification", () => {
       createSandboxAgentSessionProxy({
         host: makeHost({ stop, probe }),
         remoteSessionId: "remote_1",
-        lifecyclePolicy: { teardown: "kill", ...(explicit ? { destroyAfterDisconnect: true } : {}) },
+        lifecyclePolicy: { teardown: "kill" },
         watchdog: { probe: async () => "dead", intervalMs: 1_000, failureThreshold: 1 },
       })
       await vi.advanceTimersByTimeAsync(1_000)

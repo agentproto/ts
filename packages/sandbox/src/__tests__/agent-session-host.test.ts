@@ -352,6 +352,51 @@ describe("createSandboxAgentSessionHost", () => {
     expect(host.pause).toBeUndefined()
   })
 
+  it("stop({ force: true }) bypasses the retained pause guard and calls the provider stop", async () => {
+    process.env[FAKE_SLUG] = "or-key-123"
+    const stopBox = vi.fn(async () => {})
+    const provider = fakeProvider({
+      boot: vi.fn(async () => ({
+        mcpUrl: "https://sandbox-123.e2b.dev/mcp",
+        sandboxId: "sbx_123",
+        stop: stopBox,
+      })),
+    })
+    const host = await createSandboxAgentSessionHost({
+      provider,
+      spec: { provider: "e2b", config: { retain: true } },
+      secrets: { slugs: [FAKE_SLUG] },
+    })
+    await host.stop({ force: true })
+    expect(stopBox).toHaveBeenCalledTimes(1)
+  })
+
+  it("a retained connect-failure cleanup whose fallback stop fails reports cleanedUp failed and keeps the marker", async () => {
+    process.env[FAKE_SLUG] = "or-key-123"
+    connectDaemonAgentSessionHostMock.mockImplementation(async () => {
+      throw new Error("could not reach the daemon")
+    })
+    const stopBox = vi.fn(async () => { throw new Error("provider stop refused") })
+    const released = vi.fn()
+    const provider = fakeProvider({
+      boot: vi.fn(async () => ({
+        mcpUrl: "https://sandbox-123.e2b.dev/mcp",
+        sandboxId: "sbx_123",
+        stop: stopBox,
+      })),
+    })
+    await expect(
+      createSandboxAgentSessionHost({
+        provider,
+        spec: { provider: "e2b", config: { retain: true } },
+        onRetainedSandboxReleased: released,
+        secrets: { slugs: [FAKE_SLUG] },
+      }),
+    ).rejects.toMatchObject({ name: "SandboxHostBootFailedError", cleanedUp: "failed" })
+    expect(stopBox).toHaveBeenCalledTimes(1)
+    expect(released).not.toHaveBeenCalled()
+  })
+
   it("forwards expose() and ports from the booted sandbox when present", async () => {
     process.env[FAKE_SLUG] = "or-key-123"
     const exposeFn = vi.fn(async (port: number) => ({ url: `https://sbx-abc-${port}.e2b.dev` }))

@@ -29,10 +29,9 @@ export type SandboxSpec = SandboxHandle
  */
 export class SandboxHostBootFailedError extends Error {
   readonly sandboxId: string
-  /** What the cleanup did to the box: "paused" or "stopped". Always set —
-   *  the cleanup itself is best-effort, so a failed cleanup still records
-   *  the attempt. */
-  readonly cleanedUp: "paused" | "stopped"
+  /** What the cleanup did to the box: "paused", "stopped", or "failed"
+   *  when the provider call itself failed (box may still be running). */
+  readonly cleanedUp: "paused" | "stopped" | "failed"
   /** Concrete provider that owned the box, when the boot came through a
    *  composite provider (`auto`). Absent for a single-provider boot, where
    *  the caller's requested slug already IS the provider. */
@@ -40,7 +39,7 @@ export class SandboxHostBootFailedError extends Error {
 
   constructor(
     message: string,
-    info: { sandboxId: string; cleanedUp: "paused" | "stopped"; provider?: string },
+    info: { sandboxId: string; cleanedUp: "paused" | "stopped" | "failed"; provider?: string },
   ) {
     super(message)
     this.name = "SandboxHostBootFailedError"
@@ -180,8 +179,10 @@ export interface BootedSandbox {
    * user-given name — see `createDeviceSandboxProvider` in the runtime.
    */
   device?: { fingerprint: string }
-  /** Tear down the sandbox. */
-  stop(): Promise<void>
+  /** Tear down the sandbox. `{ force: true }` bypasses the retained-box
+   *  pause guard so failure cleanup can explicitly stop a box whose provider
+   *  exposes no pause(). */
+  stop(opts?: { force?: boolean }): Promise<void>
   /** Pause the sandbox instead of killing it — keeps it reconnectable via
    *  `SandboxProvider.connect(sandboxId, ...)` later. Optional: providers
    *  that can't pause (or don't support reconnect at all) omit it; callers
@@ -743,8 +744,9 @@ export type SandboxAgentSessionHost = DaemonAgentSessionHost & {
   extendTimeout?: BootedSandbox["extendTimeout"]
   /** The box's configured lifetime — forwarded from `BootedSandbox.lifetimeMs`. */
   lifetimeMs?: BootedSandbox["lifetimeMs"]
-  /** Close the daemon connection AND tear down the sandbox. */
-  stop(): Promise<void>
+  /** Close the daemon connection AND tear down the sandbox. `{ force: true }`
+   *  bypasses the retained-box pause guard for failure cleanup. */
+  stop(opts?: { force?: boolean }): Promise<void>
   /** Close the daemon connection and PAUSE the sandbox instead of killing
    *  it — only present when the booted sandbox supports `pause()`. */
   pause?(): Promise<void>
@@ -812,14 +814,14 @@ export async function createSandboxAgentSessionHost(
     // annotated so the caller can stamp the ledger with the actual outcome.
     const retained = opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId) === true
     const pauseIt = (retained || opts.sandboxId !== undefined) && booted.pause !== undefined
-    const cleanedUp = pauseIt ? "paused" : "stopped"
+    let cleanedUp: "paused" | "stopped" | "failed"
     if (pauseIt) {
-      await booted.pause!().catch(() => undefined)
+      cleanedUp = await booted.pause!().then(() => "paused" as const, () => "failed" as const)
     } else {
       // Includes a retained box whose provider exposes no pause(): fall back
       // to an explicit stop instead of leaving it running unaccounted-for.
-      await booted.stop().catch(() => undefined)
-      if (retained) opts.onRetainedSandboxReleased?.(booted.sandboxId)
+      cleanedUp = await booted.stop().then(() => "stopped" as const, () => "failed" as const)
+      if (retained && cleanedUp === "stopped") opts.onRetainedSandboxReleased?.(booted.sandboxId)
     }
     throw new SandboxHostBootFailedError(
       err instanceof Error ? err.message : String(err),
@@ -858,9 +860,10 @@ export async function createSandboxAgentSessionHost(
     ...(booted.writeFile ? { writeFile: booted.writeFile.bind(booted) } : {}),
     ...(booted.extendTimeout ? { extendTimeout: booted.extendTimeout.bind(booted) } : {}),
     ...(booted.lifetimeMs !== undefined ? { lifetimeMs: booted.lifetimeMs } : {}),
-    async stop(): Promise<void> {
+    async stop(stopOpts?: { force?: boolean }): Promise<void> {
       await closeHostThen(async () => {
-        if (opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId)) {
+        const retained = opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId)
+        if (retained && stopOpts?.force !== true) {
           if (!booted.pause) {
             throw new Error(`Sandbox "${booted.sandboxId}" is retained, but its provider exposes no pause().`)
           }

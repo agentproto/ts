@@ -133,6 +133,23 @@ describe("e2bSandboxProvider.boot", () => {
       expect(pause).toHaveBeenCalledWith({ keepMemory: true })
       expect(sandbox.kill).not.toHaveBeenCalled()
     })
+    it("marks the error when a retained box pause fails so the ledger stays booted", async () => {
+      const pause = vi.fn(async () => { throw new Error("pause refused") })
+      const sandbox = fakeSandbox({ pause })
+      const abort = new AbortController()
+      sandboxCreateMock.mockImplementation(async () => {
+        abort.abort()
+        return sandbox
+      })
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const err = await e2bSandboxProvider.boot(
+        { provider: "e2b", config: { retain: true } },
+        { env: {}, signal: abort.signal },
+      ).catch((e: unknown) => e)
+      expect(err).toMatchObject({ name: "SandboxBootCancelledError", sandboxId: "sbx_abc", retainedPauseFailed: true })
+      expect(sandbox.kill).not.toHaveBeenCalled()
+    })
+
     it("kills the box at once when cancelled during a boot phase that never ends", async () => {
       const run = vi.fn(() => new Promise<never>(() => {}))
       const sandbox = fakeSandbox({ commands: { run } })

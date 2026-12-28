@@ -26,15 +26,13 @@ describe("resolveLifecyclePolicy — kill is the default teardown", () => {
   it("lifecycle.destroy_on always KILLS — even over reuse or pause_after_idle", () => {
     expect(resolveLifecyclePolicy(handle({ destroy_on: "workspace-close" }), false)).toEqual({
       teardown: "kill",
-      destroyAfterDisconnect: true,
     })
     expect(resolveLifecyclePolicy(handle({ destroy_on: "workspace-close" }), true)).toEqual({
       teardown: "kill",
-      destroyAfterDisconnect: true,
     })
     expect(
       resolveLifecyclePolicy(handle({ destroy_on: "workspace-close", pause_after_idle: "idle-600" }), true),
-    ).toEqual({ teardown: "kill", destroyAfterDisconnect: true })
+    ).toEqual({ teardown: "kill" })
   })
 
   it("lifecycle.pause_after_idle pauses and parses the idle window", () => {

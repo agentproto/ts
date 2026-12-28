@@ -1239,21 +1239,26 @@ export const e2bSandboxProvider: SandboxProvider = {
       }, opts.signal, sandbox.sandboxId)
     } catch (err) {
       if (retained) {
-        await sandbox.pause({ keepMemory: true }).catch(() => undefined)
+        const pauseFailed = await sandbox.pause({ keepMemory: true }).then(() => false, () => true)
         // Preserve the original error object (name, sandboxId, provider, code)
         // so callers such as the cancelled-boot path keep their contract.
+        const out = err instanceof Error
+          ? err
+          : new Error(`Retained sandbox "${sandbox.sandboxId}": ${String(err)}`, { cause: err })
         if (err instanceof Error) {
           try {
-            Object.defineProperty(err, "message", {
+            Object.defineProperty(out, "message", {
               value: `Retained sandbox "${sandbox.sandboxId}": ${err.message}`,
               configurable: true,
             })
           } catch {
             // non-writable/frozen error: still rethrow the original object
           }
-          throw err
         }
-        throw new Error(`Retained sandbox "${sandbox.sandboxId}": ${String(err)}`, { cause: err })
+        if (pauseFailed) {
+          try { Object.defineProperty(out, "retainedPauseFailed", { value: true, configurable: true }) } catch {}
+        }
+        throw out
       }
       await sandbox.kill().catch(() => undefined)
       throw err

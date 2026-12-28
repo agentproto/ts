@@ -656,7 +656,7 @@ export async function bootSandboxAgentSession(opts: {
       // refcount only for a PAUSED box they can `reuse`-attach back onto —
       // a KILLED box is dead for everyone, so the full clear stands.
       const keepForSurvivors = err.cleanedUp === "paused" && survivorsAfterFailedAttach > 0
-      markFailedBootLedger({
+      if (err.cleanedUp !== "failed") markFailedBootLedger({
         sandboxId: err.sandboxId,
         provider: failedBootProvider(err, providerSlug),
         state: err.cleanedUp,
@@ -665,11 +665,12 @@ export async function bootSandboxAgentSession(opts: {
         ...(boxCwd ? { cwd: boxCwd } : {}),
       })
     }
+    const retainedPauseFailed = (err as { retainedPauseFailed?: unknown }).retainedPauseFailed === true
     if (isSandboxBootCancelledError(err)) {
       // The provider should have reclaimed its own box. If it handed us the
       // id, stamp the ledger too so a provider that could not finish the
       // cleanup still leaves a GC-able row instead of a silent orphan.
-      if (typeof err.sandboxId === "string" && err.sandboxId !== "") {
+      if (typeof err.sandboxId === "string" && err.sandboxId !== "" && !retainedPauseFailed) {
         markFailedBootLedger({
           sandboxId: err.sandboxId,
           provider: failedBootProvider(err, providerSlug),
@@ -686,9 +687,10 @@ export async function bootSandboxAgentSession(opts: {
           "session was ended while it was still starting",
       }
     }
-    if (retainedBootId !== undefined && isSandboxRetained(retainedBootId)) {
+    if (retainedBootId !== undefined && isSandboxRetained(retainedBootId) && !retainedPauseFailed) {
       // The provider paused the retained box before rethrowing; stamp the
-      // callback-created row so the ledger reflects the real state.
+      // callback-created row so the ledger reflects the real state. A failed
+      // pause leaves the callback row at "booted" (GC-able via originSessionId).
       markFailedBootLedger({
         sandboxId: retainedBootId,
         provider: providerSlug,
