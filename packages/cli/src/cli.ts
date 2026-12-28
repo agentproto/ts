@@ -221,6 +221,8 @@ Usage:
   agentproto workflow  run-file <path> [--input-json <json|@file>] [--cwd <dir>] [--json]
   agentproto workflow  status <runId> [--json]
   agentproto workflow  list [--json]
+  agentproto workflow  definitions [--scope workspace|app|created] [--limit <n>] [--cursor <token>] [--full] [--json]
+  agentproto workflow  definition <ref> [--validate] [--full] [--json]
   agentproto workflow  cancel <runId>
   agentproto workflow  resolve <runId> (--approve|--reject) [--who <name>] [--note <text>]
   agentproto maintain  [--repo <dir>] [--apply-merged] [--json]

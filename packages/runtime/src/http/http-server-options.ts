@@ -626,6 +626,9 @@ export interface RuntimeHttpServerOptions {
    *  Same service the MCP `workflow_start/status/cancel/
    *  escalation_resolve/list` tools call. Without it the routes 404. */
   workflowRunner?: WorkflowRunner
+  /** Optional — sources scanned by `GET /workflow-definitions[/:ref]`. Default:
+   *  installed apps plus the daemon's workspaces file and home. */
+  workflowDefinitionSources?: import("../workflows/sources.js").WorkflowSourcesDeps
   /** Optional — when wired, exposes /apps/:appId/apply, DELETE /apps/:appId/apply,
    *  and GET /scopes/:scopeId/apps routes for applying apps to scopes. Same
    *  service the MCP `app_apply/app_unapply/app_list_applied` tools use. */

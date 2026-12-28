@@ -10,6 +10,7 @@
 * /^\/sessions\/([^/]+)\/pty$/
 * /^\/sessions\/[^/]+\/(?:screencast(?:\.(?:jpg|mjpg))?|live\.mjpeg|live\/[^/]+\/replay\.mp4|browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?|prs)$/
 * /^\/ui\/assets\/[A-Za-z0-9._-]{1,128}$/
+* /^\/workflow-definitions\/(.+)$/
 * /approvals/*
 * /approvals/routing/*
 * /cron*
@@ -35,6 +36,7 @@
 * /sessions/*
 * /tasks/*
 * /tunnels*
+* /workflow-definitions
 * /workflows/*
 DELETE /^\/auth\/profiles\/(.+)$/
 DELETE /^\/devices\/join-tokens\/([^/]+)$/
@@ -128,6 +130,7 @@ GET /store
 GET /tasks/inflight
 GET /transcripts/turns
 GET /usage/rollup
+GET /workflow-definitions/*
 GET /worktrees
 GET|HEAD /^\/sessions\/([^/]+)\/browsers\/([^/]+)\/recording\.mp4$/
 GET|HEAD /^\/sessions\/([^/]+)\/live\/([^/]+)\/replay\.mp4$/
