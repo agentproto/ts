@@ -62,7 +62,7 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "`cloudflare-named` requires `hostname` and `tunnelId`; `cloudflare-managed` requires `hostname`; `root` is for `cloudflare-provisioned` only. `role: \"ingress\"` marks the one tunnel webhooks are pointed at; two connectors on one hostname are a conflict, not load balancing.",
         "`ttl` is clamped to 1 minute to 30 days and ignored with `public: true`.",
-        "Stable providers (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`) autostart by default; pass `autostart: false` to opt out. A relaunched quick tunnel gets a new URL, so `autostart` is only useful for stable-hostname providers.",
+        "Stable providers (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`) autostart by default; pass `autostart: false` to opt out. A relaunched quick tunnel gets a new URL, so `autostart` is only useful for stable-hostname providers. A transient autostart failure (429, 5xx, network) is retried with growing bounded jittered delays; `status` stays `error` with `retryAt` set while a retry is pending, while permanent errors (other 4xx, bad config) are not retried.",
         "`public: true` exposes the target to anyone who finds the URL. Use it only for content that is meant to be public.",
         "`targetHost` defaults to `127.0.0.1`; use `localhost` only for an IPv6-bound target. Not available to a session of an app.",
       ],
@@ -78,7 +78,7 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
         {
           label: "Full descriptors, one page",
           args: { full: true, limit: 20 },
-          outcome: "Adds pid, stoppedAt, lastError, targetHost, autostart, tunnelId and credentialsFile; paged with a cursor.",
+          outcome: "Adds pid, stoppedAt, lastError, retryAt, retryAttempt, targetHost, autostart, tunnelId and credentialsFile; paged with a cursor.",
         },
       ],
       returns: "`tunnels[].id` and `.name`, accepted as `tunnelId` by the other tools.",
@@ -93,7 +93,7 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
           outcome: "Returns the full descriptor; `cloudflare-managed` adds `health` and, during a hostname swap, `hostnames`.",
         },
       ],
-      returns: "`status`, `url`, `health` ({ state: active, degraded or error, reason? }), `hostnames`.",
+      returns: "`status`, `url`, `health` ({ state: active, degraded or error, reason? }), `hostnames`, and `retryAt`/`retryAttempt` while a boot autostart retry is scheduled after a transient error.",
     },
     tunnel_login: {
       effect: "external",

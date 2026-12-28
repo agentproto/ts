@@ -52,9 +52,27 @@ import {
   type RemoteProvider,
   type TunnelHealth,
   type TunnelConnector,
-  type TunnelIdentity,
 } from "../remote-providers/types.js"
 import { createLinkGuard, parseTtlMs, type LinkGuard } from "../remote-providers/link-guard.js"
+import {
+  classifyBootStartError,
+  resolveBootRetryOptions,
+  BootRetryManager,
+  ProvisionedStartSpacer,
+  TunnelStartFailure,
+  type BootRetryOptions,
+} from "./boot-retry.js"
+import {
+  defaultAutostartForProvider,
+  hostnamesOf,
+  identityOf,
+  makeAdoptedProvider,
+  makeStubProvider,
+  normalizeHostname,
+  redactSecrets,
+  rootRequestOf,
+  withHost,
+} from "./registry-support.js"
 
 export type TunnelStatus = "starting" | "active" | "stopped" | "error"
 
@@ -88,6 +106,15 @@ export interface TunnelDescriptor {
   createdAt: string
   stoppedAt?: string
   lastError?: string
+  /**
+   * ISO time of the next scheduled autostart retry after a transient boot
+   * failure (`status` stays `"error"` while a retry is pending). Cleared
+   * when the retry succeeds, is cancelled (stop/delete/manual start/shutdown)
+   * or exhausts its attempts.
+   */
+  retryAt?: string
+  /** Consecutive failed autostart attempts so far while a retry is pending. */
+  retryAttempt?: number
   /**
    * Whether the tunnel is relaunched on daemon boot (see `restoreOnBoot`).
    * Unset defaults to the provider's `capabilities.autostart` for keyed-off
@@ -195,6 +222,9 @@ interface TunnelEntry {
   orphanIdentity?: string
   /** Credential values scrubbed from provider log lines / errors. */
   secrets?: string[]
+  /** Pending boot autostart retry timer (if any) and its identity token. */
+  bootRetry?: { timer: ReturnType<typeof setTimeout>; token: number }
+  bootRetryToken?: number
 }
 
 const PUBLIC_ACCESS_WARNING =
@@ -283,6 +313,8 @@ export interface TunnelRegistryOptions {
   readProcessInfo?: ProcessInfoReader
   /** Signal seam (tests). Defaults to `process.kill(pid, signal)`. */
   killProcess?: (pid: number, signal?: NodeJS.Signals) => void
+  /** Boot autostart retry policy (delays, attempts, provisioned spacing). */
+  bootRetry?: BootRetryOptions
 }
 
 const TUNNELS_FILE_PATH = (): string =>
@@ -315,6 +347,8 @@ export class TunnelRegistry {
   /** Per-key in-flight chain for `ensureKeyed`: two concurrent ensures of the
    *  same key must never both miss and create two tunnels. */
   private readonly keyLocks = new Map<string, Promise<unknown>>()
+  private readonly bootRetry: BootRetryManager<TunnelEntry>
+  private readonly provisionedSpacer: ProvisionedStartSpacer
 
   constructor(opts: TunnelRegistryOptions = {}) {
     this.persistPath = opts.persistPath ?? TUNNELS_FILE_PATH()
@@ -329,6 +363,14 @@ export class TunnelRegistry {
       opts.readProcessFingerprint ??
       (opts.readProcessInfo ? pid => fingerprintProcess(pid, opts.readProcessInfo) : fingerprintProcess)
     this.killProcess = opts.killProcess ?? killPid
+    const bootRetryConfig = resolveBootRetryOptions(opts.bootRetry)
+    this.bootRetry = new BootRetryManager<TunnelEntry>({
+      config: bootRetryConfig,
+      onLog: line => this.onLog?.(line),
+      onChange: () => this.schedulePersist(),
+      run: (entry, attempt, token) => this.runBootRetry(entry, attempt, token),
+    })
+    this.provisionedSpacer = new ProvisionedStartSpacer(bootRetryConfig.provisionedSpacingMs)
 
     this.loadFromDisk()
   }
@@ -607,6 +649,8 @@ export class TunnelRegistry {
     desc.status = "starting"
     delete desc.lastError
     delete desc.health
+    delete desc.retryAt
+    delete desc.retryAttempt
     entry.secrets = await this.credentialSecrets(desc)
     const redact = (line: string): string => redactSecrets(line, entry.secrets ?? [])
     this.schedulePersist()
@@ -661,6 +705,7 @@ export class TunnelRegistry {
       // own process. That is an abort, not a failure: settle as `stopped`
       // (so autostart relaunches it on the next boot) and resolve.
       if (err instanceof TunnelStartAbortedError) {
+        this.bootRetry.cancel(entry, false)
         this.markStopped(desc)
         return
       }
@@ -668,7 +713,7 @@ export class TunnelRegistry {
       desc.status = "error"
       desc.lastError = message
       this.schedulePersist()
-      throw new Error(message)
+      throw new TunnelStartFailure(message, classifyBootStartError(err))
     }
 
     // The registry was shut down while this start was still in flight
@@ -714,6 +759,8 @@ export class TunnelRegistry {
     desc.stoppedAt = new Date().toISOString()
     delete desc.pidIdentity
     delete desc.lastError
+    delete desc.retryAt
+    delete desc.retryAttempt
     this.schedulePersist()
   }
 
@@ -773,25 +820,72 @@ export class TunnelRegistry {
       this.onLog?.(
         `[tunnel] autostart: relaunching ${entry.desc.name ?? entry.desc.id} → ${entry.desc.hostname ?? "?"}`,
       )
-      try {
-        // A child that survived an abrupt daemon exit is reused in place —
-        // never spawn a duplicate cloudflared for the same tunnel.
-        entry.secrets = await this.credentialSecrets(entry.desc)
-        if (await this.adoptExistingProcess(entry)) continue
-        // loadFromDisk left a stub here; build the real provider now (async —
-        // may dynamic-import a third-party package or read creds).
-        entry.provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
-        await this.startEntry(entry)
-      } catch (err) {
-        const message = redactSecrets(
-          err instanceof Error ? err.message : String(err),
-          entry.secrets ?? [],
-        )
-        this.onLog?.(
-          `[tunnel] autostart failed for ${entry.desc.name ?? entry.desc.id}: ${message}`,
-        )
-      }
+      await this.bootStartEntry(entry, 1)
     }
+  }
+
+  /** One boot autostart attempt (initial or retry) plus retry scheduling. */
+  private async bootStartEntry(entry: TunnelEntry, attempt: number, token?: number): Promise<void> {
+    if (this.closed) return
+    if (token !== undefined && entry.bootRetryToken !== token) return
+    const active = (): boolean =>
+      !this.closed && (token === undefined || entry.bootRetryToken === token)
+    const provisioned = normalizeProviderSlug(entry.desc.provider) === CLOUDFLARE_PROVISIONED_SLUG
+    try {
+      if (provisioned) {
+        await this.provisionedSpacer.run(async () => {
+          if (!active()) return
+          await this.bootStartAttempt(entry)
+        })
+      } else {
+        await this.bootStartAttempt(entry)
+      }
+      if (active()) this.bootRetry.clear(entry, true)
+    } catch (err) {
+      if (!active()) return
+      const info =
+        err instanceof TunnelStartFailure
+          ? {
+              transient: err.transient,
+              ...(err.retryAfterMs !== undefined ? { retryAfterMs: err.retryAfterMs } : {}),
+            }
+          : classifyBootStartError(err)
+      const message = redactSecrets(
+        err instanceof Error ? err.message : String(err),
+        entry.secrets ?? [],
+      )
+      const label = entry.desc.name ?? entry.desc.id
+      this.onLog?.(`[tunnel] autostart failed for ${label}: ${message}`)
+      if (!info.transient) {
+        this.bootRetry.clear(entry, true)
+        return
+      }
+      const maxRetries = this.bootRetry.config.maxRetries
+      if (attempt > maxRetries) {
+        this.onLog?.(`[tunnel] autostart giving up for ${label} after ${maxRetries} retries: ${message}`)
+        this.bootRetry.clear(entry, true)
+        return
+      }
+      this.bootRetry.schedule(entry, attempt, info.retryAfterMs, message)
+    }
+  }
+
+  private async bootStartAttempt(entry: TunnelEntry): Promise<void> {
+    // A child that survived an abrupt daemon exit is reused in place —
+    // never spawn a duplicate cloudflared for the same tunnel.
+    entry.secrets = await this.credentialSecrets(entry.desc)
+    if (await this.adoptExistingProcess(entry)) return
+    // loadFromDisk left a stub here; build the real provider now (async —
+    // may dynamic-import a third-party package or read creds).
+    entry.provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
+    await this.startEntry(entry)
+  }
+
+  private async runBootRetry(entry: TunnelEntry, attempt: number, token: number): Promise<void> {
+    if (this.closed || entry.bootRetryToken !== token) return
+    if (!this.tunnels.has(entry.desc.id)) return
+    if (entry.desc.status !== "error") return
+    await this.bootStartEntry(entry, attempt, token)
   }
 
   /**
@@ -879,6 +973,8 @@ export class TunnelRegistry {
       throw new Error(`tunnel "${idOrName}" is already active`)
     }
     if (this.closed) throw new Error("tunnel registry is shut down")
+    // A manual start supersedes any pending boot retry.
+    this.bootRetry.cancel(entry)
     // Claim the slot before the first await so a concurrent start/restore
     // sees it as starting instead of spawning a second connector.
     entry.desc.status = "starting"
@@ -922,6 +1018,7 @@ export class TunnelRegistry {
   async stop(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
+    this.bootRetry.cancel(entry)
     this.reapOrphan(entry)
     if (entry.desc.status === "stopped") return true
 
@@ -941,6 +1038,8 @@ export class TunnelRegistry {
     entry.desc.stoppedAt = new Date().toISOString()
     delete entry.desc.health
     delete entry.desc.pidIdentity
+    delete entry.desc.retryAt
+    delete entry.desc.retryAttempt
     this.schedulePersist()
     return true
   }
@@ -956,6 +1055,7 @@ export class TunnelRegistry {
   async delete(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
+    this.bootRetry.cancel(entry)
     await this.stop(idOrName)
     const ownsRemoteState = HOSTNAME_LIST_SLUGS.has(normalizeProviderSlug(entry.desc.provider))
     let prov: RemoteProvider | null = entry.provider.destroy ? entry.provider : null
@@ -1069,6 +1169,7 @@ export class TunnelRegistry {
 
   async shutdown(): Promise<void> {
     this.closed = true
+    for (const entry of this.tunnels.values()) this.bootRetry.cancel(entry, false)
     const active = Array.from(this.tunnels.values()).filter(
       e =>
         e.desc.status === "starting" ||
@@ -1309,7 +1410,7 @@ export class TunnelRegistry {
       // would already be dead on the next boot, just sitting there as a
       // leak risk in the meantime.
       const all = Array.from(this.tunnels.values()).map(e => {
-        const { url: _url, ...rest } = e.desc
+        const { url: _url, retryAt: _retryAt, retryAttempt: _retryAttempt, ...rest } = e.desc
         return rest
       })
       // Newest first, capped to HISTORY_CAP. A keyed tunnel is live state its
@@ -1356,7 +1457,7 @@ export class TunnelRegistry {
       // Tunnels that were "starting" or "active" at last save are dead
       // now — the child process is gone. Mark them stopped (GHOST pattern).
       // Health is live state — never restore a stale probe result.
-      const { health: _health, pidIdentity, ...persisted } = desc
+      const { health: _health, pidIdentity, retryAt: _retryAt, retryAttempt: _retryAttempt, ...persisted } = desc
       const wasLive = desc.status === "starting" || desc.status === "active"
       const ghosted: TunnelDescriptor = {
         ...persisted,
@@ -1387,105 +1488,3 @@ export class TunnelRegistry {
 // ── module-level helpers ───────────────────────────────────────────
 
 const LOOPBACK_TARGETS = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"])
-
-function normalizeHostname(h: string): string {
-  return h.trim().toLowerCase().replace(/\.$/, "")
-}
-
-function hostnamesOf(desc: TunnelDescriptor): string[] {
-  if (desc.hostnames && desc.hostnames.length > 0) return [...desc.hostnames]
-  return desc.hostname ? [desc.hostname] : []
-}
-
-/**
- * Identity handed to stateful providers. The key must be stable across
- * restarts AND unique per descriptor (two descriptors may share a name
- * over time), hence `name-<id prefix>` rather than the bare name. A keyed
- * descriptor (`ensureKeyed`) uses its caller-chosen key verbatim.
- */
-function identityOf(desc: TunnelDescriptor): TunnelIdentity {
-  return {
-    key: desc.key ?? (desc.name ? `${desc.name}-${desc.id.slice(0, 8)}` : desc.id),
-    hostnames: hostnamesOf(desc),
-    ...(desc.tunnelId ? { tunnelId: desc.tunnelId } : {}),
-    ...(desc.root ? { root: desc.root } : {}),
-  }
-}
-
-/**
- * Normalized hostname root request. Only a provisioning service assigns
- * hostnames under a root it serves, so any other provider refuses one rather
- * than ignoring it silently.
- */
-function rootRequestOf(provider: TunnelProvider, root: string | undefined): string | undefined {
-  if (root === undefined) return undefined
-  const normalized = root.trim().toLowerCase().replace(/\.$/, "")
-  if (!normalized) throw new Error('tunnel "root" must be a non-empty domain (e.g. agentproto.cloud)')
-  if (normalizeProviderSlug(provider) !== CLOUDFLARE_PROVISIONED_SLUG) {
-    throw new Error(
-      `tunnel "root" is only supported by ${CLOUDFLARE_PROVISIONED_SLUG} (got provider "${provider}")`,
-    )
-  }
-  return normalized
-}
-
-function withHost(url: string, hostname: string): string {
-  try {
-    const u = new URL(url)
-    u.hostname = hostname
-    return u.toString()
-  } catch {
-    return url
-  }
-}
-
-function defaultAutostartForProvider(provider: TunnelProvider): boolean {
-  const caps = builtinProviderCapabilities(provider)
-  return caps?.autostart === true && caps.stableUrl !== false
-}
-
-function makeStubProvider(): RemoteProvider {
-  return {
-    id: "stub",
-    async start() {
-      throw new Error("stub provider: cannot start a ghost tunnel entry")
-    },
-    async stop() {
-      // no-op — nothing to kill
-    },
-  }
-}
-
-
-
-function redactSecrets(line: string, secrets: readonly string[]): string {
-  let out = line
-  for (const secret of secrets) {
-    if (secret && out.includes(secret)) out = out.split(secret).join("[redacted]")
-  }
-  return out
-}
-
-/** Provider shell for an adopted connector process: never spawns, stops by verified pid. */
-function makeAdoptedProvider(
-  pid: number,
-  owns: () => boolean,
-  kill: (pid: number, signal?: NodeJS.Signals) => void,
-): RemoteProvider {
-  return {
-    id: "adopted",
-    async start() {
-      throw new Error("adopted connector process is already running")
-    },
-    async stop() {
-      // Re-verify right before signalling: the pid may have died and been
-      // reused since adoption.
-      if (!owns()) return
-      try {
-        kill(pid, "SIGTERM")
-      } catch {
-        // already gone — nothing to stop
-      }
-    },
-  }
-}

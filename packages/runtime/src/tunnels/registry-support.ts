@@ -1,0 +1,112 @@
+/**
+ * Module-level helpers shared by TunnelRegistry. Kept out of `registry.ts`
+ * so the registry file stays under the runtime line cap.
+ */
+
+import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
+import {
+  builtinProviderCapabilities,
+  normalizeProviderSlug,
+} from "../remote-providers/registry.js"
+import type { RemoteProvider, TunnelIdentity } from "../remote-providers/types.js"
+import type { TunnelDescriptor, TunnelProvider } from "./registry.js"
+
+export function normalizeHostname(h: string): string {
+  return h.trim().toLowerCase().replace(/\.$/, "")
+}
+
+export function hostnamesOf(desc: TunnelDescriptor): string[] {
+  if (desc.hostnames && desc.hostnames.length > 0) return [...desc.hostnames]
+  return desc.hostname ? [desc.hostname] : []
+}
+
+/**
+ * Identity handed to stateful providers. The key must be stable across
+ * restarts AND unique per descriptor (two descriptors may share a name
+ * over time), hence `name-<id prefix>` rather than the bare name. A keyed
+ * descriptor (`ensureKeyed`) uses its caller-chosen key verbatim.
+ */
+export function identityOf(desc: TunnelDescriptor): TunnelIdentity {
+  return {
+    key: desc.key ?? (desc.name ? `${desc.name}-${desc.id.slice(0, 8)}` : desc.id),
+    hostnames: hostnamesOf(desc),
+    ...(desc.tunnelId ? { tunnelId: desc.tunnelId } : {}),
+    ...(desc.root ? { root: desc.root } : {}),
+  }
+}
+
+/**
+ * Normalized hostname root request. Only a provisioning service assigns
+ * hostnames under a root it serves, so any other provider refuses one rather
+ * than ignoring it silently.
+ */
+export function rootRequestOf(provider: TunnelProvider, root: string | undefined): string | undefined {
+  if (root === undefined) return undefined
+  const normalized = root.trim().toLowerCase().replace(/\.$/, "")
+  if (!normalized) throw new Error('tunnel "root" must be a non-empty domain (e.g. agentproto.cloud)')
+  if (normalizeProviderSlug(provider) !== CLOUDFLARE_PROVISIONED_SLUG) {
+    throw new Error(
+      `tunnel "root" is only supported by ${CLOUDFLARE_PROVISIONED_SLUG} (got provider "${provider}")`,
+    )
+  }
+  return normalized
+}
+
+export function withHost(url: string, hostname: string): string {
+  try {
+    const u = new URL(url)
+    u.hostname = hostname
+    return u.toString()
+  } catch {
+    return url
+  }
+}
+
+export function defaultAutostartForProvider(provider: TunnelProvider): boolean {
+  const caps = builtinProviderCapabilities(provider)
+  return caps?.autostart === true && caps.stableUrl !== false
+}
+
+export function makeStubProvider(): RemoteProvider {
+  return {
+    id: "stub",
+    async start() {
+      throw new Error("stub provider: cannot start a ghost tunnel entry")
+    },
+    async stop() {
+      // no-op — nothing to kill
+    },
+  }
+}
+
+export function redactSecrets(line: string, secrets: readonly string[]): string {
+  let out = line
+  for (const secret of secrets) {
+    if (secret && out.includes(secret)) out = out.split(secret).join("[redacted]")
+  }
+  return out
+}
+
+/** Provider shell for an adopted connector process: never spawns, stops by verified pid. */
+export function makeAdoptedProvider(
+  pid: number,
+  owns: () => boolean,
+  kill: (pid: number, signal?: NodeJS.Signals) => void,
+): RemoteProvider {
+  return {
+    id: "adopted",
+    async start() {
+      throw new Error("adopted connector process is already running")
+    },
+    async stop() {
+      // Re-verify right before signalling: the pid may have died and been
+      // reused since adoption.
+      if (!owns()) return
+      try {
+        kill(pid, "SIGTERM")
+      } catch {
+        // already gone — nothing to stop
+      }
+    },
+  }
+}

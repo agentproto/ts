@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { OidcDeviceClient, type OidcSession, type OidcSessionStore } from "../oidc-device.js"
 import {
+  ProvisionerError,
   cloudflareProvisionedTunnelProvider,
   fileSessionStore,
 } from "../cloudflare-provisioned.js"
@@ -413,6 +414,40 @@ describe("cloudflareProvisionedTunnelProvider", () => {
         tunnel: { key: "k", hostnames: [] },
       }),
     ).rejects.toThrow(/402.*no active tunnel plan.*subscribe at https:\/\/pay\.example\.com\/c\/1/)
+    expect(requests).toHaveLength(0)
+  })
+
+  it("429 surfaces Retry-After as retryAfterMs on ProvisionerError", async () => {
+    const requests: SpawnRequest[] = []
+    const fetchImpl: FetchLike = async () => ({
+      status: 429,
+      ok: false,
+      headers: { get: (name: string) => (name.toLowerCase() === "retry-after" ? "7" : null) },
+      json: async () => ({ error: "rate_limited", message: "too many requests" }),
+      text: async () => "",
+    })
+    const provider = cloudflareProvisionedTunnelProvider(
+      { provisionerUrl: PROVISIONER, apiKey: "sk-test" },
+      {
+        fetch: fetchImpl,
+        spawner: req => {
+          requests.push(req)
+          return new FakeProc()
+        },
+        healthIntervalMs: 0,
+        publicDns: false,
+      },
+    )
+    const err = (await provider
+      .start({
+        target: { host: "127.0.0.1", port: 8081 },
+        workspace: "/x",
+        tunnel: { key: "k", hostnames: [] },
+      })
+      .catch((e: unknown) => e)) as ProvisionerError
+    expect(err).toBeInstanceOf(ProvisionerError)
+    expect(err.status).toBe(429)
+    expect(err.retryAfterMs).toBe(7000)
     expect(requests).toHaveLength(0)
   })
 

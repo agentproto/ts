@@ -729,6 +729,9 @@ async function runStatus(args: readonly string[]): Promise<number> {
         `access   ${desc.access ?? "private"}\n` +
         (desc.expiresAt ? `expires  ${desc.expiresAt}\n` : "") +
         `status   ${desc.status}\n` +
+        (desc.retryAt
+          ? `retry    scheduled at ${desc.retryAt}${desc.retryAttempt ? ` (attempt ${desc.retryAttempt})` : ""}\n`
+          : "") +
         (desc.health
           ? `health   ${desc.health.state}${desc.health.reason ? ` (${desc.health.reason})` : ""}\n`
           : "") +
