@@ -509,7 +509,21 @@ export class TunnelRegistry {
     this.tunnels.set(id, entry)
     this.schedulePersist()
 
-    await this.startEntry(entry)
+    try {
+      await this.startEntry(entry)
+    } catch (err) {
+      // A create that never came up leaves no ghost descriptor behind:
+      // cancel any retry bookkeeping, forget the entry and persist again.
+      this.advanceGeneration(entry)
+      this.bootRetry.cancel(entry, false)
+      if (this.tunnels.get(id) === entry) this.tunnels.delete(id)
+      if (this.persistTimer !== null) {
+        clearTimeout(this.persistTimer)
+        this.persistTimer = null
+      }
+      this.persistNow()
+      throw err
+    }
     return { ...desc }
   }
 

@@ -15,10 +15,17 @@ vi.mock("../commands/_daemon-helpers.js", async importOriginal => {
   }
 })
 
+vi.mock("../commands/_tunnel-binary.js", async importOriginal => {
+  const orig = await importOriginal<typeof import("../commands/_tunnel-binary.js")>()
+  return { ...orig, cloudflaredOnPath: vi.fn(() => true) }
+})
+
 const helpers = await import("../commands/_daemon-helpers.js")
 const discoverDaemon = vi.mocked(helpers.discoverDaemon)
 const httpPostJson = vi.mocked(helpers.httpPostJson)
 const printNoDaemonError = vi.mocked(helpers.printNoDaemonError)
+const binary = await import("../commands/_tunnel-binary.js")
+const cloudflaredOnPath = vi.mocked(binary.cloudflaredOnPath)
 
 const descriptor = {
   id: "tun_abc12345",
@@ -50,6 +57,7 @@ describe("agentproto tunnel start", () => {
     ]
     discoverDaemon.mockResolvedValue({ found: { url: "http://127.0.0.1:18790", token: "tok" }, stale: [] })
     httpPostJson.mockResolvedValue(descriptor)
+    cloudflaredOnPath.mockReturnValue(true)
   })
 
   afterEach(() => {
@@ -127,5 +135,27 @@ describe("agentproto tunnel start", () => {
       { targetPort: 4000, provider: "cloudflare-provisioned", autostart: false },
       "tok",
     )
+  })
+
+  it("create fails before POSTing when cloudflared is missing locally, with install hints", async () => {
+    cloudflaredOnPath.mockReturnValue(false)
+    const code = await runTunnel(["create", "--port", "4000"])
+    expect(code).toBe(1)
+    expect(httpPostJson).not.toHaveBeenCalled()
+    expect(err.join("")).toContain("cloudflared not found on PATH")
+    expect(err.join("")).toContain("brew install cloudflared")
+    expect(err.join("")).toContain("github.com/cloudflare/cloudflared/releases")
+  })
+
+  it("create surfaces a daemon create failure message without the raw JSON envelope", async () => {
+    httpPostJson.mockRejectedValue(
+      new Error(
+        'HTTP 500: {"error":"create_failed","message":"cloudflared not found on PATH. Install it first: brew install cloudflared"}',
+      ),
+    )
+    const code = await runTunnel(["create", "--port", "4000"])
+    expect(code).toBe(1)
+    expect(err.join("")).toContain("cloudflared not found on PATH")
+    expect(err.join("")).toContain("(create_failed, HTTP 500)")
   })
 })
