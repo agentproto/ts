@@ -31,7 +31,7 @@ import type { AgentSessionLike, AgentStreamEvent, SandboxDetachRecord, SandboxRe
 import { DEFAULT_CHECKPOINT_DEADLINE_MS, DEFAULT_CHECKPOINT_INTERVAL_MS, DISK_GUARD_MIN_FREE_FRACTION,   DISK_GUARD_PROBE_TIMEOUT_MS, buildDiskFreeCommand, diskFreeFraction, isFullyDelivered, parseDiskFree, rescueWarranted, type SandboxCheckpointerRunOpts, type SandboxDeliveryRecord } from "./delivery.js"
 import { buildWorktreeRemoveCommand } from "./workspace-remote.js"
 import { recordSandboxReap, recordSandboxState, recordSessionDetach } from "./ledger.js"
-import { isSandboxRetained, observeSandboxState } from "./retention.js"
+import { isSandboxRetained, observeSandboxState, watchdogLiveness } from "./retention.js"
 import type { BoxLoginRefreshOutcome } from "../accounts/box-login-bridge.js"
 
 /** `session_monitor`'s max accepted long-poll window (`orchestration-tools.ts`). */
@@ -1307,7 +1307,7 @@ export function createSandboxAgentSessionProxy(
       probing = true
       void (async () => {
         try {
-          const liveness = await probe().catch((): BoxLiveness => "inconclusive")
+          const liveness = await watchdogLiveness(host.probe, probe)
           if (closed || deadError) return
           if (liveness === "alive") {
             failures = 0

@@ -6,7 +6,7 @@
 ---
 
 Keep provider-paused sandboxes when their daemons become unreachable. The
-watchdog checks provider state before releasing a box.
+watchdog checks provider state before probing the box daemon or releasing it, so a paused box is neither woken by health probes (traffic-triggered resume) nor treated as dead.
 
 Add durable retention for E2B sandboxes with `sandbox.config.retain: true`.
 Retained boxes pause during session teardown and garbage collection and have

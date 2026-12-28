@@ -56,3 +56,21 @@ export async function releaseSandboxAfterFailure(
     recordSandboxState(host.sandboxId, "stopped")
   }
 }
+
+/**
+ * Decide one watchdog probe without waking a sleeping box: ask the provider
+ * control plane first. A paused box (or a provider that cannot answer) counts
+ * as alive and gets NO daemon traffic; a gone box is dead; only a running box
+ * is probed over its daemon URL.
+ */
+export async function watchdogLiveness(
+  providerProbe: (() => Promise<SandboxProbeResult>) | undefined,
+  daemonProbe: () => Promise<"alive" | "dead" | "unresponsive" | "inconclusive">,
+): Promise<"alive" | "dead" | "unresponsive" | "inconclusive"> {
+  if (providerProbe) {
+    const state = await observeSandboxState(providerProbe)
+    if (state === "paused" || state === "unknown") return "alive"
+    if (state === "gone") return "dead"
+  }
+  return daemonProbe().catch((): "inconclusive" => "inconclusive")
+}
