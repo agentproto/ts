@@ -33,6 +33,14 @@ describe("rules page", () => {
     expect(all(doc, "[data-slot=never-file] li").map(li => li.textContent)).toEqual(RULES.never_file)
   })
 
+  it("numbers each family once: the ordered list numbers it, the heading does not repeat it", async () => {
+    const { doc } = mount(base({ "mailtriage.rules.get": () => ok(RULES) }), "/rules")
+    await settle()
+    const list = doc.querySelector("[data-slot=families]")!
+    expect(list.tagName).toBe("OL")
+    expect(all(doc, "[data-family] > b").map(h => h.textContent)).toEqual(["Newsletters", "Alerts", "Receipts"])
+  })
+
   it("says the 7-day count is not measured, and offers no form", async () => {
     const { doc } = mount(base({ "mailtriage.rules.get": () => ok(RULES) }), "/rules")
     await settle()

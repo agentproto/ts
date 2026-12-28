@@ -34,7 +34,8 @@ function banner(kind: string, title: StringKey, body: StringKey, action: string)
 function totalsTable(totals: Record<(typeof PERIODS)[number], Counters>): string {
   const head = PERIODS.map(p => `<th scope="col">${escapeHtml(t(`history.period.${p}` as StringKey))}</th>`).join("")
   const rows = COUNTER_KEYS.map(key => {
-    const cells = PERIODS.map(p => `<td data-counter="${key}" data-period="${p}">${value(totals[p][key])}</td>`).join("")
+    // Each figure carries its period: the phone layout stacks the row and hides the header.
+    const cells = PERIODS.map(p => `<td data-counter="${key}" data-period="${p}" data-label="${escapeHtml(t(`history.period.${p}` as StringKey))}">${value(totals[p][key])}</td>`).join("")
     return `<tr><th scope="row">${escapeHtml(t(`history.counter.${key}` as StringKey))}</th>${cells}</tr>`
   })
   return `<table class="as-table" data-slot="totals"><caption>${escapeHtml(t("history.totals.title"))}</caption><thead><tr><td></td>${head}</tr></thead><tbody>${rows.join("")}</tbody></table>`
