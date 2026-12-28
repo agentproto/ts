@@ -8,7 +8,7 @@ vi.mock("../commands/_daemon-helpers.js", () => ({
   describeDaemonError: (message: string) => message,
 }))
 
-vi.mock("../lib/setup-prompts.js", () => ({ promptString: vi.fn() }))
+vi.mock("../lib/setup-prompts.js", () => ({ promptString: vi.fn(), promptBoolean: vi.fn() }))
 
 const helpers = await import("../commands/_daemon-helpers.js")
 const prompts = await import("../lib/setup-prompts.js")
@@ -19,6 +19,7 @@ const httpGetJson = vi.mocked(helpers.httpGetJson)
 const httpPostJson = vi.mocked(helpers.httpPostJson)
 const printNoDaemonError = vi.mocked(helpers.printNoDaemonError)
 const promptString = vi.mocked(prompts.promptString)
+const promptBoolean = vi.mocked(prompts.promptBoolean)
 
 describe("agentproto reach", () => {
   let out: string[]
@@ -110,6 +111,88 @@ describe("agentproto reach", () => {
     expect(text).toContain("Test card answered: confirm")
     expect(text).toContain("Connection rc_1 saved.")
     expect(out.join("") + err.join("")).not.toContain("secret-bot-token")
+  })
+
+  it("asks about plaintext storage with default no and generates no code when declined", async () => {
+    setTTY(true, true)
+    promptString.mockResolvedValue("secret-bot-token")
+    httpPostJson.mockRejectedValueOnce(
+      new Error('HTTP 409: {"error":"plaintext_storage_required","message":"plaintext storage must be accepted"}'),
+    )
+    promptBoolean.mockResolvedValue(false)
+    const code = await runReach(["connect", "telegram"])
+    expect(code).toBe(1)
+    expect(promptBoolean).toHaveBeenCalledWith(expect.stringContaining("unencrypted"), false)
+    expect(httpPostJson).toHaveBeenCalledTimes(1)
+    expect(out.join("")).not.toContain("pairing code")
+    expect(err.join("")).toContain("plaintext storage declined")
+  })
+
+  it("retries with explicit plaintext consent after the terminal answer, or with the dedicated flag", async () => {
+    setTTY(true, true)
+    promptString.mockResolvedValue("secret-bot-token")
+    const initial = {
+      id: "abc.1234",
+      kind: "telegram",
+      pairingCode: "654321",
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      bot: { id: "42" },
+    }
+    httpPostJson
+      .mockRejectedValueOnce(
+        new Error('HTTP 409: {"error":"plaintext_storage_required","message":"plaintext storage must be accepted"}'),
+      )
+      .mockResolvedValueOnce(initial)
+    promptBoolean.mockResolvedValue(true)
+    httpGetJson.mockResolvedValue({
+      id: "abc.1234",
+      status: "completed",
+      connectionId: "rc_1",
+      test: { state: "answered", answer: "confirm" },
+    })
+    expect(await runReach(["connect", "telegram"])).toBe(0)
+    expect(promptBoolean).toHaveBeenCalledWith(expect.stringContaining("unencrypted"), false)
+    expect(httpPostJson).toHaveBeenNthCalledWith(
+      2,
+      "http://127.0.0.1:18790/reach/connect",
+      { kind: "telegram", proof: "secret-bot-token", acceptPlaintextStorage: true },
+      "tok",
+      expect.objectContaining({ signal: expect.anything() }),
+    )
+
+    out.length = 0
+    err.length = 0
+    httpPostJson.mockReset().mockResolvedValue(initial)
+    httpGetJson.mockReset().mockResolvedValue({
+      id: "abc.1234",
+      status: "completed",
+      connectionId: "rc_1",
+      test: { state: "answered", answer: "confirm" },
+    })
+    promptBoolean.mockReset()
+    expect(await runReach(["connect", "telegram", "--accept-plaintext-storage"])).toBe(0)
+    expect(promptBoolean).not.toHaveBeenCalled()
+    expect(httpPostJson).toHaveBeenCalledWith(
+      "http://127.0.0.1:18790/reach/connect",
+      { kind: "telegram", proof: "secret-bot-token", acceptPlaintextStorage: true },
+      "tok",
+      expect.objectContaining({ signal: expect.anything() }),
+    )
+  })
+
+  it("tells the user to rerun the command for a new code after bind_locked", async () => {
+    setTTY(true, true)
+    promptString.mockResolvedValue("secret-bot-token")
+    httpPostJson.mockResolvedValue({
+      id: "abc.1234",
+      kind: "telegram",
+      pairingCode: "654321",
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      bot: { id: "42" },
+    })
+    httpGetJson.mockResolvedValue({ id: "abc.1234", status: "failed", error: "bind_locked" })
+    expect(await runReach(["connect", "telegram"])).toBe(1)
+    expect(err.join("")).toContain("run the command again to get a new code")
   })
 
   it("reports a daemon restart while waiting for the connect progress", async () => {

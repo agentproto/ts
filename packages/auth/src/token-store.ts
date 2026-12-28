@@ -128,19 +128,30 @@ export async function assertKeychainHolds(service: string, account: string, toke
   throw new Error("agentproto auth: the macOS Keychain did not keep the value that was written")
 }
 
+export interface WriteKeychainTokenOptions {
+  /** Default true. On macOS, a value that does not fit `security -i` stdin
+   *  falls back to an argument; false refuses that write instead. */
+  allowArgumentFallback?: boolean
+}
+
 /** Write a token to the platform key store (upsert). On macOS it goes to
  *  `security` on stdin, so it stays out of the process list; one too long for
- *  that (about 4,000 characters) still goes as an argument. Throws unless the
- *  entry then holds the token. */
+ *  that (about 4,000 characters) still goes as an argument unless
+ *  `allowArgumentFallback` is false, in which case the write is refused.
+ *  Throws unless the entry then holds the token. */
 export async function writeKeychainToken(
   service: string,
   account: string,
   token: string,
+  opts: WriteKeychainTokenOptions = {},
 ): Promise<void> {
   if (process.platform === "win32") return writeDpapiToken(service, account, token)
   if (process.platform === "linux") return writeLinuxToken(service, account, token)
   assertKeychainSupported()
   const line = securityAddLine(service, account, token)
+  if (line === undefined && opts.allowArgumentFallback === false) {
+    throw new Error("agentproto auth: the credential cannot be passed to the macOS Keychain on stdin; refusing to put it in a command argument")
+  }
   if (line !== undefined) await runSecurityWrite(["-i"], `${line}\n`)
   else await runSecurityWrite(["add-generic-password", "-U", "-s", service, "-a", account, "-w", token, "-D", "agentproto auth token"])
   await assertKeychainHolds(service, account, token)

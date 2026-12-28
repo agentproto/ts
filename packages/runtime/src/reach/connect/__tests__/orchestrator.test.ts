@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import type {
   ConnectDescriptor,
   ConnectPollRequest,
@@ -18,6 +18,7 @@ import {
 import type { ReachSecretRef, ReachSecretStore } from "../secrets.js"
 import {
   createFileReachConnectionStore,
+  ReachStoreLockedError,
   type ReachConnectionRecord,
   type ReachConnectionStore,
   type ReachStagingEntry,
@@ -26,18 +27,24 @@ import {
 interface FakeProvider {
   descriptor: ConnectDescriptor
   queue: ConnectUpdate[]
+  dequeued: ConnectUpdate[]
   pollCalls: ConnectPollRequest[]
-  cards: Array<{ chatId: string; testId: string }>
+  verifyCalls: number
+  cards: Array<{ chatId: string; testId: string; messageId: string }>
   acks: Array<{ callbackId: string; text: string }>
   sendCardFailure?: { error: "send_failed"; retryable?: boolean }
   pollFailure?: { error: "poll_conflict" | "network_error" | "proof_refused"; retryable?: boolean }
   verifyFailure?: { error: "proof_refused" | "network_error" | "webhook_active"; retryable?: boolean }
+  pollGate?: Promise<void>
+  onPollEntered?: () => void
 }
 
 function fakeProvider(kind = "fake"): FakeProvider {
   const provider: FakeProvider = {
     queue: [],
+    dequeued: [],
     pollCalls: [],
+    verifyCalls: 0,
     cards: [],
     acks: [],
     descriptor: {} as ConnectDescriptor,
@@ -47,6 +54,7 @@ function fakeProvider(kind = "fake"): FakeProvider {
     kind,
     proofPrompt: "fake credential",
     async verify() {
+      provider.verifyCalls += 1
       if (provider.verifyFailure) return { ok: false, ...provider.verifyFailure }
       return { ok: true, identity: { botId: "bot-1", username: "fake_bot", name: "Fake Bot" } }
     },
@@ -55,8 +63,11 @@ function fakeProvider(kind = "fake"): FakeProvider {
     },
     async poll(request): Promise<ConnectPollResult> {
       provider.pollCalls.push(request)
+      provider.onPollEntered?.()
+      if (provider.pollGate) await provider.pollGate
       if (provider.pollFailure) return { ok: false, ...provider.pollFailure }
       const updates = provider.queue.splice(0)
+      if (updates.length > 0) provider.dequeued.push(...updates)
       if (updates.length === 0) {
         await new Promise<void>(resolve => {
           if (request.signal?.aborted) return resolve()
@@ -81,8 +92,9 @@ function fakeProvider(kind = "fake"): FakeProvider {
     testCard: {
       async send(request) {
         if (provider.sendCardFailure) return { ok: false, ...provider.sendCardFailure }
-        provider.cards.push({ chatId: request.chatId, testId: request.testId })
-        return { ok: true, messageId: String(100 + provider.cards.length) }
+        const messageId = "101"
+        provider.cards.push({ chatId: request.chatId, testId: request.testId, messageId })
+        return { ok: true, messageId }
       },
       parseCallback(data) {
         const m = /^fake:test:([0-9a-f]{8,64}):(confirm|dismiss)$/.exec(data)
@@ -102,6 +114,7 @@ interface FakeSecrets extends ReachSecretStore {
   deleted: ReachSecretRef[]
   failWrite: boolean
   failRead: boolean
+  failDelete: boolean
   backendId: string
 }
 
@@ -113,6 +126,7 @@ function fakeSecrets(): FakeSecrets {
     deleted,
     failWrite: false,
     failRead: false,
+    failDelete: false,
     backendId: "fake-keychain",
     async backend() {
       return {
@@ -132,6 +146,7 @@ function fakeSecrets(): FakeSecrets {
       return typeof value === "string" && value !== "" ? { ok: true, value } : { ok: false, error: "secret_unreadable" }
     },
     async delete(ref) {
+      if (store.failDelete) throw new Error("delete refused")
       deleted.push(ref)
       values.delete(`${ref.service}:${ref.account}`)
     },
@@ -149,8 +164,11 @@ interface Harness {
   logs: unknown[]
 }
 
-function makeHarness(over: Partial<ReachConnectOrchestratorOptions> & { generation?: string } = {}): Harness {
-  const dir = mkdtempSync(join(tmpdir(), "reach-connect-test-"))
+function makeHarness(
+  over: Partial<ReachConnectOrchestratorOptions> & { generation?: string; dir?: string } = {},
+): Harness {
+  const { generation, dir: sharedDir, ...orchestratorOver } = over
+  const dir = sharedDir ?? mkdtempSync(join(tmpdir(), "reach-connect-test-"))
   const provider = fakeProvider()
   const secrets = (over.secrets as FakeSecrets | undefined) ?? fakeSecrets()
   const store = over.store ?? createFileReachConnectionStore({ dir })
@@ -168,7 +186,8 @@ function makeHarness(over: Partial<ReachConnectOrchestratorOptions> & { generati
     onError: err => {
       logs.push(err)
     },
-    ...over,
+    ...(generation !== undefined ? { generation } : {}),
+    ...orchestratorOver,
   })
   return { orchestrator, provider, secrets, store, dir, clock, logs }
 }
@@ -197,7 +216,14 @@ function messageUpdate(updateId: number, senderId: string, text: string, chatTyp
   }
 }
 
-function callbackUpdate(updateId: number, senderId: string, testId: string, answer = "confirm", chatId = senderId): ConnectUpdate {
+function callbackUpdate(
+  updateId: number,
+  senderId: string,
+  testId: string,
+  answer = "confirm",
+  chatId = senderId,
+  messageId = "101",
+): ConnectUpdate {
   return {
     updateId: String(updateId),
     nextCursor: String(updateId + 1),
@@ -207,6 +233,7 @@ function callbackUpdate(updateId: number, senderId: string, testId: string, answ
       chatId,
       chatType: "private",
       senderId,
+      messageId,
       data: `fake:test:${testId}:${answer}`,
     },
   }
@@ -219,9 +246,9 @@ function track(h: Harness): Harness {
   return h
 }
 
-afterEach(() => {
+afterEach(async () => {
   for (const h of harnesses) {
-    h.orchestrator.stop()
+    await h.orchestrator.stop().catch(() => undefined)
     rmSync(h.dir, { recursive: true, force: true })
   }
   harnesses = []
@@ -237,7 +264,6 @@ describe("reach connect orchestrator", () => {
     expect(started.connect.id).toContain(".")
     expect(started.connect.bot).toEqual({ id: "bot-1", username: "fake_bot", name: "Fake Bot" })
     expect(started.connect.storage).toEqual({ id: "fake-keychain", label: "Fake Keychain", osEncrypted: true })
-    // The token is not in metadata.
     const progressBefore = await h.orchestrator.getProgress(started.connect.id)
     expect(JSON.stringify(progressBefore)).not.toContain(started.connect.pairingCode)
     expect(JSON.stringify(progressBefore)).not.toContain("secret-proof")
@@ -256,7 +282,7 @@ describe("reach connect orchestrator", () => {
       },
     })
     h.provider.queue.push(messageUpdate(10, "s1", "000000"))
-    h.provider.queue.push(messageUpdate(11, "s2", code, "group")) // group messages never pair
+    h.provider.queue.push(messageUpdate(11, "s2", code, "group"))
     await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.pairing?.attemptsUsed === 1)
     expect(h.provider.cards).toHaveLength(0)
 
@@ -296,6 +322,31 @@ describe("reach connect orchestrator", () => {
     })
   })
 
+  it("requires explicit plaintext storage acceptance before generating a code on the unencrypted backend", async () => {
+    const h = track(makeHarness())
+    h.secrets.backendId = "linux-file"
+    await h.orchestrator.start()
+    const refused = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
+    expect(refused).toEqual({ ok: false, error: "plaintext_storage_required" })
+    expect(h.provider.verifyCalls).toBe(0)
+    expect(h.secrets.values.size).toBe(0)
+
+    const accepted = await h.orchestrator.connect({
+      kind: "fake",
+      proof: "secret-proof",
+      acceptPlaintextStorage: true,
+    })
+    if (!accepted.ok) throw new Error("connect failed")
+    expect(accepted.connect.storage).toEqual({
+      id: "linux-file",
+      label: "0600 file (no OS-level encryption)",
+      osEncrypted: false,
+    })
+    h.provider.queue.push(messageUpdate(1, "s", accepted.connect.pairingCode))
+    await until(async () => (await h.orchestrator.getProgress(accepted.connect.id))?.status === "paired")
+    expect([...h.secrets.values.values()]).toEqual(["secret-proof"])
+  })
+
   it("counts wrong eligible codes globally across senders and locks on the fifth, leaving no connection", async () => {
     const h = track(makeHarness())
     await h.orchestrator.start()
@@ -306,7 +357,7 @@ describe("reach connect orchestrator", () => {
     h.provider.queue.push(messageUpdate(2, "b", wrong))
     h.provider.queue.push(messageUpdate(3, "c", wrong))
     h.provider.queue.push(messageUpdate(4, "d", wrong))
-    h.provider.queue.push(messageUpdate(5, "e", "hello")) // not a code: does not count
+    h.provider.queue.push(messageUpdate(5, "e", "hello"))
     await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.pairing?.attemptsUsed === 4)
     h.provider.queue.push(messageUpdate(6, "f", wrong))
     await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "failed")
@@ -315,15 +366,16 @@ describe("reach connect orchestrator", () => {
     expect(h.secrets.values.size).toBe(0)
     expect(await h.store.loadConnections()).toEqual([])
     const again = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
-    expect(again.ok).toBe(true) // the pending reservation was released
-    h.orchestrator.stop()
+    expect(again.ok).toBe(true)
+    await h.orchestrator.stop()
   })
 
-  it("expires a pending pairing after ten minutes and erases its code", async () => {
+  it("expires a pending pairing after ten minutes, keeps its public result and stops its reader", async () => {
     const h = track(makeHarness())
     await h.orchestrator.start()
     const started = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
     if (!started.ok) throw new Error("connect failed")
+    await until(async () => h.provider.pollCalls.length >= 1)
     h.clock.t += 10 * 60_000
     const expired = await h.orchestrator.getProgress(started.connect.id)
     expect(expired?.status).toBe("failed")
@@ -331,6 +383,11 @@ describe("reach connect orchestrator", () => {
     expect(JSON.stringify(expired)).not.toContain(started.connect.pairingCode)
     expect(await h.store.loadConnections()).toEqual([])
     expect(h.secrets.values.size).toBe(0)
+    await until(async () => h.provider.pollCalls.every(call => call.signal?.aborted === true))
+    const callsAfterExpiry = h.provider.pollCalls.length
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(h.provider.pollCalls.length).toBe(callsAfterExpiry)
+    expect((await h.orchestrator.getProgress(started.connect.id))?.error).toBe("expired")
   })
 
   it("accepts one answer, ignores duplicate updates and rejects a replayed callback", async () => {
@@ -352,7 +409,7 @@ describe("reach connect orchestrator", () => {
     expect(listed[0]?.lastTest).toMatchObject({ status: "completed", answer: "confirm" })
   })
 
-  it("rejects a callback from a foreign sender or chat, bound to the active card, chat and sender", async () => {
+  it("rejects a callback from a foreign sender or chat, or without the card message id", async () => {
     const h = track(makeHarness())
     await h.orchestrator.start()
     const started = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
@@ -362,23 +419,78 @@ describe("reach connect orchestrator", () => {
     const testId = h.provider.cards[0]!.testId
     h.provider.queue.push(callbackUpdate(2, "owner", testId, "confirm", "other-chat"))
     h.provider.queue.push(callbackUpdate(3, "intruder", testId, "dismiss"))
-    await until(async () => h.provider.acks.filter(a => a.text === "Not authorised.").length === 2)
+    h.provider.queue.push({
+      updateId: "4",
+      nextCursor: "5",
+      event: {
+        kind: "callback",
+        callbackId: "cb-4",
+        chatId: "owner",
+        chatType: "private",
+        senderId: "owner",
+        messageId: "",
+        data: `fake:test:${testId}:confirm`,
+      },
+    })
+    await until(async () => h.provider.acks.filter(a => a.text === "Not authorised.").length === 3)
     const still = await h.orchestrator.getProgress(started.connect.id)
     expect(still?.test?.state).toBe("waiting")
-    h.provider.queue.push(callbackUpdate(4, "owner", testId, "confirm"))
+    h.provider.queue.push(callbackUpdate(5, "owner", testId, "confirm"))
     await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "completed")
     expect((await h.orchestrator.getProgress(started.connect.id))?.test).toMatchObject({ answer: "confirm" })
   })
 
-  it("rolls back a partial secret or store failure and reconciles interrupted staging on startup", async () => {
+  it("persists the answer and cursor before announcing the test result", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-persist-"))
+    const realStore = createFileReachConnectionStore({ dir })
+    let failSave = false
+    const failing: ReachConnectionStore = {
+      loadConnections: () => realStore.loadConnections(),
+      saveConnections: async connections => {
+        if (failSave) throw new Error("disk full")
+        await realStore.saveConnections(connections)
+      },
+      readStaging: () => realStore.readStaging(),
+      writeStaging: entry => realStore.writeStaging(entry),
+      clearStaging: () => realStore.clearStaging(),
+      acquireLock: owner => realStore.acquireLock(owner),
+      releaseLock: owner => realStore.releaseLock(owner),
+    }
+    const h = track(makeHarness({ store: failing }))
+    try {
+      await h.orchestrator.start()
+      const started = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
+      if (!started.ok) throw new Error("connect failed")
+      h.provider.queue.push(messageUpdate(1, "s", started.connect.pairingCode))
+      await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "paired")
+      const testId = h.provider.cards[0]!.testId
+      failSave = true
+      h.provider.queue.push(callbackUpdate(2, "s", testId, "confirm"))
+      await until(async () => h.provider.dequeued.some(update => update.updateId === "2"))
+      await new Promise(resolve => setTimeout(resolve, 80))
+      expect(h.provider.acks.some(a => a.text === "Test recorded.")).toBe(false)
+      expect((await h.orchestrator.getProgress(started.connect.id))?.test?.state).toBe("waiting")
+      expect(JSON.stringify(await realStore.loadConnections())).not.toContain('"answer":"confirm"')
+      failSave = false
+      h.provider.queue.push(callbackUpdate(2, "s", testId, "confirm"))
+      await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "completed")
+      expect(h.provider.acks.at(-1)?.text).toBe("Test recorded.")
+      expect((await realStore.loadConnections())[0]?.lastTest).toMatchObject({ answer: "confirm" })
+    } finally {
+      await h.orchestrator.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("rolls back partial secret or store failure, keeps pending staging, and retries orphan deletion on restart", async () => {
     const h = track(makeHarness())
     await h.orchestrator.start()
-    const started = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
-    if (!started.ok) throw new Error("connect failed")
+    const first = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
+    if (!first.ok) throw new Error("connect failed")
     h.secrets.failWrite = true
-    h.provider.queue.push(messageUpdate(1, "s", started.connect.pairingCode))
-    await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "failed")
-    expect((await h.orchestrator.getProgress(started.connect.id))?.error).toBe("secret_write_failed")
+    h.provider.queue.push(messageUpdate(1, "s", first.connect.pairingCode))
+    await until(async () => (await h.orchestrator.getProgress(first.connect.id))?.status === "failed")
+    expect((await h.orchestrator.getProgress(first.connect.id))?.error).toBe("secret_write_failed")
     expect(await h.store.loadConnections()).toEqual([])
     expect(await h.store.readStaging()).toBeUndefined()
     h.secrets.failWrite = false
@@ -393,31 +505,288 @@ describe("reach connect orchestrator", () => {
       readStaging: () => h.store.readStaging(),
       writeStaging: entry => h.store.writeStaging(entry),
       clearStaging: () => h.store.clearStaging(),
+      acquireLock: owner => h.store.acquireLock(owner),
+      releaseLock: owner => h.store.releaseLock(owner),
     }
-    const h2 = track(makeHarness({ store: failingStore }))
+    await h.orchestrator.stop()
+    const h2 = track(makeHarness({ store: failingStore, secrets: h.secrets, dir: h.dir }))
     await h2.orchestrator.start()
     const started2 = await h2.orchestrator.connect({ kind: "fake", proof: "secret-proof-2" })
     if (!started2.ok) throw new Error("connect failed")
+    h.secrets.failDelete = true
     h2.provider.queue.push(messageUpdate(1, "s", started2.connect.pairingCode))
     await until(async () => (await h2.orchestrator.getProgress(started2.connect.id))?.status === "failed")
     expect((await h2.orchestrator.getProgress(started2.connect.id))?.error).toBe("store_failed")
-    expect(h2.secrets.values.size).toBe(0)
-    expect(h2.secrets.deleted.length).toBeGreaterThan(0)
-    expect(await h2.store.readStaging()).toBeUndefined()
-
-    // Interrupted staging: a secret written for a connection that was never published.
+    expect(await h2.store.readStaging()).toBeDefined()
+    expect([...h.secrets.values.values()]).toContain("secret-proof-2")
+    const blocked = await h2.orchestrator.connect({ kind: "fake", proof: "secret-proof-3" })
+    expect(blocked).toEqual({ ok: false, error: "storage_cleanup_pending" })
+    await h2.orchestrator.stop()
     failSave = false
+
+    h.secrets.failDelete = false
+    const h3 = track(makeHarness({ store: h.store, secrets: h.secrets, dir: h.dir }))
+    await h3.orchestrator.start()
+    expect([...h.secrets.values.values()]).not.toContain("secret-proof-2")
+    expect(await h.store.readStaging()).toBeUndefined()
+    await h3.orchestrator.stop()
+
+    // Interrupted staging with no connection is cleaned up on startup.
+    const h4 = track(makeHarness())
     const staging: ReachStagingEntry = {
       connectionId: "rc_interrupted",
       secretRef: { service: "agentproto-reach", account: "fake:bot-9" },
-      createdAt: new Date(h.clock.t).toISOString(),
+      createdAt: new Date(h4.clock.t).toISOString(),
     }
-    await h.store.writeStaging(staging)
-    h.secrets.values.set("agentproto-reach:fake:bot-9", "orphan-secret")
-    const h3 = track(makeHarness({ store: h.store, secrets: h.secrets }))
-    await h3.orchestrator.start()
-    expect(h3.secrets.values.has("agentproto-reach:fake:bot-9")).toBe(false)
-    expect(await h.store.readStaging()).toBeUndefined()
+    await h4.store.writeStaging(staging)
+    h4.secrets.values.set("agentproto-reach:fake:bot-9", "orphan-secret")
+    const h5 = track(makeHarness({ store: h4.store, secrets: h4.secrets, dir: h4.dir }))
+    await h4.orchestrator.stop()
+    await h5.orchestrator.start()
+    expect(h5.secrets.values.has("agentproto-reach:fake:bot-9")).toBe(false)
+    expect(await h4.store.readStaging()).toBeUndefined()
+  })
+
+  it("suspends on an unreadable index without overwriting or deleting, then reloads and keeps existing connections", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-unreadable-"))
+    const store = createFileReachConnectionStore({ dir })
+    const secrets = fakeSecrets()
+    const recordA: ReachConnectionRecord = {
+      version: 1,
+      id: "rc_existing_a",
+      kind: "fake",
+      botId: "bot-A",
+      username: "bot_a",
+      chatId: "chat-a",
+      senderId: "sender-a",
+      secretRef: { service: "agentproto-reach", account: "fake:bot-A" },
+      createdAt: new Date(1_700_000_000_000).toISOString(),
+      cursor: "50",
+      lastTest: { testId: "aaaa1111", status: "completed", answer: "confirm" },
+    }
+    await store.saveConnections([recordA])
+    secrets.values.set("agentproto-reach:fake:bot-A", "secret-a")
+    const before = readFileSync(join(dir, "connections.json"), "utf8")
+    let failLoad = true
+    const flaky: ReachConnectionStore = {
+      loadConnections: async () => {
+        if (failLoad) throw Object.assign(new Error("permission denied"), { code: "EACCES" })
+        return store.loadConnections()
+      },
+      saveConnections: connections => store.saveConnections(connections),
+      readStaging: () => store.readStaging(),
+      writeStaging: entry => store.writeStaging(entry),
+      clearStaging: () => store.clearStaging(),
+      acquireLock: owner => store.acquireLock(owner),
+      releaseLock: owner => store.releaseLock(owner),
+    }
+    const provider = fakeProvider()
+    const basePoll = provider.descriptor.poll
+    provider.descriptor.poll = async request => {
+      if (request.proof !== "proof-b") {
+        provider.pollCalls.push(request)
+        await new Promise(resolve => setTimeout(resolve, 10))
+        return { ok: true, updates: [] }
+      }
+      return basePoll(request)
+    }
+    const orchestrator = createReachConnectOrchestrator({
+      descriptors: new Map([["fake", provider.descriptor]]),
+      store: flaky,
+      secrets,
+      now: () => 1_700_000_000_000,
+      verifyRetryDelaysMs: [1],
+      pollRetryDelaysMs: [5],
+      sendRetryDelaysMs: [1],
+      pollTimeoutMs: 25,
+      onError: () => undefined,
+    })
+    try {
+      await orchestrator.start()
+      const blocked = await orchestrator.connect({ kind: "fake", proof: "proof-b" })
+      expect(blocked).toEqual({ ok: false, error: "store_failed" })
+      expect(readFileSync(join(dir, "connections.json"), "utf8")).toBe(before)
+      expect([...secrets.values.keys()]).toEqual(["agentproto-reach:fake:bot-A"])
+      expect(await store.readStaging()).toBeUndefined()
+
+      failLoad = false
+      const started = await orchestrator.connect({ kind: "fake", proof: "proof-b" })
+      if (!started.ok) throw new Error("connect failed")
+      provider.queue.push(messageUpdate(1, "b", started.connect.pairingCode))
+      await until(async () => (await orchestrator.getProgress(started.connect.id))?.status === "paired")
+      const listed = await orchestrator.listConnections()
+      expect(listed.map(c => c.id)).toContain("rc_existing_a")
+      expect(listed).toHaveLength(2)
+      const reloaded = await store.loadConnections()
+      expect(reloaded.map(c => c.id)).toContain("rc_existing_a")
+      expect(reloaded).toHaveLength(2)
+    } finally {
+      await orchestrator.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("does not reconcile or clear staging while the index is unreadable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-unreadable-staging-"))
+    const store = createFileReachConnectionStore({ dir })
+    const secrets = fakeSecrets()
+    const recordA: ReachConnectionRecord = {
+      version: 1,
+      id: "rc_a",
+      kind: "fake",
+      botId: "bot-A",
+      chatId: "a",
+      senderId: "a",
+      secretRef: { service: "agentproto-reach", account: "fake:bot-A" },
+      createdAt: new Date(1_700_000_000_000).toISOString(),
+    }
+    await store.saveConnections([recordA])
+    await store.writeStaging({
+      connectionId: "rc_a",
+      secretRef: { service: "agentproto-reach", account: "fake:bot-A" },
+      createdAt: new Date(1_700_000_000_000).toISOString(),
+    })
+    secrets.values.set("agentproto-reach:fake:bot-A", "secret-a")
+    let failLoad = true
+    const flaky: ReachConnectionStore = {
+      loadConnections: async () => {
+        if (failLoad) throw Object.assign(new Error("permission denied"), { code: "EACCES" })
+        return store.loadConnections()
+      },
+      saveConnections: connections => store.saveConnections(connections),
+      readStaging: () => store.readStaging(),
+      writeStaging: entry => store.writeStaging(entry),
+      clearStaging: () => store.clearStaging(),
+      acquireLock: owner => store.acquireLock(owner),
+      releaseLock: owner => store.releaseLock(owner),
+    }
+    const provider = fakeProvider()
+    const orchestrator = createReachConnectOrchestrator({
+      descriptors: new Map([["fake", provider.descriptor]]),
+      store: flaky,
+      secrets,
+      onError: () => undefined,
+    })
+    try {
+      await orchestrator.start()
+      expect(secrets.values.get("agentproto-reach:fake:bot-A")).toBe("secret-a")
+      expect(await store.readStaging()).toBeDefined()
+      failLoad = false
+      const listed = await orchestrator.listConnections()
+      expect(listed.map(c => c.id)).toEqual(["rc_a"])
+      expect(secrets.values.get("agentproto-reach:fake:bot-A")).toBe("secret-a")
+      expect(await store.readStaging()).toBeUndefined()
+    } finally {
+      await orchestrator.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("locks the store to one instance, refuses a second one clearly, and reclaims a stale lock", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reach-connect-lock-"))
+    const storeA = createFileReachConnectionStore({ dir })
+    const storeB = createFileReachConnectionStore({ dir })
+    const providerA = fakeProvider()
+    const providerB = fakeProvider()
+    const make = (store: ReachConnectionStore, provider: FakeProvider) =>
+      createReachConnectOrchestrator({
+        descriptors: new Map([["fake", provider.descriptor]]),
+        store,
+        secrets: fakeSecrets(),
+        onError: () => undefined,
+      })
+    const a = make(storeA, providerA)
+    const b = make(storeB, providerB)
+    try {
+      await a.start()
+      await expect(b.start()).rejects.toBeInstanceOf(ReachStoreLockedError)
+      await expect(b.start()).rejects.toThrow(/locked by another instance/)
+      const refused = await b.connect({ kind: "fake", proof: "proof-b" })
+      expect(refused).toEqual({ ok: false, error: "store_locked" })
+      await a.stop()
+
+      await b.start()
+      await b.stop()
+      writeFileSync(
+        join(dir, "lock.json"),
+        JSON.stringify({ pid: 999999, owner: "dead", startedAt: new Date().toISOString() }),
+        { mode: 0o600 },
+      )
+      chmodSync(join(dir, "lock.json"), 0o600)
+      const c = make(storeB, fakeProvider())
+      await c.start()
+      const lock = JSON.parse(readFileSync(join(dir, "lock.json"), "utf8")) as { pid: number; owner: string }
+      expect(lock.pid).toBe(process.pid)
+      expect(lock.owner).not.toBe("dead")
+      await c.stop()
+      expect(() => statSync(join(dir, "lock.json"))).toThrow()
+    } finally {
+      await a.stop().catch(() => undefined)
+      await b.stop().catch(() => undefined)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses queued update processing after stop", async () => {
+    const h = track(makeHarness())
+    await h.orchestrator.start()
+    const started = await h.orchestrator.connect({ kind: "fake", proof: "secret-proof" })
+    if (!started.ok) throw new Error("connect failed")
+    h.provider.queue.push(messageUpdate(1, "s", started.connect.pairingCode))
+    await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "paired")
+    const connectionId = (await h.orchestrator.listConnections())[0]!.id
+    const testId = h.provider.cards[0]!.testId
+
+    let releasePoll!: () => void
+    h.provider.pollGate = new Promise<void>(resolve => {
+      releasePoll = resolve
+    })
+    let pollEntered!: () => void
+    const inPoll = new Promise<void>(resolve => {
+      pollEntered = resolve
+    })
+    h.provider.onPollEntered = () => {
+      h.provider.onPollEntered = undefined
+      pollEntered()
+    }
+    await inPoll
+
+    let releaseRead!: () => void
+    const gate = new Promise<void>(resolve => {
+      releaseRead = resolve
+    })
+    let readBlocked!: () => void
+    const blocked = new Promise<void>(resolve => {
+      readBlocked = resolve
+    })
+    let first = true
+    const realRead = h.secrets.read.bind(h.secrets)
+    h.secrets.read = async ref => {
+      if (first) {
+        first = false
+        readBlocked()
+        await gate
+      }
+      return realRead(ref)
+    }
+    try {
+      const testStart = h.orchestrator.startTest(connectionId)
+      await blocked
+      h.provider.queue.push(callbackUpdate(2, "s", testId, "confirm"))
+      releasePoll()
+      await until(async () => h.provider.dequeued.some(update => update.updateId === "2"))
+      await new Promise(resolve => setTimeout(resolve, 15))
+      const stopping = h.orchestrator.stop()
+      releaseRead()
+      expect(await testStart).toEqual({ ok: false, error: "cancelled" })
+      await stopping
+      expect(h.provider.acks.some(a => a.text === "Test recorded.")).toBe(false)
+      const file = join(h.dir, "connections.json")
+      expect(JSON.stringify(JSON.parse(readFileSync(file, "utf8")))).not.toContain('"answer":"confirm"')
+    } finally {
+      releasePoll()
+      releaseRead()
+    }
   })
 
   it("reports an unreadable saved secret, refuses unsupported storage and drops the code on restart", async () => {
@@ -432,15 +801,14 @@ describe("reach connect orchestrator", () => {
     await until(async () => (await h.orchestrator.getProgress(started.connect.id))?.status === "completed")
     const connectionId = (await h.orchestrator.listConnections())[0]!.id
 
-    // Restart: old progress ids report daemon_restarted, saved cursor resumes,
-    // a stale callback is rejected cleanly and the last result is preserved.
-    h.orchestrator.stop()
+    await h.orchestrator.stop()
     const restarted = track(
       makeHarness({
         store: h.store,
         secrets: h.secrets,
         pollTimeoutMs: 25,
         generation: "abcdef12",
+        dir: h.dir,
       }),
     )
     await restarted.orchestrator.start()
@@ -455,7 +823,6 @@ describe("reach connect orchestrator", () => {
     expect(restarted.provider.acks.at(-1)?.text).toBe("Already answered.")
     expect((await restarted.orchestrator.listConnections())[0]?.lastTest).toMatchObject({ answer: "confirm" })
 
-    // A new test card works after restart, reading the stored secret.
     const testStart = await restarted.orchestrator.startTest(connectionId)
     if (!testStart.ok) throw new Error("startTest failed")
     expect(restarted.provider.cards).toHaveLength(1)

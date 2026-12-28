@@ -114,7 +114,8 @@ function eventOfUpdate(raw: Record<string, unknown>): ConnectEvent {
       typeof callbackId === "string" &&
       typeof callback.data === "string" &&
       (typeof chatId === "number" || typeof chatId === "string") &&
-      (typeof senderId === "number" || typeof senderId === "string")
+      (typeof senderId === "number" || typeof senderId === "string") &&
+      typeof message?.message_id === "number"
     ) {
       return {
         kind: "callback",
@@ -122,7 +123,7 @@ function eventOfUpdate(raw: Record<string, unknown>): ConnectEvent {
         chatId: String(chatId),
         chatType: chatTypeOf(chat?.type),
         senderId: String(senderId),
-        ...(typeof message?.message_id === "number" ? { messageId: String(message.message_id) } : {}),
+        messageId: String(message.message_id),
         data: callback.data,
       }
     }
@@ -194,6 +195,7 @@ export function createTelegramConnectDescriptor(opts: TelegramConnectDescriptorO
             ],
           },
         },
+        request.signal,
       )
       if (!result.ok) {
         return { ok: false, error: result.error, ...(result.retryable ? { retryable: true } : {}) }
@@ -201,18 +203,24 @@ export function createTelegramConnectDescriptor(opts: TelegramConnectDescriptorO
       const messageId = isRecord(result.result) && typeof result.result.message_id === "number"
         ? String(result.result.message_id)
         : undefined
-      return { ok: true, ...(messageId !== undefined ? { messageId } : {}) }
+      if (messageId === undefined) return { ok: false, error: "send_failed" }
+      return { ok: true, messageId }
     },
     parseCallback(data: string): ConnectTestAnswer | undefined {
       const m = TEST_CALLBACK_RE.exec(data)
       if (!m) return undefined
       return { testId: m[1] as string, answer: m[2] as string }
     },
-    async acknowledge(request: { proof: string; callbackId: string; text: string }): Promise<void> {
-      await call(request.proof, "answerCallbackQuery", {
-        callback_query_id: request.callbackId,
-        text: request.text,
-      })
+    async acknowledge(request: { proof: string; callbackId: string; text: string; signal?: AbortSignal }): Promise<void> {
+      await call(
+        request.proof,
+        "answerCallbackQuery",
+        {
+          callback_query_id: request.callbackId,
+          text: request.text,
+        },
+        request.signal,
+      )
     },
   }
 

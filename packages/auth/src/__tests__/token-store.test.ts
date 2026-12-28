@@ -134,6 +134,31 @@ describe("writeKeychainToken", () => {
     expect(stdin).toBe("")
   })
 
+  it("passes a real-length Telegram bot token on stdin, and refuses the argument fallback when disabled", async () => {
+    const telegramToken = `123456789:${"A".repeat(35)}`
+    const line = securityAddLine("agentproto-reach", "telegram:42", telegramToken)
+    expect(line).toBeDefined()
+    expect(line!.length).toBeLessThan(4094)
+    expect(splitLine(line!).slice(-1)).toEqual([telegramToken])
+
+    mockSecurity(telegramToken)
+    await writeKeychainToken("agentproto-reach", "telegram:42", telegramToken, {
+      allowArgumentFallback: false,
+    })
+    expect(execFileMock.mock.calls[0]?.slice(0, 2)).toEqual(["security", ["-i"]])
+    expect(JSON.stringify(execFileMock.mock.calls.map(c => c[1]))).not.toContain(telegramToken)
+    expect(stdin).toContain(telegramToken)
+
+    execFileMock.mockClear()
+    const overlong = `123456789:${"A".repeat(5000)}`
+    await expect(
+      writeKeychainToken("agentproto-reach", "telegram:42", overlong, {
+        allowArgumentFallback: false,
+      }),
+    ).rejects.toThrow(/command argument/)
+    expect(execFileMock).not.toHaveBeenCalled()
+  })
+
   it("fails when security exits 0 but the entry does not hold the value", async () => {
     for (const held of ["", "previous-secret"]) {
       mockSecurity(held)

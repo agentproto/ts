@@ -6020,7 +6020,7 @@ export async function createGateway(
     secrets: createKeychainReachSecretStore(),
     onError: err => console.warn(`reach connect: ${err instanceof Error ? err.message : String(err)}`),
   })
-  await reachConnect.start()
+  await reachConnect.start().catch(err => console.warn(`reach connect: ${err instanceof Error ? err.message : String(err)}`))
 
   // E99: one `[heap]` line every few minutes (AGENTPROTO_HEAP_LOG_INTERVAL_MS,
   // 0 = off) with heapUsed/rss, the floor after the last major GC, live
@@ -6935,7 +6935,7 @@ export async function createGateway(
       // Stop the llm-endpoint proxy child (if running) before HTTP tears down.
       await llmEndpoint?.shutdown()
       await remote.shutdown()
-      reachConnect.stop()
+      await reachConnect.stop()
       await http.stop()
     },
   }

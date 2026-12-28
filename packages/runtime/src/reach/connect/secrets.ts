@@ -30,8 +30,11 @@ export type ReachSecretReadResult =
 
 export interface ReachSecretStore {
   backend(): Promise<SecretBackendInfo>
+  /** Resolves only when the value is stored (or the write was refused). */
   write(ref: ReachSecretRef, value: string): Promise<void>
   read(ref: ReachSecretRef): Promise<ReachSecretReadResult>
+  /** Resolves only when the secret is confirmed deleted or absent; throws
+   *  otherwise so a pending staging entry is kept and retried. */
   delete(ref: ReachSecretRef): Promise<void>
 }
 
@@ -45,7 +48,9 @@ export function createKeychainReachSecretStore(): ReachSecretStore {
     async write(ref, value) {
       const backend = await activeSecretBackend()
       if (backend.id === "unsupported") throw new Error("storage_unsupported")
-      await writeKeychainToken(ref.service, ref.account, value)
+      // A Reach bot token must never fall back to a command argument: on
+      // macOS a value that does not fit the stdin line is refused.
+      await writeKeychainToken(ref.service, ref.account, value, { allowArgumentFallback: false })
     },
     async read(ref) {
       const backend = await activeSecretBackend()
@@ -60,7 +65,7 @@ export function createKeychainReachSecretStore(): ReachSecretStore {
     },
     async delete(ref) {
       const backend = await activeSecretBackend()
-      if (backend.id === "unsupported") return
+      if (backend.id === "unsupported") throw new Error("storage_unsupported")
       await deleteKeychainToken(ref.service, ref.account)
     },
   }

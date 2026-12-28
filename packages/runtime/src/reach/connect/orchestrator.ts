@@ -4,11 +4,13 @@
  * connections.
  *
  * Pairing keeps its six-digit code in memory only. Only the initiating call
- * gets the code; progress reads never return it, or a token. Processing and
- * binding are serialized, the first sender of the valid code wins, five wrong
- * eligible codes destroy the pending pairing, and the code is erased on
- * consumption, expiry or lockout. A successful pairing writes the secret
- * first (through a staging entry), publishes the connection, then sends the
+ * gets the code; progress reads never return it, or a token. The secret lives
+ * only on the running poller job, never on a progress session, and is cleared
+ * when the job ends. Processing and binding are serialized, the first sender
+ * of the valid code wins, five wrong eligible codes destroy the pending
+ * pairing, and the code is erased on consumption, expiry or lockout. A
+ * successful pairing writes the secret first (through a staging entry that is
+ * kept until cleanup is confirmed), publishes the connection, then sends the
  * test card. Restart drops in-progress pairings and tests (progress ids carry
  * the daemon generation) and resumes saved connections from their cursor.
  */
@@ -19,13 +21,20 @@ import type {
   ConnectErrorCode,
   ConnectIdentity,
   ConnectMessageEvent,
+  ConnectTestAnswer,
   ConnectUpdate,
   ConnectVerifyResult,
 } from "@agentproto/reach"
 import { CONNECT_CONTRACT_VERSION } from "@agentproto/reach"
 
 import { reachSecretRef, type ReachSecretReadResult, type ReachSecretRef, type ReachSecretStore } from "./secrets.js"
-import type { ReachConnectionRecord, ReachConnectionStore, ReachTestResult } from "./store.js"
+import {
+  ReachStoreLockedError,
+  type ReachConnectionRecord,
+  type ReachConnectionStore,
+  type ReachStagingEntry,
+  type ReachTestResult,
+} from "./store.js"
 
 export const PAIRING_TTL_MS = 10 * 60_000
 export const TEST_TTL_MS = 10 * 60_000
@@ -36,6 +45,7 @@ const DEFAULT_SEND_RETRY_DELAYS_MS = [250, 1000] as const
 const DEFAULT_POLL_TIMEOUT_MS = 20_000
 const MAX_RECENT_UPDATE_IDS = 32
 const MAX_PROCESSED_IDS = 256
+const MAX_RETAINED_SESSIONS = 200
 
 export interface ReachConnectOrchestratorOptions {
   descriptors: ReadonlyMap<string, ConnectDescriptor> | readonly ConnectDescriptor[]
@@ -115,8 +125,8 @@ export type ReachStartTestResult =
 export interface ReachConnectOrchestrator {
   readonly generation: string
   start(): Promise<void>
-  stop(): void
-  connect(input: { kind: string; proof: string }): Promise<ReachConnectStartResult>
+  stop(): Promise<void>
+  connect(input: { kind: string; proof: string; acceptPlaintextStorage?: boolean }): Promise<ReachConnectStartResult>
   getProgress(id: string): Promise<ReachConnectProgress | undefined>
   listConnections(): Promise<ReachConnectionStatus[]>
   startTest(connectionId: string): Promise<ReachStartTestResult>
@@ -127,7 +137,6 @@ interface ConnectSession {
   id: string
   kind: string
   descriptor: ConnectDescriptor
-  proof: string
   bot: ConnectIdentity
   botKey: string
   code?: string
@@ -139,7 +148,6 @@ interface ConnectSession {
   pairedAt?: number
   connectionId?: string
   test?: { testId: string; state: "waiting" | "answered" | "failed"; answer?: string; answeredAt?: number; error?: ConnectErrorCode }
-  poller?: PollerJob
 }
 
 interface TestSession {
@@ -163,7 +171,8 @@ interface ActiveTest {
   connectionId: string
   chatId: string
   senderId: string
-  messageId?: string
+  /** Required: a click must name this exact card message. */
+  messageId: string
   progressId: string
   startedAt: number
   expiresAt: number
@@ -189,6 +198,8 @@ interface RuntimeReception {
   error?: ConnectErrorCode
 }
 
+type ReadyResult = { ok: true } | { ok: false; error: ConnectErrorCode }
+
 function constantTimeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a, "utf8")
   const bb = Buffer.from(b, "utf8")
@@ -207,11 +218,6 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener("abort", done, { once: true })
   })
-}
-
-function plainDelay(ms: number): Promise<void> {
-  if (ms <= 0) return Promise.resolve()
-  return new Promise(resolve => setTimeout(resolve, ms))
 }
 
 function botView(bot: ConnectIdentity): { id: string; username?: string; name?: string } {
@@ -241,6 +247,23 @@ export function createReachConnectOrchestrator(
   const pollRetryDelays = opts.pollRetryDelaysMs ?? DEFAULT_POLL_RETRY_DELAYS_MS
   const sendRetryDelays = opts.sendRetryDelaysMs ?? DEFAULT_SEND_RETRY_DELAYS_MS
   const onError = opts.onError ?? (() => {})
+
+  const owner = randomBytes(8).toString("hex")
+  const stopController = new AbortController()
+  let stopping = false
+  let stopPromise: Promise<void> | undefined
+  let lockHeld = false
+  let ready = false
+  let stagingPending = false
+  let initialStart: Promise<void> | undefined
+
+  const sessions = new Map<string, AnySession>()
+  const connections: ReachConnectionRecord[] = []
+  const pollers = new Map<string, PollerJob>()
+  const pendingBots = new Set<string>()
+  const activeTests = new Map<string, ActiveTest>()
+  const receptions = new Map<string, RuntimeReception>()
+
   // Provider, store and secret errors may carry a URL or value: only the
   // error's class name reaches the log sink, never its message.
   const report = (err: unknown): void => {
@@ -255,13 +278,6 @@ export function createReachConnectOrchestrator(
     }
   }
 
-  const sessions = new Map<string, AnySession>()
-  const connections: ReachConnectionRecord[] = []
-  const pollers = new Map<string, PollerJob>()
-  const pendingBots = new Set<string>()
-  const activeTests = new Map<string, ActiveTest>()
-  const receptions = new Map<string, RuntimeReception>()
-
   let chain: Promise<void> = Promise.resolve()
   function serialize<T>(fn: () => Promise<T> | T): Promise<T> {
     const next = chain.then(fn, fn)
@@ -269,41 +285,130 @@ export function createReachConnectOrchestrator(
     return next
   }
 
-  let startPromise: Promise<void> | undefined
+  function pruneSessions(): void {
+    if (sessions.size <= MAX_RETAINED_SESSIONS) return
+    for (const [id, session] of sessions) {
+      if (sessions.size <= MAX_RETAINED_SESSIONS) break
+      const terminal = session.status === "failed" || session.status === "completed"
+      if (terminal) sessions.delete(id)
+    }
+  }
+
+  async function cleanupStagingEntry(entry: ReachStagingEntry): Promise<void> {
+    try {
+      await secrets.delete(entry.secretRef)
+      await store.clearStaging()
+      stagingPending = false
+    } catch (err) {
+      report(err)
+      stagingPending = true
+    }
+  }
+
+  async function loadStateLocked(): Promise<void> {
+    // Read both files first: an unreadable index or staging journal suspends
+    // everything, before any delete, clear or connection change.
+    const loaded = await store.loadConnections()
+    const staging = await store.readStaging()
+    connections.length = 0
+    connections.push(...loaded)
+    if (staging) {
+      if (loaded.some(c => c.id === staging.connectionId)) {
+        try {
+          await store.clearStaging()
+          stagingPending = false
+        } catch (err) {
+          report(err)
+          stagingPending = true
+        }
+      } else {
+        await cleanupStagingEntry(staging)
+      }
+    } else {
+      stagingPending = false
+    }
+    for (const conn of connections) {
+      const botKey = `${conn.kind}:${conn.botId}`
+      if (pollers.has(botKey)) continue
+      const read = await readSecret(conn.secretRef)
+      if (!read.ok) continue
+      spawnConnectionPoller(conn, read.value)
+    }
+  }
+
+  /** Retry a pending staging cleanup; false while the entry cannot be retired. */
+  async function settleStagingLocked(): Promise<boolean> {
+    let staging: ReachStagingEntry | undefined
+    try {
+      staging = await store.readStaging()
+    } catch (err) {
+      report(err)
+      return false
+    }
+    if (!staging) {
+      stagingPending = false
+      return true
+    }
+    if (connections.some(c => c.id === staging.connectionId)) {
+      try {
+        await store.clearStaging()
+        stagingPending = false
+        return true
+      } catch (err) {
+        report(err)
+        stagingPending = true
+        return false
+      }
+    }
+    await cleanupStagingEntry(staging)
+    return !stagingPending
+  }
+
   function ensureStarted(): Promise<void> {
-    if (!startPromise) {
-      startPromise = serialize(async () => {
-        let staging = await store.readStaging().catch(err => {
-          report(err)
-          return undefined
-        })
-        if (staging) {
-          const loaded = await store.loadConnections().catch(err => {
-            report(err)
-            return []
+    if (stopping) return Promise.reject(new Error("cancelled"))
+    if (!initialStart) {
+      initialStart = (async () => {
+        await store.acquireLock(owner)
+        lockHeld = true
+        try {
+          await serialize(async () => {
+            if (stopping) return
+            await loadStateLocked()
+            ready = true
           })
-          if (loaded.some(c => c.id === staging!.connectionId)) {
-            await store.clearStaging().catch(err => report(err))
-          } else {
-            await secrets.delete(staging.secretRef).catch(err => report(err))
-            await store.clearStaging().catch(err => report(err))
-          }
-          staging = undefined
-        }
-        const loaded = await store.loadConnections().catch(err => {
+        } catch (err) {
+          // Unreadable metadata: stay suspended, never touch the files.
           report(err)
-          return []
-        })
-        connections.length = 0
-        connections.push(...loaded)
-        for (const conn of connections) {
-          const read = await readSecret(conn.secretRef)
-          if (!read.ok || typeof read.value !== "string") continue
-          spawnConnectionPoller(conn, read.value)
+          ready = false
         }
+      })().catch(err => {
+        initialStart = undefined
+        throw err
       })
     }
-    return startPromise
+    return initialStart
+  }
+
+  async function ensureReady(): Promise<ReadyResult> {
+    if (stopping) return { ok: false, error: "cancelled" }
+    try {
+      await ensureStarted()
+    } catch (err) {
+      report(err)
+      return { ok: false, error: err instanceof ReachStoreLockedError ? "store_locked" : "store_failed" }
+    }
+    if (ready) return { ok: true }
+    try {
+      await serialize(async () => {
+        if (stopping || ready) return
+        await loadStateLocked()
+        ready = true
+      })
+    } catch (err) {
+      report(err)
+    }
+    if (stopping) return { ok: false, error: "cancelled" }
+    return ready ? { ok: true } : { ok: false, error: "store_failed" }
   }
 
   function newProgressId(): string {
@@ -346,9 +451,12 @@ export function createReachConnectOrchestrator(
 
   function spawnPoller(job: PollerJob): PollerJob {
     pollers.set(job.botKey, job)
-    job.done = runPoller(job).catch(err => report(err)).finally(() => {
-      if (pollers.get(job.botKey) === job) pollers.delete(job.botKey)
-    })
+    job.done = runPoller(job)
+      .catch(err => report(err))
+      .finally(() => {
+        job.proof = ""
+        if (pollers.get(job.botKey) === job) pollers.delete(job.botKey)
+      })
     return job
   }
 
@@ -359,20 +467,27 @@ export function createReachConnectOrchestrator(
   async function sendTestCard(
     descriptor: ConnectDescriptor,
     request: { proof: string; chatId: string; testId: string },
-  ): Promise<{ ok: true; messageId?: string } | { ok: false; error: ConnectErrorCode }> {
+  ): Promise<{ ok: true; messageId: string } | { ok: false; error: ConnectErrorCode }> {
     for (let attempt = 0; ; attempt++) {
+      if (stopping) return { ok: false, error: "cancelled" }
       let result: Awaited<ReturnType<ConnectDescriptor["testCard"]["send"]>>
       try {
-        result = await descriptor.testCard.send(request)
+        result = await descriptor.testCard.send({ ...request, signal: stopController.signal })
       } catch (err) {
+        if (stopping) return { ok: false, error: "cancelled" }
         report(err)
         result = { ok: false, error: "send_failed", retryable: true }
       }
-      if (result.ok) return result
-      if (!result.retryable || attempt >= sendRetryDelays.length) {
+      if (result.ok) {
+        if (typeof result.messageId !== "string" || result.messageId === "") {
+          return { ok: false, error: "send_failed" }
+        }
+        return { ok: true, messageId: result.messageId }
+      }
+      if (!result.retryable || attempt >= sendRetryDelays.length || stopping) {
         return { ok: false, error: result.error }
       }
-      await plainDelay(sendRetryDelays[attempt] ?? 1000)
+      await abortableDelay(sendRetryDelays[attempt] ?? 1000, stopController.signal)
     }
   }
 
@@ -383,10 +498,21 @@ export function createReachConnectOrchestrator(
     text: string,
   ): Promise<void> {
     try {
-      await descriptor.testCard.acknowledge({ proof, callbackId, text })
+      await descriptor.testCard.acknowledge({
+        proof,
+        callbackId,
+        text,
+        signal: stopController.signal,
+      })
     } catch (err) {
       report(err)
     }
+  }
+
+  function abortPairingPoller(session: ConnectSession): void {
+    if (session.connectionId) return
+    const job = pollers.get(session.botKey)
+    if (job && !job.connectionId && job.pairingSessionId === session.id) job.abort.abort()
   }
 
   function failConnectSession(session: ConnectSession, error: ConnectErrorCode): void {
@@ -394,14 +520,14 @@ export function createReachConnectOrchestrator(
     session.status = "failed"
     session.error = error
     pendingBots.delete(session.botKey)
-    if (session.connectionId && session.type === "connect") {
+    if (session.connectionId) {
       const active = activeTests.get(session.connectionId)
       if (active && active.progressId === session.id) activeTests.delete(session.connectionId)
       if (session.test && session.test.state === "waiting") {
         session.test = { ...session.test, state: "failed", error }
       }
     } else {
-      session.poller?.abort.abort()
+      abortPairingPoller(session)
     }
   }
 
@@ -432,12 +558,25 @@ export function createReachConnectOrchestrator(
     }
   }
 
-  async function persistConnectionCursor(job: PollerJob, conn: ReachConnectionRecord, update: ConnectUpdate): Promise<void> {
-    conn.cursor = update.nextCursor
-    const ids = [...(conn.recentUpdateIds ?? [])]
+  async function persistConnectionRecord(job: PollerJob, update: ConnectUpdate, next: ReachConnectionRecord): Promise<void> {
+    const index = connections.findIndex(c => c.id === next.id)
+    if (index < 0) throw new Error("connection gone")
+    const previous = connections[index]!
+    const ids = [...(next.recentUpdateIds ?? [])]
     if (!ids.includes(update.updateId)) ids.push(update.updateId)
-    conn.recentUpdateIds = ids.slice(-MAX_RECENT_UPDATE_IDS)
-    await store.saveConnections(connections)
+    const updated: ReachConnectionRecord = {
+      ...next,
+      cursor: update.nextCursor,
+      recentUpdateIds: ids.slice(-MAX_RECENT_UPDATE_IDS),
+    }
+    connections[index] = updated
+    try {
+      await store.saveConnections(connections)
+    } catch (err) {
+      connections[index] = previous
+      throw err
+    }
+    markProcessed(job, update.updateId)
     job.cursor = update.nextCursor
   }
 
@@ -448,9 +587,14 @@ export function createReachConnectOrchestrator(
     update: ConnectUpdate,
   ): Promise<void> {
     session.code = undefined
+    if (await store.readStaging().catch(() => ({ pending: true as const }))) {
+      failConnectSession(session, "storage_cleanup_pending")
+      return
+    }
     const connectionId = `rc_${randomBytes(12).toString("hex")}`
     const secretRef: ReachSecretRef = reachSecretRef(session.kind, session.bot.botId)
     const createdAt = new Date(now()).toISOString()
+    const staging: ReachStagingEntry = { connectionId, secretRef, createdAt }
     const record: ReachConnectionRecord = {
       version: 1,
       id: connectionId,
@@ -466,18 +610,18 @@ export function createReachConnectOrchestrator(
       recentUpdateIds: [update.updateId],
     }
     try {
-      await store.writeStaging({ connectionId, secretRef, createdAt })
+      await store.writeStaging(staging)
+      stagingPending = true
     } catch (err) {
       report(err)
       failConnectSession(session, "store_failed")
       return
     }
     try {
-      await secrets.write(secretRef, session.proof)
+      await secrets.write(secretRef, job.proof)
     } catch (err) {
       report(err)
-      await secrets.delete(secretRef).catch(err => report(err))
-      await store.clearStaging().catch(err => report(err))
+      await cleanupStagingEntry(staging)
       failConnectSession(session, "secret_write_failed")
       return
     }
@@ -487,14 +631,20 @@ export function createReachConnectOrchestrator(
     } catch (err) {
       report(err)
       connections.pop()
-      await secrets.delete(secretRef).catch(err => report(err))
-      await store.clearStaging().catch(err => report(err))
+      await cleanupStagingEntry(staging)
       failConnectSession(session, "store_failed")
       return
     }
-    await store.clearStaging().catch(err => report(err))
+    try {
+      await store.clearStaging()
+      stagingPending = false
+    } catch (err) {
+      report(err)
+      stagingPending = true
+    }
     pendingBots.delete(session.botKey)
     job.connectionId = connectionId
+    job.pairingSessionId = undefined
     job.cursor = update.nextCursor
     markProcessed(job, update.updateId)
     session.status = "paired"
@@ -504,34 +654,34 @@ export function createReachConnectOrchestrator(
 
     const testId = newTestId()
     const testStartedAt = now()
+    session.test = { testId, state: "waiting" }
+    const sent = await sendTestCard(session.descriptor, {
+      proof: job.proof,
+      chatId: record.chatId,
+      testId,
+    })
+    if (!sent.ok) {
+      session.test = { testId, state: "failed", error: sent.error }
+      session.status = "failed"
+      session.error = sent.error
+      return
+    }
     const active: ActiveTest = {
       testId,
       connectionId,
       chatId: record.chatId,
       senderId: record.senderId,
+      messageId: sent.messageId,
       progressId: session.id,
       startedAt: testStartedAt,
       expiresAt: testStartedAt + testTtlMs,
       answered: false,
     }
     activeTests.set(connectionId, active)
-    session.test = { testId, state: "waiting" }
-    const sent = await sendTestCard(session.descriptor, {
-      proof: session.proof,
-      chatId: record.chatId,
-      testId,
-    })
-    if (!sent.ok) {
-      activeTests.delete(connectionId)
-      session.test = { testId, state: "failed", error: sent.error }
-      session.status = "failed"
-      session.error = sent.error
-    } else if (sent.messageId !== undefined) {
-      active.messageId = sent.messageId
-    }
   }
 
   async function handlePairingUpdate(job: PollerJob, update: ConnectUpdate): Promise<void> {
+    if (stopping) return
     const session = job.pairingSessionId ? sessions.get(job.pairingSessionId) : undefined
     if (!session || session.type !== "connect" || session.status !== "waiting_for_code") {
       markProcessed(job, update.updateId)
@@ -567,35 +717,33 @@ export function createReachConnectOrchestrator(
     job.cursor = update.nextCursor
   }
 
-  async function handleTestCallback(
+  type TestClickOutcome =
+    | { kind: "ignore" }
+    | { kind: "reject"; text: string }
+    | { kind: "accept"; active: ActiveTest; parsed: ConnectTestAnswer }
+
+  async function evaluateTestCallback(
     job: PollerJob,
     conn: ReachConnectionRecord,
     event: Extract<ConnectUpdate["event"], { kind: "callback" }>,
-  ): Promise<void> {
+  ): Promise<TestClickOutcome> {
     const parsed = job.descriptor.testCard.parseCallback(event.data)
-    if (!parsed) return
+    if (!parsed) return { kind: "ignore" }
     const active = activeTests.get(conn.id)
     if (!active) {
       const text = conn.lastTest?.testId === parsed.testId ? "Already answered." : "Expired or already answered."
-      await acknowledge(job.descriptor, job.proof, event.callbackId, text)
-      return
+      return { kind: "reject", text }
     }
-    if (active.testId !== parsed.testId) {
-      await acknowledge(job.descriptor, job.proof, event.callbackId, "Expired or already answered.")
-      return
-    }
+    if (active.testId !== parsed.testId) return { kind: "reject", text: "Expired or already answered." }
     if (
       event.chatId !== conn.chatId ||
       event.senderId !== conn.senderId ||
       event.chatId !== active.chatId ||
       event.senderId !== active.senderId ||
       event.chatType !== "private" ||
-      (active.messageId !== undefined &&
-        event.messageId !== undefined &&
-        active.messageId !== event.messageId)
+      event.messageId !== active.messageId
     ) {
-      await acknowledge(job.descriptor, job.proof, event.callbackId, "Not authorised.")
-      return
+      return { kind: "reject", text: "Not authorised." }
     }
     if (now() >= active.expiresAt) {
       activeTests.delete(conn.id)
@@ -606,54 +754,66 @@ export function createReachConnectOrchestrator(
         session.status = "failed"
         session.error = "expired"
       }
-      await acknowledge(job.descriptor, job.proof, event.callbackId, "Expired or already answered.")
-      return
+      return { kind: "reject", text: "Expired or already answered." }
     }
-    if (active.answered) {
-      await acknowledge(job.descriptor, job.proof, event.callbackId, "Already answered.")
-      return
-    }
-    active.answered = true
-    activeTests.delete(conn.id)
-    const answeredAt = now()
-    const result: ReachTestResult = {
-      testId: active.testId,
-      status: "completed",
-      answer: parsed.answer,
-      startedAt: new Date(active.startedAt).toISOString(),
-      answeredAt: new Date(answeredAt).toISOString(),
-    }
-    conn.lastTest = result
-    const session = sessions.get(active.progressId)
-    if (session?.type === "connect") {
-      session.status = "completed"
-      session.test = {
-        testId: active.testId,
-        state: "answered",
-        answer: parsed.answer,
-        answeredAt,
-      }
-    } else if (session?.type === "test") {
-      session.status = "completed"
-      session.answer = parsed.answer
-      session.answeredAt = answeredAt
-    }
-    await acknowledge(job.descriptor, job.proof, event.callbackId, "Test recorded.")
+    if (active.answered) return { kind: "reject", text: "Already answered." }
+    return { kind: "accept", active, parsed }
   }
 
   async function handleUpdate(job: PollerJob, update: ConnectUpdate): Promise<void> {
+    if (stopping) return
     if (job.connectionId) {
       const conn = findConnection(job.connectionId)
       if (!conn) {
         job.abort.abort()
         return
       }
-      if (!job.processed.has(update.updateId)) {
-        const event = update.event
-        if (event.kind === "callback") await handleTestCallback(job, conn, event)
-        markProcessed(job, update.updateId)
+      if (job.processed.has(update.updateId)) {
+        await persistConnectionRecord(job, update, conn)
+        return
       }
-      await persistConnectionCursor(job, conn, update)
+      const event = update.event
+      if (event.kind === "callback") {
+        const outcome = await evaluateTestCallback(job, conn, event)
+        if (outcome.kind === "accept") {
+          const answeredAt = now()
+          const result: ReachTestResult = {
+            testId: outcome.active.testId,
+            status: "completed",
+            answer: outcome.parsed.answer,
+            startedAt: new Date(outcome.active.startedAt).toISOString(),
+            answeredAt: new Date(answeredAt).toISOString(),
+          }
+          // Persist the answer and the cursor together before publishing the
+          // success or acknowledging the click. A failed save leaves the update
+          // unprocessed so the next poll retries it.
+          await persistConnectionRecord(job, update, { ...conn, lastTest: result })
+          activeTests.delete(conn.id)
+          const session = sessions.get(outcome.active.progressId)
+          if (session?.type === "connect") {
+            session.status = "completed"
+            session.test = {
+              testId: outcome.active.testId,
+              state: "answered",
+              answer: outcome.parsed.answer,
+              answeredAt,
+            }
+          } else if (session?.type === "test") {
+            session.status = "completed"
+            session.answer = outcome.parsed.answer
+            session.answeredAt = answeredAt
+          }
+          await acknowledge(job.descriptor, job.proof, event.callbackId, "Test recorded.")
+          return
+        }
+        if (outcome.kind === "reject") {
+          await persistConnectionRecord(job, update, conn)
+          await acknowledge(job.descriptor, job.proof, event.callbackId, outcome.text)
+          return
+        }
+      }
+      markProcessed(job, update.updateId)
+      await persistConnectionRecord(job, update, conn)
       return
     }
     if (job.processed.has(update.updateId)) {
@@ -665,9 +825,10 @@ export function createReachConnectOrchestrator(
 
   async function runPoller(job: PollerJob): Promise<void> {
     let backoffIndex = 0
-    while (!job.abort.signal.aborted) {
+    while (!stopping && !job.abort.signal.aborted) {
       let expire = false
       await serialize(() => {
+        if (stopping) return
         if (!job.connectionId && job.pairingSessionId) {
           const session = sessions.get(job.pairingSessionId)
           if (session?.type === "connect" && session.status === "waiting_for_code" && now() >= session.expiresAt) {
@@ -676,7 +837,7 @@ export function createReachConnectOrchestrator(
           }
         }
       })
-      if (expire || job.abort.signal.aborted) break
+      if (expire || stopping || job.abort.signal.aborted) break
       let timeoutMs = pollTimeoutMs
       if (!job.connectionId && job.pairingSessionId) {
         const session = sessions.get(job.pairingSessionId)
@@ -691,15 +852,16 @@ export function createReachConnectOrchestrator(
           signal: job.abort.signal,
         })
       } catch (err) {
+        if (stopping || job.abort.signal.aborted) break
         report(err)
         result = { ok: false, error: "network_error", retryable: true }
       }
-      if (job.abort.signal.aborted) break
+      if (stopping || job.abort.signal.aborted) break
       if (result.ok) {
         backoffIndex = 0
         if (job.cursor === undefined && result.cursor !== undefined) job.cursor = result.cursor
         for (const update of result.updates) {
-          if (job.abort.signal.aborted) break
+          if (stopping || job.abort.signal.aborted) break
           try {
             await serialize(() => handleUpdate(job, update))
           } catch (err) {
@@ -718,13 +880,19 @@ export function createReachConnectOrchestrator(
       } else {
         const delay = pollRetryDelays[Math.min(backoffIndex, pollRetryDelays.length - 1)] ?? 1000
         backoffIndex++
-        await abortableDelay(delay, job.abort.signal)
+        await abortableDelay(delay, stopController.signal)
       }
     }
   }
 
-  async function connect(input: { kind: string; proof: string }): Promise<ReachConnectStartResult> {
-    await ensureStarted()
+  async function connect(input: {
+    kind: string
+    proof: string
+    acceptPlaintextStorage?: boolean
+  }): Promise<ReachConnectStartResult> {
+    const readyResult = await ensureReady()
+    if (!readyResult.ok) return { ok: false, error: readyResult.error }
+    if (stopping) return { ok: false, error: "cancelled" }
     const descriptor = descriptorMap.get(input.kind)
     if (!descriptor) return { ok: false, error: "unknown_kind" }
     if (descriptor.contract !== CONNECT_CONTRACT_VERSION) return { ok: false, error: "internal_error" }
@@ -737,25 +905,39 @@ export function createReachConnectOrchestrator(
       return { ok: false, error: "storage_unsupported" }
     }
     if (backend.id === "unsupported") return { ok: false, error: "storage_unsupported" }
+    if (!backend.osEncrypted && input.acceptPlaintextStorage !== true) {
+      return { ok: false, error: "plaintext_storage_required" }
+    }
+    if (!(await serialize(() => settleStagingLocked()))) {
+      return { ok: false, error: "storage_cleanup_pending" }
+    }
+    if (stopping) return { ok: false, error: "cancelled" }
 
     let verification: ConnectVerifyResult
     for (let attempt = 0; ; attempt++) {
+      if (stopping) return { ok: false, error: "cancelled" }
       try {
-        verification = await descriptor.verify(proof)
+        verification = await descriptor.verify(proof, { signal: stopController.signal })
       } catch (err) {
+        if (stopping) return { ok: false, error: "cancelled" }
         report(err)
         verification = { ok: false, error: "network_error", retryable: true }
       }
+      if (stopping) return { ok: false, error: "cancelled" }
       if (verification.ok) break
       if (!verification.retryable || attempt >= verifyRetryDelays.length) {
         return { ok: false, error: verification.error }
       }
-      await plainDelay(verifyRetryDelays[attempt] ?? 1000)
+      await abortableDelay(verifyRetryDelays[attempt] ?? 1000, stopController.signal)
     }
     const identity = verification.identity
     const botKey = `${input.kind}:${identity.botId}`
 
     return serialize(async () => {
+      if (stopping) return { ok: false as const, error: "cancelled" as const }
+      if (!(await settleStagingLocked())) {
+        return { ok: false as const, error: "storage_cleanup_pending" as const }
+      }
       const existing = connections.find(c => c.kind === input.kind && c.botId === identity.botId)
       if (existing || pendingBots.has(botKey)) {
         return {
@@ -774,7 +956,6 @@ export function createReachConnectOrchestrator(
         id,
         kind: input.kind,
         descriptor,
-        proof,
         bot: identity,
         botKey,
         code,
@@ -784,7 +965,8 @@ export function createReachConnectOrchestrator(
         attempts: 0,
       }
       sessions.set(id, session)
-      const job = spawnPoller({
+      pruneSessions()
+      spawnPoller({
         botKey,
         descriptor,
         proof,
@@ -795,7 +977,6 @@ export function createReachConnectOrchestrator(
         processed: new Set(),
         done: Promise.resolve(),
       })
-      session.poller = job
       return {
         ok: true as const,
         connect: {
@@ -820,11 +1001,13 @@ export function createReachConnectOrchestrator(
   }
 
   async function getProgress(id: string): Promise<ReachConnectProgress | undefined> {
-    await ensureStarted()
     const match = /^([0-9a-f]{8})\.[0-9a-f]{24}$/.exec(id)
     if (!match) return undefined
     if (match[1] !== generation) return daemonRestartedProgress(id)
+    const readyResult = await ensureReady()
+    if (!readyResult.ok) return undefined
     return serialize(() => {
+      if (stopping) return undefined
       const session = sessions.get(id)
       if (!session) return undefined
       if (session.type === "connect") {
@@ -881,7 +1064,8 @@ export function createReachConnectOrchestrator(
   }
 
   async function listConnections(): Promise<ReachConnectionStatus[]> {
-    await ensureStarted()
+    const readyResult = await ensureReady()
+    if (!readyResult.ok) throw new Error(readyResult.error)
     let backend: { id: string; label: string; osEncrypted: boolean }
     try {
       backend = await secrets.backend()
@@ -941,8 +1125,11 @@ export function createReachConnectOrchestrator(
   }
 
   async function startTest(connectionId: string): Promise<ReachStartTestResult> {
-    await ensureStarted()
+    const readyResult = await ensureReady()
+    if (!readyResult.ok) return { ok: false, error: readyResult.error }
+    if (stopping) return { ok: false, error: "cancelled" }
     return serialize(async () => {
+      if (stopping) return { ok: false as const, error: "cancelled" as const }
       const conn = findConnection(connectionId)
       if (!conn) return { ok: false as const, error: "not_found" as const }
       const descriptor = descriptorMap.get(conn.kind)
@@ -969,6 +1156,7 @@ export function createReachConnectOrchestrator(
         status: "waiting_for_answer",
       }
       sessions.set(id, session)
+      pruneSessions()
       const previous = activeTests.get(conn.id)
       if (previous) {
         activeTests.delete(conn.id)
@@ -980,33 +1168,53 @@ export function createReachConnectOrchestrator(
           prevSession.error = "expired"
         }
       }
-      const active: ActiveTest = {
+      activeTests.set(conn.id, {
         testId,
         connectionId: conn.id,
         chatId: conn.chatId,
         senderId: conn.senderId,
-        ...(sent.messageId !== undefined ? { messageId: sent.messageId } : {}),
+        messageId: sent.messageId,
         progressId: id,
         startedAt: createdAt,
         expiresAt,
         answered: false,
-      }
-      activeTests.set(conn.id, active)
+      })
       return { ok: true as const, id, connectionId: conn.id, kind: conn.kind, expiresAt: new Date(expiresAt).toISOString() }
     })
   }
 
-  function stop(): void {
+  function stop(): Promise<void> {
+    if (stopPromise) return stopPromise
+    stopping = true
+    stopController.abort()
     for (const job of pollers.values()) job.abort.abort()
-    pollers.clear()
-    for (const conn of connections) {
-      receptions.set(conn.id, { state: "stopped" })
-    }
+    stopPromise = (async () => {
+      const jobs = [...pollers.values()]
+      await Promise.allSettled(jobs.map(job => job.done))
+      await chain.catch(() => undefined)
+      for (const job of jobs) job.proof = ""
+      pollers.clear()
+      activeTests.clear()
+      for (const conn of connections) {
+        receptions.set(conn.id, { state: "stopped" })
+      }
+      if (lockHeld) {
+        lockHeld = false
+        try {
+          await store.releaseLock(owner)
+        } catch (err) {
+          report(err)
+        }
+      }
+    })()
+    return stopPromise
   }
 
   return {
     generation,
-    start: ensureStarted,
+    start: async () => {
+      await ensureStarted()
+    },
     stop,
     connect,
     getProgress,

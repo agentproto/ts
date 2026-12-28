@@ -23,12 +23,12 @@ import {
   httpPostJson,
   printNoDaemonError,
 } from "./_daemon-helpers.js"
-import { promptString } from "../lib/setup-prompts.js"
+import { promptBoolean, promptString } from "../lib/setup-prompts.js"
 
 const USAGE = `agentproto reach — connect messaging bots to this daemon
 
 Usage:
-  agentproto reach connect <kind> [--timeout <seconds>]
+  agentproto reach connect <kind> [--timeout <seconds>] [--accept-plaintext-storage]
   agentproto reach status [--json]
   agentproto reach test <id> [--timeout <seconds>] [--json]
   agentproto reach --help
@@ -40,6 +40,10 @@ Usage:
            private chat with the bot, then wait for a button press on the
            test card. The code is a one-time bearer code: keep it private.
            Supported kinds: telegram.
+           On a host without an encrypted secret store (the Linux 0600 file
+           fallback) the command asks whether to continue, default no, before
+           any pairing code is generated. --accept-plaintext-storage answers
+           that question up front; without it the answer defaults to no.
   status   List saved connections with their real secret-storage backend
            (the Linux file fallback is reported unencrypted), reception
            state and last completed test.
@@ -107,7 +111,7 @@ function formatError(code: string | undefined, context: "connect" | "test"): str
     case "poll_conflict":
       return "another reader is already polling this bot; use a bot dedicated to one reader"
     case "bind_locked":
-      return "too many wrong codes; the pending pairing was destroyed"
+      return "too many wrong codes; run the command again to get a new code"
     case "expired":
       return "the pairing or test expired; run the command again"
     case "secret_unreadable":
@@ -116,6 +120,14 @@ function formatError(code: string | undefined, context: "connect" | "test"): str
       return "the secret could not be saved"
     case "storage_unsupported":
       return "no supported secret storage on this host"
+    case "plaintext_storage_required":
+      return "no encrypted secret storage on this host; rerun and accept plaintext storage (--accept-plaintext-storage) or decline"
+    case "storage_cleanup_pending":
+      return "a previous secret could not be removed yet; retry later"
+    case "store_locked":
+      return "another process holds the reach connection store"
+    case "cancelled":
+      return "the operation was cancelled by a shutdown"
     case "already_connected":
       return "this bot is already connected to this daemon"
     case "send_failed":
@@ -136,6 +148,18 @@ function parseTimeout(values: { timeout?: string }, fallbackMs: number): number 
   const seconds = Number(values.timeout)
   if (!Number.isFinite(seconds) || seconds <= 0) return undefined
   return Math.min(Math.round(seconds * 1000), fallbackMs)
+}
+
+function daemonErrorCode(err: unknown): string | undefined {
+  const message = err instanceof Error ? err.message : String(err)
+  const match = /^HTTP \d{3}:\s*([\s\S]*)$/.exec(message)
+  if (!match) return undefined
+  try {
+    const body = JSON.parse(match[1]!.trim()) as { error?: unknown }
+    return typeof body.error === "string" ? body.error : undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function waitForProgress(
@@ -205,14 +229,17 @@ export async function runReach(args: readonly string[]): Promise<number> {
 }
 
 async function runConnect(args: readonly string[]): Promise<number> {
-  let values: { timeout?: string }
+  let values: { timeout?: string; "accept-plaintext-storage"?: boolean }
   let positionals: string[]
   try {
     const parsed = parseArgs({
       args: [...args],
       allowPositionals: true,
       strict: true,
-      options: { timeout: { type: "string" } },
+      options: {
+        timeout: { type: "string" },
+        "accept-plaintext-storage": { type: "boolean" },
+      },
     })
     values = parsed.values
     positionals = parsed.positionals
@@ -244,6 +271,7 @@ async function runConnect(args: readonly string[]): Promise<number> {
     printNoDaemonError(report, "agentproto reach connect")
     return 2
   }
+  const found = report.found
   const prompt = PROOF_PROMPTS[kind] ?? `${kind} credential`
   let proof: string
   try {
@@ -259,14 +287,42 @@ async function runConnect(args: readonly string[]): Promise<number> {
     return 2
   }
 
-  let initial: ReachConnectInitial
-  try {
-    initial = await httpPostJson<ReachConnectInitial>(
-      `${report.found.url}/reach/connect`,
-      { kind, proof },
-      report.found.token,
+  let acceptPlaintext = values["accept-plaintext-storage"] === true
+  const postConnect = (accept: boolean): Promise<ReachConnectInitial> =>
+    httpPostJson<ReachConnectInitial>(
+      `${found.url}/reach/connect`,
+      { kind, proof, ...(accept ? { acceptPlaintextStorage: true } : {}) },
+      found.token,
       { signal: AbortSignal.timeout(30_000) },
     )
+
+  let initial: ReachConnectInitial
+  try {
+    try {
+      initial = await postConnect(acceptPlaintext)
+    } catch (err) {
+      if (acceptPlaintext || daemonErrorCode(err) !== "plaintext_storage_required") throw err
+      let allow = false
+      try {
+        allow = await promptBoolean(
+          "This host has no encrypted secret store. The bot token will be stored unencrypted in a 0600 file. Continue?",
+          false,
+        )
+      } catch (promptErr) {
+        process.stderr.write(
+          `agentproto reach connect: ${promptErr instanceof Error && promptErr.message === "cancelled" ? "cancelled" : "could not read the answer"}\n`,
+        )
+        return 1
+      }
+      if (!allow) {
+        process.stderr.write(
+          "agentproto reach connect: plaintext storage declined; no pairing code was generated and nothing was saved.\n",
+        )
+        return 1
+      }
+      acceptPlaintext = true
+      initial = await postConnect(true)
+    }
   } catch (err) {
     process.stderr.write(
       `agentproto reach connect: ${describeDaemonError(err instanceof Error ? err.message : String(err))}\n`,

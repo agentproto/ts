@@ -153,6 +153,27 @@ describe("file fallback (real fs, temp HOME)", () => {
     }
   })
 
+  it("replaces a pre-existing 0644 file safely (new 0600 file, old content never rewritten in place) and tightens the directory to 0700", async () => {
+    const deps = noKeyringDeps()
+    try {
+      const file = linuxFile("svc", "acct", deps)
+      const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs")
+      mkdirSync(linuxFileDir(deps), { recursive: true, mode: 0o755 })
+      chmodSync(linuxFileDir(deps), 0o755)
+      writeFileSync(file, JSON.stringify({ v: "old-permissive-value" }), { mode: 0o644 })
+      chmodSync(file, 0o644)
+      const oldInode = statSync(file).ino
+
+      await writeLinuxToken("svc", "acct", "new-secret", deps)
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      expect(statSync(linuxFileDir(deps)).mode & 0o777).toBe(0o700)
+      expect(statSync(file).ino).not.toBe(oldInode)
+      await expect(readLinuxToken("svc", "acct", deps)).resolves.toBe("new-secret")
+    } finally {
+      rmSync(deps.home!, { recursive: true, force: true })
+    }
+  })
+
   it("shows the plaintext notice once, never carrying the secret", async () => {
     const deps = noKeyringDeps()
     try {

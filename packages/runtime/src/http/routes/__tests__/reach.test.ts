@@ -78,7 +78,7 @@ function fakeDescriptor(over: { verifyThrows?: boolean } = {}): ConnectDescripto
     },
     testCard: {
       async send() {
-        return { ok: true }
+        return { ok: true, messageId: "1" }
       },
       parseCallback: () => undefined,
       async acknowledge() {},
@@ -112,7 +112,7 @@ describe("/reach routes", () => {
   afterEach(async () => {
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()))
     server = undefined
-    orchestrator?.stop()
+    await orchestrator?.stop()
     orchestrator = undefined
     for (const spy of spies) spy.mockRestore()
     rmSync(dir, { recursive: true, force: true })
@@ -289,7 +289,7 @@ describe("/reach routes", () => {
 
     await new Promise<void>(resolve => server!.close(() => resolve()))
     server = undefined
-    orchestrator?.stop()
+    await orchestrator?.stop()
     orchestrator = undefined
     const base2 = await boot({ verifyThrows: true })
     const failing = await fetch(`${base2}/reach/connect`, {

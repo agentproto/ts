@@ -64,7 +64,7 @@ describe("generic connect flow", () => {
       testCard: {
         async send(request) {
           sent.push({ chatId: request.chatId, testId: request.testId })
-          return { ok: true }
+          return { ok: true, messageId: "m1" }
         },
         parseCallback(data) {
           const m = /^generic:([0-9a-f]{8,}):(.+)$/.exec(data)
@@ -111,6 +111,7 @@ describe("generic connect flow", () => {
         chatId: "c1",
         chatType: "private",
         senderId: "u1",
+        messageId: "m1",
         data: `generic:${testId}:yes`,
       },
     })
@@ -123,7 +124,7 @@ describe("generic connect flow", () => {
     expect(final?.status).toBe("completed")
     expect(final?.test).toMatchObject({ state: "answered", answer: "yes" })
     expect(acks.at(-1)).toBe("Test recorded.")
-    orchestrator.stop()
+    await orchestrator.stop()
   })
 
   it("registers Telegram only in the composition file", () => {

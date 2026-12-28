@@ -33,12 +33,16 @@ const ERROR_MESSAGES: Record<ConnectErrorCode, string> = {
   webhook_active: "this bot has an active webhook; remove it or use another bot",
   poll_conflict: "another reader is polling this bot; use a bot dedicated to one reader",
   network_error: "the provider could not be reached",
-  bind_locked: "too many wrong codes; the pending pairing was destroyed",
+  bind_locked: "too many wrong codes; run the command again to get a new code",
   expired: "the pairing or test expired",
   secret_unreadable: "the saved secret could not be read",
   secret_write_failed: "the secret could not be saved",
   storage_unsupported: "no supported secret storage on this host",
-  store_failed: "the connection metadata could not be saved",
+  plaintext_storage_required:
+    "this host has no encrypted secret store; plaintext storage must be accepted explicitly before a pairing code is generated",
+  storage_cleanup_pending: "a previous secret could not be removed yet; retry later",
+  store_locked: "the reach connection store is locked by another instance",
+  store_failed: "the connection metadata could not be read or saved",
   send_failed: "the test card could not be sent",
   already_connected: "this bot is already connected",
   not_found: "not found",
@@ -58,6 +62,9 @@ const ERROR_STATUS: Record<ConnectErrorCode, number> = {
   secret_unreadable: 409,
   secret_write_failed: 500,
   storage_unsupported: 501,
+  plaintext_storage_required: 409,
+  storage_cleanup_pending: 409,
+  store_locked: 409,
   store_failed: 500,
   send_failed: 502,
   already_connected: 409,
@@ -177,18 +184,24 @@ export async function handleReachRoutes(
       }
       const kind = body.kind
       const proof = body.proof
+      const acceptPlaintextStorage = body.acceptPlaintextStorage
       if (
         typeof kind !== "string" ||
         kind.length === 0 ||
         kind.length > 64 ||
         typeof proof !== "string" ||
         proof.length === 0 ||
-        proof.length > 4096
+        proof.length > 4096 ||
+        (acceptPlaintextStorage !== undefined && typeof acceptPlaintextStorage !== "boolean")
       ) {
         sendError(res, 400, "invalid_input", "kind and proof must be non-empty strings")
         return true
       }
-      const result = await deps.orchestrator.connect({ kind, proof })
+      const result = await deps.orchestrator.connect({
+        kind,
+        proof,
+        ...(acceptPlaintextStorage === true ? { acceptPlaintextStorage: true } : {}),
+      })
       if (!result.ok) {
         sendJson(res, ERROR_STATUS[result.error], {
           error: result.error,
@@ -277,7 +290,11 @@ export async function handleReachRoutes(
       sendError(res, 413, "body_too_large", "request body is too large")
       return true
     }
-    void err
+    if (err instanceof Error && (err.message === "store_locked" || err.message === "store_failed")) {
+      const code = err.message
+      sendJson(res, ERROR_STATUS[code], { error: code, message: ERROR_MESSAGES[code] })
+      return true
+    }
     sendError(res, 500, "internal_error")
     return true
   }

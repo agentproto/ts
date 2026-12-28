@@ -22,6 +22,9 @@ export const CONNECT_ERROR_CODES = [
   "secret_unreadable",
   "secret_write_failed",
   "storage_unsupported",
+  "plaintext_storage_required",
+  "storage_cleanup_pending",
+  "store_locked",
   "store_failed",
   "send_failed",
   "already_connected",
@@ -63,7 +66,8 @@ export interface ConnectCallbackEvent {
   chatId: string
   chatType: "private" | "group" | "other"
   senderId: string
-  messageId?: string
+  /** Message id of the card the button belongs to (required for a click). */
+  messageId: string
   data: string
 }
 
@@ -104,10 +108,11 @@ export interface ConnectTestCardRequest {
   chatId: string
   /** Active test id the card's callback carries. */
   testId: string
+  signal?: AbortSignal
 }
 
 export type ConnectTestCardResult =
-  | { ok: true; messageId?: string }
+  | { ok: true; messageId: string }
   | { ok: false; error: ConnectErrorCode; retryable?: boolean }
 
 export interface ConnectTestAnswer {
@@ -125,7 +130,7 @@ export interface ConnectBindingHooks {
 export interface ConnectTestCardHooks {
   send(request: ConnectTestCardRequest): Promise<ConnectTestCardResult>
   parseCallback(data: string): ConnectTestAnswer | undefined
-  acknowledge(request: { proof: string; callbackId: string; text: string }): Promise<void>
+  acknowledge(request: { proof: string; callbackId: string; text: string; signal?: AbortSignal }): Promise<void>
 }
 
 /** One connection kind's provider implementation. */

@@ -214,4 +214,41 @@ describe("telegram connect descriptor", () => {
     expect(calls[1]?.method).toBe("answerCallbackQuery")
     expect(calls[1]?.body).toEqual({ callback_query_id: "cb1", text: "Expired." })
   })
+
+  it("requires the card message id on send and on callback events", async () => {
+    const missingId = fakeTelegram({
+      sendMessage: () => ({ json: { ok: true, result: {} } }),
+    })
+    expect(
+      await createTelegramConnectDescriptor({ fetchImpl: missingId.fetchImpl }).testCard.send({
+        proof: TOKEN,
+        chatId: "777",
+        testId: "abcdef",
+      }),
+    ).toEqual({ ok: false, error: "send_failed" })
+
+    const noMessageId = fakeTelegram({
+      getUpdates: () => ({
+        json: {
+          ok: true,
+          result: [
+            {
+              update_id: 1,
+              callback_query: {
+                id: "cb1",
+                from: { id: 777 },
+                message: { chat: { id: 777, type: "private" } },
+                data: "reach:test:abcdef:confirm",
+              },
+            },
+          ],
+        },
+      }),
+    })
+    const descriptor = createTelegramConnectDescriptor({ fetchImpl: noMessageId.fetchImpl })
+    const result = await descriptor.poll({ proof: TOKEN, timeoutMs: 100, cursor: "1" })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.updates[0]?.event).toEqual({ kind: "ignored" })
+  })
 })
