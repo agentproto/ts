@@ -95,6 +95,16 @@ closing them `failed/deadline`. A tick or a submit requested after `stop()` does
 nothing (a submit answers `upstream_error`), and `start()` after `stop()`
 re-arms the poller.
 
+`stop()` is also a barrier over the caller mutations it admitted: a `submit()`
+or `cancel()` that started before it is drained, not abandoned. A submit that
+reaches the provider while the daemon is going down answers the shutdown error
+and gives the batch back — its emulation run is aborted, the provider batch is
+cancelled and whatever the store wrote for it is removed — because the caller
+never learns the job id. A submit that notices the stop before it gets that far
+does nothing at all. `cancel()` answers the same shutdown error once the service
+is stopped. The poller is disarmed last, behind a bumped generation, so an
+open-jobs read left pending by a submit or by the last tick cannot arm it again.
+
 `idempotencyKey` is scoped to the resolved profile and to a fingerprint of
 the requests and completion sink; it is checked against stored jobs and
 in-flight submissions. A replay with the same inputs returns the existing job

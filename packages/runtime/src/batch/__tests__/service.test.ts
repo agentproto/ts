@@ -911,18 +911,124 @@ describe("BatchService", () => {
     await service.stop()
   })
 
-  it("keeps a submitted batch when arming the poller fails", async () => {
+  it("arms the poller from the saved job even when a registry read fails", async () => {
     const driver = new SimulatedDriver()
     const service = serviceWith(stateDir, driver)
     const cancelSpy = vi.spyOn(driver, "cancel")
-    vi.spyOn(service.registry, "open").mockRejectedValueOnce(new Error("transient read error"))
+    const openSpy = vi.spyOn(service.registry, "open").mockRejectedValueOnce(new Error("transient read error"))
     const res = await service.submit(await submitInput())
     expect(res).toMatchObject({ ok: true, created: true })
-    // A poller hiccup is not a persistence failure: the batch is not cancelled.
+    if (!res.ok) throw new Error(res.message)
+    // A poller read failing is not a persistence failure: the batch is not
+    // cancelled, and the poller is armed from the job we just saved rather than
+    // from a read that can fail and leave nothing to wake it.
     expect(cancelSpy).not.toHaveBeenCalled()
+    expect(service.polling).toBe(true)
     const listed = await service.listJobs()
     expect(listed.ok && listed.jobs).toHaveLength(1)
+    openSpy.mockRestore()
+    driver.completeAll(0)
+    await service.pollOnce()
+    expect(await service.status(res.jobId)).toMatchObject({
+      ok: true,
+      job: { state: "completed", counts: { succeeded: 2 } },
+    })
     await service.stop()
+  })
+
+  it("drains a submit in flight before stop resolves and leaves no job behind", async () => {
+    const driver = new SimulatedDriver()
+    const service = serviceWith(stateDir, driver)
+    const originalSubmit = driver.submit.bind(driver)
+    let releaseSubmit!: () => void
+    const submitGate = new Promise<void>(resolve => (releaseSubmit = resolve))
+    let submitStarted!: () => void
+    const started = new Promise<void>(resolve => (submitStarted = resolve))
+    driver.submit = async requests => {
+      submitStarted()
+      await submitGate
+      return originalSubmit(requests)
+    }
+    const cancelSpy = vi.spyOn(driver, "cancel")
+    const input = await submitInput()
+    const pending = service.submit(input)
+    await started
+    let stopped = false
+    const stopping = service.stop().then(() => {
+      stopped = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    // stop() waits for the submit it admitted, it does not let it run on alone.
+    expect(stopped).toBe(false)
+    releaseSubmit()
+    const submitted = await pending
+    await stopping
+    expect(submitted).toMatchObject({ ok: false, error: "upstream_error" })
+    // The provider accepted it, so it is cancelled and nothing is persisted.
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+    const listed = await service.listJobs()
+    expect(listed.ok && listed.jobs).toEqual([])
+    // And a submit arriving after stop() starts nothing at all.
+    expect(await service.submit(input)).toMatchObject({ ok: false, error: "upstream_error" })
+    expect(driver.submitCalls).toBe(1)
+  })
+
+  it("drains a cancel in flight before stop resolves", async () => {
+    const driver = new SimulatedDriver()
+    const service = serviceWith(stateDir, driver)
+    const res = await service.submit(await submitInput())
+    if (!res.ok) throw new Error(res.message)
+    const originalCancel = driver.cancel.bind(driver)
+    let releaseCancel!: () => void
+    const cancelGate = new Promise<void>(resolve => (releaseCancel = resolve))
+    let cancelStarted!: () => void
+    const started = new Promise<void>(resolve => (cancelStarted = resolve))
+    driver.cancel = async handle => {
+      cancelStarted()
+      await cancelGate
+      return originalCancel(handle)
+    }
+    const canceling = service.cancel(res.jobId)
+    await started
+    let stopped = false
+    const stopping = service.stop().then(() => {
+      stopped = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(stopped).toBe(false)
+    releaseCancel()
+    expect(await canceling).toMatchObject({ ok: true, cancelled: true, state: "canceled" })
+    await stopping
+    expect(stopped).toBe(true)
+    expect(await service.status(res.jobId)).toMatchObject({ ok: true, job: { state: "canceled" } })
+    // A cancel requested after stop() no longer touches the job.
+    expect(await service.cancel(res.jobId)).toMatchObject({ ok: false, error: "upstream_error" })
+  })
+
+  it("ignores an updatePoller left pending by stop", async () => {
+    const driver = new SimulatedDriver()
+    const service = serviceWith(stateDir, driver)
+    const res = await service.submit(await submitInput())
+    if (!res.ok) throw new Error(res.message)
+    const originalOpen = service.registry.open.bind(service.registry)
+    let releaseOpen!: () => void
+    const openGate = new Promise<void>(resolve => (releaseOpen = resolve))
+    let openStarted!: () => void
+    const started = new Promise<void>(resolve => (openStarted = resolve))
+    const openSpy = vi.spyOn(service.registry, "open").mockImplementation(async () => {
+      openStarted()
+      await openGate
+      return originalOpen()
+    })
+    // start() reads the open jobs to arm the poller; that read is left pending
+    // across the stop().
+    const starting = service.start()
+    await started
+    await service.stop()
+    releaseOpen()
+    await starting
+    openSpy.mockRestore()
+    expect(service.polling).toBe(false)
   })
 
   it("serializes cancel with an in-flight poll tick and keeps the canceled state terminal", async () => {

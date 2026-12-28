@@ -128,6 +128,10 @@ function isOpen(job: BatchJobRecord): boolean {
   return job.state === "in_progress"
 }
 
+function shuttingDownSubmission(): BatchServiceFailure {
+  return failure("upstream_error", "The batch service is shutting down; no batch was submitted.")
+}
+
 function submitFingerprint(requests: readonly BatchRequest[], onComplete: unknown): string {
   return createHash("sha256").update(JSON.stringify({ requests, onComplete })).digest("hex")
 }
@@ -145,6 +149,8 @@ export class BatchService {
   private pollerEpoch = 0
   private started = false
   private stopped = false
+  /** Caller mutations admitted before a `stop()`, which waits for them. */
+  private readonly mutations = new Set<Promise<unknown>>()
 
   constructor(opts: BatchServiceOptions = {}) {
     this.deps = opts
@@ -168,13 +174,40 @@ export class BatchService {
   async stop(): Promise<void> {
     this.stopped = true
     this.started = false
+    // Invalidate every updatePoller() still pending: an open-jobs read that
+    // started before this must not re-arm the poller afterwards.
+    this.pollerEpoch += 1
+    // Drain what was admitted before this call — the poll tick and the caller
+    // mutations (submit, cancel). A submit already past its entry guard may
+    // still reach the provider; it notices the stop on its next check and
+    // compensates, so nothing it started outlives this call.
+    await Promise.all([this.drainMutations(), this.tickInFlight?.catch(() => undefined)])
+    // Only now: a trailing updatePoller() from the tick drained above cannot
+    // arm the poller behind this.
     this.poller.stop()
-    await this.tickInFlight?.catch(() => undefined)
     // Background emulation runs belong to this service: abort them and wait for
     // their in-flight completions before stop resolves, so nothing appends to a
     // results file (or bills a provider) once the daemon is gone. The batches
     // stay unfinished, so the next daemon resumes them.
     await this.abortAllRuns()
+  }
+
+  /** Run one caller mutation under the shutdown barrier. */
+  private async withMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const run = fn()
+    this.mutations.add(run)
+    try {
+      return await run
+    } finally {
+      this.mutations.delete(run)
+    }
+  }
+
+  private async drainMutations(): Promise<void> {
+    while (this.mutations.size > 0) {
+      const pending = Array.from(this.mutations)
+      await Promise.all(pending.map(run => run.catch(() => undefined)))
+    }
   }
 
   private async abortAllRuns(): Promise<void> {
@@ -252,6 +285,12 @@ export class BatchService {
       return
     }
     const open = await this.registry.open()
+    // Stopped while the read was pending: the poller stays off whatever this
+    // snapshot says, and a stop() has already bumped the epoch too.
+    if (this.stopped) {
+      this.poller.stop()
+      return
+    }
     // A concurrent submit may have saved an open job after this read started;
     // a newer updatePoller() call owns the answer, so a stale snapshot must
     // not stop the poller again.
@@ -426,32 +465,32 @@ export class BatchService {
   }
 
   async submit(rawInput: unknown): Promise<BatchSubmitResult> {
-    // A stopped service starts nothing: a submit that arrives during shutdown
-    // would begin provider calls or an emulation run that nobody can abort.
-    if (this.stopped) {
-      return failure("upstream_error", "The batch service is shutting down; no batch was submitted.")
-    }
-    try {
-      const parsed = batchSubmitInputSchema.safeParse(rawInput)
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0]
+    return this.withMutation(async () => {
+      // A stopped service starts nothing: a submit that arrives during shutdown
+      // would begin provider calls or an emulation run that nobody can abort.
+      if (this.stopped) return shuttingDownSubmission()
+      try {
+        const parsed = batchSubmitInputSchema.safeParse(rawInput)
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0]
+          return failure(
+            "invalid_input",
+            `Invalid input${issue ? ` (${issue.path.join(".") || "body"}: ${issue.message})` : ""}.`,
+          )
+        }
+        const input = parsed.data
+        if (input.idempotencyKey !== undefined) {
+          return await this.withIdempotencyLock(() => this.submitEntry(input))
+        }
+        return await this.submitEntry(input)
+      } catch (err) {
+        if (err instanceof BatchValidationError) return failure("invalid_input", err.message)
         return failure(
-          "invalid_input",
-          `Invalid input${issue ? ` (${issue.path.join(".") || "body"}: ${issue.message})` : ""}.`,
+          "upstream_error",
+          `Batch submission failed: ${err instanceof Error ? err.message : String(err)}.`,
         )
       }
-      const input = parsed.data
-      if (input.idempotencyKey !== undefined) {
-        return await this.withIdempotencyLock(() => this.submitEntry(input))
-      }
-      return await this.submitEntry(input)
-    } catch (err) {
-      if (err instanceof BatchValidationError) return failure("invalid_input", err.message)
-      return failure(
-        "upstream_error",
-        `Batch submission failed: ${err instanceof Error ? err.message : String(err)}.`,
-      )
-    }
+    })
   }
 
   private async submitEntry(input: ReturnType<typeof batchSubmitInputSchema.parse>): Promise<BatchSubmitResult> {
@@ -533,6 +572,8 @@ export class BatchService {
 
     const driverResult = await this.loadDriver(profile, allowEmulation)
     if (!driverResult.ok) return driverResult
+    // A stop() may have landed while the profile/credential was read.
+    if (this.stopped) return shuttingDownSubmission()
     const driver = driverResult.driver
 
     const resubmitExpired = input.resubmitExpired ?? 1
@@ -551,6 +592,11 @@ export class BatchService {
         `Could not submit the batch: ${err instanceof Error ? err.message : String(err)}.`,
       )
     }
+
+    // The provider may have accepted the batch while a stop() landed: the
+    // caller will never learn the job id, so cancel it (and stop an emulation
+    // run it already started) instead of persisting a job nobody was told about.
+    if (this.stopped) return this.discardBatch(driver, handle, shuttingDownSubmission())
 
     // Persist the exact requests and read-back manifest before the caller
     // learns the job id; the job record lands next, then the id is returned.
@@ -596,22 +642,44 @@ export class BatchService {
       // The provider accepted the batch but persistence failed: stop the
       // background work, try to cancel it and remove any partial record instead
       // of leaving an orphan that keeps writing under a record nobody can see.
-      await this.abortRun(driver, handle)
-      await Promise.resolve(driver.cancel(handle)).catch(() => undefined)
-      await this.registry.remove(handle.id).catch(() => undefined)
-      return failure(
-        "upstream_error",
-        `Batch ${handle.id} was submitted but its record could not be saved (` +
-          `${err instanceof Error ? err.message : String(err)}); cancellation was attempted.`,
+      return this.discardBatch(
+        driver,
+        handle,
+        failure(
+          "upstream_error",
+          `Batch ${handle.id} was submitted but its record could not be saved (` +
+            `${err instanceof Error ? err.message : String(err)}); cancellation was attempted.`,
+        ),
       )
     }
 
-    // Armed outside the compensating block: a poller hiccup must not cancel a
-    // batch that was already submitted and saved. The next tick or start()
-    // picks it up.
-    await this.updatePoller().catch(() => undefined)
+    // Stopped while the record was being written: the job is durable but the
+    // caller is being told it failed, so treat it like an abandoned batch
+    // rather than leaving work the next daemon would run for nobody.
+    if (this.stopped) {
+      this.drivers.delete(record.id)
+      return this.discardBatch(driver, handle, shuttingDownSubmission())
+    }
+
+    // The job just saved is open, so arm the poller from that fact: a registry
+    // read here could fail transiently and leave the poller off with nothing to
+    // wake it before another submit or a restart.
+    this.poller.setActive(true)
 
     return this.existingSubmitResult(record, true)
+  }
+
+  /** Give an abandoned batch back: stop its background work, cancel it at the
+   *  provider, drop what the store wrote for it, and answer with `outcome`. */
+  private async discardBatch(
+    driver: BatchDriver,
+    handle: BatchHandle,
+    outcome: BatchServiceFailure,
+  ): Promise<BatchServiceFailure> {
+    await this.abortRun(driver, handle)
+    await Promise.resolve(driver.cancel(handle)).catch(() => undefined)
+    await this.registry.remove(handle.id).catch(() => undefined)
+    return outcome
   }
 
   /** Run one poll tick over every open job. Overlapping calls share the tick
@@ -990,60 +1058,68 @@ export class BatchService {
   }
 
   async cancel(jobId: string): Promise<BatchCancelResult> {
-    return this.withJobLock(jobId, async () => {
-      // Loaded under the job lock: a poll tick in flight has either finished
-      // before us or will see the canceled record when it next runs.
-      const original = await this.registry.load(jobId)
-      if (!original) return failure("job_not_found", `No batch job "${jobId}".`)
-      if (original.state !== "in_progress") {
-        return { ok: true, jobId, state: original.state, cancelled: false, counts: original.counts }
+    return this.withMutation(async () => {
+      // Like a submit, a cancel runs under the shutdown barrier: stop() waits
+      // for it, and a cancel that arrives after stop() would touch a job the
+      // next daemon now owns.
+      if (this.stopped) {
+        return failure("upstream_error", "The batch service is shutting down; the job was not canceled.")
       }
-      const job = cloneJob(original)
-      const driverResult = await this.driverForJob(job)
-      if (!driverResult.ok) return driverResult
-      const driver = driverResult.driver
-      // Cached so closeJob() can reach the same driver and stop its runs.
-      this.drivers.set(job.id, driver)
+      return this.withJobLock(jobId, async () => {
+        // Loaded under the job lock: a poll tick in flight has either finished
+        // before us or will see the canceled record when it next runs.
+        const original = await this.registry.load(jobId)
+        if (!original) return failure("job_not_found", `No batch job "${jobId}".`)
+        if (original.state !== "in_progress") {
+          return { ok: true, jobId, state: original.state, cancelled: false, counts: original.counts }
+        }
+        const job = cloneJob(original)
+        const driverResult = await this.driverForJob(job)
+        if (!driverResult.ok) return driverResult
+        const driver = driverResult.driver
+        // Cached so closeJob() can reach the same driver and stop its runs.
+        this.drivers.set(job.id, driver)
 
-      for (const batch of job.batches) {
-        if (batch.ended) continue
-        try {
-          await driver.cancel(batch.handle)
-        } catch (err) {
-          if (err instanceof BatchUnsupportedError) {
-            return failure("unsupported", `Driver "${driver.id}" does not support cancellation (${err.message}).`)
+        for (const batch of job.batches) {
+          if (batch.ended) continue
+          try {
+            await driver.cancel(batch.handle)
+          } catch (err) {
+            if (err instanceof BatchUnsupportedError) {
+              return failure("unsupported", `Driver "${driver.id}" does not support cancellation (${err.message}).`)
+            }
+            return failure(
+              "upstream_error",
+              `Could not cancel the batch: ${err instanceof Error ? err.message : String(err)}.`,
+            )
           }
-          return failure(
-            "upstream_error",
-            `Could not cancel the batch: ${err instanceof Error ? err.message : String(err)}.`,
-          )
         }
-      }
-      for (const batch of job.batches) {
-        if (batch.ended) continue
-        try {
-          const collected: BatchResult[] = []
-          for await (const result of driver.results(batch.handle)) collected.push(result)
-          if (collected.length > 0) await this.registry.store.appendResults(job.id, collected)
-        } catch {
-          // A driver whose results endpoint lags after cancel still ends the job;
-          // items without a result are recorded as canceled below.
+        for (const batch of job.batches) {
+          if (batch.ended) continue
+          try {
+            const collected: BatchResult[] = []
+            for await (const result of driver.results(batch.handle)) collected.push(result)
+            if (collected.length > 0) await this.registry.store.appendResults(job.id, collected)
+          } catch {
+            // A driver whose results endpoint lags after cancel still ends the job;
+            // items without a result are recorded as canceled below.
+          }
+          batch.ended = true
+          batch.settledAt = this.iso()
         }
-        batch.ended = true
-        batch.settledAt = this.iso()
-      }
-      const results = await this.resultsOf(job.id)
-      const byId = new Map(results.map(result => [result.customId, result]))
-      const canceled: BatchResult[] = job.customIds
-        .filter(customId => {
-          const result = byId.get(customId)
-          return result === undefined || result.outcome === "expired"
-        })
-        .map(customId => ({ customId, outcome: "canceled" as const }))
-      if (canceled.length > 0) await this.registry.store.appendResults(job.id, canceled)
+        const results = await this.resultsOf(job.id)
+        const byId = new Map(results.map(result => [result.customId, result]))
+        const canceled: BatchResult[] = job.customIds
+          .filter(customId => {
+            const result = byId.get(customId)
+            return result === undefined || result.outcome === "expired"
+          })
+          .map(customId => ({ customId, outcome: "canceled" as const }))
+        if (canceled.length > 0) await this.registry.store.appendResults(job.id, canceled)
 
-      await this.closeJob(job, "canceled", "canceled", undefined)
-      return { ok: true, jobId, state: "canceled", cancelled: true, counts: job.counts }
+        await this.closeJob(job, "canceled", "canceled", undefined)
+        return { ok: true, jobId, state: "canceled", cancelled: true, counts: job.counts }
+      })
     })
   }
 }
