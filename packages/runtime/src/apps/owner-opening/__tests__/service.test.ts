@@ -328,6 +328,29 @@ describe("owner launcher grants", () => {
     expect(await r.svc.launch(grant, B, launcher, undefined)).toEqual({ ok: false, error: "launcher_grant_invalid" })
   })
 
+  it("refuses a launcher-bound proof in both modes at the exact expiration instant", async () => {
+    const r = rig()
+    r.setting.value = on({ launcher })
+    const signed = r.proof()
+    const result = await r.svc.startLauncher(signed, launcher, undefined)
+    if (!result.ok) throw new Error(result.error)
+    r.clock.ms = result.expiresAtMs
+    expect(await r.svc.exchange(signed, A, undefined)).toEqual({ ok: false, error: "proof_invalid" })
+    expect(await r.svc.startLauncher(signed, launcher, undefined)).toEqual({ ok: false, error: "proof_invalid" })
+  })
+
+  it("rechecks launcher authorization for an already issued app key", async () => {
+    const r = rig()
+    const { grant } = await start(r)
+    const result = await r.svc.launch(grant, B, launcher, undefined)
+    if (!result.ok) throw new Error(result.error)
+    const key = await r.svc.redeem(result.code, B, undefined)
+    if (!key.ok) throw new Error(key.error)
+    expect(await r.svc.checkKey(key.key, B)).toMatchObject({ ok: true })
+    r.setting.value = on({ launcher: { ...launcher, allowedApps: [A] } })
+    expect(await r.svc.checkKey(key.key, B)).toMatchObject({ ok: false, error: "owner_access_withdrawn" })
+  })
+
   it("enforces the session count atomically and the owner rate across grants", async () => {
     const r = rig()
     for (const expected of [10, 10, 0]) {

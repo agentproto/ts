@@ -160,7 +160,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const codes = new SecretTable<Grant & { launcher?: LauncherGrant }>(512)
   const launcherGrants = new SecretTable<LauncherGrant>(512)
   const ownerLaunches = new RateLimiter(20)
-  const keys = new SecretTable(1024)
+  const keys = new SecretTable<Grant & { launcher?: LauncherGrant }>(1024)
   const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20)
   const pageLimiter = new RateLimiter(120)
   const running = new Map<string, number>()
@@ -191,8 +191,8 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     return target.ok && setting.launcher.allowedApps.some(id => isSameApp(id, target.appId)) ? target : undefined
   }
 
-  function launcherRefusal(route: string, error: string, ip: string | undefined): LauncherError {
-    audit({ ok: false, route, reason: error, ip })
+  function launcherRefusal(route: string, error: string, ip: string | undefined, appId?: string, telegramUserId?: string): LauncherError {
+    audit({ ok: false, route, reason: error, ip, appId, telegramUserId })
     return { ok: false, error }
   }
 
@@ -208,6 +208,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     const nowMs = now()
     const proof = verify(initData, setting.telegramBotIds, nowMs)
     if (!proof.ok) return refuse("proof_invalid", `proof_${proof.error}`)
+    if (proof.expiresAtMs <= nowMs) return refuse("proof_invalid", "proof_expired")
     // From here to the code, nothing awaits: two exchanges for two apps cannot both win with one proof.
     const verdict = evaluate(setting, proof.userId, appIdIn)
     if (!verdict.ok) {
@@ -251,7 +252,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     }
     const key = newSecret(KEY_PREFIX)
     const expiresAtMs = now() + KEY_TTL_MS
-    keys.put(key, { appId: verdict.appId, telegramUserId: grant.telegramUserId, expiresAtMs }, nowMs)
+    keys.put(key, { appId: verdict.appId, telegramUserId: grant.telegramUserId, expiresAtMs, launcher: grant.launcher }, nowMs)
     audit({ ok: true, ...base, appId: verdict.appId, telegramUserId: grant.telegramUserId })
     return { ok: true, key, expiresAtMs, appId: verdict.appId }
   }
@@ -285,10 +286,10 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     },
     async launch(secret, appId, launcher, ip) {
       const route = "launch"
-      const refuse = (error: string) => launcherRefusal(route, error, ip)
       const setting = await readSetting()
       const t = now()
       const grant = launcherGrants.get(secret, t)
+      const refuse = (error: string) => launcherRefusal(route, error, ip, appId, grant?.telegramUserId)
       if (!grant || !sameLauncher(grant.launcher, launcher)) return refuse("launcher_grant_invalid")
       const target = launcherAccess(setting, grant, appId)
       if (!target) return refuse("launcher_target_denied")
@@ -327,8 +328,11 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       const grant = keys.get(key, now())
       if (grant === undefined) return { ok: false, status: 401, error: "owner_key_expired" }
       if (!sameAppAs(grant.appId, appId)) return { ok: false, status: 403, error: "owner_key_wrong_app" }
-      const verdict = evaluate(await readSetting(), grant.telegramUserId, grant.appId)
-      if (!verdict.ok) return { ok: false, status: 403, error: "owner_access_withdrawn" }
+      const setting = await readSetting()
+      const verdict = grant.launcher
+        ? launcherAccess(setting, grant.launcher, grant.appId)
+        : evaluate(setting, grant.telegramUserId, grant.appId)
+      if (!verdict?.ok) return { ok: false, status: 403, error: "owner_access_withdrawn" }
       return { ok: true, appId: verdict.appId, telegramUserId: grant.telegramUserId }
     },
     async checkTargetApp(telegramUserId, appId) {

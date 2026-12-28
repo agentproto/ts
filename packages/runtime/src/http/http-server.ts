@@ -482,14 +482,16 @@ export async function startHttpServer(
   opts: RuntimeHttpServerOptions,
 ): Promise<RuntimeHttpServerHandle> {
   const launcher = await ownerOpeningFor(opts)?.launcherSetting()
-  if (launcher && launcherHostConflict(launcher, [
+  const launcherConflict = launcher && launcherHostConflict(launcher, [
     process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN ?? "",
-    ...(opts.tunnels?.list() ?? []).flatMap(tunnel => [
+    ...(opts.tunnels?.list() ?? []).filter(tunnel => tunnel.targetPort === opts.port &&
+      (tunnel.status === "starting" || tunnel.status === "active")).flatMap(tunnel => [
       tunnel.publicUrl,
       ...(tunnel.hostname ? [`https://${tunnel.hostname}`] : []),
       ...(tunnel.hostnames ?? []).map(name => `https://${name}`),
     ]),
-  ])) throw new Error("Owner launcher hostname conflicts with an app interface hostname")
+  ])
+  if (launcherConflict) console.warn("Owner launcher disabled: hostname conflicts with an app interface hostname")
   const startedAt = opts.meta.startedAt ?? Date.now()
   const requestTiming = createRequestTiming()
   const instanceId = loadInstanceId()
@@ -2317,7 +2319,7 @@ export async function startHttpServer(
           res.end(JSON.stringify({ error: "launcher_host_reserved" }))
           return
         }
-        if (await handleOwnerLauncher(opts, launcher, req, res, path, isLoopback(req) && validateHost(req))) return
+        if (await handleOwnerLauncher(opts, launcherConflict ? undefined : launcher, req, res, path, isLoopback(req) && validateHost(req))) return
         emitForwardedRequestDiagnostic(req, url, opts.events)
 
         // MCP App sandbox origin (R1/R2), answered before CORS and every allowlist (`http/edge.ts`); then, for every route and `/mcp`, a device token not valid here.

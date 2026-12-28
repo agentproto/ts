@@ -4,9 +4,10 @@ import { open } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 
 import type { LauncherSetting } from "../../apps/owner-opening/settings.js"
-import { resolvePublicBase } from "../../public-origins.js"
+import { PUBLIC_BASE_HEADER, resolvePublicBase } from "../../public-origins.js"
 import { readBoundedJson } from "../http-request-body.js"
 import { landingSegments, MAX_OPEN_BODY_BYTES, ownerOpeningFor, type OwnerOpeningHost } from "./owner-opening.js"
+import { HOST_SCOPE_HEADER } from "./shared.js"
 
 function hostname(base: string): string | undefined {
   try {
@@ -36,7 +37,7 @@ async function credentialMatches(file: string, header: string | undefined): Prom
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const stat = await handle.stat()
-      if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 || stat.size > 44) return false
+      if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid()) || (stat.mode & 0o777) !== 0o600 || stat.size > 44) return false
       const value = (await handle.readFile("utf8")).replace(/\n$/, "")
       return /^[A-Za-z0-9_-]{43}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(candidate))
     } finally {
@@ -67,13 +68,15 @@ export async function handleOwnerLauncher(
     svc?.audit({ ok: false, route: exchange ? "launcher_exchange" : "launch", reason: error, ip: req.socket.remoteAddress })
     return send(status, { ok: false, error })
   }
-  const live = launcher && await svc?.launcherSetting()
-  if (!svc || !launcher || !live || live.origin !== launcher.origin) return fail(404, "launcher_disabled")
-  if (!loopback || req.headers.origin !== live.origin) return fail(403, "launcher_origin_denied")
+  if (!svc || !launcher) return fail(404, "launcher_disabled")
+  if (!loopback || req.headers[HOST_SCOPE_HEADER] !== undefined || req.headers[PUBLIC_BASE_HEADER] !== undefined ||
+      req.headers.origin !== launcher.origin) return send(403, { ok: false, error: "launcher_origin_denied" })
   if (req.method !== "POST") return fail(405, "method_not_allowed")
   if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return fail(415, "unsupported_media_type")
-  if (!svc.postLimiter.take("owner-launcher", svc.now())) return fail(429, "rate_limited")
+  const live = await svc.launcherSetting()
+  if (!live || live.origin !== launcher.origin) return fail(404, "launcher_disabled")
   if (!await credentialMatches(live.credentialFile, req.headers.authorization)) return fail(403, "launcher_credential_denied")
+  if (!svc.postLimiter.take(exchange ? "owner-launcher-exchange" : "owner-launcher-launch", svc.now())) return fail(429, "rate_limited")
   let body: unknown
   try {
     body = await readBoundedJson(req, MAX_OPEN_BODY_BYTES)

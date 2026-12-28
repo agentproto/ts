@@ -3,7 +3,10 @@
 The launcher is opt-in. The launcher service is trusted operator code on the
 runtime machine, served on a dedicated HTTPS hostname. Reserve that hostname
 for the launcher. Every ingress proxy must preserve the external Host or
-provide the correct effective host to the runtime.
+provide one unambiguous effective host through the runtime-supported forwarding headers.
+Do not forward `/owner-launcher/*` through a third-party relay. A relay that
+rewrites Host and omits forwarding headers cannot be distinguished from a
+direct loopback request. Runtime-managed relay markers are rejected.
 
 Add the launcher to the existing owner-opening configuration and restart the
 runtime. Configure the runtime's public app base using
@@ -30,11 +33,12 @@ Without it, the returned links use the loopback address.
 
 The launcher identity must be an installed app eligible for owner opening.
 The launcher origin is one exact HTTPS origin, with no path or trailing slash.
-The runtime rejects a hostname conflict with the configured public app base,
-known tunnel hostnames or loopback at startup. Requests addressed to the
+At startup, the runtime disables the launcher and logs a warning if its hostname
+conflicts with the configured public app base, loopback, or a starting or active
+tunnel to the runtime port. The daemon still starts and reserves the hostname. Requests addressed to the
 reserved hostname receive 421 from the runtime (403 for WebSocket upgrades).
-Keep the launcher hostname dedicated even if a tunnel or pairing is added
-later.
+Keep the launcher hostname dedicated even when owner opening is disabled or its
+configuration is invalid, and when adding a tunnel or pairing later.
 
 Generate a random 32-byte token encoded as unpadded base64url and place it in a
 regular file with mode `0600`, owned by the operator who runs these services,
@@ -67,7 +71,8 @@ Content-Type: application/json
 
 The runtime checks the owner, bot, launcher and target eligibility on each
 launch, and checks them again when the code is redeemed. Removing an app from
-the configured allowed list blocks further launches and pending redemptions.
+the configured allowed list also withdraws existing launcher-issued keys at
+the next tool call. Ordinary app keys retain their usual authorization rules.
 One grant allows ten launches, with an additional limit of twenty launches
 per owner per minute across grants.
 
@@ -75,12 +80,15 @@ per owner per minute across grants.
 
 Keep the runtime credential and launcher grant on the server. Give the
 browser only a launcher session cookie on the launcher origin. Use a
-host-only cookie with `Secure`, `HttpOnly` and `SameSite`, and expire the
+`__Host-` cookie with `Secure`, `HttpOnly`, `SameSite`, `Path=/` and no Domain, and expire the
 session no later than its grant. Check the exact `Origin` on browser POSTs
 and reject missing origins and sibling subdomains. Protect the tap endpoint
 with the launcher session and a session-bound CSRF token. Show the selected
 app in trusted launcher UI and submit the launch request from an explicit
-tap. Deny framing on the launcher page.
+tap. Deny framing on the launcher page and send
+`Cross-Origin-Opener-Policy: same-origin`. Apply a per-client rate limit
+to the public proof exchange before forwarding any request to the runtime.
+The runtime applies separate authenticated request budgets to exchange and launch.
 
 When collecting a proof in the browser, strip it from the launch page's
 fragment immediately and submit it only to the launcher service. Never put
