@@ -40,20 +40,18 @@ async function readInventoryParts(deps: CapabilitiesInventoryDeps): Promise<Inve
       adapters = []
     }
   }
-  let mcpData: McpData | undefined
-  let mcpError: string | undefined
-  try {
-    mcpData = await readMcpData(deps, adapters)
-  } catch (err) {
-    mcpError = errorMessage(err)
-  }
-  let skills: CapabilitiesInventorySkills
-  try {
-    skills = await buildSkillsInventory(adapters, deps.loadConfig ?? loadConfigReal)
-  } catch (err) {
-    skills = { ...EMPTY_SKILLS, error: errorMessage(err) }
-  }
-  return { adapters, ...(mcpData ? { mcpData } : {}), ...(mcpError ? { mcpError } : {}), skills }
+  // Both sources run concurrently and isolate their own failure.
+  const [mcpResult, skills] = await Promise.all([
+    readMcpData(deps, adapters).then(
+      mcpData => ({ mcpData }),
+      (err: unknown) => ({ mcpError: errorMessage(err) }),
+    ),
+    buildSkillsInventory(adapters, deps.loadConfig ?? loadConfigReal).then(
+      skills => skills,
+      (err: unknown): CapabilitiesInventorySkills => ({ ...EMPTY_SKILLS, error: errorMessage(err) }),
+    ),
+  ])
+  return { adapters, ...mcpResult, skills }
 }
 
 function inventoryFromParts(parts: InventoryParts): CapabilitiesInventory {
@@ -71,6 +69,20 @@ const KINDS: readonly CapabilityKind[] = ["workflow", "routine", "cron", "tool",
 
 function emptyCounts(): Record<CapabilityKind, number> {
   return Object.fromEntries(KINDS.map(kind => [kind, 0])) as Record<CapabilityKind, number>
+}
+
+/** The skills block keeps the inventory shape, but local filesystem paths are
+ *  hidden unless the caller asked for `full: true`. */
+export const REDACTED_SKILL_PATH = "<hidden>"
+
+export function redactSkillsPaths(skills: CapabilitiesInventorySkills): CapabilitiesInventorySkills {
+  return {
+    ...skills,
+    packs: skills.packs.map(pack => ({ ...pack, path: REDACTED_SKILL_PATH })),
+    byHarness: skills.byHarness.map(entry =>
+      entry.target ? { ...entry, target: { ...entry.target, dir: REDACTED_SKILL_PATH } } : entry,
+    ),
+  }
 }
 
 export interface CatalogSnapshot {
@@ -112,7 +124,7 @@ export async function buildCatalogSnapshot(deps: CatalogDeps = {}): Promise<Cata
         daemonMountByHarness: parts.mcpData?.daemonMountByHarness ?? {},
         daemon,
       },
-      skills: parts.skills,
+      skills: deps.full === true ? parts.skills : redactSkillsPaths(parts.skills),
     },
   }
   return { catalog, inventory }

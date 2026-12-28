@@ -9,11 +9,12 @@ import type { AddressInfo } from "node:net"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { createMcpServer } from "@agentproto/mcp-server"
-import { buildCapabilitiesCatalog } from "../catalog/builder.js"
+import { buildCapabilitiesCatalog, buildCatalogSnapshot, REDACTED_SKILL_PATH } from "../catalog/builder.js"
 import { createMcpObservationStore, type McpObservationStore } from "../mcp/session-observer.js"
 import type { RemoteController } from "../remote-controller.js"
 import type { McpProxyRegistry, ProxyAliasSummary } from "../mcp/proxy.js"
@@ -305,6 +306,46 @@ describe("buildCapabilitiesCatalog", () => {
       full: true,
     })
     expect(full.items.find(i => i.kind === "workflow" && i.name === "review name")?.source.path).toContain("WORKFLOW.md")
+  })
+
+  it("hides skills pack and harness target paths unless full, while the inventory keeps them", async () => {
+    const homeEnv = join(tmp, "env-home")
+    mkdirSync(join(homeEnv, "packs", "my-pack@1.0.0", "skills", "skill-a"), { recursive: true })
+    const targetDir = join(tmp, "skill-target")
+    const adapterFile = join(tmp, "fake-adapter.mjs")
+    writeFileSync(
+      adapterFile,
+      `export default ${JSON.stringify({ metadata: { skills: { format: "flat-dir", dir: targetDir } }, options: [{ id: "skills" }] })}`,
+    )
+    vi.stubEnv("AGENTPROTO_HOME", homeEnv)
+    try {
+      const deps = {
+        listRegisteredToolIds: async () => [],
+        listAgentAdapters: async () =>
+          [{ slug: "fake-harness", protocol: "acp", packageName: pathToFileURL(adapterFile).href }] as never,
+        loadImportedMcps: async () => ({ version: 1 as const, imports: [] }),
+        discoverMcps: async () => [],
+        loadConfig: async () => ({ defaults: { skills: [] } }) as never,
+        loadBundles: async () => ({ version: 1 as const, bundles: [] }),
+        workflowDefinitionSources: sources,
+      }
+      const snapshot = await buildCatalogSnapshot(deps)
+      const rawPack = snapshot.inventory.skills.packs.find(p => p.name === "my-pack")
+      expect(rawPack?.path).toBe(join(homeEnv, "packs", "my-pack@1.0.0"))
+      expect(snapshot.inventory.skills.byHarness[0]?.target?.dir).toBe(targetDir)
+
+      const hidden = snapshot.catalog
+      expect(JSON.stringify(hidden)).not.toContain(homeEnv)
+      expect(JSON.stringify(hidden)).not.toContain(targetDir)
+      expect(hidden.blocks.skills.packs.find(p => p.name === "my-pack")?.path).toBe(REDACTED_SKILL_PATH)
+      expect(hidden.blocks.skills.byHarness[0]?.target?.dir).toBe(REDACTED_SKILL_PATH)
+
+      const shown = await buildCapabilitiesCatalog({ ...deps, full: true })
+      expect(shown.blocks.skills.packs.find(p => p.name === "my-pack")?.path).toBe(join(homeEnv, "packs", "my-pack@1.0.0"))
+      expect(shown.blocks.skills.byHarness[0]?.target?.dir).toBe(targetDir)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 

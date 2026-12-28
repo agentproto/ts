@@ -3,9 +3,11 @@
  * throws to its caller: a failure in one source is caught by `builder.ts` and
  * reported as an `error` on the `mcp` block alone.
  *
- * Redaction discipline is the same as the original inventory: no `command`,
- * `args`, `env`, `url` or `headers` value ever leaves this module (only the
- * identity/status fields a UI needs, plus secret KEY names).
+ * Redaction discipline is the same as the original inventory: no upstream MCP
+ * `command`, `args`, `env`, `url` or `headers` value ever leaves this module
+ * (only the identity/status fields a UI needs, plus secret KEY names). The
+ * daemon's own remote tunnel status carries its public URL by design, never
+ * its bearer token.
  */
 
 import { loadImportedMcps as loadImportedMcpsReal, secretRefKeys } from "../mcp/imports.js"

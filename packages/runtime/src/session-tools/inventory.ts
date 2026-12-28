@@ -381,8 +381,9 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
       "from the in-memory observation store since daemon boot) plus the skills " +
       "block. Never writes, imports a workflow entry module, connects to a " +
       "pending MCP or starts anything; a failing source is an `error` on its " +
-      "block alone. Secrets, commands, args, env, URLs and headers are never " +
-      "returned; absolute paths only with `full: true`.",
+      "block alone. Secrets, and upstream MCP commands, args, env, URLs and headers are never " +
+      "returned (the remote tunnel status carries its public URL, never its bearer token); " +
+      "absolute paths only with `full: true`.",
     { full: z.boolean().optional().describe("Include absolute paths (local tools only).") },
     async (input: { full?: boolean }) => {
       const catalog = await buildCapabilitiesCatalog({
