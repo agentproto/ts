@@ -519,6 +519,14 @@ export function renderSessionMessages(msgs: readonly SessionMessage[]): string {
   return msgs.map(renderSessionMessage).join("\n\n")
 }
 
+/** A prompt sent by another session (`agent_prompt`): the same daemon-attested
+ *  `<agentproto-message>` envelope `message_send` uses, with the prompt as its
+ *  body. Keeps the sender (id, label, relation) attached to the prompt so it
+ *  cannot be confused with a queued inbox notice or a human turn. */
+export function renderSessionPrompt(envelope: SessionMessage, prompt: string): string {
+  return renderSessionMessage({ ...envelope, text: prompt })
+}
+
 /** One-line typed digest of `fyi` messages that never woke the session —
  *  prepended (as a `system-prompt` slice) to the next turn it runs anyway. */
 export function renderInboxDigest(msgs: readonly SessionMessage[]): string {
