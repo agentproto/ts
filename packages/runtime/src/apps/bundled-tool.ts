@@ -8,6 +8,7 @@ import { appManifestOf } from "./approval-manifest.js"
 import { driversPassEnv, sessionProvedForLaunch } from "../approvals/app-calls/launch.js"
 import { scrubCallTokenError, scrubCallTokens } from "../approvals/app-calls/scrub.js"
 import { currentRunLaunchers } from "../orchestration/run-launchers-context.js"
+import { currentDetachContext, DETACHABLE_CALL_TIMEOUT_MS } from "../tool-jobs/detach-context.js"
 import { APP_CALL_TOKEN_ENV, mintCallToken, revocationMark, revokedSince } from "../approvals/app-calls/tokens.js"
 import { CallGateRefusal, type GateCall } from "../approvals/call-gate/index.js"
 import { APP_DATA_BINDINGS_ENV, resolveToolBindings } from "./data-bindings.js"
@@ -66,10 +67,19 @@ export async function runBundledAppTool(
   try {
     const mergedSecrets = await mergeDeclaredSecrets({ source: approvalContext?.appSecrets, appId: approvalContext?.appId, appDir, toolId, requested: driverRequestedSecrets(bundled.drivers, toolId), supplied: secrets })
     const bindings = approvalContext?.installed && await resolveToolBindings(approvalContext.installed, toolId)
+    // The ceiling this call really runs under, decided before anything is minted: a call
+    // that may detach becomes a tool job (`withToolDetach`) whose work goes on after the
+    // caller stops waiting, so the contract's own ceiling — meant for a call somebody is
+    // waiting on — must not cut it. Same raise the imported-tool proxy applies to a
+    // detachable call. The call token takes it too, or it would expire (and refuse the
+    // tool's own app calls) while the tool is still working.
+    const timeoutMs = currentDetachContext() !== undefined
+      ? Math.max(bundledTool.timeoutMs ?? 0, DETACHABLE_CALL_TIMEOUT_MS)
+      : undefined
     // A call token goes only to a tool whose driver asks for it by name; it dies with the call, however the call ends.
     const declared = appManifestOf(approvalContext?.installed)
     const call = driversPassEnv(bundled.drivers, toolId, APP_CALL_TOKEN_ENV) && !(callerSessionId !== undefined && revokedSince(callerSessionId, mark))
-      ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(declared ? { declared } : {}), launchers: currentRunLaunchers()?.map(({ gone: _gone, ...l }) => l) })
+      ? mintCallToken({ appId: approvalContext?.appId ?? "", toolId, sessionProved: sessionProvedForLaunch(callerSessionId), timeoutMs: timeoutMs ?? bundledTool.timeoutMs, ...(callerSessionId !== undefined ? { sessionId: callerSessionId } : {}), ...(gateCall ? { gateCall } : {}), ...(approvalId ? { approvalId } : {}), ...(lifted ? { approvalException: true as const } : {}), ...(held ? { reservedApprovalId: held } : {}), ...(declared ? { declared } : {}), launchers: currentRunLaunchers()?.map(({ gone: _gone, ...l }) => l) })
       : undefined
     // Retired while the manifest or the approval was awaited: no token, so nothing could consume what was held.
     if (call === undefined && held !== undefined) throw new Error("the session ended; tool was not executed")
@@ -91,6 +101,7 @@ export async function runBundledAppTool(
         candidates: bundled.drivers,
         input: args,
         ...(approvalContext?.signal ? { signal: approvalContext.signal } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(mergedSecrets !== undefined ? { secrets: mergedSecrets } : {}),
         ...(bindings ? { appDataBindings: bindings } : {}),
         ...(Object.keys(hostEnv).length > 0 ? { hostEnv } : {}),

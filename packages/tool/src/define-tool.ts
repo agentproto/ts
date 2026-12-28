@@ -74,7 +74,10 @@ const constructTool = createDoctype<
       approval: defaultApproval(def.approval, def.mutates),
       riskLevel: def.riskLevel ?? 0,
       costClass: def.costClass ?? "trivial",
-      timeoutMs: def.timeoutMs ?? 30_000,
+      // No default ceiling: an author who does not declare one has not asked for a
+      // bound, and `runTool` treats an implicit one as no bound at all rather than
+      // cutting a provider whose work legitimately runs long.
+      timeoutMs: def.timeoutMs,
       retry: def.retry,
       tags: Object.freeze([...(def.tags ?? [])]),
       metadata: Object.freeze({ ...(def.metadata ?? {}) }),

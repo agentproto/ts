@@ -31,7 +31,11 @@ export const provisionWorktreeTool = defineTool({
     "use a `{slug}` placeholder in `path`/`content`, substituted per call. " +
     "Also writes a creation-provenance marker into the worktree's private " +
     "gitdir.",
-  version: "0.3.0",
+  version: "0.3.1",
+  // Provisioning-scale work: the scheduler warns after 5 minutes in the queue and an
+  // install follows, so the tool contract's 30 s default would cut a healthy call. 30
+  // minutes is the order the rest of the repo uses for this kind of work.
+  timeoutMs: 30 * 60_000,
   inputSchema: z.object({
     repoRoot: z.string().describe("Absolute path to the git repository root."),
     base: z

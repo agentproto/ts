@@ -30,6 +30,29 @@ import {
 /** AIP-70 registry spec id for this package (`cli/v1`, AIP-29). */
 export const SPEC_NAME = "cli/v1" as const
 
+/**
+ * How long one call served by a CLI driver may run when neither the call nor the
+ * driver says otherwise, in ms.
+ *
+ * A binary the driver spawns has no deadline of its own: it either answers or it
+ * does not, and a call that hangs leaves its caller — an app screen, a workflow
+ * step, an agent — waiting with nothing to report. AIP-53's "Call timeout" asks a
+ * host for a documented default for exactly that reason, and for no less than a
+ * minute, since a tool may legitimately run for minutes.
+ *
+ * The default sits at the long end of that range rather than at the minute floor,
+ * because this driver cannot see the work behind a call nobody bounded. Bundled
+ * tools, tools an agent generates through `create_tool`, and third-party tools all
+ * arrive here with no `timeout_ms`: a bundled id may not even declare one in its
+ * APP.md (AIP-53 keeps that field for `imported:` ids), and `timeout_override_ms`
+ * may only narrow (AIP-30), so a short default would cut an install, a build, a
+ * download or an index that its author had no way to ask more time for. Thirty
+ * minutes is the order this host already uses for a call whose duration nobody
+ * bounds (`DETACHABLE_CALL_TIMEOUT_MS` in `@agentproto/runtime`); a tool that knows
+ * its work is short narrows it with `timeout_ms`, and that declaration wins here.
+ */
+export const DEFAULT_CLI_CALL_TIMEOUT_MS = 30 * 60_000
+
 export interface CliDriverDefinition
   extends Omit<DriverDefinition, "kind" | "execute"> {
   kind?: "cli"
@@ -82,6 +105,7 @@ export function defineCliDriver(definition: CliDriverDefinition): DriverHandle {
       output: definition.output ?? {},
       sandbox: definition.sandbox,
       cwd: definition.cwd,
+      driverTimeoutMs: definition.timeoutOverrideMs,
     })
   }
 
@@ -111,6 +135,9 @@ function createExecuteFn(args: {
   output: NonNullable<CliDriverDefinition["output"]>
   sandbox: CliDriverDefinition["sandbox"]
   cwd?: string
+  /** The driver's own `timeout_override_ms` (AIP-30), used when a call arrives
+   *  without a ceiling of its own. */
+  driverTimeoutMs?: number
 }): ExecuteFn {
   const meta = (args.entry.metadata ?? {}) as { cli?: PerToolCli }
   const cliMeta = meta.cli ?? {}
@@ -121,7 +148,7 @@ function createExecuteFn(args: {
     )
   }
 
-  return async ({ input, context, driverCtx, signal }) => {
+  return async ({ input, context, driverCtx, signal, deadlineMs }) => {
     const inputObj = (input ?? {}) as Record<string, unknown>
     const ctxObj = context as Record<string, unknown>
     const provCtx = driverCtx as {
@@ -138,11 +165,13 @@ function createExecuteFn(args: {
     })
 
     const result = await runSubprocess({
+      toolId: args.toolId,
       bin: args.bin,
       argv: [...args.binArgs, ...argv],
       env: buildEnv(args.sandbox?.env, provCtx.secrets ?? {}, provCtx.hostEnv),
       cwd: args.cwd,
       signal,
+      deadlineMs: deadlineMs ?? args.driverTimeoutMs ?? DEFAULT_CLI_CALL_TIMEOUT_MS,
       stdin: inputMode === "stdin" ? JSON.stringify(input ?? {}) : undefined,
     })
 
@@ -205,13 +234,20 @@ const KILL_GRACE_MS = 2_000
  * WHOLE group — including any orphan sharing it — via `process.kill(-pid)`,
  * not just the direct child (`child.kill()` alone would leave the orphan
  * running, the exact condition that caused F45).
+ *
+ * `deadlineMs` is the call's own ceiling: once reached, the group is stopped
+ * the same way an abort stops it, and the promise rejects with a timeout error
+ * naming the tool, the delay and the child's last words. A child that traps
+ * SIGTERM only buys itself `KILL_GRACE_MS` before SIGKILL.
  */
 async function runSubprocess(args: {
+  toolId: string
   bin: string
   argv: readonly string[]
   env: Record<string, string>
   cwd?: string
   signal: AbortSignal
+  deadlineMs: number
   /** When set, written to the child's stdin, which is then closed. */
   stdin?: string
 }): Promise<SubprocessResult> {
@@ -237,6 +273,9 @@ async function runSubprocess(args: {
     let stderrEnded = !child.stderr
     let exited: { exitCode: number } | undefined
     let drainTimer: NodeJS.Timeout | undefined
+    /** Set once the call's own deadline fired: the outcome is a timeout, whatever
+     *  exit code the stopped child happens to report. */
+    let timedOut = false
 
     const killGroup = (sig: NodeJS.Signals): void => {
       if (typeof child.pid !== "number") return
@@ -249,23 +288,54 @@ async function runSubprocess(args: {
     }
 
     let killTimer: NodeJS.Timeout | undefined
-    const onAbort = () => {
+    /** SIGTERM the whole group, then SIGKILL a survivor after the grace. */
+    const stopGroup = (): void => {
       killGroup("SIGTERM")
       killTimer = setTimeout(() => killGroup("SIGKILL"), KILL_GRACE_MS).unref()
     }
+    let deadlineTimer: NodeJS.Timeout | undefined
+    let hardTimer: NodeJS.Timeout | undefined
+    /** Stop the call as a timeout: the group goes, and the promise settles even if
+     *  no `exit` ever reaches it. Idempotent — the caller's ceiling and this call's
+     *  own timer can fire in the same tick. */
+    const stopAsTimeout = (): void => {
+      if (timedOut) return
+      timedOut = true
+      stopGroup()
+      // Above the SIGKILL *and* above the drain, so a child that traps SIGTERM still
+      // gets its `exit` event and its pipes read before the call answers with the
+      // timeout — its last words are the point of that answer. Still under `runTool`'s
+      // own grace (`DEADLINE_STOP_GRACE_MS` in `@agentproto/driver`).
+      hardTimer = setTimeout(() => finish(exited ?? { exitCode: 137 }), KILL_GRACE_MS + STDIO_DRAIN_MS)
+    }
+    const onAbort = () => {
+      // `runTool` arms the same ceiling from its side and aborts with a timeout
+      // reason when it is reached — possibly a tick before this call's own timer.
+      // That is a timeout, not a caller walking away, so it reports as one, with
+      // the child's last words; any other abort stays a plain stop.
+      if (isTimeoutReason(args.signal.reason)) {
+        clearTimeout(deadlineTimer)
+        stopAsTimeout()
+      } else stopGroup()
+    }
     if (args.signal.aborted) onAbort()
     else args.signal.addEventListener("abort", onAbort, { once: true })
+
+    deadlineTimer = setTimeout(stopAsTimeout, args.deadlineMs)
 
     const finish = (outcome: { exitCode: number } | { error: Error }): void => {
       if (settled) return
       settled = true
       clearTimeout(killTimer)
       clearTimeout(drainTimer)
+      clearTimeout(deadlineTimer)
+      clearTimeout(hardTimer)
       args.signal.removeEventListener("abort", onAbort)
       child.stdin?.destroy()
       child.stdout?.destroy()
       child.stderr?.destroy()
       if ("error" in outcome) reject(new CliDriverError("upstream_error", outcome.error.message))
+      else if (timedOut) reject(new CliDriverError("timeout", timeoutMessage(args.toolId, args.deadlineMs, stdout, stderr)))
       else resolve({ exitCode: outcome.exitCode, stdout, stderr })
     }
 
@@ -297,10 +367,49 @@ async function runSubprocess(args: {
     child.on("error", err => finish({ error: err }))
     child.on("exit", (code, signal) => {
       exited = { exitCode: code ?? (signal ? 1 : 0) }
+      // Same path for a stopped call as for any other: a killed child's last writes
+      // may still be in the pipe, and they are exactly what its timeout has to show.
       drainTimer = setTimeout(() => finish(exited!), STDIO_DRAIN_MS).unref()
       maybeFinish()
     })
   })
+}
+
+/** How many trailing lines of the child's output an error message carries. */
+const TIMEOUT_TAIL_LINES = 5
+
+/** True when an abort was raised by a call's own ceiling rather than by a caller
+ *  cancelling it: `runTool` aborts with a `ToolError` of code `timeout`. */
+function isTimeoutReason(reason: unknown): boolean {
+  return typeof reason === "object" && reason !== null && (reason as { code?: unknown }).code === "timeout"
+}
+
+/** Ceiling on that excerpt, in characters: a diagnosis and a stack of context,
+ *  never a whole dump. */
+const TIMEOUT_TAIL_MAX = 600
+
+/**
+ * The error a call that ran past its ceiling reports: the tool, the delay, what
+ * the child last wrote, and the one declaration that lifts the ceiling — so the
+ * caller can tell a hang from a slow job without reading the daemon's logs
+ * (AIP-53 "Call timeout", §3), and an author whose tool is genuinely long learns
+ * where to say so instead of guessing. stderr keeps priority as the diagnosing
+ * channel; stdout is what some binaries use instead.
+ */
+function timeoutMessage(toolId: string, deadlineMs: number, stdout: string, stderr: string): string {
+  const head = `tool '${toolId}' timed out after ${deadlineMs} ms; the command and its children were stopped`
+  const hint = `declare 'timeout_ms' on the tool to let it run longer`
+  const tail = lastLines(stderr.trim() ? stderr : stdout)
+  return tail ? `${head}. ${hint}. Last output:\n${tail}` : `${head}. ${hint}, and it wrote nothing.`
+}
+
+/** The last few non-empty lines of `text`, capped: the part of a long dump that
+ *  says what the child was doing when it stopped. */
+function lastLines(text: string): string {
+  const lines = text.split("\n").map(l => l.trimEnd()).filter(l => l.trim() !== "")
+  if (lines.length === 0) return ""
+  const tail = lines.slice(-TIMEOUT_TAIL_LINES).join("\n")
+  return tail.length > TIMEOUT_TAIL_MAX ? `…${tail.slice(-TIMEOUT_TAIL_MAX)}` : tail
 }
 
 function parseOutput(args: {

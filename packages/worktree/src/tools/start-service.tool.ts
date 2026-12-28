@@ -15,7 +15,11 @@ export const startServiceTool = defineTool({
     "long-running child process. Allocates a port, injects AGENTPROTO_PORT / " +
     "AGENTPROTO_URL and AGENTPROTO_SERVICE_<PEER>_PORT|URL for siblings, and " +
     "registers a `<script>--<branch>--<repo>.localhost` proxy route.",
-  version: "0.1.0",
+  version: "0.1.1",
+  // Provisioning-scale work: the scheduler warns after 5 minutes in the queue and an
+  // install follows, so the tool contract's 30 s default would cut a healthy call. 30
+  // minutes is the order the rest of the repo uses for this kind of work.
+  timeoutMs: 30 * 60_000,
   inputSchema: z.object({
     repoRoot: z.string().describe("Absolute path to the source git repository root."),
     worktreePath: z.string().describe("Absolute path to the worktree."),

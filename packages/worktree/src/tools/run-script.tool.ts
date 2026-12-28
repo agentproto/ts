@@ -14,7 +14,11 @@ export const runScriptTool = defineTool({
     "agentproto.json) inside `worktreePath`, injecting AGENTPROTO_* env, and " +
     "report pass/fail with captured stdout/stderr. For a `type: \"service\"` " +
     "script prefer `worktree.start-service`.",
-  version: "0.1.0",
+  version: "0.1.1",
+  // Provisioning-scale work: the scheduler warns after 5 minutes in the queue and an
+  // install follows, so the tool contract's 30 s default would cut a healthy call. 30
+  // minutes is the order the rest of the repo uses for this kind of work.
+  timeoutMs: 30 * 60_000,
   inputSchema: z.object({
     repoRoot: z.string().describe("Absolute path to the source git repository root."),
     worktreePath: z.string().describe("Absolute path to the worktree to run in."),
