@@ -143,7 +143,9 @@ interface E2bSandboxConfig {
    *  `sandbox.setTimeout` with it. Defaults to `timeoutMs`, then
    *  {@link DEFAULT_SANDBOX_TIMEOUT_MS}, so a reconnect gets the same runway
    *  a fresh boot does. A caller can give reconnects a SHORTER runway without
-   *  shortening a fresh boot's lifetime. */
+   *  shortening a fresh boot's lifetime. A reconnect still never shortens an
+   *  existing deadline: a running box whose observed `endAt` is already at or
+   *  beyond now + this lifetime is left untouched. */
   connectTimeoutMs?: number
   /** What e2b does when the box's lifetime runs out: `"pause"` snapshots the
    *  box (disk + memory, reconnectable, not billed while paused), `"kill"`
@@ -1231,7 +1233,11 @@ export const e2bSandboxProvider: SandboxProvider = {
     const port = config.port ?? DEFAULT_PORT
     const workspace = config.workspace ?? DEFAULT_WORKSPACE
 
-    const wasPaused = await isPaused(sandboxId)
+    // Read state AND the deadline BEFORE connecting: if the SDK ever sets a
+    // timeout on connect, or if the box already carries an extended deadline
+    // (e.g. extendTimeout), it has to be observed before the connect call.
+    // A failed read is the current behavior, never a failed connect.
+    const observation = await observeBeforeConnect(sandboxId)
     let sandbox
     try {
       sandbox = await Sandbox.connect(sandboxId, { apiKey: process.env.E2B_API_KEY })
@@ -1246,15 +1252,20 @@ export const e2bSandboxProvider: SandboxProvider = {
 
     // Unlike `boot`, this call did not create the box, and it may hold work
     // nobody has recovered yet: a failure here NEVER destroys it.
+    const requestedLifetimeMs = resolveConnectTimeoutMs(config)
+    const arm = resolveConnectArm(observation, requestedLifetimeMs, Date.now())
     try {
-      // A resumed box keeps its ORIGINAL lifetime deadline — re-arm it so the
-      // reconnected session isn't reaped mid-turn (same 5-minute-default trap as
-      // `boot`, see DEFAULT_SANDBOX_TIMEOUT_MS). `config.connectTimeoutMs` can
-      // give reconnects a shorter runway; it falls back to the boot lifetime.
+      // A resumed/paused box keeps its ORIGINAL lifetime deadline — re-arm it
+      // so the reconnected session isn't reaped mid-turn (same 5-minute-default
+      // trap as `boot`, see DEFAULT_SANDBOX_TIMEOUT_MS). A running box is only
+      // re-armed when that extends its observed `endAt`: a reconnect may
+      // prolong a deadline, never shorten one that was pushed further out
+      // (e.g. by `extendTimeout`). `config.connectTimeoutMs` can give
+      // reconnects a shorter runway; it falls back to the boot lifetime.
       // The paused retention is NOT re-set here: it is a create-time property
       // that survives a resume, e2b restarts its clock every time a run ends,
       // and writing it would mean touching a box this call did not create.
-      await sandbox.setTimeout(resolveConnectTimeoutMs(config))
+      if (arm.armTimeout) await sandbox.setTimeout(requestedLifetimeMs)
       const host = sandbox.getHost(port)
       // Not re-run on connect: the profile.d file (and the swap file) written
       // at boot survive on the resumed box — same contract as `enableSwap`.
@@ -1264,9 +1275,15 @@ export const e2bSandboxProvider: SandboxProvider = {
       const buildEnv = await resolveBuildEnv(sandbox, config)
       const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
       await ensureDaemonHealthy(sandbox, host, port, workspace, config, env, resolveUpdateCli(config, template))
-      return finishConnect(sandbox, host, opts, spec)
+      return finishConnect(sandbox, host, opts, spec, arm.lifetimeMs)
     } catch (err) {
-      throw await failedConnectError(sandbox, sandboxId, wasPaused, resolveConnectTimeoutMs(config), err)
+      throw await failedConnectError(
+        sandbox,
+        sandboxId,
+        observation.wasPaused,
+        arm.lifetimeMs,
+        err,
+      )
     }
   },
 
@@ -1410,6 +1427,7 @@ function finishConnect(
   host: string,
   opts: SandboxBootOpts,
   spec: SandboxSpec,
+  lifetimeMs: number,
 ): BootedSandbox {
   // `opts.expose === "private"` (only ever set by `attachSandbox`, see
   // @agentproto/runtime) surfaces e2b's own "restricted public traffic"
@@ -1421,23 +1439,57 @@ function finishConnect(
   // reconnect for a sandbox that wasn't created with traffic restriction
   // enabled. Unverified against a live sandbox.
   const token = opts.expose === "private" ? sandbox.trafficAccessToken : undefined
-  return toBootedSandbox(
-    sandbox,
-    host,
-    token,
-    spec.extraPorts,
-    resolveConnectTimeoutMs(readE2bConfig(spec)),
-  )
+  return toBootedSandbox(sandbox, host, token, spec.extraPorts, lifetimeMs)
 }
 
-/** Whether the box is paused right now. Best-effort: unknown reads as "no", so
- *  a failed connect only pauses a box it knows it woke up. */
-async function isPaused(sandboxId: string): Promise<boolean> {
+interface PreConnectObservation {
+  /** Whether the box was paused right before connecting. Unknown reads as
+   *  "no", so a failed connect only pauses a box it knows it woke up. */
+  wasPaused: boolean
+  /** Absolute deadline (`SandboxInfo.endAt`) read before connecting, when the
+   *  read succeeded with a valid date. */
+  endAtMs?: number
+}
+
+/** Best-effort control-plane read done BEFORE `Sandbox.connect`. A failed read
+ *  is not a failed connect: it falls back to the current behavior (re-arm the
+ *  configured lifetime unconditionally). */
+async function observeBeforeConnect(sandboxId: string): Promise<PreConnectObservation> {
   try {
-    return (await Sandbox.getInfo(sandboxId, { apiKey: process.env.E2B_API_KEY })).state === "paused"
+    const info = await Sandbox.getInfo(sandboxId, { apiKey: process.env.E2B_API_KEY })
+    const endAtMs = info?.endAt instanceof Date ? info.endAt.getTime() : undefined
+    return {
+      wasPaused: info?.state === "paused",
+      ...(endAtMs !== undefined && Number.isFinite(endAtMs) ? { endAtMs } : {}),
+    }
   } catch {
-    return false
+    return { wasPaused: false }
   }
+}
+
+/** Decide whether `connect()` should call `sandbox.setTimeout` with the
+ *  configured reconnect lifetime and what lifetime to report.
+ *
+ *  - paused box (or unknown/absent deadline): re-arm with the configured
+ *    lifetime — the historical behavior.
+ *  - running box whose observed deadline already extends at/after
+ *    now + lifetime: leave it alone (a reconnect may prolong a deadline,
+ *    never shorten one pushed further out elsewhere).
+ *  - running box whose deadline is sooner: re-arm (this extends it).
+ */
+function resolveConnectArm(
+  observation: PreConnectObservation,
+  requestedLifetimeMs: number,
+  nowMs: number,
+): { armTimeout: boolean; lifetimeMs: number } {
+  if (observation.wasPaused || observation.endAtMs === undefined) {
+    return { armTimeout: true, lifetimeMs: requestedLifetimeMs }
+  }
+  const remainingMs = observation.endAtMs - nowMs
+  if (remainingMs >= requestedLifetimeMs) {
+    return { armTimeout: false, lifetimeMs: remainingMs }
+  }
+  return { armTimeout: true, lifetimeMs: requestedLifetimeMs }
 }
 
 /** The error of a `connect()` that failed after reaching the box. The box is
