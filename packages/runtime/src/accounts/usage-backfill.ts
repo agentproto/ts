@@ -20,7 +20,12 @@
  *  - **Resumable across restarts.** The last session walked is written to
  *    `usage/.backfill-cursor`; a pass that was cut short resumes there instead
  *    of starting over, and a session created after the cursor went past its
- *    place is not lost — it is journaled live as it runs.
+ *    place is not lost — it is journaled live as it runs. The cursor also
+ *    carries whether the pass has already proved it cannot account for every
+ *    snapshot, because that verdict must survive the counters that produced it.
+ *  - **One journal read per pass.** The chunk importer hands back what it read
+ *    from the journal, so the next chunk starts where the last one stopped
+ *    instead of streaming every day file again.
  *  - **One instance.** `usage/.backfill.lock` holds the owning pid; a second
  *    daemon (or a second call in the same process) sees it and leaves the work
  *    alone. A lock left by a dead pid is taken over.
@@ -29,8 +34,11 @@
  *    never hold the process open.
  *
  * The completeness marker is stamped by the LAST chunk of a pass that imported
- * cleanly — a pass that hit a failed append or an unreadable transcript proves
- * nothing and leaves the marker alone, so readers keep falling back.
+ * cleanly — a pass that hit a failed append, an unreadable transcript or a
+ * snapshot it could not represent proves nothing and leaves the marker alone,
+ * so readers keep falling back. The marker is RETRACTED as soon as a chunk turns
+ * out dirty, not at the end of the pass: readers must stop trusting the journal
+ * before the next chunk, not days later.
  */
 
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
@@ -43,7 +51,7 @@ import {
   usageJournalDir,
   usageJournalHealth,
 } from "./usage-journal.js"
-import { importUsageJournalChunk } from "./usage-import.js"
+import { importUsageJournalChunk, type UsageJournalReader } from "./usage-import.js"
 
 /** Planes of the drain, all overridable from the environment. */
 export interface UsageBackfillOptions {
@@ -88,6 +96,13 @@ interface Cursor {
   after?: string
   /** When the pass being resumed started. */
   startedAt?: string
+  /**
+   * Some chunk of this pass could not account for every snapshot: an unreadable
+   * transcript, a diverged snapshot, a failed append. It travels in the cursor
+   * because the failure counters do not — they reset with the process, and a
+   * pass resumed after a restart must not look clean again.
+   */
+  dirty?: boolean
 }
 
 function cursorPath(): string {
@@ -106,6 +121,7 @@ function readCursor(): Cursor {
     return {
       ...(typeof raw.after === "string" && raw.after !== "" ? { after: raw.after } : {}),
       ...(typeof raw.startedAt === "string" ? { startedAt: raw.startedAt } : {}),
+      ...(raw.dirty === true ? { dirty: true } : {}),
     }
   } catch {
     return {}
@@ -211,8 +227,12 @@ export function startUsageJournalBackfill(opts?: UsageBackfillOptions): UsageBac
   const initialDelayMs = Math.max(0, opts?.initialDelayMs ?? DEFAULT_BACKFILL_INITIAL_DELAY_MS)
 
   let stopped = false
-  // A pass proves the journal complete only if no chunk in it was dirty.
+  // A pass proves the journal complete only if no chunk in it was dirty. The
+  // flag is also persisted in the cursor: an interrupted pass resumes dirty.
   let passDirty = false
+  // What the journal has been read up to, carried chunk to chunk so a pass
+  // streams it once instead of once per chunk.
+  let journal: UsageJournalReader | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let settle: () => void = () => {}
   const done = new Promise<void>(resolve => {
@@ -242,20 +262,37 @@ export function startUsageJournalBackfill(opts?: UsageBackfillOptions): UsageBac
     try {
       // The first tick is where all the I/O happens: lock, cursor, journal.
       if (!takeLock()) return finish()
-      // A complete journal with no interrupted pass has nothing to drain: new
-      // sessions are journaled live by the writer.
       const cursor = readCursor()
-      if (cursor.after === undefined && usageJournalCompleteThrough() !== undefined) {
+      // A pass that already proved it cannot account for every snapshot stays
+      // that way across a restart: the cursor carries the verdict.
+      if (cursor.dirty === true) passDirty = true
+      // A complete journal with no interrupted pass has nothing to drain: new
+      // sessions are journaled live by the writer. A dirty cursor is an
+      // interrupted pass, not idle state, so it never short-circuits here.
+      if (
+        cursor.after === undefined &&
+        cursor.dirty !== true &&
+        usageJournalCompleteThrough() !== undefined
+      ) {
         return finish()
       }
       const startedAt = cursor.startedAt ?? new Date().toISOString()
       const chunk = await importUsageJournalChunk({
         ...(opts?.transcriptBaseDir !== undefined ? { transcriptBaseDir: opts.transcriptBaseDir } : {}),
         ...(cursor.after !== undefined ? { after: cursor.after } : {}),
+        ...(journal !== undefined ? { journal } : {}),
         limit: chunkSize,
         writtenAt: startedAt,
       })
-      if (!chunk.clean) passDirty = true
+      journal = chunk.journal
+      if (!chunk.clean) {
+        passDirty = true
+        // Retracted the moment a chunk proves the pass cannot account for every
+        // snapshot, not at the end of the pass: a big store takes many chunks,
+        // and until then a reader would serve a journal missing exactly the
+        // snapshot that made this chunk dirty.
+        invalidateUsageJournalComplete()
+      }
       opts?.onProgress?.({
         sessions: chunk.sessionIds.length,
         imported: chunk.result.imported,
@@ -268,9 +305,11 @@ export function startUsageJournalBackfill(opts?: UsageBackfillOptions): UsageBac
         // unreadable transcript means snapshots may be missing, and readers
         // must keep falling back. A dirty pass RETRACTS any older claim instead
         // of leaving it standing over a journal it may just have left
-        // incomplete. The cursor is dropped either way, so a later boot starts a
-        // fresh pass and retries what failed.
-        if (!passDirty && chunk.result.failed === 0 && usageJournalHealth().failed === 0) {
+        // incomplete. `chunk.clean` already carries the failed-append verdict,
+        // and the health check adds the appends this process saw fail anywhere.
+        // The cursor is dropped either way, so a later boot starts a fresh pass
+        // and retries what failed.
+        if (!passDirty && usageJournalHealth().failed === 0) {
           markUsageJournalComplete(startedAt)
           opts?.onComplete?.()
         } else {
@@ -282,6 +321,7 @@ export function startUsageJournalBackfill(opts?: UsageBackfillOptions): UsageBac
       writeCursor({
         ...(chunk.nextAfter !== undefined ? { after: chunk.nextAfter } : {}),
         startedAt,
+        ...(passDirty ? { dirty: true } : {}),
       })
       schedule(pauseMs)
     } catch (error) {

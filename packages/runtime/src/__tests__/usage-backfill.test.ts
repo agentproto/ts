@@ -13,10 +13,11 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import {
   DEFAULT_BACKFILL_CHUNK_SIZE,
@@ -26,11 +27,13 @@ import {
   usageBackfillOptionsFromEnv,
 } from "../accounts/usage-backfill.js"
 import {
+  appendUsageJournal,
   markUsageJournalComplete,
   resetUsageJournalState,
   usageJournalCompleteThrough,
   usageJournalDir,
 } from "../accounts/usage-journal.js"
+import { importUsageJournalChunk, openUsageJournalReader } from "../accounts/usage-import.js"
 
 // Lets one test make a chunk throw. The factory delegates to the real module
 // unless flagged, so every other test here exercises production code.
@@ -86,6 +89,28 @@ function writeSession(sessionId: string): void {
   mkdirSync(dir, { recursive: true })
   const line = JSON.stringify({
     seq: 1,
+    ts: SNAPSHOT_TS,
+    kind: "usage_snapshot",
+    sessionId,
+    model: "claude-sonnet-4-5",
+    costUsd: 0.5,
+    tokensIn: 1_000,
+    tokensOut: 400,
+    billing: "api-key",
+    source: "computed",
+  })
+  writeFileSync(join(dir, "events.jsonl"), `${line}\n`, "utf8")
+}
+
+/**
+ * A session whose snapshot carries usage but no integer `seq`, so the importer
+ * cannot mint an `eventId` for it: the snapshot is counted by the transcript
+ * reader and missing from the journal, which makes any chunk holding it dirty.
+ */
+function writeDivergedSession(sessionId: string): void {
+  const dir = join(transcripts, sessionId)
+  mkdirSync(dir, { recursive: true })
+  const line = JSON.stringify({
     ts: SNAPSHOT_TS,
     kind: "usage_snapshot",
     sessionId,
@@ -302,6 +327,143 @@ describe("startUsageJournalBackfill", () => {
     })
     await run?.done
     expect(usageJournalCompleteThrough()).toBeUndefined()
+  })
+
+  it("keeps a pass dirty across a restart, and never stamps it complete", async () => {
+    // Chunk one cannot represent this session's snapshot (no `seq`, so no
+    // `eventId`), which makes the chunk dirty. The next chunks are clean.
+    writeDivergedSession("sess_a")
+    writeSession("sess_b")
+    writeSession("sess_c")
+
+    const first: Array<{ clean: boolean; done: boolean }> = []
+    let run: ReturnType<typeof startUsageJournalBackfill>
+    run = startUsageJournalBackfill({
+      initialDelayMs: 0,
+      chunkSize: 1,
+      pauseMs: 1,
+      transcriptBaseDir: transcripts,
+      onProgress: info => {
+        first.push({ clean: info.clean, done: info.done })
+        // Cut the drain right after the dirty chunk, as a daemon stop would.
+        if (first.length === 1) run?.stop()
+      },
+    })
+    await run?.done
+    expect(first).toEqual([{ clean: false, done: false }])
+    const cursor = JSON.parse(readFileSync(cursorPath(), "utf8")) as {
+      after?: string
+      dirty?: boolean
+    }
+    expect(cursor.after).toBe("sess_a")
+    // The verdict travels with the cursor: the failure counters it came from do
+    // not survive a restart.
+    expect(cursor.dirty).toBe(true)
+
+    // Next boot. The remaining chunks are clean, but this pass already proved
+    // it cannot account for every snapshot, so it may not claim completeness.
+    const rest: Array<{ clean: boolean; done: boolean }> = []
+    const second = startUsageJournalBackfill({
+      initialDelayMs: 0,
+      chunkSize: 5,
+      pauseMs: 1,
+      transcriptBaseDir: transcripts,
+      onProgress: info => rest.push({ clean: info.clean, done: info.done }),
+    })
+    await second?.done
+    expect(rest).toEqual([{ clean: true, done: true }])
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+    expect(existsSync(cursorPath())).toBe(false)
+    // What it could read is kept: only the claim is withheld.
+    expect(journalRecords()).toHaveLength(2)
+  })
+
+  it("retracts the completeness marker as soon as a chunk is dirty, not at the end", async () => {
+    writeDivergedSession("sess_early")
+    writeSession("sess_late")
+    markUsageJournalComplete(LOCK_TS)
+    // An interrupted pass, so the drain has something to resume even though the
+    // journal claims to be complete.
+    writeFileSync(
+      cursorPath(),
+      `${JSON.stringify({ after: "sess_000", startedAt: LOCK_TS })}\n`,
+      "utf8",
+    )
+    const seen: Array<{ clean: boolean; done: boolean; complete: boolean }> = []
+    const run = startUsageJournalBackfill({
+      initialDelayMs: 0,
+      chunkSize: 1,
+      pauseMs: 1,
+      transcriptBaseDir: transcripts,
+      onProgress: info =>
+        seen.push({
+          clean: info.clean,
+          done: info.done,
+          complete: usageJournalCompleteThrough() !== undefined,
+        }),
+    })
+    await run?.done
+    // Gone while the pass is still running: a reader must stop trusting the
+    // journal before the next chunk, not after the last one.
+    expect(seen[0]).toEqual({ clean: false, done: false, complete: false })
+    expect(usageJournalCompleteThrough()).toBeUndefined()
+  })
+
+  it("carries the journal read across chunks instead of re-streaming it", async () => {
+    writeSession("sess_one")
+    writeSession("sess_two")
+    const dayName = `records-${new Date().toISOString().slice(0, 10)}.jsonl`
+    const dayFile = join(usageJournalDir(), dayName)
+    // A record already in the journal when the pass starts (anything written
+    // before it), so the day file exists for the first chunk to read.
+    expect(
+      appendUsageJournal({
+        sessionId: "sess_zero",
+        transcriptSeq: 1,
+        ts: SNAPSHOT_TS,
+        writtenAt: new Date().toISOString(),
+        usage: { source: "computed", model: "claude-sonnet-4-5", costUsd: 0.25 },
+      }),
+    ).toBe(true)
+    const sizeAtFirstChunk = statSync(dayFile).size
+
+    const first = await importUsageJournalChunk({
+      transcriptBaseDir: transcripts,
+      limit: 1,
+      journal: openUsageJournalReader(),
+    })
+    expect(first.done).toBe(false)
+    expect(first.result.imported).toBe(1)
+    // Where the reader stopped: the end of the file as it was when the chunk
+    // started, not the end of the file after this chunk appended to it.
+    expect(first.journal.offsets.get(dayName)).toBe(sizeAtFirstChunk)
+
+    // The live writer appends a record for the NEXT session while the drain is
+    // between chunks. The carried reader must pick it up from where it stopped:
+    // same `eventId`, so the chunk imports nothing and appends no duplicate.
+    expect(
+      appendUsageJournal({
+        sessionId: "sess_two",
+        transcriptSeq: 1,
+        ts: SNAPSHOT_TS,
+        writtenAt: new Date().toISOString(),
+        usage: { source: "computed", model: "claude-sonnet-4-5", costUsd: 0.5 },
+      }),
+    ).toBe(true)
+
+    const second = await importUsageJournalChunk({
+      transcriptBaseDir: transcripts,
+      after: "sess_one",
+      limit: 1,
+      journal: first.journal,
+    })
+    expect(second.done).toBe(true)
+    expect(second.result.alreadyPresent).toBe(1)
+    expect(second.result.imported).toBe(0)
+    expect(journalRecords().filter(r => r.sessionId === "sess_two")).toHaveLength(1)
+    // It advanced to the end of the file over the bytes appended since, which is
+    // what "read once per pass" means: nothing before the offset was re-read.
+    expect(second.journal.offsets.get(dayName)).toBe(statSync(dayFile).size)
   })
 
   it("reports a chunk that threw, leaves the cursor, and releases the lock", async () => {

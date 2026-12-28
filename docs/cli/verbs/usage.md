@@ -117,13 +117,19 @@ path itself only arms a timer — no directory scan, no lock, no transcript
 before the first tick. Three files under `usage/` make it safe:
 
 - `.backfill-cursor` holds the last session id walked, so a drain cut short by
-  a restart resumes there instead of starting over;
+  a restart resumes there instead of starting over; it also carries whether the
+  pass has already found something it could not account for, because that
+  verdict has to outlive the counters that produced it;
 - `.backfill.lock` holds the owning pid, so a second daemon leaves the work
   alone (and a lock left by a dead pid is taken over);
 - `.complete-through` is stamped by the last chunk of a pass that imported
-  cleanly, and only then — a pass that hit an unreadable transcript or a failed
-  append retracts it, so readers fall back again instead of trusting a journal
-  that just proved it is missing a line.
+  cleanly, and only then — a pass that hit an unreadable transcript, a snapshot
+  it could not represent or a failed append retracts it, and it does so on the
+  chunk that found the problem, not at the end of the pass: readers fall back
+  again instead of trusting a journal that just proved it is missing a line.
+
+Each chunk reads only what the journal gained since the previous one, so a pass
+streams the journal once, however many chunks it takes.
 
 No history file is ever deleted, and the drain only appends records that are
 not in the journal yet, so it is safe to run next to the command or to a

@@ -25,7 +25,7 @@
 
 import { createReadStream, type Dirent } from "node:fs"
 import { access, readdir } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
 
 import { isForgottenSession, sessionDescriptorFromIndexEntry } from "../sessions/cold-list.js"
@@ -148,44 +148,93 @@ function journalDescriptorFor(sessionId: string, baseDir: string): UsageJournalD
   }
 }
 
-async function readExistingEventIds(dir: string): Promise<Set<string>> {
-  const ids = new Set<string>()
+/**
+ * What a pass remembers about the journal between chunks: the `eventId`s it has
+ * seen, and how far it has read each day file. A chunked pass carries this from
+ * one chunk to the next, so the journal is streamed ONCE per pass rather than
+ * once per chunk — reading it per chunk costs `O(chunks x journal bytes)`, the
+ * sustained disk work the chunking exists to avoid. Appends that land after the
+ * recorded offsets (the live writer's, while the drain runs) are picked up by
+ * the next advance instead of being missed.
+ */
+export interface UsageJournalReader {
+  /** `eventId`s already in the journal, grown as this pass appends. */
+  ids: Set<string>
+  /** Bytes of each `records-*.jsonl` file already consumed. */
+  offsets: Map<string, number>
+}
+
+/** A reader that has seen nothing yet: the first advance reads the journal. */
+export function openUsageJournalReader(): UsageJournalReader {
+  return { ids: new Set<string>(), offsets: new Map<string, number>() }
+}
+
+/**
+ * Read what the journal gained since the last advance. Throws when a day file
+ * cannot be read: a pass that cannot prove deduplication must not append
+ * records that may already be there.
+ */
+async function advanceUsageJournalReader(dir: string, reader: UsageJournalReader): Promise<void> {
   let entries: Dirent[]
   try {
     entries = await readdir(dir, { withFileTypes: true })
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return ids
+    // No journal directory yet: nothing to deduplicate against.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
     throw error
   }
-  const names = entries
-    .filter(entry => entry.isFile() && JOURNAL_FILE_RE.test(entry.name))
-    .map(entry => entry.name)
-  for (const name of names) {
-    const rl = createInterface({
-      input: createReadStream(join(dir, name), { encoding: "utf8" }),
-      crlfDelay: Infinity,
-    })
+  for (const entry of entries) {
+    if (!entry.isFile() || !JOURNAL_FILE_RE.test(entry.name)) continue
+    const from = reader.offsets.get(entry.name) ?? 0
+    reader.offsets.set(entry.name, await readEventIdsInto(reader.ids, join(dir, entry.name), from))
+  }
+}
+
+/**
+ * Stream one day file from byte `from`, adding every `eventId` it holds, and
+ * return the offset just past the last COMPLETE line: a tail line still being
+ * written is left for the next advance instead of being parsed torn.
+ */
+async function readEventIdsInto(ids: Set<string>, path: string, from: number): Promise<number> {
+  let seen = 0
+  let throughNewline = 0
+  let carry: Buffer = Buffer.alloc(0)
+  const consume = (line: Buffer): void => {
+    if (line.length === 0) return
+    const text = line.toString("utf8")
+    if (!text.includes("eventId")) return
     try {
-      for await (const line of rl) {
-        if (!line.includes("eventId")) continue
-        try {
-          const parsed = JSON.parse(line) as unknown
-          if (isRecord(parsed) && typeof parsed.eventId === "string") ids.add(parsed.eventId)
-        } catch {
-          // Torn or malformed line — skipped; the import never rewrites it.
-        }
-      }
-    } catch (error) {
-      // An unreadable existing journal cannot prove deduplication: fail the
-      // import instead of appending records that may already be there.
-      throw new Error(
-        `cannot read usage journal file ${name}: ${error instanceof Error ? error.message : String(error)}`,
-      )
-    } finally {
-      rl.close()
+      const parsed = JSON.parse(text) as unknown
+      if (isRecord(parsed) && typeof parsed.eventId === "string") ids.add(parsed.eventId)
+    } catch {
+      // Torn or malformed line — skipped; the import never rewrites it.
     }
   }
-  return ids
+  const stream = createReadStream(path, { start: from })
+  try {
+    for await (const raw of stream) {
+      const chunk = raw as Buffer
+      let offset = 0
+      for (let nl = chunk.indexOf(0x0a); nl !== -1; nl = chunk.indexOf(0x0a, offset)) {
+        const piece = chunk.subarray(offset, nl)
+        // Bytes, not strings: a multi-byte character split across two reads
+        // must not be corrupted before the line is parsed.
+        consume(carry.length > 0 ? Buffer.concat([carry, piece]) : piece)
+        carry = Buffer.alloc(0)
+        throughNewline = seen + nl + 1
+        offset = nl + 1
+      }
+      if (offset < chunk.length) carry = Buffer.concat([carry, chunk.subarray(offset)])
+      seen += chunk.length
+    }
+  } catch (error) {
+    throw new Error(
+      `cannot read usage journal file ${basename(path)}: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  } finally {
+    stream.destroy()
+  }
+  return from + throughNewline
 }
 
 /** Everything one import pass shares between transcripts. */
@@ -233,12 +282,16 @@ function newResult(): UsageImportResult {
   }
 }
 
-async function openPass(transcriptBaseDir: string, writtenAt: string): Promise<ImportPass> {
+function openPass(
+  transcriptBaseDir: string,
+  writtenAt: string,
+  journal: UsageJournalReader,
+): ImportPass {
   return {
     transcriptBaseDir,
     writtenAt,
     journalId: usageJournalId(),
-    existing: await readExistingEventIds(usageJournalDir()),
+    existing: journal.ids,
     result: newResult(),
   }
 }
@@ -344,12 +397,14 @@ async function importSessionTranscript(pass: ImportPass, sessionId: string): Pro
  */
 export async function importUsageJournal(opts?: UsageImportOptions): Promise<UsageImportResult> {
   const transcriptBaseDir = opts?.transcriptBaseDir ?? defaultTranscriptBaseDir()
+  const journal = openUsageJournalReader()
   let pass: ImportPass
   let clean = true
   try {
     // Inside the try like everything else: a pass that cannot even read the
     // journal's existing ids has proved nothing, so the claim goes too.
-    pass = await openPass(transcriptBaseDir, opts?.writtenAt ?? new Date().toISOString())
+    await advanceUsageJournalReader(usageJournalDir(), journal)
+    pass = openPass(transcriptBaseDir, opts?.writtenAt ?? new Date().toISOString(), journal)
     const sessionIds = await listImportableSessions(transcriptBaseDir)
     if (sessionIds === undefined) {
       // The store could not be listed: this pass cannot prove anything.
@@ -387,6 +442,12 @@ export interface UsageImportChunkOptions {
   /** Sessions per chunk. */
   limit: number
   writtenAt?: string
+  /**
+   * The `journal` a previous chunk of the same pass returned. Passing it back
+   * streams the journal once per pass instead of once per chunk; leaving it out
+   * (the first chunk, or the first one after a restart) reads it from the start.
+   */
+  journal?: UsageJournalReader
 }
 
 export interface UsageImportChunkResult {
@@ -396,8 +457,11 @@ export interface UsageImportChunkResult {
   nextAfter?: string
   /** No session id sorts after this chunk: the pass is over. */
   done: boolean
-  /** No transcript in this chunk failed to read. */
+  /** Nothing in this chunk went unaccounted for: no unreadable transcript, no
+   *  diverged snapshot, no failed append. */
   clean: boolean
+  /** Carry into the next chunk's `journal` option. */
+  journal: UsageJournalReader
   result: UsageImportResult
 }
 
@@ -411,9 +475,13 @@ export interface UsageImportChunkResult {
  */
 export async function importUsageJournalChunk(opts: UsageImportChunkOptions): Promise<UsageImportChunkResult> {
   const transcriptBaseDir = opts.transcriptBaseDir ?? defaultTranscriptBaseDir()
+  // Before the walk: a chunk that cannot read the ids already journaled must
+  // not append records that may already be there.
+  const journal = opts.journal ?? openUsageJournalReader()
+  await advanceUsageJournalReader(usageJournalDir(), journal)
+  const pass = openPass(transcriptBaseDir, opts.writtenAt ?? new Date().toISOString(), journal)
   const all = await listImportableSessions(transcriptBaseDir)
   const after = opts.after
-  const pass = await openPass(transcriptBaseDir, opts.writtenAt ?? new Date().toISOString())
   if (all === undefined) {
     // Unlistable store: nothing walked, and nothing proven.
     pass.result.unreadable += 1
@@ -422,6 +490,7 @@ export async function importUsageJournalChunk(opts: UsageImportChunkOptions): Pr
       ...(after !== undefined ? { nextAfter: after } : {}),
       done: true,
       clean: false,
+      journal,
       result: pass.result,
     }
   }
@@ -431,13 +500,17 @@ export async function importUsageJournalChunk(opts: UsageImportChunkOptions): Pr
   for (const sessionId of sessionIds) {
     if (!(await importSessionTranscript(pass, sessionId))) clean = false
   }
-  if (pass.result.diverged > 0) clean = false
+  // A failed append is as unproven as an unreadable transcript: the snapshot it
+  // wanted to write is not in the journal, so the caller must keep retracting
+  // and retrying rather than call the journal complete over the gap.
+  if (pass.result.failed > 0 || pass.result.unreadable > 0 || pass.result.diverged > 0) clean = false
   const last = sessionIds[sessionIds.length - 1]
   return {
     sessionIds,
     ...(last !== undefined ? { nextAfter: last } : after !== undefined ? { nextAfter: after } : {}),
     done: remaining.length <= sessionIds.length,
     clean,
+    journal,
     result: pass.result,
   }
 }
