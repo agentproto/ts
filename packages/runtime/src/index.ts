@@ -229,6 +229,7 @@ import { createAppEventRouter } from "./apps/events.js"
 import { defaultTranscriptBaseDir, sessionEventsPath, setDefaultSessionsBaseDir } from "./transcripts/transcript-writer.js"
 import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
 import { setUsageJournalFsync } from "./accounts/usage-journal.js"
+import { startUsageJournalBackfillInBackground } from "./accounts/usage-backfill.js"
 import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
 import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
 import {
@@ -6350,7 +6351,6 @@ export async function createGateway(
   })
 
   heartbeat.start()
-
   // Idle agent-session reaper (PR-6). Only armed when the knob is on
   // (`idleReapAfterMs > 0`); off by default. Sweeps on a fixed cadence —
   // min(threshold, 60s) so a short threshold still gets a timely sweep and a
@@ -6394,7 +6394,6 @@ export async function createGateway(
     }, intervalMs)
     idleReapTimer.unref?.()
   }
-
   // Automatic periodic `sandbox gc` (no-lost-work plan, item (c)): the CLI
   // command stays operator-driven, but a box whose origin session DIED
   // (error/killed/exited) bills/idles on the provider until someone runs
@@ -6439,7 +6438,6 @@ export async function createGateway(
     })
     console.log(`[sandbox-gc] automatic dead-session box gc every ${sandboxGcIntervalMs}ms`)
   }
-
   // On-disk session retention sweep (session-retention.ts), followed by the
   // adapter-config cache sweep. Deletes terminal
   // session dirs past their age threshold — review lanes after 7 days by
@@ -6513,6 +6511,7 @@ export async function createGateway(
     retentionTimer = setInterval(runRetention, retentionIntervalMs)
     retentionTimer.unref?.()
   }
+  const usageBackfill = startUsageJournalBackfillInBackground(process.env)
 
   // Crash-detect sweep (crash-detect PR-1). DEFAULT ON — armed whenever
   // `crashDetectIntervalMs > 0`, which it is unless a caller explicitly
@@ -6833,6 +6832,7 @@ export async function createGateway(
       if (idleReapTimer) clearInterval(idleReapTimer)
       // Stop the automatic dead-session-box gc sweep (no-lost-work plan).
       sandboxGcTimer?.stop()
+      usageBackfill?.stop()
       if (retentionBootTimer) clearTimeout(retentionBootTimer)
       if (retentionTimer) clearInterval(retentionTimer)
       // Stop the crash-detect sweep before sessions shut down (crash-detect PR-1).
