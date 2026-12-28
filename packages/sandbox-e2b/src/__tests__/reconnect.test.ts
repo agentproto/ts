@@ -38,6 +38,7 @@ function fakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {
     kill: vi.fn(async () => true),
     pause: vi.fn(async () => true),
     setTimeout: vi.fn(async () => {}),
+    setPausedRetention: vi.fn(async () => {}),
     ...overrides,
   }
 }
@@ -77,6 +78,25 @@ describe("e2bSandboxProvider.connect", () => {
     expect(sandbox.setTimeout).toHaveBeenCalledWith(45 * 60_000)
     expect(booted.mcpUrl).toBe("https://sbx-abc-18790.e2b.dev/mcp")
     expect(booted.sandboxId).toBe("sbx_abc")
+  })
+
+  it("does not re-set the paused retention on a resumed box", async () => {
+    const sandbox = fakeSandbox()
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockResolvedValue({ ok: true })
+
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const retentionSpec: SandboxSpec = {
+      provider: "e2b",
+      config: { pausedRetentionMs: 24 * 60 * 60_000 },
+    }
+    await e2bSandboxProvider.connect!("sbx_abc", retentionSpec, { env: {} })
+
+    // The retention is a create-time property that survives a resume, and e2b
+    // restarts its clock each time a run of the box ends — so connect leaves it
+    // alone instead of writing onto a box it did not create.
+    expect(sandbox.setPausedRetention).not.toHaveBeenCalled()
+    expect(sandboxCreateMock).not.toHaveBeenCalled()
   })
 
   it("starts the daemon when the resumed box's daemon isn't already healthy (stale-daemon-on-reconnect)", async () => {

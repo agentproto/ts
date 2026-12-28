@@ -92,6 +92,15 @@ export const DEFAULT_SANDBOX_TIMEOUT_MS = 45 * 60_000
  *  classifies that death as `endedReason: "sandbox-expired"` (a clean end
  *  with the delivered branch as artifact), not `crashed`. */
 export const MAX_SANDBOX_TIMEOUT_MS = 60 * 60_000
+/** How long a box this provider PAUSED is kept before e2b deletes it, unless
+ *  `config.pausedRetentionMs` says otherwise: 7 days, so a box resumed later
+ *  in the week still has its disk and memory state. Without a retention e2b
+ *  keeps a paused box until it is killed — nothing collects a forgotten one,
+ *  so paused boxes accumulate with every abandoned session. */
+export const DEFAULT_PAUSED_RETENTION_MS = 7 * 24 * 60 * 60_000
+/** e2b's own bounds for `lifecycle.pausedRetentionMs`: 1 hour to 100 years. */
+export const MIN_PAUSED_RETENTION_MS = 60 * 60_000
+export const MAX_PAUSED_RETENTION_MS = 100 * 365 * 24 * 60 * 60_000
 const DEFAULT_WORKSPACE = "/home/user"
 const HEALTH_PROBE_TIMEOUT_MS = 3_000
 const DAEMON_READY_TIMEOUT_MS = 30_000
@@ -142,6 +151,20 @@ interface E2bSandboxConfig {
    *  instead of being wiped; an explicit value overrides it. See
    *  {@link resolveOnTimeout}. */
   onTimeout?: "pause" | "kill"
+  /** How long e2b keeps a box it PAUSED before deleting it: the box's
+   *  `lifecycle.pausedRetentionMs`, in milliseconds. It is the only thing that
+   *  bounds a `"pause"` box's afterlife — e2b otherwise keeps a paused box
+   *  until it is killed explicitly, so every forgotten box accumulates. Only
+   *  used when the effective `onTimeout` is `"pause"` (a `"kill"` box never
+   *  pauses, so there is nothing to retain). Defaults to
+   *  {@link DEFAULT_PAUSED_RETENTION_MS} (7 days), so a box resumed in the
+   *  week after its pause still has its state. `null` keeps paused boxes
+   *  indefinitely (e2b's own default, and this provider's behaviour before the
+   *  option existed). Must be a whole number of seconds between 1 hour and 100
+   *  years, e2b's own bounds; anything else fails the boot with the accepted
+   *  range rather than silently retaining every paused box forever. See
+   *  {@link resolvePausedRetentionMs}. */
+  pausedRetentionMs?: number | null
   /** How long to wait for the health probe before assuming the daemon isn't autostarted. */
   healthProbeTimeoutMs?: number
   /** How long to wait for the daemon to become healthy after starting it. */
@@ -275,6 +298,25 @@ async function uploadFiles(sandbox: Sandbox, uploads: Array<{ from: string; to: 
   }
 }
 
+/**
+ * `config.pausedRetentionMs`: absent leaves the default, `null` asks for no
+ * retention at all (paused boxes kept indefinitely), and a number is carried
+ * through for {@link resolvePausedRetentionMs} to bounds-check once the
+ * effective `onTimeout` is known. A value of the wrong type is refused here
+ * rather than dropped: falling back to the default would look like the option
+ * was honoured when it was not.
+ */
+function readPausedRetentionMs(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return value
+  if (typeof value !== "number") {
+    throw new Error(
+      `e2b sandbox: config.pausedRetentionMs must be a number of milliseconds or null ` +
+        `(keep paused boxes indefinitely), got ${JSON.stringify(value)}`,
+    )
+  }
+  return value
+}
+
 function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
   const config = (spec.config ?? {}) as Record<string, unknown>
   return {
@@ -285,6 +327,7 @@ function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
     timeoutMs: typeof config.timeoutMs === "number" ? config.timeoutMs : undefined,
     connectTimeoutMs: typeof config.connectTimeoutMs === "number" ? config.connectTimeoutMs : undefined,
     onTimeout: config.onTimeout === "pause" || config.onTimeout === "kill" ? config.onTimeout : undefined,
+    pausedRetentionMs: readPausedRetentionMs(config.pausedRetentionMs),
     healthProbeTimeoutMs:
       typeof config.healthProbeTimeoutMs === "number" ? config.healthProbeTimeoutMs : undefined,
     daemonReadyTimeoutMs:
@@ -914,10 +957,49 @@ function toBootedSandbox(
  * The e2b `lifecycle.onTimeout` for a fresh boot. Defaults to `"pause"`, so a
  * forgotten box keeps its state instead of being wiped (e2b's own default is
  * `kill`, measured 2026-10-15; a paused box is not billed and holds no
- * concurrency slot). An explicit `config.onTimeout` overrides it.
+ * concurrency slot). An explicit `config.onTimeout` overrides it. A paused box
+ * is kept until it is killed unless a retention is set, so every `"pause"` boot
+ * also carries {@link resolvePausedRetentionMs}.
  */
 function resolveOnTimeout(config: E2bSandboxConfig): "pause" | "kill" {
   return config.onTimeout ?? "pause"
+}
+
+/**
+ * The e2b `lifecycle.pausedRetentionMs` for a fresh boot — how long the box may
+ * sit paused and unused before e2b deletes it — or `undefined` when there is
+ * nothing to set. A box created with `onTimeout: "kill"` never pauses, so the
+ * option does not apply to it; `config.pausedRetentionMs: null` asks e2b to
+ * keep paused boxes until they are killed, which is e2b's default and this
+ * provider's behaviour before the option existed.
+ *
+ * Otherwise `config.pausedRetentionMs`, else {@link DEFAULT_PAUSED_RETENTION_MS}.
+ * The value is checked against e2b's own bounds — a whole number of seconds,
+ * 1 hour to 100 years — and a bad one fails the boot with the accepted range.
+ * Quietly retaining forever is exactly the accumulation this option exists to
+ * stop, so a typo must not degrade into "no retention".
+ */
+function resolvePausedRetentionMs(
+  config: E2bSandboxConfig,
+  onTimeout: "pause" | "kill",
+): number | undefined {
+  if (onTimeout !== "pause") return undefined
+  if (config.pausedRetentionMs === null) return undefined
+  const value = config.pausedRetentionMs ?? DEFAULT_PAUSED_RETENTION_MS
+  if (!Number.isInteger(value) || value % 1_000 !== 0) {
+    throw new Error(
+      `e2b sandbox: config.pausedRetentionMs must be a whole number of seconds ` +
+        `(e2b wants milliseconds on a second boundary), got ${value}`,
+    )
+  }
+  if (value < MIN_PAUSED_RETENTION_MS || value > MAX_PAUSED_RETENTION_MS) {
+    throw new Error(
+      `e2b sandbox: config.pausedRetentionMs must be between ${MIN_PAUSED_RETENTION_MS} ms ` +
+        `(1 hour) and ${MAX_PAUSED_RETENTION_MS} ms (100 years), e2b's paused-retention ` +
+        `bounds, got ${value}; use null to keep paused boxes indefinitely`,
+    )
+  }
+  return value
 }
 
 /** The lifetime `connect()` re-arms on a resumed box: `connectTimeoutMs`,
@@ -1092,13 +1174,14 @@ export const e2bSandboxProvider: SandboxProvider = {
     const workspace = config.workspace ?? DEFAULT_WORKSPACE
 
     const onTimeout = resolveOnTimeout(config)
+    const pausedRetentionMs = resolvePausedRetentionMs(config, onTimeout)
     const metadata = buildSandboxMetadata(config)
     if (opts.signal?.aborted) throw new SandboxBootCancelledError()
     const sandbox = await Sandbox.create(template, {
       apiKey: process.env.E2B_API_KEY,
       envs: opts.env,
       timeoutMs: config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
-      lifecycle: { onTimeout },
+      lifecycle: { onTimeout, ...(pausedRetentionMs !== undefined ? { pausedRetentionMs } : {}) },
       ...(metadata ? { metadata } : {}),
     }).catch((err: unknown) => {
       if (isTemplateNotFound(err)) throw templateNotFoundError(template, err)
@@ -1168,6 +1251,9 @@ export const e2bSandboxProvider: SandboxProvider = {
       // reconnected session isn't reaped mid-turn (same 5-minute-default trap as
       // `boot`, see DEFAULT_SANDBOX_TIMEOUT_MS). `config.connectTimeoutMs` can
       // give reconnects a shorter runway; it falls back to the boot lifetime.
+      // The paused retention is NOT re-set here: it is a create-time property
+      // that survives a resume, e2b restarts its clock every time a run ends,
+      // and writing it would mean touching a box this call did not create.
       await sandbox.setTimeout(resolveConnectTimeoutMs(config))
       const host = sandbox.getHost(port)
       // Not re-run on connect: the profile.d file (and the swap file) written

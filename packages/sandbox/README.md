@@ -97,8 +97,9 @@ follows its own rule: it is asked for 1 h from the moment of detach.
 Closing a session KILLS its box by default. Pause is an explicit opt-in:
 `lifecycle.pause_after_idle` pauses it on the declared idle schedule, and a
 `reuse` boot pauses it on close so it stays reattachable via `sandbox.reuse` /
-`agentproto sandbox attach`. A paused box still dies at its own `timeoutMs`
-(45 min by default), so paused boxes don't accumulate indefinitely;
+`agentproto sandbox attach`. A paused box is kept until it is killed unless
+the provider sets a paused retention (e2b: `config.pausedRetentionMs`, 7 days
+by default), so a forgotten box does not accumulate forever;
 `lifecycle.destroy_on` always kills, even over `reuse` or
 `pause_after_idle`.
 
