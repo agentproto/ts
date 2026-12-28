@@ -172,7 +172,7 @@ describe("buildCapabilitiesCatalog", () => {
       now: () => new Date("2026-12-28T12:00:00.000Z"),
     })
 
-    expect(catalog.version).toBe(2)
+    expect(catalog.version).toBe(3)
     expect(catalog.generatedAt).toBe("2026-12-28T12:00:00.000Z")
     expect(catalog.counts.workflow).toBe(4)
     expect(catalog.counts.mcp).toBe(3)

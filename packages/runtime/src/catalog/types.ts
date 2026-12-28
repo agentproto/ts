@@ -198,14 +198,20 @@ export interface SchedulesCatalogBlock {
   errors?: Array<{ id?: string; error: string; path?: string }>
 }
 
+export interface ToolsCatalogBlock {
+  error?: string
+  errors?: Array<{ tool?: string; error: string; path?: string }>
+}
+
 export interface CapabilityCatalog {
-  version: 2
+  version: 3
   generatedAt: string
   counts: Record<CapabilityKind, number>
   items: CapabilityItem[]
   blocks: {
     workflows: WorkflowCatalogBlock
     schedules: SchedulesCatalogBlock
+    tools: ToolsCatalogBlock
     mcp: McpCatalogBlock
     skills: CapabilitiesInventorySkills
   }
