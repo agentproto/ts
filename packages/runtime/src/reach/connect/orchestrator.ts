@@ -419,7 +419,7 @@ export function createReachConnectOrchestrator(
           } catch (err) {
             report(err)
           }
-          return
+          throw new Error("cancelled")
         }
         lockHeld = true
         try {
@@ -611,6 +611,7 @@ export function createReachConnectOrchestrator(
   }
 
   async function persistConnectionRecord(job: PollerJob, update: ConnectUpdate, next: ReachConnectionRecord): Promise<void> {
+    if (stopping) throw new Error("cancelled")
     const index = connections.findIndex(c => c.id === next.id)
     if (index < 0) throw new Error("connection gone")
     const previous = connections[index]!

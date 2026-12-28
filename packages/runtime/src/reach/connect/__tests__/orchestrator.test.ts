@@ -1073,6 +1073,10 @@ describe("reach connect orchestrator", () => {
       expect(await bResult).toBeInstanceOf(ReachStoreLockedError)
       const lock = JSON.parse(readFileSync(join(dir, "lock.json"), "utf8")) as { owner: string }
       expect(lock.owner).toBe("owner-a")
+      const storeC = createFileReachConnectionStore({ dir })
+      await expect(storeC.acquireLock("owner-c")).rejects.toBeInstanceOf(ReachStoreLockedError)
+      const still = JSON.parse(readFileSync(join(dir, "lock.json"), "utf8")) as { owner: string }
+      expect(still.owner).toBe("owner-a")
       await storeA.releaseLock("owner-a")
     } finally {
       release()
@@ -1101,11 +1105,15 @@ describe("reach connect orchestrator", () => {
     })
     const h = track(makeHarness({ store: slowStore, dir }))
     try {
-      const starting = h.orchestrator.start()
+      const starting = h.orchestrator.start().then(
+        () => null,
+        err => err,
+      )
       await didPause
       await h.orchestrator.stop()
       release()
-      await starting
+      expect(await starting).toBeInstanceOf(Error)
+      expect(String(await starting)).toContain("cancelled")
       expect(existsSync(join(dir, "lock.json"))).toBe(false)
       const next = track(makeHarness({ store: createFileReachConnectionStore({ dir }), dir }))
       await next.orchestrator.start()

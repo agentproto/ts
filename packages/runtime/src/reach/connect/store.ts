@@ -279,6 +279,7 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
   const connectionsPath = join(dir, REACH_CONNECTIONS_FILE)
   const stagingPath = join(dir, REACH_STAGING_FILE)
   const lockPath = join(dir, REACH_LOCK_FILE)
+  const guardPath = `${lockPath}.guard`
 
   async function ensureDir(): Promise<void> {
     await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -321,7 +322,6 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
     try {
       await writeFile(temp, data, { encoding: "utf8", mode: 0o600, flag: "wx" })
       await chmod(temp, 0o600)
-      await opts.hooks?.beforeLockPublish?.()
       try {
         await link(temp, path)
         return true
@@ -331,6 +331,71 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
       }
     } finally {
       await unlink(temp).catch(() => undefined)
+    }
+  }
+
+  function makeLockRecord(owner: string): LockRecord {
+    const identity = launchedPid(process.pid).pidIdentity
+    return {
+      pid: process.pid,
+      owner,
+      token: randomBytes(8).toString("hex"),
+      startedAt: new Date().toISOString(),
+      processStartedAt: Math.round(Date.now() - process.uptime() * 1000),
+      ...(identity ? { pidIdentity: identity } : {}),
+    }
+  }
+
+  /** Short-lived advisory guard serializing every lock inspect/create/reclaim
+   *  and release across processes. Never published empty (temp + hard link). */
+  async function acquireGuard(record: LockRecord): Promise<LockRecord> {
+    const guard: LockRecord = {
+      ...record,
+      owner: `guard:${record.owner}`,
+      token: `${record.token}:guard`,
+    }
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if (await createExclusive(guardPath, JSON.stringify(guard))) return guard
+      const holder = await readLockFile(guardPath)
+      if (holder.state === "missing") continue
+      if (holder.state === "unreadable") throw new ReachStoreLockedError()
+      if (await holderIsAlive(holder.record)) {
+        await new Promise(resolve => setTimeout(resolve, 5))
+        continue
+      }
+      const grave = `${guardPath}.stale-${guard.token}`
+      try {
+        await rename(guardPath, grave)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") continue
+        throw err
+      }
+      const moved = await readLockFile(grave)
+      if (moved.state === "ok" && lockMatches(moved.record, holder.record)) {
+        await unlink(grave).catch(() => undefined)
+        continue
+      }
+      try {
+        await link(grave, guardPath)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
+      }
+      await unlink(grave).catch(() => undefined)
+      throw new ReachStoreLockedError()
+    }
+    throw new ReachStoreLockedError()
+  }
+
+  async function releaseGuardFile(guard: LockRecord): Promise<void> {
+    const current = await readLockFile(guardPath)
+    if (
+      current.state === "ok" &&
+      current.record.owner === guard.owner &&
+      current.record.token === guard.token
+    ) {
+      await unlink(guardPath).catch(err => {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+      })
     }
   }
 
@@ -368,57 +433,45 @@ export function createFileReachConnectionStore(opts: ReachConnectionStoreOptions
     },
     async acquireLock(owner) {
       await ensureDir()
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const record: LockRecord = {
-          pid: process.pid,
-          owner,
-          token: randomBytes(8).toString("hex"),
-          startedAt: new Date().toISOString(),
-          processStartedAt: Math.round(Date.now() - process.uptime() * 1000),
-          ...(() => {
-            const identity = launchedPid(process.pid).pidIdentity
-            return identity ? { pidIdentity: identity } : {}
-          })(),
-        }
-        if (await createExclusive(lockPath, JSON.stringify(record))) return
-        const holder = await readLockFile(lockPath)
-        if (holder.state === "missing") continue
-        if (holder.state === "unreadable") throw new ReachStoreLockedError()
-        if (await holderIsAlive(holder.record)) throw new ReachStoreLockedError(holder.record.pid)
+      const record = makeLockRecord(owner)
+      const pre = await readLockFile(lockPath)
+      if (pre.state === "ok" && !(await holderIsAlive(pre.record))) {
         await opts.hooks?.beforeLockReclaim?.()
-        // Break a dead lock by renaming it to a private name (only one racer
-        // wins the rename), then verify it is still the dead holder's record.
-        const grave = `${lockPath}.stale-${record.token}`
+      }
+      await opts.hooks?.beforeLockPublish?.()
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const guard = await acquireGuard(record)
         try {
-          await rename(lockPath, grave)
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === "ENOENT") continue
-          throw err
+          if (await createExclusive(lockPath, JSON.stringify(record))) return
+          const holder = await readLockFile(lockPath)
+          if (holder.state === "missing") continue
+          if (holder.state === "unreadable") throw new ReachStoreLockedError()
+          if (await holderIsAlive(holder.record)) throw new ReachStoreLockedError(holder.record.pid)
+          // Confirmed dead under the guard: no other acquirer or releaser can
+          // touch lock.json until this guard is released.
+          await unlink(lockPath).catch(err => {
+            if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+          })
+          if (await createExclusive(lockPath, JSON.stringify(record))) return
+          throw new ReachStoreLockedError()
+        } finally {
+          await releaseGuardFile(guard)
         }
-        const moved = await readLockFile(grave)
-        if (moved.state === "ok" && lockMatches(moved.record, holder.record)) {
-          await unlink(grave).catch(() => undefined)
-          continue
-        }
-        // The slot changed between the read and the rename (a live owner):
-        // put it back when the slot is free, then report it as locked.
-        try {
-          await link(grave, lockPath)
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
-        }
-        await unlink(grave).catch(() => undefined)
-        const current = await readLockFile(lockPath)
-        throw new ReachStoreLockedError(current.state === "ok" ? current.record.pid : holder.record.pid)
       }
       throw new ReachStoreLockedError()
     },
     async releaseLock(owner) {
-      const current = await readLockFile(lockPath)
-      if (current.state !== "ok" || current.record.owner !== owner) return
-      await unlink(lockPath).catch(err => {
-        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
-      })
+      const guard = await acquireGuard(makeLockRecord(`release:${owner}`))
+      try {
+        const current = await readLockFile(lockPath)
+        if (current.state === "ok" && current.record.owner === owner) {
+          await unlink(lockPath).catch(err => {
+            if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+          })
+        }
+      } finally {
+        await releaseGuardFile(guard)
+      }
     },
   }
 }
