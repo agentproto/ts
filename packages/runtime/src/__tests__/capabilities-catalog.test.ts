@@ -172,7 +172,7 @@ describe("buildCapabilitiesCatalog", () => {
       now: () => new Date("2026-12-28T12:00:00.000Z"),
     })
 
-    expect(catalog.version).toBe(1)
+    expect(catalog.version).toBe(2)
     expect(catalog.generatedAt).toBe("2026-12-28T12:00:00.000Z")
     expect(catalog.counts.workflow).toBe(4)
     expect(catalog.counts.mcp).toBe(3)
@@ -186,7 +186,7 @@ describe("buildCapabilitiesCatalog", () => {
       "workflow:app%3Amy-app%2Freview",
     ].sort())
     expect(workflows.find(i => i.key === "workflow:ws%3Amain%2Fbroken")).toMatchObject({
-      status: { state: "invalid" },
+      status: { state: "error" },
       details: { runtimeChecked: false },
     })
     expect(JSON.stringify(catalog)).not.toContain(tmp)

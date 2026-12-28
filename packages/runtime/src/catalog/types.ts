@@ -17,6 +17,9 @@ import type { McpObservationStore, McpMountStatus } from "../mcp/session-observe
 import type { AppRegistry } from "../apps/registry.js"
 import type { RemoteController } from "../remote-controller.js"
 import type { WorkflowSourcesDeps } from "../workflows/sources.js"
+import type { RoutineRegistrar } from "../automation/routine-registrar.js"
+import type { CronScheduler } from "../automation/cron-scheduler.js"
+import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 
 // ── capabilities_inventory (shape frozen: both MCP tool and HTTP route) ──
 
@@ -118,6 +121,7 @@ export interface CapabilityRelation {
     | "implements"
     | "used-by-session"
     | "in-bundle"
+    | "linked-job"
   key?: string
   label?: string
 }
@@ -189,13 +193,19 @@ export interface WorkflowCatalogBlock {
   error?: string
 }
 
+export interface SchedulesCatalogBlock {
+  error?: string
+  errors?: Array<{ id?: string; error: string; path?: string }>
+}
+
 export interface CapabilityCatalog {
-  version: 1
+  version: 2
   generatedAt: string
   counts: Record<CapabilityKind, number>
   items: CapabilityItem[]
   blocks: {
     workflows: WorkflowCatalogBlock
+    schedules: SchedulesCatalogBlock
     mcp: McpCatalogBlock
     skills: CapabilitiesInventorySkills
   }
@@ -206,6 +216,9 @@ export interface CatalogDeps extends CapabilitiesInventoryDeps {
   listRegisteredToolIds?: () => Promise<string[]>
   appRegistry?: Pick<AppRegistry, "listApps">
   remote?: Pick<RemoteController, "status">
+  routineRegistrar?: Pick<RoutineRegistrar, "inspect">
+  cronScheduler?: Pick<CronScheduler, "list">
+  workflowRunner?: Pick<WorkflowRunner, "list">
   /** Overrides the workflow definition sources (default: installed apps + the daemon's workspaces/home). */
   workflowDefinitionSources?: WorkflowSourcesDeps
   workspace?: string

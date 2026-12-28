@@ -176,6 +176,25 @@ export type RoutineListEntry = RoutineFrontmatter & {
   pausedByFile?: true
 }
 
+/** One routine as a read-only inspection sees it: the same scan as `reconcile()`, without registering or deleting anything. */
+export interface RoutineInspectEntry extends RoutineListEntry {
+  /** The effective state after consent, file `enabled` and app `routineState`. */
+  effectiveEnabled: boolean
+  /** The ROUTINE.md file this entry was read from (absolute). */
+  file: string
+  /** Set for an app routine: the app that declares it. */
+  appId?: string
+  /** The lowered target call (`{ tool, inputs }`), absent when the target does not resolve. */
+  targetCall?: RoutineDispatchTool
+  /** Why the target could not be lowered, when it did not resolve. */
+  targetError?: string
+}
+
+export interface RoutineInspectResult {
+  routines: RoutineInspectEntry[]
+  errors: ReconcileResult["errors"]
+}
+
 export interface ReconcileResult {
   /** Routine ids that now have a live cron job registered. */
   registered: string[]
@@ -226,6 +245,15 @@ export interface RoutineRegistrar {
   /** Routines known from the last `reconcile()` (parse errors excluded), with owner and source;
    *  `enabled` is the real state (an app or agent routine's is the person's choice). */
   list(): RoutineListEntry[]
+  /**
+   * Read-only scan of every routine source (workspace `.routines/`, installed
+   * apps, agent cards) without reconciling: no cron job is created, updated or
+   * deleted, no state is persisted, and `effectiveEnabled` reflects consent,
+   * the file's `enabled` flag and an app's `routineState`. Optional on the
+   * interface so older/mock registrars remain assignable; the daemon's
+   * implementation always provides it.
+   */
+  inspect?(): Promise<RoutineInspectResult>
   /** Event bindings resolved by the last `reconcile()` (empty before the first call). */
   eventBindings(): ResolvedEventBinding[]
   /** True only when no read is under way and the last full read could read the apps: otherwise the owners below may be incomplete. */
@@ -272,7 +300,7 @@ export function createRoutineRegistrar(opts: {
   appRoutines?: () => readonly AppRoutineSource[]
   /** Reads the routines agent cards declare (off until a person consents). `claimedFiles` are routine files
    *  the other sources already declare: a card entry naming one is ignored. Absent = no agent source. */
-  agentRoutines?: (read: { claimedFiles: ReadonlySet<string>; knownCardOwners?: ReadonlyMap<string, string> }) => Promise<AgentRoutineRead>
+  agentRoutines?: (read: { claimedFiles: ReadonlySet<string>; knownCardOwners?: ReadonlyMap<string, string>; observeOnly?: boolean }) => Promise<AgentRoutineRead>
   /** Durable file with the person's consent to each agent routine (bound to schedule + target).
    *  Omit to keep it in memory only. */
   agentConsentPath?: string
@@ -342,7 +370,7 @@ export function createRoutineRegistrar(opts: {
   // pauses the routine: the consent is kept, and writing it back to true (or removing it) runs the same consent again.
   const isOn = (p: ParsedRoutine): boolean => (p.agent || p.app ? consented(p) : true) && p.frontmatter.enabled !== false
 
-  const parseAll = async (): Promise<{
+  const parseAll = async (readOpts: { recordSeen?: boolean; observeOnly?: boolean } = {}): Promise<{
     parsed: ParsedRoutine[]
     errors: ReconcileResult["errors"]
     /** routine id -> owner, for every entry a source declares, valid or not. */
@@ -362,6 +390,7 @@ export function createRoutineRegistrar(opts: {
     const errors: ReconcileResult["errors"] = []
     const declared = new Map<string, string>()
     const unreadable = new Set<string>()
+    const noteSeen = readOpts.recordSeen === false ? () => {} : see
     let appsUnreadable = false
     let scanned: Array<{ id: string; file: string }> = []
     try {
@@ -371,7 +400,7 @@ export function createRoutineRegistrar(opts: {
       errors.push({ file: routinesDir, error: `routines folder not readable: ${err instanceof Error ? err.message : String(err)}` })
     }
     for (const { id, file } of scanned) {
-      declared.set(id, WORKSPACE_OWNER); see(id, WORKSPACE_OWNER)
+      declared.set(id, WORKSPACE_OWNER); noteSeen(id, WORKSPACE_OWNER)
       let source: string
       try {
         source = readFileSync(file, "utf8")
@@ -383,7 +412,7 @@ export function createRoutineRegistrar(opts: {
       try {
         const manifest = parseRoutineManifest(source)
         // The cron label uses the file's own id, which may differ from the folder name (and contain `/`).
-        declared.set(manifest.frontmatter.id, WORKSPACE_OWNER); see(manifest.frontmatter.id, WORKSPACE_OWNER)
+        declared.set(manifest.frontmatter.id, WORKSPACE_OWNER); noteSeen(manifest.frontmatter.id, WORKSPACE_OWNER)
         parsed.push({ file, frontmatter: manifest.frontmatter, owner: WORKSPACE_OWNER })
       } catch (err) {
         errors.push({ file, error: err instanceof Error ? err.message : String(err) })
@@ -399,7 +428,7 @@ export function createRoutineRegistrar(opts: {
     for (const app of apps) {
       const hostId = `${app.appId}/${app.id}`
       const owner = appOwner(app.appId)
-      declared.set(hostId, owner); see(hostId, owner)
+      declared.set(hostId, owner); noteSeen(hostId, owner)
       let source: string
       try {
         source = readFileSync(app.file, "utf8")
@@ -433,14 +462,18 @@ export function createRoutineRegistrar(opts: {
       }
       const claimedFiles = new Set(parsed.map(p => canonical(p.file)))
       try {
-        const read = await opts.agentRoutines({ claimedFiles, knownCardOwners })
+        const read = await opts.agentRoutines({
+          claimedFiles,
+          knownCardOwners,
+          ...(readOpts.observeOnly === true ? { observeOnly: true } : {}),
+        })
         errors.push(...read.errors)
         cardOwners = read.cardOwners
         for (const owner of read.unreadable) unreadable.add(owner)
         agentsUnreadable = read.walkFailed || read.unknownUnreadable
         appAgentsUnreadable = read.appAgentsUnreadable
         for (const entry of read.entries) {
-          declared.set(entry.name, entry.owner); see(entry.name, entry.owner)
+          declared.set(entry.name, entry.owner); noteSeen(entry.name, entry.owner)
           const item: ParsedRoutine = { file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry }
           Object.assign(item, fingerprintsOf(item))
           parsed.push(item)
@@ -897,6 +930,42 @@ export function createRoutineRegistrar(opts: {
         ...((p.agent || p.app) && consents.revoked.has(p.frontmatter.id) ? { consentRevoked: consents.revoked.get(p.frontmatter.id)!.reason } : {}),
         ...((p.agent || p.app) && p.frontmatter.enabled === false && consented(p) ? { pausedByFile: true as const } : {}),
       }))
+    },
+
+    inspect() {
+      inFlight++
+      return exclusive(async () => {
+        const { parsed, errors } = await parseAll({ recordSeen: false, observeOnly: true })
+        const routines: RoutineInspectEntry[] = parsed.map(p => {
+          const effectiveEnabled = isOn(p)
+          let targetCall: RoutineDispatchTool | undefined
+          let targetError: string | undefined
+          try {
+            targetCall = routineTargetToToolCall(p.frontmatter.target, p.frontmatter.id, targetOptions(p))
+          } catch (err) {
+            targetError = err instanceof Error ? err.message : String(err)
+          }
+          return {
+            ...p.frontmatter,
+            enabled: effectiveEnabled,
+            effectiveEnabled,
+            owner: p.owner,
+            source: p.agent ? "agent" : p.app ? "app" : "workspace",
+            ...(p.app ? { appId: p.app.appId } : {}),
+            ...((p.agent || p.app) && p.fingerprint !== undefined ? { fingerprint: p.fingerprint } : {}),
+            ...((p.agent || p.app) && consents.revoked.has(p.frontmatter.id)
+              ? { consentRevoked: consents.revoked.get(p.frontmatter.id)!.reason }
+              : {}),
+            ...((p.agent || p.app) && p.frontmatter.enabled === false && consented(p) ? { pausedByFile: true as const } : {}),
+            file: p.file,
+            ...(targetCall ? { targetCall } : {}),
+            ...(targetError ? { targetError } : {}),
+          }
+        })
+        return { routines, errors: errors.map(e => ({ ...e })) }
+      }).finally(() => {
+        inFlight--
+      })
     },
 
     eventBindings() {

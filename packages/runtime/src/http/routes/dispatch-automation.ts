@@ -52,6 +52,9 @@ export async function dispatchAutomationRoutes(
       ...(opts.listRegisteredToolIds ? { listRegisteredToolIds: opts.listRegisteredToolIds } : {}),
       ...(opts.appRegistry ? { appRegistry: opts.appRegistry } : {}),
       ...(opts.workflowDefinitionSources ? { workflowDefinitionSources: opts.workflowDefinitionSources } : {}),
+      ...(opts.routineRegistrar ? { routineRegistrar: opts.routineRegistrar } : {}),
+      ...(opts.cronScheduler ? { cronScheduler: opts.cronScheduler } : {}),
+      ...(opts.workflowRunner ? { workflowRunner: opts.workflowRunner } : {}),
       ...(opts.meta?.workspace ? { workspace: opts.meta.workspace } : {}),
       ...(opts.meta?.version ? { version: opts.meta.version } : {}),
     }
