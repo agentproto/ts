@@ -1,11 +1,13 @@
 /**
  * What the reader sees of a preview, and what is left out.
  *
- * The preview is parsed by `@agentproto/reach/preview` (the one parser every
- * channel uses). This file only bounds it for display and keeps count of what
- * the screen does not show: a section, a cut text, a link that was refused or
- * not listed, a file, a key the convention does not name. When anything is left
- * out, a compact card must not offer "Approve": the person has not read it all.
+ * The convention preview is parsed by `@agentproto/reach/preview` (the one
+ * parser every channel uses) and a free-form preview is read by the same
+ * module's `readablePreview`. This file only bounds it for display and keeps
+ * count of what the screen does not show: a section, a cut text, a link that
+ * was refused or not listed, a file, a key the convention does not name. When
+ * anything is left out, a compact card must not offer "Approve": the person
+ * has not read it all.
  */
 
 import {
@@ -40,7 +42,7 @@ export interface LeftOut {
   files: number
   /** Keys of the preview the convention does not read (counted on the full page only). */
   other: number
-  /** Content in the wrong shape (a string where a list belongs, a preview that is not an object): dropped, so counted. */
+  /** Content in the wrong shape (a known convention key with a bad value): dropped, so counted. */
   malformed: number
 }
 
@@ -177,14 +179,11 @@ export function describePreview(preview: unknown, title: string, bounds: Bounds)
 
     leftOut.other = !bounds.countUnread ? 0 : Object.keys(raw).filter(k => !KNOWN_KEYS.includes(k)).length
 
-    // Content the parser drops without a word: a known key of the wrong shape, or a preview that is not
-    // an object and says something. An absent preview, an empty text and an empty list say nothing.
+    // Content the parser drops without a word: a known key of the wrong shape. An absent preview,
+    // an empty text and an empty list say nothing.
     const isList = Array.isArray
-    const says = (v: unknown): boolean =>
-      typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.length > 0 : !absent(v) && v !== false
     const malformed = (key: string, ok: (v: unknown) => boolean): number => (absent(raw[key]) || ok(raw[key]) ? 0 : 1)
     leftOut.malformed =
-      (isRecord(preview) || !says(preview) ? 0 : 1) +
       malformed("summary", v => typeof v === "string") +
       malformed("sections", isList) +
       malformed("links", isList) +

@@ -105,12 +105,20 @@ export function followsPreviewConvention(preview: unknown): boolean {
   if (links !== undefined) {
     if (!Array.isArray(links)) return false
     for (const item of links) {
-      if (!isRecordValue(item) || typeof item.label !== "string" || typeof item.url !== "string") return false
+      if (!isRecordValue(item) || typeof item.label !== "string" || typeof item.url !== "string" || !isHttps(item.url)) return false
     }
   }
   if (attachments !== undefined) {
     if (!Array.isArray(attachments)) return false
-    if (attachments.length > 0 && !attachments.every(item => attachmentNameOf(item) !== undefined)) return false
+    if (
+      attachments.length > 0 &&
+      !attachments.every(item => {
+        const name = attachmentNameOf(item)
+        return name !== undefined && isBareFileName(name)
+      })
+    ) {
+      return false
+    }
   }
   return true
 }
