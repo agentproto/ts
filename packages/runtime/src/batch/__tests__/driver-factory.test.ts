@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -219,6 +219,110 @@ describe("driver factory", () => {
       expect(record?.results).toHaveLength(6)
       expect(record?.results.every(result => result.outcome === "canceled")).toBe(true)
       expect(started).toBe(4)
+    })
+
+    it("serializes cancel with a worker that already passed its cancellation check", async () => {
+      let releaseComplete!: (value: AnthropicMessage) => void
+      const completeGate = new Promise<AnthropicMessage>(resolve => (releaseComplete = resolve))
+      const res = createBatchDriver({
+        profile: profile(),
+        apiKey: "sk-test",
+        allowEmulation: true,
+        store,
+        emulationComplete: () => completeGate,
+      })
+      if (!res.ok) throw new Error(res.message)
+      // Hold the worker inside its append, past the cancellation check, and run
+      // cancel concurrently: the append wins and the item never flips canceled.
+      const originalAppend = store.appendResults.bind(store)
+      let appendStarted!: () => void
+      const startedAppend = new Promise<void>(resolve => (appendStarted = resolve))
+      let releaseAppend!: () => void
+      const appendGate = new Promise<void>(resolve => (releaseAppend = resolve))
+      let appends = 0
+      vi.spyOn(store, "appendResults").mockImplementation(async (id, results) => {
+        if (results.length > 0) appends += 1
+        appendStarted()
+        await appendGate
+        return originalAppend(id, results)
+      })
+      const handle = await res.driver.submit([request("only")])
+      releaseComplete(message("done"))
+      await startedAppend
+      const canceling = res.driver.cancel(handle)
+      releaseAppend()
+      await canceling
+      const record = await store.load(handle.id)
+      expect(record?.results.map(result => [result.customId, result.outcome])).toEqual([
+        ["only", "succeeded"],
+      ])
+      // One append only: cancel saw the landed result and recorded no canceled one.
+      expect(appends).toBe(1)
+    })
+
+    it("aborts a run without recording results, leaving the batch resumable", async () => {
+      let started = 0
+      let release!: (value: AnthropicMessage) => void
+      const gate = new Promise<AnthropicMessage>(resolve => (release = resolve))
+      const res = createBatchDriver({
+        profile: profile(),
+        apiKey: "sk-test",
+        allowEmulation: true,
+        store,
+        emulationComplete: async () => {
+          started += 1
+          return gate
+        },
+      })
+      if (!res.ok) throw new Error(res.message)
+      const handle = await res.driver.submit([request("a"), request("b")])
+      await waitFor(() => started === 2)
+      let aborted = false
+      const aborting = (res.driver as ResumableBatchDriver).abort!(handle).then(() => {
+        aborted = true
+      })
+      await new Promise(resolve => setTimeout(resolve, 20))
+      // Still waiting for the in-flight completions.
+      expect(aborted).toBe(false)
+      release(message("late"))
+      await aborting
+      expect(aborted).toBe(true)
+      const record = await store.load(handle.id)
+      expect(record?.results ?? []).toHaveLength(0)
+      // Nothing recorded, so the batch is unfinished and a resume continues it.
+      expect((await res.driver.status(handle)).state).toBe("in_progress")
+    })
+
+    it("abortAll stops every run of the driver and waits for in-flight work", async () => {
+      let started = 0
+      let release!: (value: AnthropicMessage) => void
+      const gate = new Promise<AnthropicMessage>(resolve => (release = resolve))
+      const res = createBatchDriver({
+        profile: profile(),
+        apiKey: "sk-test",
+        allowEmulation: true,
+        store,
+        emulationComplete: async () => {
+          started += 1
+          return gate
+        },
+      })
+      if (!res.ok) throw new Error(res.message)
+      const driver = res.driver as ResumableBatchDriver
+      const first = await driver.submit([request("a")])
+      const second = await driver.submit([request("b")])
+      await waitFor(() => started === 2)
+      let aborted = false
+      const aborting = driver.abortAll!().then(() => {
+        aborted = true
+      })
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(aborted).toBe(false)
+      release(message("late"))
+      await aborting
+      expect(aborted).toBe(true)
+      expect((await store.load(first.id))?.results ?? []).toHaveLength(0)
+      expect((await store.load(second.id))?.results ?? []).toHaveLength(0)
     })
 
     it("resumes an interrupted emulated batch after a restart", async () => {

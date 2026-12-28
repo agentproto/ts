@@ -47,7 +47,11 @@ batch discount. The emulation still requires a stored credential at submit,
 accepts only the text subset it can carry faithfully (no tools, non-text
 blocks or output-altering fields: they are rejected as `invalid_input`), runs
 in the background so `submit` returns immediately, and exposes `resume()` so
-the service continues an interrupted emulated batch after a restart.
+the service continues an interrupted emulated batch after a restart. The work
+it starts is bounded by an explicit lifecycle: `cancel()` records the batch as
+canceled, `abort(handle)` stops one batch's workers without recording anything
+(the batch stays resumable), and `abortAll()` waits for every run — the service
+calls the last two from `closeJob()` and `stop()`.
 
 `submit` never throws: validation, profile/credential, driver and persistence
 failures all return an explicit failure result, and a provider batch whose
@@ -82,6 +86,15 @@ persists each provider sub-batch's `customIds` on `handle.provider.groups` so
 a fresh process can still map a terminal batch without inline results to its
 items.
 
+Who starts and who stops is one place: `start()` arms the poller when an open
+job exists, `stop()` disarms it, waits for the tick in flight, then aborts every
+emulation run it holds and waits for their in-flight completions — nothing
+appends to a results file or bills a provider after `stop()` resolves. The
+aborted batches are left unfinished, so the next daemon resumes them instead of
+closing them `failed/deadline`. A tick or a submit requested after `stop()` does
+nothing (a submit answers `upstream_error`), and `start()` after `stop()`
+re-arms the poller.
+
 `idempotencyKey` is scoped to the resolved profile and to a fingerprint of
 the requests and completion sink; it is checked against stored jobs and
 in-flight submissions. A replay with the same inputs returns the existing job
@@ -104,8 +117,11 @@ job stays terminal. Idempotent submissions are serialized from the synchronous
 entry (before any await), so concurrent replays with the same key reach the
 provider once. The emulation driver keeps a cancellation token per run: cancel
 marks it and appends the canceled results, workers check it before starting an
-item and before appending a completed result, so late results cannot overwrite
-the canceled state.
+item, and every append goes through a per-batch lock that re-checks the token —
+so a worker that completed while cancel was running either lands first (and is
+then seen by cancel) or is dropped, never both. A job that reaches a terminal
+state aborts its batch runs first, including the one a cancel just marked
+ended, so no late result can arrive after the record is saved.
 
 When a provider batch ends:
 

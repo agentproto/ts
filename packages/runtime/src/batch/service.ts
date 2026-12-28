@@ -156,7 +156,7 @@ export class BatchService {
   }
 
   /** Re-attach to open jobs on disk at daemon boot. The poller only runs if
-   *  an open job exists. */
+   *  an open job exists. `start()` after `stop()` re-arms it. */
   async start(): Promise<void> {
     if (this.started) return
     this.started = true
@@ -166,8 +166,35 @@ export class BatchService {
 
   async stop(): Promise<void> {
     this.stopped = true
+    this.started = false
     this.poller.stop()
     await this.tickInFlight?.catch(() => undefined)
+    // Background emulation runs belong to this service: abort them and wait for
+    // their in-flight completions before stop resolves, so nothing appends to a
+    // results file (or bills a provider) once the daemon is gone. The batches
+    // stay unfinished, so the next daemon resumes them.
+    await this.abortAllRuns()
+  }
+
+  private async abortAllRuns(): Promise<void> {
+    this.resumedBatches.clear()
+    const drivers = Array.from(this.drivers.values())
+    this.drivers.clear()
+    await Promise.all(
+      drivers.map(async driver => {
+        const resumable = driver as ResumableBatchDriver
+        if (typeof resumable.abortAll !== "function") return
+        await Promise.resolve(resumable.abortAll()).catch(() => undefined)
+      }),
+    )
+  }
+
+  /** Stop one batch's background work and wait for it, without recording a
+   *  result for the items it had not finished. */
+  private async abortRun(driver: BatchDriver, handle: BatchHandle): Promise<void> {
+    const resumable = driver as ResumableBatchDriver
+    if (typeof resumable.abort !== "function") return
+    await Promise.resolve(resumable.abort(handle)).catch(() => undefined)
   }
 
   get polling(): boolean {
@@ -398,6 +425,11 @@ export class BatchService {
   }
 
   async submit(rawInput: unknown): Promise<BatchSubmitResult> {
+    // A stopped service starts nothing: a submit that arrives during shutdown
+    // would begin provider calls or an emulation run that nobody can abort.
+    if (this.stopped) {
+      return failure("upstream_error", "The batch service is shutting down; no batch was submitted.")
+    }
     try {
       const parsed = batchSubmitInputSchema.safeParse(rawInput)
       if (!parsed.success) {
@@ -559,10 +591,11 @@ export class BatchService {
       await this.registry.store.create(handle, requests)
       await this.registry.save(record)
       this.drivers.set(record.id, driver)
-      await this.updatePoller()
     } catch (err) {
-      // The provider accepted the batch but persistence failed: try to cancel
-      // it and remove any partial record instead of leaving an orphan.
+      // The provider accepted the batch but persistence failed: stop the
+      // background work, try to cancel it and remove any partial record instead
+      // of leaving an orphan that keeps writing under a record nobody can see.
+      await this.abortRun(driver, handle)
       await Promise.resolve(driver.cancel(handle)).catch(() => undefined)
       await this.registry.remove(handle.id).catch(() => undefined)
       return failure(
@@ -572,13 +605,20 @@ export class BatchService {
       )
     }
 
+    // Armed outside the compensating block: a poller hiccup must not cancel a
+    // batch that was already submitted and saved. The next tick or start()
+    // picks it up.
+    await this.updatePoller().catch(() => undefined)
+
     return this.existingSubmitResult(record, true)
   }
 
   /** Run one poll tick over every open job. Overlapping calls share the tick
    *  already in flight. A provider network error leaves a job unchanged and
-   *  is retried on the next tick. */
+   *  is retried on the next tick. A tick requested after `stop()` does nothing:
+   *  a stopped service starts no provider call and no emulation run. */
   pollOnce(): Promise<void> {
+    if (this.stopped) return Promise.resolve()
     if (this.tickInFlight) return this.tickInFlight
     const run = this.doPollOnce().finally(() => {
       if (this.tickInFlight === run) this.tickInFlight = undefined
@@ -623,7 +663,11 @@ export class BatchService {
     this.drivers.set(job.id, driver)
 
     // A resumable driver (local-queue emulation) continues interrupted work
-    // in the background; pollOnce never waits for it.
+    // in the background; pollOnce never waits for it. The run is started
+    // synchronously here, so it is registered before this tick can reach a
+    // terminal close and abort it. The key is released when the run settles, so
+    // an aborted run (shutdown, then a restart on the same service) is picked
+    // up again on the next tick.
     const resumable = driver as ResumableBatchDriver
     if (typeof resumable.resume === "function") {
       for (const batch of job.batches) {
@@ -631,9 +675,16 @@ export class BatchService {
         const key = `${job.id}:${batch.handle.id}`
         if (this.resumedBatches.has(key)) continue
         this.resumedBatches.add(key)
-        void Promise.resolve(resumable.resume(batch.handle)).catch(() => {
+        let running: Promise<void>
+        try {
+          running = Promise.resolve(resumable.resume(batch.handle))
+        } catch {
           this.resumedBatches.delete(key)
-        })
+          continue
+        }
+        void running
+          .catch(() => undefined)
+          .finally(() => this.resumedBatches.delete(key))
       }
     }
 
@@ -760,7 +811,9 @@ export class BatchService {
         await this.registry.save(job)
       } catch {
         // The provider accepted the child but its record could not be saved:
-        // cancel it and drop the partial record; the next tick retries.
+        // stop its background work, cancel it and drop the partial record; the
+        // next tick retries.
+        await this.abortRun(driver, childHandle)
         await Promise.resolve(driver.cancel(childHandle)).catch(() => undefined)
         await this.registry.remove(childHandle.id).catch(() => undefined)
         job.counts = this.computeCounts(job, results)
@@ -825,6 +878,14 @@ export class BatchService {
     failureReason: "deadline" | "upstream" | "canceled" | undefined,
     missingCustomIds: string[] | undefined,
   ): Promise<void> {
+    // A terminal job gets no late result: stop the job's background emulation
+    // and wait for its in-flight completions before the counts and the cost are
+    // computed from what landed. Every batch is aborted, including one a cancel
+    // just marked ended — its workers may still be inside a provider call.
+    const driver = this.drivers.get(job.id)
+    if (driver) {
+      for (const batch of job.batches) await this.abortRun(driver, batch.handle)
+    }
     const results = await this.resultsOf(job.id)
     job.counts = this.computeCounts(job, results, false)
     job.state = state
@@ -940,6 +1001,8 @@ export class BatchService {
       const driverResult = await this.driverForJob(job)
       if (!driverResult.ok) return driverResult
       const driver = driverResult.driver
+      // Cached so closeJob() can reach the same driver and stop its runs.
+      this.drivers.set(job.id, driver)
 
       for (const batch of job.batches) {
         if (batch.ended) continue

@@ -173,6 +173,22 @@ async function submitInput(over: Record<string, unknown> = {}): Promise<Record<s
   }
 }
 
+async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (check()) return
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  throw new Error("timed out waiting for condition")
+}
+
+/** Raw lines of a batch's `results.jsonl`, so a test can assert that nothing at
+ *  all was appended (a record read would hide a later duplicate). */
+async function resultsLines(stateDir: string, batchId: string): Promise<string[]> {
+  const raw = await readFile(join(stateDir, "batches", batchId, "results.jsonl"), "utf8").catch(() => "")
+  return raw.split("\n").filter(line => line.trim() !== "")
+}
+
 describe("BatchService", () => {
   let stateDir: string
   beforeEach(async () => {
@@ -575,12 +591,14 @@ describe("BatchService", () => {
     expect(denied).toMatchObject({ ok: false, error: "model_not_allowed" })
     await restrictedProfile.stop()
 
-    const unsupportedSink = await service.submit({
+    const sinkService = make()
+    const unsupportedSink = await sinkService.submit({
       requests: [request("a")],
       profileRef: "p-api",
       onComplete: { kind: "workflow", runId: "r1", stepId: "s1" },
     })
     expect(unsupportedSink).toMatchObject({ ok: false, error: "invalid_input" })
+    await sinkService.stop()
   })
 
   it("resolves slot refs and maps slot failures to explicit errors", async () => {
@@ -728,19 +746,46 @@ describe("BatchService", () => {
     await emulation.stop()
   })
 
-  it("runs emulation asynchronously and resumes an interrupted emulated job after a restart", async () => {
+  it("stops an emulated job's workers on stop and resumes the batch after a restart", async () => {
     const prof = profile({ id: "p-emu", endpoint: "xai" })
+    let started = 0
+    let releaseComplete!: () => void
+    const completeGate = new Promise<void>(resolve => (releaseComplete = resolve))
     const first = new BatchService({
       stateDir,
       getProfile: async () => prof,
       resolveCredential: async () => "sk-test",
-      // Blocks forever: simulates daemon death mid-item.
-      emulationComplete: () => new Promise<never>(() => undefined),
+      emulationComplete: async body => {
+        started += 1
+        await completeGate
+        return {
+          content: [{ type: "text", text: `ok ${body.messages[0]?.content}` }],
+          model: body.model,
+          usage: { input_tokens: 3, output_tokens: 1 },
+        }
+      },
       pollIntervalMs: 60_000,
     })
     const submitted = await first.submit(await submitInput({ allowEmulation: true }))
     if (!submitted.ok) throw new Error(submitted.message)
-    await first.stop()
+    await waitFor(() => started === 2)
+    // stop() must not resolve while an emulation worker is in flight, and the
+    // item it returns afterwards must not be written: the batch stays resumable.
+    let stopped = false
+    const stopping = first.stop().then(() => {
+      stopped = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(stopped).toBe(false)
+    releaseComplete()
+    await stopping
+    expect(stopped).toBe(true)
+    expect(await resultsLines(stateDir, submitted.jobId)).toEqual([])
+    const afterStop = await first.status(submitted.jobId)
+    expect(afterStop).toMatchObject({
+      ok: true,
+      job: { state: "in_progress", counts: { processing: 2 } },
+    })
 
     const second = new BatchService({
       stateDir,
@@ -793,6 +838,90 @@ describe("BatchService", () => {
     expect(driver.submitCalls).toBe(1)
     const list = await service.listJobs()
     expect(list.ok && list.jobs).toHaveLength(1)
+    await service.stop()
+  })
+
+  it("starts no work on a tick after stop, and start() re-arms the poller", async () => {
+    const driver = new SimulatedDriver()
+    const service = serviceWith(stateDir, driver)
+    const res = await service.submit(await submitInput())
+    if (!res.ok) throw new Error(res.message)
+    await service.stop()
+    expect(service.polling).toBe(false)
+    // A stopped service starts nothing, not even a submitted batch.
+    expect(await service.submit(await submitInput())).toMatchObject({ ok: false, error: "upstream_error" })
+    const statusSpy = vi.spyOn(driver, "status")
+    driver.completeAll(0)
+    await service.pollOnce()
+    expect(statusSpy).not.toHaveBeenCalled()
+    expect(await service.status(res.jobId)).toMatchObject({ ok: true, job: { state: "in_progress" } })
+
+    await service.start()
+    expect(service.polling).toBe(true)
+    await service.pollOnce()
+    expect(await service.status(res.jobId)).toMatchObject({
+      ok: true,
+      job: { state: "completed", counts: { succeeded: 2 } },
+    })
+    await service.stop()
+  })
+
+  it("closes an emulated job at the deadline and stops its workers before saving it", async () => {
+    let now = Date.parse("2026-12-27T10:00:00.000Z")
+    let started = 0
+    let releaseComplete!: () => void
+    const completeGate = new Promise<void>(resolve => (releaseComplete = resolve))
+    const service = new BatchService({
+      stateDir,
+      getProfile: async () => profile({ id: "p-emu", endpoint: "xai" }),
+      resolveCredential: async () => "sk-test",
+      emulationComplete: async body => {
+        started += 1
+        await completeGate
+        return {
+          content: [{ type: "text", text: `ok ${body.messages[0]?.content}` }],
+          model: body.model,
+          usage: { input_tokens: 3, output_tokens: 1 },
+        }
+      },
+      now: () => now,
+      pollIntervalMs: 60_000,
+    })
+    const res = await service.submit(await submitInput({ allowEmulation: true }))
+    if (!res.ok) throw new Error(res.message)
+    await waitFor(() => started === 2)
+    now = Date.parse(res.deadlineAt)
+    let ticked = false
+    const tick = service.pollOnce().then(() => {
+      ticked = true
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    // closeJob waits for the in-flight items instead of saving a terminal record
+    // its workers can still write behind.
+    expect(ticked).toBe(false)
+    releaseComplete()
+    await tick
+    expect(ticked).toBe(true)
+    const status = await service.status(res.jobId)
+    expect(status).toMatchObject({
+      ok: true,
+      job: { state: "failed", failureReason: "deadline", missingCustomIds: ["a", "b"] },
+    })
+    expect(await resultsLines(stateDir, res.jobId)).toEqual([])
+    await service.stop()
+  })
+
+  it("keeps a submitted batch when arming the poller fails", async () => {
+    const driver = new SimulatedDriver()
+    const service = serviceWith(stateDir, driver)
+    const cancelSpy = vi.spyOn(driver, "cancel")
+    vi.spyOn(service.registry, "open").mockRejectedValueOnce(new Error("transient read error"))
+    const res = await service.submit(await submitInput())
+    expect(res).toMatchObject({ ok: true, created: true })
+    // A poller hiccup is not a persistence failure: the batch is not cancelled.
+    expect(cancelSpy).not.toHaveBeenCalled()
+    const listed = await service.listJobs()
+    expect(listed.ok && listed.jobs).toHaveLength(1)
     await service.stop()
   })
 

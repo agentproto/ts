@@ -14,6 +14,12 @@
  * carry faithfully, rejects a missing credential at submit, runs in the
  * background (submit returns a handle at once), and exposes `resume()` so the
  * service can continue an interrupted emulated batch after a restart.
+ *
+ * The background work a driver owns is bounded by an explicit lifecycle:
+ * `cancel()` records the batch as canceled and drops what the in-flight
+ * workers return, `abort(handle)` stops them without recording anything (the
+ * batch stays resumable), and `abortAll()` waits for every run before the
+ * service, and with it the daemon, considers itself stopped.
  */
 
 import {
@@ -184,10 +190,20 @@ function emulationCompleteFor(opts: CreateBatchDriverOptions): (body: MessagesBo
 export interface ResumableBatchDriver extends BatchDriver {
   /** Continue a previously submitted batch whose work was interrupted. */
   resume?(handle: BatchHandle): Promise<void>
+  /** Stop one batch's background work without recording a result for the
+   *  items it had not finished — the batch stays resumable. */
+  abort?(handle: BatchHandle): Promise<void>
+  /** Stop every background run this driver owns and wait for the in-flight
+   *  completions to settle. */
+  abortAll?(): Promise<void>
 }
 
 interface EmulationRun {
-  cancelled: boolean
+  /** Set by `cancel()`/`abort()`: no worker starts another item, and no result
+   *  is appended once the flag is up. */
+  stopped: boolean
+  /** Resolves when every worker of this run has settled. */
+  finished: Promise<void>
 }
 
 function sleep(ms: number): Promise<void> {
@@ -202,16 +218,45 @@ function resultError(err: unknown): { type: string; message: string } {
 function createEmulationDriver(opts: CreateBatchDriverOptions & { store: BatchStore }): ResumableBatchDriver {
   const complete = emulationCompleteFor(opts)
   const active = new Map<string, EmulationRun>()
+  const appends = new Map<string, Promise<void>>()
+
+  /** Serialize one batch's result appends against its cancel: a worker that
+   *  already passed its cancellation check cannot write over a canceled item. */
+  async function withAppendLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const previous = appends.get(id) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const tail = previous.then(() => current)
+    appends.set(id, tail)
+    await previous.catch(() => undefined)
+    try {
+      return await fn()
+    } finally {
+      release()
+      if (appends.get(id) === tail) appends.delete(id)
+    }
+  }
+
+  async function appendResult(handle: BatchHandle, run: EmulationRun, result: BatchResult): Promise<void> {
+    await withAppendLock(handle.id, async () => {
+      // Re-checked under the lock: a cancel that landed while this item was
+      // completing is final, so its result is dropped instead of appended.
+      if (run.stopped) return
+      await opts.store.appendResults(handle.id, [result])
+    })
+  }
 
   async function completeOne(request: BatchRequest, run: EmulationRun): Promise<BatchResult | undefined> {
     for (let attempt = 0; ; attempt += 1) {
-      if (run.cancelled) return undefined
+      if (run.stopped) return undefined
       try {
         const message = await complete(request.body)
-        if (run.cancelled) return undefined
+        if (run.stopped) return undefined
         return { customId: request.customId, outcome: "succeeded", message }
       } catch (err) {
-        if (run.cancelled) return undefined
+        if (run.stopped) return undefined
         if (err instanceof RetryableCompletionError && attempt < 3) {
           await sleep(1_000 * (attempt + 1))
           continue
@@ -229,29 +274,40 @@ function createEmulationDriver(opts: CreateBatchDriverOptions & { store: BatchSt
     let cursor = 0
     const worker = async (): Promise<void> => {
       for (;;) {
-        if (run.cancelled) return
+        if (run.stopped) return
         const index = cursor
         cursor += 1
         const request = pending[index]
         if (!request) return
         const result = await completeOne(request, run)
-        if (!result || run.cancelled) return
-        await opts.store.appendResults(handle.id, [result])
+        if (!result || run.stopped) return
+        await appendResult(handle, run, result)
       }
     }
     const workers = Math.max(1, Math.min(4, pending.length))
     await Promise.all(Array.from({ length: workers }, () => worker()))
   }
 
+  /** Register and start the one background run for a handle. The entry is in
+   *  `active` before any worker starts — `runPending` only reaches its workers
+   *  after its first await, and the real `finished` promise is in place before
+   *  the entry is published — so an abort always finds both. */
+  function startRun(handle: BatchHandle): Promise<void> {
+    const run: EmulationRun = { stopped: false, finished: Promise.resolve() }
+    const finished = runPending(handle, run)
+    run.finished = finished
+    active.set(handle.id, run)
+    void finished
+      .catch(() => undefined)
+      .finally(() => {
+        if (active.get(handle.id) === run) active.delete(handle.id)
+      })
+    return finished
+  }
+
   async function resume(handle: BatchHandle): Promise<void> {
     if (active.has(handle.id)) return
-    const run: EmulationRun = { cancelled: false }
-    active.set(handle.id, run)
-    try {
-      await runPending(handle, run)
-    } finally {
-      if (active.get(handle.id) === run) active.delete(handle.id)
-    }
+    await startRun(handle)
   }
 
   return {
@@ -283,14 +339,8 @@ function createEmulationDriver(opts: CreateBatchDriverOptions & { store: BatchSt
         models: Array.from(new Set(requests.map(request => request.body.model))),
       }
       await opts.store.create(handle, requests, parsedOpts)
-      const run: EmulationRun = { cancelled: false }
-      active.set(handle.id, run)
       // Run in the background: submit returns the handle at once.
-      void runPending(handle, run)
-        .catch(() => undefined)
-        .finally(() => {
-          if (active.get(handle.id) === run) active.delete(handle.id)
-        })
+      void startRun(handle).catch(() => undefined)
       return handle
     },
     async status(handle: BatchHandle) {
@@ -310,18 +360,33 @@ function createEmulationDriver(opts: CreateBatchDriverOptions & { store: BatchSt
       for (const result of record?.results ?? []) yield result
     },
     async cancel(handle: BatchHandle): Promise<void> {
-      const record = await opts.store.load(handle.id)
-      if (!record) throw new BatchUnsupportedError("cancel", "local-queue")
       const run = active.get(handle.id)
-      if (run) run.cancelled = true
-      const done = new Set(record.results.map(result => result.customId))
-      const canceled: BatchResult[] = record.requests
-        .filter(request => !done.has(request.customId))
-        .map(request => ({ customId: request.customId, outcome: "canceled" as const }))
-      await opts.store.appendResults(handle.id, canceled)
+      // Raised before the first await: a worker already completing an item
+      // re-checks it under the append lock and drops its result.
+      if (run) run.stopped = true
+      await withAppendLock(handle.id, async () => {
+        const record = await opts.store.load(handle.id)
+        if (!record) throw new BatchUnsupportedError("cancel", "local-queue")
+        const done = new Set(record.results.map(result => result.customId))
+        const canceled: BatchResult[] = record.requests
+          .filter(request => !done.has(request.customId))
+          .map(request => ({ customId: request.customId, outcome: "canceled" as const }))
+        await opts.store.appendResults(handle.id, canceled)
+      })
     },
     async list(): Promise<BatchHandle[]> {
       return (await opts.store.list()).filter(handle => handle.driver === "local-queue")
+    },
+    async abort(handle: BatchHandle): Promise<void> {
+      const run = active.get(handle.id)
+      if (!run) return
+      run.stopped = true
+      await run.finished.catch(() => undefined)
+    },
+    async abortAll(): Promise<void> {
+      const runs = Array.from(active.values())
+      for (const run of runs) run.stopped = true
+      await Promise.all(runs.map(run => run.finished.catch(() => undefined)))
     },
     resume,
   }
