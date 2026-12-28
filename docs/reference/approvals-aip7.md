@@ -248,10 +248,13 @@ decision. An `auto` line keeps its channels, because an `auto` call still asks
 when the action gate returns `ask`. A channel listed but absent from the route
 is dropped with a warning and that line falls back to the session chat
 surface. The legacy `approvals.telegramApprovalCards` setting is converted at
-load into an equivalent line on the ids of the route's Telegram entries; with
-no such entry that line keeps an empty channel list, the session chat surface,
-with a warning. `approvals.permissionTelegramTools` is a harness-permissions
-setting and is not converted here.
+load into an equivalent line on the ids of the route's Telegram entries; when
+the route also carries a non-telegram channel (for example a webhook), the
+converted line keeps every route channel in route order with a load warning,
+so the conversion never narrows the route silently; with no Telegram entry that
+line keeps an empty channel list, the session chat surface, with a warning.
+`approvals.permissionTelegramTools` is a harness-permissions setting and is not
+converted here.
 
 The key is read from the config file; it is not a `config_set`-writable key
 (an unknown key is refused). The operator's write path is the CLI:

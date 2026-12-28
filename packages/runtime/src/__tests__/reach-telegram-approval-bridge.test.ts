@@ -161,8 +161,10 @@ describe("createApprovalTelegramBridge", () => {
     expect(text).toContain("linkedin · linkedin_react")
     expect(text).toContain("React to post 42")
     expect(text).toContain("1.0.1")
-    expect(text).toContain("sess_abc")
+    expect(text).toContain("Requested by: an agent session")
+    expect(text).not.toContain("sess_abc")
     expect(text).toContain("Expires:")
+    expect(text).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
     const keys = buttons(send)
     expect(keys.map(b => b.text)).toEqual(["Approve", "Refuse"])
     for (const b of keys) {
@@ -224,8 +226,10 @@ describe("createApprovalTelegramBridge", () => {
     expect(joined.split("long text").length - 1).toBe(600)
     expect(joined).not.toMatch(CUT)
     expect(joined).not.toContain("approval page")
-    expect(joined).toContain("Session: sess_abc")
-    expect(joined).toContain(`Expires: ${record.expiresAt}`)
+    expect(joined).toContain("Requested by: an agent session")
+    expect(joined).not.toContain("Session: sess_abc")
+    expect(joined).not.toContain(record.expiresAt!)
+    expect(joined).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
     // The last message alone carries the decision: native buttons, no Voir ghost.
     const last = sends[sends.length - 1]!
     expect(buttons(last).map(b => b.text)).toEqual(["Approve", "Refuse"])
@@ -281,8 +285,10 @@ describe("createApprovalTelegramBridge", () => {
     const last = plain(String(sends[sends.length - 1]!.body.text))
     expect(last).toMatch(/\[\d+ more characters not shown: no approval page is configured \(approvals\.uiBaseUrl\)\.\]/)
     expect(last).not.toMatch(CUT)
-    expect(last).toContain("Session: sess_abc")
-    expect(last).toContain(`Expires: ${record.expiresAt}`)
+    expect(last).toContain("Requested by: an agent session")
+    expect(last).not.toContain("Session: sess_abc")
+    expect(last).not.toContain(record.expiresAt!)
+    expect(last).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
     expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
     expect(engine.get(record.id)?.status).toBe("pending")
     bridge.stop()
@@ -442,8 +448,10 @@ describe("createApprovalTelegramBridge", () => {
     expect(text).not.toContain("(truncated)")
     expect(text).toMatch(CUT)
     expect(text.length).toBeLessThanOrEqual(4096)
-    expect(text).toContain("Session: sess_abc")
-    expect(text).toContain(`Expires: ${record.expiresAt}`)
+    expect(text).toContain("Requested by: an agent session")
+    expect(text).not.toContain("Session: sess_abc")
+    expect(text).not.toContain(record.expiresAt!)
+    expect(text).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
 
     const { ticket } = engine.mintCardTicket(record.id)
     await engine.decideByChannel(record.id, "deny", UI_CARD_CHANNEL, evidence, { ticket: ticket })
@@ -599,7 +607,7 @@ describe("createApprovalTelegramBridge", () => {
   })
 
   describe("card text", () => {
-    const FOOTER_SESSION = "Session: sess_abc"
+    const FOOTER_SESSION = "Requested by: an agent session"
 
     async function cardFor(preview: unknown): Promise<string> {
       const bridge = makeBridge()
@@ -768,8 +776,7 @@ describe("createApprovalTelegramBridge", () => {
         counts: { likes: 3 },
         skipped: null,
       })
-      const expires = engine.list({ status: "pending" })[0]!.expiresAt
-      expect(html).toBe(
+      expect(html.replace(/Expires: .*$/, "Expires: X")).toBe(
         [
           "<b>Approval needed: linkedin · linkedin_react</b>",
           "Kind: bureau.recipe-write",
@@ -777,13 +784,15 @@ describe("createApprovalTelegramBridge", () => {
           "<b>version</b>: 1.0.1",
           "<b>tool</b>: linkedin_react",
           "<b>preview</b>: React to post 42",
-          '<b>counts</b>: {"likes":3}',
+          "",
+          "<b>counts</b>",
+          "<b>likes</b>: 3",
           "",
           FOOTER_SESSION,
-          `Expires: ${expires}`,
+          "Expires: X",
         ].join("\n"),
       )
-      expect(plain(html)).toBe(
+      expect(plain(html).replace(/Expires: .*$/, "Expires: X")).toBe(
         [
           "Approval needed: linkedin · linkedin_react",
           "Kind: bureau.recipe-write",
@@ -791,17 +800,20 @@ describe("createApprovalTelegramBridge", () => {
           "version: 1.0.1",
           "tool: linkedin_react",
           "preview: React to post 42",
-          'counts: {"likes":3}',
+          "",
+          "counts",
+          "likes: 3",
           "",
           FOOTER_SESSION,
-          `Expires: ${expires}`,
+          "Expires: X",
         ].join("\n"),
       )
     })
 
-    it("treats a non-string summary as an ordinary key when no other convention key is present", async () => {
+    it("treats a non-string summary as a readable key when no other convention key is present", async () => {
       const text = plain(await cardFor({ summary: { a: 1 }, tool: "t" }))
-      expect(text).toContain('summary: {"a":1}')
+      expect(text).toContain("summary\na: 1")
+      expect(text).not.toContain('{"a":1}')
     })
   })
 
@@ -965,19 +977,23 @@ describe("createApprovalTelegramBridge", () => {
       expect(text.length).toBeLessThanOrEqual(1800)
     })
 
-    it("renders a preview without convention keys exactly as before", async () => {
+    it("a free-form preview too long becomes the short card: item labels, an honest cut count and the page button", async () => {
       const html = await cardFor({ recipe: "linkedin", tool: "react", body: "b".repeat(5000), n: 3 })
       expect(html.replace(/Expires: .*$/, "Expires: X")).toMatchInlineSnapshot(`
         "<b>Approval needed: linkedin · linkedin_react</b>
         Kind: bureau.recipe-write
+
         <b>recipe</b>: linkedin
         <b>tool</b>: react
-        <b>body</b>: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb <i>[cut here: 2000 more characters. Full text on the approval page ("Voir").]</i>
+        <b>body</b>:
         <b>n</b>: 3
 
-        Session: sess_abc
+        <i>[cut here: 5000 more characters. Full text on the approval page ("Voir").]</i>
+
+        Requested by: an agent session
         Expires: X"
       `)
+      expect(html).not.toContain("bbbbb")
     })
   })
 
@@ -1109,7 +1125,8 @@ describe("createApprovalTelegramBridge", () => {
       await until(() => tg.calls.length > 0)
       expect(tg.calls.map(c => c.method)).toEqual(["sendMessage"])
       const text = plain(String(tg.calls[0]!.body.text))
-      expect(text).toContain('attachments: [{"fileName":"cv.pdf","sizeBytes":11}]')
+      expect(text).toContain("cv.pdf\nsizeBytes: 11")
+      expect(text).not.toContain('[{"fileName"')
       expect(text).not.toContain("NOT attached")
       bridge.stop()
     })
