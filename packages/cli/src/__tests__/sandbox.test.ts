@@ -1,4 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest"
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
 
 const attachSandboxMock = vi.fn()
 const readSandboxLedgerMock = vi.fn()
@@ -55,6 +58,48 @@ afterEach(() => {
   makeSandboxResolverMock.mockReset()
   makeSandboxCredsStoreMock.mockReset()
   recordSandboxLivenessMock.mockReset()
+})
+
+describe("agentproto sandbox protect", () => {
+  it.each([undefined, "The provider could not change the run-timeout action."])(
+    "records protection before adjusting provider expiry (%s)",
+    async warning => {
+      const dir = mkdtempSync(join(tmpdir(), "sandbox-protect-"))
+      const ledger = join(dir, "sandboxes.json")
+      vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", ledger)
+      const output = captureOutput()
+      try {
+        readSandboxLedgerMock.mockReturnValue([{ sandboxId: "sbx_existing", state: "booted", provider: "e2b" }])
+        const protectFromExpiry = vi.fn(async () => {
+          expect(statSync(`${ledger}.retained/box-sbx_existing`).isDirectory()).toBe(true)
+          return warning
+        })
+        makeSandboxResolverMock.mockReturnValue(async () => ({ provider: { protectFromExpiry } }))
+
+        expect(await runSandbox(["protect", "sbx_existing", "--json"])).toBe(warning ? 1 : 0)
+        const report = JSON.parse(output.stdout.join(""))
+        expect(report).toMatchObject({ sandboxId: "sbx_existing", retained: true })
+        expect(report.message).toContain(warning ?? "Provider-side paused expiry was removed.")
+        expect(protectFromExpiry).toHaveBeenCalledWith("sbx_existing")
+      } finally {
+        output.restore()
+        vi.unstubAllEnvs()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it("refuses an unknown id without calling a provider", async () => {
+    readSandboxLedgerMock.mockReturnValue([])
+    const output = captureOutput()
+    try {
+      expect(await runSandbox(["protect", "sbx_unknown"])).toBe(1)
+      expect(output.stderr.join("")).toContain("No live ledger entry")
+      expect(makeSandboxResolverMock).not.toHaveBeenCalled()
+    } finally {
+      output.restore()
+    }
+  })
 })
 
 describe("agentproto sandbox attach", () => {
@@ -421,6 +466,57 @@ describe("agentproto sandbox rm", () => {
     expect(stop).toHaveBeenCalledTimes(1)
     expect(removeSandboxLedgerEntryMock).toHaveBeenCalledWith("bx_abc123")
     expect(capture.stdout.join("")).toContain("stopped and removed")
+  })
+
+  it("plain rm drops the ledger entry of a retained box without touching its marker", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sandbox-rm-retained-plain-"))
+    const ledger = join(dir, "sandboxes.json")
+    vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", ledger)
+    mkdirSync(`${ledger}.retained/box-bx_abc123`, { recursive: true })
+    readSandboxLedgerMock.mockReturnValue([LEDGER_ROW])
+    removeSandboxLedgerEntryMock.mockReturnValue(true)
+    const capture = captureOutput()
+    try {
+      const code = await runSandbox(["rm", "bx_abc123"])
+      capture.restore()
+      expect(code).toBe(0)
+      expect(removeSandboxLedgerEntryMock).toHaveBeenCalledWith("bx_abc123")
+      expect(statSync(`${ledger}.retained/box-bx_abc123`).isDirectory()).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("--box --yes also removes the durable retention marker", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sandbox-rm-retained-"))
+    const ledger = join(dir, "sandboxes.json")
+    vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", ledger)
+    mkdirSync(`${ledger}.retained/box-bx_abc123`, { recursive: true })
+    readSandboxLedgerMock.mockReturnValue([LEDGER_ROW])
+    removeSandboxLedgerEntryMock.mockReturnValue(true)
+    makeSandboxResolverMock.mockReturnValue(async () => ({
+      slug: "box",
+      name: "Box",
+      version: "installed",
+      description: "fake",
+      requiresSetup: false,
+      capabilities: {},
+      provider: {
+        boot: vi.fn(async () => { throw new Error("must not boot") }),
+        connect: vi.fn(async () => ({ sandboxId: "bx_abc123", stop: vi.fn(async () => {}) })),
+      },
+    }))
+    const capture = captureOutput()
+    try {
+      const code = await runSandbox(["rm", "bx_abc123", "--box", "--yes"])
+      capture.restore()
+      expect(code).toBe(0)
+      expect(() => statSync(`${ledger}.retained/box-bx_abc123`)).toThrow()
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("leaves the ledger intact when the provider stop fails", async () => {

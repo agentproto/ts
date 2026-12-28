@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -27,6 +27,41 @@ import {
   type SandboxGcProviderHandle,
 } from "../gc.js"
 import type { SandboxLedgerEntry } from "../ledger.js"
+
+it.each(["error", "killed"])("pauses a retained box after %s and keeps it across later sweeps", async status => {
+  const ledger = await tmpLedgerPath()
+  await seedLedger(ledger, [entryOf({ state: "booted", originSessionId: "origin" })])
+  await mkdir(`${ledger}.retained/box-bx_1`, { recursive: true })
+  const pause = vi.fn(async () => {})
+  const remove = vi.fn(async () => {})
+  const sweep = () => runSandboxGcPass({
+    ledgerPath: ledger,
+    fetchSessionStatuses: () => new Map([["origin", status]]),
+    resolveProvider: async () => ({ provider: { pause, remove } }),
+    pausedMaxAgeMs: 0,
+  })
+
+  expect(await sweep()).toMatchObject({ paused: 1, stopped: 0 })
+  expect(await sweep()).toMatchObject({ kept: 1, stopped: 0 })
+  expect(pause).toHaveBeenCalledExactlyOnceWith("bx_1")
+  expect(remove).not.toHaveBeenCalled()
+})
+
+it.each(["{invalid", '{"sandboxes":[]}'])("keeps a retained candidate if the ledger becomes %s", async contents => {
+  const ledger = await tmpLedgerPath()
+  await mkdir(`${ledger}.retained/box-bx_1`, { recursive: true })
+  await writeFile(ledger, contents)
+  const remove = vi.fn(async () => {})
+  const stop = vi.fn(async () => {})
+  const result = await reapGcEntry(entryOf(), {
+    ledgerPath: ledger,
+    resolveProvider: async () => handleFor({ remove, connect: async () => ({ sandboxId: "bx_1", stop }) }),
+  })
+
+  expect(result).toMatchObject({ ok: false })
+  expect(remove).not.toHaveBeenCalled()
+  expect(stop).not.toHaveBeenCalled()
+})
 
 const entryOf = (overrides: Partial<SandboxLedgerEntry> = {}): SandboxLedgerEntry => ({
   sandboxId: "bx_1",

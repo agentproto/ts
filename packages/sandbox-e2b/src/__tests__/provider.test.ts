@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import type { SandboxSpec } from "@agentproto/sandbox"
 
-const { sandboxCreateMock, sandboxGetInfoMock, commandExitErrorMock } = vi.hoisted(() => ({
+const { sandboxCreateMock, sandboxGetInfoMock, sandboxSetPausedRetentionMock, commandExitErrorMock } = vi.hoisted(() => ({
   sandboxCreateMock: vi.fn(),
   sandboxGetInfoMock: vi.fn(),
+  sandboxSetPausedRetentionMock: vi.fn(),
   commandExitErrorMock: class CommandExitError extends Error {
     exitCode: number
     stdout: string
@@ -19,7 +20,7 @@ const { sandboxCreateMock, sandboxGetInfoMock, commandExitErrorMock } = vi.hoist
 }))
 
 vi.mock("e2b", () => ({
-  Sandbox: { create: sandboxCreateMock, getInfo: sandboxGetInfoMock },
+  Sandbox: { create: sandboxCreateMock, getInfo: sandboxGetInfoMock, setPausedRetention: sandboxSetPausedRetentionMock },
   CommandExitError: commandExitErrorMock,
   SandboxNotFoundError: class SandboxNotFoundError extends Error {
     constructor(message?: string) {
@@ -112,6 +113,43 @@ describe("e2bSandboxProvider.boot", () => {
   })
 
   describe("cancelled boot (opts.signal)", () => {
+    it("records and pauses a retained box even if creation completes after cancellation", async () => {
+      const pause = vi.fn(async () => true)
+      const sandbox = fakeSandbox({ pause })
+      const abort = new AbortController()
+      sandboxCreateMock.mockImplementation(async () => {
+        abort.abort()
+        return sandbox
+      })
+      const onRetainedSandboxCreated = vi.fn()
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const err = await e2bSandboxProvider.boot(
+        { provider: "e2b", config: { retain: true } },
+        { env: {}, signal: abort.signal, onRetainedSandboxCreated },
+      ).catch((e: unknown) => e)
+      expect(err).toMatchObject({ name: "SandboxBootCancelledError", sandboxId: "sbx_abc" })
+      expect((err as Error).message).toContain('Retained sandbox "sbx_abc"')
+      expect(onRetainedSandboxCreated).toHaveBeenCalledWith("sbx_abc")
+      expect(pause).toHaveBeenCalledWith({ keepMemory: true })
+      expect(sandbox.kill).not.toHaveBeenCalled()
+    })
+    it("marks the error when a retained box pause fails so the ledger stays booted", async () => {
+      const pause = vi.fn(async () => { throw new Error("pause refused") })
+      const sandbox = fakeSandbox({ pause })
+      const abort = new AbortController()
+      sandboxCreateMock.mockImplementation(async () => {
+        abort.abort()
+        return sandbox
+      })
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const err = await e2bSandboxProvider.boot(
+        { provider: "e2b", config: { retain: true } },
+        { env: {}, signal: abort.signal },
+      ).catch((e: unknown) => e)
+      expect(err).toMatchObject({ name: "SandboxBootCancelledError", sandboxId: "sbx_abc", retainedPauseFailed: true })
+      expect(sandbox.kill).not.toHaveBeenCalled()
+    })
+
     it("kills the box at once when cancelled during a boot phase that never ends", async () => {
       const run = vi.fn(() => new Promise<never>(() => {}))
       const sandbox = fakeSandbox({ commands: { run } })
@@ -223,6 +261,18 @@ describe("e2bSandboxProvider.boot", () => {
         onTimeout: "pause",
         pausedRetentionMs: 7 * 24 * 60 * 60_000,
       })
+    })
+
+    it("rejects config.retain combined with an explicit kill timeout or paused retention", async () => {
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(e2bSandboxProvider.boot(
+        { provider: "e2b", config: { retain: true, onTimeout: "kill" } },
+        { env: {} },
+      )).rejects.toThrow(/config\.retain conflicts with config\.onTimeout/)
+      await expect(e2bSandboxProvider.boot(
+        { provider: "e2b", config: { retain: true, pausedRetentionMs: 3_600_000 } },
+        { env: {} },
+      )).rejects.toThrow(/config\.retain conflicts with config\.pausedRetentionMs/)
     })
 
     it("uses config.pausedRetentionMs when set", async () => {
@@ -963,6 +1013,18 @@ describe("e2bSandboxProvider.boot", () => {
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot(spec, { env: {} })
     expect(booted.ports).toBeUndefined()
+  })
+})
+
+describe("protectFromExpiry", () => {
+  it.each(["pause", "kill"])("removes existing paused expiry and checks %s on timeout", async onTimeout => {
+    sandboxSetPausedRetentionMock.mockReset().mockResolvedValue(undefined)
+    sandboxGetInfoMock.mockReset().mockResolvedValue({ lifecycle: { onTimeout } })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const warning = await e2bSandboxProvider.protectFromExpiry!("sbx_existing")
+    expect(sandboxSetPausedRetentionMock).toHaveBeenCalledWith("sbx_existing", null, expect.any(Object))
+    if (onTimeout === "pause") expect(warning).toBeUndefined()
+    else expect(warning).toContain("can still delete this box")
   })
 })
 

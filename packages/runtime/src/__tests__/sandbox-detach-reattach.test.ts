@@ -12,7 +12,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -859,6 +859,24 @@ describe("runSandboxReattachPass", () => {
     expect(registry.get("s1")).toMatchObject({ endedReason: "sandbox_gone" })
     expect(host.stop).toHaveBeenCalled()
     registry.shutdown()
+  })
+
+  it("pauses a retained box whose session disappeared before daemon restart", async () => {
+    seedDetached([{ id: "s1" }])
+    mkdirSync(`${ledgerPath}.retained/box-sbx_1`, { recursive: true })
+    const host = makeHost({ pause: vi.fn(async () => {}) })
+    providerMock.create.mockResolvedValue(host)
+    stubBox({ session: () => json({}, 404) })
+    const registry = newRegistry()
+
+    try {
+      const summary = await runSandboxReattachPass({ registry, resolveSandboxProvider: resolver })
+      expect(summary).toMatchObject({ gone: 1 })
+      expect(host.pause).toHaveBeenCalledOnce()
+      expect(host.stop).not.toHaveBeenCalled()
+    } finally {
+      registry.shutdown()
+    }
   })
 
   it("an unreachable box or unresolvable provider leaves the daemon-restart ghost (failed), without tearing anything down", async () => {
