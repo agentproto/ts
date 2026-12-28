@@ -18,6 +18,11 @@ import {
 import type { AuthProfile } from "@agentproto/auth"
 import { calculateLLMCost } from "@agentproto/model-catalog"
 import { resetUsageJournalState } from "../../accounts/usage-journal.js"
+import {
+  readUsageJournalSessions,
+  resetUsageJournalReadCache,
+} from "../../accounts/usage-journal-read.js"
+import { rollupUsage } from "../../accounts/usage-rollup.js"
 import { BatchService } from "../service.js"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -224,6 +229,62 @@ describe("batch cost guard in the service", () => {
     expect(Number(usage.costUsd)).toBeCloseTo(expected, 12)
     expect(usage.tokensIn).toBe(1000)
     expect(usage.tokensOut).toBe(500)
+    await service.stop()
+  })
+
+  it("journals a batch line the journal reader and the rollup can both see", async () => {
+    const driver = new SimDriver()
+    const service = serviceWith(stateDir, driver)
+    const res = await service.submit(input({ requests: [request("a")] }))
+    if (!res.ok) throw new Error(res.message)
+    driver.complete(0, [succeeded("a", "gpt-4o", 1000, 500)])
+    await service.pollOnce()
+    const expected = calculateLLMCost("gpt-4o", { inputTokens: 1000, outputTokens: 500 }, { billing: "batch" }).baseCostUsd
+
+    resetUsageJournalReadCache()
+    const read = await readUsageJournalSessions()
+    // A batch line is a real record: not a torn write, and readable as one.
+    expect(read.skipped).toBe(0)
+    const session = read.sessions.get(res.jobId)
+    expect(session?.snapshots).toHaveLength(1)
+    expect(session?.snapshots[0]).toMatchObject({
+      source: "batch",
+      billing: "batch",
+      model: "gpt-4o",
+      costUsd: expected,
+    })
+
+    const rollup = rollupUsage(
+      [{ sessionId: res.jobId, snapshots: session!.snapshots }],
+      { window: "24h", nowMs: Date.now() },
+    )
+    expect(rollup.sessionsConsidered).toBe(1)
+    expect(rollup.total.spentUsd).toBeCloseTo(expected, 12)
+    await service.stop()
+  })
+
+  it("omits the model on a journal line for a batch spanning several models", async () => {
+    const driver = new SimDriver()
+    const service = serviceWith(stateDir, driver)
+    const res = await service.submit(
+      input({ requests: [request("a", "gpt-4o"), request("b", "gpt-4o-mini")] }),
+    )
+    if (!res.ok) throw new Error(res.message)
+    driver.complete(0, [succeeded("a", "gpt-4o"), succeeded("b", "gpt-4o-mini")])
+    await service.pollOnce()
+
+    const usageDir = join(process.env.HOME!, ".agentproto", "usage")
+    const files = readdirSync(usageDir).filter(name => /^records-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name))
+    const lines = files.flatMap(name =>
+      readFileSync(join(usageDir, name), "utf8")
+        .split("\n")
+        .filter(line => line.trim() !== "")
+        .map(line => JSON.parse(line) as Record<string, unknown>),
+    )
+    const record = lines.find(line => line.batchJobId === res.jobId)
+    // No single model to name, and never a comma-joined key in the rollup.
+    expect(record).toBeDefined()
+    expect(record!.model).toBeUndefined()
     await service.stop()
   })
 

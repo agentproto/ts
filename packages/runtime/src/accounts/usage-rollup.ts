@@ -75,11 +75,15 @@ export type UsageSnapshotRecord = {
   contextSize?: number
   contextUsed?: number
   model?: string
-  /** Billing classification recorded with the snapshot, when known. */
-  billing?: "subscription" | "api-key" | "free" | "unknown"
+  /** Billing classification recorded with the snapshot, when known. `batch`
+   *  marks a batch job's own usage line (`appendBatchUsageJournal`): there is
+   *  no session behind it, so it is never `subscription`/`api-key`. */
+  billing?: "subscription" | "api-key" | "free" | "unknown" | "batch"
   /** What the account actually paid under `billing` (0 for flat-rate/free). */
   paidCostUsd?: number
-  source: "adapter" | "computed" | "no-pricing" | "none"
+  /** `batch` marks a batch job's own usage line: it carries the cost the
+   *  provider charged at the batch tariff, so it counts as priced (pin 2). */
+  source: "adapter" | "computed" | "no-pricing" | "none" | "batch"
 }
 
 // The classifier itself lives in one leaf module shared with the Langfuse

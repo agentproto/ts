@@ -24,6 +24,7 @@ import { readUsageJournalSessions, resetUsageJournalReadCache } from "../account
 import { collectSessionSnapshots, collectTranscriptSnapshots } from "../accounts/usage-rollup-service.js"
 import { rollupUsage, type UsageSnapshotRecord } from "../accounts/usage-rollup.js"
 import type { SessionsRegistry } from "../sessions/types.js"
+import type { UsageBilling, UsageSource } from "../accounts/usage.js"
 
 const NOW = Date.parse("2026-07-24T12:00:00.000Z")
 
@@ -44,7 +45,11 @@ const DESCS: DescStub[] = [
   { id: "sess_c", kind: "agent-cli", accessProfile: { profileRef: "max" }, harness: "claude-code" },
 ]
 
-const SNAPSHOTS: Record<string, UsageSnapshotRecord[]> = {
+/** A journal fixture is a session snapshot, never a batch job's own line:
+ *  its `source` is one the session writer can produce. */
+type SessionSnapshotFixture = UsageSnapshotRecord & { source: UsageSource; billing?: UsageBilling }
+
+const SNAPSHOTS: Record<string, SessionSnapshotFixture[]> = {
   sess_a: [
     {
       ts: "2026-07-20T00:00:00.000Z",

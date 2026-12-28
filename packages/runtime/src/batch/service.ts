@@ -890,13 +890,18 @@ export class BatchService {
         ...(job.allowUnpriced !== undefined ? { allowUnpriced: job.allowUnpriced } : {}),
       })
       if (!resubmitGuard.ok) {
+        // The remaining budget is always a finite, non-negative amount, so the
+        // guard can only refuse here with one of these two codes — its
+        // `invalid_input` is unreachable on this path, and must never be
+        // reported as a ceiling.
+        const refusalCode: "cost_ceiling" | "unpriced_route" =
+          resubmitGuard.error === "unpriced_route" ? "unpriced_route" : "cost_ceiling"
         job.resubmitRefusal = {
-          code: resubmitGuard.error === "unpriced_route" ? "unpriced_route" : "cost_ceiling",
+          code: refusalCode,
           message: resubmitGuard.message,
           estimatedCostUsd: resubmitGuard.estimatedCostUsd ?? 0,
           remainingUsd,
         }
-        if (resubmitGuard.models !== undefined) job.missingCustomIds = expired
         await this.closeJob(job, "completed", undefined, expired)
         return
       }
@@ -1017,8 +1022,15 @@ export class BatchService {
     await this.updatePoller()
   }
 
-  /** Compute the real cost from returned usage at the batch tariff and write
-   *  one journal line per job (never twice, even across a restart). */
+  /** Compute the real cost from returned usage at the batch tariff and append
+   *  the job's usage line.
+   *
+   *  The append is AT-LEAST-ONCE, on purpose: it happens before the record that
+   *  carries `usageJournaled` is saved, so a process death between the two makes
+   *  the retry append the same line again. Journal readers dedupe by `eventId`
+   *  (last write wins in `readUsageJournalSessions`), so the spend is never
+   *  counted twice — the file can just hold two identical lines. Writing the
+   *  flag first instead would silently lose the line, which is worse. */
   private async accountUsage(job: BatchJobRecord, results: readonly BatchResult[]): Promise<void> {
     const record = await this.registry.store.load(job.id)
     const requests = record?.requests ?? []
@@ -1026,11 +1038,14 @@ export class BatchService {
     job.actualCostUsd = usage.costUsd
     if (job.usageJournaled === true || usage.resultCount === 0) return
     const append = this.deps.appendUsage ?? appendBatchUsageJournal
+    // A batch spanning several models has no single model: naming one, or
+    // joining them, would land a bogus key in the rollup's per-model grouping.
+    const onlyModel = usage.models.length === 1 ? usage.models[0] : undefined
     append({
       jobId: job.id,
       ts: job.completedAt ?? this.iso(),
       ...(job.profileRef !== undefined ? { profileRef: job.profileRef } : {}),
-      ...(usage.models.length > 0 ? { model: usage.models.join(",") } : {}),
+      ...(onlyModel !== undefined ? { model: onlyModel } : {}),
       usage: {
         costUsd: usage.costUsd,
         tokensIn: usage.inputTokens,

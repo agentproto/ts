@@ -189,9 +189,23 @@ still listed.
 
 When a job closes, the real cost is computed from the returned usage (input,
 output and cache tokens per succeeded result) at the batch tariff, stored as
-`actualCostUsd`, and written once to the usage journal with
-`billing: "batch"` and `source: "batch"` (keyed by `batchJobId`, never
-twice across a restart).
+`actualCostUsd`, and appended to the usage journal as one line with
+`billing: "batch"` and `source: "batch"`, keyed by `batchJobId` and grouped under
+the job id where a session id would sit (a batch has no session of its own, and
+its single line is its own cumulative reading). The journal reader and the
+rollup accept both values, so the spend is visible to `readUsageJournalSessions`
+and to the usage rollup: a rejected line would be a spend no report can see, and
+it would also count as a torn write, which forces every session back to its
+transcript. The line names a `model` only when the batch used exactly one — a
+mixed-model batch has no single model, and a comma-joined key would land a bogus
+row in the rollup's per-model grouping.
+
+The append itself is **at-least-once**: it happens before the record carrying
+`usageJournaled` is saved, so a process death between the two makes the retry
+append the same `eventId` again. Readers dedupe by `eventId` (last write wins),
+so totals are never doubled and the file can simply hold two identical lines.
+Writing the flag first would lose the line on a crash, which is worse than a
+duplicate the reader folds away.
 
 ## 5. Wake-up delivery (next change)
 
