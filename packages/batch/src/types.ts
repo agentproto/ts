@@ -123,7 +123,11 @@ export const batchHandleSchema = z.object({
   version: z.literal(1).optional(),
   id: z.string(),
   driver: z.string(),
-  provider: z.object({ batchIds: z.array(z.string()) }),
+  provider: z.object({
+    batchIds: z.array(z.string()),
+    /** Per-provider-batch customId groups for drivers whose results need them after a restart. */
+    groups: z.array(z.object({ batchId: z.string(), customIds: z.array(z.string()) })).optional(),
+  }),
   createdAt: z.string(),
   expiresAt: z.string().optional(),
   requestCount: z.number().int().nonnegative(),

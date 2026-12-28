@@ -217,9 +217,15 @@ export function openrouterBatchDriver(opts: OpenrouterBatchDriverOptions): Batch
         version: 1,
         id: newBatchId(),
         driver: "openrouter",
-        provider: { batchIds: groups.map(g => g.batchId) },
+        provider: {
+          batchIds: groups.map(g => g.batchId),
+          // Persisted on the handle so a fresh process can still map a
+          // terminal provider batch without inline results to its customIds.
+          groups: groups.map(g => ({ batchId: g.batchId, customIds: [...g.customIds] })),
+        },
         createdAt: new Date().toISOString(),
         requestCount: requests.length,
+        customIds: requests.map(r => r.customId),
         models: groups.map(g => g.model),
       }
       groupsByHandle.set(handle.id, groups)
@@ -233,7 +239,7 @@ export function openrouterBatchDriver(opts: OpenrouterBatchDriverOptions): Batch
       const counts: BatchCounts = { processing: 0, succeeded: 0, errored: 0, canceled: 0, expired: 0 }
       let state: BatchState = "ended"
       for (const [index, batch] of batches.entries()) {
-        const size = cachedGroups?.[index]?.customIds.length
+        const size = cachedGroups?.[index]?.customIds.length ?? handle.provider.groups?.[index]?.customIds.length
         const batchCounts = countsForBatch(batch, size)
         counts.processing += batchCounts.processing
         counts.succeeded += batchCounts.succeeded
@@ -266,7 +272,7 @@ export function openrouterBatchDriver(opts: OpenrouterBatchDriverOptions): Batch
           }
           continue
         }
-        const customIds = cachedGroups?.[index]?.customIds
+        const customIds = cachedGroups?.[index]?.customIds ?? handle.provider.groups?.[index]?.customIds
         if (!customIds) continue
         const outcome: BatchOutcome =
           batch.status === "expired" ? "expired" : batch.status === "cancelled" ? "canceled" : "errored"

@@ -1336,6 +1336,7 @@ import { syncDeviceMirror } from "./devices/mirror.js"
 import { registerDaemonHealthTools } from "./daemon-health-tools.js"; import { pageCallCounterFor, pageCallsRefused } from "./apps/cross-app-count.js"
 import { registerCatalogDiffTool } from "./catalog-diff-tool.js"
 import { registerAccountTools } from "./accounts/account-tools.js"
+import { openGatewayBatchService, stopGatewayBatchService } from "./batch/service.js"
 import { registerMemoryTools, resolveMemoryCaller } from "./memory/tools.js"
 import { defaultMemoryRoot, memoryStoreAt, setDefaultMemoryRoot } from "./memory/stores.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./apps/data-plan.js"
@@ -2552,10 +2553,9 @@ export async function createGateway(
         : 0
       : DEFAULT_TURN_STALL_AFTER_MS
   const workspace = resolve(opts.workspace)
-  if (!existsSync(workspace)) {
-    throw new Error(`runtime: workspace dir does not exist: ${workspace}`)
-  }
+  if (!existsSync(workspace)) throw new Error(`runtime: workspace dir does not exist: ${workspace}`)
   const port = opts.port ?? 18790
+  const batchService = await openGatewayBatchService(workspace)
   // Per-boot bearer token. Required on mutating /sessions/* routes
   // and on the WS upgrade for /sessions/:id/pty. Persisted to
   // the registry entry (mode 0600) so the same-user CLI can read it; a
@@ -6819,7 +6819,7 @@ export async function createGateway(
     async stop() {
       // Work started in the background at boot must finish (or be aborted)
       // before stop() resolves, or it keeps writing under $HOME afterwards.
-      await Promise.all([stopRegistryRetry(port), stopGhReconciler(), runtimeMetaWrite, pageCalls.flush()])
+      await Promise.all([stopRegistryRetry(port), stopGhReconciler(), runtimeMetaWrite, pageCalls.flush(), stopGatewayBatchService(batchService)])
       heartbeat.stop()
       // Stop the AIP-53 availability sweep before anything else tears down
       // state its tick reads (the registry, the service store).
