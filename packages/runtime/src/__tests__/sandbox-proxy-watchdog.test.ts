@@ -323,7 +323,7 @@ describe("sandbox proxy — watchdog expiry classification", () => {
 
   it.each([
     { state: "running", explicit: true, stopped: true },
-    { state: "running", explicit: false, stopped: false },
+    { state: "running", explicit: false, stopped: true },
     { state: "paused", explicit: true, stopped: false },
     { state: undefined, explicit: true, stopped: false },
   ])("after disconnect, provider state $state and explicit destroy $explicit lead to stop $stopped",
@@ -345,6 +345,43 @@ describe("sandbox proxy — watchdog expiry classification", () => {
       expect(stop).toHaveBeenCalledTimes(stopped ? 1 : 0)
     },
   )
+
+  it.each(["crashed", "missing"])("a provider-confirmed %s box is treated as dead", async state => {
+    vi.useFakeTimers()
+    const health = vi.fn(async (): Promise<BoxLiveness> => "alive")
+    const stop = vi.fn(async () => {})
+    const proxy = createSandboxAgentSessionProxy({
+      host: makeHost({ stop, probe: async () => ({ alive: true, state }) }),
+      remoteSessionId: "remote_1",
+      lifecyclePolicy: { teardown: "kill" },
+      watchdog: { probe: health, intervalMs: 1_000, failureThreshold: 1 },
+    })
+    const listener = vi.fn()
+    proxy.onDisconnect?.(listener)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(stop).not.toHaveBeenCalled()
+    await proxy.close()
+  })
+
+  it("a suspended (provider state stopped) box is alive and gets no health traffic", async () => {
+    vi.useFakeTimers()
+    const health = vi.fn(async (): Promise<BoxLiveness> => "dead")
+    const stop = vi.fn(async () => {})
+    const proxy = createSandboxAgentSessionProxy({
+      host: makeHost({ stop, probe: async () => ({ alive: true, state: "stopped" }) }),
+      remoteSessionId: "remote_1",
+      lifecyclePolicy: { teardown: "kill" },
+      watchdog: { probe: health, intervalMs: 1_000, failureThreshold: 1 },
+    })
+    const listener = vi.fn()
+    proxy.onDisconnect?.(listener)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(health).not.toHaveBeenCalled()
+    expect(listener).not.toHaveBeenCalled()
+    expect(stop).not.toHaveBeenCalled()
+    await proxy.close()
+  })
 
   /** A turn in flight keeps renewing the box: the expiry classification must
    *  travel with the pushed-out deadline, so a box dying past the ORIGINAL

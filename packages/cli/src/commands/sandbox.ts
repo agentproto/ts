@@ -567,10 +567,6 @@ async function runRm(args: readonly string[]): Promise<number> {
     return 1
   }
 
-  if (!values.box && isSandboxRetained(entry.sandboxId)) {
-    return fail(`Sandbox "${entry.sandboxId}" is retained. Use ` +
-      `\`agentproto sandbox rm ${entry.sandboxId} --box\` to explicitly delete it.`)
-  }
   if (values.box) {
     const confirmed =
       values.yes ||

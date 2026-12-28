@@ -321,6 +321,7 @@ describe("createSandboxAgentSessionHost", () => {
       throw new Error("could not reach the daemon")
     })
     const stopBox = vi.fn(async () => {})
+    const released = vi.fn()
     const provider = fakeProvider({
       boot: vi.fn(async () => ({
         mcpUrl: "https://sandbox-123.e2b.dev/mcp",
@@ -332,10 +333,12 @@ describe("createSandboxAgentSessionHost", () => {
       createSandboxAgentSessionHost({
         provider,
         spec: { provider: "e2b", config: { retain: true } },
+        onRetainedSandboxReleased: released,
         secrets: { slugs: [FAKE_SLUG] },
       }),
     ).rejects.toMatchObject({ name: "SandboxHostBootFailedError", cleanedUp: "stopped" })
     expect(stopBox).toHaveBeenCalledTimes(1)
+    expect(released).toHaveBeenCalledWith("sbx_123")
   })
 
   it("omits pause() entirely when the booted sandbox doesn't support it", async () => {

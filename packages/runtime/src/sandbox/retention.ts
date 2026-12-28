@@ -27,16 +27,20 @@ export function isSandboxRetained(sandboxId: string, ledgerPath?: string): boole
 
 export async function observeSandboxState(
   probe?: () => Promise<SandboxProbeResult>,
-): Promise<"running" | "paused" | "gone" | "unknown"> {
+): Promise<"running" | "paused" | "gone" | "unavailable" | "unknown"> {
+  if (!probe) return "unavailable"
   try {
-    const box = await probe?.()
+    const box = await probe()
     if (box?.alive === false) return "gone"
-    if (box?.state === "paused" || box?.state === "suspended") return "paused"
-    if (box?.state === "running") return "running"
+    const state = box?.state?.toLowerCase()
+    if (state === "paused" || state === "suspended" || state === "stopped") return "paused"
+    if (state === "running" || state === "starting") return "running"
+    if (state === "crashed" || state === "missing") return "gone"
+    return "unknown"
   } catch {
     // Transport failures do not establish that it is safe to destroy a box.
+    return "unavailable"
   }
-  return "unknown"
 }
 
 export async function releaseSandboxAfterFailure(
@@ -49,6 +53,7 @@ export async function releaseSandboxAfterFailure(
       console.warn(`[sandbox] retained sandbox "${host.sandboxId}" has no pause(); stopping it explicitly instead of leaving it running`)
       await host.stop().catch(() => undefined)
       recordSandboxState(host.sandboxId, "stopped")
+      releaseSandboxRetention(host.sandboxId)
       return
     }
     try {
@@ -78,8 +83,15 @@ export async function watchdogLiveness(
 ): Promise<"alive" | "dead" | "unresponsive" | "inconclusive"> {
   if (providerProbe) {
     const state = await observeSandboxState(providerProbe)
-    if (state === "paused" || state === "unknown") return "alive"
+    // Paused/suspended/stopped: alive, and NO daemon traffic that could wake
+    // a traffic-triggered-resume box. crashed/missing: definitively dead.
+    if (state === "paused" || state === "unavailable") return "alive"
     if (state === "gone") return "dead"
+    // `unavailable` (control-plane outage) deliberately counts as alive and
+    // skips daemon traffic: we never authorize destruction on an unknown
+    // provider state. `unknown` (unrecognized provider state) DOES probe the
+    // daemon so a crashed box is not masked, but close() still refuses to
+    // destroy it because the provider never confirmed `running`.
   }
   return daemonProbe().catch((): "inconclusive" => "inconclusive")
 }

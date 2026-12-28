@@ -468,6 +468,26 @@ describe("agentproto sandbox rm", () => {
     expect(capture.stdout.join("")).toContain("stopped and removed")
   })
 
+  it("plain rm drops the ledger entry of a retained box without touching its marker", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sandbox-rm-retained-plain-"))
+    const ledger = join(dir, "sandboxes.json")
+    vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", ledger)
+    mkdirSync(`${ledger}.retained/box-bx_abc123`, { recursive: true })
+    readSandboxLedgerMock.mockReturnValue([LEDGER_ROW])
+    removeSandboxLedgerEntryMock.mockReturnValue(true)
+    const capture = captureOutput()
+    try {
+      const code = await runSandbox(["rm", "bx_abc123"])
+      capture.restore()
+      expect(code).toBe(0)
+      expect(removeSandboxLedgerEntryMock).toHaveBeenCalledWith("bx_abc123")
+      expect(statSync(`${ledger}.retained/box-bx_abc123`).isDirectory()).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("--box --yes also removes the durable retention marker", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sandbox-rm-retained-"))
     const ledger = join(dir, "sandboxes.json")

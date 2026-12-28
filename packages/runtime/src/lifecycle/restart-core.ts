@@ -117,7 +117,7 @@ import { mintRemoteParentForBox, revokeParentRelayGrant } from "../orchestration
 import { getSandboxSpawnAuth, moveSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 import { sandboxConfigForReattach } from "../sandbox/session-holder.js"
 import { recordSandboxBoot, recordSessionDetach } from "../sandbox/ledger.js"
-import { isSandboxRetained } from "../sandbox/retention.js"
+import { isSandboxRetained, releaseSandboxRetention } from "../sandbox/retention.js"
 import { createBoxLoginRefresher, type BoxLoginRefreshOutcome } from "../accounts/box-login-bridge.js"
 import { findWorkspace, loadWorkspacesConfig, workspaceRemotePort } from "../config/workspaces-config.js"
 import { SANDBOX_BRANCH_PREFIX, resolveSharedBoxWorktreeTeardown } from "../sandbox/workspace-remote.js"
@@ -1709,7 +1709,7 @@ async function restartAgentSessionOnce(
         provider: handle.provider,
         spec,
         sandboxId: boxSandboxId,
-        isSandboxRetained,
+        isSandboxRetained, onRetainedSandboxReleased: releaseSandboxRetention,
         secrets: { slugs: [], resolver: resolveSandboxSecretFromBroker },
       })
     } catch (err) {

@@ -181,6 +181,27 @@ describe("failed-boot sandbox reaping", () => {
     expect(fake.stops).toEqual([])
   })
 
+  it("a generic retained boot failure still stamps the callback row paused and records its origin session", async () => {
+    const fake = makeDeadBoxProvider({ pause: true })
+    fake.provider.protectFromExpiry = async () => undefined
+    fake.provider.pause = async id => { fake.pauses.push(id) }
+    fake.provider.boot = async (_spec, opts) => {
+      opts.onRetainedSandboxCreated?.("sbx_failed_retained")
+      await fake.provider.pause!("sbx_failed_retained")
+      throw new Error("daemon never became healthy")
+    }
+    const result = await spawnAgentSession(
+      { ...deps, resolveSandboxProvider: async () => makeHandle(fake.provider) },
+      { adapter: "anything", cwd: workspace, sandbox: { provider: "fake", config: { retain: true } } },
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("sandbox_boot_failed")
+    const entry = readSandboxLedger(ledgerPath).find(e => e.sandboxId === "sbx_failed_retained")
+    expect(entry?.state).toBe("paused")
+    expect(entry?.originSessionId).toBeTruthy()
+  })
+
   it("a cancelled retained boot reports sandbox_boot_cancelled and stamps the ledger paused", async () => {
     const fake = makeDeadBoxProvider({ pause: true })
     fake.provider.protectFromExpiry = async () => undefined

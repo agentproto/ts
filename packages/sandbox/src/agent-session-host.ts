@@ -673,6 +673,9 @@ export interface CreateSandboxAgentSessionHostOpts {
   onRetainedSandboxCreated?: SandboxBootOpts["onRetainedSandboxCreated"]
   /** Consult the host's durable retention policy during failure cleanup. */
   isSandboxRetained?: (sandboxId: string) => boolean
+  /** Drop the durable retention marker after an explicit fallback stop of a
+   *  retained box whose provider exposes no pause(). */
+  onRetainedSandboxReleased?: (sandboxId: string) => void
   /** Reconnect to this existing sandbox id instead of booting a fresh box —
    *  requires `provider.connect`; throws a clear error otherwise. */
   sandboxId?: string
@@ -816,6 +819,7 @@ export async function createSandboxAgentSessionHost(
       // Includes a retained box whose provider exposes no pause(): fall back
       // to an explicit stop instead of leaving it running unaccounted-for.
       await booted.stop().catch(() => undefined)
+      if (retained) opts.onRetainedSandboxReleased?.(booted.sandboxId)
     }
     throw new SandboxHostBootFailedError(
       err instanceof Error ? err.message : String(err),

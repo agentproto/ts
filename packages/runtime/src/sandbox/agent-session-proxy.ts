@@ -1576,7 +1576,7 @@ export function createSandboxAgentSessionProxy(
           }
         }
         const mayStop = watchdogBoxState === undefined ||
-          (watchdogBoxState === "running" && lifecyclePolicy?.destroyAfterDisconnect === true &&
+          (watchdogBoxState === "running" && lifecyclePolicy?.teardown !== "pause" &&
             await observeSandboxState(host.probe) === "running")
         const retained = opts.ledger !== undefined && isSandboxRetained(opts.ledger.sandboxId)
         const pause = (

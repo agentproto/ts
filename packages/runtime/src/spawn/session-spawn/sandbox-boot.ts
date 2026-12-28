@@ -31,7 +31,7 @@ import { egressHealthLedger, isEgressHealthErrorClass } from "../../egress-healt
 import { bootErrorClass } from "../../placement-ladder.js"
 import { isDeviceOfflineError, isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
 import { readSandboxLedger, recordSandboxBoot, recordSandboxLiveness, recordSandboxOrigin, recordSessionDetach, resolveReuseFromLedger } from "../../sandbox/ledger.js"
-import { isSandboxRetained, releaseSandboxAfterFailure, retainSandbox } from "../../sandbox/retention.js"
+import { isSandboxRetained, releaseSandboxAfterFailure, releaseSandboxRetention, retainSandbox } from "../../sandbox/retention.js"
 import { DEFAULT_APP_SERVE_PORT, composeTeardownHooks, createGithubWorkspacePushAtClose, resolveGithubWorkspaceTokenFromBroker, startSandboxAppServe, type AppGithubWorkspaceAtServe, type SandboxAppServeSpec, type SessionAppServeInfo } from "../../sandbox/app-serve.js"
 import { type SandboxProviderResolver } from "../../sandbox/adapters.js"
 import { resolveMcpCredentialHeaders, toMcpServerMounts } from "./mcp-mounts.js"
@@ -569,18 +569,22 @@ export async function bootSandboxAgentSession(opts: {
   const slugs = Array.from(declaredSlugs)
 
   let host: SandboxAgentSessionHost
+  let retainedBootId: string | undefined
   try {
     host = await createSandboxAgentSessionHost({
       provider: handle.provider,
       spec: serveSpec,
       isSandboxRetained,
+      onRetainedSandboxReleased: releaseSandboxRetention,
       ...(retain ? {
         onRetainedSandboxCreated: (sandboxId: string) => {
+          retainedBootId = sandboxId
           retainSandbox(sandboxId)
           recordSandboxBoot({
             sandboxId,
             provider: providerSlug,
             state: "booted",
+            ...(opts.sessionId ? { originSessionId: opts.sessionId } : {}),
             ...(opts.label ? { label: opts.label } : {}),
           })
         },
@@ -681,6 +685,17 @@ export async function bootSandboxAgentSession(opts: {
           `agent_start: sandbox boot cancelled (provider "${providerSlug}") because the ` +
           "session was ended while it was still starting",
       }
+    }
+    if (retainedBootId !== undefined && isSandboxRetained(retainedBootId)) {
+      // The provider paused the retained box before rethrowing; stamp the
+      // callback-created row so the ledger reflects the real state.
+      markFailedBootLedger({
+        sandboxId: retainedBootId,
+        provider: providerSlug,
+        state: "paused",
+        ...(opts.label ? { label: opts.label } : {}),
+        ...(boxCwd ? { cwd: boxCwd } : {}),
+      })
     }
     return reuseSandboxId !== undefined
       ? {

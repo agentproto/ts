@@ -246,9 +246,16 @@ describe("e2bSandboxProvider.boot", () => {
       })
     })
 
-    it("puts a retained box into indefinite pause on timeout", async () => {
-      expect((await bootWith({ retain: true, onTimeout: "kill", pausedRetentionMs: 3_600_000 })).lifecycle)
-        .toEqual({ onTimeout: "pause" })
+    it("rejects config.retain combined with an explicit kill timeout or paused retention", async () => {
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await expect(e2bSandboxProvider.boot(
+        { provider: "e2b", config: { retain: true, onTimeout: "kill" } },
+        { env: {} },
+      )).rejects.toThrow(/config\.retain conflicts with config\.onTimeout/)
+      await expect(e2bSandboxProvider.boot(
+        { provider: "e2b", config: { retain: true, pausedRetentionMs: 3_600_000 } },
+        { env: {} },
+      )).rejects.toThrow(/config\.retain conflicts with config\.pausedRetentionMs/)
     })
 
     it("uses config.pausedRetentionMs when set", async () => {

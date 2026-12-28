@@ -1179,6 +1179,12 @@ export const e2bSandboxProvider: SandboxProvider = {
     const port = config.port ?? DEFAULT_PORT
     const workspace = config.workspace ?? DEFAULT_WORKSPACE
 
+    if (retained && config.onTimeout !== undefined && config.onTimeout !== "pause") {
+      throw new Error('e2b sandbox: config.retain conflicts with config.onTimeout: "kill" (retained boxes must pause)')
+    }
+    if (retained && config.pausedRetentionMs !== undefined) {
+      throw new Error("e2b sandbox: config.retain conflicts with config.pausedRetentionMs (retained boxes have no paused expiry)")
+    }
     const onTimeout = retained ? "pause" : resolveOnTimeout(config)
     if (config.autoResume && onTimeout !== "pause") {
       throw new Error('e2b sandbox: config.autoResume requires onTimeout: "pause"')
@@ -1236,8 +1242,18 @@ export const e2bSandboxProvider: SandboxProvider = {
         await sandbox.pause({ keepMemory: true }).catch(() => undefined)
         // Preserve the original error object (name, sandboxId, provider, code)
         // so callers such as the cancelled-boot path keep their contract.
-        if (err instanceof Error) err.message = `Retained sandbox "${sandbox.sandboxId}": ${err.message}`
-        throw err
+        if (err instanceof Error) {
+          try {
+            Object.defineProperty(err, "message", {
+              value: `Retained sandbox "${sandbox.sandboxId}": ${err.message}`,
+              configurable: true,
+            })
+          } catch {
+            // non-writable/frozen error: still rethrow the original object
+          }
+          throw err
+        }
+        throw new Error(`Retained sandbox "${sandbox.sandboxId}": ${String(err)}`, { cause: err })
       }
       await sandbox.kill().catch(() => undefined)
       throw err
