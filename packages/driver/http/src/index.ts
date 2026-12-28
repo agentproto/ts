@@ -24,6 +24,26 @@ import {
 /** AIP-70 registry spec id for this package (`http/v1`, AIP-31). */
 export const SPEC_NAME = "http/v1" as const
 
+/**
+ * How long one call served by an HTTP driver may run when neither the call nor the
+ * driver says otherwise, in ms.
+ *
+ * A request has no deadline of its own: a server that accepts the connection and
+ * then never answers leaves its caller — an app screen, a workflow step, an agent —
+ * waiting with nothing to report, because `runTool` arms nothing when no ceiling is
+ * declared. AIP-53's "Call timeout" asks a host for a documented default for exactly
+ * that reason, and for no less than a minute.
+ *
+ * The value matches `DEFAULT_CLI_CALL_TIMEOUT_MS` in `@agentproto/driver-cli`: this
+ * driver cannot see the work behind a call nobody bounded (`web.search`, an
+ * `imported:` tool behind a home-grown driver, an endpoint that streams a long
+ * answer), so a short default would cut a healthy call with no way for its author to
+ * have asked for more. Thirty minutes is the order this host already uses for a call
+ * whose duration nobody bounds (`DETACHABLE_CALL_TIMEOUT_MS`); a tool that knows its
+ * duration narrows or widens it with `timeout_ms`, and that declaration wins.
+ */
+export const DEFAULT_HTTP_CALL_TIMEOUT_MS = 30 * 60_000
+
 export interface HttpDriverDefinition extends Omit<DriverDefinition, "kind" | "execute"> {
   kind?: "http"
   /** API base URL. All implements[].metadata.http.endpoint paths relative to this. */
@@ -97,6 +117,7 @@ export function defineHttpDriver(
       baseUrl,
       defaultHeaders,
       defaultMethod,
+      driverTimeoutMs: definition.timeoutOverrideMs,
       buildRequest: definition.buildRequest,
       parseResponse: definition.parseResponse,
     })
@@ -127,19 +148,35 @@ function normalizePerToolHttp(raw: PerToolHttp | undefined): PerToolHttp {
   }
 }
 
+/**
+ * The error a call that ran past its ceiling reports: the tool, the delay, what the
+ * request was doing when it was stopped — which is also what the server had answered,
+ * or that it had not — and the declaration that lifts the ceiling. Same shape the CLI
+ * driver reports, so an operator reads one kind of message whichever driver serves
+ * the tool (AIP-53 "Call timeout").
+ */
+function httpTimeoutMessage(args: { toolId: string; ceilingMs: number; phase: string }): string {
+  const head = `tool '${args.toolId}' timed out after ${args.ceilingMs} ms; the request was aborted while ${args.phase}`
+  const hint = `declare 'timeout_ms' on the tool to let it run longer`
+  return `${head}. ${hint}.`
+}
+
 function createExecuteFn(args: {
   toolId: string
   entry: ImplementsEntry
   baseUrl: string
   defaultHeaders: Record<string, string>
   defaultMethod: string
+  /** The driver's own `timeout_override_ms` (AIP-30), used when a call arrives with
+   *  no ceiling of its own. */
+  driverTimeoutMs?: number
   buildRequest?: HttpDriverDefinition["buildRequest"]
   parseResponse?: HttpDriverDefinition["parseResponse"]
 }): ExecuteFn {
   const meta = (args.entry.metadata ?? {}) as { http?: PerToolHttp }
   const httpMeta = normalizePerToolHttp(meta.http)
 
-  return async ({ input, context, driverCtx, signal }) => {
+  return async ({ input, context, driverCtx, signal, deadlineMs }) => {
     const inputObj = (input ?? {}) as Record<string, unknown>
     const ctxObj = context as Record<string, unknown>
     const provCtx = driverCtx as {
@@ -152,15 +189,44 @@ function createExecuteFn(args: {
     const fetchFn = provCtx[SAFE_HTTP_FETCH_KEY] ?? fetch
     const extraHeaders = provCtx[SAFE_HTTP_EXTRA_HEADERS_KEY] ?? {}
 
+    // One call gets one deadline, and this driver owns it: `runTool` arms nothing
+    // when no ceiling is declared, so a server that never answers would hold the
+    // caller forever. The caller's signal still cancels; whichever fires first wins.
+    const ceilingMs = deadlineMs ?? args.driverTimeoutMs ?? DEFAULT_HTTP_CALL_TIMEOUT_MS
+    const ceiling = AbortSignal.timeout(ceilingMs)
+    const callSignal = AbortSignal.any([signal, ceiling])
+    /** Run one blocking step, and turn the ceiling's own abort into the call's
+     *  timeout error — whichever error the step rejects with once the ceiling fired.
+     *  Not marked retryable: the ceiling was the whole budget for this call. */
+    const bounded = async <T>(step: Promise<T>, phase: string): Promise<T> => {
+      try {
+        return await step
+      } catch (err) {
+        if (ceiling.aborted) {
+          throw new HttpDriverError(
+            "timeout",
+            httpTimeoutMessage({ toolId: args.toolId, ceilingMs, phase }),
+            false,
+          )
+        }
+        throw err
+      }
+    }
+
     let request: HttpRequest
     if (args.buildRequest) {
-      request = await args.buildRequest({
-        toolId: args.toolId,
-        input: inputObj,
-        context: ctxObj,
-        driverCtx: { ...provCtx, baseUrl: args.baseUrl },
-        signal,
-      })
+      request = await bounded(
+        Promise.resolve(
+          args.buildRequest({
+            toolId: args.toolId,
+            input: inputObj,
+            context: ctxObj,
+            driverCtx: { ...provCtx, baseUrl: args.baseUrl },
+            signal: callSignal,
+          }),
+        ),
+        "building the request",
+      )
       if (Object.keys(extraHeaders).length > 0) {
         request = { ...request, headers: { ...request.headers, ...extraHeaders } }
       }
@@ -207,20 +273,26 @@ function createExecuteFn(args: {
       request = { url: appendQuery(url, query), method, headers, body }
     }
 
-    const response = await fetchFn(request.url, {
-      method: request.method,
-      headers: request.headers,
-      body:
-        request.body == null || request.method === "GET"
-          ? undefined
-          : typeof request.body === "string"
-            ? request.body
-            : JSON.stringify(request.body),
-      signal,
-    })
+    const response = await bounded(
+      fetchFn(request.url, {
+        method: request.method,
+        headers: request.headers,
+        body:
+          request.body == null || request.method === "GET"
+            ? undefined
+            : typeof request.body === "string"
+              ? request.body
+              : JSON.stringify(request.body),
+        signal: callSignal,
+      }),
+      "waiting for the server, which had not answered",
+    )
 
     const responseHeaders = headersToObject(response.headers)
-    const responseBody = await parseResponseBody(response)
+    const responseBody = await bounded(
+      parseResponseBody(response),
+      `reading the body of its HTTP ${response.status} answer`,
+    )
 
     if (args.parseResponse) {
       const parsed = args.parseResponse({
