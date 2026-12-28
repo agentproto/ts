@@ -15,10 +15,14 @@ import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import {
   COLD_TTL_MS,
   coldSessionRows,
-  isForgottenSession,
+  isForgottenSessionAsync,
   sessionDescriptorFromIndexEntry,
 } from "../sessions/cold-list.js"
-import { deriveIndexFromTranscript, readSessionIndex } from "../sessions/index-store.js"
+import {
+  deriveIndexFromTranscript,
+  readSessionIndexAsync,
+  type SessionIndexEntry,
+} from "../sessions/index-store.js"
 import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
 import { deriveSessionType, type SessionSnapshots, type UsageRollup, type UsageSnapshotRecord } from "./usage-rollup.js"
 import {
@@ -218,13 +222,17 @@ async function collectJournalSessionSnapshots(
     journalRead.skipped === 0 &&
     journalRead.unreadable === 0
   const sessions: SessionSnapshots[] = []
+  // The sidecars of the journal's sessions the registry does not hold, resolved
+  // over one bounded pool instead of one blocking read per session in the loop
+  // below. `null` marks a forgotten session, which the join drops.
+  const diskSidecars = await journalSidecars(journal.keys(), liveById, baseDir, opts?.onlyIds)
   for (const [sessionId, session] of journal) {
     if (opts?.onlyIds && !opts.onlyIds.has(sessionId)) continue
     if (opts?.sinceMs !== undefined && session.latestTsMs < opts.sinceMs) continue
     let desc = liveById.get(sessionId)
     if (!desc) {
-      if (isForgottenSession(sessionId, baseDir)) continue
-      const entry = readSessionIndex(sessionId, baseDir)
+      const entry = diskSidecars.get(sessionId)
+      if (entry === null) continue
       if (entry) {
         const fromIndex = sessionDescriptorFromIndexEntry(entry)
         if (fromIndex.kind !== "agent-cli") continue
@@ -248,6 +256,35 @@ async function collectJournalSessionSnapshots(
     })
   }
   return { sessions, served }
+}
+
+/**
+ * The sidecars of the journal sessions the registry does not hold, resolved over
+ * one bounded pool.
+ *
+ * The join loop needs their attribution (access profile, harness) and their
+ * kind, and a journal on a real host names thousands of sessions the registry
+ * dropped: read one at a time, blocking, that was seconds of event loop per
+ * rollup. `null` marks a forgotten session — it must not spend again, so the
+ * join drops it exactly as it did before.
+ */
+async function journalSidecars(
+  ids: Iterable<string>,
+  liveById: ReadonlyMap<string, SessionDescriptor>,
+  baseDir: string,
+  onlyIds?: ReadonlySet<string>,
+): Promise<Map<string, SessionIndexEntry | null>> {
+  const wanted = [...ids].filter(id => !liveById.has(id) && (!onlyIds || onlyIds.has(id)))
+  const sidecars = new Map<string, SessionIndexEntry | null>()
+  await mapWithConcurrency(wanted, SIDECAR_CONCURRENCY, async id => {
+    if (await isForgottenSessionAsync(id, baseDir)) {
+      sidecars.set(id, null)
+      return
+    }
+    const entry = await readSessionIndexAsync(id, baseDir)
+    if (entry) sidecars.set(id, entry)
+  })
+  return sidecars
 }
 
 /**
@@ -392,35 +429,70 @@ async function recentDiskDescriptors(
   const recent = await mapWithConcurrency(candidates, STAT_CONCURRENCY, id =>
     touchedSince(sessionEventsPath(id, baseDir), sinceMs),
   )
-  const out: SessionDescriptor[] = []
-  candidates.forEach((id, i) => {
-    if (!recent[i] || isForgottenSession(id, baseDir)) return
-    const entry = readSessionIndex(id, baseDir) ?? deriveIndexFromTranscript(id, baseDir)
-    if (!entry) return
-    const desc = sessionDescriptorFromIndexEntry(entry)
-    if (desc.kind === "agent-cli") out.push(desc)
-  })
-  return out
+  return diskDescriptors(candidates.filter((_, i) => recent[i]), baseDir)
 }
 
 /** The last step of the `stat` version above, over mtimes the sweep already
- *  collected: only sessions touched in the window get their sidecar read, and
- *  `.forgotten` ones stay out. */
-function recentFromSweep(
+ *  collected: only sessions touched in the window get their sidecar read. */
+async function recentFromSweep(
   candidates: readonly string[],
   sinceMs: number,
   sweep: TranscriptSweep,
   baseDir: string,
-): SessionDescriptor[] {
-  const out: SessionDescriptor[] = []
-  for (const id of candidates) {
-    if (!touchedIn(sweep, id, sinceMs) || isForgottenSession(id, baseDir)) continue
-    const entry = readSessionIndex(id, baseDir) ?? deriveIndexFromTranscript(id, baseDir)
-    if (!entry) continue
-    const desc = sessionDescriptorFromIndexEntry(entry)
-    if (desc.kind === "agent-cli") out.push(desc)
-  }
-  return out
+): Promise<SessionDescriptor[]> {
+  const picked = candidates.filter(id => touchedIn(sweep, id, sinceMs))
+  return diskDescriptors(picked, baseDir, sweep.descriptors)
+}
+
+/** Sidecar reads in flight while resolving a window's disk-only rows. These are
+ *  small JSON files, so the read is latency, not bandwidth: a pool is what
+ *  turns a per-session await, in order, into a single pass. */
+const SIDECAR_CONCURRENCY = 32
+
+/**
+ * The `agent-cli` descriptors of `ids`, read from their sidecars over a bounded
+ * pool.
+ *
+ * `memo` is the sweep's own map, so a second windowed call inside
+ * `COLD_TTL_MS` resolves no sidecar at all: the same `COLD_TTL_MS` budget the
+ * sweep already applies to the mtimes (and `coldSessionRows` applies to the
+ * whole disk half) covers the descriptors read from them. A session's sidecar
+ * changing inside that window — a profile switch, a title edit — is picked up
+ * by the next sweep, and so is a `.forgotten` marker, which is cached as the
+ * absent verdict it is.
+ */
+async function diskDescriptors(
+  ids: readonly string[],
+  baseDir: string,
+  memo?: Map<string, SessionDescriptor | null>,
+): Promise<SessionDescriptor[]> {
+  const resolved = await mapWithConcurrency(ids, SIDECAR_CONCURRENCY, id =>
+    resolveDiskDescriptor(id, baseDir, memo),
+  )
+  return resolved.filter((desc): desc is SessionDescriptor => desc !== undefined)
+}
+
+async function resolveDiskDescriptor(
+  id: string,
+  baseDir: string,
+  memo?: Map<string, SessionDescriptor | null>,
+): Promise<SessionDescriptor | undefined> {
+  const cached = memo?.get(id)
+  if (cached !== undefined) return cached ?? undefined
+  const desc = await readDiskDescriptor(id, baseDir)
+  memo?.set(id, desc ?? null)
+  return desc
+}
+
+/** One disk-only row: a forgotten session is out, a sidecar that is missing or
+ *  unreadable falls back to the transcript tail, and only `agent-cli` sessions
+ *  carry usage snapshots. */
+async function readDiskDescriptor(id: string, baseDir: string): Promise<SessionDescriptor | undefined> {
+  if (await isForgottenSessionAsync(id, baseDir)) return undefined
+  const entry = (await readSessionIndexAsync(id, baseDir)) ?? deriveIndexFromTranscript(id, baseDir)
+  if (!entry) return undefined
+  const desc = sessionDescriptorFromIndexEntry(entry)
+  return desc.kind === "agent-cli" ? desc : undefined
 }
 
 /** One store-wide `readdir` plus one `stat` per session directory, kept for
@@ -433,6 +505,11 @@ interface TranscriptSweep {
   /** `events.jsonl` mtime (epoch ms) per session id; a session with no
    *  transcript has no entry. */
   mtimes: Map<string, number>
+  /** Disk-only descriptors resolved from the sidecars of an already-swept
+   *  session, `null` for one that resolves to nothing (forgotten, unreadable,
+   *  not `agent-cli`). Kept for the life of the sweep, so a second windowed call
+   *  inside `COLD_TTL_MS` reads no sidecar. */
+  descriptors: Map<string, SessionDescriptor | null>
 }
 
 let sweepCache: TranscriptSweep | undefined
@@ -472,7 +549,7 @@ async function transcriptSweep(baseDir: string): Promise<TranscriptSweep> {
       // No transcript for this directory: it cannot contribute a snapshot.
     }
   })
-  sweepCache = { baseDir, at: now, names, mtimes }
+  sweepCache = { baseDir, at: now, names, mtimes, descriptors: new Map() }
   return sweepCache
 }
 

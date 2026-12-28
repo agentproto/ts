@@ -104,6 +104,26 @@ complete, naming how many transcripts were unreadable and how many snapshots the
 journal cannot represent. Passing `--json` prints the same counters
 (`unreadable`, `diverged`) beside the rest of the result.
 
+## What a cold rollup reads
+
+A windowed rollup joins the sessions the window touches with their attribution,
+which is one `index.json` sidecar read per session. Those reads are pooled, and
+kept for the same 30-second budget the swept transcript mtimes are kept for, so
+a dashboard polling inside that window reads no sidecar at all.
+
+The snapshots themselves come from `<sessions>/.usage-snapshot-cache.json` when
+they can: the incremental projection of every transcript already read, keyed by
+file identity. A process that starts cold loads it and re-reads only the
+transcripts appended to since — a `stat`, not a parse. The file is written under
+a 128 MiB budget, filled with the most recently read transcripts first, so the
+rolling window a dashboard asks for is usually already projected: 30 days of a
+63 000-session store fits, a 90-day window is served from the cache down to the
+budget and re-read below it. Records are stored positionally, with one field
+list per transcript instead of one JSON object per record, which is what lets
+the same budget hold twice as much. A file that is missing, corrupt or from an
+older schema version is ignored and every transcript is read again: the
+projection is a cache, never a source.
+
 ## The daemon drains it in the background
 
 The command is the way to do it now; the daemon does it anyway, on its own,

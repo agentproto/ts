@@ -15,6 +15,7 @@ import {
   readUsageSnapshots,
   resetUsageSnapshotCache,
   setUsageSnapshotCacheMaxEntries,
+  USAGE_SNAPSHOT_CACHE_MAX_ENTRIES,
   usageSnapshotCachePath,
   usageSnapshotCacheStats,
 } from "../accounts/usage-snapshot-log.js"
@@ -52,15 +53,20 @@ async function persistedIds(base: string): Promise<string[]> {
 }
 
 describe("usage snapshot cache bounds", () => {
-  it("holds at most 10 000 transcripts at the default cap", async () => {
+  it("holds every transcript of a store smaller than the default cap", async () => {
     resetUsageSnapshotCache()
     const base = makeBase()
+    // The default cap has to sit above a real store's session count: it is a
+    // guard on per-entry overhead, and the byte budget of the persisted file is
+    // what really bounds the cache (see `MAX_PERSISTED_CACHE_BYTES`).
     const sessions = 10_025
+    expect(sessions).toBeLessThan(USAGE_SNAPSHOT_CACHE_MAX_ENTRIES)
     for (let i = 0; i < sessions; i++) writeTranscript(base, `s${i}`, i)
     for (let i = 0; i < sessions; i++) {
       expect(await readUsageSnapshots(`s${i}`, base)).toHaveLength(1)
     }
-    expect(usageSnapshotCacheStats().entries).toBe(10_000)
+    expect(usageSnapshotCacheStats().entries).toBe(sessions)
+    expect(await persistedIds(base)).toHaveLength(sessions)
   }, 60_000)
 
   it("evicts the least recently read transcript, not the least recently inserted", async () => {

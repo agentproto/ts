@@ -43,6 +43,13 @@
  * daemon with 85 000 session dirs (2026-12-21). An evicted transcript is only
  * re-read from zero the next time a rollup needs it.
  *
+ * The persisted file is written under a byte budget, filling the most recently
+ * read transcripts first, and its records are stored positionally (field names
+ * once per entry) rather than one object per record. Both together are what
+ * make a cold first rollup cheap on a real store: the window a dashboard asks
+ * for is already projected, so its 18 GB of transcripts are not parsed again,
+ * while the file stays inside the budget that bounds the parse.
+ *
  * "Absence is not an error", same convention as `readCommandLogEntry` /
  * `readToolCallRecords`: a missing/unreadable file returns `[]`, a read that
  * fails mid-stream returns the records parsed so far, and a single malformed
@@ -63,21 +70,29 @@ const USAGE_SNAPSHOT_BYTES = Buffer.from("usage_snapshot")
 export const USAGE_SNAPSHOT_CACHE_FILE = ".usage-snapshot-cache.json"
 /** Bump when the persisted entry shape or projection changes.
  *  v3: activity (`turns`, `toolCalls`, `durationMs`) and context
- *  (`contextSize`, `contextUsed`) counters survive the projection. */
-const CACHE_VERSION = 3
+ *  (`contextSize`, `contextUsed`) counters survive the projection.
+ *  v4: records are stored as positional rows against a per-entry field list
+ *  (see `PersistedSnapshotEntry`), which fits about twice as many transcripts
+ *  under the same byte budget. */
+const CACHE_VERSION = 4
 /** Coalesce direct-reader writes; a long-lived daemon keeps the file warm. */
 const PERSIST_DEBOUNCE_MS = 150
-/** Ignore an absurd persisted file rather than loading it into heap. The file
- *  is read whole and parsed on the first rollup, so this bounds the transient
- *  heap (about the file size, twice over while parsing); a store whose entries
- *  outgrow it is neither written nor loaded, and every transcript is re-read. */
+/** Byte budget of the persisted file. It is read whole and parsed on the first
+ *  rollup, so this bounds the transient heap (about the file size, twice over
+ *  while parsing) as well as what the file may cost on disk. It is spent on the
+ *  most recently read transcripts first (see `writePersistedCache`): a store
+ *  bigger than the budget keeps its recent window, and whatever falls outside
+ *  is simply re-read from its transcript. */
 const MAX_PERSISTED_CACHE_BYTES = 128 * 1024 * 1024
+let maxBytes = MAX_PERSISTED_CACHE_BYTES
 /** Prefix sample kept to reject a replaced file that happens to reuse the
  *  inode and grew past the cached offset. */
 const FINGERPRINT_BYTES = 64
-/** Default LRU cap on cached transcripts: covers a 7-day window of a busy
- *  host (about 9 000 transcripts touched) at a few KB per entry. */
-export const USAGE_SNAPSHOT_CACHE_MAX_ENTRIES = 10_000
+/** LRU cap on cached transcripts, as a guard on per-entry overhead rather than
+ *  the real limit: `MAX_PERSISTED_CACHE_BYTES` bounds the records. Kept well
+ *  above the session count of a real store so a cold first rollup finds the
+ *  sessions a 30-day window touches already projected. */
+export const USAGE_SNAPSHOT_CACHE_MAX_ENTRIES = 100_000
 let maxEntries = USAGE_SNAPSHOT_CACHE_MAX_ENTRIES
 /** Shared zero-length buffer: never written to, so entries can share it. */
 const EMPTY = Buffer.alloc(0)
@@ -131,7 +146,15 @@ interface PersistedSnapshotEntry {
   /** Base64 identity samples of `[0, readSize)`. */
   head: string
   tail: string
-  records: UsageSnapshotRecord[]
+  /** Field names of `rows`, in order. A projected record carries at most the
+   *  handful of fields its source reported, so the names appear once per
+   *  transcript instead of once per record: a JSON key per record is most of
+   *  what made the old shape twice as large. */
+  fields: string[]
+  /** One row per record, positionally aligned to `fields`; `null` marks a field
+   *  the snapshot did not report (a value is never null, so an absent field
+   *  stays absent through the projection). */
+  rows: Array<Array<string | number | boolean | null>>
 }
 
 interface PersistedCacheFile {
@@ -164,6 +187,12 @@ export function resetUsageSnapshotCache(): void {
  *  the next insert or load. */
 export function setUsageSnapshotCacheMaxEntries(limit?: number): void {
   maxEntries = limit === undefined ? USAGE_SNAPSHOT_CACHE_MAX_ENTRIES : Math.max(1, Math.floor(limit))
+}
+
+/** Override the byte budget of the persisted file (tests); `undefined` restores
+ *  the default. Applies to the next write. */
+export function setUsageSnapshotCacheMaxBytes(limit?: number): void {
+  maxBytes = limit === undefined ? MAX_PERSISTED_CACHE_BYTES : Math.max(64, Math.floor(limit))
 }
 
 /** Mark `path` most recently used, then drop the least recently used entries
@@ -363,11 +392,17 @@ async function consumeTail(
   mtimeMs: number,
   ctimeMs: number,
 ): Promise<void> {
-  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES)
+  // Sized to the tail, not to the chunk ceiling: a rollup opens tens of
+  // thousands of transcripts and one full 1 MiB buffer each allocated (and
+  // garbage-collected) tens of gigabytes to read a few hundred KB per file.
+  // Safe to reuse across iterations: every slice taken off it is either
+  // consumed as a line within the iteration or copied out (`ownedBytes`).
+  const bufferSize = Math.max(1, Math.min(READ_CHUNK_BYTES, targetSize - entry.readSize))
+  const chunk = Buffer.allocUnsafe(bufferSize)
   let carry = entry.pending
   let position = entry.readSize
   while (position < targetSize) {
-    const want = Math.min(READ_CHUNK_BYTES, targetSize - position)
+    const want = Math.min(bufferSize, targetSize - position)
     const { bytesRead } = await handle.read(chunk, 0, want, position)
     if (bytesRead <= 0) break
     position += bytesRead
@@ -509,9 +544,9 @@ async function loadPersistedCache(baseDir: string): Promise<void> {
   try {
     const path = usageSnapshotCachePath(baseDir)
     // Size-check before reading so a corrupt/huge file cannot sink the daemon.
-    if ((await stat(path)).size > MAX_PERSISTED_CACHE_BYTES) return
+    if ((await stat(path)).size > maxBytes) return
     const raw = await readFile(path, "utf8")
-    if (Buffer.byteLength(raw) > MAX_PERSISTED_CACHE_BYTES) return
+    if (Buffer.byteLength(raw) > maxBytes) return
     const parsed = JSON.parse(raw) as Partial<PersistedCacheFile> | null
     if (
       parsed === null ||
@@ -549,6 +584,33 @@ async function loadPersistedCache(baseDir: string): Promise<void> {
   }
 }
 
+/** The persisted form of one cache entry: identity, trailing carry and the
+ *  projected records as positional rows (see `PersistedSnapshotEntry`). */
+function encodePersistedEntry(entry: SnapshotFileCache): PersistedSnapshotEntry {
+  const fields: string[] = []
+  for (const record of entry.records) {
+    for (const key of Object.keys(record)) if (!fields.includes(key)) fields.push(key)
+  }
+  const rows = entry.records.map(record =>
+    fields.map(key => {
+      const value = (record as Record<string, unknown>)[key]
+      return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? value : null
+    }),
+  )
+  return {
+    dev: entry.dev,
+    ino: entry.ino,
+    readSize: entry.readSize,
+    mtimeMs: entry.mtimeMs,
+    ctimeMs: entry.ctimeMs,
+    pending: entry.pending.toString("base64"),
+    head: entry.head.toString("base64"),
+    tail: entry.tail.toString("base64"),
+    fields,
+    rows,
+  }
+}
+
 function decodePersistedEntry(raw: unknown): SnapshotFileCache | undefined {
   if (raw === null || typeof raw !== "object") return undefined
   const e = raw as Record<string, unknown>
@@ -566,7 +628,8 @@ function decodePersistedEntry(raw: unknown): SnapshotFileCache | undefined {
     typeof e.pending !== "string" ||
     typeof e.head !== "string" ||
     typeof e.tail !== "string" ||
-    !Array.isArray(e.records)
+    !Array.isArray(e.fields) ||
+    !Array.isArray(e.rows)
   ) {
     return undefined
   }
@@ -589,12 +652,22 @@ function decodePersistedEntry(raw: unknown): SnapshotFileCache | undefined {
     return undefined
   }
   if (head.length !== sampleLen || tail.length !== sampleLen) return undefined
+  const fields: string[] = []
+  for (const field of e.fields) {
+    if (typeof field !== "string") return undefined
+    fields.push(field)
+  }
   const records: UsageSnapshotRecord[] = []
-  for (const rawRecord of e.records) {
-    if (rawRecord === null || typeof rawRecord !== "object" || Array.isArray(rawRecord)) {
-      return undefined
+  for (const rawRow of e.rows) {
+    if (!Array.isArray(rawRow) || rawRow.length !== fields.length) return undefined
+    const projected: Record<string, unknown> = {}
+    for (let i = 0; i < fields.length; i++) {
+      const value = rawRow[i]
+      if (value === null) continue
+      if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return undefined
+      projected[fields[i]!] = value
     }
-    const record = projectUsageSnapshotRecord(rawRecord as Record<string, unknown>)
+    const record = projectUsageSnapshotRecord(projected)
     if (!record) return undefined
     records.push(record)
   }
@@ -632,31 +705,43 @@ function persistCache(baseDir: string): Promise<void> {
   return settled
 }
 
+/**
+ * Persist the entries of `baseDir` under `MAX_PERSISTED_CACHE_BYTES`, most
+ * recently read first.
+ *
+ * Writing the whole cache only when it happens to fit meant a store that
+ * outgrew the budget persisted NOTHING and re-read every transcript on the next
+ * cold start. Filling the budget newest-first instead keeps the transcripts a
+ * caller is about to ask for (the rolling window) and drops the rest, which is
+ * the same trade-off the in-memory LRU already makes. The keys are appended one
+ * at a time so the budget is enforced on the real byte length, never estimated
+ * from the entry count.
+ */
 async function writePersistedCache(baseDir: string): Promise<void> {
   dirtyBaseDirs.delete(baseDir)
   const prefix = baseDir.endsWith(sep) ? baseDir : baseDir + sep
-  const entries: Record<string, PersistedSnapshotEntry> = {}
-  for (const [path, entry] of cache) {
-    if (!path.startsWith(prefix)) continue
-    entries[path] = {
-      dev: entry.dev,
-      ino: entry.ino,
-      readSize: entry.readSize,
-      mtimeMs: entry.mtimeMs,
-      ctimeMs: entry.ctimeMs,
-      pending: entry.pending.toString("base64"),
-      head: entry.head.toString("base64"),
-      tail: entry.tail.toString("base64"),
-      records: entry.records,
-    }
+  // `cache` is in LRU order (oldest first), so walking it backwards yields the
+  // most recently used entries first.
+  const ordered = [...cache].reverse().filter(([path]) => path.startsWith(prefix))
+  const head = `{"version":${CACHE_VERSION},"entries":{`
+  const tail = "}}"
+  const parts: string[] = [head]
+  let bytes = Buffer.byteLength(head) + Buffer.byteLength(tail)
+  let written = 0
+  for (const [path, entry] of ordered) {
+    const piece = `${written === 0 ? "" : ","}${JSON.stringify(path)}:${JSON.stringify(encodePersistedEntry(entry))}`
+    const pieceBytes = Buffer.byteLength(piece)
+    if (bytes + pieceBytes > maxBytes) break
+    parts.push(piece)
+    bytes += pieceBytes
+    written++
   }
-  const payload = JSON.stringify({ version: CACHE_VERSION, entries } satisfies PersistedCacheFile)
-  if (Buffer.byteLength(payload) > MAX_PERSISTED_CACHE_BYTES) return
+  parts.push(tail)
   const target = usageSnapshotCachePath(baseDir)
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
   try {
     await mkdir(baseDir, { recursive: true })
-    await writeFile(tmp, payload, "utf8")
+    await writeFile(tmp, parts.join(""), "utf8")
     await rename(tmp, target)
   } catch {
     await unlink(tmp).catch(() => {})

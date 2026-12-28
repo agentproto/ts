@@ -212,6 +212,30 @@ export function readSessionIndex(sessionId: string, baseDir?: string): SessionIn
   } catch {
     return undefined
   }
+  return parseSessionIndex(raw)
+}
+
+/** {@link readSessionIndex} over `fs/promises`.
+ *
+ *  A caller that walks thousands of sidecars (the usage rollup's disk-only
+ *  rows) cannot afford the sync reads: one at a time they block the event loop
+ *  and cost a rollup ~11 s on a 39 000-session window, where the same reads
+ *  fanned out over a bounded pool cost 0.4 s. Same contract, same validation. */
+export async function readSessionIndexAsync(
+  sessionId: string,
+  baseDir?: string,
+): Promise<SessionIndexEntry | undefined> {
+  let raw: string
+  try {
+    raw = await readFile(sessionIndexPath(sessionId, baseDir), "utf8")
+  } catch {
+    return undefined
+  }
+  return parseSessionIndex(raw)
+}
+
+/** Shared shape check for both readers: a sidecar without an id is not one. */
+function parseSessionIndex(raw: string): SessionIndexEntry | undefined {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
