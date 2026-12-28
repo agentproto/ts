@@ -186,7 +186,7 @@ describe("buildCapabilitiesCatalog", () => {
       "workflow:app%3Amy-app%2Freview",
     ].sort())
     expect(workflows.find(i => i.key === "workflow:ws%3Amain%2Fbroken")).toMatchObject({
-      status: { state: "invalid" },
+      status: { state: "error" },
       details: { runtimeChecked: false },
     })
     expect(JSON.stringify(catalog)).not.toContain(tmp)

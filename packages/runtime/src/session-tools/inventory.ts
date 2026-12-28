@@ -374,14 +374,17 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
   server.tool(
     "capabilities_catalog",
     "Read-only capability catalogue of this daemon: workflow definitions " +
-      "(installed apps, registered workspaces, daemon home), MCP imports and " +
-      "discovered servers as items, capability bundles, and the daemon MCP " +
-      "status (endpoints, real registered-tool count, modernEra/deferredTools " +
-      "config, remote tunnel status without its token, live sessions aggregated " +
-      "from the in-memory observation store since daemon boot) plus the skills " +
-      "block. Never writes, imports a workflow entry module, connects to a " +
-      "pending MCP or starts anything; a failing source is an `error` on its " +
-      "block alone. Secrets, and upstream MCP commands, args, env, URLs and headers are never " +
+      "(installed apps, registered workspaces, daemon home; recent runs, last " +
+      "error, declared unwired triggers and pause derived from attached " +
+      "triggers), routines (effective state) and cron jobs with routine/job/" +
+      "workflow links, MCP imports and discovered servers as items, capability " +
+      "bundles, and the daemon MCP status (endpoints, real registered-tool " +
+      "count, modernEra/deferredTools config, remote tunnel status without its " +
+      "token, live sessions aggregated from the in-memory observation store " +
+      "since daemon boot) plus the skills block. Never writes, reconciles " +
+      "routines, imports a workflow entry module, connects to a pending MCP " +
+      "or starts anything; a failing source is an `error` on its block alone. " +
+      "Secrets, and upstream MCP commands, args, env, URLs and headers are never " +
       "returned (the remote tunnel status carries its public URL, never its bearer token); " +
       "absolute paths only with `full: true`.",
     { full: z.boolean().optional().describe("Include absolute paths (local tools only).") },
@@ -395,6 +398,9 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
         ...(ctx.opts.listRegisteredToolIds ? { listRegisteredToolIds: ctx.opts.listRegisteredToolIds } : {}),
         ...(ctx.opts.appRegistry ? { appRegistry: ctx.opts.appRegistry } : {}),
         ...(ctx.opts.workflowDefinitionSources ? { workflowDefinitionSources: ctx.opts.workflowDefinitionSources } : {}),
+        ...(ctx.opts.cronScheduler ? { cronScheduler: ctx.opts.cronScheduler } : {}),
+        ...(ctx.opts.routineRegistrar ? { routineRegistrar: ctx.opts.routineRegistrar } : {}),
+        ...(ctx.opts.workflowRunner ? { workflowRunner: ctx.opts.workflowRunner } : {}),
         ...(ctx.opts.daemonVersion ? { version: ctx.opts.daemonVersion } : {}),
         ...(ctx.workspace ? { workspace: ctx.workspace } : {}),
         ...(input.full !== undefined ? { full: input.full } : {}),

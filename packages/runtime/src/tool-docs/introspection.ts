@@ -95,13 +95,13 @@ export const introspectionToolDoc = defineToolFamilyDoc({
           label: "Read the capability catalogue",
           args: {},
           outcome:
-            "Returns `{ version, generatedAt, counts, items, blocks }`: workflow definitions and MCP servers as items, with `blocks.workflows`, `blocks.mcp` (bundles and daemon MCP status) and `blocks.skills`.",
+            "Returns `{ version, generatedAt, counts, items, blocks }`: workflow definitions, routines, cron jobs and MCP servers as items, with `blocks.workflows`, `blocks.schedules`, `blocks.mcp` (bundles and daemon MCP status) and `blocks.skills`.",
         },
       ],
       returns:
-        "`items[]` (`key`, `kind`, `ref`, `name`, `source`, `status`, `relations`, `details`), `counts`, `blocks.mcp.bundles`, `blocks.mcp.daemon` (`endpoints`, `tools.count`, `config`, `remote` without token, `sessions`, `observation`), `blocks.skills`.",
+        "`items[]` (`key`, `kind`, `ref`, `name`, `source`, `status`, `relations`, `details`), `counts`, `blocks.schedules` (`error?`, `errors?`), `blocks.mcp.bundles`, `blocks.mcp.daemon` (`endpoints`, `tools.count`, `config`, `remote` without token, `sessions`, `observation`), `blocks.skills`. Workflow details carry `recentRuns`, `lastRun`, `lastError` and `declaredTriggers` (unwired); routine/cron items carry job/workflow links.",
       pitfalls: [
-        "Read-only: never writes, never imports a workflow entry module, never connects to a pending MCP and never starts anything.",
+        "Read-only: never writes, never reconciles routines, never creates or deletes a cron job, never imports a workflow entry module, never connects to a pending MCP and never starts anything.",
         "A section that failed carries an `error` field instead of failing the whole call; secrets and upstream MCP commands, args, env, URLs and headers are never returned (the remote tunnel status carries its public URL, never its bearer token).",
         "Absolute paths are included only with `full: true` (including skills pack and harness target paths); `daemon.tools.count` is the real registered-tool count, not `/health.registered`.",
       ],

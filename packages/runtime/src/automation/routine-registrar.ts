@@ -176,6 +176,25 @@ export type RoutineListEntry = RoutineFrontmatter & {
   pausedByFile?: true
 }
 
+/** One routine as a read-only inspection sees it: the same scan as `reconcile()`, without registering or deleting anything. */
+export interface RoutineInspectEntry extends RoutineListEntry {
+  /** The effective state after consent, file `enabled` and app `routineState`. */
+  effectiveEnabled: boolean
+  /** The ROUTINE.md file this entry was read from (absolute). */
+  file: string
+  /** Set for an app routine: the app that declares it. */
+  appId?: string
+  /** The lowered target call (`{ tool, inputs }`), absent when the target does not resolve. */
+  targetCall?: RoutineDispatchTool
+  /** Why the target could not be lowered, when it did not resolve. */
+  targetError?: string
+}
+
+export interface RoutineInspectResult {
+  routines: RoutineInspectEntry[]
+  errors: ReconcileResult["errors"]
+}
+
 export interface ReconcileResult {
   /** Routine ids that now have a live cron job registered. */
   registered: string[]
@@ -226,6 +245,13 @@ export interface RoutineRegistrar {
   /** Routines known from the last `reconcile()` (parse errors excluded), with owner and source;
    *  `enabled` is the real state (an app or agent routine's is the person's choice). */
   list(): RoutineListEntry[]
+  /**
+   * Read-only scan of every routine source (workspace `.routines/`, installed
+   * apps, agent cards) without reconciling: no cron job is created, updated or
+   * deleted, no state is persisted, and `effectiveEnabled` reflects consent,
+   * the file's `enabled` flag and an app's `routineState`.
+   */
+  inspect(): Promise<RoutineInspectResult>
   /** Event bindings resolved by the last `reconcile()` (empty before the first call). */
   eventBindings(): ResolvedEventBinding[]
   /** True only when no read is under way and the last full read could read the apps: otherwise the owners below may be incomplete. */
@@ -897,6 +923,42 @@ export function createRoutineRegistrar(opts: {
         ...((p.agent || p.app) && consents.revoked.has(p.frontmatter.id) ? { consentRevoked: consents.revoked.get(p.frontmatter.id)!.reason } : {}),
         ...((p.agent || p.app) && p.frontmatter.enabled === false && consented(p) ? { pausedByFile: true as const } : {}),
       }))
+    },
+
+    async inspect() {
+      inFlight++
+      try {
+        const { parsed, errors } = await parseAll()
+        const routines: RoutineInspectEntry[] = parsed.map(p => {
+          const effectiveEnabled = isOn(p)
+          let targetCall: RoutineDispatchTool | undefined
+          let targetError: string | undefined
+          try {
+            targetCall = routineTargetToToolCall(p.frontmatter.target, p.frontmatter.id, targetOptions(p))
+          } catch (err) {
+            targetError = err instanceof Error ? err.message : String(err)
+          }
+          return {
+            ...p.frontmatter,
+            enabled: effectiveEnabled,
+            effectiveEnabled,
+            owner: p.owner,
+            source: p.agent ? "agent" : p.app ? "app" : "workspace",
+            ...(p.app ? { appId: p.app.appId } : {}),
+            ...((p.agent || p.app) && p.fingerprint !== undefined ? { fingerprint: p.fingerprint } : {}),
+            ...((p.agent || p.app) && consents.revoked.has(p.frontmatter.id)
+              ? { consentRevoked: consents.revoked.get(p.frontmatter.id)!.reason }
+              : {}),
+            ...((p.agent || p.app) && p.frontmatter.enabled === false && consented(p) ? { pausedByFile: true as const } : {}),
+            file: p.file,
+            ...(targetCall ? { targetCall } : {}),
+            ...(targetError ? { targetError } : {}),
+          }
+        })
+        return { routines, errors: errors.map(e => ({ ...e })) }
+      } finally {
+        inFlight--
+      }
     },
 
     eventBindings() {

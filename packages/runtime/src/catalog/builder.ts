@@ -9,7 +9,8 @@ import { loadConfig as loadConfigReal } from "../config/config.js"
 import type { AdapterListEntry } from "../http/http-adapter-types.js"
 import { buildDaemonMcpStatus, EMPTY_MCP, readMcpData, type McpData } from "./mcp.js"
 import { buildSkillsInventory, EMPTY_SKILLS } from "./skills.js"
-import { buildWorkflowCatalog } from "./workflows.js"
+import { attachWorkflowRuns, buildWorkflowCatalog, type WorkflowCatalogResult } from "./workflows.js"
+import { buildScheduleCatalog, type ScheduleCatalogResult } from "./schedules.js"
 import type {
   CapabilitiesInventory,
   CapabilitiesInventoryDeps,
@@ -94,17 +95,31 @@ export async function buildCatalogSnapshot(deps: CatalogDeps = {}): Promise<Cata
   const parts = await readInventoryParts(deps)
   const generatedAt = (deps.now ?? (() => new Date()))().toISOString()
 
-  let workflowItems: CapabilityItem[] = []
+  let workflowCatalog: WorkflowCatalogResult = { items: [], entries: [], byKey: new Map() }
   let workflowsError: string | undefined
   try {
     const sources = deps.workflowDefinitionSources ?? { apps: () => deps.appRegistry?.listApps() ?? [] }
-    workflowItems = buildWorkflowCatalog(sources, deps.full === true)
+    workflowCatalog = buildWorkflowCatalog(sources, deps.full === true)
+    if (deps.workflowRunner) {
+      try {
+        attachWorkflowRuns(workflowCatalog, deps.workflowRunner.list(), deps.workspace)
+      } catch (err) {
+        workflowsError = `workflow runs failed: ${errorMessage(err)}`
+      }
+    }
   } catch (err) {
     workflowsError = errorMessage(err)
   }
 
+  let scheduleResult: ScheduleCatalogResult = { items: [], block: {} }
+  try {
+    scheduleResult = await buildScheduleCatalog(deps, workflowCatalog.entries, workflowCatalog.byKey)
+  } catch (err) {
+    scheduleResult = { items: [], block: { error: errorMessage(err) } }
+  }
+
   const daemon = await buildDaemonMcpStatus(deps, parts.mcpData?.config, parts.mcpData?.importedCount ?? 0)
-  const items = [...workflowItems, ...(parts.mcpData?.items ?? [])].sort((a, b) =>
+  const items = [...workflowCatalog.items, ...scheduleResult.items, ...(parts.mcpData?.items ?? [])].sort((a, b) =>
     a.kind === b.kind ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : a.kind < b.kind ? -1 : 1,
   )
   const counts = emptyCounts()
@@ -118,6 +133,7 @@ export async function buildCatalogSnapshot(deps: CatalogDeps = {}): Promise<Cata
     items,
     blocks: {
       workflows: { ...(workflowsError ? { error: workflowsError } : {}) },
+      schedules: scheduleResult.block,
       mcp: {
         ...(parts.mcpError ? { error: parts.mcpError } : {}),
         bundles: parts.mcpData?.bundles ?? [],

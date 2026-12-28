@@ -21,6 +21,7 @@ function makeMockRegistrar(definitions: unknown[] = [], overrides: Partial<Routi
     reconcile: async () => ({ registered: [], skipped: [], removed: [], errors: [] }),
     trigger: async () => ({ ok: true, summary: "mock" }),
     list: () => definitions as ReturnType<RoutineRegistrar["list"]>,
+    inspect: async () => ({ routines: [], errors: [] }),
     eventBindings: () => [],
     setAppRoutineEnabled: async () => ({ registered: [], skipped: [], removed: [], errors: [] }),
     settled: () => true,
