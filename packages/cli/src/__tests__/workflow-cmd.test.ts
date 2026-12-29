@@ -66,7 +66,11 @@ describe("agentproto workflow", () => {
       stale: [],
     })
     fetchMock = vi.fn()
-    vi.stubGlobal("fetch", fetchMock)
+    // A write is preceded by the daemon-home probe on /health; it answers without a home and is not one of the calls under test.
+    vi.stubGlobal("fetch", (input: unknown, init?: unknown) =>
+      String(input).endsWith("/health")
+        ? Promise.resolve(new Response(JSON.stringify({ status: "ok" }), { status: 200 }))
+        : fetchMock(input, init))
   })
 
   afterEach(() => {

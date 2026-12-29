@@ -264,6 +264,11 @@ export interface ToolListingClient {
   }>
 }
 
+/** The part of an MCP client the forwarding guard wraps. */
+export interface ToolCallingClient {
+  callTool(params: { name: string }, ...rest: unknown[]): Promise<unknown>
+}
+
 const readOnlyListings = new WeakMap<object, { at: number; names: Promise<ReadonlySet<string> | undefined> }>()
 
 /**
@@ -331,19 +336,22 @@ export function refusedToolResult(message: string): { isError: true; content: { 
  * that forwards someone else's tool calls to the local daemon (`app serve`,
  * `app dev`); a tool the daemon lists as read-only still goes through.
  */
-export function guardClientCalls<C extends ToolListingClient & { callTool: (...a: never[]) => Promise<unknown> }>(
+export function guardClientCalls<C extends ToolListingClient & ToolCallingClient>(
   client: C,
   targetUrl: string,
   verb: string,
   opts: WriteHomeCheckOptions = {},
 ): C {
   const guard = createForwardGuard(targetUrl, { ...opts, verb })
-  const callTool = client.callTool.bind(client) as (...a: unknown[]) => Promise<unknown>
-  ;(client as unknown as { callTool: typeof callTool }).callTool = async (...a) => {
-    const name = (a[0] as { name?: unknown } | undefined)?.name
-    const readOnly = typeof name === "string" && (await isReadOnlyTool(client, name))
-    const refusal = await guard(readOnly)
-    return refusal !== undefined ? refusedToolResult(refusal) : callTool(...a)
-  }
+  const callTool = client.callTool.bind(client)
+  Object.defineProperty(client, "callTool", {
+    configurable: true,
+    writable: true,
+    value: async (params: { name: string }, ...rest: unknown[]): Promise<unknown> => {
+      const readOnly = typeof params?.name === "string" && (await isReadOnlyTool(client, params.name))
+      const refusal = await guard(readOnly)
+      return refusal !== undefined ? refusedToolResult(refusal) : callTool(params, ...rest)
+    },
+  })
   return client
 }

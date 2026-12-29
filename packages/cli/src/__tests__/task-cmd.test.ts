@@ -53,6 +53,12 @@ function startPatchServer(
     req.setEncoding("utf8")
     req.on("data", c => (raw += c))
     req.on("end", () => {
+      // The daemon-home probe (GET /health) before a write is not a call under test.
+      if (req.url === "/health") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ status: "ok" }))
+        return
+      }
       let body: unknown = {}
       try {
         body = raw ? JSON.parse(raw) : {}
