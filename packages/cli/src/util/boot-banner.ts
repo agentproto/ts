@@ -1,3 +1,5 @@
+import { describeNodePtyLoadFailure, type NodePtyStatus } from "./pty-factory.js"
+
 /**
  * Boot banner for `agentproto serve`.
  *
@@ -66,7 +68,7 @@ export interface BootBannerOptions {
   /** Real resolved bind address (not inferred from the URL). */
   bind: string
   workspace: string
-  ptyEnabled: boolean
+  ptyStatus: NodePtyStatus
   allowedOrigins?: readonly string[]
   strictOrigins?: boolean
   connect?: string
@@ -94,9 +96,9 @@ export function printBootBanner(
     home && opts.workspace.startsWith(home)
       ? "~" + opts.workspace.slice(home.length)
       : opts.workspace
-  const ptyState = opts.ptyEnabled
+  const ptyState = opts.ptyStatus.state === "ok"
     ? `${c.green}enabled${c.reset} ${c.dim}(node-pty)${c.reset}`
-    : `${c.amber}disabled${c.reset} ${c.dim}(install node-pty to enable)${c.reset}`
+    : `${c.amber}disabled${c.reset} ${c.dim}(${describeNodePtyLoadFailure(opts.ptyStatus)})${c.reset}`
   let origins: string
   if (opts.strictOrigins) {
     origins =

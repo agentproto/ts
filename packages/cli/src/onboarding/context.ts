@@ -118,7 +118,7 @@ export function createStepContext(cliVersion: string): StepContext {
       secretBackend: () => activeSecretBackend(),
       resolveAdapterHandle: async (slug) => (await resolveAdapter(slug)).handle,
       nodeExecPath: () => process.execPath,
-      ptyAvailable: async () => (await loadNodePtyFactory(() => {})) !== null,
+      ptyStatus: () => loadNodePtyFactory(() => {}),
       cliInstallSource: () => {
         const entry = resolveCliEntry(process.argv[1])
         return { source: cliInstallSource(entry), entry }

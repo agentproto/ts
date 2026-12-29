@@ -16,7 +16,7 @@ function render(
       url: "http://127.0.0.1:18790",
       bind: "127.0.0.1",
       workspace: "/tmp/example-workspace",
-      ptyEnabled: true,
+      ptyStatus: { state: "ok" },
       sessionTokens: "shadow",
       ...opts,
     },
@@ -110,5 +110,14 @@ describe("printBootBanner identity and mode", () => {
     const out = render()
     expect(out).toContain("local-only")
     expect(out).not.toContain("tunnel")
+  })
+})
+
+describe("printBootBanner PTY status", () => {
+  it.each([
+    [{ state: "not_installed", error: "Cannot find package 'node-pty'" }, "node-pty not installed"],
+    [{ state: "broken", error: "incompatible architecture" }, "node-pty failed to load: incompatible architecture"],
+  ] as const)("shows why PTY support is disabled for %j", (ptyStatus, detail) => {
+    expect(render({ ptyStatus })).toContain(`disabled (${detail})`)
   })
 })

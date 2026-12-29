@@ -31,9 +31,9 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 describe.runIf(process.platform === "win32")("Windows PTY lifecycle (real node-pty)", () => {
   it("stops a running ConPTY when asked with a signal", async () => {
     const logs: string[] = []
-    const spawnPty = await loadNodePtyFactory(message => logs.push(message))
-    expect(spawnPty).not.toBeNull()
-    const pty = spawnPty!({
+    const result = await loadNodePtyFactory(message => logs.push(message))
+    if (result.state !== "ok") throw new Error(result.error)
+    const pty = result.factory({
       command: process.env.ComSpec ?? "cmd.exe",
       args: ["/d", "/c", "echo ready & ping -n 30 127.0.0.1 >nul"],
       cwd: process.cwd(),
@@ -51,9 +51,9 @@ describe.runIf(process.platform === "win32")("Windows PTY lifecycle (real node-p
 
   it("releases the console after a normal process exit", async () => {
     const logs: string[] = []
-    const spawnPty = await loadNodePtyFactory(message => logs.push(message))
-    expect(spawnPty).not.toBeNull()
-    const pty = spawnPty!({
+    const result = await loadNodePtyFactory(message => logs.push(message))
+    if (result.state !== "ok") throw new Error(result.error)
+    const pty = result.factory({
       command: process.env.ComSpec ?? "cmd.exe",
       args: ["/d", "/c", "exit 0"],
       cwd: process.cwd(),
