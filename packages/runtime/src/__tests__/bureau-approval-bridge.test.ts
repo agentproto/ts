@@ -548,7 +548,7 @@ describe("Bureau approval bridge", () => {
         payload: { importAlias: IMPORT_ALIAS, requestId: "req_1", inputSha256: INPUT_SHA },
       }),
     )
-    expect(consumed["error"]).toBe("approval_not_approved")
+    expect(consumed["error"]).toBe("approval_pending")
 
     const responded = bodyOf(
       await callViaDaemonMcp(h.gateway, h.sessionId, "permissions_respond", {

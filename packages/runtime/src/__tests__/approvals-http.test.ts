@@ -273,7 +273,7 @@ describe("Approvals HTTP: request / list / get / consume", () => {
     })
   })
 
-  it("POST /approvals/:id/consume: not approved yet -> 409 approval_not_approved", async () => {
+  it("POST /approvals/:id/consume: pending -> 409 approval_pending", async () => {
     await withServer([], async (base, engine) => {
       const record = engine.request(
         { kind: "send", title: "Send", preview: {}, payload: { x: 1 } },
@@ -286,7 +286,7 @@ describe("Approvals HTTP: request / list / get / consume", () => {
       })
       expect(res.status).toBe(409)
       const body = (await res.json()) as { error: string }
-      expect(body.error).toBe("approval_not_approved")
+      expect(body.error).toBe("approval_pending")
     })
   })
 

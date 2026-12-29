@@ -292,7 +292,7 @@ describe("consume accepts an approval decided by a delegate", () => {
     const r = open("agent")
     await engine.decideByDelegate(r.id, { operator: OPERATOR }, "deny")
     expect(() => engine.consume(r.id, { operator: true }, { n: 1 })).toThrowError(
-      expect.objectContaining({ code: "approval_not_approved" }),
+      expect.objectContaining({ code: "approval_denied" }),
     )
   })
 })

@@ -407,7 +407,7 @@ describe("Approvals MCP: approval_cancel", () => {
     expect(cancelled._meta).toBeUndefined()
 
     const consumed = parse(await client.callTool({ name: "approval_consume", arguments: { id, payload: { x: 1 } } }))
-    expect(consumed.error).toBe("approval_not_approved")
+    expect(consumed.error).toBe("approval_cancelled")
     const again = parse(await client.callTool({ name: "approval_cancel", arguments: { id } }))
     expect(again.error).toBe("approval_not_pending")
   })

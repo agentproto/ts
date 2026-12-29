@@ -1226,6 +1226,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     }
     if (existing.status === "consumed") throw new ApprovalError("approval_already_consumed", `approval ${id} was already consumed`)
     if (existing.status === "expired") throw new ApprovalError("approval_expired", `approval ${id} expired before it was consumed`)
+    const stateError = ({ pending: "approval_pending", denied: "approval_denied", cancelled: "approval_cancelled" } as const)[existing.status as "pending" | "denied" | "cancelled"]; if (stateError) throw new ApprovalError(stateError, `approval ${id} is ${existing.status}`)
     if (existing.status !== "approved" || existing.applied === "not_applied") {
       throw new ApprovalError("approval_not_approved", `approval ${id} is not approved`)
     }

@@ -134,11 +134,11 @@ export const approvalsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "The record with `status: \"consumed\"`, or `{ error, message }` with `error` one of `approval_not_found`, `not_requester`, `approval_already_consumed`, `approval_expired`, `approval_not_approved`, `approval_reserved` (the approval is held for one call of an app) or `payload_mismatch`.",
+        "The record with `status: \"consumed\"`, or `{ error, message }` with `error` one of `approval_not_found`, `not_requester`, `approval_already_consumed`, `approval_expired`, `approval_pending`, `approval_denied`, `approval_cancelled`, `approval_not_approved` (an approved request whose answer was not applied), `approval_reserved` (the approval is held for one call of an app) or `payload_mismatch`.",
       pitfalls: [
         "It succeeds once per approval: a second call returns `approval_already_consumed`, so a retry of the action needs a new request.",
         "Only the requester may consume: the session that raised it, or the operator for an operator-raised request. Any session carrying the same attested operator as the requester may consume an approval the daemon wrote with an `operationId` (every `approval_request` and `POST /approvals` request now has one). `consumableByAgent: true` now only serves a session with no attested operator, by its operator-assigned label, for compatibility; the record then carries `consumedBy: { sessionId, viaAgent }`.",
-        "A denied, cancelled or still pending approval is refused as `approval_not_approved`; `approval_expired` is reported for a request that lapsed while still pending. An approved request does not expire.",
+        "A still pending approval is refused as `approval_pending`, a denied one as `approval_denied`, and a cancelled one as `approval_cancelled`; `approval_expired` is reported for a request that lapsed while still pending, and `approval_not_approved` when its approved answer was marked not applied to the harness. An approved request does not expire.",
         "A payload that hashes differently, even by one value, returns `payload_mismatch` and the approval stays approved and unconsumed.",
         "A tool error does not throw to the model: check the `error` field and do not run the action when it is present.",
       ],

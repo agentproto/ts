@@ -10,6 +10,9 @@ export function errorStatus(code: ApprovalError["code"]): number {
     case "approval_already_consumed":
     case "approval_not_pending":
     case "approval_not_approved":
+    case "approval_pending":
+    case "approval_denied":
+    case "approval_cancelled":
     case "approval_expired":
       return 409
     case "refused_content":

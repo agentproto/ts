@@ -74,24 +74,35 @@ describe("ApprovalsEngine: the requested approver", () => {
 })
 
 describe("ApprovalsEngine: what is approved is what is consumed", () => {
-  it("(a) consuming without any decision throws approval_not_approved", () => {
+  it("(a) consuming a pending request throws approval_pending", () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
     expect(record.status).toBe("pending")
 
     expect(() => engine.consume(record.id, requester, payload)).toThrowError(
-      expect.objectContaining({ name: "ApprovalError", code: "approval_not_approved" }),
+      expect.objectContaining({ name: "ApprovalError", code: "approval_pending" }),
     )
   })
 
-  it("(b) a denied approval throws approval_not_approved when consumed", async () => {
+  it("(b) a denied approval throws approval_denied when consumed", async () => {
     const payload = { to: "a@example.invalid", subject: "hi" }
     const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
     const decided = await engine.decideByChannel(record.id, "deny", WEB_CLICK_CHANNEL, { ipAddress: "1.2.3.4", userAgent: "test" })
     expect(decided.status).toBe("denied")
 
     expect(() => engine.consume(record.id, requester, payload)).toThrowError(
-      expect.objectContaining({ code: "approval_not_approved" }),
+      expect.objectContaining({ code: "approval_denied" }),
+    )
+  })
+
+  it("(b2) a cancelled approval throws approval_cancelled when consumed", async () => {
+    const payload = { to: "a@example.invalid", subject: "hi" }
+    const record = engine.request({ kind: "send", title: "Send", preview, payload }, requester)
+    const cancelled = await engine.cancel(record.id, requester)
+    expect(cancelled.status).toBe("cancelled")
+
+    expect(() => engine.consume(record.id, requester, payload)).toThrowError(
+      expect.objectContaining({ code: "approval_cancelled" }),
     )
   })
 
@@ -738,7 +749,7 @@ describe("ApprovalsEngine: cancellation (pending -> cancelled)", () => {
     const { id } = request()
     await engine.cancel(id, OPERATOR)
     expect(() => engine.consume(id, OPERATOR, payload)).toThrowError(
-      expect.objectContaining({ code: "approval_not_approved" }),
+      expect.objectContaining({ code: "approval_cancelled" }),
     )
     await expect(
       engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "x", userAgent: "x" }),

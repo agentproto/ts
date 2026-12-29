@@ -326,9 +326,10 @@
             "approved",
             "denied",
             "expired",
-            "consumed"
+            "consumed",
+            "cancelled"
           ],
-          "description": "pending -> approved | denied | expired; approved -> consumed. denied, expired, and consumed are terminal."
+          "description": "pending -> approved | denied | expired | cancelled; approved -> consumed. denied, expired, cancelled, and consumed are terminal. `approval_consume` refuses a non-approved state with its own code: approval_pending, approval_denied, approval_cancelled or approval_expired; an approved record whose answer was marked not applied is approval_not_approved, and an already consumed one approval_already_consumed."
         },
         "requestedBy": {
           "oneOf": [
