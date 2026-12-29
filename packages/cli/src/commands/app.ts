@@ -366,6 +366,14 @@ export async function runApp(args: readonly string[]): Promise<number> {
   return 2
 }
 
+/** What `app install` says before it hands a local dir to a running daemon. Exported for tests. */
+export function daemonInstallNotice(mcpUrl: string): string {
+  return (
+    `agentproto app install: a daemon is running at ${mcpUrl}; it installs the app into its own registry, ` +
+    `whatever HOME is set here. To address another daemon, set \`daemon.port\` in this home's config (AGENTPROTO_HOME).\n`
+  )
+}
+
 /** `agentproto app install <appDir>` — register the app's id→dir mapping. */
 export async function runAppInstall(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -534,6 +542,10 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     () => false,
   )
   if (daemonUp) {
+    // The CLI finds the daemon by port (`daemon.port` of this home's config, else
+    // 18790), never by HOME: a second home that sets no port reaches the default
+    // daemon, which writes to ITS own registry. Say which one is answering.
+    process.stderr.write(daemonInstallNotice(await resolveDaemonMcpUrl()))
     return callDaemonAppTool("install", "app_install", {
       dir: appDir,
       ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),

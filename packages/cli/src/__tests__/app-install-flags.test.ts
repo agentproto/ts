@@ -57,3 +57,13 @@ describe("app install flag validation", () => {
     expect((await stderrOf(["./some-dir", "--sha256", "abc"])).code).toBe(2)
   })
 })
+
+describe("daemonInstallNotice", () => {
+  it("names the daemon that answers and says HOME does not pick it", async () => {
+    const { daemonInstallNotice } = await import("../commands/app.js")
+    const text = daemonInstallNotice("http://127.0.0.1:18790/mcp")
+    expect(text).toContain("http://127.0.0.1:18790/mcp")
+    expect(text).toContain("whatever HOME is set here")
+    expect(text).toContain("daemon.port")
+  })
+})

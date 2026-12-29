@@ -745,24 +745,64 @@ describe("agentproto install — next steps after a successful install", () => {
     expect(io.out.join("")).toContain("would run npm install -g @openai/codex")
   })
 
-  it.each([
-    { from: "a global install", entry: "/p/lib/node_modules/@agentproto/cli/dist/cli.mjs", where: "/p/bin" },
-    { from: "npx or a checkout", entry: "/work/cli.mjs", where: "npm's global directory (see `npm prefix -g`)" },
-  ])("says where the CLI went when this terminal does not see it, run from $from", async ({ entry, where }) => {
+  it("says where the CLI went when this terminal does not see it, run from npx or a checkout", async () => {
     resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
     binOnPathMock.mockResolvedValue(false)
     spawnExits(0)
     const io = captureStdio()
     const argv1 = process.argv[1]!
-    process.argv[1] = entry
+    process.argv[1] = "/work/cli.mjs"
     try {
       expect(await runInstall(["codex"])).toBe(0)
     } finally {
       process.argv[1] = argv1
       io.restore()
     }
-    expect(io.out.join("")).toContain(`\`codex\` was installed in ${where}`)
+    expect(io.out.join("")).toContain("`codex` was installed in npm's global directory (see `npm prefix -g`)")
     expect(io.out.join("")).not.toContain("Install it:")
+  })
+
+  describe("a global install of the CLI whose directory this terminal does not see", () => {
+    async function run(prefix: string) {
+      resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
+      binOnPathMock.mockResolvedValue(false)
+      spawnExits(0)
+      const io = captureStdio()
+      const argv1 = process.argv[1]!
+      process.argv[1] = join(prefix, "lib", "node_modules", "@agentproto", "cli", "dist", "cli.mjs")
+      try {
+        return { code: await runInstall(["codex"]), io }
+      } finally {
+        process.argv[1] = argv1
+        io.restore()
+      }
+    }
+
+    it("says where the command went when it is there", async () => {
+      const prefix = mkdtempSync(join(tmpdir(), "install-prefix-"))
+      mkdirSync(join(prefix, "bin"), { recursive: true })
+      writeFileSync(join(prefix, "bin", process.platform === "win32" ? "codex.cmd" : "codex"), "")
+      try {
+        const { code, io } = await run(prefix)
+        expect(code).toBe(0)
+        expect(io.out.join("")).toContain(`\`codex\` was installed in ${process.platform === "win32" ? prefix : join(prefix, "bin")}`)
+      } finally {
+        rmSync(prefix, { recursive: true, force: true })
+      }
+    })
+
+    it("fails with the command to run when npm succeeded but left no command there", async () => {
+      const prefix = mkdtempSync(join(tmpdir(), "install-prefix-"))
+      try {
+        const { code, io } = await run(prefix)
+        expect(code).toBe(1)
+        expect(io.err.join("")).toContain("nothing was installed")
+        expect(io.err.join("")).toContain("npm i -g @openai/codex")
+        expect(io.out.join("")).not.toContain("was installed in")
+      } finally {
+        rmSync(prefix, { recursive: true, force: true })
+      }
+    })
   })
 
   it("installNextSteps: a CLI just installed outside this terminal's PATH is not called missing", () => {
