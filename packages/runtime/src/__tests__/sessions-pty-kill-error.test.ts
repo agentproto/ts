@@ -3,7 +3,7 @@
  * node-pty used to throw `Signals not supported on windows.` and the swallowed
  * error hid a leaked console host on every terminal session.
  */
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 
 function registryWithFailingPtyKill() {
@@ -23,6 +23,10 @@ function registryWithFailingPtyKill() {
 }
 
 describe("PTY stop failures are reported", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it("logs the error when kill() cannot stop the PTY", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const reg = registryWithFailingPtyKill()
@@ -39,7 +43,6 @@ describe("PTY stop failures are reported", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(desc.id))
 
     reg.shutdown()
-    warn.mockRestore()
   })
 
   it("logs the error when shutdown cannot stop a running PTY", () => {
@@ -56,7 +59,5 @@ describe("PTY stop failures are reported", () => {
     reg.shutdown()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("Signals not supported on windows."))
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(desc.id))
-
-    warn.mockRestore()
   })
 })
