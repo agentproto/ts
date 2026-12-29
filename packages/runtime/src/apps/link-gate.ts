@@ -45,7 +45,7 @@
  * a production caller never passes one.
  */
 
-import type { IncomingMessage } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import { verifyAppLinkSessionToken, extractAppLinkBearer } from "./link-token.js"
 import { isSameApp } from "@agentproto/apps"
 import { resolvePublicBase } from "../public-origins.js"
@@ -71,17 +71,17 @@ export interface OwnerKeyRefCheck {
   /** Re-reads the access now and waits for the answer; `live` then reflects it. */
   settle(ref: string): Promise<void>
 }
-const ownerKeyRefChecks = new Set<OwnerKeyRefCheck>()
-export function registerOwnerKeyRefCheck(check: OwnerKeyRefCheck): () => void {
-  ownerKeyRefChecks.add(check)
+/** One check per signing-key path (a server): a new server on the same path replaces the old one, and a token is only ever judged by the server whose key signed it. */
+const ownerKeyRefChecks = new Map<string, OwnerKeyRefCheck>()
+const checkKeyOf = (keyPath: string | undefined): string => keyPath ?? ""
+export function registerOwnerKeyRefCheck(keyPath: string | undefined, check: OwnerKeyRefCheck): () => void {
+  const k = checkKeyOf(keyPath)
+  ownerKeyRefChecks.set(k, check)
   return () => {
-    ownerKeyRefChecks.delete(check)
+    if (ownerKeyRefChecks.get(k) === check) ownerKeyRefChecks.delete(k)
   }
 }
-const ownerKeyRefLive = (ref: string): boolean => {
-  for (const check of ownerKeyRefChecks) if (check.live(ref)) return true
-  return false
-}
+const ownerKeyRefLive = (ref: string, keyPath: string | undefined): boolean => ownerKeyRefChecks.get(checkKeyOf(keyPath))?.live(ref) === true
 
 /** Before a call is judged: a token bound to an owner key has that key's access re-read now, so a withdrawal refuses the very next call. A token with no binding costs nothing. */
 export async function settleOwnerBoundToken(req: IncomingMessage, keyPath?: string): Promise<void> {
@@ -90,7 +90,36 @@ export async function settleOwnerBoundToken(req: IncomingMessage, keyPath?: stri
   const verified = verifyAppLinkSessionToken(token, keyPath)
   const ref = verified.ok ? verified.payload.claims.ownerKeyRef : undefined
   if (ref === undefined) return
-  await Promise.all([...ownerKeyRefChecks].map(check => check.settle(ref)))
+  await ownerKeyRefChecks.get(checkKeyOf(keyPath))?.settle(ref)
+}
+
+/**
+ * Ends a long-lived response (a stream) opened with a link-session token once the token is no longer good: expired, or its owner key withdrawn or
+ * gone. Every `intervalMs` the key's access is re-read and awaited (`settleOwnerBoundToken`), then the token is judged, so a withdrawal ends the
+ * stream within one interval. Stops with the response.
+ */
+export function watchBoundStream(req: IncomingMessage, res: ServerResponse, keyPath?: string, intervalMs = 10_000): void {
+  let busy = false
+  const watch = setInterval(() => {
+    if (busy) return
+    busy = true
+    void settleOwnerBoundToken(req, keyPath)
+      .catch(() => undefined)
+      .then(() => {
+        if (appLinkSessionStillValid(req, keyPath)) return
+        clearInterval(watch)
+        try {
+          res.end()
+        } catch {
+          // already closed
+        }
+      })
+      .finally(() => {
+        busy = false
+      })
+  }, intervalMs)
+  watch.unref?.()
+  res.once("close", () => clearInterval(watch))
 }
 
 function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): AppLinkSessionAuth | undefined {
@@ -100,7 +129,7 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): 
   if (!verified.ok) return undefined
   const { appId, claims } = verified.payload
   const sessionId = claims.sessionId
-  if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef)) return undefined
+  if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef, keyPath)) return undefined
   const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef: _ownerKeyRef, ...scopeClaims } = claims
   return {
     appId,

@@ -131,6 +131,7 @@ import {
   appLinkApprovalRequest,
   appLinkSessionReadAuth,
   appLinkSessionStillValid,
+  watchBoundStream,
   settleOwnerBoundToken,
   appLinkToolCallAuth,
   appLinkTunnelBypass,
@@ -3071,6 +3072,10 @@ export async function startHttpServer(
           if (isIdentityGatedSessionRoute(req.method ?? "GET", path) && (await enforceCallerIdentity(req, res, path))) {
             return
           }
+          // A long-lived read opened with a link-session token (events, live view, screencast) ends when that token expires or the owner key it is bound to is withdrawn.
+          if (req.method === "GET" && /\/(events\/stream|live\.mjpeg|screencast\.mjpg)$/.test(path) && appLinkSessionReadAuth(req, path, "GET", opts.appLinkKeyPath) !== undefined) {
+            watchBoundStream(req, res, opts.appLinkKeyPath)
+          }
           const liveMjpeg = req.method === "GET" ? /^\/sessions\/([^/]+)\/live\.mjpeg$/.exec(path) : null
           if (liveMjpeg) {
             await sessionLiveRelay.serveLive(req, res, liveMjpeg[1] as string, await preferredLiveTab(req, sessionBrowsers, liveMjpeg[1] as string))
@@ -3093,21 +3098,6 @@ export async function startHttpServer(
               await serveSessionScreencast(res, sessionScreencast, bureauScreencast[1] as string)
               return
             }
-          }
-          // A stream opened with a link-session token ends when that token expires or the owner key it is bound to is withdrawn (re-read every 10 s).
-          if (req.method === "GET" && /\/events\/stream$/.test(path) && appLinkSessionReadAuth(req, path, "GET", opts.appLinkKeyPath) !== undefined) {
-            const watch = setInterval(() => {
-              if (!appLinkSessionStillValid(req, opts.appLinkKeyPath)) {
-                clearInterval(watch)
-                try {
-                  res.end()
-                } catch {
-                  // already closed
-                }
-              }
-            }, 10_000)
-            watch.unref?.()
-            res.once("close", () => clearInterval(watch))
           }
           const handled = await handleSessions(
             req,
@@ -5542,6 +5532,7 @@ export async function startHttpServer(
       // down its underlying TCP socket; live WS connections receive
       // a close frame from the kernel.
       wss.close()
+      disposeOwnerOpening(opts)
       await mcpSandbox.close(); await opts.appDoors?.detach()
       // Open `events/stream` responses end with their final frame (bounded wait), before sockets are severed.
       streamsClosing.abort()
@@ -8888,7 +8879,7 @@ import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, 
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
 import { prepareOwnerLauncher } from "./routes/owner-launcher.js"
-import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
+import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { disposeOwnerOpening, handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
 import { noteMcpRequest, observeMcpRequest } from "./mcp-request-timing.js"

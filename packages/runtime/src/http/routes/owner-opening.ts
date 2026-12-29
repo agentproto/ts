@@ -1,5 +1,5 @@
 /**
- * The HTTP side of the AIP-53 owner opening (`apps/owner-opening/service.ts`): the host's entry page and the two POSTs behind it, plus the
+ * The HTTP side of the AIP-53 owner opening (`apps/owner-opening/service.ts`): the host's entry page and the POSTs behind it (exchange, key, session link), plus the
  * one place a session key is read, `POST /apps/:appId/tool-call`.
  *
  *   GET  /apps/<appId>/open/telegram[/<page>]   the entry page. Public: it carries no secret and does not expire.
@@ -51,6 +51,13 @@ export interface OwnerOpeningHost {
 }
 
 const services = new WeakMap<object, OwnerOpening>()
+const disposers = new WeakMap<object, () => void>()
+/** Stop: the server's key-ref check leaves the link gate with it (its keys die with it). */
+export function disposeOwnerOpening(host: OwnerOpeningHost): void {
+  disposers.get(host)?.()
+  disposers.delete(host)
+  services.delete(host)
+}
 /** The service of this server (built once, on first use). None without an app registry. */
 export function ownerOpeningFor(host: OwnerOpeningHost): OwnerOpening | undefined {
   if (!host.appRegistry) return undefined
@@ -66,7 +73,7 @@ export function ownerOpeningFor(host: OwnerOpeningHost): OwnerOpening | undefine
     svc = created
     services.set(host, svc)
     // The link gate asks this service, on every use, whether the key a session link is bound to still lives.
-    registerOwnerKeyRefCheck({ live: ref => created.linkRefLive(ref), settle: ref => created.linkRefSettle(ref) })
+    disposers.set(host, registerOwnerKeyRefCheck(host.appLinkKeyPath, { live: ref => created.linkRefLive(ref), settle: ref => created.linkRefSettle(ref) }))
   }
   return svc
 }
@@ -114,14 +121,14 @@ export function ownerKeyLiveFor(host: OwnerOpeningHost, req: IncomingMessage, pa
   return typeof key === "string" && appId !== undefined && ownerOpeningFor(host)?.keyLive(key, appId) === true
 }
 
-/** Whether the request is one of the three routes of the owner opening, or a tool call made with a live key for its own app. Synchronous: the tunnel gate cannot wait. */
+/** Whether the request is one of the routes of the owner opening (page, exchange, key, session link), or a tool call made with a live key for its own app. Synchronous: the tunnel gate cannot wait. */
 export function ownerOpeningTunnelAllowed(host: OwnerOpeningHost, req: IncomingMessage, path: string, method: string): boolean {
   if (matchOwnerOpenRoute(method, path) !== undefined) return true
   // The gate only lets a live key for THIS app reach the route; the route then re-checks everything and answers with its own codes.
   return method === "POST" && ownerKeyLiveFor(host, req, path)
 }
 
-/** Serves the three routes. True when the request was answered here. */
+/** Serves the routes of the owner opening. True when the request was answered here. */
 export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
   const svc = ownerOpeningFor(host)
   const route = svc ? matchOwnerOpenRoute(req.method ?? "GET", path) : undefined
@@ -310,7 +317,7 @@ const SESSION_LINK_STATUS = new Set([401, 403, 404, 429, 503])
  * `POST /apps/@agentproto/session-chat/open/telegram/session-link`: a live key of the session app, in its own header, for the link-session
  * token of one agent session (`issueSessionLink`). Same origin, JSON and rate limit as the other POSTs; the body carries `sessionId` and nothing
  * else is read from it (app, account and duration come from the host). Never the key of another app. The answer carries the token and its
- * expiry; the key is never echoed. A refusal is charged to the same budget as the other refusals.
+ * expiry; the key is never echoed. A refusal, the 429 included, is charged to the same budget as the other refusals. The per-client limit of the POSTs (shared with exchange and key) applies first; the per-account limit is its own count, kept apart from the openings'.
  */
 async function sessionLinkRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
   const gate = await postGate(svc, req, res, "session_link", appId)
@@ -323,7 +330,10 @@ async function sessionLinkRoute(svc: OwnerOpening, req: IncomingMessage, res: Se
   const out = await svc.issueSessionLink(key, appId, gate.body.sessionId, ipOf(req))
   if (!out.ok) {
     const status = SESSION_LINK_STATUS.has(out.status) ? out.status : 403
-    if (status === 429) return json(res, 429, { ok: false, error: out.error }, { "retry-after": "60" })
+    if (status === 429) {
+      svc.chargeRefusal()
+      return json(res, 429, { ok: false, error: out.error }, { "retry-after": "60" })
+    }
     return refused(svc, req, res, status, { ok: false, error: out.error }, appId)
   }
   return json(res, 200, { ok: true, token: out.token, exp: out.exp, sessionId: out.sessionId })

@@ -17,7 +17,8 @@ import { createRuntimeEvents } from "../events.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import type { PtyFactory, PtyProcess } from "../sessions/sessions.js"
 import { createAppRegistry } from "../apps/registry.js"
-import { appLinkSessionStillValid } from "../apps/link-gate.js"
+import { appLinkSessionStillValid, watchBoundStream } from "../apps/link-gate.js"
+import vm from "node:vm"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
@@ -67,6 +68,7 @@ describe("AIP-53 owner opening: the session link", () => {
   const setting: { value: OwnerOpeningSetting } = { value: on() }
   let audit: OwnerAuditEntry[]
   let dispatched: Array<{ tool: string; args: unknown }>
+  const clock = { offsetMs: 0 }
 
   afterEach(async () => {
     if (dir) await rm(dir, { recursive: true, force: true })
@@ -79,8 +81,9 @@ describe("AIP-53 owner opening: the session link", () => {
     setting.value = on()
     audit = []
     dispatched = []
+    clock.offsetMs = 0
     const registry = createAppRegistry()
-    await writeFile(join(dir, "ui.html"), "<!doctype html><html><body>chat</body></html>")
+    await writeFile(join(dir, "ui.html"), "<!doctype html><html><body><script>window.McpApp.connect()</script></body></html>")
     registry.upsertApp({
       appId: SC,
       dir,
@@ -114,6 +117,7 @@ describe("AIP-53 owner opening: the session link", () => {
         readSetting: async () => setting.value,
         telegramPublicKey: keys.publicKey,
         audit: e => audit.push(e),
+        now: () => Date.now() + clock.offsetMs,
         postLimits: { perClient: 1000, refusedOverall: 100000 },
         sessions: { get: (id: string) => (KINDS[id] === undefined ? undefined : { kind: KINDS[id] }) },
       },
@@ -257,6 +261,92 @@ describe("AIP-53 owner opening: the session link", () => {
       expect(limited).toBeGreaterThan(0)
       expect(audit.some(e => e.route === "session_link" && e.reason === "rate_limited")).toBe(true)
       expect(await openKey(base, SC)).toMatch(/^aok_/)
+    })
+  })
+
+  it("the token never outlives the key: its life is the rest of the key when that is under 30 minutes", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, SC)
+      clock.offsetMs = 12 * 3600_000 - 10 * 60_000 // the key (12 h) has 10 minutes left
+      const res = await issue(base, SC, key, { sessionId: "sess_agent" })
+      expect(res.status).toBe(200)
+      const { exp } = (await res.json()) as { exp: number }
+      const left = exp - Math.floor(Date.now() / 1000)
+      expect(left).toBeGreaterThan(9 * 60)
+      expect(left).toBeLessThanOrEqual(10 * 60 + 2)
+      clock.offsetMs = 12 * 3600_000 + 1000 // key expired: no new link
+      expect((await issue(base, SC, key, { sessionId: "sess_agent" })).status).toBe(401)
+    })
+  })
+
+  it("a stream opened with the token ends within one interval of the key being withdrawn, whichever the stream", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, SC)
+      let { token } = (await (await issue(base, SC, key, { sessionId: "sess_agent" })).json()) as { token: string }
+      for (const url of ["/sessions/sess_agent/events/stream", "/sessions/sess_agent/live.mjpeg", "/sessions/sess_agent/screencast.mjpg"]) {
+        const req = { headers: { authorization: `Bearer ${token}` }, url } as never
+        let ended = 0
+        const res = { end: () => { ended++ }, once: () => {} } as never
+        watchBoundStream(req, res, keyPath, 30)
+        await new Promise(r => setTimeout(r, 120))
+        expect(ended, `${url} open while the key lives`).toBe(0)
+        setting.value = on({ telegramIds: ["7"] })
+        await new Promise(r => setTimeout(r, 250))
+        expect(ended, `${url} closed after withdrawal`).toBeGreaterThanOrEqual(1)
+        setting.value = on()
+        // The key went with the withdrawal: a new one for the next stream.
+        const k2 = await openKey(base, SC)
+        const again = (await (await issue(base, SC, k2, { sessionId: "sess_agent" })).json()) as { token: string }
+        token = again.token
+      }
+    })
+  })
+
+  it("a token whose server stopped is no longer good, and a key's verdict is not kept past the key", async () => {
+    let token = ""
+    let tokenKeyPath = ""
+    await withServer(async base => {
+      const key = await openKey(base, SC)
+      token = ((await (await issue(base, SC, key, { sessionId: "sess_agent" })).json()) as { token: string }).token
+      tokenKeyPath = keyPath
+      expect(appLinkSessionStillValid({ headers: { authorization: `Bearer ${token}` }, url: "/sessions/sess_agent/events/stream" } as never, tokenKeyPath)).toBe(true)
+    })
+    // The server is stopped: nothing in this process vouches for its keys any more.
+    expect(appLinkSessionStillValid({ headers: { authorization: `Bearer ${token}` }, url: "/sessions/sess_agent/events/stream" } as never, tokenKeyPath)).toBe(false)
+  })
+
+  it("the page bridge trades the key it holds for a session token (openSession) and never hands the key out", async () => {
+    await withServer(async base => {
+      const ex = (await (await post(base, `/apps/${enc(SC)}/open/telegram/exchange`, { initData: proof() })).json()) as { code: string }
+      const html = await (await fetch(`${base}/apps/${enc(SC)}/ui`, { headers: FORWARDED })).text()
+      const bridge = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]!).find(t => t.includes("window.McpApp") && t.includes("ownerCode"))
+      expect(bridge).toBeDefined()
+      const seen: Array<{ url: string; init: any }> = []
+      const loc: any = { hash: `#ownerCode=${ex.code}`, pathname: `/apps/${SC}/ui`, search: "", href: `${base}/apps/${SC}/ui`, origin: base, hostname: "127.0.0.1", protocol: "http:", assign: () => {} }
+      const history: any = { state: null, length: 1, replaceState: () => { loc.hash = "" }, pushState: () => {}, back: () => {}, go: () => {} }
+      const win: any = { history, crypto: globalThis.crypto, TelegramWebviewProxy: { postEvent: () => {} } }
+      win.parent = win
+      const el = (): any => ({ attrs: {}, children: [], style: {}, setAttribute() {}, appendChild(c: any) { return c }, attachShadow() { return el() } })
+      vm.runInNewContext(bridge!, {
+        window: win, location: loc, history, navigator: { language: "en-US" },
+        document: { documentElement: el(), body: el(), createElement: el, addEventListener: () => {} },
+        addEventListener: () => {}, setTimeout, clearTimeout, AbortController, Date, URL, URLSearchParams, Promise, JSON, Error, encodeURIComponent, decodeURIComponent,
+        fetch: (url: string, init: any = {}) => { const abs = new URL(String(url), `${base}/apps/${SC}/ui`).href; seen.push({ url: abs, init }); return fetch(abs, { ...init, headers: { ...FORWARDED, origin: base, ...(init.headers ?? {}) } }) },
+      })
+      const conn = await win.McpApp.connect()
+      expect(typeof conn.openSession).toBe("function")
+      const out = await conn.openSession("sess_agent")
+      expect(out.sessionId).toBe("sess_agent")
+      expect(out.token).toMatch(/\S{20,}/)
+      expect(JSON.stringify(out)).not.toMatch(/aok_/)
+      expect((await linkCall(base, out.token, "agent_prompt", { sessionId: "sess_agent", prompt: "hi" })).status).toBe(200)
+      await expect(conn.openSession("sess_term")).rejects.toMatchObject({ code: "session_not_found" })
+      const call = seen.find(s => s.url.endsWith("/open/telegram/session-link"))!
+      expect(call.url).toBe(`${base}/apps/${SC}/open/telegram/session-link`)
+      expect(JSON.parse(call.init.body)).toEqual({ sessionId: "sess_agent" })
+      const key = call.init.headers["x-agentproto-owner-key"] as string
+      expect(key).toMatch(/\S{16,}/)
+      for (const k of Object.keys(win)) if (!["parent", "history", "crypto"].includes(k)) expect(JSON.stringify(win[k] ?? null) ?? "", k).not.toContain(key)
     })
   })
 })

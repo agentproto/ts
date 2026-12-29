@@ -36,7 +36,7 @@ export type AccessRefusal = "switch_off" | "not_listed" | "app_unknown" | "app_c
 
 export interface OwnerAuditEntry {
   ok: boolean
-  /** `page`, `exchange`, `key`, `call`. */
+  /** `page`, `exchange`, `key`, `call`, `session_link`. */
   route: string
   appId?: string
   telegramUserId?: string
@@ -419,6 +419,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
         ttlMs,
         ...(deps.linkKeyPath ? { keyPath: deps.linkKeyPath } : {}),
       })
+      for (const ref of verdicts.keys()) if (keys.getByHash(ref, t) === undefined) verdicts.delete(ref)
       verdicts.set(sha256hex(key), { at: t, busy: false })
       audit({ ok: true, route, appId: SESSION_LINK_APP_ID, telegramUserId: checked.telegramUserId, reason: `session=${sessionId}`, ...(ip ? { ip } : {}) })
       return { ok: true, token, exp, sessionId: sessionId as string }
@@ -430,7 +431,12 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
         return false
       }
       const v = verdicts.get(ref)
-      if (v === undefined || (!v.busy && t - v.at >= 5000)) void revalidate(ref)
+      // No verdict for a key that lives: refused now (fail closed), re-read for the next call.
+      if (v === undefined) {
+        void revalidate(ref)
+        return false
+      }
+      if (!v.busy && t - v.at >= 5000) void revalidate(ref)
       return true
     },
     linkRefSettle: revalidate,

@@ -30,7 +30,7 @@ What the route adds, each with a test:
 
 - the app is fixed in the host (the key of any other app is refused with 403, no token); the body is read for `sessionId` only, and the app, the account and the duration come from the host;
 - the session is an agent session named by its exact id (a terminal, a command, a browser, an external client, a name or an unknown id is refused alike);
-- the token is bound to the key that issued it: on every use the key must still live and its access still be allowed (account, bot, app switch, `allowedApps`, `closedApps`). A withdrawal is re-read before a tool call, within 5 s for a read, and within 10 s a live event stream is closed. A host restart forgets every key, so every token bound to one stops working;
+- the token is bound to the key that issued it: on every use the key must still live and its access still be allowed (account, bot, app switch, `allowedApps`, `closedApps`). A withdrawal is re-read before a tool call, within 5 s for a read, and within 10 s every long-lived read opened with the token (the event stream, the live view, the screencast) is closed, the access being re-read and awaited at each check. A host restart forgets every key, so every token bound to one stops working;
 - it lasts 30 minutes, or what is left of the key if that is less. The page asks again before it ends (the bridge's `openSession(sessionId)` returns the token without exposing the key);
 - one audit line per issue and per refusal, with the real address of the client (never the key or the token), and a limit per account, apart from the limit on openings.
 
