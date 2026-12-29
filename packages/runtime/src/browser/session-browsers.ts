@@ -992,6 +992,7 @@ export function createSessionBrowsersReader(
           host: null,
           title: null,
           live: { available: false },
+          lastActionAt: null,
           // The frames of a kept live stream are deleted once encoded.
           thumbnail: null,
           recording: {
