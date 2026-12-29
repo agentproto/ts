@@ -29,4 +29,4 @@ jobs:
       - run: pnpm --filter "@agentproto/cli^..." -r build
         env:
           npm_config_script_shell: C:/Program Files/Git/bin/bash.exe
-      - run: pnpm --filter @agentproto/cli test pair-pending-cli.test.ts sessions-start.test.ts
+      - run: pnpm --filter @agentproto/cli test pair-pending-cli.test.ts sessions-start.test.ts pty-windows.test.ts

@@ -44,6 +44,97 @@ export type PixelAwarePtyProcess = PtyProcess & {
 
 export type PtyFactory = (opts: PtyFactoryOptions) => PixelAwarePtyProcess
 
+/** Minimal node-pty `IPty` surface the wrapper below depends on. Structural
+ *  so tests can drive a fake without loading the native module. */
+export interface NodePtyProcess {
+  readonly pid: number
+  write(data: string): void
+  resize(cols: number, rows: number, pixelSize?: { width: number; height: number }): void
+  kill(signal?: string): void
+  onData(handler: (data: string) => void): void
+  onExit(handler: (event: { exitCode: number; signal?: number }) => void): void
+}
+
+export interface WrapNodePtyOptions {
+  /** Defaults to `process.platform`; injectable for tests. */
+  platform?: NodeJS.Platform
+  /** Defaults to `console.warn`; reports a failed exit-time console cleanup. */
+  log?: (message: string) => void
+}
+
+/** Adapt a raw node-pty process to the shared `PtyProcess` surface.
+ *
+ * Windows needs two guards around node-pty 1.1.0:
+ *  - `WindowsTerminal.kill(signal)` throws `Signals not supported on windows.`
+ *    BEFORE `_close()`/`_agent.kill()` (lib/windowsTerminal.js:147-155), so
+ *    forwarding SIGTERM left the ConPTY/conhost open. Stop Windows PTYs
+ *    without a signal, ignore signal arguments, and make stop idempotent.
+ *  - A normal process exit never releases the console: `_$onProcessExit` only
+ *    flushes and destroys the sockets (`_cleanUpProcess`, windowsPtyAgent.js:
+ *    221-246), never calling the native ConPTY kill. Stop once from `onExit`
+ *    too.
+ *
+ * Linux and macOS keep forwarding every signal call unchanged. */
+export function wrapNodePtyProcess(
+  pty: NodePtyProcess,
+  opts: WrapNodePtyOptions = {},
+): PixelAwarePtyProcess {
+  const isWindows = (opts.platform ?? process.platform) === "win32"
+  const log = opts.log ?? ((message: string) => console.warn(message))
+  let windowsStopped = false
+  let windowsStopping = false
+
+  const stopWindows = (): void => {
+    if (windowsStopped || windowsStopping) return
+    windowsStopping = true
+    try {
+      pty.kill()
+      windowsStopped = true
+    } finally {
+      windowsStopping = false
+    }
+  }
+
+  if (isWindows) {
+    pty.onExit(() => {
+      try {
+        stopWindows()
+      } catch (err) {
+        log(
+          `[pty-factory] failed to release the Windows PTY console after exit: ` +
+            `${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    })
+  }
+
+  return {
+    get pid() {
+      return pty.pid
+    },
+    write(data: string) {
+      pty.write(data)
+    },
+    resize(cols: number, rows: number, pixelSize?: { width: number; height: number }) {
+      if (pixelSize) pty.resize(cols, rows, pixelSize)
+      else pty.resize(cols, rows)
+    },
+    kill(signal?: string) {
+      if (isWindows) {
+        stopWindows()
+        return
+      }
+      pty.kill(signal)
+    },
+    onData(handler: (data: string) => void) {
+      pty.onData(handler)
+    },
+    onExit(handler: (event: { exitCode: number; signal?: number }) => void) {
+      pty.onExit(handler)
+    },
+  }
+}
+
 // ── node-pty spawn-helper self-heal ────────────────────────────────────
 //
 // node-pty ships a tiny `spawn-helper` binary that it `posix_spawn`s on
@@ -169,28 +260,7 @@ export async function loadNodePtyFactory(
           describeSpawnFailure(err, { command: opts.command, cwd: opts.cwd, nodePtyDir }),
         )
       }
-      const proc: PixelAwarePtyProcess = {
-        get pid() {
-          return pty.pid
-        },
-        write(data: string) {
-          pty.write(data)
-        },
-        resize(cols: number, rows: number, pixelSize?: { width: number; height: number }) {
-          if (pixelSize) pty.resize(cols, rows, pixelSize)
-          else pty.resize(cols, rows)
-        },
-        kill(signal?: string) {
-          pty.kill(signal)
-        },
-        onData(handler: (data: string) => void) {
-          pty.onData(handler)
-        },
-        onExit(handler: (event: { exitCode: number; signal?: number }) => void) {
-          pty.onExit(handler)
-        },
-      }
-      return proc
+      return wrapNodePtyProcess(pty, { log })
     }
   } catch {
     return null
