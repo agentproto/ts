@@ -29,8 +29,8 @@ task) — a human `approval:decided` on any of them then moves it on its own:
 approved → `in_progress`, denied → `cancelled` (`closedReason:"denied"`). The
 owner is never released while waiting, even across a restart.
 
-Field detail cut from the schema lives here; each schema field description ends
-with a pointer like `Details: tool_help {name:"task_update", topic:"artifacts"}`.
+Use `tool_help {name:"task_update", topic:"evidence"}` or
+`tool_help {name:"task_update", topic:"artifacts"}` for field details.
 
 ## hold
 
@@ -42,7 +42,10 @@ announced as `task:changed` with `change:"flagged"`.
 ## evidence
 
 With `status:"done"`: an already-PASSED completion policy standing in for the
-gate — `{ policyId }` is stamped verbatim, nothing re-runs.
+gate — `{ policyId }` is stamped verbatim, nothing re-runs. The refusal
+names the policy and reports `unknown` if it is unavailable to the caller,
+or `not_passed` with its current status and any gate exit code or error.
+A refused policy leaves the task and its revision as they were.
 
 ## artifacts
 

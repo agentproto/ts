@@ -11273,7 +11273,7 @@
           "description": "The rev you last read."
         },
         "status": {
-          "description": "Target status; done→pending reopens. pending→done refused: claim first (task_claim).",
+          "description": "Claim before completing. Set pending to reopen.",
           "type": "string",
           "enum": [
             "pending",
@@ -11285,15 +11285,15 @@
           ]
         },
         "title": {
-          "description": "New title (creator/operator).",
+          "description": "New title.",
           "type": "string"
         },
         "description": {
-          "description": "New description (creator/operator).",
+          "description": "New description.",
           "type": "string"
         },
         "blockedBy": {
-          "description": "Replace the dependency list (creator/operator).",
+          "description": "Replace dependencies.",
           "type": "array",
           "items": {
             "type": "string"
@@ -11307,7 +11307,7 @@
           ]
         },
         "evidence": {
-          "description": "Already-passed policy standing in for the gate. Details: tool_help {name:\"task_update\", topic:\"evidence\"}"
+          "description": "Use {policyId} from a passed gate. tool_help {name:\"task_update\", topic:\"evidence\"}"
         },
         "note": {
           "description": "Free-text note (meta.note).",

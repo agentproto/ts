@@ -102,6 +102,33 @@ async function startedTask(base: string): Promise<TaskRecord> {
   return started.body.task as TaskRecord
 }
 
+describe("GET /tasks", () => {
+  it("reports excluded closed tasks and tasks on other boards without adding them to the list", async () => {
+    await withServer(async base => {
+      const open = await startedTask(base)
+      const created = await send(base, "POST", "/tasks", { title: "An obsolete task" })
+      const closed = created.body.task!
+      expect((await send(base, "PATCH", `/tasks/${closed.taskId}`, {
+        rev: closed.rev,
+        status: "cancelled",
+      })).status).toBe(200)
+      expect((await send(base, "POST", "/tasks", { title: "A task elsewhere", boardId: "ws:other" })).status).toBe(201)
+
+      for (const [query, expectedTasks, closedExcluded] of [
+        ["", [open.taskId], 1],
+        ["?includeClosed=1", [open.taskId, closed.taskId], 0],
+        ["?status=cancelled", [closed.taskId], 0],
+      ] as const) {
+        const res = await fetch(`${base}/tasks${query}`)
+        expect(res.status).toBe(200)
+        const body = await res.json() as { tasks: TaskRecord[] }
+        expect(body).toMatchObject({ boardId: open.boardId, closedExcluded, otherBoards: 1 })
+        expect(body.tasks.map(task => task.taskId)).toEqual(expectedTasks)
+      }
+    })
+  })
+})
+
 describe("PATCH /tasks/:id forwards approvalIds / artifacts", () => {
   it("links approvals + artifacts and parks the task on awaiting_approval, readable via GET", async () => {
     await withServer(async base => {

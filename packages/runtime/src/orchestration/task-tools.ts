@@ -357,13 +357,13 @@ export function registerTaskTools(
         .enum(TASK_STATUSES)
         .optional()
         .describe(
-          "Target status; done→pending reopens. pending→done refused: claim first (task_claim).",
+          "Claim before completing. Set pending to reopen.",
         ),
-      title: z.string().optional().describe("New title (creator/operator)."),
-      description: z.string().optional().describe("New description (creator/operator)."),
+      title: z.string().optional().describe("New title."),
+      description: z.string().optional().describe("New description."),
       blockedBy: jsonTolerant(z.array(z.string()))
         .optional()
-        .describe("Replace the dependency list (creator/operator)."),
+        .describe("Replace dependencies."),
       owner: z
         .union([z.string(), z.null()])
         .optional()
@@ -373,7 +373,7 @@ export function registerTaskTools(
       )
         .optional()
         .describe(
-          `Already-passed policy standing in for the gate. Details: tool_help {name:"task_update", topic:"evidence"}`
+          `Use {policyId} from a passed gate. tool_help {name:"task_update", topic:"evidence"}`
         ),
       note: z
         .string()
