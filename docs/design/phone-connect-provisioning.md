@@ -87,6 +87,32 @@ DELETE {provisionerUrl}/v1/authorizations/current      (Bearer <authorization>)
   credentials on the machine are the authorization and the connector token of
   its single tunnel, both in memory or in the connector's environment.
 
+## Infrastructure facts for the first deployment
+
+Recommendations from the infrastructure side, not enforced by this code:
+
+- **Provisioner host.** The existing tunnel provisioning service (the one the `cloudflare-provisioned`
+  provider already speaks to, `/v1/*` behind a hashed-key bearer) can serve the authorization
+  routes as is. Its host is configuration (`provisionerUrl`), never a constant in the archive.
+- **Door root.** A root of its own, separate from the provisioner's own domain and from the pairing
+  pages' root: for example `door.<zone>` with `assignedOnly` and workers disabled, set in the service's
+  `TUNNEL_ROOTS` (configuration, no code). To create when the time comes: that root entry, a wildcard
+  DNS record and Cloudflare certificate for it, a dedicated `sk-` key for installations, and a check that
+  the service's Cloudflare token covers the zone. The door passes this root as `root`; the client refuses
+  any address outside it.
+- **Blocking point before public opening.** The Cloudflare account's named-tunnel quota (10 of 10 used at the
+  time of writing). One door per installation uses one named tunnel: raise the quota, or share
+  tunnels per route, before opening to the public.
+- **Egress of hosted machines.** The controller expresses rules as `{host, port}` over TCP only
+  (64 at most). The connector is therefore started with `--protocol http2` (TCP 7844; UDP/QUIC is not
+  expressible). Rules: `region1.v2.argotunnel.com:7844`, `region2.v2.argotunnel.com:7844`, the
+  provisioner host `:443`, and the door root's hosts `:443` for probes; plus the DoH resolvers
+  `cloudflare-dns.com:443` and `dns.google:443` if the DNS gate is kept. Which layer applies the rule
+  is not readable from the controller code: confirm on a fresh machine that outbound TCP 7844 works and
+  UDP is refused.
+- The phone-side hosts of the trial page (Telegram's client library and the official sign-in pages)
+  are not machine egress.
+
 ## What is left to plug in
 
 1. The real provisioning service on a zone we control: the two authorization

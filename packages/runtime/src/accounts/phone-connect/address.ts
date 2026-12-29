@@ -203,7 +203,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     const base = opts.providerDeps?.fetch ?? defaultFetch
     const p = opts.buildProvider
       ? opts.buildProvider(creds)
-      : cloudflareProvisionedTunnelProvider(creds, { ...opts.providerDeps, fetch: boundedFetch(base, controller) })
+      : cloudflareProvisionedTunnelProvider(creds, { protocol: "http2", ...opts.providerDeps, fetch: boundedFetch(base, controller) })
     // Never anything but the provisioned tunnel: not quick, not a fallback.
     if (p.slug !== CLOUDFLARE_PROVISIONED_SLUG) throw new Error("phone-connect: the door only uses the cloudflare-provisioned tunnel")
     return p

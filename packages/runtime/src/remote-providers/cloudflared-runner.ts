@@ -176,6 +176,11 @@ export interface CloudflaredRunnerDeps {
   setTimer?: (fn: () => void, ms: number) => () => void
   /** Supervisor tuning (backoff, crash-loop cap, clock seams). */
   supervisor?: Partial<Omit<ProcessSupervisorOptions, "spawner" | "request">>
+  /**
+   * Transport to the Cloudflare edge. `http2` is TCP only (port 7844), for machines whose egress rules cannot
+   * express UDP. Unset = cloudflared's own choice (QUIC first).
+   */
+  protocol?: "http2" | "quic"
   /** Pre-flight binary check. Skipped when a custom spawner is injected. */
   checkBinary?: () => Promise<boolean>
   /**
@@ -278,7 +283,7 @@ export class CloudflaredRunner {
       ...this.deps.supervisor,
       spawner,
       // The token rides in the env only (cloudflared reads TUNNEL_TOKEN).
-      request: { args: ["tunnel", "--no-autoupdate", "run"], env: { TUNNEL_TOKEN: opts.token } },
+      request: { args: ["tunnel", "--no-autoupdate", ...(this.deps.protocol ? ["--protocol", this.deps.protocol] : []), "run"], env: { TUNNEL_TOKEN: opts.token } },
       onState: (state, detail) => {
         this.supDetail = detail
         this.log(`[cloudflared] ${state}: ${detail}`)

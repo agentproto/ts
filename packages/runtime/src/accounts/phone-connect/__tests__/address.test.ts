@@ -95,6 +95,14 @@ describe("gate address", () => {
     await a.close("cancelled")
   })
 
+  it("runs the connector over TCP only (http2), for machines whose egress rules cannot express UDP", async () => {
+    const w = world()
+    const a = createGateAddress({ ...w.opts, buildProvider: undefined })
+    await a.open(target)
+    expect(w.sp.requests[0]!.args).toEqual(["tunnel", "--no-autoupdate", "--protocol", "http2", "run"])
+    await a.close("cancelled")
+  })
+
   it("starts closed and does nothing by itself, restart included", async () => {
     const w = world()
     const a = createGateAddress(w.opts)
