@@ -363,7 +363,9 @@ token (`identity_unverified`). An anonymous caller, an external identifier
 (`?host=`), and a claim naming a live session on an adapter or placement that
 gets no token (codex, opencode, a sandboxed session, one spawned while `"off"`, the workflow step of an app)
 are never refused: enforcement never outruns delivery (rule 8). The default stays
-`"shadow"`. Before turning it on, read `GET /identity`: `claimOnlyByClass.delivered`
+`"shadow"`. `"shadow"` is an identity observation mode, not a delivery shadow:
+it never changes whether a call, message or wake is delivered. Before turning
+it on, read `GET /identity`: `claimOnlyByClass.delivered`
 counts the requests enforce would refuse as claim-only, `counters.mismatch` and
 `counters.invalid_token` the others, and `enforces` lists the surfaces and
 adapters it covers; `refused` counts what it refused since the observations
@@ -382,7 +384,9 @@ before listing it: a `claimed` caller that is a live session on an adapter or
 placement that cannot carry a token (`undelivered`) cannot spawn while the action is listed. The
 same trusted caller id now reaches the delegation, auth-profile and stdio
 mount gates for a spawn made over the HTTP routes, so those spawns are
-judged instead of reading `no_caller`.
+judged instead of reading `no_caller`. Those gates' `observe` mode (their
+default) only counts and warns, changes no spawn decision, and has no effect
+on delivery; none of the three is a "delivery shadow".
 
 `GET /identity` also serves `spawnProof`: `counts` per verdict
 (`proven`, `claimed`, `mismatch`, `none`, `caller_unknown`, `external`),

@@ -136,6 +136,7 @@ import { setGhExecutor } from "@agentproto/worktree"
 import { CatalogProviderSchema, type CatalogProvider } from "@agentproto/model-catalog"
 import { loadOrCreateIdentity } from "@agentproto/secrets/identity"
 import { buildDaemonTunnelServerOptions, pairedOriginOf, pairingPublicBase } from "../util/tunnel-serve.js"
+import { color, printBootBanner, resolveSessionTokenMode } from "../util/boot-banner.js"
 
 import { join as joinPath } from "node:path"
 import {
@@ -1204,12 +1205,14 @@ export async function runServe(args: readonly string[]): Promise<number> {
 
   printBootBanner({
     url: gateway.url,
+    bind: opts.bind,
     workspace: gateway.workspace,
     ptyEnabled: spawnPty != null,
     allowedOrigins: opts.allowedOrigins,
     strictOrigins: opts.strictOrigins === true,
     connect: opts.connect,
     authGated: opts.authToken != null,
+    sessionTokens: resolveSessionTokenMode(cfg.defaults?.identity?.sessionTokens),
     e2e: opts.e2e === true,
   })
 
@@ -1902,85 +1905,6 @@ import {
   type JoinHandle,
 } from "./serve/join.js"
 
-/**
- * Boot banner. Single block so the user sees the whole "gateway up"
- * picture in one place, with subtle color when stdout is a TTY. The
- * old format was:
- *
- *   agentproto serve: gateway up on http://...
- *     workspace: /abs/path
- *     mcp:       http://.../mcp
- *     …
- *
- * What this prints instead:
- *
- *   ─ agentproto · gateway up · http://127.0.0.1:18790 ─
- *     workspace      /abs/path
- *     pty            enabled (node-pty)
- *     origins        localhost:* (default)
- *     endpoints      /mcp · /sessions · /events · /sessions/:id/pty (WS)
- *     mode           local-only
- */
-function printBootBanner(opts: {
-  url: string
-  workspace: string
-  ptyEnabled: boolean
-  allowedOrigins?: readonly string[]
-  strictOrigins?: boolean
-  connect?: string
-  authGated?: boolean
-  e2e?: boolean
-}): void {
-  const c = color
-  const home = process.env.HOME ?? ""
-  const workspace =
-    home && opts.workspace.startsWith(home)
-      ? "~" + opts.workspace.slice(home.length)
-      : opts.workspace
-  const ptyState = opts.ptyEnabled
-    ? `${c.green}enabled${c.reset} ${c.dim}(node-pty)${c.reset}`
-    : `${c.amber}disabled${c.reset} ${c.dim}(install node-pty to enable)${c.reset}`
-  let origins: string
-  if (opts.strictOrigins) {
-    origins =
-      opts.allowedOrigins && opts.allowedOrigins.length > 0
-        ? `${c.amber}STRICT${c.reset} ${opts.allowedOrigins.join(" · ")} ${c.dim}(localhost defaults disabled)${c.reset}`
-        : `${c.red}STRICT · empty allowlist${c.reset} ${c.dim}(every Origin will 401 — only Bearer-token works)${c.reset}`
-  } else {
-    origins =
-      opts.allowedOrigins && opts.allowedOrigins.length > 0
-        ? opts.allowedOrigins.join(" · ") +
-          ` ${c.dim}+ localhost (default)${c.reset}`
-        : `${c.dim}localhost:* only (default)${c.reset}`
-  }
-  const e2eTag =
-    opts.connect && opts.e2e
-      ? ` ${c.green}· e2e${c.reset} ${c.dim}(negotiated per-connect)${c.reset}`
-      : ""
-  const mode = opts.connect
-    ? `${c.cyan}tunnel${c.reset} ${c.dim}→ ${opts.connect}${c.reset}${e2eTag}`
-    : `${c.dim}local-only${c.reset}`
-  const auth = opts.authGated
-    ? `${c.amber}bearer${c.reset} ${c.dim}(daemon.authToken)${c.reset}`
-    : `${c.dim}open (no token set)${c.reset}`
-  const line = `${c.dim}─${c.reset}`
-  const entry = process.argv[1] ?? "?"
-  const bin =
-    home && entry.startsWith(home) ? "~" + entry.slice(home.length) : entry
-  process.stderr.write(
-    `\n${line} ${c.bold}agentproto${c.reset} ${c.dim}·${c.reset} gateway up ${c.dim}·${c.reset} ${c.cyan}${opts.url}${c.reset} ${line}\n` +
-      `  ${c.dim}version${c.reset}      ${__CLI_VERSION__} ${c.dim}· pid ${process.pid} · node ${process.version}${c.reset}\n` +
-      `  ${c.dim}bin${c.reset}          ${bin}\n` +
-      `  ${c.dim}workspace${c.reset}    ${workspace}\n` +
-      `  ${c.dim}pty${c.reset}          ${ptyState}\n` +
-      `  ${c.dim}origins${c.reset}      ${origins}\n` +
-      `  ${c.dim}auth${c.reset}         ${auth}\n` +
-      `  ${c.dim}endpoints${c.reset}    /mcp · /sessions · /events · /sessions/:id/pty ${c.dim}(WS)${c.reset}\n` +
-      `  ${c.dim}mode${c.reset}         ${mode}\n` +
-      `\n`,
-  )
-}
-
 /** `3h12m`, `47m`, `12s` — compact elapsed-time tag for the lifecycle lines. */
 function formatDuration(ms: number): string {
   const s = Math.floor(ms / 1000)
@@ -1993,28 +1917,4 @@ function formatDuration(ms: number): string {
   return `${d}d${h % 24 ? `${h % 24}h` : ""}`
 }
 
-/**
- * Tiny ANSI palette gated on stdout being a TTY. Writing colors into
- * a logfile (launchd `StandardOutPath`) would litter the file with
- * `\x1b[…m` noise; this strips when piped.
- */
-const _isTty = !!(process.stderr as NodeJS.WriteStream).isTTY
-export const color = _isTty
-  ? {
-      reset: "\x1b[0m",
-      bold: "\x1b[1m",
-      dim: "\x1b[2m",
-      green: "\x1b[32m",
-      amber: "\x1b[33m",
-      cyan: "\x1b[36m",
-      red: "\x1b[31m",
-    }
-  : {
-      reset: "",
-      bold: "",
-      dim: "",
-      green: "",
-      amber: "",
-      cyan: "",
-      red: "",
-    }
+export { color }

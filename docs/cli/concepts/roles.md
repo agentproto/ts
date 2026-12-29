@@ -225,10 +225,12 @@ Each spawn gets one of five verdicts:
   there — `delegatesTo` cannot widen a closed allowlist.
 - `off` skips evaluation entirely.
 
-`undeclared`, `unbound` and `no_caller` always fall through to the unchanged
-level lattice, so a pack role without a list and every root spawn behave
-exactly as before. The counters are in memory (a daemon restart resets them);
-`GET /permissions/grants` exposes them under `delegation`.
+`observe` is an observation mode only: it changes no spawn decision and no
+delivery (it is not a "delivery shadow"). `undeclared`, `unbound` and
+`no_caller` always fall through to the unchanged level lattice, so a pack role
+without a list and every root spawn behave exactly as before. The counters are
+in memory (a daemon restart resets them); `GET /permissions/grants` exposes
+them under `delegation`.
 
 A manifest agent's `delegates_to` is read once, at spawn: the runtime
 resolves each entry to an agent identity (an agent id, optionally
