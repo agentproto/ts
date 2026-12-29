@@ -242,6 +242,18 @@ function resolveOwningApp(
   return appRegistry.listApps().find(a => a.workflows.some(w => w.id === workflowId))
 }
 
+/** The first connected harness whose adapter is installed here and reads no model from the AGENT.md, as `app_run` skips the others. A step names only a harness, so a profile or preset setting of the candidate cannot ride along. */
+async function firstUsableHarness(resolveAgentAdapter: AgentAdapterResolver | undefined, deps: PresentAgentDeps | undefined): Promise<string | undefined> {
+  for (const candidate of await listPresentAgents(deps)) {
+    if (resolveAgentAdapter !== undefined) {
+      const adapter = await resolveAgentAdapter(candidate.harness)
+      if (!adapter || adapter.agentManifestOption !== undefined) continue
+    }
+    return candidate.harness
+  }
+  return undefined
+}
+
 /**
  * Build `compileWorkflow`'s `agentRefs` map for a workflow bundled by an
  * installed app — every agent id the app bundles resolves to a spawn adapter
@@ -311,7 +323,7 @@ export async function resolveAgentRefsForWorkflow(
     // a workflow step takes the first one connected here, as `app_run` does.
     const adapter =
       resolveAgentSpawnAdapter(loaded.model, loaded.metadata) ??
-      (isHostChosenModel(loaded.handle.model) ? (await listPresentAgents(opts?.presentAgents))[0]?.harness : undefined)
+      (isHostChosenModel(loaded.handle.model) ? await firstUsableHarness(resolveAgentAdapter, opts?.presentAgents) : undefined)
     if (adapter === undefined) throw new Error(noAdapterError(agent.id))
     let adapterCaps = caps.get(adapter)
     if (adapterCaps === undefined) {

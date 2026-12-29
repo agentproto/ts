@@ -188,6 +188,18 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     }
     expect((await resolveWith(connected))?.helper?.adapter).toBe("codex")
     await expect(resolveWith({ ...connected, discover: () => [] })).rejects.toThrow(/has no harness/)
+
+    // Claude Code comes first but is not installed here: the next candidate is taken.
+    const both: PresentAgentDeps = {
+      ...connected,
+      discover: () => [
+        { endpoint: "anthropic", method: "oauth-bearer", origin: "claude-code", hint: "login" },
+        { endpoint: "openai", method: "oauth-bearer", origin: "codex", hint: "login" },
+      ],
+    }
+    const onlyCodex = async (slug: string) => (slug === "codex" ? { startSession: fakeStartSession(), commandPreview: "codex" } : null)
+    const refs = await resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, onlyCodex as never, { workflowPath, steps: handle.steps, presentAgents: both })
+    expect(refs?.helper?.adapter).toBe("codex")
   })
 
   it("finds the agent nested inside a map and then a parallel", async () => {
