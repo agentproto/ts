@@ -236,3 +236,52 @@ describe("decideOwnerCrossAppTool: another app's tool", () => {
     expect(reasonOf(decideOwnerCrossAppTool(target({ cardsReadable: false }), "ledger_read", {}))).toBe("no_card")
   })
 })
+
+describe("an imported tool the operator agreed to", () => {
+  const agreed = (over: Partial<NonNullable<OwnerAppFacts["imported"]>> = {}) => ({ alias: "media", tools: ["list", "read"], aliasBoundTo: APP, ...over })
+  const withImported = (over: Parameters<typeof facts>[0] = {}, imported: OwnerAppFacts["imported"] | null = agreed()): OwnerAppFacts => ({
+    ...facts({ uiTools: ["imported:media/list", "imported:media/read", "imported:media/list2", "imported:media/write", "imported:other/list"], ...over }),
+    ...(imported ? { imported } : {}),
+  })
+
+  it("is open for the exact listed id, run as an imported tool, with its arguments untouched", () => {
+    expect(decideOwnerTool(withImported(), "imported:media/list", { limit: 2 })).toEqual({ open: true, runner: "imported", tool: "imported:media/list", args: { limit: 2 } })
+  })
+
+  it("is closed with no agreement, even when ui.remote.open names it", () => {
+    expect(reasonOf(decideOwnerTool(withImported({ open: ["imported:media/list"] }, null), "imported:media/list", {}))).toBe("imported")
+  })
+
+  it.each(["imported:media/write", "imported:media/list2", "imported:media/lis", "imported:media/List", "imported:media/list/x", "imported:other/list", "imported:media", "media/list"])("is closed for %s: not the exact id agreed", tool => {
+    expect(decideOwnerTool(withImported({ uiTools: [tool] }), tool, {}).open).toBe(false)
+  })
+
+  it("is closed when ui.tools does not list it: the agreement only narrows what the app asked for", () => {
+    expect(reasonOf(decideOwnerTool(withImported({ uiTools: [] }), "imported:media/list", {}))).toBe("not_in_ui_tools")
+  })
+
+  it("is closed when the alias is not bound to this app, or bound to another one", () => {
+    expect(reasonOf(decideOwnerTool(withImported({}, agreed({ aliasBoundTo: undefined })), "imported:media/list", {}))).toBe("imported")
+    expect(reasonOf(decideOwnerTool(withImported({}, agreed({ aliasBoundTo: "@acme/other" })), "imported:media/list", {}))).toBe("imported")
+  })
+
+  it("ui.remote.close wins over the agreement, and ui.remote.open adds nothing to it", () => {
+    expect(reasonOf(decideOwnerTool(withImported({ close: ["imported:media/list"] }), "imported:media/list", {}))).toBe("closed_by_app")
+    expect(reasonOf(decideOwnerTool(withImported({ open: ["imported:media/write"] }), "imported:media/write", {}))).toBe("imported")
+    expect(remoteOpenProblem(withImported(), "imported:media/list")).toMatch(/imported/)
+  })
+
+  it("a page-only tool stays page-only, and cross-app calls never use the agreement", () => {
+    expect(reasonOf(decideOwnerTool(withImported({ pageTools: ["imported:media/list"] }), "imported:media/list", {}))).toBe("page_only")
+    expect(reasonOf(decideOwnerCrossAppTool(withImported(), "imported:media/list", {}))).toBe("imported")
+  })
+
+  it("is judged on the inner tool of an envelope", () => {
+    expect(decideOwnerTool(withImported(), "app_tool_call", { tool: "imported:media/list", args: {} }).open).toBe(true)
+    expect(decideOwnerTool(withImported(), "app_tool_call", { tool: "imported:media/write", args: {} }).open).toBe(false)
+  })
+
+  it("the host's closed set wins: no agreement can name a host tool", () => {
+    expect(reasonOf(decideOwnerTool(withImported({ uiTools: ["mcp_imported_call"] }, agreed({ tools: ["list"] })), "mcp_imported_call", {}))).toBe("closed_set")
+  })
+})

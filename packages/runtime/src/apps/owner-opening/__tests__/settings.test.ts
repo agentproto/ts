@@ -40,3 +40,39 @@ describe("apps.ownerOpening", () => {
     expect(readOwnerOpeningSetting({ humanTelegramIds: ["1"] })).toEqual({ state: "off" })
   })
 })
+
+describe("apps.ownerOpening.importedOpen", () => {
+  const read = (importedOpen: unknown, enabled = true) => readOwnerOpeningSetting({ ownerOpening: { enabled, telegramIds: ["1"], telegramBotIds: ["2"], importedOpen } })
+  const invalid = (v: unknown) => expect(read(v)).toMatchObject({ state: "invalid", reason: expect.stringContaining("importedOpen") })
+
+  it("is absent by default: no agreement", () => {
+    expect(readOwnerOpeningSetting({ ownerOpening: { enabled: true, telegramIds: ["1"], telegramBotIds: ["2"] } })).not.toHaveProperty("importedOpen")
+  })
+
+  it("reads an alias and exact tool names by app id", () => {
+    const s = read({ "@acme/viewer": { alias: "media", tools: ["list", "read", "list"] } })
+    expect(s).toMatchObject({ state: "on" })
+    expect((s as unknown as { importedOpen: Map<string, unknown> }).importedOpen.get("@acme/viewer")).toEqual({ alias: "media", tools: ["list", "read"] })
+  })
+
+  it.each<[string, unknown]>([
+    ["not an object", ["a"]],
+    ["a key that is not an app id", { "No Good": { alias: "a", tools: ["t"] } }],
+    ["a wildcard tool", { "@acme/viewer": { alias: "a", tools: ["*"] } }],
+    ["a prefix pattern", { "@acme/viewer": { alias: "a", tools: ["list_*"] } }],
+    ["a tool with a slash", { "@acme/viewer": { alias: "a", tools: ["a/b"] } }],
+    ["a full imported id", { "@acme/viewer": { alias: "a", tools: ["imported:a/b"] } }],
+    ["no tools", { "@acme/viewer": { alias: "a", tools: [] } }],
+    ["tools not a list", { "@acme/viewer": { alias: "a", tools: "list" } }],
+    ["an alias with a slash", { "@acme/viewer": { alias: "a/b", tools: ["t"] } }],
+    ["no alias", { "@acme/viewer": { tools: ["t"] } }],
+    ["an unknown field", { "@acme/viewer": { alias: "a", tools: ["t"], allowAll: true } }],
+    ["a list entry", { "@acme/viewer": ["t"] }],
+  ])("refuses %s, naming the setting", (_l, value) => {
+    invalid(value)
+  })
+
+  it("is refused even when the opening is switched off, so a typo is seen at once", () => {
+    expect(read({ "@acme/viewer": { alias: "a", tools: ["*"] } }, false)).toMatchObject({ state: "invalid" })
+  })
+})
