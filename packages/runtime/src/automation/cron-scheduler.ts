@@ -66,7 +66,7 @@ import { createPromptSessionTarget } from "../cron/prompt-session-target.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import { isCronCreator, type CronCreator } from "./cron-creator.js"
-import { resolveCronCommandCwd } from "./cron-cwd.js"
+import { isCronCwdLexicallyOutside, isCronCwdOutsideWorkspace, resolveCronCommandCwd, resolveStoredCronCommandCwd } from "./cron-cwd.js"
 import { ledgerPath, loadRuns, MAX_RUNS_PER_JOB, saveRuns } from "./cron-run-record.js"
 import { createCronRetryRunner, normalizeCronRetry, retryOf, type CronRetry } from "./cron-retry.js"
 import { createCronNotices, normalizeCronNotifyTo } from "./cron-notice.js"
@@ -142,8 +142,8 @@ export interface CronJob {
   action: CronAction
   /** How loudly this job's success is heard: absent means `always`. A
    *  `kind:"command"` job's successful exit uses it. `onFailure` also tells the
-   *  job's owner or creator when a `kind:"tool"` run fails (after its last
-   *  retry), see {@link notifyRunFailure}. */
+   *  job's owner or creator when a `kind:"tool"` or `kind:"command"` run fails
+   *  (after its last retry), see {@link notifyRunFailure}. */
   notify?: CronNotify
   /** Who is told about this job's health (failed run, auto-pause) before its
    *  owner or creator: a session id, or `label:<label>` resolved at send time
@@ -568,6 +568,22 @@ export function createCronScheduler(opts: {
   const shouldPersist = opts.persist ?? (opts.persistPath !== undefined)
 
   const jobs = shouldPersist ? loadJobs(persistPath) : new Map<string, JobState>()
+  const warnedOutsideCwd = new Set<string>()
+  const warnOutsideCwd = (job: CronJob): void => {
+    if (warnedOutsideCwd.has(job.id) || job.action?.kind !== "command") return
+    warnedOutsideCwd.add(job.id)
+    const cwd = job.action.cwd
+    console.warn(
+      isCronCwdLexicallyOutside(workspace, cwd)
+        ? `[cron] job ${job.label ?? job.id} (${job.id}) runs in '${cwd}', outside the workspace '${workspace}'. ` +
+            "It keeps running, but a new or edited job must use a folder inside the workspace."
+        : `[cron] job ${job.label ?? job.id} (${job.id}) runs in '${cwd}', which resolves outside the workspace '${workspace}' through a link. ` +
+            "It will be refused when it fires; point it at a real folder inside the workspace.",
+    )
+  }
+  for (const { job } of jobs.values()) {
+    if (job.active && job.action?.kind === "command" && isCronCwdOutsideWorkspace(workspace, job.action.cwd)) warnOutsideCwd(job)
+  }
   const runHistory = shouldPersist ? loadRuns(ledgerPath(persistPath)) : new Map<string, CronRun[]>()
   const appendRun = (run: CronRun): void => {
     const history = runHistory.get(run.jobId) ?? []
@@ -682,7 +698,10 @@ export function createCronScheduler(opts: {
             `Add it to ${workspace}/.agentproto/allowed-commands.json. Currently allowed: ${allowed}.`,
         )
       }
-      const cwd = resolveCronCommandCwd(workspace, action.cwd)
+      // A stored job keeps its cwd even when it is outside the workspace (saved
+      // before that was refused); create and update still refuse a new one.
+      const { cwd, outside } = resolveStoredCronCommandCwd(workspace, action.cwd)
+      if (outside) warnOutsideCwd(job)
       // Minted BEFORE the spawn — same rule as command_execute
       // (command-tools.ts) — so it can be injected as AGENTPROTO_SESSION_ID
       // into the command's own env and re-used (not re-minted) below.
@@ -879,6 +898,8 @@ export function createCronScheduler(opts: {
     if (productive) {
       sessionEvents.emit({ type: "cron:succeeded", trigger, jobId: job.id, label: job.label, summary, ts: endedAt })
     } else if (!stopped) {
+      // Tell the job's addressee first: `false` means nobody could be told.
+      const told = notifyRunFailure(job, runError ?? summary)
       const emitFailed = (): void =>
         sessionEvents.emit({
           type: "cron:failed",
@@ -888,6 +909,9 @@ export function createCronScheduler(opts: {
           error: runError ?? summary,
           ts: endedAt,
           ...(obs.reason === DECLARED_FAILURE_REASON ? declaredEventFields(sessionId) : {}),
+          // A job set to `onFailure` that nobody is addressed for would fail in
+          // silence: mark the event so the operator webhook relays it.
+          ...(told === false ? { unaddressed: true } : {}),
         })
       // A declaration whose delivery is still being decided is announced once
       // it is: `declared` (the operator webhook) must never go out while the
@@ -895,7 +919,6 @@ export function createCronScheduler(opts: {
       const deciding = obs.reason === DECLARED_FAILURE_REASON && sessionId && !decided.has(sessionId) ? declaring.get(sessionId) : undefined
       if (deciding) void deciding.then(emitFailed, emitFailed)
       else emitFailed()
-      notifyRunFailure(job, runError ?? summary)
     }
     job.lastResult = { ok: productive, summary }
     job.lastOutcome = outcome
@@ -1366,7 +1389,11 @@ export function createCronScheduler(opts: {
       if (!schedule) throw new Error("cron schedule must not be empty")
       assertCronActionAllowed(action)
       assertAppJob(appOfJob(job, registry), action)
-      if (action.kind === "command") resolveCronCommandCwd(workspace, action.cwd)
+      // Only a changed folder is checked: a job saved with an outside cwd can still be
+      // paused, renamed, rescheduled or have its arguments edited.
+      if (patch.action && action.kind === "command" && (job.action.kind !== "command" || action.cwd !== job.action.cwd)) {
+        resolveCronCommandCwd(workspace, action.cwd)
+      }
       await assertCreatorMayCall(opts.toolGuard, action, job.createdBy)
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {

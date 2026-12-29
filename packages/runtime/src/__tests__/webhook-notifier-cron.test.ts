@@ -72,6 +72,17 @@ describe("webhook-notifier — cron event relay", () => {
     expect(calls).toHaveLength(0)
   })
 
+  it("relays a cron:failed marked unaddressed", async () => {
+    const calls = capture()
+    const notifier = createWebhookNotifier({ globalUrl: "http://example.invalid/hook" })
+
+    notifier.onSessionEvent({ type: "cron:failed", jobId: "cron_1", label: "watch", error: "boom", unaddressed: true, ts: "t" })
+    await new Promise(res => setTimeout(res, 0))
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ event: "cron:failed", jobId: "cron_1", reason: "unaddressed-failure", error: "boom" })
+  })
+
   it("still relays session events to a per-session URL", async () => {
     const calls = capture()
     const notifier = createWebhookNotifier()
