@@ -122,7 +122,23 @@ describe("decide", () => {
     const blocked = decide({ probe: bad, state: withRestart, hold: false, now: first.lastTickAt! + 60_000, cfg })
     expect(blocked.actions).toEqual([])
     const later = decide({ probe: bad, state: { ...withRestart, lastTickAt: first.lastTickAt! + cfg.cooldownMs - 30_000 }, hold: false, now: first.lastTickAt! + cfg.cooldownMs + 1, cfg })
-    expect(later.actions).toEqual([{ type: "restart" }])
+    expect(later.actions).toContainEqual({ type: "restart" })
+  })
+
+  it("a restart that changed nothing is retried when its short delay is over, not after the whole cooldown", () => {
+    const first = run([bad, bad, bad]).last.state
+    const waiting: WatchState = { ...first, lastRestartAt: undefined, retryNotBefore: first.lastTickAt! + 120_000 }
+    expect(decide({ probe: bad, state: waiting, hold: false, now: first.lastTickAt! + 60_000, cfg }).actions).toEqual([])
+    expect(decide({ probe: bad, state: waiting, hold: false, now: first.lastTickAt! + 120_000, cfg }).actions).toEqual([{ type: "restart" }])
+  })
+
+  it("a box still down after the still-down delay gets exactly one more notice", () => {
+    const first = run([bad, bad, bad]).last.state
+    const at = first.downSince! + cfg.stillDownAfterMs
+    const one = decide({ probe: bad, state: { ...first, lastRestartAt: first.lastTickAt, lastTickAt: at - 60_000 }, hold: false, now: at, cfg })
+    expect(one.actions).toContainEqual({ type: "notice", kind: "still-down" })
+    const two = decide({ probe: bad, state: one.state, hold: false, now: at + 60_000, cfg })
+    expect(two.actions).not.toContainEqual({ type: "notice", kind: "still-down" })
   })
 
   it("a missing box is announced once and never restarted", () => {

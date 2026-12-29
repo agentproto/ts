@@ -8,7 +8,9 @@ import type { Action, Decision, Probe, WatchConfig, WatchState } from "./types.j
  *  - a box that was healthy and is now paused is idle (the provider pauses idle boxes by design): no streak, no
  *    alert, no restart, and its wake-up is measured like any other. A box that was already failing and then
  *    got paused is still failing;
- *  - "down" needs `badLimit` consecutive bad measurements; one restart per cooldown window;
+ *  - "down" needs `badLimit` consecutive bad measurements; one restart per cooldown window, except that a restart
+ *    which changed nothing (see `retryNotBefore`) is retried after a short, doubling delay;
+ *  - a box still down after `stillDownAfterMs` gets one more notice;
  *  - a missing box is announced, never "restarted".
  */
 export function decide(input: {
@@ -69,7 +71,13 @@ export function decide(input: {
     state.downSince = state.firstBadAt ?? now // report when it really stopped answering, not when we gave up waiting
     actions.push({ type: "notice", kind: "down" })
   }
+  if (!state.stillDownNotified && now - (state.downSince ?? now) >= cfg.stillDownAfterMs) {
+    state.stillDownNotified = true
+    actions.push({ type: "notice", kind: "still-down" })
+  }
   const last = state.lastRestartAt
-  if (last === undefined || now - last >= cfg.cooldownMs) actions.push({ type: "restart" })
+  const cooled = last === undefined || now - last >= cfg.cooldownMs
+  const retryDue = state.retryNotBefore === undefined || now >= state.retryNotBefore
+  if (cooled && retryDue) actions.push({ type: "restart" })
   return { state, actions, reason: "bad" }
 }
