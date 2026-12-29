@@ -48,6 +48,26 @@ function captureStdout(): { chunks: string[]; restore: () => void } {
   return { chunks, restore: () => spy.mockRestore() }
 }
 
+function captureStderr(): { chunks: string[]; restore: () => void } {
+  const chunks: string[] = []
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+    chunks.push(String(chunk))
+    return true
+  })
+  return { chunks, restore: () => spy.mockRestore() }
+}
+
+async function withEmptyPath<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = process.env.PATH
+  process.env.PATH = ""
+  try {
+    return await fn()
+  } finally {
+    if (previous === undefined) delete process.env.PATH
+    else process.env.PATH = previous
+  }
+}
+
 describe("resolveWorktreesRoot — flag > env > config.json > default (config.ts's resolution order)", () => {
   it("the --root flag wins over env, config, and the default", async () => {
     process.env["AGENTPROTO_WORKTREES_ROOT"] = "/env/root"
@@ -155,6 +175,32 @@ describe("agentproto worktree new", () => {
     expect(code).toBe(0)
     expect(expected).toBe("/pinned/turbo-cache-for-test")
     expect(out.chunks.join("")).toContain(expected)
+  })
+
+  it("reports directory, cause and --repo distinctly for outside-repo vs missing git", { timeout: 15_000 }, async () => {
+    const outside = realpathSync(await mkdtemp(join(tmpdir(), "wt-new-outside-")))
+    cleanupPaths.push(outside)
+    const err = captureStderr()
+    try {
+      const outsideCode = await runWorktree(["new", "my-feature", "--repo", outside])
+      expect(outsideCode).toBe(2)
+      const outsideText = err.chunks.join("")
+      expect(outsideText).toContain(outside)
+      expect(outsideText).toContain("not inside a git repository")
+      expect(outsideText).toContain("--repo")
+
+      err.chunks.length = 0
+      const missingCode = await withEmptyPath(() => runWorktree(["new", "my-feature", "--repo", outside]))
+      expect(missingCode).toBe(2)
+      const missingText = err.chunks.join("")
+      expect(missingText).toContain(outside)
+      expect(missingText).toContain("git is not installed")
+      expect(missingText).toContain("--repo")
+      expect(missingText).not.toContain("not inside a git repository")
+      expect(missingText).not.toBe(outsideText)
+    } finally {
+      err.restore()
+    }
   })
 
   it("--json output stays cwd/branch only, no turbo cache field added", { timeout: 15_000 }, async () => {

@@ -254,10 +254,21 @@ export async function runWorktree(args: readonly string[]): Promise<number> {
   return 2
 }
 
-/** Resolve the git MAIN repo root that contains `dir`. Uses `--git-common-dir`
- * so it returns the true base repo even from a linked worktree — unlike
- * `--show-toplevel`, which would return the worktree path itself in that case. */
-export function repoRootOf(dir: string): string | null {
+export type RepoRootFailureReason = "git_missing" | "not_repo" | "git_failed"
+
+export type RepoRootFailureResult =
+  | { root: string; dir: string; stderr: string; reason?: undefined }
+  | { root?: undefined; dir: string; stderr: string; reason: RepoRootFailureReason }
+
+type RepoRootFailureDetails = Extract<RepoRootFailureResult, { reason: RepoRootFailureReason }>
+
+/** Resolve the git MAIN repo root that contains `dir`, preserving why it could
+ * not be resolved (missing git, a non-repo directory, or another git failure)
+ * so callers can report an actionable message instead of a generic null. Uses
+ * `--git-common-dir` so it returns the true base repo even from a linked
+ * worktree — unlike `--show-toplevel`, which would return the worktree path
+ * itself in that case. */
+export function repoRootFailure(dir: string): RepoRootFailureResult {
   // `--path-format=absolute` is required: without it `--git-common-dir` returns
   // a RELATIVE ".git" from the main worktree, and `resolve(dirname("."))` would
   // then resolve against process.cwd() instead of `dir`. Forcing absolute makes
@@ -267,10 +278,50 @@ export function repoRootOf(dir: string): string | null {
     ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
     { encoding: "utf8" },
   )
-  if (res.status !== 0) return null
+  if (res.error) {
+    const code = (res.error as NodeJS.ErrnoException).code
+    return {
+      reason: code === "ENOENT" ? "git_missing" : "git_failed",
+      stderr: res.error.message,
+      dir,
+    }
+  }
+  if (res.status !== 0) {
+    const stderr = res.stderr.trim()
+    const reason: RepoRootFailureReason = /not a git repository/i.test(stderr)
+      ? "not_repo"
+      : "git_failed"
+    return { reason, stderr, dir }
+  }
   const gitDir = res.stdout.trim()
-  if (!gitDir) return null
-  return resolve(dirname(gitDir))
+  if (!gitDir) {
+    return { reason: "git_failed", stderr: "git returned an empty git directory", dir }
+  }
+  return { root: resolve(dirname(gitDir)), dir, stderr: "" }
+}
+
+/** Resolve the git MAIN repo root that contains `dir`, or `null` when it
+ * cannot be resolved. Kept as the thin wrapper over {@link repoRootFailure}. */
+export function repoRootOf(dir: string): string | null {
+  return repoRootFailure(dir).root ?? null
+}
+
+function describeRepoRootFailure(failure: RepoRootFailureDetails): string {
+  switch (failure.reason) {
+    case "git_missing":
+      return "git is not installed or not on PATH"
+    case "not_repo":
+      return "not inside a git repository"
+    case "git_failed":
+      return failure.stderr ? `git failed: ${failure.stderr}` : "git failed"
+  }
+}
+
+function repoRootErrorMessage(cmd: string, failure: RepoRootFailureDetails): string {
+  return (
+    `${cmd}: cannot resolve a git repository for "${failure.dir}": ${describeRepoRootFailure(failure)}.\n` +
+    `  Run from inside the repository, or pass --repo <dir> pointing at one.`
+  )
 }
 
 interface WorktreeEntry {
@@ -309,11 +360,12 @@ async function runLs(args: readonly string[]): Promise<number> {
     options: { repo: { type: "string" }, json: { type: "boolean" }, status: { type: "boolean" } },
   })
 
-  const repoRoot = repoRootOf(resolve(values.repo ?? process.cwd()))
-  if (!repoRoot) {
-    process.stderr.write("agentproto worktree ls: not inside a git repository.\n")
+  const lookup = repoRootFailure(resolve(values.repo ?? process.cwd()))
+  if (lookup.root === undefined) {
+    process.stderr.write(`${repoRootErrorMessage("agentproto worktree ls", lookup)}\n`)
     return 2
   }
+  const repoRoot = lookup.root
 
   if (values.status) return runLsStatus(repoRoot, Boolean(values.json))
 
@@ -605,12 +657,11 @@ export function makeWorktreeProvisioner(configPath?: string): WorktreeProvisione
  */
 export function makeWorktreeStatusLister(): WorktreeStatusLister {
   return async (repoRootCandidate, options = {}): Promise<WorktreeStatusView[]> => {
-    const repoRoot = repoRootOf(resolve(repoRootCandidate))
-    if (!repoRoot) {
-      throw new Error(
-        `worktree_status: "${repoRootCandidate}" is not inside a git repository.`
-      )
+    const lookup = repoRootFailure(resolve(repoRootCandidate))
+    if (lookup.root === undefined) {
+      throw new Error(repoRootErrorMessage("worktree_status", lookup))
     }
+    const repoRoot = lookup.root
     const [forge, defaultBranch] = await Promise.all([
       createForgeClient(repoRoot),
       detectDefaultBranch(repoRoot),
@@ -794,12 +845,11 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     maxNewPrs,
     onProgress,
   }): Promise<WorktreeGcResult> => {
-    const repoRoot = repoRootOf(resolve(repoRootCandidate))
-    if (!repoRoot) {
-      throw new Error(
-        `worktree_gc: "${repoRootCandidate}" is not inside a git repository.`
-      )
+    const lookup = repoRootFailure(resolve(repoRootCandidate))
+    if (lookup.root === undefined) {
+      throw new Error(repoRootErrorMessage("worktree_gc", lookup))
     }
+    const repoRoot = lookup.root
     const [forge, defaultBranch, worktreesRoot] = await Promise.all([
       createForgeClient(repoRoot),
       detectDefaultBranch(repoRoot),
@@ -971,8 +1021,11 @@ export function makeSandboxCheckpointReclaimer(): SandboxCheckpointReclaimer {
  */
 export function makeSandboxCheckpointGcRunner(): SandboxCheckpointGcRunner {
   return async ({ repoRoot: candidate, apply, base, remote }) => {
-    const repoRoot = repoRootOf(resolve(candidate))
-    if (!repoRoot) throw new Error(`sandbox_checkpoint_gc: "${candidate}" is not inside a git repository.`)
+    const lookup = repoRootFailure(resolve(candidate))
+    if (lookup.root === undefined) {
+      throw new Error(repoRootErrorMessage("sandbox_checkpoint_gc", lookup))
+    }
+    const repoRoot = lookup.root
     const input = {
       repoRoot,
       ...(base ? { base } : {}),
@@ -1143,11 +1196,12 @@ async function runNew(args: readonly string[]): Promise<number> {
     return 2
   }
 
-  const repoRoot = repoRootOf(resolve(values.repo ?? process.cwd()))
-  if (!repoRoot) {
-    process.stderr.write("agentproto worktree new: not inside a git repository.\n")
+  const lookup = repoRootFailure(resolve(values.repo ?? process.cwd()))
+  if (lookup.root === undefined) {
+    process.stderr.write(`${repoRootErrorMessage("agentproto worktree new", lookup)}\n`)
     return 2
   }
+  const repoRoot = lookup.root
 
   const root = await resolveWorktreesRoot(values.root)
   const dir = join(root, repoLabel(repoRoot), slug)
@@ -1221,7 +1275,7 @@ function worktreeBranch(cwd: string): string | undefined {
 type SlugLookup =
   | { kind: "found"; repoRoot: string; cwd: string }
   | { kind: "ambiguous"; matches: string[] }
-  | { kind: "none"; searched: string[] }
+  | { kind: "none"; searched: string[]; failure?: RepoRootFailureDetails }
 
 /**
  * Resolve a worktree *slug* (`model-catalog-3axis`) — or its branch spelling
@@ -1240,9 +1294,15 @@ async function lookupWorktreeSlug(slug: string, repoFlag: string | undefined): P
   // --repo pins the owning repo, so only its label bucket can hold the slug.
   // Otherwise scan every <root>/<repoLabel>/ bucket for a matching child.
   let buckets: string[]
+  let pinnedFailure: RepoRootFailureDetails | undefined
   if (repoFlag) {
-    const pinned = repoRootOf(resolve(repoFlag))
-    buckets = pinned ? [repoLabel(pinned)] : []
+    const pinned = repoRootFailure(resolve(repoFlag))
+    if (pinned.root !== undefined) {
+      buckets = [repoLabel(pinned.root)]
+    } else {
+      buckets = []
+      pinnedFailure = pinned
+    }
   } else {
     try {
       buckets = readdirSync(root, { withFileTypes: true })
@@ -1255,12 +1315,17 @@ async function lookupWorktreeSlug(slug: string, repoFlag: string | undefined): P
 
   const searched: string[] = []
   const found: { repoRoot: string; cwd: string }[] = []
+  let scanFailure: RepoRootFailureDetails | undefined
   for (const bucket of buckets) {
     const cwd = join(root, bucket, bare)
     searched.push(cwd)
     if (!existsSync(cwd)) continue
-    const repoRoot = repoRootOf(cwd)
-    if (repoRoot) found.push({ repoRoot, cwd })
+    const lookup = repoRootFailure(cwd)
+    if (lookup.root !== undefined) {
+      found.push({ repoRoot: lookup.root, cwd })
+    } else if (lookup.reason !== "not_repo") {
+      scanFailure ??= lookup
+    }
   }
 
   if (found.length === 1) {
@@ -1268,7 +1333,8 @@ async function lookupWorktreeSlug(slug: string, repoFlag: string | undefined): P
     return { kind: "found", repoRoot: only.repoRoot, cwd: only.cwd }
   }
   if (found.length > 1) return { kind: "ambiguous", matches: found.map((f) => f.cwd) }
-  return { kind: "none", searched }
+  const failure = pinnedFailure ?? scanFailure
+  return { kind: "none", searched, ...(failure ? { failure } : {}) }
 }
 
 /** Resolves the shared `<path|slug> [--repo <dir>]` positional both `rm` and `archive` take. Writes its own error and returns `null` on failure. */
@@ -1289,9 +1355,13 @@ async function resolveWorktreeTarget(
   //    anywhere, and `rm <slug>` when cwd already sits at the slug's parent.
   //    Derive the owning MAIN repo from --repo, else the path's own git dir.
   const asPath = resolve(target)
+  let pathFailure: RepoRootFailureDetails | undefined
   if (existsSync(asPath)) {
-    const repoRoot = repoRootOf(resolve(repoFlag ?? asPath))
-    if (repoRoot) return { repoRoot, cwd: asPath, branch: worktreeBranch(asPath) }
+    const lookup = repoRootFailure(resolve(repoFlag ?? asPath))
+    if (lookup.root !== undefined) {
+      return { repoRoot: lookup.root, cwd: asPath, branch: worktreeBranch(asPath) }
+    }
+    pathFailure = lookup
   }
 
   // 2. Otherwise treat `target` as a worktree slug placed under `worktrees.root`
@@ -1310,7 +1380,13 @@ async function resolveWorktreeTarget(
     return null
   }
 
-  // 3. Neither a path nor a known slug — say where we looked and how to recover.
+  // 3. Neither a path nor a known slug — say why if resolving the repo failed,
+  //    otherwise list where we looked and how to recover.
+  const failure = pathFailure ?? lookup.failure
+  if (failure) {
+    process.stderr.write(`${repoRootErrorMessage(`agentproto worktree ${cmdName}`, failure)}\n`)
+    return null
+  }
   const where =
     lookup.searched.length > 0
       ? `  Looked for a path at ${asPath}, and a worktree slug under:\n` +
@@ -1553,11 +1629,12 @@ async function runGc(args: readonly string[]): Promise<number> {
     activeMinutes = parsed
   }
 
-  const repoRoot = repoRootOf(resolve(values.repo ?? process.cwd()))
-  if (!repoRoot) {
-    process.stderr.write("agentproto worktree gc: not inside a git repository.\n")
+  const lookup = repoRootFailure(resolve(values.repo ?? process.cwd()))
+  if (lookup.root === undefined) {
+    process.stderr.write(`${repoRootErrorMessage("agentproto worktree gc", lookup)}\n`)
     return 2
   }
+  const repoRoot = lookup.root
 
   const [forge, defaultBranch, worktreesRoot, live] = await Promise.all([
     createWarningForgeClient(repoRoot),
