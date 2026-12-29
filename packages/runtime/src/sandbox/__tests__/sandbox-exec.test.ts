@@ -448,7 +448,7 @@ describe("sandbox_exec envProfiles", () => {
       { ...deps, resolveSandboxProvider: resolverFor(handle) },
     )
 
-    expect(deps.read).toHaveBeenCalledWith({ path: "slot/opencode-zen" })
+    expect(deps.read).toHaveBeenCalledWith({ path: "slot/opencode-zen", sharedFallback: true })
     expect(procured.exec).toHaveBeenCalledWith(
       expect.objectContaining({ command: "opencode run", env: { PLAIN: "1", OPENCODE_API_KEY: SECRET } }),
     )
