@@ -27,6 +27,8 @@ import {
   describeSpawnFailure,
   ensureSpawnHelperExecutable,
   spawnHelperCandidates,
+  wrapNodePtyProcess,
+  type NodePtyProcess,
 } from "../util/pty-factory.js"
 
 const isRoot = typeof process.getuid === "function" && process.getuid() === 0
@@ -154,5 +156,125 @@ describe("describeSpawnFailure", () => {
     expect(msg).toContain("/bin/cat")
     expect(msg).toContain("posix_spawnp failed.")
     expect(msg).not.toContain("chmod +x")
+  })
+})
+
+type ExitEvent = { exitCode: number; signal?: number }
+
+function fakeNodePty(opts: { rejectSignals?: boolean; failKill?: Error } = {}) {
+  const killCalls: Array<string | undefined> = []
+  const exitHandlers: Array<(evt: ExitEvent) => void> = []
+  let failKill = opts.failKill
+  const pty: NodePtyProcess = {
+    pid: 4242,
+    write() {},
+    resize() {},
+    kill(signal?: string) {
+      killCalls.push(signal)
+      if (opts.rejectSignals && signal) throw new Error("Signals not supported on windows.")
+      if (failKill) {
+        const err = failKill
+        failKill = undefined
+        throw err
+      }
+    },
+    onData() {},
+    onExit(handler) {
+      exitHandlers.push(handler)
+    },
+  }
+  return {
+    pty,
+    killCalls,
+    emitExit(evt: ExitEvent = { exitCode: 0, signal: 0 }) {
+      for (const handler of [...exitHandlers]) handler(evt)
+    },
+  }
+}
+
+describe("wrapNodePtyProcess", () => {
+  it("on Windows, stops without a signal so node-pty closes the ConPTY", () => {
+    const fake = fakeNodePty({ rejectSignals: true })
+    const proc = wrapNodePtyProcess(fake.pty, { platform: "win32", log: () => {} })
+
+    expect(() => proc.kill("SIGTERM")).not.toThrow()
+    expect(fake.killCalls).toEqual([undefined])
+  })
+
+  it("on Windows, releases the console when the process exits normally", () => {
+    const fake = fakeNodePty({ rejectSignals: true })
+    const logs: string[] = []
+    const proc = wrapNodePtyProcess(fake.pty, { platform: "win32", log: m => logs.push(m) })
+    const exits: ExitEvent[] = []
+    proc.onExit(evt => exits.push(evt))
+
+    fake.emitExit({ exitCode: 0, signal: 0 })
+
+    expect(fake.killCalls).toEqual([undefined])
+    expect(exits).toEqual([{ exitCode: 0, signal: 0 }])
+    expect(logs).toEqual([])
+  })
+
+  it("on Windows, a double stop calls the native kill only once", () => {
+    const fake = fakeNodePty()
+    const proc = wrapNodePtyProcess(fake.pty, { platform: "win32", log: () => {} })
+
+    proc.kill("SIGTERM")
+    proc.kill("SIGKILL")
+    proc.kill()
+    fake.emitExit()
+
+    expect(fake.killCalls).toEqual([undefined])
+  })
+
+  it("on Windows, stopping after a normal exit is a no-op", () => {
+    const fake = fakeNodePty()
+    const proc = wrapNodePtyProcess(fake.pty, { platform: "win32", log: () => {} })
+
+    fake.emitExit()
+    proc.kill("SIGTERM")
+    proc.kill()
+
+    expect(fake.killCalls).toEqual([undefined])
+  })
+
+  it("on Windows, reports an exit-time stop failure instead of swallowing it", () => {
+    const fake = fakeNodePty({ failKill: new Error("ConPTY close failed") })
+    const logs: string[] = []
+    const proc = wrapNodePtyProcess(fake.pty, { platform: "win32", log: m => logs.push(m) })
+    const exits: ExitEvent[] = []
+    proc.onExit(evt => exits.push(evt))
+
+    fake.emitExit()
+
+    expect(fake.killCalls).toEqual([undefined])
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toContain("ConPTY close failed")
+    expect(exits).toHaveLength(1)
+  })
+
+  it("propagates an explicit stop failure", () => {
+    const fake = fakeNodePty({ failKill: new Error("kill failed") })
+    const proc = wrapNodePtyProcess(fake.pty, { platform: "win32", log: () => {} })
+
+    expect(() => proc.kill()).toThrow("kill failed")
+  })
+
+  it("keeps Linux and macOS signal forwarding and exit behavior unchanged", () => {
+    for (const platform of ["linux", "darwin"] as const) {
+      const fake = fakeNodePty()
+      const logs: string[] = []
+      const proc = wrapNodePtyProcess(fake.pty, { platform, log: m => logs.push(m) })
+      const exits: ExitEvent[] = []
+      proc.onExit(evt => exits.push(evt))
+
+      proc.kill("SIGTERM")
+      proc.kill("SIGKILL")
+      fake.emitExit({ exitCode: 0, signal: 0 })
+
+      expect(fake.killCalls).toEqual(["SIGTERM", "SIGKILL"])
+      expect(exits).toEqual([{ exitCode: 0, signal: 0 }])
+      expect(logs).toEqual([])
+    }
   })
 })

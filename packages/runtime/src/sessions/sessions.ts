@@ -10098,8 +10098,8 @@ export function createSessionsRegistry(opts?: {
       if (rt.pty) {
         try {
           rt.pty.kill(signal)
-        } catch {
-          // pty already gone — fall through
+        } catch (err) {
+          console.warn(`[sessions] ${rt.desc.id}: pty.kill(${signal}) failed: ${err instanceof Error ? err.message : String(err)}`)
         }
         void terminalTranscriptWriter.close(rt.desc.id)
       }
@@ -11597,8 +11597,8 @@ export function createSessionsRegistry(opts?: {
         if (rt.pty) {
           try {
             rt.pty.kill("SIGTERM")
-          } catch {
-            // already exited
+          } catch (err) {
+            console.warn(`[sessions] ${rt.desc.id}: pty.kill(SIGTERM) during shutdown failed: ${err instanceof Error ? err.message : String(err)}`)
           }
         }
         sweeper.killChildAndCollect(rt, "SIGTERM")
