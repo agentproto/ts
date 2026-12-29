@@ -45,6 +45,33 @@ describe("host mode", () => {
     expect(result).toEqual({ a: 1 })
   })
 
+  it("opens the envelope the daemon's app tool route puts around a tool's own result", async () => {
+    const inner = { content: [{ type: "text", text: '{"appRunId":"run_1"}' }] }
+    stubHost({
+      callTool: () => Promise.resolve({ content: [{ type: "text", text: JSON.stringify(inner) }] }),
+    })
+    const conn = await connectMcpApp()
+    expect(await conn.callTool<{ appRunId: string }>("app_run")).toEqual({ appRunId: "run_1" })
+  })
+
+  it("rejects when the inner envelope is the error", async () => {
+    const inner = { isError: true, content: [{ type: "text", text: "no such app" }] }
+    stubHost({
+      callTool: () => Promise.resolve({ content: [{ type: "text", text: JSON.stringify(inner) }] }),
+    })
+    const conn = await connectMcpApp()
+    await expect(conn.callTool("app_run")).rejects.toMatchObject({ name: "McpToolError" })
+  })
+
+  it("leaves data that merely has a content field alone", async () => {
+    const data = { content: [{ kind: "note" }], count: 1 }
+    stubHost({
+      callTool: () => Promise.resolve({ content: [{ type: "text", text: JSON.stringify(data) }] }),
+    })
+    const conn = await connectMcpApp()
+    expect(await conn.callTool("get-note")).toEqual(data)
+  })
+
   it("falls back to the raw text when the text content isn't JSON", async () => {
     stubHost({
       callTool: () => Promise.resolve({ content: [{ type: "text", text: "plain text" }] }),

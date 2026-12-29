@@ -383,6 +383,11 @@ export function daemonInstallNotice(mcpUrl: string): string {
   )
 }
 
+/** Where an installed app's page is served: the origin of the daemon's MCP address, then `/apps/<id>/ui/`. Exported for tests. */
+export function appAddress(mcpUrl: string, appId: string): string {
+  return `${new URL(mcpUrl).origin}/apps/${encodeURIComponent(appId)}/ui/`
+}
+
 /** `agentproto app install <appDir>` — register the app's id→dir mapping. */
 export async function runAppInstall(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -555,11 +560,24 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     // 18790), never by HOME: a second home that sets no port reaches the default
     // daemon, which writes to ITS own registry. Say which one is answering.
     if (homeLooksIsolated()) process.stderr.write(daemonInstallNotice(await resolveDaemonMcpUrl()))
-    return callDaemonAppTool("install", "app_install", {
-      dir: appDir,
-      ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
-      ...(repoint ? { repoint: true } : {}),
-    })
+    const mcpUrl = await resolveDaemonMcpUrl()
+    return callDaemonAppTool(
+      "install",
+      "app_install",
+      {
+        dir: appDir,
+        ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
+        ...(repoint ? { repoint: true } : {}),
+      },
+      (text) => {
+        try {
+          const id = (JSON.parse(text) as { appId?: unknown }).appId
+          return typeof id === "string" ? `open: ${appAddress(mcpUrl, id)}\n` : ""
+        } catch {
+          return ""
+        }
+      },
+    )
   }
 
   const { installAppDirOffline } = await import("@agentproto/runtime/app-install-offline")
@@ -575,7 +593,8 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
   }
   process.stdout.write(
     `agentproto: registered app '${result.record.appId}' -> ${appDir} (daemon not running; restart or start it to pick this up)\n` +
-      `  data dir: ${result.record.dataDir}\n`,
+      `  data dir: ${result.record.dataDir}\n` +
+      `  open (once the daemon runs): ${appAddress(await resolveDaemonMcpUrl(), result.record.appId)}\n`,
   )
   return 0
 }
@@ -792,6 +811,8 @@ async function callDaemonAppTool(
   verb: string,
   tool: string,
   args: Record<string, unknown>,
+  /** Extra line(s) to print after a successful answer, from the answer's text. */
+  after?: (text: string) => string,
 ): Promise<number> {
   let text: string | undefined
   let isError = false
@@ -824,6 +845,7 @@ async function callDaemonAppTool(
     return 1
   }
   process.stdout.write((text ?? "{}") + "\n")
+  if (after !== undefined && text !== undefined) process.stdout.write(after(text))
   return 0
 }
 

@@ -12,8 +12,8 @@ export const standaloneTools: Readonly<Record<string, StandaloneToolHandler>> = 
     appRunId: "standalone-run",
     sessions: [{ sessionId: "standalone-session" }],
   }),
-  agent_output: () => ({
-    lines: ["(standalone mock) start the daemon and open this app from it to get a real reply"],
+  session_recap: () => ({
+    lastOutputText: "(standalone mock) open this app from the daemon to get a real reply",
   }),
   app_status: () => ({
     sessions: [{ activity: { state: "succeeded" } }],

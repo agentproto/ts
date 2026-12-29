@@ -75,3 +75,13 @@ describe("daemonInstallNotice", () => {
     expect(homeLooksIsolated({ HOME: "/home/a", AGENTPROTO_HOME: " " }, "/home/a")).toBe(false)
   })
 })
+
+describe("app address", () => {
+  it("is the daemon origin plus the app's page, whatever path the MCP address has", async () => {
+    const { appAddress } = await import("../commands/app.js")
+    expect(appAddress("http://127.0.0.1:18790/mcp", "my-tool")).toBe("http://127.0.0.1:18790/apps/my-tool/ui/")
+    expect(appAddress("http://127.0.0.1:19001/mcp", "@acme/widgets")).toBe(
+      "http://127.0.0.1:19001/apps/%40acme%2Fwidgets/ui/",
+    )
+  })
+})

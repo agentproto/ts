@@ -22,7 +22,7 @@ ui:
     - app_data_read
     - app_data_write
     - app_data_list
-    - agent_output
+    - session_recap
 ---
 
 __APP_NAME__ — scaffolded by create-agentproto-app. Edit this file, the

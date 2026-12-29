@@ -289,11 +289,25 @@ function unwrapEnvelope<TResult>(
       // payload, never data.
       const marker = parseTruncatedMarker(parsed)
       if (marker) throw new McpResultTruncatedError(toolName, mode, marker)
+      // The daemon's app tool route wraps a daemon tool's own MCP result a
+      // second time (`textResult(result)`), so the text of a page's answer is
+      // itself an envelope: open it too. Only a text block counts as an
+      // envelope, so data that merely has a `content` field is left alone.
+      if (isTextEnvelope(parsed)) return unwrapEnvelope<TResult>(parsed, toolName, mode)
       return parsed as TResult
     }
   }
 
   return {} as TResult
+}
+
+/** An MCP tool result: `content` is a list whose first block is a text block. */
+function isTextEnvelope(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false
+  const content = (value as Record<string, unknown>).content
+  if (!Array.isArray(content) || content.length === 0) return false
+  const first = content[0] as Record<string, unknown> | undefined
+  return typeof first === "object" && first !== null && first.type === "text" && typeof first.text === "string"
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
