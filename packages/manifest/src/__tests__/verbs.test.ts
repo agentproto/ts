@@ -181,6 +181,33 @@ describe("createVerbs — resolve (inline | ref | file)", () => {
     ).rejects.not.toThrow(/undefined/)
   })
 
+  it("a name-keyed doctype asks for its own identity field, not id", async () => {
+    const namedSpec: DoctypeSpec<{ name?: string; description?: string }, { name: string; description: string }> = {
+      name: "namedthing",
+      aip: 998,
+      identityField: "name",
+      schemaLiteral: "agentproto/namedthing/v1",
+      pathOf: (h) => `${h.name}/NAMED.md`,
+      define: (params) => {
+        if (typeof params.name !== "string" || params.name === "") {
+          throw new Error("defineNamedThing: invalid id 'undefined'")
+        }
+        return { name: params.name, description: params.description ?? "" }
+      },
+      parse: (source) => {
+        const parsed = matter(source)
+        return {
+          frontmatter: parsed.data as Record<string, unknown>,
+          body: parsed.content,
+        }
+      },
+    }
+    const namedVerbs = createVerbs(namedSpec)
+    await expect(namedVerbs.resolve({ inline: { description: "No name" } })).rejects.toThrow(
+      /inline block is missing a valid "name" field.*Pass \{ inline: \{ name: "my-namedthing"/,
+    )
+  })
+
   it("ref without a resolver explains the alternatives and names the ref", async () => {
     const failure = verbs.resolve({ ref: "@acme/runners/python-3.12" })
     await expect(failure).rejects.toThrow(/cannot resolve \{ ref: "@acme\/runners\/python-3\.12" \}/)

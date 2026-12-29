@@ -28,6 +28,7 @@ import {
   type TaskVerifySupervisor,
   type TaskWriteResult,
 } from "../orchestration/task-ledger.js"
+import { invalidTransitionMessage } from "../orchestration/task-ledger-types.js"
 import type { GateSpec } from "../orchestration/supervisor.js"
 
 // ── Fixtures ──────────────────────────────────────────────────────────
@@ -343,6 +344,8 @@ describe("state machine", () => {
     expect(message).toContain("allowed from pending: in_progress, cancelled")
     expect(message).toContain("task_claim")
     expect(message).toContain("in_progress")
+    const pendingMessage = invalidTransitionMessage("pending", "pending", ["in_progress", "cancelled"])
+    expect(pendingMessage).not.toContain("task_claim")
   })
 
   it("in_progress → failed closes the task", () => {

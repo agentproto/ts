@@ -502,17 +502,13 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
         .array(z.string())
         .optional()
         .describe(
-          "Event type globs; defaults to the provider's defaults. A `session:` subject accepts only " +
-            "`session.turn.ended`, `session.awaiting_input` and `session.exited` — any other value is " +
-            "refused with `unknown_types`. A `github:` subject accepts `github.<event>.<action>` names " +
-            "documented for the provider (for example `github.pull_request.closed`, " +
-            "`github.check_suite.completed`); an unknown type is refused and nothing is created.",
+          "Type globs; defaults per provider. session: only session.turn.ended, session.awaiting_input, session.exited (else unknown_types). github: github.<event>.<action>.",
         ),
       urgency: urgencyField.optional().describe("Inbox delivery urgency. Default \"next-turn\"."),
       until: untilField.optional().describe("Lifetime. Default \"subject_terminal\" (prUrl / session subject), else \"never\"."),
       batchMs: z.number().int().min(0).optional().describe("Coalesce a burst into ONE message after this many ms. Default 0."),
       provider: z.string().optional().describe("Backend: local-gh | webhook | agentpush | session. Defaults by subject/readiness."),
-      expiresAt: z.string().optional().describe("ISO expiry; defaults to 7 days for session targets. An update that omits it keeps the existing expiry."),
+      expiresAt: z.string().optional().describe("ISO expiry; default 7 days for session targets; omitted on update keeps it."),
     },
     async (input: SentinelWatchInput) => {
       const result = await createSentinelWatch(

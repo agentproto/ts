@@ -294,4 +294,16 @@ describe("skill_get", () => {
 
     await close()
   })
+
+  it("gives the same visible-skills hint for a malformed skill name", async () => {
+    await importSkillWithAnnex("ap-open")
+    const { client, close } = await open()
+    const result = await client.callTool({ name: "skill_get", arguments: { name: "skill://ap-open/SKILL.md" } })
+    expect((result as { isError?: boolean }).isError).toBe(true)
+    const text = (result as { content: Array<{ text: string }> }).content[0]!.text
+    expect(text).toContain("unknown skill")
+    expect(text).toContain("Skills visible here: ap-open")
+    expect(text).toContain("skill_imported_list")
+    await close()
+  })
 })

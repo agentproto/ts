@@ -46,6 +46,8 @@ export interface DoctypeSpec<
   name: string
   /** AIP number — surfaces in error messages for provenance. */
   aip: number
+  /** Field that carries the doctype identity in params/frontmatter. Default "id"; name-keyed doctypes (skill, role) set "name". */
+  identityField?: "id" | "slug" | "name"
   /** Frontmatter `schema:` literal (e.g. "agentproto/tool/v1"). */
   schemaLiteral: string
   /**
@@ -280,26 +282,19 @@ export function createVerbs<
         )
       }
       const record = inline as Record<string, unknown>
-      const hasIdentity = ["id", "slug", "name"].some((key) => {
-        const value = record[key]
-        return typeof value === "string" && value.trim() !== ""
-      })
-      if (!hasIdentity) {
-        throw new Error(
-          `${spec.name}.resolve (AIP-${spec.aip}): the inline block is missing a valid "id" field. ` +
-            `Pass { inline: { id: "my-${spec.name}", ... } } with the ${spec.name} fields.`,
+      const identityField = spec.identityField ?? "id"
+      const missingIdentity = () =>
+        new Error(
+          `${spec.name}.resolve (AIP-${spec.aip}): the inline block is missing a valid "${identityField}" field. ` +
+            `Pass { inline: { ${identityField}: "my-${spec.name}", ... } } with the ${spec.name} fields.`,
         )
-      }
+      const value = record[identityField]
+      if (typeof value !== "string" || value.trim() === "") throw missingIdentity()
       try {
         return spec.define(block.inline)
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        if (/invalid id 'undefined'/.test(message)) {
-          throw new Error(
-            `${spec.name}.resolve (AIP-${spec.aip}): the inline block is missing a valid "id" field. ` +
-              `Pass { inline: { id: "my-${spec.name}", ... } } with the ${spec.name} fields.`,
-          )
-        }
+        if (/invalid id 'undefined'/.test(message)) throw missingIdentity()
         throw err
       }
     }

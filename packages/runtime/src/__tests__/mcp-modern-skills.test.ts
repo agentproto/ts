@@ -346,6 +346,28 @@ describe("skills catalog (unit)", () => {
     }
   })
 
+  it("keeps registering skills without failing the request when the registry is unreadable", async () => {
+    work = await mkdtemp(join(tmpdir(), "mcp-skills-unit-"))
+    try {
+      await writeFile(join(work, "r.json"), "{not valid json")
+      const server = new McpServer({ name: "broken-skills", version: "0" })
+      await expect(registerServedSkills(server, paths())).resolves.toBeDefined()
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      await server.connect(serverTransport)
+      const client = new Client({ name: "broken-skills-client", version: "0" })
+      await client.connect(clientTransport)
+      try {
+        const caps = client.getServerCapabilities() as { extensions?: Record<string, unknown> } | undefined
+        expect(caps?.extensions?.[EXT]).toEqual({})
+      } finally {
+        await client.close()
+        await server.close()
+      }
+    } finally {
+      await cleanup()
+    }
+  })
+
   it("announces the extension and the skill-file template when a skill is present", async () => {
     await setup(["open"])
     try {

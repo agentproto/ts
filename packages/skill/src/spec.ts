@@ -14,6 +14,7 @@ import type { SkillDefinition, SkillHandle } from "./types.js"
 export const skillSpec: DoctypeSpec<SkillDefinition, SkillHandle> = {
   name: "skill",
   aip: 3,
+  identityField: "name",
   schemaLiteral: "skill/v1",
   pathOf: (h) => `skills/${h.name}/SKILL.md`,
   define: defineSkill,

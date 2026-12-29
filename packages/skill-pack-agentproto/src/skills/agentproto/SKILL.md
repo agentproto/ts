@@ -51,11 +51,11 @@ commands, cron, task boards, completion policies, apps, and workflows.
 The skills named in the routing table and the index below are the other cards
 of the `agentproto-plugin` pack. They exist only where that whole pack is
 installed: if opening one answers "unknown skill" or "not found", install the
-family with `agentproto install skill/agentproto-pack --pack agentproto-plugin`
-(or check `agentproto install skill/agentproto-pack --list`). Until then use
-the daemon's own tools directly — `tool_search` finds a tool, `tool_help`
-documents it, and `list_tunnel_adapters` / `skill_imported_list` show what is
-present — instead of retrying a missing skill.
+family with `agentproto install skill/agentproto-pack` (or check
+`agentproto install skill/agentproto-pack --list`). Until then use the
+daemon's own tools directly — `tool_search` finds a tool, `tool_help` documents
+it, and `list_tunnel_adapters` / `skill_imported_list` show what is present —
+instead of retrying a missing skill.
 
 ## Routing table: goal → where to go
 
