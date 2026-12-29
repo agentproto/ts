@@ -854,19 +854,20 @@ async function ensureDaemonHealthy(
   const daemonReadyTimeoutMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
   const pollIntervalMs = config.pollIntervalMs ?? POLL_INTERVAL_MS
 
+  const read = await readDaemonAuthToken(sandbox)
+  if (read.status === "error") {
+    // Read the token BEFORE any restartDaemon pkill: a transient read failure
+    // must never leave the box without a daemon or overwrite a token we could
+    // not read.
+    throw new Error(`@agentproto/sandbox-e2b: could not read the daemon auth token (${read.message}); daemon left untouched`)
+  }
   if (config.restartDaemon) {
     // A template autostart would keep serving the CLI it was baked with; stop
     // it so the daemon started below runs what the setup commands install.
     await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
   }
   let alreadyUp = config.restartDaemon ? false : await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
-  const read = await readDaemonAuthToken(sandbox)
   let token: string | undefined
-  if (read.status === "error") {
-    // A transient read failure must never kill a healthy daemon or overwrite
-    // a token we could not read.
-    throw new Error(`@agentproto/sandbox-e2b: could not read the daemon auth token (${read.message}); daemon left untouched`)
-  }
   if (read.status === "found") token = read.token
   if (alreadyUp) {
     if (read.status === "missing") {
@@ -897,8 +898,8 @@ async function ensureDaemonHealthy(
         // Unproven gate (5xx, timeout, missing status): never reuse the token
         // as if it were verified and never kill the daemon.
         if (behavior.reattach) {
-          behavior.log?.("@agentproto/sandbox-e2b: could not verify the daemon auth gate during reattach; leaving it running")
-          token = undefined
+          behavior.log?.("@agentproto/sandbox-e2b: could not verify the daemon auth gate during reattach; leaving it running with the stored token")
+          token = read.token
         } else {
           throw new Error("@agentproto/sandbox-e2b: could not verify the daemon auth gate; daemon left untouched")
         }

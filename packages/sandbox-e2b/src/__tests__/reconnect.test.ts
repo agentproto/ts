@@ -531,6 +531,54 @@ describe("e2bSandboxProvider.connect", () => {
     expect(sandbox.kill).not.toHaveBeenCalled()
   })
 
+  it("reattach plus a 502 on the gate probe still returns the stored token", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => "stored-token"),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (String(url).endsWith("/sessions")) return { ok: false, status: 502 }
+      return { ok: true, status: 200 }
+    })
+    const log = vi.fn()
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, {
+      env: {},
+      reattach: true,
+      log,
+    })
+    expect(booted.token).toBe("stored-token")
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("leaving it running"))
+  })
+
+  it("restartDaemon reads the token before pkill so a read failure leaves the daemon running", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => {
+          throw Object.assign(new Error("timeout"), { name: "TimeoutError" })
+        }),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(okFetch)
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(
+      e2bSandboxProvider.connect!(
+        "sbx_abc",
+        { provider: "e2b", config: { restartDaemon: true } },
+        { env: {} },
+      ),
+    ).rejects.toThrow(/could not read the daemon auth token/)
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+  })
+
   it("a 5xx on the authenticated gate probe is unknown, not ok", async () => {
     const sandbox = fakeSandbox({
       files: {
