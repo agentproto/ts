@@ -310,9 +310,9 @@ import {
   buildAppServiceEnsurer,
   createAppDataAvailabilitySweep,
   registerAppTools,
-  reensureInstalledAppServicesOnBoot,
   performInstall,
 } from "./apps/tools.js"
+import { reensureInstalledAppServicesOnBoot } from "./apps/reconcile-boot.js"
 import { createAppServiceStore, type AppServiceStore } from "./apps/services.js"
 import { appDataDir, auditAppDataAvailability, registerAppDataTools } from "./apps/data.js"
 import { registerAppDataRelocateTools } from "./apps/data-relocate.js"

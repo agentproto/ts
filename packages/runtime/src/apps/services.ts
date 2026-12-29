@@ -520,10 +520,13 @@ export async function removeAppServiceOwners(deps: {
   store: AppServiceStore
   appId: string
   killOwner: (owner: AppServiceOwner) => void | Promise<void>
+  /** Check that boot cleanup still applies after waiting for the per-app lock. */
+  shouldRemove?: () => boolean
   /** AIP-53 Exposure rule 7: every tunnel of the app is deleted too. */
   exposer?: AppServiceExposer
 }): Promise<string[]> {
   return withAppServiceLock(deps.appId, async () => {
+    if (deps.shouldRemove?.() === false) return []
     const owners = deps.store.listForApp(deps.appId)
     const removed: string[] = []
     for (const owner of owners) {

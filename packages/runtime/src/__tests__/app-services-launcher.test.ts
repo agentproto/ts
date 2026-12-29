@@ -21,7 +21,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
-import { registerAppTools, reensureInstalledAppServicesOnBoot } from "../apps/tools.js"
+import { registerAppTools } from "../apps/tools.js"
+import { reensureInstalledAppServicesOnBoot } from "../apps/reconcile-boot.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { initDataRoot } from "../apps/data-markers.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
@@ -227,6 +228,27 @@ describe("service-owner launcher via app_install", () => {
     )
     expect(uninstalled.services).toEqual(["web"])
     expect(serviceStore.listForApp(APP_ID)).toEqual([])
+  })
+
+  it.each(["app_install", "app_resync"])("%s stops owners when the manifest drops every service", async name => {
+    await buildServiceApp(dir, [{ name: "web", entry: "node server.js" }])
+    const spawnServiceOwner = vi.fn(async () => ({ ok: true as const, sessionId: "owner_sess_web" }))
+    const killServiceOwner = vi.fn()
+    const { client, serviceStore } = await setup({ spawnServiceOwner, killServiceOwner })
+    expect(isError(await client.callTool({ name: "app_install", arguments: { dir } }))).toBe(false)
+    const [owner] = serviceStore.listForApp(APP_ID)
+    expect(owner).toBeDefined()
+
+    const manifest = join(dir, ".agentproto", "APP.md")
+    const parsed = matter(await readFile(manifest, "utf8"))
+    delete parsed.data.services
+    await writeFile(manifest, matter.stringify(parsed.content, parsed.data))
+    const args = name === "app_install" ? { dir } : { appId: APP_ID }
+    const result = await client.callTool({ name, arguments: args })
+    expect(isError(result), JSON.stringify(result)).toBe(false)
+    expect(killServiceOwner).toHaveBeenCalledExactlyOnceWith(owner)
+    expect(serviceStore.listForApp(APP_ID)).toEqual([])
+    expect(spawnServiceOwner).toHaveBeenCalledTimes(1)
   })
 
   it("is a no-op for an app that declares no services", async () => {

@@ -443,6 +443,10 @@ export interface AppRegistry {
   listRepairs(): AppRegistryRepair[]
   getApp(appId: string): InstalledApp | undefined
   listApps(): InstalledApp[]
+  /** Result of loading the persisted app IDs at startup. */
+  readonly loadStatus: AppRegistryLoadStatus
+  /** Includes records held back or dropped during normalization. */
+  hasAppRecord(appId: string): boolean
   /** Remove an installed-app record. Returns the removed record, or
    *  undefined if no app with that id was installed. Callers (app_uninstall)
    *  are responsible for checking there's no applied mount / running run
@@ -550,24 +554,28 @@ export function normalizeInstalledApp(
   return { app: out as unknown as InstalledApp, problems }
 }
 
-function loadState(persistPath: string): AppRegistryState {
+type AppRegistryLoadStatus = "parsed" | "missing" | "unreadable"
+
+function loadState(persistPath: string): { status: AppRegistryLoadStatus; state: AppRegistryState } {
   const empty: AppRegistryState = { apps: [], runs: [], applied: [] }
-  if (!existsSync(persistPath)) return empty
-  let raw: string
   try {
-    raw = readFileSync(persistPath, "utf8")
-  } catch {
-    return empty
-  }
-  try {
-    const parsed = JSON.parse(raw) as Partial<AppRegistryState>
+    const parsed = JSON.parse(readFileSync(persistPath, "utf8")) as Partial<AppRegistryState>
+    const apps = Array.isArray(parsed.apps) ? parsed.apps : []
+    // Absence is authoritative only if the file names its full set of app
+    // IDs. Repairable record fields (such as dir) are checked separately.
+    const allAppIdsKnown = Array.isArray(parsed.apps) && apps.every(app =>
+      app != null && typeof app.appId === "string" && app.appId.length > 0,
+    )
     return {
-      apps: Array.isArray(parsed.apps) ? parsed.apps : [],
-      runs: Array.isArray(parsed.runs) ? parsed.runs.map(normalizeLegacyRunStatus) : [],
-      applied: Array.isArray(parsed.applied) ? parsed.applied : [],
+      status: allAppIdsKnown ? "parsed" : "unreadable",
+      state: {
+        apps,
+        runs: Array.isArray(parsed.runs) ? parsed.runs.map(normalizeLegacyRunStatus) : [],
+        applied: Array.isArray(parsed.applied) ? parsed.applied : [],
+      },
     }
-  } catch {
-    return empty
+  } catch (err) {
+    return { status: (err as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable", state: empty }
   }
 }
 
@@ -596,9 +604,8 @@ export function createAppRegistry(opts?: {
 }): AppRegistry {
   const persistPath = opts?.persistPath ?? DEFAULT_PERSIST_PATH()
   const shouldPersist = opts?.persist ?? opts?.persistPath !== undefined
-  const state: AppRegistryState = shouldPersist
-    ? loadState(persistPath)
-    : { apps: [], runs: [], applied: [] }
+  const loaded = shouldPersist ? loadState(persistPath) : undefined
+  const state: AppRegistryState = loaded?.state ?? { apps: [], runs: [], applied: [] }
   // Only a persisting registry owns an on-disk state root; a test registry
   // leaves `stateDir` unset so its ledgers stay under the app's dataDir.
   const stateRoot = opts?.stateRoot ?? (shouldPersist ? join(dirname(persistPath), APP_STATE_ROOT_SUBDIR) : undefined)
@@ -609,15 +616,18 @@ export function createAppRegistry(opts?: {
   // loaded: the panel is the one thing served under that id, an old name of the id included. The record stays in the file as it is, untouched.
   const reservedIds = new Set(OWN_ORIGIN_PANEL_APPS.map(canonicalAppId))
   const heldBack: unknown[] = []
+  const unavailableAppIds = new Set<string>()
   for (const rawApp of state.apps as unknown[]) {
     const rawId = typeof rawApp === "object" && rawApp !== null ? (rawApp as Record<string, unknown>)["appId"] : undefined
     if (typeof rawId === "string" && reservedIds.has(canonicalAppId(rawId))) {
       heldBack.push(rawApp)
+      unavailableAppIds.add(rawId)
       console.warn(`[apps] the installed app "${rawId}" uses the id of a built-in panel; the panel is served under that id and the installed app is not loaded (its record and files are left as they are)`)
       continue
     }
     const { app, problems } = normalizeInstalledApp(rawApp)
     if (app === null) {
+      if (typeof rawId === "string") unavailableAppIds.add(rawId)
       const rec = typeof rawApp === "object" && rawApp !== null ? (rawApp as Record<string, unknown>) : {}
       issues.push({
         kind: "dropped",
@@ -782,6 +792,7 @@ export function createAppRegistry(opts?: {
       }
       if (idx === -1) state.apps.push(record)
       else state.apps[idx] = record
+      unavailableAppIds.delete(record.appId)
       for (let i = issues.length - 1; i >= 0; i--) {
         if (issues[i]!.appId === input.appId) issues.splice(i, 1)
       }
@@ -805,6 +816,10 @@ export function createAppRegistry(opts?: {
     },
     listApps() {
       return [...state.apps]
+    },
+    loadStatus: loaded?.status ?? "missing",
+    hasAppRecord(appId) {
+      return unavailableAppIds.has(appId) || state.apps.some(app => app.appId === appId)
     },
     removeApp(appId) {
       const idx = state.apps.findIndex(a => a.appId === appId)
