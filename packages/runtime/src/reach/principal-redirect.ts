@@ -13,7 +13,7 @@
  * the owner behind the principal's back.
  */
 
-import { createSessionMessage } from "../messaging/session-message.js"
+import { createSessionMessage, sanitizeLabel } from "../messaging/session-message.js"
 import { isLiveRecipient } from "../messaging/message-tools.js"
 import type { SessionsRegistry } from "../sessions/sessions.js"
 import type { ReachTellInput } from "./tell.js"
@@ -27,7 +27,7 @@ export type TellRedirect = (input: ReachTellInput) => Promise<TellRedirectOutcom
 
 export interface PrincipalRedirectOptions {
   /** `reach.tells.principal`, read at send time. */
-  principal: () => Promise<string | undefined> | string | undefined
+  principal: () => Promise<string | undefined | { error: string }> | string | undefined | { error: string }
   registry: Pick<SessionsRegistry, "get" | "list" | "sendMessage">
 }
 
@@ -50,7 +50,9 @@ export function resolvePrincipal(
 }
 
 export function renderRedirectedTell(input: ReachTellInput): string {
-  const who = input.source.label ?? input.source.sessionId ?? "a session"
+  // The session id is the verified caller; the label is display only and can be set by the caller.
+  const id = input.source.sessionId ?? "unknown"
+  const who = `session ${id}${input.source.label ? ` (self-reported label: ${sanitizeLabel(input.source.label) ?? "none"})` : ""}`
   const links = (input.links ?? []).map(l => `${l.label ?? l.url}: ${l.url}`)
   return [
     `Tell for the owner, sent by ${who} through reach_send and handed to you instead of the owner. ` +
@@ -63,10 +65,13 @@ export function renderRedirectedTell(input: ReachTellInput): string {
 
 export function createPrincipalRedirect(opts: PrincipalRedirectOptions): TellRedirect {
   return async input => {
-    const address = (await opts.principal())?.trim()
-    if (!address) return undefined
     const caller = input.source.sessionId
     if (!caller) return undefined
+    const configured = await Promise.resolve().then(() => opts.principal()).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }))
+    if (configured === undefined) return undefined
+    if (typeof configured !== "string") return { redirected: false, reason: configured.error }
+    const address = configured.trim()
+    if (!address) return { redirected: false, reason: "reach.tells.principal is empty" }
     const target = resolvePrincipal(opts.registry, address)
     if ("reason" in target) {
       return { redirected: false, reason: target.reason }
@@ -75,10 +80,11 @@ export function createPrincipalRedirect(opts: PrincipalRedirectOptions): TellRed
     try {
       const msg = createSessionMessage({
         to: target.id,
-        from: { relation: "system" },
+        from: { relation: "system", sessionId: caller, ...(input.source.label ? { label: input.source.label } : {}) },
         text: renderRedirectedTell(input),
         kind: "notice",
         urgency: "next-turn",
+        data: { reachTell: { fromSessionId: caller, dedupeKey: input.dedupeKey } },
       })
       await opts.registry.sendMessage(msg, { source: "reach-tell" })
       return { redirected: true, to: target.id, messageId: msg.id }

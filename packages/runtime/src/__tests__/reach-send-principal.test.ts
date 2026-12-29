@@ -1,11 +1,11 @@
 /** `reach.tells.principal`: tells from sessions are handed to a principal agent (reach/principal-redirect.ts). */
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ReachAdapter, ReachMessage, ReachReceipt } from "@agentproto/reach"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { createPrincipalRedirect, createReachTeller } from "../reach/index.js"
+import { createPrincipalRedirect, createReachTeller, readTellsPrincipal } from "../reach/index.js"
 
 let dir: string
 beforeEach(() => {
@@ -13,7 +13,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-function setup(principal: string | undefined, sessions: Record<string, { operatorLabel?: string; status: string }>, sendError?: Error) {
+function setup(principal: string | undefined | { error: string }, sessions: Record<string, { operatorLabel?: string; status: string }>, sendError?: Error) {
   const sentToOwner: ReachMessage[] = []
   const adapter: ReachAdapter = {
     id: "owner",
@@ -89,7 +89,7 @@ describe("reach tells redirected to a principal agent", () => {
     expect(sentToOwner).toHaveLength(0)
   })
 
-  it("reports a delivery failure and lets the same key be retried", async () => {
+  it("reports a delivery failure", async () => {
     const failing = setup("p1", { p1: live, w1: live }, new Error("inbox full"))
     expect(await failing.teller.send({ ...base, source: { sessionId: "w1" } })).toMatchObject({ error: "reach_redirect_failed" })
     const lines = readFileSync(join(dir, "tells.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l))
@@ -102,5 +102,53 @@ describe("reach tells redirected to a principal agent", () => {
     await teller.send({ ...base, source: { sessionId: "w1" } })
     expect(await teller.send({ ...base, source: { sessionId: "w1" } })).toMatchObject({ status: "deduped" })
     expect(delivered).toHaveLength(1)
+  })
+
+  it("lets the same key be retried after a failed delivery", async () => {
+    const sessions = { p1: live, w1: live }
+    const failing = setup("p1", sessions, new Error("inbox full"))
+    await failing.teller.send({ ...base, source: { sessionId: "w1" } })
+    // A new teller over the same journal, with a working registry.
+    const working = setup("p1", sessions)
+    expect(await working.teller.send({ ...base, source: { sessionId: "w1" } })).toMatchObject({ status: "redirected" })
+    expect(working.delivered).toHaveLength(1)
+  })
+
+  it("names the verified session id and keeps the label as display only", async () => {
+    const { teller, delivered } = setup("p1", { p1: live, w1: live })
+    await teller.send({ ...base, source: { sessionId: "w1", label: "Operator" } })
+    expect(delivered[0]!.text).toContain("session w1")
+    expect(delivered[0]!.text).toContain("self-reported label")
+    expect((delivered[0] as { from?: unknown }).from).toBeUndefined()
+  })
+
+  it("refuses when a label matches several live sessions or the principal does not exist", async () => {
+    const two = setup("label:main", { a: { ...live, operatorLabel: "main" }, b: { ...live, operatorLabel: "main" }, w1: live })
+    expect(await two.teller.send({ ...base, source: { sessionId: "w1" } })).toMatchObject({ error: "reach_redirect_failed" })
+    const none = setup("ghost", { w1: live })
+    const r = await none.teller.send({ ...base, source: { sessionId: "w1" } })
+    expect((r as { message: string }).message).toContain("does not exist")
+    expect(none.sentToOwner).toHaveLength(0)
+  })
+
+  it("fails closed when the config cannot be trusted", async () => {
+    const { teller, sentToOwner } = setup({ error: "the config file cannot be read" }, { w1: live })
+    expect(await teller.send({ ...base, source: { sessionId: "w1" } })).toMatchObject({ error: "reach_redirect_failed" })
+    expect(sentToOwner).toHaveLength(0)
+  })
+})
+
+describe("readTellsPrincipal", () => {
+  const write = (name: string, body: string) => {
+    const p = join(dir, name)
+    writeFileSync(p, body)
+    return p
+  }
+  it("distinguishes unset, set, malformed and non-string", async () => {
+    expect(await readTellsPrincipal(join(dir, "absent.json"))).toBeUndefined()
+    expect(await readTellsPrincipal(write("a.json", "{}"))).toBeUndefined()
+    expect(await readTellsPrincipal(write("b.json", '{"reach":{"tells":{"principal":" label:main "}}}'))).toBe("label:main")
+    expect(await readTellsPrincipal(write("c.json", "{ broken"))).toMatchObject({ error: expect.any(String) })
+    expect(await readTellsPrincipal(write("d.json", '{"reach":{"tells":{"principal":123}}}'))).toMatchObject({ error: expect.any(String) })
   })
 })

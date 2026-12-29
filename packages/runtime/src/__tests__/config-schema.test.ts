@@ -260,6 +260,14 @@ describe("secret and lockout classification", () => {
     expect(validateConfig({ approvals: { defaultTtlMs: -5 } }).ok).toBe(false)
   })
 
+  it("registers reach.tells.principal as a string key and rejects other shapes", () => {
+    expect(findConfigKey("reach.tells.principal")).toMatchObject({ path: "reach.tells.principal", writable: false })
+    expect(agentprotoConfigSchema.safeParse({ reach: { tells: { principal: "label:main" } } }).success).toBe(true)
+    for (const bad of [123, "", null]) {
+      expect(agentprotoConfigSchema.safeParse({ reach: { tells: { principal: bad } } }).success, JSON.stringify(bad)).toBe(false)
+    }
+  })
+
   it("registers reach.routes.* as a restart-applied, non-writable route whose webhook secret is redacted", () => {
     const entry = findConfigKey("reach.routes.owner")
     expect(entry).toMatchObject({ path: "reach.routes.*", apply: "restart", writable: false, secretFields: ["secret", "accessToken"] })

@@ -56,5 +56,6 @@ export {
   type ReachTellResult,
 } from "./tell.js"
 export type { TelegramReachBridge } from "./telegram-adapter.js"
+export { readTellsPrincipal } from "./tells-config.js"
 export { createPrincipalRedirect, type TellRedirect } from "./principal-redirect.js"
 export { registerReachTools, type RegisterReachToolsOptions } from "./tools.js"
