@@ -626,4 +626,39 @@ describe("gate address", () => {
       expect(w.prov.reservations.size).toBe(0)
     })
   })
+
+  describe("third review", () => {
+    it("a start that lands after the wait is swept with the authorization still valid, which is revoked only after", async () => {
+      const w = world()
+      let land!: () => void
+      const late = new Promise<void>(r => (land = r))
+      const a = createGateAddress({
+        ...w.opts,
+        buildProvider: undefined,
+        providerDeps: {
+          fetch: async (url, init) => {
+            if (init?.method === "PUT") await late // ignores its signal
+            return w.prov.fetch(url, init)
+          },
+          spawner: w.sp.spawner,
+          healthIntervalMs: 0,
+          publicDns: false,
+        },
+      })
+      const failed = a.open(target).catch(e => e)
+      await flush()
+      const closing = a.close("cancelled")
+      await flush()
+      await w.clock.run(21_000)
+      await closing
+      expect(w.revoked).toHaveLength(0) // still valid: the late start has not landed
+      land()
+      await failed
+      await flush()
+      expect(w.prov.reservations.size).toBe(0)
+      expect(w.revoked).toHaveLength(1)
+      const order = w.prov.requests.map(r => `${r.method} ${r.path}`)
+      expect(order.indexOf("DELETE /v1/authorizations/current")).toBeGreaterThan(order.lastIndexOf("PUT /v1/tunnels/phone-connect"))
+    })
+  })
 })

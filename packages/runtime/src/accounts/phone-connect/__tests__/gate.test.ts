@@ -181,6 +181,36 @@ describe("phone-connect door", () => {
     expect(await viaEdge(doorPort(sp, prov), new URL(o.publicUrl).host)).toBe(200)
   })
 
+  it("open, close, open, close leaves nothing open; an open during a slow close waits for it", async () => {
+    const { gate, prov, sp } = setup()
+    const first = gate.open().catch(e => e)
+    const c1 = gate.close("cancelled")
+    const second = gate.open().catch(e => e)
+    const c2 = gate.close("cancelled")
+    await Promise.all([first, c1, second, c2])
+    await flush()
+    expect(gate.state().phase).toBe("closed")
+    expect(prov.reservations.size).toBe(0)
+    expect(sp.procs.every(p => p.killed)).toBe(true)
+
+    const o = await gate.open()
+    prov.offline = true
+    const closing = gate.close("network_lost")
+    const during = gate.open().catch(e => e)
+    await flush()
+    prov.offline = false
+    await closing
+    const r = await during
+    // either it opened a whole new door after the close, or it failed: never a tunnel without its port
+    if (!(r instanceof Error)) {
+      expect(r.operationId).not.toBe(o.operationId)
+      expect(await viaEdge(doorPort(sp, prov), new URL(r.publicUrl).host)).toBe(200)
+    }
+    await gate.close("cancelled")
+    await flush()
+    expect(gate.state().phase).toBe("closed")
+  })
+
   it("close resolves only once the port is down", async () => {
     const { gate, prov, sp } = setup()
     const o = await gate.open()

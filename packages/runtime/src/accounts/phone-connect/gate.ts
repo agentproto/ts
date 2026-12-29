@@ -39,6 +39,7 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
   let opened: OpenedGate | undefined
   /** Bumped by every close: an opening that began before it must not go on. */
   let generation = 0
+  let closingGate: Promise<void> | undefined
   const closings = new Set<Promise<void>>()
   const closeListener = (l: GateListener | undefined): void => {
     if (!l) return
@@ -60,13 +61,17 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
 
   const gate: PhoneConnectGate = {
     open(): Promise<OpenedGate> {
+      const myGeneration = generation
+      // A gesture during a close waits for the close to finish: nothing of the old door is shared.
+      if (closingGate) return closingGate.then(() => (generation === myGeneration ? gate.open() : Promise.reject(new Error("phone-connect: the door was closed while opening"))))
       if (opened && address.isCurrent(opened.operationId)) return Promise.resolve(opened)
       if (opening) {
-        // An opening that began before a close is over: wait for it to unwind, then open anew.
+        // An opening that began before a close is over: wait for it to unwind, then open anew, unless closed again since.
         if (opening.generation === generation) return opening.promise
-        return opening.promise.then(() => gate.open(), () => gate.open())
+        const again = (): Promise<OpenedGate> =>
+          generation === myGeneration ? gate.open() : Promise.reject(new Error("phone-connect: the door was closed while opening"))
+        return opening.promise.then(again, again)
       }
-      const myGeneration = generation
       const run = (async (): Promise<OpenedGate> => {
         const request = prepareTestRequest(opts.page)
         const telegramScript = opts.telegramScript !== false
@@ -85,7 +90,10 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
         try {
           const a = await address.open({ host: "127.0.0.1", port: l.port })
           // Closed while the address was being made: do not serve.
-          if (listener !== l) throw new Error("phone-connect: the door was closed while opening")
+          if (listener !== l) {
+            await address.close("cancelled")
+            throw new Error("phone-connect: the door was closed while opening")
+          }
           l.setPublicHost(a.host)
           opened = { operationId: a.operationId, publicUrl: a.publicUrl, expiresAt: a.expiresAt, resumeMarker: request.resumeMarker }
           return opened
@@ -100,18 +108,26 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
       opening = { promise: run, generation: myGeneration }
       return run
     },
-    async close(reason) {
+    close(reason) {
       generation++
-      await address.close(reason)
-      const l = listener
-      listener = undefined
-      opened = undefined
-      closeListener(l)
-      // An opening still starting its port finishes by closing it; the door is closed once that is done.
-      await opening?.promise.catch(() => {})
-      await Promise.all([...closings])
+      const run = doClose(reason).finally(() => {
+        if (closingGate === run) closingGate = undefined
+      })
+      closingGate = run
+      return run
     },
     state: () => address.state(),
+  }
+
+  async function doClose(reason: CloseReason): Promise<void> {
+    await address.close(reason)
+    const l = listener
+    listener = undefined
+    opened = undefined
+    closeListener(l)
+    // An opening still starting its port finishes by closing it; the door is closed once that is done.
+    await opening?.promise.catch(() => {})
+    await Promise.all([...closings])
   }
   return gate
 }
