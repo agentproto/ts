@@ -51,6 +51,11 @@ import { runInstallProfile } from "./install-profile.js"
 import { runInstallSkill } from "./install-skill.js"
 import { binOnPath } from "../registry/acp-generic.js"
 import { npmGlobalPrefixForCli } from "../util/npm-prefix.js"
+import {
+  exitStatus,
+  killedChildMessage,
+  spawnInheritOutcome,
+} from "../util/spawn-outcome.js"
 import { COMPANION_CLIS } from "../onboarding/steps/companion-clis.js"
 import {
   addAdapterToConfig,
@@ -194,8 +199,15 @@ async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boo
   if (missing) {
     process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${missing.npmArgs.join(" ")}\n`)
     if (dryRun) return 0
-    const code = await spawnNpmInherit(missing.npmArgs)
+    const outcome = await spawnNpmInherit(missing.npmArgs)
+    const code = exitStatus(outcome)
     if (code !== 0) {
+      const killed = killedChildMessage({
+        label: "npm",
+        outcome,
+        command: missing.install,
+      })
+      if (killed) process.stderr.write(killed)
       process.stderr.write(`agentproto install: npm failed (exit ${code}). Run it yourself: ${missing.install}\n`)
       return code
     }
@@ -596,7 +608,17 @@ async function runStep(
       // npm is a `.cmd` shim on Windows — spawn through cmd.exe there (see
       // adapter-bootstrap.ts's spawnNpmInherit; a shell-less npm spawn is
       // ENOENT under libuv and a literal `.cmd` spawn is EINVAL).
-      return spawnNpmInherit(argv)
+      const outcome = await spawnNpmInherit(argv)
+      const code = exitStatus(outcome)
+      if (code !== 0) {
+        const killed = killedChildMessage({
+          label: "npm",
+          outcome,
+          command: `npm ${argv.join(" ")}`,
+        })
+        if (killed) process.stderr.write(killed)
+      }
+      return code
     }
     case "brew": {
       if (!step.package) {
@@ -674,7 +696,18 @@ async function runStep(
       }
       const npmPkg = parseNpmPackageFromHint(installHint)
       if (npmPkg) {
-        return spawnNpmInherit(["install", "-g", npmPkg])
+        const argv = ["install", "-g", npmPkg]
+        const outcome = await spawnNpmInherit(argv)
+        const code = exitStatus(outcome)
+        if (code !== 0) {
+          const killed = killedChildMessage({
+            label: "npm",
+            outcome,
+            command: `npm ${argv.join(" ")}`,
+          })
+          if (killed) process.stderr.write(killed)
+        }
+        return code
       }
       const shell = parseShellHint(installHint)
       if (shell) {
@@ -907,12 +940,18 @@ function homedir(): string {
   return process.env["HOME"] ?? process.env["USERPROFILE"] ?? "/"
 }
 
-function spawnInherit(cmd: string, argv: string[]): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(cmd, argv, { stdio: "inherit" })
-    child.once("error", reject)
-    child.once("exit", (code) => resolve(code ?? 0))
-  })
+async function spawnInherit(cmd: string, argv: string[]): Promise<number> {
+  const outcome = await spawnInheritOutcome(cmd, argv, { stdio: "inherit" })
+  const code = exitStatus(outcome)
+  if (code !== 0) {
+    const killed = killedChildMessage({
+      label: cmd,
+      outcome,
+      command: `${cmd} ${argv.join(" ")}`,
+    })
+    if (killed) process.stderr.write(killed)
+  }
+  return code
 }
 
 function installShellArgv(command: string): [string, string[]] {

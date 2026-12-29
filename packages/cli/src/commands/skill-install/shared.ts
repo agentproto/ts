@@ -7,7 +7,7 @@
 import { cp, lstat, mkdir, readdir, realpath, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { createInterface } from "node:readline"
-import { spawn } from "node:child_process"
+import { exitStatus, spawnInheritOutcome } from "../../util/spawn-outcome.js"
 
 /** Check if a path exists (as dir, file, or symlink). */
 export async function pathExists(p: string): Promise<boolean> {
@@ -65,16 +65,16 @@ export async function promptOverwrite(
   return answer.toLowerCase() === "y" || answer.toLowerCase() === "yes"
 }
 
-export function spawnInherit(
+export async function spawnInherit(
   cmd: string,
   argv: string[],
   opts?: { cwd?: string },
 ): Promise<number> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(cmd, argv, { stdio: "inherit", cwd: opts?.cwd })
-    child.once("error", reject)
-    child.once("exit", (code) => resolvePromise(code ?? 0))
+  const outcome = await spawnInheritOutcome(cmd, argv, {
+    stdio: "inherit",
+    ...(opts?.cwd !== undefined ? { cwd: opts.cwd } : {}),
   })
+  return exitStatus(outcome)
 }
 
 // ── install record (what the installer placed in a target) ─────────────

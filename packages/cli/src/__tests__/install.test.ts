@@ -124,6 +124,29 @@ function spawnExits(code: number) {
   })
 }
 
+/** spawn stub: the child was terminated by a signal (or exited with status
+ *  137 on platforms that turn a signal into a plain code). */
+function spawnKilled(code: number | null, signal: NodeJS.Signals | null) {
+  const emit = (cb: (c: number | null, s?: NodeJS.Signals | null) => void) =>
+    queueMicrotask(() => cb(code, signal))
+  spawnMock.mockImplementation(() => {
+    const child = {
+      on: (event: string, cb: (c: number | null, s?: NodeJS.Signals | null) => void) => {
+        if (event === "exit") emit(cb)
+        return child
+      },
+      once: (event: string, cb: (c: number | null, s?: NodeJS.Signals | null) => void) => {
+        if (event === "exit") emit(cb)
+        return child
+      },
+      stdout: { on: () => {}, setEncoding: () => ({ on: () => {} }) },
+      stderr: { on: () => {}, setEncoding: () => ({ on: () => {} }) },
+      unref: () => {},
+    }
+    return child
+  })
+}
+
 // A successful install now enrolls the adapter in `config.json`, so every
 // suite pins AGENTPROTO_HOME (and HOME) to a throwaway dir — never the
 // developer's real ~/.agentproto.
@@ -802,6 +825,64 @@ describe("agentproto install — next steps after a successful install", () => {
       } finally {
         rmSync(prefix, { recursive: true, force: true })
       }
+    })
+  })
+
+  describe("an npm child killed for lack of memory", () => {
+    it("reports SIGKILL as likely OOM with free memory and next steps, and exits 137", async () => {
+      resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
+      binOnPathMock.mockResolvedValue(false)
+      spawnKilled(null, "SIGKILL")
+      const io = captureStdio()
+
+      const code = await runInstall(["codex"])
+      io.restore()
+
+      expect(code).toBe(137)
+      const stderr = io.err.join("")
+      expect(stderr).toContain("npm was killed (signal SIGKILL), most likely out of memory")
+      expect(stderr).toMatch(/this machine has \d+ MB free/)
+      expect(stderr).toContain("Stop the daemon or use a larger machine, then run: npm i -g @openai/codex")
+      // The old "npm finished, but ... nothing was installed" lie must be gone.
+      expect(stderr).not.toContain("nothing was installed")
+    })
+
+    it("treats a plain exit status 137 as a SIGKILL too", async () => {
+      resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
+      binOnPathMock.mockResolvedValue(false)
+      spawnExits(137)
+      const io = captureStdio()
+
+      const code = await runInstall(["codex"])
+      io.restore()
+
+      expect(code).toBe(137)
+      const stderr = io.err.join("")
+      expect(stderr).toContain("signal SIGKILL")
+      expect(stderr).toContain("most likely out of memory")
+      expect(stderr).toMatch(/this machine has \d+ MB free/)
+    })
+
+    it("reports it from an adapter npm install step as well", async () => {
+      resolveAdapterMock.mockResolvedValue({
+        ...fakeHandle("opencode"),
+        handle: {
+          name: "opencode",
+          install: [{ method: "npm", package: "@opencode/cli@2.6.7", global: true }],
+          version_check: undefined,
+        },
+      })
+      binOnPathMock.mockResolvedValue(true)
+      spawnKilled(null, "SIGKILL")
+      const io = captureStdio()
+
+      const code = await runInstall(["opencode"])
+      io.restore()
+
+      expect(code).toBe(137)
+      const stderr = io.err.join("")
+      expect(stderr).toContain("npm was killed (signal SIGKILL), most likely out of memory")
+      expect(stderr).toContain("npm install -g --allow-scripts=@opencode/cli @opencode/cli@2.6.7")
     })
   })
 

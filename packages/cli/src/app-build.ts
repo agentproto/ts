@@ -33,6 +33,12 @@ import { parseArgs } from "node:util"
 
 import { pathExists } from "./commands/skill-install/shared.js"
 import { expandHome } from "./commands/skill-install/pack-resolve.js"
+import {
+  exitOutcome,
+  exitStatus,
+  killedChildMessage,
+  type SpawnOutcome,
+} from "./util/spawn-outcome.js"
 
 /** Grace between SIGTERM and SIGKILL when tearing a build tree down. */
 const KILL_GRACE_MS = 2000
@@ -98,7 +104,7 @@ export function spawnParentDeathWatchdog(pgid: number): ChildProcess {
 }
 
 interface BuildRun {
-  code: number
+  outcome: SpawnOutcome
   /** Set when the tree was killed by abort / timeout rather than exiting on its own. */
   stopped?: "aborted" | "timed-out"
 }
@@ -182,12 +188,12 @@ function spawnBuildTree(
       cleanup()
       reject(err)
     })
-    child.once("exit", (code) => {
+    child.once("exit", (code, signal) => {
       exited = true
       // After a forced stop, sweep stragglers that outlived the group leader.
       if (stopped) killTree(child, "SIGKILL")
       cleanup()
-      resolvePromise({ code: code ?? 0, stopped })
+      resolvePromise({ outcome: exitOutcome(code, signal), stopped })
     })
   })
 }
@@ -340,10 +346,16 @@ export async function runAppBuild(
     )
     return 1
   }
-  const code = run.code
+  const code = exitStatus(run.outcome)
   if (code !== 0) {
+    const killed = killedChildMessage({
+      label: `'${pm} run build'`,
+      outcome: run.outcome,
+      command: `${pm} run build`,
+    })
     process.stderr.write(
-      `agentproto app build: '${pm} run build' failed with exit code ${code}.\n`,
+      killed ??
+        `agentproto app build: '${pm} run build' failed with exit code ${code}.\n`,
     )
     return 1
   }

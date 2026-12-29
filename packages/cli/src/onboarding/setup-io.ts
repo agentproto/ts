@@ -10,6 +10,12 @@
 import { DEFAULT_CATALOG_SOURCE_URL } from "@agentproto/runtime/app-catalog"
 import { spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
+import {
+  exitOutcome,
+  exitStatus,
+  killedChildMessage,
+  spawnInheritOutcome,
+} from "../util/spawn-outcome.js"
 import { dirname } from "node:path"
 import { Writable } from "node:stream"
 import * as clack from "@clack/prompts"
@@ -167,11 +173,16 @@ function realVerbs(cwd: string): SetupVerbs {
         `agentproto: installing @agentproto/cli@latest from npm with ${where}\n` +
           `  (never a local folder — re-run \`agentproto setup\` after this finishes)\n`,
       )
-      return new Promise<number>((resolve) => {
-        const child = spawn(...userShellArgv(cmd), { stdio: "inherit" })
-        child.once("error", () => resolve(127))
-        child.once("exit", (code) => resolve(code ?? 1))
-      })
+      const outcome = await spawnInheritOutcome(
+        ...userShellArgv(cmd),
+        { stdio: "inherit" },
+      ).catch(() => exitOutcome(127, null))
+      const code = exitStatus(outcome)
+      if (code !== 0) {
+        const killed = killedChildMessage({ label: "npm", outcome, command: cmd })
+        if (killed) process.stderr.write(killed)
+      }
+      return code
     },
     modelsSummary: () => modelsSummary(),
     firstRun: (slug, prompt, onLine) => runFirstSession(slug, prompt, onLine, { cwd }),
