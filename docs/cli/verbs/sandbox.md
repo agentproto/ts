@@ -11,6 +11,13 @@ agentproto sandbox exec   <provider> [--sandbox-id <id>] [--cwd <dir>] [--timeou
                           [--file <local>:<boxPath> ...] [--json] -- <command...>
 agentproto sandbox egress-health [--provider <slug>] [--model <id>] [--probe <model>]
                                  [--harness <slug>] [--json]
+agentproto sandbox watch <sandboxId> (--notify-command <cmd> | --notify-file <path>) --health-command <cmd>
+                         --history-command <cmd> [--startup-command <cmd>] [--box-hold-path <path>]
+                         [--interval <dur>] [--bad-limit <n>] [--cooldown <dur>] [--resume-timeout <dur>]
+                         [--messages-file <path>] [--state-dir <dir>] [--once]
+agentproto sandbox watch hold <sandboxId> --for <dur> [--reason <text>]
+agentproto sandbox watch release <sandboxId>
+agentproto sandbox watch status <sandboxId>
 ```
 
 Browse the daemon's **sandbox ledger** (every box the daemon has booted,
@@ -346,3 +353,26 @@ a token-only provider falls back to `Authorization: Bearer <token>`.
 - [`sessions.md`](./sessions.md) — `agent_start.sandbox` / `sessions start --sandbox` boots and drives a
   fresh sandbox; `sandbox list`/`attach`/`rm` operate on already-existing boxes
 - [`auth.md`](./auth.md) — credential storage conventions
+
+### `watch`
+
+An **external watchdog** for one e2b box. It runs on another machine (it has to keep working when the box froze),
+measures the box every `--interval` (default 1 min) and cold-restarts it when it stops answering.
+
+- **Measure**: provider state, then `--health-command` run inside the box (exit 0 = healthy). It attaches without
+  moving the box's deadline.
+- **Down** is declared after `--bad-limit` (default 3) consecutive bad measurements, and announced *before* the restart.
+- **Restart**: pause, cold resume (`onResume: reboot`) with a deadline of `--resume-timeout`, then `--startup-command`
+  inside the box. At most one restart per `--cooldown` (default 30 min).
+- **Back** is announced only once `--health-command` passes and `--history-command` (exit 0 = history present) passes.
+  A failed restart is announced too, with the steps that were tried. A missing box is announced, never "restarted".
+- **Quiet on purpose**: a hold (`watch hold <id> --for 30m`, always time-limited) triggers nothing: use it for a
+  deliberate pause, a restore or an activation. A fresh file at `--box-hold-path` inside the box does the same, but only
+  while the box is running (nothing can be read inside a paused box): a deliberate pause needs `watch hold`.
+- **Not fooled by this host**: a gap between ticks longer than 2.5 intervals (the machine slept) discards the streak, and a
+  provider API that cannot be reached at all is inconclusive, not a box failure.
+- **Never silent**: notices go through `--notify-command` (text on stdin and in `WATCH_MESSAGE`; also `WATCH_KIND`,
+  `WATCH_SANDBOX`, `WATCH_AT`) and/or `--notify-file` (JSON lines). A notice that could not be delivered stays queued and
+  is retried every tick, in order. One of the two notifiers is required. `--messages-file <path>` (a JSON file keyed by notice kind) overrides the default texts.
+
+Requires `E2B_API_KEY` in the environment.

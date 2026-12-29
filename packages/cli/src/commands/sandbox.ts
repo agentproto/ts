@@ -56,6 +56,7 @@ import {
   type SandboxOrphanCandidate,
 } from "@agentproto/runtime"
 import { parseDuration } from "../util/duration.js"
+import { runSandboxWatch } from "./sandbox-watch.js"
 import { repoRootOf } from "./worktree.js"
 import {
   planSandboxCheckpointGc,
@@ -81,6 +82,8 @@ Usage:
                           [--file <local>:<boxPath> ...] [--json] -- <command...>
   agentproto sandbox egress-health [--provider <slug>] [--model <id>] [--probe <model>]
                                    [--harness <slug>] [--json]
+  agentproto sandbox watch <sandboxId> (--notify-command <cmd> | --notify-file <path>) --health-command <cmd>
+                           --history-command <cmd> [--startup-command <cmd>] [--interval <dur>]   (see: sandbox watch --help)
 
 list   Show the sandbox ledger — every box the daemon booted, reconnected
        to, paused, or stopped, with its current state and idle-expiry.
@@ -289,6 +292,7 @@ export async function runSandbox(
   gcDeps?: SandboxGcCliDeps,
   execDeps?: SandboxExecCliDeps,
 ): Promise<number> {
+  if (args[0] === "watch") return runSandboxWatch(args.slice(1)) // has its own --help
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout.write(USAGE)
     return 0
@@ -309,7 +313,7 @@ export async function runSandbox(
     return 0
   }
   process.stderr.write(
-    `agentproto sandbox: unknown subcommand "${sub}"\n` + `  Known: list, attach, protect, rm, gc, checkpoint-gc, exec, egress-health\n`,
+    `agentproto sandbox: unknown subcommand "${sub}"\n` + `  Known: list, attach, protect, rm, gc, checkpoint-gc, exec, egress-health, watch\n`,
   )
   return 2
 }
