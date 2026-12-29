@@ -1,0 +1,7 @@
+export { decide } from "./decide.js"
+export { watchTick, runWatch, type WatchDeps, type WatchLoop } from "./watch.js"
+export { e2bDriver, type E2bDriverConfig } from "./e2b-driver.js"
+export { WatchStore, defaultStateDir } from "./store.js"
+export { commandNotifier, fileNotifier, allNotifiers } from "./notify.js"
+export { DEFAULT_MESSAGES } from "./messages.js"
+export * from "./types.js"

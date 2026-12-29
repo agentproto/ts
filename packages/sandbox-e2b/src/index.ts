@@ -18,3 +18,5 @@ export {
   TEMPLATES,
   type WorkstationSize,
 } from "./provider.js"
+
+export * from "./watchdog/index.js"
