@@ -16,6 +16,7 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { registerAppTools, resolveAgentRefsForWorkflow } from "../apps/tools.js"
+import type { PresentAgentDeps } from "../apps/present-agent.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
@@ -148,6 +149,45 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     })
     expect(Object.keys(refs ?? {})).toEqual(["worker"])
     expect(refs?.worker?.adapter).toBe("claude-code")
+  })
+
+  it("gives a `model: auto` agent the first harness connected here, and fails when none is", async () => {
+    const autoAgent = {
+      agent: defineAgent({ schema: "agent/v1", id: "helper", description: "helper agent.", model: "auto", workflows: [{ ref: "auto-flow" }] }),
+      body: "You are helper.",
+    }
+    const app = defineApp({
+      id: "@test/auto-refs",
+      name: "Auto refs",
+      agents: [autoAgent],
+      workflows: [
+        defineWorkflow({
+          id: "auto-flow",
+          name: "Auto flow",
+          description: "One agent that leaves its harness to the machine.",
+          version: "0.1.0",
+          inputs: {},
+          outputs: {},
+          steps: [agentStep("s1", "helper")],
+        }),
+      ],
+    })
+    await app.emit(dirA)
+    const installed = await install(client, dirA)
+    const workflowPath = installed.workflows[0].path as string
+    const handle = await loadWorkflowHandle(workflowPath)
+    const resolveWith = (presentAgents: PresentAgentDeps) =>
+      resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, undefined, { workflowPath, steps: handle.steps, presentAgents })
+
+    const connected: PresentAgentDeps = {
+      listPresets: async () => [],
+      listProfiles: async () => [],
+      configuredHarnesses: async () => [],
+      hasProviderKey: async () => false,
+      discover: () => [{ endpoint: "openai", method: "oauth-bearer", origin: "codex", hint: "login" }],
+    }
+    expect((await resolveWith(connected))?.helper?.adapter).toBe("codex")
+    await expect(resolveWith({ ...connected, discover: () => [] })).rejects.toThrow(/has no harness/)
   })
 
   it("finds the agent nested inside a map and then a parallel", async () => {

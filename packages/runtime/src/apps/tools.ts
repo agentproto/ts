@@ -51,7 +51,8 @@ import { ensureAppUiBuilt } from "./ui-build.js"
 import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { grantsOfCaller, type CallerRefusals } from "../tools/inherit-deny.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { noAdapterError, resolveAgentModelRef, resolveAgentSpawnAdapter, type ModelRoleResolver } from "./agent-harness.js"
-import { appRunChoosesHarness, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
+import { isHostChosenModel } from "./host-chosen-model.js"
+import { appRunChoosesHarness, listPresentAgents, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -279,7 +280,7 @@ export async function resolveAgentRefsForWorkflow(
   workflowId: string,
   resolveRole?: ModelRoleResolver,
   resolveAgentAdapter?: AgentAdapterResolver,
-  opts?: { workflowPath?: string; steps?: WorkflowHandle["steps"] },
+  opts?: { workflowPath?: string; steps?: WorkflowHandle["steps"]; presentAgents?: PresentAgentDeps },
 ): Promise<Record<string, AgentRefResolution> | undefined> {
   const app = resolveOwningApp(appRegistry, workflowId, opts?.workflowPath)
   if (!app) return undefined
@@ -306,7 +307,11 @@ export async function resolveAgentRefsForWorkflow(
       // error sends the reader to edit a file that is not there.
       throw new Error(agentManifestReadError(app, agent.id, agent.path, err))
     }
-    const adapter = resolveAgentSpawnAdapter(loaded.model, loaded.metadata)
+    // `model: auto` with no `metadata.harness` leaves the harness to this machine:
+    // a workflow step takes the first one connected here, as `app_run` does.
+    const adapter =
+      resolveAgentSpawnAdapter(loaded.model, loaded.metadata) ??
+      (isHostChosenModel(loaded.handle.model) ? (await listPresentAgents(opts?.presentAgents))[0]?.harness : undefined)
     if (adapter === undefined) throw new Error(noAdapterError(agent.id))
     let adapterCaps = caps.get(adapter)
     if (adapterCaps === undefined) {

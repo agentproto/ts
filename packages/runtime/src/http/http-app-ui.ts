@@ -120,7 +120,7 @@ export async function handleAppUiPage(
   const app = appRegistry.getApp(appId)
   // A built page loads `./assets/...`, which a browser resolves against the
   // document's directory: without the closing slash that is `/apps/<id>/assets/`
-  // (a 404, so a blank page). A browser that navigates to the bare address is
+  // (a 404, so a blank page). A browser tab that navigates to the bare address is
   // sent to `ui/`, a relative target so any prefix in front of `/apps` is kept.
   // Fetches and other clients keep getting the page itself.
   const [pagePath = "", pageQuery] = (req.url ?? "").split("?")
@@ -129,7 +129,7 @@ export async function handleAppUiPage(
     app?.ui &&
     !pagePath.endsWith("/") &&
     parseAppUiPagePath(pagePath)?.subpath.length === 0 &&
-    (dest === "document" || dest === "iframe" || dest === "frame")
+    dest === "document"
   ) {
     res.writeHead(308, { location: `ui/${pageQuery === undefined ? "" : `?${pageQuery}`}`, "cache-control": "no-cache" })
     res.end()
