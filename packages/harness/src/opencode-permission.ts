@@ -25,10 +25,14 @@
  * already), and a config-level `edit: "deny"` would override that agent's own
  * allowance for writing its plan file. `default` is neutral.
  *
- * Known limits (documented, not silent): a user's per-agent
+ * `read-only` denies everything (`*`) and then allows only `read`, `glob`,
+ * `grep` and `list`. That also closes `execute` (opencode's code-mode tool,
+ * which calls MCP servers' tools) and `subagent`; an MCP tool is never known to
+ * be read-only, so a read-only session gets none.
+ *
+ * Known limit (documented, not silent): a user's per-agent
  * `agent.<name>.permission` block is merged after the config-level one and can
- * still re-introduce a prompt; `read-only` denies opencode's own mutating tools
- * (`edit`/`write`/`apply_patch`, `bash`) but not an MCP server's tools.
+ * still re-introduce a prompt or an allowance.
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { homedir } from "node:os"
@@ -56,7 +60,9 @@ const OPENCODE_PERMISSION_KEYS = [
 ] as const
 
 type OpencodePermissionAction = "allow" | "ask" | "deny"
-export type OpencodePermissionBlock = Readonly<Record<string, OpencodePermissionAction>>
+export type OpencodePermissionBlock = Readonly<
+  Record<string, OpencodePermissionAction | Readonly<Record<string, OpencodePermissionAction>>>
+>
 
 /**
  * canonical posture → the `permission` block it writes. `bypass` leads with
@@ -71,7 +77,21 @@ const OPENCODE_POSTURE_PERMISSIONS: Readonly<Record<string, OpencodePermissionBl
     ...Object.fromEntries(OPENCODE_PERMISSION_KEYS.map(key => [key, "allow" as const])),
   },
   "accept-edits": { edit: "allow" },
-  "read-only": { edit: "deny", bash: "deny" },
+  // Deny by default, then name what a read-only session may do. A list of the
+  // mutating tools to refuse is not enough: opencode 2.6.7 also reaches an MCP
+  // server's tools (which can write) through its `execute` tool, and a tool it
+  // adds later would be allowed. `edit`/`bash` stay named so the ask lines'
+  // "a deny holds the whole family" rule still sees them. The `read` patterns
+  // are opencode's own defaults for secrets files.
+  "read-only": {
+    "*": "deny",
+    read: { "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow" },
+    glob: "allow",
+    grep: "allow",
+    list: "allow",
+    edit: "deny",
+    bash: "deny",
+  },
 }
 
 /** The canonical postures this module turns into a real opencode boundary. */
