@@ -59,7 +59,7 @@ body {
 h1 {
   margin: .65rem 0 .45rem;
   font-size: clamp(2.4rem, 6vw, 4rem);
-  letter-spacing: -.055em;
+  letter-spacing: -.015em;
   line-height: 1.05;
 }
 
@@ -153,7 +153,6 @@ button span { margin-inline-start: .25rem; }
   background: var(--accent);
 }
 
-.answer { border-inline-start: 4px solid var(--accent); }
 .author { margin: .25rem 0 0; color: var(--muted); font-size: .875rem; }
 .message { white-space: pre-wrap; }
 .answer .message { margin: .75rem 0 0; line-height: 1.65; }

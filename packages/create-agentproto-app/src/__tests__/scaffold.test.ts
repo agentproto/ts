@@ -416,7 +416,7 @@ describe("the scaffolded app on a machine with only a ChatGPT or Claude login", 
     expect((await scaffoldApp({ targetDir: target, id: "my-app" })).ok).toBe(true)
     const dashboard = await readFile(join(target, "ui", "src", "routes", "dashboard.tsx"), "utf8")
     expect(dashboard).toContain('useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")')
-    expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt })')
+    expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt },')
     expect(dashboard).toContain('"session_recap"')
     // The Reply area shows the final answer, not the session's raw log.
     expect(dashboard).toContain("lastOutputText")

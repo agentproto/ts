@@ -35,6 +35,7 @@ export function DashboardRoute() {
   const [prompt, setPrompt] = useState("")
   const [finished, setFinished] = useState(false)
   const question = useRef<HTMLTextAreaElement>(null)
+  const answerCard = useRef<HTMLElement>(null)
   const run = useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")
   const started = run.data
   const session = started?.sessions?.[0]
@@ -64,8 +65,13 @@ export function DashboardRoute() {
   const error = run.error?.message ?? startedError ?? statusError
   const thinking = run.isPending || (session !== undefined && !error && (!finished || (turnFinished && reply.isPending)))
   const canAsk = connection !== null && prompt.trim() !== "" && !thinking
+  const showReply = reply.isSuccess && !thinking
   const answer = reply.data?.lastOutputText?.trim()
   const author = [session?.agentId, reply.data?.model ?? started?.model].filter(Boolean).join(" · ")
+
+  useEffect(() => {
+    if (showReply && document.activeElement !== question.current) answerCard.current?.focus()
+  }, [showReply])
 
   return (
     <main className="app-shell">
@@ -79,7 +85,11 @@ export function DashboardRoute() {
         event.preventDefault()
         if (!canAsk) return
         setFinished(false)
-        run.mutate({ appId: "__APP_ID__", prompt })
+        run.mutate({ appId: "__APP_ID__", prompt }, {
+          onSuccess: ({ sessions }) => {
+            if (sessions?.length) setPrompt((draft) => draft === prompt ? "" : draft)
+          },
+        })
       }}>
         <label htmlFor="question">Your question</label>
         <textarea
@@ -115,14 +125,14 @@ export function DashboardRoute() {
         {thinking && (
           <p className="thinking"><span aria-hidden="true" /> Your agent is thinking…</p>
         )}
-        {reply.isSuccess && !thinking && (
-          <section className="card answer" aria-labelledby="answer-title">
-            <h2 id="answer-title">Agent reply</h2>
-            {author && <p className="author">{author}</p>}
-            <p className="message">{answer || "No reply was returned."}</p>
-          </section>
-        )}
       </div>
+      {showReply && (
+        <section className="card answer" aria-labelledby="answer-title" tabIndex={-1} ref={answerCard}>
+          <h2 id="answer-title">Agent reply</h2>
+          {author && <p className="author">{author}</p>}
+          <p className="message">{answer || "No reply was returned."}</p>
+        </section>
+      )}
       {run.isError && <p role="alert" className="error message">{run.error.message}</p>}
       {started?.errors?.map((failure, index) => (
         <p key={index} role="alert" className="error message">{failure.error ?? JSON.stringify(failure)}</p>
