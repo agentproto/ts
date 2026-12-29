@@ -9,7 +9,7 @@ import { type AuthProfile } from "@agentproto/auth"
 import { join } from "node:path"
 import { getMcpCredentialDeps } from "../../mcp/credential-deps.js"
 import { type SandboxAgentSessionHost, type SandboxSpec } from "@agentproto/sandbox"
-import { readSandboxLedger, recordSandboxState, upsertSandboxLedger, type SandboxLedgerEntry } from "../../sandbox/ledger.js"
+import { readSandboxLedger, recordSandboxOrigin, recordSandboxState, upsertSandboxLedger, type SandboxLedgerEntry } from "../../sandbox/ledger.js"
 import { sandboxAdapterBootPackages, sandboxInstallAdapterPackages } from "../../sandbox/adapters.js"
 import type { SandboxSpecInput } from "../session-spawn.js"
 import { commandSandboxUnreadableSchema } from "../field-schemas.js"
@@ -393,7 +393,11 @@ export function failedBootProvider(err: unknown, requested: string): string {
 export function markFailedBootLedger(opts: {
   sandboxId: string
   provider: string
-  state: "paused" | "stopped"
+  /** "booted" records a box whose cleanup FAILED, so GC can still see and
+   *  reap it (a fresh row; an existing row keeps its state). */
+  state: "paused" | "stopped" | "booted"
+  /** Origin host session, so a row created here is GC-able once it ends. */
+  originSessionId?: string
   /** AIP-36 shared-box amendment — when a FAILED ATTACH leaves survivors
    *  live AND the box was only PAUSED (they can `reuse`-attach back), the
    *  surviving refcount must not be erased by this stamp. A killed box is
@@ -406,7 +410,13 @@ export function markFailedBootLedger(opts: {
     const ts = new Date().toISOString()
     const prior = readSandboxLedger().find(e => e.sandboxId === opts.sandboxId)
     if (prior) {
-      recordSandboxState(opts.sandboxId, opts.state, undefined, opts.keepAttachedSessions)
+      if (opts.state === "booted") {
+        if (opts.originSessionId && !prior.originSessionId) {
+          recordSandboxOrigin(opts.sandboxId, opts.originSessionId)
+        }
+      } else {
+        recordSandboxState(opts.sandboxId, opts.state, undefined, opts.keepAttachedSessions)
+      }
       return
     }
     const entry: SandboxLedgerEntry = {
@@ -415,6 +425,7 @@ export function markFailedBootLedger(opts: {
       state: opts.state,
       createdAt: ts,
       updatedAt: ts,
+      ...(opts.originSessionId ? { originSessionId: opts.originSessionId } : {}),
       ...(opts.label ? { label: opts.label } : {}),
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
     }

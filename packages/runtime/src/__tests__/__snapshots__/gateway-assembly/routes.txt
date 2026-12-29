@@ -10,6 +10,7 @@
 * /^\/sessions\/([^/]+)\/pty$/
 * /^\/sessions\/[^/]+\/(?:screencast(?:\.(?:jpg|mjpg))?|live\.mjpeg|live\/[^/]+\/replay\.mp4|browsers(?:\/[^/]+\/(?:thumbnail\.jpg|recording\.mp4))?|prs)$/
 * /^\/ui\/assets\/[A-Za-z0-9._-]{1,128}$/
+* /^\/workflow-definitions\/(.+)$/
 * /approvals/*
 * /approvals/routing/*
 * /cron*
@@ -27,6 +28,8 @@
 * /pairings*
 * /permissions*
 * /policies/*
+* /reach*
+* /reach/*
 * /remote*
 * /routine-defs/*
 * /sandboxes*
@@ -35,6 +38,7 @@
 * /sessions/*
 * /tasks/*
 * /tunnels*
+* /workflow-definitions
 * /workflows/*
 DELETE /^\/auth\/profiles\/(.+)$/
 DELETE /^\/devices\/join-tokens\/([^/]+)$/
@@ -69,6 +73,7 @@ GET /^\/devices\/([^/]+)\/sessions$/
 GET /^\/devices\/([^/]+)\/sessions\/([^/]+)\/output$/
 GET /^\/mcps\/proxy\/tools\/(.+)$/
 GET /^\/policies\/([^/]+)\/wait$/
+GET /^\/reach\/connect\/([^/]+)$/
 GET /^\/sandboxes\/([^/]+)\/alive$/
 GET /^\/scopes\/([^/]+)\/apps$/
 GET /^\/sessions\/([^/]+)\/artifacts\/([^/]+)$/
@@ -93,6 +98,7 @@ GET /activities
 GET /adapters
 GET /approvals/routing
 GET /brain/query
+GET /capabilities/catalog
 GET /capabilities/inventory
 GET /catalog/models
 GET /conversations
@@ -114,6 +120,7 @@ GET /pairings/pending
 GET /permissions
 GET /permissions/grants
 GET /presets
+GET /reach/connections
 GET /reactions
 GET /remote/status
 GET /routines
@@ -128,6 +135,7 @@ GET /store
 GET /tasks/inflight
 GET /transcripts/turns
 GET /usage/rollup
+GET /workflow-definitions/*
 GET /worktrees
 GET|HEAD /^\/sessions\/([^/]+)\/browsers\/([^/]+)\/recording\.mp4$/
 GET|HEAD /^\/sessions\/([^/]+)\/live\/([^/]+)\/replay\.mp4$/
@@ -193,6 +201,7 @@ POST /^\/permissions\/([^/]+)$/
 POST /^\/permissions\/[^/]+$/
 POST /^\/policies\/([^/]+)\/ack$/
 POST /^\/policies\/([^/]+)\/cancel$/
+POST /^\/reach\/connections\/([^/]+)\/test$/
 POST /^\/routine-defs\/(.+)\/enabled$/
 POST /^\/routine-defs\/(.+)\/trigger$/
 POST /^\/routine-defs\/.+\/enabled$/
@@ -238,12 +247,14 @@ POST /llm-endpoint/restart
 POST /mcp-app-sandbox/views
 POST /mcps/proxy/call
 POST /model/complete
+POST /owner-launcher/exchange
 POST /pairings/confirm
 POST /pairings/decline
 POST /pairings/offer
 POST /pairings/purge-revoked
 POST /pairings/reconnect
 POST /providers/reload
+POST /reach/connect
 POST /remote/disable
 POST /remote/enable
 POST /routine-defs/reconcile

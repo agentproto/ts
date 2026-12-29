@@ -17,6 +17,13 @@
  * of messages and an honest notice for whatever is left out.
  */
 
+import {
+  hasPreviewConventionKeys,
+  readablePreview,
+  readableValue,
+  type ReadablePreview,
+} from "@agentproto/reach/preview"
+
 import type { BridgeApprovalRecord } from "./host.js"
 
 // Telegram rejects text over 4096 characters (counted after the HTML is
@@ -66,13 +73,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
+/** Any preview value as readable text: never JSON, list items joined, line breaks real. */
 function renderValue(value: unknown): string {
-  if (typeof value === "string") return value
-  try {
-    return JSON.stringify(value) ?? String(value)
-  } catch {
-    return String(value)
-  }
+  return readableValue(value).text
 }
 
 export function escapeHtml(value: string): string {
@@ -265,6 +268,7 @@ function clipLabel(value: string, max: number): string {
  *  every section and link (the full-text fallback renders the whole request),
  *  so `moreSections` and `moreLinks` stay 0. */
 function readConvention(preview: Record<string, unknown>, full = false): ConventionPreview | undefined {
+  if (!hasPreviewConventionKeys(preview)) return undefined
   const summary = typeof preview.summary === "string" ? preview.summary : undefined
   const sectionsRaw = Array.isArray(preview.sections) ? preview.sections : undefined
   const linksRaw = Array.isArray(preview.links) ? preview.links : undefined
@@ -368,10 +372,11 @@ function conventionHtml(
   for (const [key, value] of conv.rest) {
     if (value === undefined || value === null) continue
     if (typeof value === "string" && value.length >= MIN_DEDUPE_CHARS && seen.some(text => text.includes(value))) continue
-    const rendered = renderValue(value)
+    const rendered = renderValue(value).replace(/\s+/g, " ").trim()
     if (
       extraParts.length >= COMPACT_MAX_EXTRAS ||
-      (typeof value === "string" && value.length > COMPACT_EXTRA_VALUE_CHARS)
+      (typeof value === "string" && value.length > COMPACT_EXTRA_VALUE_CHARS) ||
+      rendered.length > COMPACT_EXTRA_VALUE_CHARS * 2
     ) {
       moreExtras++
       continue
@@ -417,6 +422,27 @@ function conventionHtml(
   return assemble(cuts.map(cut => cutHtml(cut)))
 }
 
+interface PlainUnit {
+  label?: string
+  multiline: boolean
+  text: string
+}
+
+function plainUnits(readable: ReadablePreview): PlainUnit[] {
+  const units: PlainUnit[] = []
+  for (const block of readable.blocks) {
+    for (const field of block.fields) {
+      units.push({
+        ...(field.label !== undefined ? { label: field.label } : {}),
+        multiline: field.multiline,
+        text: field.value,
+      })
+    }
+  }
+  return units
+}
+
+/** The free-form preview as readable HTML (`label: value` lines, item blocks, paragraphs). */
 function plainPreviewHtml(
   record: BridgeApprovalRecord,
   preview: unknown,
@@ -424,39 +450,140 @@ function plainPreviewHtml(
   tail: string,
   budget: number,
 ): string {
-  const fields: Array<{ key: string | undefined; text: string }> = []
-  if (isRecord(preview)) {
-    for (const [key, value] of Object.entries(preview)) {
-      if (value === undefined || value === null) continue
-      fields.push({ key: clipLabel(key, MAX_LABEL_CHARS), text: renderValue(value) })
-    }
-  } else if (preview !== undefined && preview !== null) {
-    fields.push({ key: undefined, text: renderValue(preview) })
-  }
+  const readable = readablePreview(preview)
+  const hasSummary = readable.summary !== undefined
+  const units: PlainUnit[] = hasSummary
+    ? [{ multiline: true, text: readable.summary! }, ...plainUnits(readable)]
+    : plainUnits(readable)
 
   const assemble = (bodies: readonly string[]): string => {
-    const lines = [headHtml(record)]
-    fields.forEach((field, i) => {
-      if (field.key === undefined) lines.push("", bodies[i]!)
-      else lines.push(`<b>${escapeHtml(field.key)}</b>: ${bodies[i]}`)
-    })
-    if (attachments) lines.push("", attachments)
-    return `${lines.join("\n")}\n${tail}`
+    const blocks: string[] = []
+    let index = 0
+    if (hasSummary) {
+      blocks.push(bodies[0]!)
+      index = 1
+    }
+    for (const block of readable.blocks) {
+      const lines: string[] = []
+      if (block.title !== undefined && block.title !== "") {
+        lines.push(`<b>${escapeHtml(clipLabel(block.title, MAX_TITLE_CHARS))}</b>`)
+      }
+      for (const field of block.fields) {
+        const body = bodies[index]!
+        index += 1
+        const label =
+          field.label !== undefined ? `<b>${escapeHtml(clipLabel(field.label, MAX_LABEL_CHARS))}</b>` : undefined
+        if (label === undefined) lines.push(body)
+        else if (field.multiline) lines.push(`${label}:\n${body}`)
+        else lines.push(`${label}: ${body}`)
+      }
+      if (lines.length > 0) blocks.push(lines.join("\n"))
+    }
+    let text = headHtml(record)
+    if (blocks.length > 0) text += `\n${blocks.join("\n\n")}`
+    if (attachments) text += `\n\n${attachments}`
+    return `${text}\n${tail}`
   }
 
-  const room = budget - visibleLength(assemble(fields.map(() => "")))
-  const capped = fields.map(f => cutText(f.text, MAX_FIELD_CHARS))
+  const room = budget - visibleLength(assemble(units.map(() => "")))
+  const capped = units.map(u => cutText(u.text, MAX_FIELD_CHARS))
   const cuts = fitTexts(
     capped.map(c => c.text),
     room,
   ).map((cut, i) => ({ text: cut.text, hidden: cut.hidden + capped[i]!.hidden }))
-  return assemble(cuts.map((cut, i) => cutHtml(cut, fields[i]!.key !== undefined && !cut.text.includes("\n"))))
+  return assemble(
+    cuts.map((cut, i) => {
+      const unit = units[i]!
+      const html = textToHtml(cut.text)
+      const mark = notice(cut)
+      if (!mark) return html
+      const inline = unit.label !== undefined && !unit.multiline && !cut.text.includes("\n")
+      return html ? `${html}${inline ? " " : "\n"}${mark}` : mark
+    }),
+  )
+}
+
+interface CompactUnit {
+  line: string
+  /** Characters of the source this line leaves out (to count in the notice). */
+  hidden: number
+  /** Characters of the source this line represents. */
+  source: number
+}
+
+/** The short card of a free-form preview too long for one message: the title, the
+ *  summary, one title per item, and an honest count of what is left to the page. */
+function compactFreePreviewHtml(
+  record: BridgeApprovalRecord,
+  readable: ReadablePreview,
+  attachments: string | undefined,
+  tail: string,
+  budget: number,
+): string {
+  const summary = readable.summary ? cutHtml(cutText(readable.summary, MAX_SUMMARY_CHARS)) : undefined
+  const units: CompactUnit[] = []
+  for (const block of readable.blocks) {
+    const fieldsChars = block.fields.reduce(
+      (sum, field) => sum + (field.label !== undefined ? field.label.length + 2 : 0) + field.value.length,
+      0,
+    )
+    if (block.title !== undefined && block.title !== "") {
+      const title = `<b>${escapeHtml(clipLabel(block.title, MAX_TITLE_CHARS))}</b>`
+      units.push({ line: title, hidden: fieldsChars, source: block.title.length + fieldsChars })
+      continue
+    }
+    for (const field of block.fields) {
+      const label = field.label !== undefined ? clipLabel(field.label, MAX_LABEL_CHARS) : undefined
+      const source = (label !== undefined ? label.length + 2 : 0) + field.value.length
+      if (!field.multiline && field.value.length <= COMPACT_EXTRA_VALUE_CHARS * 2) {
+        const line =
+          label !== undefined
+            ? `<b>${escapeHtml(label)}</b>: ${textToHtml(field.value)}`
+            : textToHtml(field.value)
+        units.push({ line, hidden: 0, source })
+      } else if (label !== undefined) {
+        units.push({ line: `<b>${escapeHtml(label)}</b>:`, hidden: field.value.length, source })
+      } else {
+        units.push({ line: "", hidden: field.value.length, source })
+      }
+    }
+  }
+
+  const assemble = (included: number, hidden: number): string => {
+    const lines = units
+      .slice(0, included)
+      .map(u => u.line)
+      .filter(line => line !== "")
+    const blocks = [headHtml(record)]
+    if (summary) blocks.push(summary)
+    if (lines.length > 0) blocks.push(lines.join("\n"))
+    if (hidden > 0) blocks.push(`<i>${escapeHtml(cutNoticeText(hidden))}</i>`)
+    if (attachments) blocks.push(attachments)
+    return `${blocks.join("\n\n")}\n${tail}`
+  }
+
+  let included = units.length
+  let hidden = units.reduce((sum, u) => sum + u.hidden, 0)
+  let html = assemble(included, hidden)
+  while (included > 0 && visibleLength(html) > budget) {
+    included -= 1
+    const dropped = units[included]!
+    hidden = hidden - dropped.hidden + dropped.source
+    html = assemble(included, hidden)
+  }
+  if (visibleLength(html) > budget && hidden === 0) {
+    // The fixed head/tail alone overflow: announce the whole body as left to the page.
+    const bodyChars = units.reduce((sum, u) => sum + u.source, 0)
+    html = assemble(0, Math.max(bodyChars, 1))
+  }
+  return html
 }
 
 /** Who asked, said for each kind the daemon writes; one it does not know is never read as the operator. */
 function requesterLine(by: BridgeApprovalRecord["requestedBy"] | undefined): string {
   if (by === undefined || by === null || typeof by !== "object") return "Requested by: unknown"
-  if ("sessionId" in by) return `Session: ${escapeHtml(String(by.sessionId))}`
+  // A session id is an internal handle; the reader gets who asked without it.
+  if ("sessionId" in by) return "Requested by: an agent session"
   if ("appDevice" in by) return `Requested by a page of the app ${escapeHtml(by.appDevice.appId)} (key ${escapeHtml(by.appDevice.deviceId.slice(0, 12))}), not by the operator: refuse if you did not ask for it`
   if ("operator" in by) return "Requested by the operator"
   // A kind this card does not know: said as unknown, never as the operator.
@@ -465,11 +592,27 @@ function requesterLine(by: BridgeApprovalRecord["requestedBy"] | undefined): str
   return "Requested by: unknown"
 }
 
+/** An ISO expiry as a person reads it, in the host machine's time zone with its
+ *  abbreviation; an unparseable one stays as written. */
+export function humanExpiry(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZoneName: "short",
+  }).format(date)
+}
+
 /** The footer every card ends with: who asked, and when it expires. */
 function cardTailHtml(record: BridgeApprovalRecord): string {
   const by = record.requestedBy
   const footer = ["", requesterLine(by)]
-  if (record.expiresAt) footer.push(`Expires: ${escapeHtml(record.expiresAt)}`)
+  if (record.expiresAt) footer.push(`Expires: ${escapeHtml(humanExpiry(record.expiresAt))}`)
   return footer.join("\n")
 }
 
@@ -493,11 +636,30 @@ export function describeApproval(
     preview = others
   }
   const conv = isRecord(preview) ? readConvention(preview) : undefined
-  const limit = conv ? MAX_COMPACT_CHARS : MAX_BODY_CHARS
-  const render = (budget: number): string =>
-    conv
-      ? conventionHtml(record, conv, block, tail, budget)
-      : plainPreviewHtml(record, preview, block, tail, budget)
+  // A free-form preview that fits a message is rendered whole. One that is too
+  // long becomes the short card of its titles, the rest announced on the page.
+  if (!conv) {
+    const full = plainPreviewHtml(record, preview, block, tail, MAX_BODY_CHARS)
+    if (!promisesApprovalPage(full) && visibleLength(full) <= MAX_BODY_CHARS) return full
+    const readable = readablePreview(preview)
+    const limit = MAX_COMPACT_CHARS
+    let budget = limit
+    let html = compactFreePreviewHtml(record, readable, block, tail, budget)
+    for (let i = 0; i < 4; i++) {
+      const over = visibleLength(html) - limit
+      if (over <= 0) return html
+      budget -= over + NOTICE_RESERVE
+      html = compactFreePreviewHtml(record, readable, block, tail, budget)
+    }
+    if (visibleLength(html) <= limit) return html
+    const plain = htmlToPlain(html)
+    const plainTail = htmlToPlain(tail)
+    const head = plain.slice(0, plain.length - plainTail.length)
+    const cut = cutText(head, limit - plainTail.length - NOTICE_RESERVE - 2)
+    return `${escapeHtml(cut.text)}\n${notice(cut)}\n${tail}`
+  }
+  const limit = MAX_COMPACT_CHARS
+  const render = (budget: number): string => conventionHtml(record, conv, block, tail, budget)
 
   // The shares are computed on the source text, whose rendering is normally
   // shorter. When it is not, shrink the budget by the overshoot and retry.
@@ -511,7 +673,7 @@ export function describeApproval(
   }
   if (visibleLength(html) <= limit) return html
   // Fixed parts alone overflow (a pathological preview): keep the head of the
-  // plain text, say so, and keep Session and Expires.
+  // plain text, say so, and keep the footer (requester and expiry).
   const plain = htmlToPlain(html)
   const plainTail = htmlToPlain(tail)
   const head = plain.slice(0, plain.length - plainTail.length)
@@ -649,6 +811,27 @@ export function splitCardMessages(html: string, limit = MAX_BODY_CHARS): string[
   return messages
 }
 
+/** A free-form preview as Telegram HTML for the full-text fallback: every block in full. */
+function readableFullHtml(readable: ReadablePreview): string {
+  const parts: string[] = []
+  if (readable.summary !== undefined) parts.push(textToHtml(readable.summary))
+  for (const block of readable.blocks) {
+    const lines: string[] = []
+    if (block.title !== undefined && block.title !== "") {
+      lines.push(`<b>${escapeHtml(clipLabel(block.title, MAX_TITLE_CHARS))}</b>`)
+    }
+    for (const field of block.fields) {
+      const label =
+        field.label !== undefined ? `<b>${escapeHtml(clipLabel(field.label, MAX_LABEL_CHARS))}</b>` : undefined
+      if (label === undefined) lines.push(textToHtml(field.value))
+      else if (field.multiline) lines.push(`${label}:\n${textToHtml(field.value)}`)
+      else lines.push(`${label}: ${textToHtml(field.value)}`)
+    }
+    if (lines.length > 0) parts.push(lines.join("\n"))
+  }
+  return parts.join("\n\n")
+}
+
 /** The whole request as Telegram HTML: every section, link and field in
  *  full, no cut, nothing that points at the approval page. This is the
  *  fallback of a setup with no `approvals.uiBaseUrl`: the chat itself
@@ -677,13 +860,9 @@ export function describeApprovalFull(
       if (value === undefined || value === null) continue
       blocks.push(`<b>${escapeHtml(clipLabel(key, MAX_LABEL_CHARS))}</b>\n${textToHtml(renderValue(value))}`)
     }
-  } else if (isRecord(preview)) {
-    for (const [key, value] of Object.entries(preview)) {
-      if (value === undefined || value === null) continue
-      blocks.push(`<b>${escapeHtml(clipLabel(key, MAX_LABEL_CHARS))}</b>\n${textToHtml(renderValue(value))}`)
-    }
   } else if (preview !== undefined && preview !== null) {
-    blocks.push(textToHtml(renderValue(preview)))
+    const readable = readableFullHtml(readablePreview(preview))
+    if (readable !== "") blocks.push(readable)
   }
   if (block) blocks.push(block)
   return blocks.join("\n\n")

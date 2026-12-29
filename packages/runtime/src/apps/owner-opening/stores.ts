@@ -1,7 +1,6 @@
 /**
- * The memory of the owner opening: proofs bound to their first app, single-use codes, session keys, and the rate limiter. Every map is
- * bounded and held in the daemon's memory only (a restart cuts every code and key). A secret is never kept as given: codes and keys are
- * looked up by their sha256.
+ * The bounded in-memory stores for owner opening. The persistent runtime uses a durable proof binding store.
+ * A restart cuts every grant, code and key. These secrets are looked up by their sha256.
  */
 
 import { createHash, randomBytes } from "node:crypto"
@@ -11,10 +10,17 @@ export const sha256hex = (s: string): string => createHash("sha256").update(s).d
 /** `prefix` + 32 random bytes, base64url: unguessable, opaque, and of a kind no other token of the daemon has. */
 export const newSecret = (prefix: string): string => `${prefix}${randomBytes(32).toString("base64url")}`
 
+export const MAX_PROOF_BINDINGS = 4096
+export type ProofBindingMode = "app" | "launcher"
+export type ProofBindingResult = "bound" | "other_app" | "full" | "unavailable"
+export interface ProofBindingStore {
+  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number, mode?: ProofBindingMode): ProofBindingResult
+}
+
 /** Proofs remembered until they expire: a proof opens the first app it is used for, and that one again, never another. */
-export class ProofBindings {
-  private readonly byProof = new Map<string, { appId: string; expiresAtMs: number }>()
-  constructor(private readonly max = 4096) {}
+export class ProofBindings implements ProofBindingStore {
+  private readonly byProof = new Map<string, { appId: string; expiresAtMs: number; mode: ProofBindingMode }>()
+  constructor(private readonly max = MAX_PROOF_BINDINGS) {}
 
   private sweep(nowMs: number): void {
     for (const [hash, b] of this.byProof) if (b.expiresAtMs <= nowMs) this.byProof.delete(hash)
@@ -24,12 +30,12 @@ export class ProofBindings {
    * Binds the proof to `appId` unless it is bound to another one. Never evicts a live binding to make room: forgetting one would let its
    * proof open a second app, so a full table refuses a new proof instead (`full`).
    */
-  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number): "bound" | "other_app" | "full" {
+  bind(proofHash: string, appId: string, expiresAtMs: number, nowMs: number, mode: ProofBindingMode = "app"): ProofBindingResult {
     const have = this.byProof.get(proofHash)
-    if (have && have.expiresAtMs > nowMs) return have.appId === appId ? "bound" : "other_app"
+    if (have && have.expiresAtMs > nowMs) return mode === "app" && have.mode === mode && have.appId === appId ? "bound" : "other_app"
     if (this.byProof.size >= this.max) this.sweep(nowMs)
     if (this.byProof.size >= this.max) return "full"
-    this.byProof.set(proofHash, { appId, expiresAtMs })
+    this.byProof.set(proofHash, { appId, expiresAtMs, mode })
     return "bound"
   }
 
@@ -45,11 +51,11 @@ export interface Grant {
 }
 
 /** A bounded table of secrets kept by hash. Past the bound the oldest goes: losing a code or a key only asks the owner to open again. */
-export class SecretTable {
-  private readonly byHash = new Map<string, Grant>()
+export class SecretTable<T extends Grant = Grant> {
+  private readonly byHash = new Map<string, T>()
   constructor(private readonly max: number) {}
 
-  put(secret: string, grant: Grant, nowMs: number): void {
+  put(secret: string, grant: T, nowMs: number): void {
     if (this.byHash.size >= this.max) {
       for (const [hash, g] of this.byHash) if (g.expiresAtMs <= nowMs) this.byHash.delete(hash)
       while (this.byHash.size >= this.max) {
@@ -62,7 +68,7 @@ export class SecretTable {
   }
 
   /** The grant, still valid, or undefined. An expired one is dropped. */
-  get(secret: string, nowMs: number): Grant | undefined {
+  get(secret: string, nowMs: number): T | undefined {
     const hash = sha256hex(secret)
     const g = this.byHash.get(hash)
     if (g === undefined) return undefined
@@ -74,7 +80,7 @@ export class SecretTable {
   }
 
   /** Takes the grant out (single use), valid or not. */
-  take(secret: string, nowMs: number): Grant | undefined {
+  take(secret: string, nowMs: number): T | undefined {
     const hash = sha256hex(secret)
     const g = this.byHash.get(hash)
     this.byHash.delete(hash)

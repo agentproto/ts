@@ -238,6 +238,30 @@ describe("loadApprovalRouting: legacy conversion", () => {
     expect(loaded.warnings.join("\n")).toMatch(/telegramApprovalCards -> default/)
   })
 
+  it("keeps every channel of a mixed route in its order instead of silently narrowing it to telegram", () => {
+    const webhookFirst = loadApprovalRouting(config({ approvals: { telegramApprovalCards: true } }), {
+      route: [
+        { id: "assistant-webhook", kind: "webhook" },
+        { id: "tg-main", kind: "telegram" },
+      ],
+    })
+    expect(webhookFirst.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({
+      channels: ["assistant-webhook", "tg-main"],
+    })
+    expect(webhookFirst.warnings.join("\n")).toMatch(/whole route.*assistant-webhook.*tg-main/)
+    expect(webhookFirst.warnings.join("\n")).toMatch(/non-telegram entries/)
+    const telegramFirst = loadApprovalRouting(config({ approvals: { telegramApprovalCards: true } }), {
+      route: [
+        { id: "tg-main", kind: "telegram" },
+        { id: "assistant-webhook", kind: "webhook" },
+      ],
+    })
+    expect(telegramFirst.routing.owner?.[APPROVAL_ROUTING_DEFAULT_KEY]).toEqual({
+      channels: ["tg-main", "assistant-webhook"],
+    })
+    expect(telegramFirst.warnings.join("\n")).toMatch(/whole route.*tg-main.*assistant-webhook/)
+  })
+
   it("does not convert approvals.permissionTelegramTools (harness permissions path)", () => {
     const loaded = loadApprovalRouting(config({ approvals: { permissionTelegramTools: ["send_message"] } }), {
       route: [{ id: "tg-main", kind: "telegram" }],

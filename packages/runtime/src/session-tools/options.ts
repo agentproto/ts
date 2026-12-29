@@ -5,8 +5,13 @@ import type { SpawnDefaultsConfig } from "../config/spawn-defaults.js"
 import { type SessionScreencastReader } from "../browser/session-screencast.js"
 import type { RegisterAgentToolsOptions } from "../agent-tools.js"; import type { PermissionsCallerOptions } from "../permissions/permissions-tools.js"
 import type { CronScheduler } from "../automation/cron-scheduler.js"
+import type { RoutineRegistrar } from "../automation/routine-registrar.js"
+import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import type { McpObservationStore } from "../mcp/session-observer.js"
+import type { AppRegistry } from "../apps/registry.js"
+import type { RemoteController } from "../remote-controller.js"
+import type { WorkflowSourcesDeps } from "../workflows/sources.js"
 import type { TaskLedger } from "../orchestration/task-ledger.js"
 import { type ProcessStatsService } from "../host/process-stats.js"
 import { type HostLoadService } from "../host/load.js"
@@ -80,6 +85,14 @@ export interface RegisterSessionToolsOptions extends PermissionsCallerOptions {
    *  let the operator drive imported MCPs (chrome-devtools, goose-bridge,
    *  …) through the daemon as a single MCP entry point. */
   mcpProxy?: McpProxyRegistry
+  /** Capability catalogue (`capabilities_catalog`) wiring: installed apps,
+   *  remote tunnel status, the real registered-tool count, optional workflow
+   *  definition sources and the daemon version. */
+  appRegistry?: AppRegistry
+  remote?: RemoteController
+  listRegisteredToolIds?: () => Promise<string[]>
+  workflowDefinitionSources?: WorkflowSourcesDeps
+  daemonVersion?: string
   /** Forwarded to `registerAgentTools` — see
    *  `RegisterAgentToolsOptions.deviceMirrorSync`. */
   deviceMirrorSync?: RegisterAgentToolsOptions["deviceMirrorSync"]
@@ -89,6 +102,10 @@ export interface RegisterSessionToolsOptions extends PermissionsCallerOptions {
    *  id would fail its next tick. Omitted → no re-arm (the restart still
    *  works; only the cron target goes stale). */
   cronScheduler?: CronScheduler
+  /** Schedules reads for `capabilities_catalog` (routines via `inspect()`, without reconciling). */
+  routineRegistrar?: RoutineRegistrar
+  /** Workflow run history for `capabilities_catalog` (recent runs and last error). */
+  workflowRunner?: WorkflowRunner
   /** Whether the registry was constructed with a PTY factory — when
    *  true, expose the four terminal session tools. When false, the
    *  tools return a clear "not configured" error. */

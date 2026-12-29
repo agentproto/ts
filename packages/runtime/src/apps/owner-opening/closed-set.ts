@@ -176,7 +176,7 @@ export const CLOSED_HOST_TOOLS: readonly ClosedEntry[] = [
     "config_get", "config_set", "tool_modes_get", "tool_modes_set", "bundle_create", "bundle_delete", "bundle_list", "bundle_update", "capability_discover",
     "harness_install", "adapter_install", "harness_preset_create", "harness_preset_delete", "harness_preset_set_default",
     "model_list_delete", "model_list_list", "model_list_resolve", "model_list_save", "user_preset_delete", "user_preset_resolve", "user_preset_save",
-    "setup_eval_reporter", "setup_sandbox_provider", "setup_sentinel_provider", "setup_voice_provider", "role_list", "capabilities_inventory", "self_inspect",
+    "setup_eval_reporter", "setup_sandbox_provider", "setup_sentinel_provider", "setup_voice_provider", "role_list", "capabilities_catalog", "capabilities_inventory", "self_inspect",
     "inbound_endpoint_create", "inbound_endpoint_delete", "inbound_endpoint_list", "inbound_watcher_list", "inbound_watcher_start", "inbound_watcher_stop",
     "sentinel_list", "sentinel_routes", "sentinel_unwatch", "sentinel_watch", "sentinel_poll_now",
   ]),

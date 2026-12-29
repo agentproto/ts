@@ -49,6 +49,241 @@ export function attachmentNameOf(item: unknown): string | undefined {
   return undefined
 }
 
+/** One readable `label: value` line (or paragraph) of a free-form preview. */
+export interface ReadablePreviewField {
+  /** Absent on a bare text value (a preview that is a string or a list of strings). */
+  label?: string
+  /** The value as text, with real line breaks and never JSON. */
+  value: string
+  /** True when the value reads as a paragraph (line breaks or over ~120 chars). */
+  multiline: boolean
+}
+
+/** One readable block: a list item (with its short first field as title) or a group of fields. */
+export interface ReadablePreviewBlock {
+  title?: string
+  fields: ReadablePreviewField[]
+}
+
+/** A free-form preview turned into readable text: an optional summary and ordered blocks. */
+export interface ReadablePreview {
+  summary?: string
+  blocks: ReadablePreviewBlock[]
+}
+
+const isRecordValue = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v)
+const isScalar = (v: unknown): boolean =>
+  typeof v === "string" || typeof v === "number" || typeof v === "boolean" || typeof v === "bigint"
+const LONG_FIELD_CHARS = 120
+const MAX_ITEM_TITLE_CHARS = 80
+const SUMMARY_KEYS = new Set(["summary", "resume"])
+/** The keys of the `{ summary, sections }` preview convention. */
+export const PREVIEW_CONVENTION_KEYS = ["summary", "sections", "links", "attachments"] as const
+
+/** True when an object carries at least one convention key, whatever its shape
+ *  (a renderer counts a malformed one instead of reading it as free-form). */
+export function hasPreviewConventionKeys(preview: unknown): boolean {
+  return isRecordValue(preview) && PREVIEW_CONVENTION_KEYS.some(key => key in preview)
+}
+
+/** True when a preview follows the convention: at least one convention key is
+ *  present and every convention key it carries has the expected shape. */
+export function followsPreviewConvention(preview: unknown): boolean {
+  if (preview === undefined) return true
+  if (!isRecordValue(preview)) return false
+  if (!PREVIEW_CONVENTION_KEYS.some(key => preview[key] !== undefined)) return false
+  const { summary, sections, links, attachments } = preview
+  if (summary !== undefined && typeof summary !== "string") return false
+  if (sections !== undefined) {
+    if (!Array.isArray(sections)) return false
+    for (const item of sections) {
+      if (!isRecordValue(item) || typeof item.title !== "string") return false
+      if (typeof item.text !== "string" && typeof item.body !== "string") return false
+    }
+  }
+  if (links !== undefined) {
+    if (!Array.isArray(links)) return false
+    for (const item of links) {
+      if (!isRecordValue(item) || typeof item.label !== "string" || typeof item.url !== "string" || !isHttps(item.url)) return false
+    }
+  }
+  if (attachments !== undefined) {
+    if (!Array.isArray(attachments)) return false
+    if (
+      attachments.length > 0 &&
+      !attachments.every(item => {
+        const name = attachmentNameOf(item)
+        return name !== undefined && isBareFileName(name)
+      })
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/** Literal `\n` / `\r\n` sequences an agent wrote in a JSON string become real line breaks. */
+function decodeEscapedBreaks(text: string): string {
+  return text.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\r\n?/g, "\n")
+}
+
+function scalarText(value: unknown): string {
+  if (typeof value === "string") return decodeEscapedBreaks(value).trim()
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value)
+  return ""
+}
+
+/** Any value as readable text: never JSON, lists joined with commas, records as `label: value` lines. */
+function valueLines(value: unknown): string {
+  if (value === null || value === undefined) return ""
+  if (isScalar(value)) return scalarText(value)
+  if (Array.isArray(value)) {
+    const items = value.filter(item => item !== null && item !== undefined)
+    if (items.length === 0) return ""
+    if (items.every(isScalar)) return items.map(scalarText).filter(Boolean).join(", ")
+    return items
+      .map(item => valueLines(item))
+      .filter(text => text !== "")
+      .join("\n\n")
+  }
+  if (isRecordValue(value)) {
+    const lines: string[] = []
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "presentation" || child === null || child === undefined) continue
+      const text = valueLines(child)
+      if (text === "") continue
+      lines.push(text.includes("\n") || text.length > LONG_FIELD_CHARS ? `${key}:\n${text}` : `${key}: ${text}`)
+    }
+    return lines.join("\n")
+  }
+  return String(value)
+}
+
+/** One arbitrary preview value as text and whether it reads as a paragraph. */
+export function readableValue(value: unknown): { text: string; multiline: boolean } {
+  const text = valueLines(value)
+  return { text, multiline: text.includes("\n") || text.length > LONG_FIELD_CHARS }
+}
+
+function itemBlock(record: Record<string, unknown>): ReadablePreviewBlock | undefined {
+  const entries = Object.entries(record).filter(
+    ([key, value]) => key !== "presentation" && value !== null && value !== undefined,
+  )
+  if (entries.length === 0) return undefined
+  let titleIndex = -1
+  for (let i = 0; i < entries.length; i++) {
+    const value = entries[i]![1]
+    if (typeof value !== "string") continue
+    const text = decodeEscapedBreaks(value).trim()
+    if (text !== "" && text.length <= MAX_ITEM_TITLE_CHARS && !text.includes("\n")) {
+      titleIndex = i
+      break
+    }
+  }
+  const title = titleIndex >= 0 ? scalarText(entries[titleIndex]![1]) : undefined
+  const fields: ReadablePreviewField[] = []
+  entries.forEach(([label, value], index) => {
+    if (index === titleIndex) return
+    const readable = readableValue(value)
+    if (readable.text !== "") fields.push({ label, value: readable.text, multiline: readable.multiline })
+  })
+  return { ...(title !== undefined ? { title } : {}), fields }
+}
+
+/**
+ * Read a free-form preview (an object, a list of objects, a string) the way
+ * a person reads it: a list of objects becomes one block per item (its first
+ * short field as title, the other fields `label: value`, long texts as
+ * paragraphs with real line breaks); a plain object becomes `label: value`
+ * lines. No JSON, no literal `\n`, whatever keys the requester invented.
+ */
+export function readablePreview(preview: unknown): ReadablePreview {
+  if (preview === null || preview === undefined) return { blocks: [] }
+  if (typeof preview === "string") {
+    const text = decodeEscapedBreaks(preview).trim()
+    if (text === "") return { blocks: [] }
+    return { blocks: [{ fields: [{ value: text, multiline: text.includes("\n") || text.length > LONG_FIELD_CHARS }] }] }
+  }
+  if (Array.isArray(preview)) {
+    const blocks: ReadablePreviewBlock[] = []
+    for (const item of preview) {
+      if (item === null || item === undefined) continue
+      if (isRecordValue(item)) {
+        const block = itemBlock(item)
+        if (block) blocks.push(block)
+        continue
+      }
+      const readable = readableValue(item)
+      if (readable.text !== "") blocks.push({ fields: [{ value: readable.text, multiline: readable.multiline }] })
+    }
+    return { blocks }
+  }
+  if (!isRecordValue(preview)) {
+    if (isScalar(preview)) {
+      const text = scalarText(preview)
+      if (text !== "") return { blocks: [{ fields: [{ value: text, multiline: false }] }] }
+    }
+    return { blocks: [] }
+  }
+
+  const entries = Object.entries(preview).filter(
+    ([key, value]) => key !== "presentation" && value !== null && value !== undefined,
+  )
+  let summary: string | undefined
+  let summaryKey: string | undefined
+  for (const [key, value] of entries) {
+    if (typeof value !== "string" || !SUMMARY_KEYS.has(key.toLowerCase())) continue
+    const text = decodeEscapedBreaks(value).trim()
+    if (text === "") continue
+    summary = text
+    summaryKey = key
+    break
+  }
+
+  const blocks: ReadablePreviewBlock[] = []
+  let current: ReadablePreviewField[] = []
+  const flush = (): void => {
+    if (current.length > 0) {
+      blocks.push({ fields: current })
+      current = []
+    }
+  }
+  for (const [key, value] of entries) {
+    if (key === summaryKey) continue
+    if (Array.isArray(value)) {
+      const items = value.filter(item => item !== null && item !== undefined)
+      if (items.length === 0) continue
+      if (!items.some(isRecordValue)) {
+        const readable = readableValue(value)
+        if (readable.text !== "") current.push({ label: key, value: readable.text, multiline: readable.multiline })
+        continue
+      }
+      flush()
+      for (const item of items) {
+        if (isRecordValue(item)) {
+          const block = itemBlock(item)
+          if (block) blocks.push(block)
+          continue
+        }
+        const readable = readableValue(item)
+        if (readable.text !== "") blocks.push({ fields: [{ label: key, value: readable.text, multiline: readable.multiline }] })
+      }
+      continue
+    }
+    if (isRecordValue(value)) {
+      flush()
+      const block = itemBlock(value)
+      if (block) blocks.push({ ...block, title: block.title ?? key })
+      continue
+    }
+    const readable = readableValue(value)
+    if (readable.text !== "") current.push({ label: key, value: readable.text, multiline: readable.multiline })
+  }
+  flush()
+  return { ...(summary !== undefined ? { summary } : {}), blocks }
+}
+
 export function reachContentFromPreview(preview: unknown, fallbackSummary: string): ReachContent {
   const p = isRecord(preview) ? preview : {}
   const summary = typeof p.summary === "string" && p.summary.trim() !== "" ? p.summary : fallbackSummary

@@ -9,7 +9,8 @@
  *
  * `pending` means durable acceptance but no started target: the `running`
  * transition is written durably before the target runs, so a persisted
- * `pending` row never started. `done` and `dead` are terminal and never leave.
+ * `pending` row never started. `done` and `dead` are terminal: they never
+ * transition back, and the sweep reaps them after their retention window.
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
@@ -103,6 +104,8 @@ export interface ReactionReceiptStoreOptions {
   log?: (line: string) => void
   /** `done` rows are reaped after this. Default 24 h. */
   doneReapMs?: number
+  /** `dead` rows are reaped after this. Default 30 d. */
+  deadReapMs?: number
   /** Pending/running/failed rows age out after this. Default 7 d. */
   nonTerminalAgeOutMs?: number
   /** The oldest terminal row is evicted beyond this. Default 2000. */
@@ -121,6 +124,8 @@ export function reactionReceiptsPathForBucket(bucket: string): string {
 const PERSIST_DEBOUNCE_MS = 1_500
 
 const DONE_REAP_MS = 24 * 60 * 60 * 1000
+
+const DEAD_REAP_MS = 30 * 24 * 60 * 60 * 1000
 
 const NON_TERMINAL_AGE_OUT_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -166,6 +171,7 @@ export function createReactionReceiptStore(opts: ReactionReceiptStoreOptions = {
   const log = opts.log ?? ((line: string): void => console.warn(line))
   const persist = opts.persist ?? true
   const doneReapMs = opts.doneReapMs ?? DONE_REAP_MS
+  const deadReapMs = opts.deadReapMs ?? DEAD_REAP_MS
   const nonTerminalAgeOutMs = opts.nonTerminalAgeOutMs ?? NON_TERMINAL_AGE_OUT_MS
   const rowCap = opts.rowCap ?? ROW_CAP
 
@@ -252,6 +258,14 @@ export function createReactionReceiptStore(opts: ReactionReceiptStoreOptions = {
     for (const [key, row] of rows.entries()) {
       if (row.status === "done") {
         if (row.completedAt !== undefined && now - row.completedAt >= doneReapMs) {
+          rows.delete(key)
+          changed = true
+        }
+        continue
+      }
+      if (row.status === "dead") {
+        const terminalAt = row.completedAt ?? row.createdAt
+        if (now - terminalAt >= deadReapMs) {
           rows.delete(key)
           changed = true
         }

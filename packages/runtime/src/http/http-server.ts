@@ -477,10 +477,10 @@ export interface RuntimeHttpServerHandle {
   url: string
   stop(): Promise<void>
 }
-
 export async function startHttpServer(
   opts: RuntimeHttpServerOptions,
 ): Promise<RuntimeHttpServerHandle> {
+  const launcher = await prepareOwnerLauncher(opts, req => isLoopback(req) && validateHost(req))
   const startedAt = opts.meta.startedAt ?? Date.now()
   const requestTiming = createRequestTiming()
   const instanceId = loadInstanceId()
@@ -2303,8 +2303,8 @@ export async function startHttpServer(
       try {
         const url = req.url ?? "/"
         const path = url.split("?")[0] ?? "/"
+        if (await launcher.handleHttp(req, res, path)) return
         emitForwardedRequestDiagnostic(req, url, opts.events)
-
         // MCP App sandbox origin (R1/R2), answered before CORS and every allowlist (`http/edge.ts`); then, for every route and `/mcp`, a device token not valid here.
         if (serveEdge(req, res, mcpSandbox, opts.appIsolation) || refuseUnusableDeviceToken(req, res)) return
 
@@ -4909,9 +4909,7 @@ export async function startHttpServer(
           if (handled) return
         }
 
-        if (opts.routineRegistrar && path === "/routines") {
-          if (await dispatchAutomationRoutes(req, res, path, { routineRegistrar: opts.routineRegistrar }, { refuseUnlessAuthorizedWrite })) return
-        }
+        if (await dispatchAutomationRoutes(req, res, path, { ...(opts.routineRegistrar ? { routineRegistrar: opts.routineRegistrar } : {}), ...(opts.appRegistry ? { appRegistry: opts.appRegistry } : {}), ...(opts.workflowDefinitionSources ? { workflowDefinitionSources: opts.workflowDefinitionSources } : {}), ...(opts.cronScheduler ? { cronScheduler: opts.cronScheduler } : {}), ...(opts.workflowRunner ? { workflowRunner: opts.workflowRunner } : {}), meta: opts.meta, ...(opts.sessions ? { sessions: opts.sessions } : {}), ...(opts.mcpProxy ? { mcpProxy: opts.mcpProxy } : {}), ...(opts.listAgentAdapters ? { listAgentAdapters: opts.listAgentAdapters } : {}), ...(opts.mcpObservations ? { mcpObservations: opts.mcpObservations } : {}), ...(opts.remote ? { remote: opts.remote } : {}), ...(opts.listRegisteredToolIds ? { listRegisteredToolIds: opts.listRegisteredToolIds } : {}) }, { refuseUnlessAuthorizedWrite })) return
 
         // GET /reactions — reaction runner health plus the wiring accessor.
         if (opts.reactions && path === "/reactions") {
@@ -5153,6 +5151,10 @@ export async function startHttpServer(
           }
           const handled = await handleDevices(req, res, path, opts.pairings, opts.hostRegistry, opts.joinTokens, opts.sessions)
           if (handled) return
+        }
+
+        if (opts.reachConnect && path.startsWith("/reach")) {
+          if (await handleReachRoutes(req, res, path, { orchestrator: opts.reachConnect, ...(opts.token !== undefined ? { token: opts.token } : {}) })) return
         }
 
         if (opts.cronScheduler && path.startsWith("/cron")) {
@@ -5437,6 +5439,7 @@ export async function startHttpServer(
   //   client → server: {kind:"ping"}              (no-op keepalive)
   const wss = new WebSocketServer({ noServer: true })
   server.on("upgrade", (req, socket, head) => {
+    if (launcher.rejectUpgrade(req, socket)) return
     // R1/R2 for WebSocket: a sandbox host or a sandbox Origin never upgrades.
     const edgeRefusal = edgeUpgradeRefusal(req, mcpSandbox, opts.appIsolation); if (edgeRefusal !== undefined) {
       rejectUpgrade(socket, 403, edgeRefusal)
@@ -8919,27 +8922,12 @@ function identityRouteClass(path: string): string {
 }
 
 import { handleNativeInbound, handleProviderInbound, journaledInbound } from "../messaging/http-inbound.js"
-
 import { APP_ICON_RE, APP_MANIFEST_RE, APP_UI_ASSET_RE, INSTALLED_STORE_APP_ID, appUiShellSameOrigin, guardAppUiShell, handleAppExternalBlob, handleAppIcon, handleAppManifest, handleAppUiAsset, handleAppUiPage, appUiOriginTrusted, isAppUiShellRequest, normalizeStoreRedirectUrl, requestEmbedToken, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 export { INSTALLED_STORE_APP_ID, normalizeStoreRedirectUrl, requestHttpBaseUrl, resolveStoreRedirectUrl } from "./http-app-ui.js"
 import { parseHostQuery, parseOriginQuery, parseSurfaceQuery } from "./mcp-query.js"
+import { prepareOwnerLauncher } from "./routes/owner-launcher.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
-
-/**
- * Map a `POST /sessions/:id/kill` body's optional `reason` field (the HTTP
- * twin of `agent_kill`'s `reason` MCP arg) onto the `SessionEndReason` the
- * kill should carry. `"completed"` / `"stopped"` map onto
- * `operator-completed` / `operator-stopped`; anything else (missing body,
- * wrong type, unrecognized string) falls back to `operator-stopped` — the
- * kill is still tagged as a deliberate operator action, just without a
- * stated outcome.
- */
-function parseOperatorKillReason(body: unknown): "operator-completed" | "operator-stopped" {
-  const raw =
-    body && typeof body === "object" ? (body as Record<string, unknown>).reason : undefined
-  return raw === "completed" ? "operator-completed" : "operator-stopped"
-}
-
+import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
 import { createRequestTiming, emitForwardedRequestDiagnostic } from "./request-timing.js"
 import { isJsonContentType } from "./content-type.js"
@@ -8963,6 +8951,7 @@ import { handleTasks } from "./routes/tasks.js"
 import { handlePermissions, resolveDelegationGateMode, resolveProfileGateMode, resolveStdioMountGateMode } from "./routes/permissions.js"
 import { handlePairings } from "./routes/pairings.js"
 import { handleDevices } from "./routes/devices.js"
+import { handleReachRoutes } from "./routes/reach.js"
 import { crossAppCallRoute, handleAppUiToolCall, handleAppLinkAuth, handleApps, handleSetupFieldRoute } from "./routes/apps.js"
 import {  } from "./routes/shared.js"
 export { HOST_SCOPE_HEADER } from "./routes/shared.js"

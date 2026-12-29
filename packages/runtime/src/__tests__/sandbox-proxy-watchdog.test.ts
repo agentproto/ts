@@ -9,13 +9,18 @@
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   createSandboxAgentSessionProxy,
   isSandboxBoxExpiredError,
   probeBoxDaemonHealth,
   type BoxLiveness,
 } from "../sandbox/agent-session-proxy.js"
-import type { AgentStreamEvent } from "../sessions/sessions.js"
+import { runSandboxGcPass } from "../sandbox/gc.js"
+import { readSandboxLedger, recordSandboxBoot } from "../sandbox/ledger.js"
+import { createSessionsRegistry, type AgentStreamEvent } from "../sessions/sessions.js"
 
 type FakeHost = Parameters<typeof createSandboxAgentSessionProxy>[0]["host"]
 
@@ -196,6 +201,184 @@ describe("sandbox proxy — watchdog expiry classification", () => {
     expect(errors).toHaveLength(1)
     expect(isSandboxBoxExpiredError(errors[0])).toBe(false)
     expect(errors[0]?.message).toMatch(/failed its health check 2 times/)
+    await proxy.close()
+  })
+
+  it.each([false, true])("keeps an idle box after provider auto-pause (retained: %s)", async retained => {
+    vi.useFakeTimers()
+    const dir = mkdtempSync(join(tmpdir(), "retained-watchdog-"))
+    const ledgerPath = join(dir, "sandboxes.json")
+    vi.stubEnv("AGENTPROTO_SANDBOX_LEDGER", ledgerPath)
+    const registry = createSessionsRegistry({ persist: false, transcriptDir: dir })
+    try {
+      const sandboxId = "sbx_retained"
+      const deadline = Date.now() + LIFETIME_MS
+      let exists = true
+      const stop = vi.fn(async () => { exists = false })
+      const pause = vi.fn(async () => {})
+      const providerState = () => {
+        if (!exists) throw new Error("404 sandbox not found")
+        return Date.now() >= deadline ? "paused" : "running"
+      }
+      const readBoxState = vi.fn(async () => ({ alive: true, state: providerState() }))
+      const health = vi.fn(async () => (providerState() === "paused" ? "dead" as const : "alive" as const))
+      const proxy = createSandboxAgentSessionProxy({
+        host: makeHost({ ...expiryHost(), stop, pause, probe: readBoxState }),
+        remoteSessionId: "remote_1",
+        lifecyclePolicy: { teardown: "kill" },
+        ledger: { sandboxId, provider: "e2b" },
+        watchdog: { probe: health },
+      })
+      const session = registry.spawnAgent({
+        workspaceSlug: "default",
+        cwd: dir,
+        agentSession: proxy,
+        adapterSlug: "claude-code",
+        remote: true,
+        sandboxId,
+        sandboxProvider: "e2b",
+      })
+      recordSandboxBoot({ sandboxId, provider: "e2b", state: "booted", originSessionId: session.id })
+      if (retained) mkdirSync(`${ledgerPath}.retained/box-${sandboxId}`, { recursive: true })
+
+      await vi.advanceTimersByTimeAsync(LIFETIME_MS - 1)
+      expect(providerState()).toBe("running")
+      await vi.advanceTimersByTimeAsync(1)
+      expect(providerState()).toBe("paused")
+      const healthCallsWhenRunning = health.mock.calls.length
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(registry.get(session.id)?.status).toBe("running")
+      expect(providerState()).toBe("paused")
+      expect(readBoxState.mock.calls.length).toBeGreaterThan(1)
+      // Once the provider says paused, the box is alive: no health traffic
+      // (which would wake an autoResume box), no disconnect, no release.
+      expect(health.mock.calls.length).toBe(healthCallsWhenRunning)
+      expect(pause).not.toHaveBeenCalled()
+      expect(stop).not.toHaveBeenCalled()
+
+      if (!retained) return
+      // End the session to make the box a GC candidate; retention must keep
+      // the paused box through repeated sweeps.
+      registry.kill(session.id)
+      await vi.advanceTimersByTimeAsync(50)
+      pause.mockClear()
+      const sweep = () => runSandboxGcPass({
+        fetchSessionStatuses: () => new Map([[session.id, registry.get(session.id)!.status]]),
+        resolveProvider: async () => ({ provider: { pause, remove: stop } }),
+        pausedMaxAgeMs: 0,
+      })
+      expect(await sweep()).toMatchObject({ kept: 1, stopped: 0 })
+      expect(await sweep()).toMatchObject({ kept: 1, stopped: 0 })
+      expect(providerState()).toBe("paused")
+      expect(stop).not.toHaveBeenCalled()
+    } finally {
+      registry.shutdown()
+      vi.unstubAllEnvs()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("a paused autoResume box is never woken by the 30s watchdog", async () => {
+    vi.useFakeTimers()
+    const health = vi.fn(async (): Promise<BoxLiveness> => "dead")
+    const providerState = vi.fn(async () => ({ alive: true, state: "paused" }))
+    const stop = vi.fn(async () => {})
+    const pause = vi.fn(async () => {})
+    const proxy = createSandboxAgentSessionProxy({
+      host: makeHost({ stop, pause, probe: providerState }),
+      remoteSessionId: "remote_1",
+      lifecyclePolicy: { teardown: "kill" },
+      watchdog: { probe: health, intervalMs: 30_000, failureThreshold: 1 },
+    })
+    const listener = vi.fn()
+    proxy.onDisconnect?.(listener)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(health).not.toHaveBeenCalled()
+    expect(listener).not.toHaveBeenCalled()
+    expect(stop).not.toHaveBeenCalled()
+    expect(pause).not.toHaveBeenCalled()
+    expect(providerState.mock.calls.length).toBeGreaterThan(10)
+    await proxy.close()
+  })
+
+  it("an unavailable provider probe is never treated as a dead box", async () => {
+    vi.useFakeTimers()
+    const health = vi.fn(async (): Promise<BoxLiveness> => "dead")
+    const providerState = vi.fn(async () => { throw new Error("provider unreachable") })
+    const stop = vi.fn(async () => {})
+    const proxy = createSandboxAgentSessionProxy({
+      host: makeHost({ stop, probe: providerState }),
+      remoteSessionId: "remote_1",
+      lifecyclePolicy: { teardown: "kill" },
+      watchdog: { probe: health, intervalMs: 30_000, failureThreshold: 1 },
+    })
+    const listener = vi.fn()
+    proxy.onDisconnect?.(listener)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(health).not.toHaveBeenCalled()
+    expect(listener).not.toHaveBeenCalled()
+    expect(stop).not.toHaveBeenCalled()
+    await proxy.close()
+  })
+
+  it.each([
+    { state: "running", stopped: true },
+    { state: "paused", stopped: false },
+    { state: undefined, stopped: false },
+  ])("after disconnect, provider state $state leads to stop $stopped under default kill policy",
+    async ({ state, stopped }) => {
+      vi.useFakeTimers()
+      const stop = vi.fn(async () => {})
+      const probe = vi.fn(async () => {
+        if (state === undefined) throw new Error("provider unavailable")
+        return { alive: true, state }
+      })
+      createSandboxAgentSessionProxy({
+        host: makeHost({ stop, probe }),
+        remoteSessionId: "remote_1",
+        lifecyclePolicy: { teardown: "kill" },
+        watchdog: { probe: async () => "dead", intervalMs: 1_000, failureThreshold: 1 },
+      })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(probe).toHaveBeenCalled()
+      expect(stop).toHaveBeenCalledTimes(stopped ? 1 : 0)
+    },
+  )
+
+  it.each(["crashed", "missing"])("a provider-confirmed %s box is treated as dead", async state => {
+    vi.useFakeTimers()
+    const health = vi.fn(async (): Promise<BoxLiveness> => "alive")
+    const stop = vi.fn(async () => {})
+    const proxy = createSandboxAgentSessionProxy({
+      host: makeHost({ stop, probe: async () => ({ alive: true, state }) }),
+      remoteSessionId: "remote_1",
+      lifecyclePolicy: { teardown: "kill" },
+      watchdog: { probe: health, intervalMs: 1_000, failureThreshold: 1 },
+    })
+    const listener = vi.fn()
+    proxy.onDisconnect?.(listener)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(stop).not.toHaveBeenCalled()
+    await proxy.close()
+  })
+
+  it("a suspended (provider state stopped) box is alive and gets no health traffic", async () => {
+    vi.useFakeTimers()
+    const health = vi.fn(async (): Promise<BoxLiveness> => "dead")
+    const stop = vi.fn(async () => {})
+    const proxy = createSandboxAgentSessionProxy({
+      host: makeHost({ stop, probe: async () => ({ alive: true, state: "stopped" }) }),
+      remoteSessionId: "remote_1",
+      lifecyclePolicy: { teardown: "kill" },
+      watchdog: { probe: health, intervalMs: 1_000, failureThreshold: 1 },
+    })
+    const listener = vi.fn()
+    proxy.onDisconnect?.(listener)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(health).not.toHaveBeenCalled()
+    expect(listener).not.toHaveBeenCalled()
+    expect(stop).not.toHaveBeenCalled()
     await proxy.close()
   })
 

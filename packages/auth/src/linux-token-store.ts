@@ -41,6 +41,11 @@ export interface LinuxTokenDeps {
   runSecretTool?: (args: string[], input?: string) => Promise<SecretToolResult>
   /** Sink for the one-time "plaintext file" notice; defaults to stderr. */
   notice?: (text: string) => void
+  /** Force a backend instead of probing (a frozen backend for one write or
+   *  delete); the probe never falls back silently when this is set. */
+  backend?: LinuxSecretBackend
+  signal?: AbortSignal
+  timeoutMs?: number
 }
 
 /** Which backend a Linux host resolves to. */
@@ -67,13 +72,18 @@ export function linuxFile(service: string, account: string, deps?: LinuxTokenDep
 function runSecretTool(args: string[], input?: string, deps?: LinuxTokenDeps): Promise<SecretToolResult> {
   if (deps?.runSecretTool) return deps.runSecretTool(args, input)
   return new Promise((resolve, reject) => {
-    const child = execFile("secret-tool", args, { timeout: 10_000 }, (err, stdout, stderr) => {
-      if (err) {
-        reject(Object.assign(err, { stderr }))
-        return
-      }
-      resolve({ stdout, stderr })
-    })
+    const child = execFile(
+      "secret-tool",
+      args,
+      { timeout: deps?.timeoutMs ?? 10_000, ...(deps?.signal ? { signal: deps.signal } : {}) },
+      (err, stdout, stderr) => {
+        if (err) {
+          reject(Object.assign(err, { stderr }))
+          return
+        }
+        resolve({ stdout, stderr })
+      },
+    )
     if (input !== undefined) {
       // A secret-tool that exits before consuming stdin closes the pipe on
       // us: swallow the EPIPE here (the exec callback still surfaces the real
@@ -110,6 +120,7 @@ function showPlaintextNotice(deps?: LinuxTokenDeps): void {
 export async function detectLinuxSecretBackend(
   deps?: LinuxTokenDeps,
 ): Promise<LinuxSecretBackend> {
+  if (deps?.backend) return deps.backend
   try {
     await runSecretTool(["lookup", "service", "agentproto-probe"], undefined, deps)
     return "libsecret"
@@ -171,14 +182,24 @@ async function readFile(service: string, account: string, deps?: LinuxTokenDeps)
   }
 }
 
-/** Write one file-store slot with mode 0600 (dir 0700). */
+/** Write one file-store slot: the directory is tightened to 0700 and a fresh
+ *  temporary file is created with mode 0600 before the value is written, then
+ *  renamed over the slot. Content is never written to a pre-existing file
+ *  with looser permissions. */
 async function writeFile(service: string, account: string, token: string, deps?: LinuxTokenDeps): Promise<void> {
   const file = linuxFile(service, account, deps)
-  await fs.mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  await fs.writeFile(file, JSON.stringify({ v: token }), { encoding: "utf8", mode: 0o600 })
-  // `mode` only applies on create; an existing file keeps its old mode, so
-  // chmod after write to guarantee 0600 on every overwrite.
-  await fs.chmod(file, 0o600)
+  const dir = dirname(file)
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 })
+  await fs.chmod(dir, 0o700)
+  const temp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
+  try {
+    await fs.writeFile(temp, JSON.stringify({ v: token }), { encoding: "utf8", mode: 0o600, flag: "wx" })
+    await fs.chmod(temp, 0o600)
+    await fs.rename(temp, file)
+  } catch (err) {
+    await fs.unlink(temp).catch(() => undefined)
+    throw err
+  }
 }
 
 async function deleteFile(service: string, account: string, deps?: LinuxTokenDeps): Promise<boolean> {

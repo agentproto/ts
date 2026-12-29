@@ -1,6 +1,7 @@
 /**
- * Generic OAuth 2.1 for imported MCP servers (RFC 9728 discovery, RFC 7591
- * dynamic client registration, PKCE). Works for any remote MCP that answers
+ * Generic OAuth 2.1 for imported MCP servers (RFC 9728 discovery, SEP-991
+ * Client ID Metadata Documents or RFC 7591 dynamic client registration, PKCE).
+ * Works for any remote MCP that answers
  * 401 + `WWW-Authenticate: Bearer resource_metadata=…`.
  *
  * Two modes share one provider:
@@ -18,7 +19,7 @@
  */
 
 import { randomBytes } from "node:crypto"
-import { createServer, type Server } from "node:http"
+import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
 import type {
@@ -30,8 +31,57 @@ import { getMcpCredentialDeps } from "./credential-deps.js"
 
 export const MCP_OAUTH_CLIENT_NAME = "agentproto"
 
+/** Public URL of the Client ID Metadata Document (SEP-991) hosted on the
+ *  agentproto site: static JSON mirroring `docs/mcp/oauth-client-metadata.json`. */
+export const DEFAULT_CLIENT_METADATA_URL = "https://agentproto.sh/oauth/client-metadata.json"
+
+/** Fixed loopback port listed in the metadata document's `redirect_uris`.
+ *  RFC 8252 §7.3 requires authorization servers to accept any port on
+ *  `127.0.0.1` redirects, but a server doing literal exact matching against
+ *  the document's list needs the port to agree, so the login listener prefers
+ *  this port and falls back to an ephemeral one if it is already taken. */
+export const DEFAULT_LOGIN_CALLBACK_PORT = 33418
+
 /** Placeholder `redirect_uri` for daemon mode, where no flow ever starts. */
 const DAEMON_REDIRECT_URL = "http://127.0.0.1/callback"
+
+/** The OAuth 2.0 `/authorize` error codes that mean "this server refuses the
+ *  client" rather than "the user said no" or "the request was malformed". */
+const CLIENT_REFUSAL_ERRORS = new Set([
+  "invalid_client",
+  "unauthorized_client",
+  "invalid_client_metadata",
+  "invalid_redirect_uri",
+])
+
+/** SEP-991 requires an HTTPS URL with a non-root path, no credentials and no
+ *  fragment (query strings are discouraged; the SDK's own check is just
+ *  https + path). */
+export function isValidClientMetadataUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return (
+      url.protocol === "https:" &&
+      url.pathname !== "/" &&
+      url.username === "" &&
+      url.password === "" &&
+      url.hash === ""
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Thrown when the authorization endpoint redirects back with an OAuth error. */
+class McpOAuthAuthorizationDeniedError extends Error {
+  constructor(
+    readonly code: string,
+    readonly description?: string
+  ) {
+    super(`oauth: authorization denied (${code})`)
+    this.name = "McpOAuthAuthorizationDeniedError"
+  }
+}
 
 /** Keychain ref of an import's OAuth state (same `<path>#<account>` shape as
  *  `mcpSecretRef`). */
@@ -76,6 +126,13 @@ export interface McpOAuthProviderOptions {
   serverUrl: string
   scope?: string
   io: McpOAuthSecretIO
+  /** Client ID Metadata Document URL to present to servers that advertise
+   *  `client_id_metadata_document_supported`. Defaults to
+   *  `DEFAULT_CLIENT_METADATA_URL`. Ignored when `clientId` is set. */
+  clientMetadataUrl?: string
+  /** Pre-registered public client_id; takes priority over metadata documents
+   *  and dynamic client registration. */
+  clientId?: string
   /** Present only for the interactive login; absent = daemon mode. */
   interactive?: {
     redirectUrl: string
@@ -96,6 +153,15 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
   get redirectUrl(): string {
     return this.opts.interactive?.redirectUrl ?? DAEMON_REDIRECT_URL
+  }
+
+  /** SEP-991: the SDK reads this only when the server's authorization-server
+   *  metadata says `client_id_metadata_document_supported: true`; otherwise it
+   *  keeps using dynamic client registration (or the stored/pre-registered
+   *  client info, which always comes first). */
+  get clientMetadataUrl(): string | undefined {
+    if (this.opts.clientId) return undefined
+    return this.opts.clientMetadataUrl ?? DEFAULT_CLIENT_METADATA_URL
   }
 
   get clientMetadata(): OAuthClientMetadata {
@@ -159,6 +225,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
     const info = (await this.load())?.clientInformation
     if (info) return info
+    if (this.opts.clientId) return { client_id: this.opts.clientId }
     if (!this.opts.interactive) {
       throw new McpOAuthLoginRequiredError(this.opts.alias, "no stored client")
     }
@@ -255,6 +322,13 @@ export interface McpOAuthLoginOptions {
   serverUrl: string
   scope?: string
   io: McpOAuthSecretIO
+  /** Override the Client ID Metadata Document URL for this login. */
+  clientMetadataUrl?: string
+  /** Pre-registered public client_id (mutually exclusive with `clientMetadataUrl`). */
+  clientId?: string
+  /** Preferred loopback port for the callback listener; falls back to an
+   *  ephemeral port when busy. Defaults to `DEFAULT_LOGIN_CALLBACK_PORT`. */
+  callbackPort?: number
   /** Called with the consent URL once discovery + registration are done;
    *  print and/or open it. The scope being requested is in `url.searchParams`. */
   onAuthorizationUrl: (url: URL) => void | Promise<void>
@@ -293,7 +367,7 @@ export async function parseAuthorizationCallback(
   }
   const q = url.searchParams
   const error = q.get("error")
-  if (error) throw new Error(`oauth: authorization denied (${error})`)
+  if (error) throw new McpOAuthAuthorizationDeniedError(error, q.get("error_description") ?? undefined)
   const code = q.get("code")
   const state = q.get("state")
   if (!code) throw new Error("oauth: the pasted callback URL has no authorization code")
@@ -304,28 +378,88 @@ export async function parseAuthorizationCallback(
 }
 
 /**
- * Interactive login: fresh DCR + PKCE consent on a one-shot loopback
- * listener (127.0.0.1, ephemeral port, `state`-checked). Starts from a clean
- * slate so the registered `redirect_uri` always matches the listener.
+ * Interactive login: PKCE consent on a one-shot loopback listener
+ * (127.0.0.1, preferred fixed port with ephemeral fallback, `state`-checked).
+ * Starts from a clean slate so the registered `redirect_uri` always matches
+ * the listener. The client id comes from (in priority order) `clientId`, a
+ * Client ID Metadata Document when the server advertises one, or dynamic
+ * client registration.
  */
 export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAuthLoginResult> {
+  if (opts.clientId !== undefined && opts.clientMetadataUrl !== undefined) {
+    throw new Error("oauth: pass either clientId or clientMetadataUrl, not both")
+  }
+  if (opts.clientId !== undefined && opts.clientId.trim() === "") {
+    throw new Error("oauth: clientId must not be empty")
+  }
+  if (opts.clientMetadataUrl !== undefined && !isValidClientMetadataUrl(opts.clientMetadataUrl)) {
+    throw new Error(
+      `oauth: invalid client metadata URL '${opts.clientMetadataUrl}' — use an HTTPS URL with a non-root path`
+    )
+  }
+  if (
+    opts.callbackPort !== undefined &&
+    (!Number.isInteger(opts.callbackPort) || opts.callbackPort < 1 || opts.callbackPort > 65_535)
+  ) {
+    throw new Error("oauth: callbackPort must be an integer between 1 and 65535")
+  }
   let provider: McpOAuthProvider | undefined
   const stateOk = async (s: string): Promise<boolean> => {
     const expected = await provider?.expectedState()
     return expected !== undefined && expected === s
   }
-  const callback = await listenForCallback(opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS, stateOk)
+  const callback = await listenForCallback(
+    opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS,
+    stateOk,
+    opts.callbackPort ?? DEFAULT_LOGIN_CALLBACK_PORT
+  )
+  // The token/registration endpoint can reject a client with invalid_client
+  // after the SDK has already invalidated and lost the error — watch POST
+  // responses so the refusal still gets a clear message instead of a generic
+  // retry failure. Cleared before each auth() attempt and only used when the
+  // thrown error carries no structured OAuth error of its own.
+  let refusal: { error: string; description?: string } | undefined
+  const fetchFn: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init)
+    const isPost = (init?.method ?? "GET").toUpperCase() === "POST"
+    if (isPost && !response.ok) {
+      try {
+        const body = (await response.clone().json()) as {
+          error?: unknown
+          error_description?: unknown
+        }
+        if (typeof body?.error === "string" && CLIENT_REFUSAL_ERRORS.has(body.error)) {
+          refusal = {
+            error: body.error,
+            ...(typeof body.error_description === "string"
+              ? { description: body.error_description }
+              : {}),
+          }
+        }
+      } catch {
+        // not a JSON OAuth error response
+      }
+    }
+    return response
+  }
   try {
     provider = new McpOAuthProvider({
       importId: opts.importId,
       alias: opts.alias,
       serverUrl: opts.serverUrl,
       ...(opts.scope ? { scope: opts.scope } : {}),
+      ...(opts.clientMetadataUrl ? { clientMetadataUrl: opts.clientMetadataUrl } : {}),
+      ...(opts.clientId ? { clientId: opts.clientId } : {}),
       io: opts.io,
       interactive: { redirectUrl: callback.redirectUrl, onAuthorize: opts.onAuthorizationUrl },
     })
     await provider.reset()
-    const authOpts = { serverUrl: opts.serverUrl, ...(opts.scope ? { scope: opts.scope } : {}) }
+    const authOpts = {
+      serverUrl: opts.serverUrl,
+      fetchFn,
+      ...(opts.scope ? { scope: opts.scope } : {}),
+    }
+    refusal = undefined
     const first = await auth(provider, authOpts)
     if (first === "AUTHORIZED") return await grantedOf(provider)
     const manual = new AbortController()
@@ -343,12 +477,82 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     } finally {
       manual.abort()
     }
+    refusal = undefined
     const second = await auth(provider, { ...authOpts, authorizationCode: code })
     if (second !== "AUTHORIZED") throw new Error("oauth: authorization code exchange did not complete")
-    return await grantedOf(provider)
+    const granted = await grantedOf(provider)
+    // The browser page says "received" only once the code exchange succeeded.
+    await callback.complete({ ok: true })
+    return granted
+  } catch (error) {
+    const described = describeLoginFailure(error, {
+      redirectUrl: callback.redirectUrl,
+      ...(opts.clientId ? { clientId: opts.clientId } : {}),
+      ...(opts.clientMetadataUrl
+        ? { metadataUrl: opts.clientMetadataUrl }
+        : { metadataUrl: DEFAULT_CLIENT_METADATA_URL }),
+      ...(refusal ? { refusal } : {}),
+    })
+    await callback.complete({ ok: false, message: described.message })
+    throw described
   } finally {
     callback.close()
   }
+}
+
+interface LoginFailureContext {
+  redirectUrl: string
+  clientId?: string
+  metadataUrl: string
+  refusal?: { error: string; description?: string }
+}
+
+/** Turn SDK/flow failures into actionable messages, especially a server
+ *  refusing our client_id (metadata document or pre-registered id). */
+function describeLoginFailure(error: unknown, ctx: LoginFailureContext): Error {
+  const fromCallback =
+    error instanceof McpOAuthAuthorizationDeniedError
+      ? { error: error.code, ...(error.description ? { description: error.description } : {}) }
+      : undefined
+  const errorCode =
+    error && typeof error === "object" && "errorCode" in error && typeof error.errorCode === "string"
+      ? error.errorCode
+      : undefined
+  const fromSdk = errorCode
+    ? {
+        error: errorCode,
+        ...(error instanceof Error ? { description: error.message } : {}),
+      }
+    : undefined
+  // Prefer a structured error from the SDK/callback; the captured HTTP refusal
+  // is only a fallback for the SDK's post-invalidation generic retry error.
+  const refused =
+    (fromCallback && CLIENT_REFUSAL_ERRORS.has(fromCallback.error) ? fromCallback : undefined) ??
+    (fromSdk && CLIENT_REFUSAL_ERRORS.has(fromSdk.error) ? fromSdk : undefined) ??
+    ctx.refusal
+  if (refused) {
+    const which = ctx.clientId
+      ? `pre-registered client_id "${ctx.clientId}"`
+      : `client metadata document ${ctx.metadataUrl}`
+    const detail = `(${refused.error}${refused.description ? `: ${refused.description}` : ""})`
+    const hint = ctx.clientId
+      ? `Check that the client_id is registered on this server and allows the redirect URI ${ctx.redirectUrl}.`
+      : `Check that ${ctx.metadataUrl} is publicly reachable over HTTPS and lists the exact redirect URI ${ctx.redirectUrl}; ` +
+        `alternatively pass a client_id already registered at the server with --client-id.`
+    return new Error(`oauth: the authorization server refused the client ${detail} — ${which} was not accepted. ${hint}`)
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.includes("does not support dynamic client registration")) {
+    return new Error(
+      "oauth: this authorization server does not advertise client ID metadata documents and does not support dynamic client registration — pass --client-id with a client_id already registered at the server"
+    )
+  }
+  if (message.includes("clientMetadataUrl must be a valid HTTPS URL")) {
+    return new Error(
+      `oauth: invalid client metadata URL ${ctx.metadataUrl} — use an HTTPS URL with a non-root path`
+    )
+  }
+  return error instanceof Error ? error : new Error(message)
 }
 
 async function grantedOf(provider: McpOAuthProvider): Promise<McpOAuthLoginResult> {
@@ -356,24 +560,41 @@ async function grantedOf(provider: McpOAuthProvider): Promise<McpOAuthLoginResul
   return scope ? { grantedScope: scope } : {}
 }
 
+type CallbackOutcome = { ok: true } | { ok: false; message: string }
+
 interface CallbackListener {
   redirectUrl: string
   /** Settles on the first valid callback; rejects on denial or timeout. */
   result: Promise<{ code: string; state: string }>
+  /** Finish the browser response of the accepted callback (a no-op when the
+   *  code came from the manual paste path or the connection is gone). */
+  complete(outcome: CallbackOutcome): Promise<void>
   close(): void
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(
+    /[&<>"']/g,
+    ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!
+  )
+}
+
 /** The listener (and its result promise) exist before the consent URL is
- *  shown, so a fast callback can never race ahead of the waiter. */
+ *  shown, so a fast callback can never race ahead of the waiter. The URL is
+ *  single-use (later callbacks get 410) and time-bound (closed on timeout),
+ *  and the browser only gets its final page after the code exchange result. */
 async function listenForCallback(
   timeoutMs: number,
-  stateOk: (state: string) => Promise<boolean>
+  stateOk: (state: string) => Promise<boolean>,
+  preferredPort?: number
 ): Promise<CallbackListener> {
   let settle!: { resolve: (v: { code: string; state: string }) => void; reject: (e: Error) => void }
   const result = new Promise<{ code: string; state: string }>((resolve, reject) => {
     settle = { resolve, reject }
   })
   result.catch(() => {})
+  let used = false
+  let pendingResponse: ServerResponse | undefined
   const timer = setTimeout(
     () => settle.reject(new Error(`oauth: no authorization response within ${Math.round(timeoutMs / 1000)}s`)),
     timeoutMs
@@ -384,36 +605,90 @@ async function listenForCallback(
       res.writeHead(404).end()
       return
     }
+    if (used) {
+      res
+        .writeHead(410, { "content-type": "text/plain; charset=utf-8" })
+        .end("callback already used")
+      return
+    }
     void (async () => {
       const q = url.searchParams
       const error = q.get("error")
       if (error) {
-        settle.reject(new Error(`oauth: authorization denied (${error})`))
-        res.writeHead(400, { "content-type": "text/plain" }).end("authorization denied")
+        used = true
+        settle.reject(
+          new McpOAuthAuthorizationDeniedError(error, q.get("error_description") ?? undefined)
+        )
+        res
+          .writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+          .end("authorization denied")
         return
       }
       const code = q.get("code")
       const state = q.get("state")
       if (!code || !state || !(await stateOk(state))) {
-        res.writeHead(400, { "content-type": "text/plain" }).end("invalid authorization response")
+        res
+          .writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+          .end("invalid authorization response")
         return
       }
+      // Re-check after the async state validation: two concurrent callbacks
+      // must not both be accepted.
+      if (used) {
+        res
+          .writeHead(410, { "content-type": "text/plain; charset=utf-8" })
+          .end("callback already used")
+        return
+      }
+      used = true
+      pendingResponse = res
       settle.resolve({ code, state })
-      res
-        .writeHead(200, { "content-type": "text/html; charset=utf-8" })
-        .end("<p>agentproto: authorization received. You can close this tab.</p>")
     })()
   })
   await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => resolve())
+    const listen = (port: number, allowFallback: boolean): void => {
+      const onError = (err: NodeJS.ErrnoException): void => {
+        if (allowFallback && err.code === "EADDRINUSE") {
+          listen(0, false)
+          return
+        }
+        reject(err)
+      }
+      server.once("error", onError)
+      server.listen(port, "127.0.0.1", () => {
+        server.removeListener("error", onError)
+        resolve()
+      })
+    }
+    listen(preferredPort ?? 0, preferredPort !== undefined)
   })
   const port = (server.address() as AddressInfo).port
   return {
     redirectUrl: `http://127.0.0.1:${port}/callback`,
     result,
+    async complete(outcome) {
+      const res = pendingResponse
+      pendingResponse = undefined
+      if (!res || res.destroyed) return
+      const body = outcome.ok
+        ? "<p>agentproto: authorization received. You can close this tab.</p>"
+        : `<p>agentproto: authorization failed — ${escapeHtml(outcome.message)}</p>`
+      res.writeHead(outcome.ok ? 200 : 400, { "content-type": "text/html; charset=utf-8" })
+      await new Promise<void>(resolve => {
+        let done = false
+        const finish = (): void => {
+          if (done) return
+          done = true
+          resolve()
+        }
+        res.once("close", finish)
+        res.end(body, finish)
+      })
+    },
     close() {
       clearTimeout(timer)
+      if (pendingResponse && !pendingResponse.destroyed) pendingResponse.destroy()
+      pendingResponse = undefined
       server.close()
       server.closeAllConnections?.()
     },

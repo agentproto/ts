@@ -41,6 +41,7 @@ export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "approval_rules_propose", access: "write" },
   { name: "workflow_definition_get", access: "read" },
   { name: "workflow_definition_list", access: "read" },
+  { name: "capabilities_catalog", access: "read" },
   { name: "cron_create", access: "write" },
   { name: "cron_delete", access: "write" },
   { name: "cron_get", access: "read" },

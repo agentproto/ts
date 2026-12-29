@@ -59,6 +59,7 @@ export {
   deleteKeychainToken,
   resolveAccount,
 } from "./token-store.js"
+export type { WriteKeychainTokenOptions } from "./token-store.js"
 export { KeychainStore } from "./store/keychain-store.js"
 export {
   HERMES_CONFIG_KEYS,

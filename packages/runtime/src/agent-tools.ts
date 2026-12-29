@@ -106,6 +106,7 @@ import {
   type MessageKind,
   type MessageUrgency,
 } from "./messaging/session-message.js"
+import { buildPromptSenderEnvelope } from "./messaging/prompt-sender.js"
 import type { Grant } from "@agentproto/policy"
 
 import {
@@ -1299,14 +1300,11 @@ export function registerAgentTools(
     async input => {
       const sessionId = resolveDriveTarget("agent_prompt", input)
       if (typeof sessionId !== "string") return sessionId
-      // Session-owner gate: only the session's owner (the caller that
-      // spawned it, per its `parentSessionId`), the session itself, the
-      // operator, or a caller named in its `allowPromptFrom` list may drive
-      // it — any other agent session is refused here, daemon-side, so the
-      // rule doesn't depend on the caller's tool listing.
+      // Session-owner gate: owner, self, operator or `allowPromptFrom` may drive; daemon-side.
       const caller = effectiveCaller()
       const promptOwnerError = ownerGateText(registry.get(sessionId), "agent_prompt")
       if (promptOwnerError) return ownerGateError("agent_prompt", promptOwnerError)
+      const promptEnvelope = buildPromptSenderEnvelope({ callerId: caller, target: registry.get(sessionId), sender: caller ? registry.get(caller) : undefined, prompt: input.prompt })
       try {
         // enqueuePrompt awaits admission (resume attempt + the dead/
         // wrong-kind/busy checks) before resolving, then fires the
@@ -1348,7 +1346,7 @@ export function registerAgentTools(
               }
             : {}),
           ...(input.dedupeKey !== undefined ? { dedupeKey: input.dedupeKey } : {}),
-          ...(promptSource ? { source: `agent:${promptSource}` } : {}),
+          ...(promptSource ? { source: `agent:${promptSource}` } : {}), ...(promptEnvelope ? { promptEnvelope } : {}),
         })
         // Self-documenting loop: the prompt actually parked behind an
         // in-flight turn (mid-turn + not interrupted) AND the caller never

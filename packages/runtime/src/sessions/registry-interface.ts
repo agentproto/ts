@@ -320,6 +320,13 @@ export interface SessionsRegistry {
        *  structured-question answer, and noted in the SENDER's transcript
        *  as `session-message-sent`. */
       envelope?: SessionMessage
+      /** A plain prompt sent by another session (`agent_prompt`): the
+       *  daemon-attested sender envelope rendered around the prompt at
+       *  delivery (turn, queue drain, steer). Stays a prompt — transcript
+       *  user-prompt, tickets and structured-answer routing are unchanged —
+       *  and a slash command is sent verbatim without the envelope so the
+       *  adapter still sees its leading `/`. */
+      promptEnvelope?: SessionMessage
       /** Explicitly revive a RETIRED row (`isRetired`) that this prompt
        *  would otherwise be refused on (`session_superseded` /
        *  `session_retired`). Operator override; never set by automation. */

@@ -514,7 +514,8 @@ export const CLOUDFLARED_MISSING =
   "cloudflared not found on PATH. Install it first:\n" +
   "  macOS:    brew install cloudflared\n" +
   "  Linux:    https://pkg.cloudflare.com/index.html\n" +
-  "  Windows:  winget install --id Cloudflare.cloudflared"
+  "  Windows:  winget install --id Cloudflare.cloudflared\n" +
+  "Or download a prebuilt binary from https://github.com/cloudflare/cloudflared/releases."
 
 export async function cloudflaredOnPath(): Promise<boolean> {
   try {

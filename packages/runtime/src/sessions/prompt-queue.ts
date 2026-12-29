@@ -78,6 +78,13 @@ export interface QueuedPrompt {
    *  as a `session-message` transcript record, and coalesced with any
    *  envelope items queued right behind it (never with a plain prompt). */
   envelope?: SessionMessage
+  /** Set when this plain prompt was sent by another session (`agent_prompt`):
+   *  the daemon-attested sender envelope. Unlike `envelope`, the item stays a
+   *  prompt (its turn, transcript user-prompt, tickets and structured-answer
+   *  routing are unchanged); delivery renders the prompt inside the same
+   *  `<agentproto-message>` envelope `message_send` uses (except a slash
+   *  command, which must keep its leading `/`). */
+  promptEnvelope?: SessionMessage
   /** Opt-in (`enqueuePrompt` `opts.steer`): this item may be injected into
    *  the target's RUNNING turn at the next safe point instead of waiting for
    *  the turn to end — only when the agent advertises steering. Plain
@@ -300,6 +307,16 @@ export function isCompactPrompt(message: unknown): boolean {
   return typeof text === "string" && COMPACT_PROMPT_RE.test(text)
 }
 
+/** True when the prompt's first text block opens with a slash command.
+ *  Adapters dispatch on the leading `/`, so host decoration (sender envelope,
+ *  inbox digest) must never sit in front of such a prompt. */
+export function isSlashCommandPrompt(message: unknown): boolean {
+  let text: unknown = message
+  if (Array.isArray(text)) text = text[0]
+  if (text && typeof text === "object") text = (text as { text?: unknown }).text
+  return typeof text === "string" && text.trimStart().startsWith("/")
+}
+
 /** A queued item the drain may fuse into a plain-prompt turn: no typed
  *  envelope (it has its own batch rule), not flagged for steering (the
  *  steer flush owns those), text only, and never a slash command — adapters
@@ -308,6 +325,7 @@ export function isCompactPrompt(message: unknown): boolean {
 export function isFusablePrompt(item: QueuedPrompt): item is QueuedPrompt & { message: string } {
   return (
     !item.envelope &&
+    !item.promptEnvelope &&
     item.steer !== true &&
     typeof item.message === "string" &&
     !item.message.trimStart().startsWith("/")

@@ -30,7 +30,8 @@ import { isZeroCostModel } from "../../model-list-store.js"
 import { egressHealthLedger, isEgressHealthErrorClass } from "../../egress-health.js"
 import { bootErrorClass } from "../../placement-ladder.js"
 import { isDeviceOfflineError, isDeviceSandboxTarget } from "../../sandbox/providers/device.js"
-import { readSandboxLedger, recordSandboxBoot, recordSandboxLiveness, recordSandboxOrigin, recordSandboxState, recordSessionDetach, resolveReuseFromLedger } from "../../sandbox/ledger.js"
+import { readSandboxLedger, recordSandboxBoot, recordSandboxLiveness, recordSandboxOrigin, recordSessionDetach, resolveReuseFromLedger } from "../../sandbox/ledger.js"
+import { isSandboxRetained, releaseSandboxAfterFailure, releaseSandboxRetention, retainSandbox } from "../../sandbox/retention.js"
 import { DEFAULT_APP_SERVE_PORT, composeTeardownHooks, createGithubWorkspacePushAtClose, resolveGithubWorkspaceTokenFromBroker, startSandboxAppServe, type AppGithubWorkspaceAtServe, type SandboxAppServeSpec, type SessionAppServeInfo } from "../../sandbox/app-serve.js"
 import { type SandboxProviderResolver } from "../../sandbox/adapters.js"
 import { resolveMcpCredentialHeaders, toMcpServerMounts } from "./mcp-mounts.js"
@@ -525,7 +526,20 @@ export async function bootSandboxAgentSession(opts: {
         ),
       }
     : spec
+  const retain = spec.config?.retain === true
+  if (retain && (!handle.provider.protectFromExpiry || !handle.provider.pause || reuseSandboxId !== undefined)) {
+    return {
+      ok: false,
+      code: "sandbox_spec_invalid",
+      message: reuseSandboxId !== undefined
+        ? "agent_start: use `agentproto sandbox protect <sandboxId>` for an existing sandbox."
+        : `agent_start: sandbox provider "${providerSlug}" does not support config.retain.`,
+    }
+  }
   const lifecyclePolicy = resolveLifecyclePolicy(spec, reuseSandboxId !== undefined)
+  if (retain || (reuseSandboxId !== undefined && isSandboxRetained(reuseSandboxId))) {
+    lifecyclePolicy.teardown = "pause"
+  }
 
   // AIP-36 `env.passthrough` / `env.auth.state.env` — the only env-var
   // slugs a spec actually declares today (see PLAN §4 AMENDMENT: no
@@ -555,10 +569,26 @@ export async function bootSandboxAgentSession(opts: {
   const slugs = Array.from(declaredSlugs)
 
   let host: SandboxAgentSessionHost
+  let retainedBootId: string | undefined
   try {
     host = await createSandboxAgentSessionHost({
       provider: handle.provider,
       spec: serveSpec,
+      isSandboxRetained,
+      onRetainedSandboxReleased: releaseSandboxRetention,
+      ...(retain ? {
+        onRetainedSandboxCreated: (sandboxId: string) => {
+          retainedBootId = sandboxId
+          retainSandbox(sandboxId)
+          recordSandboxBoot({
+            sandboxId,
+            provider: providerSlug,
+            state: "booted",
+            ...(opts.sessionId ? { originSessionId: opts.sessionId } : {}),
+            ...(opts.label ? { label: opts.label } : {}),
+          })
+        },
+      } : {}),
       ...(reuseSandboxId !== undefined ? { sandboxId: reuseSandboxId } : {}),
       // AMENDMENT — do NOT default to `process.env`: always pass an
       // explicit resolver backed by the host's own secrets broker
@@ -629,21 +659,26 @@ export async function bootSandboxAgentSession(opts: {
       markFailedBootLedger({
         sandboxId: err.sandboxId,
         provider: failedBootProvider(err, providerSlug),
-        state: err.cleanedUp,
+        // Cleanup failed: the box may still be running and no boot row exists
+        // yet — record it as "booted" (with its origin session) so GC can see
+        // and reap it instead of leaving a forgotten box.
+        state: err.cleanedUp === "failed" ? "booted" : err.cleanedUp,
         keepAttachedSessions: keepForSurvivors,
+        ...(opts.sessionId ? { originSessionId: opts.sessionId } : {}),
         ...(opts.label ? { label: opts.label } : {}),
         ...(boxCwd ? { cwd: boxCwd } : {}),
       })
     }
+    const retainedPauseFailed = (err as { retainedPauseFailed?: unknown }).retainedPauseFailed === true
     if (isSandboxBootCancelledError(err)) {
       // The provider should have reclaimed its own box. If it handed us the
       // id, stamp the ledger too so a provider that could not finish the
       // cleanup still leaves a GC-able row instead of a silent orphan.
-      if (typeof err.sandboxId === "string" && err.sandboxId !== "") {
+      if (typeof err.sandboxId === "string" && err.sandboxId !== "" && !retainedPauseFailed) {
         markFailedBootLedger({
           sandboxId: err.sandboxId,
           provider: failedBootProvider(err, providerSlug),
-          state: "stopped",
+          state: isSandboxRetained(err.sandboxId) ? "paused" : "stopped",
           ...(opts.label ? { label: opts.label } : {}),
           ...(boxCwd ? { cwd: boxCwd } : {}),
         })
@@ -655,6 +690,18 @@ export async function bootSandboxAgentSession(opts: {
           `agent_start: sandbox boot cancelled (provider "${providerSlug}") because the ` +
           "session was ended while it was still starting",
       }
+    }
+    if (retainedBootId !== undefined && isSandboxRetained(retainedBootId) && !retainedPauseFailed) {
+      // The provider paused the retained box before rethrowing; stamp the
+      // callback-created row so the ledger reflects the real state. A failed
+      // pause leaves the callback row at "booted" (GC-able via originSessionId).
+      markFailedBootLedger({
+        sandboxId: retainedBootId,
+        provider: providerSlug,
+        state: "paused",
+        ...(opts.label ? { label: opts.label } : {}),
+        ...(boxCwd ? { cwd: boxCwd } : {}),
+      })
     }
     return reuseSandboxId !== undefined
       ? {
@@ -724,8 +771,7 @@ export async function bootSandboxAgentSession(opts: {
    *  descriptor is ever registered for it. */
   const cancelBoot = async (): Promise<SandboxBootResult> => {
     if (!(await detachOnBootFailure())) {
-      await host.stop().catch(() => undefined)
-      recordSandboxState(host.sandboxId, "stopped")
+      await releaseSandboxAfterFailure(host)
     }
     return {
       ok: false,
@@ -820,13 +866,7 @@ export async function bootSandboxAgentSession(opts: {
         // Same teardown as a failed workspace setup: survivors keep a shared
         // box, a reused box is paused so it stays reconnectable, a fresh one dies.
         if (!(await detachOnBootFailure())) {
-          if (reuseSandboxId !== undefined && host.pause) {
-            await host.pause().catch(() => undefined)
-            recordSandboxState(host.sandboxId, "paused")
-          } else {
-            await host.stop().catch(() => undefined)
-            recordSandboxState(host.sandboxId, "stopped")
-          }
+          await releaseSandboxAfterFailure(host, reuseSandboxId !== undefined)
         }
         return preflightFailedResult(
           { ...run, failed: run.failed },
@@ -870,13 +910,7 @@ export async function bootSandboxAgentSession(opts: {
           message: `agent_start: restoring workspace "${opts.tarWorkspace.slug}" in the sandbox failed — ${tar.message}`,
         }
       }
-      if (reuseSandboxId !== undefined && host.pause) {
-        await host.pause().catch(() => undefined)
-        recordSandboxState(host.sandboxId, "paused")
-      } else {
-        await host.stop().catch(() => undefined)
-        recordSandboxState(host.sandboxId, "stopped")
-      }
+      await releaseSandboxAfterFailure(host, reuseSandboxId !== undefined)
       return {
         ok: false,
         code: "sandbox_workspace_setup_failed",
@@ -897,13 +931,7 @@ export async function bootSandboxAgentSession(opts: {
       // path does.
       // AIP-36 shared-box: survivors keep the box — detach only.
       if (!(await detachOnBootFailure())) {
-        if (reuseSandboxId !== undefined && host.pause) {
-          await host.pause().catch(() => undefined)
-          recordSandboxState(host.sandboxId, "paused")
-        } else {
-          await host.stop().catch(() => undefined)
-          recordSandboxState(host.sandboxId, "stopped")
-        }
+        await releaseSandboxAfterFailure(host, reuseSandboxId !== undefined)
       }
       return {
         ok: false,
@@ -1146,8 +1174,7 @@ export async function bootSandboxAgentSession(opts: {
     // behind for a box session that will never exist.
     revokeRelayGrant()
     if (!(await detachOnBootFailure())) {
-      await host.stop().catch(() => undefined)
-      recordSandboxState(host.sandboxId, "stopped")
+      await releaseSandboxAfterFailure(host)
     }
     // A device spawn whose E2E channel never came up (after the retry) is a
     // transport failure, not the host daemon rejecting the adapter — surface
@@ -1189,8 +1216,7 @@ export async function bootSandboxAgentSession(opts: {
       // it (see the `agent_start` failure path above).
       revokeRelayGrant()
       if (!(await detachOnBootFailure())) {
-        await host.stop().catch(() => undefined)
-        recordSandboxState(host.sandboxId, "stopped")
+        await releaseSandboxAfterFailure(host)
       }
       return {
         ok: false,

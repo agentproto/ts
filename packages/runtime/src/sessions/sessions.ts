@@ -321,6 +321,7 @@ import {
 } from "../messaging/session-message.js"
 import { assertDecisionAllows, type Decision } from "../permissions/permissions.js"
 import { forgetSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
+import * as promptSender from "../messaging/prompt-sender.js"
 // Reused, not reimplemented — same parser `applyModelCommand`'s dedicated
 // control turn uses, branched onto the ORDINARY prompt flow below so a
 // `/model <id>` typed as a plain turn (never routed through
@@ -4059,6 +4060,7 @@ export function createSessionsRegistry(opts?: {
           promptId: next.id,
           ...(batch.length > 1 ? { mergedPromptIds: batch.slice(1).map(p => p.id) } : {}),
           ...(next.system ? { system: next.system } : {}),
+          ...(next.promptEnvelope && batch.length === 1 ? { promptEnvelope: next.promptEnvelope } : {}),
         })
       } catch (err) {
         // A floor rescue can start in validateAgentTurn itself. Keep the
@@ -5889,7 +5891,7 @@ export function createSessionsRegistry(opts?: {
     if (!agent?.steer) return false
     let outcome: "steered" | "promptRequired" | "unsupported"
     try {
-      const content = typeof item.message === "string" ? escapeHumanPrompt(item.message) : item.message
+      const content = promptSender.steeredPromptContent(item)
       outcome = await agent.steer(content)
     } catch {
       return false
@@ -6120,6 +6122,8 @@ export function createSessionsRegistry(opts?: {
       promptId?: string
       /** Tickets fused into this turn by the queue drain: they ride it (in-flight) and end with it. */
       mergedPromptIds?: readonly string[]
+      /** Daemon-attested sender of a plain prompt from another session (`agent_prompt`). */
+      promptEnvelope?: SessionMessage
     }
   ): Promise<void> => {
     if (!rt.agentSession) {
@@ -6156,6 +6160,9 @@ export function createSessionsRegistry(opts?: {
       validateAgentTurn(rt.desc.id, "runAgentTurn", { compaction: true })
     }
     const messageTurn = turnOpts?.messages !== undefined && turnOpts.messages.length > 0
+    const slashPrompt = promptSender.isSlashPrompt(message)
+    const promptEnvelope = messageTurn ? undefined : turnOpts?.promptEnvelope
+    let recordUserPrompt: unknown
     if (messageTurn) {
       // Teach the envelope invariant once, the first time this session
       // receives a message — as a `system-prompt` slice, not a user bubble.
@@ -6166,21 +6173,10 @@ export function createSessionsRegistry(opts?: {
         schedulePersist()
       }
     } else if (typeof message === "string") {
-      // A human line opening with the envelope sentinel is escaped, so text
-      // outside an `<agentproto-message>` tag is always the human's.
-      message = escapeHumanPrompt(message)
-    }
-    // `fyi` messages never wake a session; the next turn it runs anyway
-    // opens with a one-line typed digest of them (a `system-prompt` slice,
-    // never glued into the human's text), once per message.
-    if (!rt.compacting && typeof message === "string") {
-      const fresh = (rt.desc.inbox ?? []).filter(m => m.urgency === "fyi" && !digestedFyi.has(m.id))
-      if (fresh.length) {
-        for (const m of fresh) digestedFyi.add(m.id)
-        const digest = renderInboxDigest(fresh)
-        message = `${digest}\n\n${message}`
-        turnOpts = { ...turnOpts, system: turnOpts?.system ? `${digest}\n\n${turnOpts.system}` : digest }
-      }
+      // A human line opening with the envelope sentinel is escaped; the ask is kept for the transcript.
+      const ask = escapeHumanPrompt(message)
+      recordUserPrompt = promptSender.promptAskForTranscript(ask, turnOpts?.system)
+      message = promptEnvelope ? promptSender.wrapPromptWithSender(promptEnvelope, ask, slashPrompt) : ask
     }
     // This turn was delivered by cutting the previous one — say so first,
     // as a `system-prompt` slice, so the model doesn't read the cancel as a
@@ -6204,7 +6200,7 @@ export function createSessionsRegistry(opts?: {
     // role disposition ahead of the caller's ask); the spawn path forecloses
     // that by stamping `SpawnAgentInput.title` from `input.prompt` up-front, so
     // `rt.desc.title` is already set and this line is skipped for that turn.
-    if (!rt.desc.title && !messageTurn && !reattachTurn) rt.desc.title = deriveSessionTitle(message)
+    if (!rt.desc.title && !messageTurn && !reattachTurn) rt.desc.title = deriveSessionTitle(recordUserPrompt ?? message)
     // Flush a queued best-effort resume-context digest (Fix D — see
     // `SessionDescriptor.pendingResumeContext`'s doc) onto THIS turn's
     // outgoing message, exactly once. String messages only — a non-string
@@ -6239,13 +6235,23 @@ export function createSessionsRegistry(opts?: {
       autoCompactNote !== undefined &&
       !isRuntimeAutoCompactSource(turnOpts?.promptSource) &&
       typeof message === "string" &&
-      !message.trimStart().startsWith("/")
+      !slashPrompt
     ) {
       rt.pendingAutoCompactNote = undefined
       message = `${autoCompactNote}\n\n${message}`
       turnOpts = {
         ...turnOpts,
         system: turnOpts?.system ? `${autoCompactNote}\n\n${turnOpts.system}` : autoCompactNote,
+      }
+    }
+    // `fyi` digest: a system slice, and for a non-slash prompt one line AFTER it, never above it.
+    if (!rt.compacting && typeof message === "string") {
+      const fresh = (rt.desc.inbox ?? []).filter(m => m.urgency === "fyi" && !digestedFyi.has(m.id))
+      if (fresh.length) {
+        for (const m of fresh) digestedFyi.add(m.id)
+        const digest = renderInboxDigest(fresh)
+        message = promptSender.appendInboxDigest(message, digest, slashPrompt)
+        turnOpts = { ...turnOpts, system: turnOpts?.system ? `${digest}\n\n${turnOpts.system}` : digest }
       }
     }
     const generation = rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
@@ -6369,17 +6375,7 @@ export function createSessionsRegistry(opts?: {
           `\x1b[2m── ▶ ${typeof message === "string" ? message : JSON.stringify(message)} ──\x1b[0m`,
           "stdout"
         )
-        transcriptWriter.recordPrompt(
-          rt.desc.id,
-          message,
-          turnOpts?.promptSource || turnOpts?.system || messageTurn
-            ? {
-                ...(turnOpts?.promptSource ? { source: turnOpts.promptSource } : {}),
-                ...(turnOpts?.system ? { system: turnOpts.system } : {}),
-                ...(messageTurn ? { messages: turnOpts!.messages } : {}),
-              }
-            : undefined
-        )
+        transcriptWriter.recordPrompt(rt.desc.id, message, promptSender.promptRecordOpts(turnOpts, messageTurn, recordUserPrompt))
         // The prompt record is queued on the writer's in-memory stream, so a
         // transcript read issued right after `sendPrompt` (the
         // transcript-tools tests, and any caller that inspects the
@@ -6390,7 +6386,7 @@ export function createSessionsRegistry(opts?: {
         // Capture the caller's own ask (system preamble stripped, mirroring the
         // transcript writer) so the index sidecar carries it without a
         // transcript read on the write path.
-        rt.lastUserPrompt = { ts: new Date().toISOString(), text: promptTextForIndex(message, turnOpts?.system) }
+        rt.lastUserPrompt = { ts: new Date().toISOString(), text: promptSender.indexPromptText(recordUserPrompt, message, turnOpts?.system) }
       }
       // ACP's `prompt` field expects ContentBlock[] (or a single
       // block). Hosts that send a raw string get auto-wrapped into
@@ -8803,6 +8799,7 @@ export function createSessionsRegistry(opts?: {
         )
       }
       const envelope = opts?.envelope
+      const promptEnvelope = envelope ? undefined : opts?.promptEnvelope
       if (holdsPrompts(rtPre) || (opts?.queue && rtPre.busy)) {
         opts ??= {}
         if (envelope) recordSent(envelope)
@@ -8833,6 +8830,7 @@ export function createSessionsRegistry(opts?: {
               message: replacingMessage,
               queuedAt: new Date().toISOString(),
               ...(finalEnvelope ? { envelope: finalEnvelope } : {}),
+              ...promptSender.promptEnvelopeField(promptEnvelope ?? existing.promptEnvelope),
               ...(merged?.digest ? { digest: merged.digest } : {}),
               coalesceKey,
               coalescedCount: (existing.coalescedCount ?? 1) + 1,
@@ -8883,6 +8881,7 @@ export function createSessionsRegistry(opts?: {
           ...(opts.source ? { source: opts.source } : {}),
           ...(opts.origin ? { origin: opts.origin } : {}),
           ...(envelope ? { envelope } : {}),
+          ...promptSender.promptEnvelopeField(promptEnvelope),
           ...(steerable ? { steer: true } : {}),
           ...(coalesceKey !== undefined ? { coalesceKey } : {}),
           ...(dedupeKey !== undefined ? { dedupeKey } : {}),
@@ -8968,6 +8967,7 @@ export function createSessionsRegistry(opts?: {
       void runAgentTurn(rt, message, {
         ...(opts?.source ? { promptSource: opts.source } : {}),
         ...(ticket ? { promptId: ticket } : {}),
+        ...(promptEnvelope ? { promptEnvelope } : {}),
       }).catch(err => {
         appendLine(
           rtPre,

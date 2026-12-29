@@ -29,10 +29,9 @@ export type SandboxSpec = SandboxHandle
  */
 export class SandboxHostBootFailedError extends Error {
   readonly sandboxId: string
-  /** What the cleanup did to the box: "paused" or "stopped". Always set —
-   *  the cleanup itself is best-effort, so a failed cleanup still records
-   *  the attempt. */
-  readonly cleanedUp: "paused" | "stopped"
+  /** What the cleanup did to the box: "paused", "stopped", or "failed"
+   *  when the provider call itself failed (box may still be running). */
+  readonly cleanedUp: "paused" | "stopped" | "failed"
   /** Concrete provider that owned the box, when the boot came through a
    *  composite provider (`auto`). Absent for a single-provider boot, where
    *  the caller's requested slug already IS the provider. */
@@ -40,7 +39,7 @@ export class SandboxHostBootFailedError extends Error {
 
   constructor(
     message: string,
-    info: { sandboxId: string; cleanedUp: "paused" | "stopped"; provider?: string },
+    info: { sandboxId: string; cleanedUp: "paused" | "stopped" | "failed"; provider?: string },
   ) {
     super(message)
     this.name = "SandboxHostBootFailedError"
@@ -180,8 +179,10 @@ export interface BootedSandbox {
    * user-given name — see `createDeviceSandboxProvider` in the runtime.
    */
   device?: { fingerprint: string }
-  /** Tear down the sandbox. */
-  stop(): Promise<void>
+  /** Tear down the sandbox. `{ force: true }` bypasses the retained-box
+   *  pause guard so failure cleanup can explicitly stop a box whose provider
+   *  exposes no pause(). */
+  stop(opts?: { force?: boolean }): Promise<void>
   /** Pause the sandbox instead of killing it — keeps it reconnectable via
    *  `SandboxProvider.connect(sandboxId, ...)` later. Optional: providers
    *  that can't pause (or don't support reconnect at all) omit it; callers
@@ -265,6 +266,8 @@ export async function exposePort(booted: BootedSandbox, port: number): Promise<{
 /** Env resolved from secrets, handed to `provider.boot`. */
 export interface SandboxBootOpts {
   env: Record<string, string>
+  /** Persist the id of a retained box before uploading files or running setup. */
+  onRetainedSandboxCreated?: (sandboxId: string) => void
   /**
    * How the provider should expose the daemon's port. `"public"` (the
    * default when omitted) is boot-and-drive's ephemeral, provider-owned,
@@ -553,6 +556,9 @@ export interface SandboxUsageWindow {
  */
 export interface SandboxProvider {
   boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox>
+  /** Supports `config.retain` at boot and removes paused expiry on an
+   *  existing box. Returns a warning if provider-side protection is partial. */
+  protectFromExpiry?(sandboxId: string): Promise<string | undefined>
   /** Reconnect to an already-booted (possibly paused) sandbox instead of
    *  booting a fresh one — the reuse path (`agent_start.sandbox.reuse`).
    *  Optional: providers that can't reconnect (e.g. the `local` passthrough,
@@ -665,6 +671,12 @@ export interface CreateSandboxAgentSessionHostOpts {
   provider: SandboxProvider
   spec: SandboxSpec
   secrets: SandboxSecretsConfig
+  onRetainedSandboxCreated?: SandboxBootOpts["onRetainedSandboxCreated"]
+  /** Consult the host's durable retention policy during failure cleanup. */
+  isSandboxRetained?: (sandboxId: string) => boolean
+  /** Drop the durable retention marker after an explicit fallback stop of a
+   *  retained box whose provider exposes no pause(). */
+  onRetainedSandboxReleased?: (sandboxId: string) => void
   /** Reconnect to this existing sandbox id instead of booting a fresh box —
    *  requires `provider.connect`; throws a clear error otherwise. */
   sandboxId?: string
@@ -681,6 +693,8 @@ export interface CreateSandboxAgentSessionHostOpts {
 }
 
 export type SandboxAgentSessionHost = DaemonAgentSessionHost & {
+  /** Read the provider's control plane without waking the sandbox. */
+  probe?(): Promise<SandboxProbeResult>
   /** The booted sandbox daemon's MCP endpoint (`BootedSandbox.mcpUrl`) —
    *  surfaced so a caller can drive the box's OTHER daemon tools (app_install,
    *  command_execute, …) the same way the session host drives agent_start. */
@@ -730,8 +744,9 @@ export type SandboxAgentSessionHost = DaemonAgentSessionHost & {
   extendTimeout?: BootedSandbox["extendTimeout"]
   /** The box's configured lifetime — forwarded from `BootedSandbox.lifetimeMs`. */
   lifetimeMs?: BootedSandbox["lifetimeMs"]
-  /** Close the daemon connection AND tear down the sandbox. */
-  stop(): Promise<void>
+  /** Close the daemon connection AND tear down the sandbox. `{ force: true }`
+   *  bypasses the retained-box pause guard for failure cleanup. */
+  stop(opts?: { force?: boolean }): Promise<void>
   /** Close the daemon connection and PAUSE the sandbox instead of killing
    *  it — only present when the booted sandbox supports `pause()`. */
   pause?(): Promise<void>
@@ -768,6 +783,7 @@ export async function createSandboxAgentSessionHost(
   } else {
     booted = await opts.provider.boot(opts.spec, {
       env,
+      ...(opts.onRetainedSandboxCreated ? { onRetainedSandboxCreated: opts.onRetainedSandboxCreated } : {}),
       ...(opts.log ? { log: opts.log } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
       ...(opts.egressHealth ? { egressHealth: opts.egressHealth } : {}),
@@ -796,12 +812,16 @@ export async function createSandboxAgentSessionHost(
     // there before this spawn, so keep it reconnectable), kill a box this
     // spawn just created (nothing earlier lives in it). Then rethrow
     // annotated so the caller can stamp the ledger with the actual outcome.
-    const pauseIt = booted.pause !== undefined && opts.sandboxId !== undefined
-    const cleanedUp = pauseIt ? "paused" : "stopped"
-    if (pauseIt && booted.pause) {
-      await booted.pause().catch(() => undefined)
+    const retained = opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId) === true
+    const pauseIt = (retained || opts.sandboxId !== undefined) && booted.pause !== undefined
+    let cleanedUp: "paused" | "stopped" | "failed"
+    if (pauseIt) {
+      cleanedUp = await booted.pause!().then(() => "paused" as const, () => "failed" as const)
     } else {
-      await booted.stop().catch(() => undefined)
+      // Includes a retained box whose provider exposes no pause(): fall back
+      // to an explicit stop instead of leaving it running unaccounted-for.
+      cleanedUp = await booted.stop().then(() => "stopped" as const, () => "failed" as const)
+      if (retained && cleanedUp === "stopped") opts.onRetainedSandboxReleased?.(booted.sandboxId)
     }
     throw new SandboxHostBootFailedError(
       err instanceof Error ? err.message : String(err),
@@ -828,6 +848,7 @@ export async function createSandboxAgentSessionHost(
     ...host,
     mcpUrl: booted.mcpUrl,
     sandboxId: booted.sandboxId,
+    ...(opts.provider.probe ? { probe: () => opts.provider.probe!(booted.sandboxId) } : {}),
     ...(booted.provider !== undefined ? { provider: booted.provider } : {}),
     ...(booted.choice !== undefined ? { choice: booted.choice } : {}),
     ...(headers ? { authHeaders: headers } : {}),
@@ -839,8 +860,18 @@ export async function createSandboxAgentSessionHost(
     ...(booted.writeFile ? { writeFile: booted.writeFile.bind(booted) } : {}),
     ...(booted.extendTimeout ? { extendTimeout: booted.extendTimeout.bind(booted) } : {}),
     ...(booted.lifetimeMs !== undefined ? { lifetimeMs: booted.lifetimeMs } : {}),
-    async stop(): Promise<void> {
-      await closeHostThen(() => booted.stop())
+    async stop(stopOpts?: { force?: boolean }): Promise<void> {
+      await closeHostThen(async () => {
+        const retained = opts.spec.config?.retain === true || opts.isSandboxRetained?.(booted.sandboxId)
+        if (retained && stopOpts?.force !== true) {
+          if (!booted.pause) {
+            throw new Error(`Sandbox "${booted.sandboxId}" is retained, but its provider exposes no pause().`)
+          }
+          await booted.pause()
+        } else {
+          await booted.stop()
+        }
+      })
     },
     ...(booted.pause
       ? {
