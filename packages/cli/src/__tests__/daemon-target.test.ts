@@ -224,11 +224,13 @@ describe("checkDaemonWriteHome", () => {
 
     it("app serve / app dev, local daemon, a tool listed as a write -> refused when the daemon serves another home", async () => {
       const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
-      const client = guardClientCalls(fakeClient(), `${base}/mcp`, "app serve", { env, callerHome: "/tmp/fresh/.agentproto" })
+      const inner = fakeClient()
+      const spy = inner.callTool
+      const client = guardClientCalls(inner, `${base}/mcp`, "app serve", { env, callerHome: "/tmp/fresh/.agentproto" })
       const result = (await client.callTool({ name: "app_install" })) as { isError?: boolean }
       expect(result.isError).toBe(true)
       expect(text(result)).toContain("refusing")
-      expect(client.callTool).not.toHaveBeenCalled()
+      expect(spy).not.toHaveBeenCalled()
     })
 
     it("app serve / app dev, a tool the daemon does not list, or a listing that fails -> treated as a write", async () => {
