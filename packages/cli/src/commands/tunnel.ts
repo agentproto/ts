@@ -22,6 +22,7 @@ import { parseArgs } from "node:util"
 import { spawnSync } from "node:child_process"
 import type { TunnelDescriptor } from "@agentproto/runtime"
 import { classifyAccessProbe, shouldRelogin, sshProbeArgs, type AccessProbeResult, type AccessProbeVerdict } from "./_access-health.js"
+import { CLOUDFLARED_INSTALL_HINT, cloudflaredOnPath, isLoopbackDaemonUrl, providerNeedsCloudflared, skipLocalBinaryCheck } from "./_tunnel-binary.js"
 import {
   discoverDaemon,
   printNoDaemonError,
@@ -203,6 +204,19 @@ async function runCreate(args: readonly string[]): Promise<number> {
     return 2
   }
 
+  // Fail before creating anything when the local daemon needs a binary this
+  // machine does not have (a remote daemon checks on its own host; a loopback
+  // URL can be an SSH port-forward, hence the AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK escape hatch).
+  if (
+    isLoopbackDaemonUrl(endpoint.url) &&
+    !skipLocalBinaryCheck() &&
+    providerNeedsCloudflared(values.provider) &&
+    !cloudflaredOnPath()
+  ) {
+    process.stderr.write(`agentproto tunnel create: ${CLOUDFLARED_INSTALL_HINT}\n`)
+    return 1
+  }
+
   const body: Record<string, unknown> = { targetPort }
   if (values.provider) body.provider = values.provider
   if (values.name) body.name = values.name
@@ -226,7 +240,7 @@ async function runCreate(args: readonly string[]): Promise<number> {
     )
   } catch (err) {
     process.stderr.write(
-      `agentproto tunnel create: ${err instanceof Error ? err.message : String(err)}\n`,
+      `agentproto tunnel create: ${describeDaemonError(err instanceof Error ? err.message : String(err))}\n`,
     )
     return 1
   }
