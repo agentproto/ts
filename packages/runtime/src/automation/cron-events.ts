@@ -28,6 +28,7 @@ export interface CronFailedEvent {
   error: string
   ts: string
   declared?: boolean // the run's session declared it and no live session heard: the operator webhook relays it
+  unaddressed?: boolean // an `onFailure` job with nobody to tell: the operator webhook relays it
 }
 
 /**

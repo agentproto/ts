@@ -22,10 +22,11 @@
  * throws into the session's hot path.
  *
  * Of the daemon-scoped `cron:*` events, only `cron:unhealthy` and a
- * `cron:failed` marked `declared` are relayed (to the global URL — cron events
- * carry no sessionId). A `declared` failure is one the run's own session
- * announced with `message_parent` kind "blocker" that no live owner or creator
- * heard. `cron:fired` / `cron:succeeded` and any other `cron:failed` stay
+ * `cron:failed` marked `declared` or `unaddressed` are relayed (to the global
+ * URL — cron events carry no sessionId). A `declared` failure is one the run's
+ * own session announced with `message_parent` kind "blocker" that no live owner
+ * or creator heard; an `unaddressed` one is a failed `onFailure` job that has
+ * nobody to tell. `cron:fired` / `cron:succeeded` and any other `cron:failed` stay
  * filtered: relaying every fire would spam whatever the operator's global URL
  * feeds (e.g. a Telegram relay) on a schedule that can be every 20 minutes.
  */
@@ -212,7 +213,8 @@ export function createWebhookNotifier(opts?: {
         return
       }
 
-      if (ev.type === "cron:failed" && ev.declared) {
+      // `unaddressed`: an `onFailure` job with nobody to tell (see cron-notice).
+      if (ev.type === "cron:failed" && (ev.declared || ev.unaddressed)) {
         const globalTarget = resolveGlobalTarget()
         if (!globalTarget) return
         void post(globalTarget, {
@@ -220,7 +222,7 @@ export function createWebhookNotifier(opts?: {
           jobId: ev.jobId,
           label: ev.label,
           ts: ev.ts,
-          reason: "declared-failure",
+          reason: ev.declared ? "declared-failure" : "unaddressed-failure",
           error: ev.error,
         })
         return

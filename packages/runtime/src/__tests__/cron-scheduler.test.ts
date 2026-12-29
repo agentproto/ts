@@ -12,7 +12,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { join } from "node:path"
-import { chmodSync, statSync, mkdtempSync, rmSync, readFileSync } from "node:fs"
+import { chmodSync, statSync, mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import {
   createCronScheduler,
@@ -92,6 +92,72 @@ describe("CronScheduler", () => {
       await expect(scheduler.update(job.id, { action: { ...action, cwd } })).rejects.toThrow(/cwd escapes/)
       expect(scheduler.get(job.id)?.action).toEqual(action)
       await expect(scheduler.update(job.id, { action: { ...action, cwd: "missing" } })).rejects.toThrow(/cwd/)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
+  function allow(workspace: string, commands: string[]) {
+    mkdirSync(join(workspace, ".agentproto"), { recursive: true })
+    writeFileSync(join(workspace, ".agentproto", "allowed-commands.json"), JSON.stringify({ version: 1, commands }))
+  }
+
+  it("keeps running a stored command job whose cwd is outside the workspace, and says so", async () => {
+    const workspace = makeTmpWorkspace()
+    const outside = mkdtempSync(join(tmpdir(), "cron-outside-"))
+    tmpDirs.push(workspace, outside)
+    allow(workspace, ["echo"])
+    const persistPath = join(workspace, "cron-jobs.json")
+    const deps = makeDeps(workspace)
+    const first = createCronScheduler({ ...deps, workspace, persistPath })
+    const job = await first.create({ schedule: "0 0 1 1 *", action: { kind: "command", command: "echo", args: ["hi"] } })
+    first.shutdown()
+    // A job saved before the workspace check existed.
+    const stored = JSON.parse(readFileSync(persistPath, "utf8")) as { id: string; action: { cwd?: string } }[]
+    for (const entry of stored) entry.action.cwd = outside
+    writeFileSync(persistPath, JSON.stringify(stored))
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const scheduler = createCronScheduler({ ...deps, workspace, persistPath })
+    try {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(job.id))
+      const { result } = await scheduler.run(job.id)
+      expect(result).toMatchObject({ ok: true })
+      // Pausing or renaming still works; a new outside cwd is still refused.
+      await expect(scheduler.update(job.id, { label: "renamed" })).resolves.toMatchObject({ label: "renamed" })
+      await expect(
+        scheduler.update(job.id, { action: { kind: "command", command: "echo", cwd: tmpdir() } }),
+      ).rejects.toThrow(/cwd escapes/)
+    } finally {
+      warn.mockRestore()
+      scheduler.shutdown()
+    }
+  })
+
+  it("marks the cron:failed event unaddressed when an onFailure command job has nobody to tell", async () => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    allow(workspace, ["ls"])
+    const deps = makeDeps(workspace)
+    const events: Array<Record<string, unknown>> = []
+    deps.sessionEvents.on("cron:failed", ev => events.push(ev as unknown as Record<string, unknown>))
+    const scheduler = createCronScheduler({ ...deps, workspace })
+    try {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        notify: "onFailure",
+        action: { kind: "command", command: "ls", args: ["/nonexistent-path-for-test"] },
+      })
+      await scheduler.run(job.id)
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({ jobId: job.id, unaddressed: true })
+      const told = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        notify: "onFailure",
+        notifyTo: "sess_someone",
+        action: { kind: "command", command: "ls", args: ["/nonexistent-path-for-test"] },
+      })
+      await scheduler.run(told.id)
+      expect(events[1]).not.toHaveProperty("unaddressed")
     } finally {
       scheduler.shutdown()
     }
