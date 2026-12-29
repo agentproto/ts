@@ -10,9 +10,24 @@ export interface DialRendezvousOptions {
    *  unanswered after two further pings (about three intervals) is terminated
    *  so its loop re-dials. */
   keepaliveMs?: number
+  /** How long to wait for the WebSocket upgrade handshake (default 15 s).
+   *  A timeout rejects with `RendezvousDialTimeoutError`, distinct from a
+   *  network/refusal error so the registry can log it as its own failure. */
+  handshakeTimeoutMs?: number
 }
 
 const KEEPALIVE_MS = 25_000
+const DEFAULT_HANDSHAKE_TIMEOUT_MS = 15_000
+const WS_HANDSHAKE_TIMEOUT_MESSAGE = "Opening handshake has timed out"
+
+/** The upgrade to the rendezvous broker did not complete in time. */
+export class RendezvousDialTimeoutError extends Error {
+  readonly code = "ETIMEDOUT"
+  constructor(timeoutMs: number, options?: { cause?: unknown }) {
+    super(`rendezvous dial timed out after ${timeoutMs}ms (websocket handshake did not complete)`, options)
+    this.name = "RendezvousDialTimeoutError"
+  }
+}
 
 /**
  * A standing connection sits idle for minutes, and a socket the network or the
@@ -52,7 +67,11 @@ export async function dialRendezvous(
   signal: AbortSignal,
   opts: DialRendezvousOptions = {},
 ): Promise<FrameSink> {
-  const ws = new WebSocket(url, opts.agent ? { agent: opts.agent } : undefined)
+  const handshakeTimeoutMs = opts.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS
+  const ws = new WebSocket(url, {
+    ...(opts.agent ? { agent: opts.agent } : {}),
+    handshakeTimeout: handshakeTimeoutMs,
+  })
   // Aborting a CONNECTING socket makes `ws` emit an async 'error' after the dial
   // listeners are gone; with no listener that crashes the process. The dial
   // outcome is reported through the promise, so this one is intentionally inert.
@@ -69,7 +88,11 @@ export async function dialRendezvous(
     }
     const onError = (err: Error): void => {
       cleanup()
-      reject(err)
+      reject(
+        err.message === WS_HANDSHAKE_TIMEOUT_MESSAGE
+          ? new RendezvousDialTimeoutError(handshakeTimeoutMs, { cause: err })
+          : err,
+      )
     }
     const onAbort = (): void => {
       cleanup()

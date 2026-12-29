@@ -648,7 +648,12 @@ async function runReconnect(args: readonly string[]): Promise<number> {
     return 2
   }
   try {
-    const r = await httpPostJson<{ ok: boolean; restarted?: number; skippedOnline?: number }>(
+    const r = await httpPostJson<{
+      ok: boolean
+      restarted?: number
+      skippedOnline?: number
+      parked?: number
+    }>(
       `${report.found.url}/pairings/reconnect`,
       {},
       report.found.token,
@@ -657,7 +662,8 @@ async function runReconnect(args: readonly string[]): Promise<number> {
       process.stdout.write(`${JSON.stringify(r)}\n`)
     } else {
       process.stdout.write(
-        `Re-dialed ${r.restarted ?? 0} pairing(s); ${r.skippedOnline ?? 0} already online.\n`,
+        `Re-dialed ${r.restarted ?? 0} pairing(s); ${r.skippedOnline ?? 0} already online; ` +
+          `${r.parked ?? 0} loop(s) parked at the broker.\n`,
       )
     }
     return 0

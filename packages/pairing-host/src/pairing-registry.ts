@@ -150,6 +150,7 @@ import {
   type DaemonIdentity,
 } from "@agentproto/secrets/identity"
 import { createReconnectLogGate } from "./reconnect-log-gate.js"
+import { RendezvousDialTimeoutError } from "./dial.js"
 import {
   deriveLocalBearer,
   isLocalDeviceRecord,
@@ -442,8 +443,9 @@ export interface PairingRegistry {
   /** Is a channel (offer or reconnect) currently served for this fingerprint? */
   isOnline(fingerprint: string): boolean
   /** Entry counts of the registry's in-memory state (pairings, tombstones,
-   *  offers, rendezvous loops, served channels), for the daemon's `[heap]`
-   *  log line. Cheap, no I/O. Optional so test doubles need not implement it. */
+   *  offers, rendezvous loops — total and currently parked at the broker —
+   *  served channels), for the daemon's `[heap]` log line. Cheap, no I/O.
+   *  Optional so test doubles need not implement it. */
   memoryStats?(): Record<string, number>
   /** Start standing reconnect connections for every persisted pairing. Call
    *  after the gateway is up (so the injected `serve` can reach it). */
@@ -455,7 +457,7 @@ export interface PairingRegistry {
    *  healthy (it briefly loses its broker registration). Pairings currently
    *  online are left untouched. Optional so test doubles
    *  need not implement it. */
-  reconnect?(): Promise<{ restarted: number; skippedOnline: number }>
+  reconnect?(): Promise<{ restarted: number; skippedOnline: number; parked: number }>
   /** Tear down every offer + reconnect connection and served channel. */
   shutdown(): Promise<void>
 }
@@ -558,6 +560,9 @@ interface ConnectionLoop {
   abort: AbortController
   /** Resolves when the loop has fully stopped. */
   done: Promise<void>
+  /** Resolves once the loop's first dial attempt has settled — parked at the
+   *  broker, refused on arrival, failed, or ended before dialing. */
+  firstDial: Promise<void>
 }
 
 export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostRegistry {
@@ -578,6 +583,10 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   // once, then at most one line per window carrying the suppressed count;
   // a successful dial resets the key. Backoff/timing is unchanged.
   const dialFailureGate = createReconnectLogGate({ now })
+  // A connect/handshake timeout is a distinct failure (the network reached the
+  // broker host but the WS upgrade never completed), with its own rate-limit
+  // key so it still logs promptly when it follows ordinary dial errors.
+  const dialTimeoutGate = createReconnectLogGate({ now })
 
   // Rate-limit handshake-failure logging per loop key, same rationale as
   // `dialFailureGate`: a flap (peer closing mid-handshake, in bursts during an
@@ -615,6 +624,9 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   /** Loops keyed for lifecycle: `offer:<route>` and `pair:<fp>:<slot>`. Keys
    *  reach the log, so they carry the (public) route, never a secret. */
   const loops = new Map<string, ConnectionLoop>()
+  /** Loop keys currently parked at the broker, dialed and waiting for a
+   *  client hello (not yet serving a channel). */
+  const parkedLoopKeys = new Set<string>()
   /** Live served channels, so shutdown/revoke can close them. */
   const channels = new Set<PairingChannelHandle>()
   /** fingerprint -> a handshake-complete pairing awaiting operator confirm.
@@ -898,10 +910,21 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     ) => Promise<PairingChannelContext>
   }
 
-  function startLoop(spec: LoopSpec): void {
-    if (loops.has(spec.key)) return
+  function startLoop(spec: LoopSpec): ConnectionLoop {
+    const existing = loops.get(spec.key)
+    if (existing) return existing
     const abort = new AbortController()
-    const done = runLoop(spec, abort.signal)
+    let firstDialSettled = false
+    let settleFirstDial!: () => void
+    const firstDial = new Promise<void>(resolve => {
+      settleFirstDial = resolve
+    })
+    const markFirstDialSettled = (): void => {
+      if (firstDialSettled) return
+      firstDialSettled = true
+      settleFirstDial()
+    }
+    const done = runLoop(spec, abort.signal, markFirstDialSettled)
       .catch(err => {
         log(`[pairing] loop ${spec.key} ended: ${errMsg(err)}`)
       })
@@ -910,7 +933,10 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         // frees its key so it can be started again.
         if (loops.get(spec.key)?.abort === abort) loops.delete(spec.key)
       })
-    loops.set(spec.key, { abort, done })
+      .finally(markFirstDialSettled)
+    const loop: ConnectionLoop = { abort, done, firstDial }
+    loops.set(spec.key, loop)
+    return loop
   }
 
   async function stopLoop(key: string, reason?: typeof REVOKED): Promise<void> {
@@ -935,18 +961,37 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
 
   let idleParkTimeouts = 0
 
-  async function runLoop(spec: LoopSpec, signal: AbortSignal): Promise<void> {
+  async function runLoop(
+    spec: LoopSpec,
+    signal: AbortSignal,
+    onFirstDialSettled: () => void,
+  ): Promise<void> {
     let backoff = reconnectMinMs
+    let dialFailures = 0
+    let firstDialReported = false
+    const reportFirstDial = (): void => {
+      if (firstDialReported) return
+      firstDialReported = true
+      onFirstDialSettled()
+    }
     while (!signal.aborted && spec.shouldContinue()) {
       const expected = await spec.tokens()
       let sink: FrameSink
       try {
         sink = await deps.dial(dialUrl(spec.rendezvousUrl, expected.route), signal)
       } catch (err) {
+        reportFirstDial()
         if (signal.aborted) break
-        const line = dialFailureGate.onFailure(
+        dialFailures += 1
+        const timedOut =
+          err instanceof RendezvousDialTimeoutError ||
+          (err instanceof Error && (err as { code?: unknown }).code === "ETIMEDOUT")
+        const gate = timedOut ? dialTimeoutGate : dialFailureGate
+        const line = gate.onFailure(
           spec.key,
-          `[pairing] dial ${spec.key} failed: ${errMsg(err)}`,
+          timedOut
+            ? `[pairing] dial ${spec.key} timeout: ${errMsg(err)}`
+            : `[pairing] dial ${spec.key} failed: ${errMsg(err)}`,
         )
         if (line) log(line)
         await sleep(jittered(backoff), signal)
@@ -958,7 +1003,9 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       // already closed: its close event fired before we could subscribe, so the
       // handshake would sit out its whole timeout. Treat it as a failed dial.
       if (!sink.isOpen) {
+        reportFirstDial()
         if (signal.aborted) break
+        dialFailures += 1
         const refused = dialFailureGate.onFailure(
           spec.key,
           `[pairing] dial ${spec.key}: broker closed the socket on arrival (token_in_use or refused); retrying`,
@@ -968,9 +1015,25 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         backoff = Math.min(backoff * 2, reconnectMaxMs)
         continue
       }
+      reportFirstDial()
       // Dial succeeded — clear any accumulated suppression for this key so the
-      // next outage logs its first failure promptly.
+      // next outage logs its first failure promptly, and note recovery from a
+      // failure streak (the gate's per-minute suppression hides how long an
+      // outage lasted).
       dialFailureGate.onSuccess(spec.key)
+      dialTimeoutGate.onSuccess(spec.key)
+      if (dialFailures > 0) {
+        log(`[pairing] dial ${spec.key} succeeded after ${dialFailures} failure(s)`)
+        dialFailures = 0
+      }
+      let parked = false
+      const setParked = (value: boolean): void => {
+        if (parked === value) return
+        parked = value
+        if (value) parkedLoopKeys.add(spec.key)
+        else parkedLoopKeys.delete(spec.key)
+      }
+      setParked(true)
 
       // Make the in-flight handshake abortable: closing the sink on shutdown
       // makes `daemonHandshakeOverSink` reject promptly (transport closed),
@@ -1061,6 +1124,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
           backoff = Math.min(backoff * 2, reconnectMaxMs)
           continue
         }
+        setParked(false)
         handshakeFailureGate.onSuccess(spec.key)
         handshakeCloseGate.onSuccess(spec.key)
 
@@ -1166,9 +1230,11 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
 
         if (spec.singleUse) break
       } finally {
+        setParked(false)
         signal.removeEventListener("abort", onAbort)
       }
     }
+    reportFirstDial()
   }
 
   // ── offer handling ─────────────────────────────────────────────
@@ -1304,9 +1370,9 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
   }
 
   /** The standing connection a recovering device reaches (see "Recovery"). */
-  function startRecoveryLoop(record: PairingRecord): void {
-    if (!record.recovery || record.legacy) return
-    startLoop({
+  function startRecoveryLoop(record: PairingRecord): ConnectionLoop | undefined {
+    if (!record.recovery || record.legacy) return undefined
+    return startLoop({
       key: `recover:${record.fingerprint}`,
       rendezvousUrl: record.rendezvousUrl,
       tokens: () => ({ route: record.recovery?.route ?? "", auth: "" }),
@@ -1375,13 +1441,15 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     })
   }
 
-  function startReconnectLoops(record: PairingRecord): void {
-    startRecoveryLoop(record)
+  function startReconnectLoops(record: PairingRecord): ConnectionLoop[] {
+    const started: ConnectionLoop[] = []
+    const recovery = startRecoveryLoop(record)
+    if (recovery) started.push(recovery)
     // Two standing connections — current + previous epoch — so a client whose
     // clock sits on either side of the UTC-day boundary can still splice.
     for (const slot of ["cur", "prev"] as const) {
       const epochOf = () => (slot === "cur" ? currentEpoch(now()) : currentEpoch(now()) - 1)
-      startLoop({
+      started.push(startLoop({
         key: `pair:${record.fingerprint}:${slot}`,
         rendezvousUrl: record.rendezvousUrl,
         tokens: () => deriveEpochTokens(record.pairRoot, epochOf()),
@@ -1411,14 +1479,16 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
             ...(record.scope ? { scope: record.scope } : {}),
           }
         },
-      })
+      }))
     }
+    return started
   }
 
-  function startTombstoneLoops(rec: RevokedPairingRecord): void {
+  function startTombstoneLoops(rec: RevokedPairingRecord): ConnectionLoop[] {
+    const started: ConnectionLoop[] = []
     const recovery = rec.recovery
     if (recovery) {
-      startLoop({
+      started.push(startLoop({
         key: `revoked:${rec.fingerprint}:recover`,
         rendezvousUrl: rec.rendezvousUrl,
         tokens: () => ({ route: recovery.route, auth: "" }),
@@ -1429,12 +1499,12 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         onPaired: async () => {
           throw new Error("unreachable: a tombstone never serves")
         },
-      })
+      }))
     }
     for (const slot of ["cur", "prev"] as const) {
       const epochOf = () => (slot === "cur" ? currentEpoch(now()) : currentEpoch(now()) - 1)
       const tokensFor = () => rec.routes.find(r => r.epoch === epochOf())
-      startLoop({
+      started.push(startLoop({
         key: `revoked:${rec.fingerprint}:${slot}`,
         rendezvousUrl: rec.rendezvousUrl,
         tokens: () => tokensFor() ?? { route: "", auth: "" },
@@ -1448,8 +1518,9 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
         onPaired: async () => {
           throw new Error("unreachable: a tombstone never serves")
         },
-      })
+      }))
     }
+    return started
   }
 
   function tombstoneLive(rec: RevokedPairingRecord): boolean {
@@ -1470,11 +1541,12 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
     }
   }
 
-  async function reconnect(): Promise<{ restarted: number; skippedOnline: number }> {
+  async function reconnect(): Promise<{ restarted: number; skippedOnline: number; parked: number }> {
     await ensureLoaded()
-    if (shuttingDown) return { restarted: 0, skippedOnline: 0 }
+    if (shuttingDown) return { restarted: 0, skippedOnline: 0, parked: parkedLoopKeys.size }
     let restarted = 0
     let skippedOnline = 0
+    const firstDials: Promise<void>[] = []
     for (const record of Array.from(pairings.values())) {
       if (isOnline(record.fingerprint)) {
         skippedOnline++
@@ -1483,17 +1555,25 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       await stopLoop(`pair:${record.fingerprint}:cur`)
       await stopLoop(`pair:${record.fingerprint}:prev`)
       await stopLoop(`recover:${record.fingerprint}`)
-      startReconnectLoops(record)
+      for (const loop of startReconnectLoops(record)) firstDials.push(loop.firstDial)
       restarted++
     }
     for (const rec of Array.from(revoked.values())) {
       await stopLoop(`revoked:${rec.fingerprint}:cur`)
       await stopLoop(`revoked:${rec.fingerprint}:prev`)
       await stopLoop(`revoked:${rec.fingerprint}:recover`)
-      startTombstoneLoops(rec)
+      for (const loop of startTombstoneLoops(rec)) firstDials.push(loop.firstDial)
     }
-    log(`[pairing] reconnect: re-dialed ${restarted} pairing(s), ${skippedOnline} already online`)
-    return { restarted, skippedOnline }
+    // Report after each restarted loop's first dial has settled, so the counts
+    // say whether the loops actually parked at the broker rather than just
+    // how many were launched.
+    await Promise.all(firstDials)
+    const parked = parkedLoopKeys.size
+    log(
+      `[pairing] reconnect: re-dialed ${restarted} pairing(s), ${skippedOnline} already online, ` +
+        `${parked} loop(s) parked`,
+    )
+    return { restarted, skippedOnline, parked }
   }
 
   // ── revocation ─────────────────────────────────────────────────
@@ -1786,6 +1866,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
       revoked: revoked.size,
       offers: offers.size,
       loops: loops.size,
+      parked: parkedLoopKeys.size,
       idleParkTimeouts,
       channels: channels.size,
       online: onlineCounts.size,
@@ -1949,6 +2030,64 @@ function persistedLabel(state: PersistedState | "unknown"): string {
   return state
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+function scalarString(value: unknown): string | undefined {
+  if (typeof value === "string") return nonEmptyString(value)
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  return undefined
+}
+
+function describeError(err: unknown, seen: Set<object>, depth: number): string {
+  if (err === null || typeof err !== "object") return String(err)
+  if (seen.has(err)) return "…"
+  if (depth > 2) return String(err)
+  seen.add(err)
+  const e = err as Record<string, unknown>
+  const name = nonEmptyString(e["name"])
+  const message = nonEmptyString(e["message"])
+  const code = nonEmptyString(e["code"])
+  const syscall = nonEmptyString(e["syscall"])
+  const address = nonEmptyString(e["address"])
+  const port = scalarString(e["port"])
+  const endpoint = address && port ? `${address}:${port}` : address ?? (port ? `:${port}` : undefined)
+  const childList = depth < 2 && Array.isArray(e["errors"]) ? e["errors"] : []
+  // Ordinary errors with a message keep their previous one-line text. Only
+  // aggregate/empty-message errors (and child errors inside them) need the
+  // structured fields.
+  if (depth === 0 && message && childList.length === 0) return message
+  const childTexts = childList.map(child => describeError(child, seen, depth + 1)).filter(Boolean)
+  const childCodes = childList
+    .map(child =>
+      child !== null && typeof child === "object"
+        ? nonEmptyString((child as Record<string, unknown>)["code"])
+        : undefined,
+    )
+    .filter((childCode): childCode is string => Boolean(childCode))
+
+  let head: string
+  if (message) {
+    head = name && name !== "Error" && !message.includes(name) ? `${name}: ${message}` : message
+  } else if (name) {
+    head = name
+  } else {
+    head = String(err)
+  }
+
+  const details: string[] = []
+  if (code && !head.includes(code)) details.push(`code=${code}`)
+  if (syscall && !head.includes(syscall)) details.push(`syscall=${syscall}`)
+  if (endpoint && !head.includes(endpoint)) details.push(endpoint)
+  if (childCodes.length > 0) details.push(`errors=${childCodes.join(",")}`)
+  if (childTexts.length > 0) details.push(childTexts.join("; "))
+  return details.length > 0 ? `${head} (${details.join(", ")})` : head
+}
+
+/** Keep in sync with `@agentproto/pairing`'s `errMsg`: a bare `err.message`
+ *  is empty for Node's happy-eyeballs `AggregateError`. */
 function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  if (typeof err === "string") return err
+  return describeError(err, new Set<object>(), 0)
 }

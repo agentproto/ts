@@ -54,6 +54,68 @@ export function outdatedError(what: string, options?: { cause?: unknown }): Tunn
   )
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+function scalarString(value: unknown): string | undefined {
+  if (typeof value === "string") return nonEmptyString(value)
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  return undefined
+}
+
+function describeError(err: unknown, seen: Set<object>, depth: number): string {
+  if (err === null || typeof err !== "object") return String(err)
+  if (seen.has(err)) return "…"
+  if (depth > 2) return String(err)
+  seen.add(err)
+  const e = err as Record<string, unknown>
+  const name = nonEmptyString(e["name"])
+  const message = nonEmptyString(e["message"])
+  const code = nonEmptyString(e["code"])
+  const syscall = nonEmptyString(e["syscall"])
+  const address = nonEmptyString(e["address"])
+  const port = scalarString(e["port"])
+  const endpoint = address && port ? `${address}:${port}` : address ?? (port ? `:${port}` : undefined)
+  const childList = depth < 2 && Array.isArray(e["errors"]) ? e["errors"] : []
+  // Ordinary errors with a message keep their previous one-line text. Only
+  // aggregate/empty-message errors (and child errors inside them) need the
+  // structured fields.
+  if (depth === 0 && message && childList.length === 0) return message
+  const childTexts = childList.map(child => describeError(child, seen, depth + 1)).filter(Boolean)
+  const childCodes = childList
+    .map(child =>
+      child !== null && typeof child === "object"
+        ? nonEmptyString((child as Record<string, unknown>)["code"])
+        : undefined,
+    )
+    .filter((childCode): childCode is string => Boolean(childCode))
+
+  let head: string
+  if (message) {
+    head = name && name !== "Error" && !message.includes(name) ? `${name}: ${message}` : message
+  } else if (name) {
+    head = name
+  } else {
+    head = String(err)
+  }
+
+  const details: string[] = []
+  if (code && !head.includes(code)) details.push(`code=${code}`)
+  if (syscall && !head.includes(syscall)) details.push(`syscall=${syscall}`)
+  if (endpoint && !head.includes(endpoint)) details.push(endpoint)
+  if (childCodes.length > 0) details.push(`errors=${childCodes.join(",")}`)
+  if (childTexts.length > 0) details.push(childTexts.join("; "))
+  return details.length > 0 ? `${head} (${details.join(", ")})` : head
+}
+
+/**
+ * A readable one-line description of any thrown value. `Error.message` is
+ * not enough: Node's happy-eyeballs `AggregateError` (all resolved addresses
+ * refused) has `message === ""`, with the useful details in `code`,
+ * `syscall`, `address`/`port` and `errors[]`.
+ */
 export function errMsg(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  if (typeof err === "string") return err
+  return describeError(err, new Set<object>(), 0)
 }

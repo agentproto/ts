@@ -120,6 +120,19 @@ describe("agentproto pair pending / confirm / decline", () => {
     expect(stdoutChunks.join("")).toContain("Declined pending pairing")
   })
 
+  it("reconnect prints the parked-loop count from the daemon response", async () => {
+    httpPostJson.mockResolvedValue({ ok: true, restarted: 1, skippedOnline: 0, parked: 2 })
+    expect(await runPair(["reconnect"])).toBe(0)
+    expect(httpPostJson).toHaveBeenCalledWith(
+      "http://127.0.0.1:1/pairings/reconnect",
+      {},
+      "apt_test",
+    )
+    expect(stdoutChunks.join("")).toBe(
+      "Re-dialed 1 pairing(s); 0 already online; 2 loop(s) parked at the broker.\n",
+    )
+  })
+
   it("a missing target is a usage error", async () => {
     expect(await runPair(["confirm"])).toBe(2)
     expect(stderrChunks.join("")).toContain("missing <code|fingerprint>")

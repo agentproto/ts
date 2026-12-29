@@ -20,5 +20,9 @@ export {
   type LocalDeviceCredential,
 } from "./pairing-registry.js"
 export { createReconnectLogGate, type ReconnectLogGate } from "./reconnect-log-gate.js"
-export { dialRendezvous, type DialRendezvousOptions } from "./dial.js"
+export {
+  dialRendezvous,
+  RendezvousDialTimeoutError,
+  type DialRendezvousOptions,
+} from "./dial.js"
 export { serveLoopbackHttp, type ServeLoopbackHttpOptions } from "./loopback-http.js"
