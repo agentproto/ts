@@ -46,7 +46,7 @@ const SANDBOX_POLICY: RestartPolicy = {
 function liveAgentSession(sessionId: string): AgentSessionLike {
   return {
     sessionId,
-    pid: 4242,
+    pid: 987_654_242,
     async *send(): AsyncIterable<AgentStreamEvent> {
       yield { kind: "turn-end", reason: "completed" }
     },
@@ -331,7 +331,7 @@ describe("sandbox-gone classification", () => {
       }),
     ).toBe(true)
     expect(
-      hasSandboxGoneEvidence({ ...base, endedReason: "crashed", lastError: "[crashed] pid 4242 gone" }),
+      hasSandboxGoneEvidence({ ...base, endedReason: "crashed", lastError: "[crashed] pid 987654242 gone" }),
     ).toBe(false)
   })
 

@@ -101,7 +101,7 @@ describe("tunnel_create access guard + tunnel_revoke (P0 signed links)", () => {
     return {
       id: "quick",
       async start() {
-        return { publicUrl: "https://mock.trycloudflare.com", pid: 4242 }
+        return { publicUrl: "https://mock.trycloudflare.com", pid: 987_654_242 }
       },
       async stop() {
         // no-op

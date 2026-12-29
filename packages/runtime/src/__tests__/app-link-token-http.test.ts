@@ -67,7 +67,7 @@ async function mcpServerFactory() {
 
 function fakePtyFactory(): PtyFactory {
   return (): PtyProcess => ({
-    pid: 4242,
+    pid: 987_654_242,
     write: () => {},
     resize: () => {},
     kill: () => {},

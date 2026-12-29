@@ -57,7 +57,7 @@ vi.mock("../mcp/discovery.js", () => ({
 }))
 
 const fakePtyFactory: PtyFactory = () => ({
-  pid: 4242,
+  pid: 987_654_242,
   write: () => {},
   resize: () => {},
   kill: () => {},
@@ -260,7 +260,7 @@ describe("terminal_sessions_list — compact default / full / fields / paginatio
       const full = parse<{ sessions: Array<Record<string, unknown>> }>(
         await call(client, "terminal_sessions_list", { full: true }),
       )
-      expect(full.sessions[0]).toMatchObject({ pid: 4242, workspaceSlug: "default" })
+      expect(full.sessions[0]).toMatchObject({ pid: 987_654_242, workspaceSlug: "default" })
 
       const fields = parse<{ items: Array<Record<string, unknown>> }>(
         await call(client, "terminal_sessions_list", {

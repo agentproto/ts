@@ -20,7 +20,7 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 import type { SessionEvent } from "../sessions/event-bus.js"
 
 const fakePtyFactory: PtyFactory = (): PtyProcess => ({
-  pid: 7777,
+  pid: 987_657_777,
   write: () => {},
   resize: () => {},
   kill: () => {},

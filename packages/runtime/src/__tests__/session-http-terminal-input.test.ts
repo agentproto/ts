@@ -74,7 +74,7 @@ const resolveAgentAdapter: AgentAdapterResolver = async () => ({
 /** Fake PTY that records every `write` payload verbatim. */
 function makeCapturingPtyFactory(writes: string[]): PtyFactory {
   return (): PtyProcess => ({
-    pid: 7777,
+    pid: 987_657_777,
     write: (data: string) => {
       writes.push(data)
     },
@@ -94,7 +94,7 @@ function makeControllablePtyFactory(writes: string[]): {
 } {
   let handler: ((data: string) => void) | undefined
   const factory: PtyFactory = (): PtyProcess => ({
-    pid: 7779,
+    pid: 987_657_779,
     write: (data: string) => {
       writes.push(data)
     },

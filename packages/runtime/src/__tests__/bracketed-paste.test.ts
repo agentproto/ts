@@ -143,7 +143,7 @@ function makeControllablePtyFactory(writes: string[]): {
 } {
   let handler: ((data: string) => void) | undefined
   const factory: PtyFactory = (): PtyProcess => ({
-    pid: 7778,
+    pid: 987_657_778,
     write: (data: string) => { writes.push(data) },
     resize: () => {},
     kill: () => {},

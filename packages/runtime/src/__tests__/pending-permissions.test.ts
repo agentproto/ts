@@ -62,7 +62,7 @@ function holdSession(
   let release: (() => void) | null = null
   const session: AgentSessionLike = {
     sessionId: acpId,
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       yield {
         kind: "agent-prompt",

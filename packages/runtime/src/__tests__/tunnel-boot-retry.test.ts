@@ -36,7 +36,7 @@ function mockProvider(rec: Rec, handler: (opts: ProviderStartOptions, n: number)
       const result = await handler(opts, rec.starts.length)
       if (result instanceof Error) throw result
       const host = opts.tunnel?.hostnames[0] ?? "retry.example.test"
-      return { publicUrl: `https://${host}`, pid: 4242, tunnelId: "remote-1", hostnames: [host] }
+      return { publicUrl: `https://${host}`, pid: 987_654_242, tunnelId: "remote-1", hostnames: [host] }
     },
     async stop() {
       rec.stops += 1
@@ -517,7 +517,7 @@ describe("boot autostart retries", () => {
       } else if (action === "delete") {
         expect(reg.get("tun_prov")).toBeUndefined()
       } else {
-        expect(reg.get("tun_prov")).toMatchObject({ status: "active", pid: 4242 })
+        expect(reg.get("tun_prov")).toMatchObject({ status: "active", pid: 987_654_242 })
       }
     })
   }
@@ -545,7 +545,7 @@ describe("boot autostart retries", () => {
       } else if (action === "delete") {
         expect(reg.get("tun_prov")).toBeUndefined()
       } else {
-        expect(reg.get("tun_prov")).toMatchObject({ status: "active", pid: 4242 })
+        expect(reg.get("tun_prov")).toMatchObject({ status: "active", pid: 987_654_242 })
       }
     })
   }

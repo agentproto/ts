@@ -20,7 +20,7 @@ vi.mock("../remote-providers/quick.js", () => ({
   quickTunnelProvider: () => ({
     id: "quick",
     async start() {
-      return { publicUrl: FAKE_PUBLIC_URL, pid: 4242 }
+      return { publicUrl: FAKE_PUBLIC_URL, pid: 987_654_242 }
     },
     async stop() {},
   }),

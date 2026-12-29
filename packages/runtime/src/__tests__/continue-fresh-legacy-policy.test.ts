@@ -118,7 +118,7 @@ describe("continue fresh with legacy persisted policies", () => {
       kind: "agent-cli",
       workspaceSlug: "agentproto",
       command: "claude (agent)",
-      pid: 4242,
+      pid: 987_654_242,
       status: "running",
       busy: false,
       startedAt: "2026-10-08T09:20:37.340Z",

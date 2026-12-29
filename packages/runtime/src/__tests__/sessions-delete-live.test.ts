@@ -81,7 +81,7 @@ function makeRegistry(ptyKill = vi.fn()) {
     persist: false,
     sessionEvents,
     spawnPty: () => ({
-      pid: 4242,
+      pid: 987_654_242,
       write: () => {},
       resize: () => {},
       kill: ptyKill,

@@ -42,7 +42,7 @@ function transportSession(sessionId: string): AgentSessionLike & {
   const listeners: Array<(err: Error) => void> = []
   const session = {
     sessionId,
-    pid: 4242,
+    pid: 987_654_242,
     closed: false,
     isConnected: () => connected,
     onDisconnect(listener: (err: Error) => void) {
@@ -71,7 +71,7 @@ function transportSession(sessionId: string): AgentSessionLike & {
 function plainSession(sessionId: string): AgentSessionLike {
   return {
     sessionId,
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       yield { kind: "turn-end" as const, reason: "completed" as const }
     },
@@ -84,7 +84,7 @@ describe("adapter transport death", () => {
   let tmp: string
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "adapter-disconnect-"))
-    // Every session here claims pid 4242, which doesn't exist on the test
+    // Every session here claims pid 987654242, which doesn't exist on the test
     // box — so without this the PROCESS axis would report "dead" and be what
     // condemns each row, proving nothing about the transport axis under
     // test. Pin the pid probe to "alive" to model the real bug exactly: a

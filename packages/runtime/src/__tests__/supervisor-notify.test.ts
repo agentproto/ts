@@ -22,7 +22,7 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 function liveAgentSession(sessionId: string): AgentSessionLike {
   return {
     sessionId,
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       yield { kind: "turn-end", reason: "completed" }
     },
@@ -523,7 +523,7 @@ describe("wireSupervisorNotify", () => {
       adapterSlug: "claude-code",
       agentSession: {
         sessionId: "acp-multi",
-        pid: 4243,
+        pid: 987_654_243,
         async *send() {
           yield { kind: "text-delta", text: "First, reading the code." }
           yield { kind: "tool-call", toolCallId: "t1", toolName: "Read", arguments: {} }
@@ -554,7 +554,7 @@ describe("wireSupervisorNotify", () => {
       adapterSlug: "claude-code",
       agentSession: {
         sessionId: "acp-tool-last",
-        pid: 4244,
+        pid: 987_654_244,
         async *send() {
           yield { kind: "text-delta", text: "Reading first." }
           yield { kind: "tool-call", toolCallId: "t1", toolName: "Read", arguments: {} }

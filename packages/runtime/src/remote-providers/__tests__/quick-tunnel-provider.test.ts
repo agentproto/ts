@@ -39,7 +39,7 @@ const spawnCalls: Array<{ argv: string[] }> = []
 vi.mock("../cloudflared-spawn.js", () => ({
   spawnCloudflaredUntil: vi.fn(async (argv: string[]) => {
     spawnCalls.push({ argv })
-    const proc = Object.assign(new EventEmitter(), { pid: 4242, kill: () => {} })
+    const proc = Object.assign(new EventEmitter(), { pid: 987_654_242, kill: () => {} })
     return {
       proc,
       match: "https://fake-tunnel-id.trycloudflare.com",

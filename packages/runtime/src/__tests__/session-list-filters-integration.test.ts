@@ -20,7 +20,7 @@ import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 
 const fakePtyFactory: PtyFactory = () => ({
-  pid: 4242,
+  pid: 987_654_242,
   write: () => {},
   resize: () => {},
   kill: () => {},

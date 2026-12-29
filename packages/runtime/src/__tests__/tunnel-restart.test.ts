@@ -39,7 +39,7 @@ function mockProvider(rec: Rec): RemoteProvider {
       const host = opts.tunnel?.hostnames[0] ?? `${key.replace(/[^a-z0-9]+/gi, "-")}.example.test`
       return {
         publicUrl: `https://${host}`,
-        pid: rec.pid ?? 4242,
+        pid: rec.pid ?? 987_654_242,
         tunnelId: "remote-1",
         hostnames: [host],
       }
@@ -250,7 +250,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
         expect(reg.get("tun_legacy")).toMatchObject({ status: "stopped", pid: null })
         expect(reg.get("tun_legacy")?.url).toBeUndefined()
       } else {
-        expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+        expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 987_654_242 })
       }
     },
   )
@@ -263,7 +263,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
     await reg.restoreOnBoot()
 
     expect(rec.starts).toHaveLength(1)
-    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 987_654_242 })
   })
 
   it("reaps an alive orphan for a private tunnel and spawns behind a fresh guard", async () => {
@@ -289,7 +289,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
     expect(reg.get("tun_legacy")).toMatchObject({
       status: "active",
       access: "private",
-      pid: 4242,
+      pid: 987_654_242,
     })
     expect(reg.get("tun_legacy")?.url).toMatch(/^https:\/\/legacy\.example\.test\/\?t=/)
   })
@@ -397,7 +397,7 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
 
     expect(kills).toEqual([])
     expect(rec.starts).toHaveLength(1)
-    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 987_654_242 })
   })
 
   it("reaps an orphan at boot when autostart was explicitly disabled", async () => {
@@ -536,7 +536,7 @@ describe("connector process identity", () => {
 
     expect(kills).toEqual([])
     expect(rec.starts).toHaveLength(1)
-    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 987_654_242 })
   })
 
   it("fails closed when OS process info is unavailable", async () => {
@@ -583,7 +583,7 @@ describe("connector process identity", () => {
     // A different process now owns the pid: neither adopt nor kill it.
     expect(kills).toEqual([])
     expect(rec.starts).toHaveLength(1)
-    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+    expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 987_654_242 })
   })
 
   it("adopts when the persisted fingerprint matches and pins it to the live pid", async () => {

@@ -190,7 +190,7 @@ describe("ensureAppServiceOwners", () => {
     const spawn = vi.fn(async (service: { name: string }) => ({
       ok: true as const,
       sessionId: `sess_${service.name}`,
-      pid: 4242,
+      pid: 987_654_242,
     }))
     const result = await ensureAppServiceOwners({
       store,
@@ -211,7 +211,7 @@ describe("ensureAppServiceOwners", () => {
         name: "web",
         entry: "run web",
         sessionId: "sess_web",
-        pid: 4242,
+        pid: 987_654_242,
         startedAt: "2026-02-02T03:04:05.000Z",
       },
       {
@@ -219,7 +219,7 @@ describe("ensureAppServiceOwners", () => {
         name: "worker",
         entry: "run worker",
         sessionId: "sess_worker",
-        pid: 4242,
+        pid: 987_654_242,
         port: 8080,
         startedAt: "2026-02-02T03:04:05.000Z",
       },

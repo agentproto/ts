@@ -584,7 +584,7 @@ describe("createRestartScheduler", () => {
 function liveAgentSession(sessionId: string, closed: { value: boolean }): AgentSessionLike {
   return {
     sessionId,
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       yield { kind: "turn-end", reason: "completed" }
     },

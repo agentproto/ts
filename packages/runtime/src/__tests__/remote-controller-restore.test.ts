@@ -14,7 +14,7 @@ vi.mock("../remote-providers/quick.js", async importOriginal => ({
   quickTunnelProvider: () => ({
     id: "quick",
     async start() {
-      return { publicUrl: "https://fake-tunnel.trycloudflare.com", pid: 4242 }
+      return { publicUrl: "https://fake-tunnel.trycloudflare.com", pid: 987_654_242 }
     },
     async stop() {},
   }),

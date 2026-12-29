@@ -38,7 +38,7 @@ async function harness() {
   const standing = registry.spawnAgent({
     workspaceSlug: "default",
     cwd: "/tmp",
-    agentSession: fakeAgentSession(4242),
+    agentSession: fakeAgentSession(987_654_242),
     adapterSlug: "claude-code",
     harness: "claude-code",
     label: "standing-agent",

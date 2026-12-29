@@ -46,7 +46,7 @@ function mockProvider(rec: Recorder): RemoteProvider {
       rec.starts.push(opts)
       if (rec.failStart) throw new Error(rec.failStart)
       const host = opts.tunnel?.hostnames[0] ?? `${(opts.tunnel?.key ?? "x").replace(/[^a-z0-9]+/g, "-")}.example.test`
-      return { publicUrl: `https://${host}`, pid: 4242, tunnelId: "remote-1", hostnames: [host] }
+      return { publicUrl: `https://${host}`, pid: 987_654_242, tunnelId: "remote-1", hostnames: [host] }
     },
     async stop() {
       rec.stops += 1

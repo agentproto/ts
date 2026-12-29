@@ -161,7 +161,7 @@ function memoryStore(): OidcSessionStore & { value: OidcSession | null } {
 }
 
 class FakeProc implements SupervisedProcess {
-  readonly pid = 4242
+  readonly pid = 987_654_242
   private cbs: Array<(c: number | null, s: NodeJS.Signals | null) => void> = []
   kill(signal?: NodeJS.Signals): void {
     this.cbs.forEach(cb => cb(null, signal ?? "SIGTERM"))

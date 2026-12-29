@@ -125,7 +125,7 @@ async function replay(name: string, over: { announce?: "same" | "absent" | "othe
   await arm.connect({ cwd: tmp, env: {}, abortSignal: new AbortController().signal, mcpServers: (over.servers ?? []).map(name => ({ name, transport: "stdio", ref: "x" })) } as never)
   const session: AgentSessionLike = {
     sessionId: "sess-1",
-    pid: 4242,
+    pid: 987_654_242,
     async *send(message: unknown) {
       await arm.send(`t${turns + 1}`, { type: "text", text: typeof message === "string" ? message : JSON.stringify(message) })
       yield* (arm.events() as AsyncIterable<never>)

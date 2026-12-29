@@ -47,7 +47,7 @@ describe("command guard in daemon terminals", () => {
       persist: false,
       spawnPty: opts => {
         env = opts.env as Record<string, string>
-        return { pid: 4242, write: () => {}, resize: () => {}, kill: () => {}, onData: () => {}, onExit: () => {} }
+        return { pid: 987_654_242, write: () => {}, resize: () => {}, kill: () => {}, onData: () => {}, onExit: () => {} }
       },
     })
     const desc = registry.spawnPty({ workspaceSlug: "default", cwd: root, argv: ["bash"], cols: 80, rows: 24, ...input })

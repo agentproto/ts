@@ -79,7 +79,7 @@ function registryOf(): ReturnType<typeof createAppRegistry> {
 }
 
 const quietSession = (): AgentSessionLike => ({
-  sessionId: "acp-quiet", pid: 4243, async *send() { await new Promise<void>(() => {}) }, respondPermission: () => true, async cancel() {}, async close() {},
+  sessionId: "acp-quiet", pid: 987_654_243, async *send() { await new Promise<void>(() => {}) }, respondPermission: () => true, async cancel() {}, async close() {},
 })
 
 function freePort(): Promise<number> {

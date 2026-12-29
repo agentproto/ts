@@ -74,7 +74,7 @@ function start(id: string, parentId?: string) {
   let release: (() => void) | null = null
   const session: AgentSessionLike = {
     sessionId: id,
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       yield { kind: "agent-prompt", toolCallId: id, toolName: "Bash", resolvedToolName: "Bash", text: 'Allow "Bash"?', options: OPTIONS, rawInput: { command: "git push origin main" } }
       await new Promise<void>(r => { release = r })

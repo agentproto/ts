@@ -145,7 +145,7 @@ function makeResolver(opts: {
 
 function makeFakePtyFactory(): PtyFactory {
   return (): PtyProcess => ({
-    pid: 4242,
+    pid: 987_654_242,
     write: () => {},
     resize: () => {},
     kill: () => {},
@@ -166,7 +166,7 @@ function makeRecordingPtyFactory(): {
   const factory: PtyFactory = opts => {
     calls.push({ argv: [opts.command, ...opts.args], env: opts.env })
     return {
-      pid: 4242,
+      pid: 987_654_242,
       write: () => {},
       resize: () => {},
       kill: () => {},

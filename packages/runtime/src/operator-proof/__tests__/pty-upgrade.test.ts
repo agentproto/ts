@@ -25,7 +25,7 @@ const freePort = (): Promise<number> =>
     })
   })
 
-const ptyFactory: PtyFactory = (): PtyProcess => ({ pid: 7781, write: () => {}, resize: () => {}, kill: () => {}, onData: () => {}, onExit: () => {} })
+const ptyFactory: PtyFactory = (): PtyProcess => ({ pid: 987_657_781, write: () => {}, resize: () => {}, kill: () => {}, onData: () => {}, onExit: () => {} })
 
 const sockets: WebSocket[] = []
 afterEach(() => {

@@ -7,7 +7,7 @@ import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type PtyFactory } from "../sessions/sessions.js"
 
 const fakePtyFactory: PtyFactory = () => ({
-  pid: 4242,
+  pid: 987_654_242,
   write: () => {},
   resize: () => {},
   kill: () => {},
