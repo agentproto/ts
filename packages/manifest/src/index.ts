@@ -21,7 +21,7 @@
 import { filterSerializable } from "@agentproto/doctype"
 import { writeFrontMatter } from "./front-matter.js"
 import type { Dirent } from "node:fs"
-import { access, copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
+import { access, copyFile, link, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join } from "node:path"
 import { randomBytes } from "node:crypto"
 
@@ -101,6 +101,15 @@ export interface CreateOptions {
   dryRun?: boolean
 }
 
+export class ManifestAlreadyExistsError extends Error {
+  readonly code = "already_exists"
+
+  constructor(readonly path: string, cause: unknown) {
+    super(`Manifest already exists at '${path}'. Use update to modify it.`, { cause })
+    this.name = "ManifestAlreadyExistsError"
+  }
+}
+
 export interface VerbResult<THandle> {
   path: string
   handle: THandle
@@ -130,7 +139,7 @@ export interface ResolveContext {
 }
 
 export interface Verbs<TParams, THandle> {
-  /** TS-authored params → write `<dir>/<pathOf(handle)>` on disk. */
+  /** Write a new manifest at `<dir>/<pathOf(handle)>`. Throws ManifestAlreadyExistsError if that path exists. */
   create(params: TParams, opts: CreateOptions): Promise<VerbResult<THandle>>
   /** Read a manifest from disk → handle. */
   load(path: string): Promise<{ path: string; handle: THandle; body: string }>
@@ -194,7 +203,18 @@ export function createVerbs<
     }
     if (!opts.dryRun) {
       await mkdir(dirname(path), { recursive: true })
-      await writeFile(path, rendered, "utf8")
+      const tempPath = `${path}.tmp-${randomBytes(8).toString("hex")}`
+      try {
+        await writeFile(tempPath, rendered, "utf8")
+        // Publish the full file in one step. link fails if another writer
+        // has already claimed the destination.
+        await link(tempPath, path)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") throw new ManifestAlreadyExistsError(path, err)
+        throw err
+      } finally {
+        await rm(tempPath, { force: true }).catch(() => {})
+      }
     }
     return { path, handle, rendered }
   }

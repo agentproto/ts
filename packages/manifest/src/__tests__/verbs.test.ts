@@ -69,6 +69,26 @@ describe("createVerbs — create", () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("rejects a second create and leaves the first file intact", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentproto-verbs-"))
+    try {
+      const first = await verbs.create({ id: "echo", description: "First" }, { dir })
+      const updated = { id: "echo", description: "Second" }
+      await expect(verbs.create(updated, { dir, dryRun: true })).resolves.toMatchObject({
+        path: first.path, rendered: expect.stringContaining("Second"),
+      })
+      expect(readFileSync(first.path, "utf8")).toBe(first.rendered)
+      await expect(verbs.create(updated, { dir })).rejects.toMatchObject({
+        code: "already_exists",
+        path: first.path,
+        message: expect.stringContaining("update"),
+      })
+      expect(readFileSync(first.path, "utf8")).toBe(first.rendered)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("createVerbs — load + round-trip", () => {

@@ -4,6 +4,8 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { toolSpec } from "@agentproto/tool"
 import { createMcpServer } from "../index.js"
 
@@ -14,6 +16,36 @@ describe("createMcpServer — registers verbs for built-in specs", () => {
     // The registered tool names are derivable; we don't peek inside
     // McpServer's internals here. The verb-coverage test below proves
     // the tools are actually wired by invoking them through the SDK.
+  })
+
+  it("create_tool refuses to replace an existing manifest", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "agentproto-mcp-"))
+    const { server } = await createMcpServer({ specs: [toolSpec], workspace })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: "test", version: "0" })
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const create = (description: string, dryRun = false) => client.callTool({
+        name: "create_tool",
+        arguments: { params: { id: "echo", description }, dir: ".", dryRun },
+      })
+      const first = await create("First")
+      expect(first.isError).not.toBe(true)
+      const { path, rendered } = JSON.parse((first.content as Array<{ text: string }>)[0]!.text)
+      expect(readFileSync(path, "utf8")).toBe(rendered)
+      expect((await create("Preview", true)).isError).not.toBe(true)
+      const second = await create("Second")
+      expect(second.isError).toBe(true)
+      expect(JSON.parse((second.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+        error: "already_exists", path, message: expect.stringContaining("update_tool"),
+      })
+      expect(readFileSync(path, "utf8")).toBe(rendered)
+    } finally {
+      await client.close()
+      await server.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
   })
 })
 
