@@ -62,6 +62,8 @@ export interface WatchState {
   retryNotBefore?: number
   /** Consecutive restarts that changed nothing: sets the retry delay (it doubles). */
   untouchedFailures?: number
+  /** When this outage was DECLARED (not when the first bad measurement was): the still-down delay counts from here. */
+  downDeclaredAt?: number
   /** The "still down" notice of this outage was already queued. */
   stillDownNotified?: boolean
   downSince?: number

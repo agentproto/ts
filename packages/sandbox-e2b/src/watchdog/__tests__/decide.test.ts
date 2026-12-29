@@ -134,7 +134,7 @@ describe("decide", () => {
 
   it("a box still down after the still-down delay gets exactly one more notice", () => {
     const first = run([bad, bad, bad]).last.state
-    const at = first.downSince! + cfg.stillDownAfterMs
+    const at = first.downDeclaredAt! + cfg.stillDownAfterMs
     const one = decide({ probe: bad, state: { ...first, lastRestartAt: first.lastTickAt, lastTickAt: at - 60_000 }, hold: false, now: at, cfg })
     expect(one.actions).toContainEqual({ type: "notice", kind: "still-down" })
     const two = decide({ probe: bad, state: one.state, hold: false, now: at + 60_000, cfg })
@@ -172,5 +172,26 @@ describe("decide", () => {
     expect(gone.state.stillDownNotified).toBeUndefined()
     expect(gone.state.retryNotBefore).toBeUndefined()
     expect(gone.state.untouchedFailures).toBeUndefined()
+  })
+
+  it("with a large interval, the still-down delay counts from the declaration, not from the first bad measurement", () => {
+    const big = { ...cfg, intervalMs: 20 * 60_000, sleepGapMs: 60 * 60_000 }
+    const t0 = 10_000_000
+    // First bad measurement 40 minutes before the third one: the outage is DATED 40 minutes back but declared only now.
+    let state: WatchState = { ...fresh(), lastTickAt: t0 - 20 * 60_000 }
+    const ticks: ReturnType<typeof decide>[] = []
+    for (const at of [t0 - 40 * 60_000, t0 - 20 * 60_000, t0]) {
+      const d = decide({ probe: bad, state: { ...state, lastTickAt: at - 20 * 60_000 }, hold: false, now: at, cfg: big })
+      state = d.state
+      ticks.push(d)
+    }
+    expect(ticks[2]!.actions).toContainEqual({ type: "notice", kind: "down" })
+    expect(ticks[2]!.actions).not.toContainEqual({ type: "notice", kind: "still-down" })
+    expect(state.downSince).toBe(t0 - 40 * 60_000)
+    expect(state.downDeclaredAt).toBe(t0)
+    const early = decide({ probe: bad, state: { ...state, lastRestartAt: t0, lastTickAt: t0 + 4 * 60_000 }, hold: false, now: t0 + 14 * 60_000, cfg: big })
+    expect(early.actions).not.toContainEqual({ type: "notice", kind: "still-down" })
+    const due = decide({ probe: bad, state: { ...state, lastRestartAt: t0, lastTickAt: t0 + 5 * 60_000 }, hold: false, now: t0 + 15 * 60_000, cfg: big })
+    expect(due.actions).toContainEqual({ type: "notice", kind: "still-down" })
   })
 })

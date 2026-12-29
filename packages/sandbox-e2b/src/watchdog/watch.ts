@@ -118,6 +118,7 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
           delete state.wasMissing
           delete state.downSince
           delete state.stillDownNotified
+          delete state.downDeclaredAt
           delete state.retryNotBefore
           delete state.untouchedFailures
         } else {
@@ -158,6 +159,7 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
           delete state.wasMissing
           delete state.downSince
           delete state.stillDownNotified
+          delete state.downDeclaredAt
           delete state.retryNotBefore
           delete state.untouchedFailures
         }

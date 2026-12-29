@@ -16,6 +16,7 @@ import type { Action, Decision, Probe, WatchConfig, WatchState } from "./types.j
 /** Forget everything that belongs to the previous outage. */
 function resetOutage(state: WatchState): void {
   delete state.stillDownNotified
+  delete state.downDeclaredAt
   delete state.retryNotBefore
   delete state.untouchedFailures
 }
@@ -77,10 +78,11 @@ export function decide(input: {
   if (state.status === "up") {
     state.status = "down"
     resetOutage(state) // a new outage starts with a clean retry backoff and its own still-down notice
+    state.downDeclaredAt = now
     state.downSince = state.firstBadAt ?? now // report when it really stopped answering, not when we gave up waiting
     actions.push({ type: "notice", kind: "down" })
   }
-  if (!state.stillDownNotified && now - (state.downSince ?? now) >= cfg.stillDownAfterMs) {
+  if (!state.stillDownNotified && now - (state.downDeclaredAt ?? now) >= cfg.stillDownAfterMs) {
     state.stillDownNotified = true
     actions.push({ type: "notice", kind: "still-down" })
   }
