@@ -101,9 +101,9 @@ export const SANDBOX_CATALOG: AdapterCatalog = [
   },
   {
     slug: "box",
-    name: "Box",
+    name: "Box (boat)",
     description:
-      "Runs the agentproto daemon on an ascii.dev Box cloud computer, behind an always-on systemd unit.",
+      "Runs the agentproto daemon on a boat.dev (formerly ascii.dev Box) cloud sandbox, behind an always-on systemd unit.",
     packageName: "@agentproto/sandbox-box",
     hint: "box · cloud",
   },
@@ -125,9 +125,10 @@ export const SANDBOX_CATALOG: AdapterCatalog = [
   {
     slug: "daytona",
     name: "Daytona",
-    description: "Daytona sandbox backend. Catalog placeholder — no package published yet.",
+    description:
+      "Runs the agentproto daemon inside a persistent Daytona sandbox, reached through a preview URL (pause/resume, exec, files, exposed ports).",
     packageName: "@agentproto/sandbox-daytona",
-    hint: "daytona · cloud (not yet published)",
+    hint: "daytona · cloud",
   },
 ]
 
@@ -264,7 +265,7 @@ function makeSandboxFamily(opts: {
 
 /**
  * Resolve a catalog slug to a concrete handle via the provider registry,
- * `local` in-process, `e2b`/`modal`/`daytona` dynamic-imported. Reads
+ * `local` in-process, `e2b`/`daytona`/`modal` dynamic-imported. Reads
  * stored creds first so `e2b` (and any future catalog entry) resolves
  * configured when possible; unconfigured slugs resolve to a descriptor-only
  * handle (listing never calls `start()`/`check()`). An unknown slug
@@ -276,7 +277,7 @@ export function makeSandboxResolver(
     /** Injectable for tests: a one-shot importer that bypasses the shared
      *  probe cache. Left unset (production), third-party imports run through
      *  `provider-probes.ts`: bounded, coalesced, and synchronously
-     *  preflighted so an unpublished placeholder (`modal`/`daytona`) never
+     *  preflighted so an unpublished placeholder (`modal`) never
      *  enters Node's async loader. */
     importPackage?: (packageName: string) => Promise<Record<string, unknown>>
   },

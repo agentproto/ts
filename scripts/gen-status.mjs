@@ -68,6 +68,7 @@ const CORE_NAMES = new Set([
   "@agentproto/sandbox",
   "@agentproto/sandbox-box",
   "@agentproto/sandbox-computer",
+  "@agentproto/sandbox-daytona",
   "@agentproto/sandbox-e2b",
   "@agentproto/sandbox-instabox",
   "@agentproto/workflow-runtime",

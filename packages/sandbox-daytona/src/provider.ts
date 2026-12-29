@@ -1,0 +1,580 @@
+/**
+ * Daytona `SandboxProvider` — boots a persistent Daytona sandbox, starts the
+ * agentproto daemon inside it and exposes the daemon's `/mcp` endpoint through
+ * a Daytona preview URL, so `createSandboxAgentSessionHost`
+ * (`@agentproto/sandbox`) can hand it straight to
+ * `connectDaemonAgentSessionHost`.
+ *
+ * Built on the `v2` client of `@daytona/sdk` 2.x (`new Daytona().v2`), which
+ * talks to Daytona Cloud. The SDK's `v0` namespace and the older
+ * `@daytonaio/sdk` package are not used.
+ *
+ * Lifecycle, as the SDK documents it:
+ *  - the sandbox is created `persistent: true`, the only mode where
+ *    `pause()` / `resume()` exist. `pause()` keeps memory and running
+ *    processes, so the daemon survives a pause/resume;
+ *  - a plain `stop()` / `start()` keeps the disk but boots fresh processes,
+ *    so `connect()` re-verifies the daemon and starts it again when it is down;
+ *  - a persistent sandbox otherwise carries a 300 s lifetime timeout whose
+ *    action is `pause`. A multi-minute agent turn would cross it, so the
+ *    provider sets its own lifetime (default 4 h, action `pause`, so a lapse
+ *    is resumable rather than destructive) and re-arms it in `extendTimeout`.
+ *
+ * The daemon is started with `sandbox.process.start`, a detached process
+ * handle. Unlike Box (systemd) there is no init system to rely on, which is
+ * why resume paths re-probe `/health` instead of assuming the daemon is up.
+ */
+
+import { Daytona } from "@daytona/sdk"
+import {
+  SandboxBoxGoneError,
+  type BootedSandbox,
+  type SandboxBootOpts,
+  type SandboxExecOpts,
+  type SandboxExecResult,
+  type SandboxProbeResult,
+  type SandboxProvider,
+  type SandboxSpec,
+} from "@agentproto/sandbox"
+
+/** `serve.ts`'s default port (`DEFAULT_MCP_URL` in `@agentproto/session-presets`). */
+const DEFAULT_PORT = 18790
+/** Used only when `$HOME` cannot be read from the sandbox. */
+const FALLBACK_WORKSPACE = "/home/daytona"
+/** Persistent sandboxes default to a 300 s lifetime then pause; far too short for an agent turn. */
+const DEFAULT_LIFETIME_SECONDS = 4 * 60 * 60
+const HEALTH_PROBE_TIMEOUT_MS = 3_000
+const DAEMON_READY_TIMEOUT_MS = 30_000
+const POLL_INTERVAL_MS = 500
+const HEALTH_FETCH_TIMEOUT_MS = 5_000
+const UPDATE_CLI_TIMEOUT_SECONDS = 180
+const READY_TIMEOUT_SECONDS = 120
+const PREVIEW_TOKEN_HEADER = "X-Daytona-Preview-Token"
+const PREVIEW_SKIP_WARNING_HEADER = "X-Daytona-Skip-Preview-Warning"
+
+/** Result of `sandbox.exec` / `process.run` (the fields this provider reads). */
+interface ProcessResultLike {
+  exitCode?: number
+  reason?: string
+  stdout: string
+  stderr: string
+}
+
+/** The slice of the SDK's v2 `Sandbox` handle this provider uses. */
+export interface DaytonaSandboxLike {
+  readonly id: string
+  readonly state: string
+  exec(command: string, options?: Record<string, unknown>): Promise<ProcessResultLike>
+  process: {
+    start(command: string, options?: Record<string, unknown>): Promise<unknown>
+  }
+  fs: {
+    readBytes(path: string): Promise<Uint8Array>
+    writeBytes(path: string, data: Uint8Array): Promise<void>
+  }
+  ports: {
+    expose(port: number, options?: { public?: boolean }): Promise<{ url: string }>
+    previewLink(port: number): Promise<{ url: string; token: string }>
+  }
+  start(options?: { timeoutSeconds?: number }): Promise<void>
+  stop(options?: { timeoutSeconds?: number }): Promise<void>
+  pause(options?: { timeoutSeconds?: number }): Promise<void>
+  resume(options?: { timeoutSeconds?: number }): Promise<void>
+  delete(options?: { timeoutSeconds?: number }): Promise<void>
+  refreshData(): Promise<void>
+  wait(options?: Record<string, unknown>): Promise<unknown>
+  updateLifecyclePolicy(options: {
+    timeoutSeconds?: number
+    onTimeout?: "stop" | "pause" | "delete"
+  }): Promise<unknown>
+}
+
+/** The slice of the SDK's `daytona.v2` client this provider uses. */
+export interface DaytonaClientLike {
+  create(image: string | undefined, options: Record<string, unknown>): Promise<DaytonaSandboxLike>
+  get(id: string): Promise<DaytonaSandboxLike>
+  /** Releases the client's connections. Called on teardown paths. */
+  close?(): Promise<void>
+}
+
+interface DaytonaSandboxConfig {
+  /** Port the agentproto daemon listens on inside the sandbox. Default 18790. */
+  port?: number
+  /** `--workspace` passed to `agentproto serve`. Default: the sandbox's `$HOME`. */
+  workspace?: string
+  /** Image the sandbox is created from. Default: the platform's default image.
+   *  It must provide Node.js + npm (the CLI is installed with `npm i -g`). */
+  image?: string
+  /** Lifetime in seconds before Daytona pauses the sandbox. Default 14400 (4 h). */
+  lifetimeSeconds?: number
+  /** Daytona region. Default: the account's default. */
+  region?: string
+  /** vCPUs / memory MiB / disk MiB, forwarded as the SDK's `resources`. */
+  cpu?: number
+  memoryMib?: number
+  diskMib?: number
+  /** Labels set on the sandbox. `agentproto: "1"` is always added. */
+  labels?: Record<string, string>
+  healthProbeTimeoutMs?: number
+  daemonReadyTimeoutMs?: number
+  pollIntervalMs?: number
+  /** Seconds to wait for create / start / resume to reach `started`. Default 120. */
+  readyTimeoutSeconds?: number
+  /** Run `npm i -g @agentproto/cli@<cliVersion>` before starting the daemon. Default true. */
+  updateCliOnBoot?: boolean
+  cliVersion?: string
+  /** Extra npm package specs installed alongside the CLI in one `npm i -g`. */
+  installPackages?: string[]
+  updateCliTimeoutSeconds?: number
+  /** Idempotent shell commands run on EVERY boot/connect, before the daemon starts. */
+  setupCommands?: string[]
+}
+
+function readConfig(spec: SandboxSpec): DaytonaSandboxConfig {
+  const c = (spec.config ?? {}) as Record<string, unknown>
+  const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined)
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v.length > 0 ? v : undefined)
+  const strings = (v: unknown): string[] | undefined =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0) : undefined
+  const labels =
+    c.labels && typeof c.labels === "object" && !Array.isArray(c.labels)
+      ? Object.fromEntries(
+          Object.entries(c.labels as Record<string, unknown>).filter(
+            (e): e is [string, string] => typeof e[1] === "string",
+          ),
+        )
+      : undefined
+  return {
+    port: num(c.port),
+    workspace: str(c.workspace),
+    image: str(c.image),
+    lifetimeSeconds: num(c.lifetimeSeconds),
+    region: str(c.region),
+    cpu: num(c.cpu),
+    memoryMib: num(c.memoryMib),
+    diskMib: num(c.diskMib),
+    labels,
+    healthProbeTimeoutMs: num(c.healthProbeTimeoutMs),
+    daemonReadyTimeoutMs: num(c.daemonReadyTimeoutMs),
+    pollIntervalMs: num(c.pollIntervalMs),
+    readyTimeoutSeconds: num(c.readyTimeoutSeconds),
+    updateCliOnBoot: typeof c.updateCliOnBoot === "boolean" ? c.updateCliOnBoot : undefined,
+    cliVersion: str(c.cliVersion),
+    installPackages: strings(c.installPackages),
+    updateCliTimeoutSeconds: num(c.updateCliTimeoutSeconds),
+    setupCommands: strings(c.setupCommands),
+  }
+}
+
+function extraPortsOf(spec: SandboxSpec): number[] {
+  const raw = (spec as SandboxSpec & { extraPorts?: unknown }).extraPorts
+  return Array.isArray(raw) ? raw.filter((p): p is number => Number.isInteger(p) && p > 0) : []
+}
+
+/** The SDK reads `DAYTONA_API_KEY` from the process env when no key is passed. */
+function makeClient(): DaytonaClientLike {
+  const daytona = new Daytona()
+  const v2 = daytona.v2 as unknown as DaytonaClientLike
+  return {
+    create: (image, options) => v2.create(image, options),
+    get: id => v2.get(id),
+    close: () => daytona.close(),
+  }
+}
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+
+/** True for the SDK's not-found error (`NotFoundError`, HTTP 404). */
+export function isNotFound(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false
+  const e = err as { name?: unknown; status?: unknown; statusCode?: unknown }
+  if (e.status === 404 || e.statusCode === 404) return true
+  return typeof e.name === "string" && /NotFound/.test(e.name)
+}
+
+/** Single-quote a value for `sh -c`. */
+function shq(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+async function probeHealth(
+  baseUrl: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+  pollIntervalMs: number,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    try {
+      const res = await fetch(`${baseUrl}/health`, {
+        headers,
+        signal: AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS),
+      })
+      if (res.ok) return true
+    } catch {
+      // not up yet
+    }
+    if (Date.now() >= deadline) return false
+    await sleep(pollIntervalMs)
+  }
+}
+
+function stripSlash(url: string): string {
+  return url.replace(/\/+$/, "")
+}
+
+interface Exposure {
+  baseUrl: string
+  headers: Record<string, string>
+  token?: string
+  authHeaders?: Record<string, string>
+}
+
+/**
+ * Public exposure (default) is an ungated preview URL, like Box/e2b. Private
+ * exposure (`attachSandbox`) uses `previewLink`, whose token must travel in
+ * the `X-Daytona-Preview-Token` header.
+ */
+async function exposeDaemon(
+  sandbox: DaytonaSandboxLike,
+  port: number,
+  mode: "public" | "private",
+): Promise<Exposure> {
+  if (mode === "private") {
+    const link = await sandbox.ports.previewLink(port)
+    const authHeaders = { [PREVIEW_TOKEN_HEADER]: link.token }
+    return {
+      baseUrl: stripSlash(link.url),
+      headers: { ...authHeaders, [PREVIEW_SKIP_WARNING_HEADER]: "true" },
+      token: link.token,
+      authHeaders,
+    }
+  }
+  const endpoint = await sandbox.ports.expose(port, { public: true })
+  return {
+    baseUrl: stripSlash(endpoint.url),
+    headers: { [PREVIEW_SKIP_WARNING_HEADER]: "true" },
+  }
+}
+
+async function readHome(sandbox: DaytonaSandboxLike): Promise<string> {
+  try {
+    const res = await sandbox.exec('printf %s "$HOME"', { timeoutSeconds: 15 })
+    const home = res.stdout.trim()
+    if (res.exitCode === 0 && home.startsWith("/")) return home
+  } catch {
+    // fall through
+  }
+  return FALLBACK_WORKSPACE
+}
+
+async function runChecked(
+  sandbox: DaytonaSandboxLike,
+  command: string,
+  what: string,
+  timeoutSeconds: number,
+  cwd?: string,
+): Promise<void> {
+  const res = await sandbox.exec(command, { timeoutSeconds, ...(cwd ? { cwd } : {}) })
+  if (res.exitCode !== 0) {
+    const detail = (res.stderr || res.stdout).trim().slice(0, 300)
+    throw new Error(`@agentproto/sandbox-daytona: ${what} failed (exit ${res.exitCode ?? res.reason ?? "?"})${detail ? `: ${detail}` : ""}`)
+  }
+}
+
+/** Probe health; if the daemon is down, update the CLI, run setup hooks and start it. */
+async function ensureDaemonHealthy(
+  sandbox: DaytonaSandboxLike,
+  exposure: Exposure,
+  port: number,
+  workspace: string,
+  config: DaytonaSandboxConfig,
+  env: Record<string, string>,
+): Promise<boolean> {
+  const probeMs = config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS
+  const readyMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
+  const pollMs = config.pollIntervalMs ?? POLL_INTERVAL_MS
+
+  const alreadyUp = await probeHealth(exposure.baseUrl, exposure.headers, probeMs, pollMs)
+
+  if (!alreadyUp && (config.updateCliOnBoot ?? true)) {
+    const extras = (config.installPackages ?? []).map(s => ` ${shq(s)}`).join("")
+    const cli = shq(`@agentproto/cli@${config.cliVersion ?? "latest"}`)
+    await runChecked(
+      sandbox,
+      `npm i -g ${cli}${extras}`,
+      "`npm i -g @agentproto/cli` (the image must provide Node.js and npm; set config.image)",
+      config.updateCliTimeoutSeconds ?? UPDATE_CLI_TIMEOUT_SECONDS,
+    )
+  }
+
+  // Runs even when the daemon is already up: a caller-declared hook must land.
+  for (const command of config.setupCommands ?? []) {
+    await runChecked(sandbox, command, `setup command \`${command.slice(0, 60)}\``, 60, workspace)
+  }
+
+  if (alreadyUp) return true
+
+  const origin = new URL(exposure.baseUrl).origin
+  await sandbox.process.start(
+    `agentproto serve --port ${port} --bind 0.0.0.0 --workspace ${shq(workspace)} --allow-origin ${shq(origin)}`,
+    { cwd: workspace, env, name: "agentproto-daemon", keepLogs: "until_cleanup" },
+  )
+  return probeHealth(exposure.baseUrl, exposure.headers, readyMs, pollMs)
+}
+
+async function exposeExtraPorts(
+  sandbox: DaytonaSandboxLike,
+  ports: number[],
+): Promise<Record<number, string> | undefined> {
+  if (ports.length === 0) return undefined
+  const out: Record<number, string> = {}
+  for (const p of ports) out[p] = stripSlash((await sandbox.ports.expose(p, { public: true })).url)
+  return out
+}
+
+function toBootedSandbox(
+  client: DaytonaClientLike,
+  sandbox: DaytonaSandboxLike,
+  exposure: Exposure,
+  config: DaytonaSandboxConfig,
+  ports?: Record<number, string>,
+): BootedSandbox {
+  const close = (): Promise<void> => (client.close ? client.close().catch(() => {}) : Promise.resolve())
+  const lifetimeSeconds = config.lifetimeSeconds ?? DEFAULT_LIFETIME_SECONDS
+  return {
+    mcpUrl: `${exposure.baseUrl}/mcp`,
+    sandboxId: sandbox.id,
+    ...(exposure.token ? { token: exposure.token, authHeaders: exposure.authHeaders } : {}),
+    ...(ports ? { ports } : {}),
+    lifetimeMs: lifetimeSeconds * 1000,
+    async expose(port: number): Promise<{ url: string }> {
+      const endpoint = await sandbox.ports.expose(port, { public: true })
+      return { url: stripSlash(endpoint.url) }
+    },
+    async exec(opts: SandboxExecOpts): Promise<SandboxExecResult> {
+      const startedAt = Date.now()
+      const res = await sandbox.exec(opts.command, {
+        ...(opts.cwd ? { cwd: opts.cwd } : {}),
+        ...(opts.env ? { env: opts.env } : {}),
+        ...(opts.timeoutMs ? { timeoutSeconds: Math.max(1, Math.ceil(opts.timeoutMs / 1000)) } : {}),
+      })
+      if (res.exitCode === undefined) {
+        throw new Error(
+          `@agentproto/sandbox-daytona: command ended without an exit code (${res.reason ?? "unknown reason"}).`,
+        )
+      }
+      return {
+        exitCode: res.exitCode,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        durationMs: Date.now() - startedAt,
+      }
+    },
+    async readFile(path: string): Promise<Uint8Array> {
+      return sandbox.fs.readBytes(path)
+    },
+    async writeFile(path: string, data: Uint8Array): Promise<void> {
+      const dir = path.slice(0, path.lastIndexOf("/")) || "/"
+      await runChecked(sandbox, `mkdir -p ${shq(dir)}`, `mkdir ${dir}`, 30)
+      await sandbox.fs.writeBytes(path, data)
+    },
+    async extendTimeout(ms: number): Promise<void> {
+      await sandbox.updateLifecyclePolicy({
+        timeoutSeconds: Math.max(1, Math.ceil(ms / 1000)),
+        onTimeout: "pause",
+      })
+    },
+    async stop(): Promise<void> {
+      try {
+        await sandbox.delete({ timeoutSeconds: 60 })
+      } catch (err) {
+        if (!isNotFound(err)) throw err
+      } finally {
+        await close()
+      }
+    },
+    async pause(): Promise<void> {
+      try {
+        await sandbox.pause({ timeoutSeconds: 120 })
+      } finally {
+        await close()
+      }
+    },
+  }
+}
+
+/** Bring a sandbox to `started`: resume a paused one (keeps the daemon),
+ *  start a stopped one (fresh processes), wait on a transitional one. */
+async function ensureStarted(sandbox: DaytonaSandboxLike, timeoutSeconds: number): Promise<void> {
+  await sandbox.refreshData()
+  switch (sandbox.state) {
+    case "started":
+      return
+    case "paused":
+      await sandbox.resume({ timeoutSeconds })
+      return
+    case "stopped":
+      await sandbox.start({ timeoutSeconds })
+      return
+    case "destroying":
+    case "destroyed":
+    case "error":
+      throw new SandboxBoxGoneError(sandbox.id, new Error(`state "${sandbox.state}"`))
+    default:
+      await sandbox.wait({ timeoutSeconds })
+  }
+}
+
+export function createDaytonaSandboxProvider(
+  deps: { makeClient?: () => DaytonaClientLike } = {},
+): SandboxProvider {
+  const newClient = deps.makeClient ?? makeClient
+
+  async function openExisting(
+    sandboxId: string,
+    spec: SandboxSpec,
+    opts: SandboxBootOpts,
+    daemon: boolean,
+  ): Promise<BootedSandbox> {
+    const config = readConfig(spec)
+    const port = config.port ?? DEFAULT_PORT
+    const client = newClient()
+    try {
+      let sandbox: DaytonaSandboxLike
+      try {
+        sandbox = await client.get(sandboxId)
+      } catch (err) {
+        if (isNotFound(err)) throw new SandboxBoxGoneError(sandboxId, err)
+        throw err
+      }
+      await ensureStarted(sandbox, config.readyTimeoutSeconds ?? READY_TIMEOUT_SECONDS)
+      if (opts.keepAlive) {
+        // Re-arm the lifetime so an always-on rendezvous box is not paused under the caller.
+        await sandbox.updateLifecyclePolicy({
+          timeoutSeconds: config.lifetimeSeconds ?? DEFAULT_LIFETIME_SECONDS,
+          onTimeout: "pause",
+        })
+      }
+      const exposure = await exposeDaemon(sandbox, port, opts.expose === "private" ? "private" : "public")
+      if (daemon) {
+        const workspace = config.workspace ?? (await readHome(sandbox))
+        const up = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
+        if (!up) {
+          // A box we did not create is never destroyed on a failed connect.
+          throw new Error(
+            `@agentproto/sandbox-daytona: agentproto daemon did not become healthy at ${exposure.baseUrl}/health (sandbox ${sandboxId}).`,
+          )
+        }
+      }
+      return toBootedSandbox(client, sandbox, exposure, config)
+    } catch (err) {
+      await client.close?.().catch(() => {})
+      throw err
+    }
+  }
+
+  return {
+    async boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
+      const config = readConfig(spec)
+      const port = config.port ?? DEFAULT_PORT
+      const client = newClient()
+      let sandbox: DaytonaSandboxLike | undefined
+      try {
+        const resources = {
+          ...(config.cpu !== undefined ? { cpu: config.cpu } : {}),
+          ...(config.memoryMib !== undefined ? { memoryMib: config.memoryMib } : {}),
+          ...(config.diskMib !== undefined ? { diskMib: config.diskMib } : {}),
+        }
+        sandbox = await client.create(config.image, {
+          persistent: true,
+          env: opts.env,
+          labels: { agentproto: "1", ...(config.labels ?? {}) },
+          lifecyclePolicy: {
+            timeoutSeconds: config.lifetimeSeconds ?? DEFAULT_LIFETIME_SECONDS,
+            onTimeout: "pause",
+          },
+          ...(config.region ? { region: config.region } : {}),
+          ...(Object.keys(resources).length > 0 ? { resources } : {}),
+          waitSeconds: config.readyTimeoutSeconds ?? READY_TIMEOUT_SECONDS,
+        })
+        opts.onRetainedSandboxCreated?.(sandbox.id)
+        if (sandbox.state !== "started") await sandbox.wait({ timeoutSeconds: config.readyTimeoutSeconds ?? READY_TIMEOUT_SECONDS })
+
+        const exposure = await exposeDaemon(sandbox, port, "public")
+        const workspace = config.workspace ?? (await readHome(sandbox))
+        const up = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
+        if (!up) {
+          throw new Error(
+            `@agentproto/sandbox-daytona: agentproto daemon did not become healthy at ${exposure.baseUrl}/health ` +
+              `within ${config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS}ms (sandbox ${sandbox.id}).`,
+          )
+        }
+        const ports = await exposeExtraPorts(sandbox, extraPortsOf(spec))
+        return toBootedSandbox(client, sandbox, exposure, config, ports)
+      } catch (err) {
+        // The sandbox is ours and half-built: reap it so it stops billing.
+        if (sandbox) await sandbox.delete({ timeoutSeconds: 60 }).catch(() => {})
+        await client.close?.().catch(() => {})
+        throw err
+      }
+    },
+
+    connect(sandboxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
+      return openExisting(sandboxId, spec, opts, true)
+    },
+
+    /** One-shot exec on an existing sandbox: starts it if needed but never
+     *  touches the daemon, the exposure mode or the lifetime. */
+    connectForExec(sandboxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
+      return openExisting(sandboxId, spec, { ...opts, keepAlive: false }, false)
+    },
+
+    async probe(sandboxId: string): Promise<SandboxProbeResult> {
+      const client = newClient()
+      try {
+        const sandbox = await client.get(sandboxId)
+        const gone = sandbox.state === "destroyed" || sandbox.state === "destroying"
+        return { alive: !gone, state: sandbox.state }
+      } catch (err) {
+        if (isNotFound(err)) return { alive: false }
+        throw err
+      } finally {
+        await client.close?.().catch(() => {})
+      }
+    },
+
+    async pause(sandboxId: string): Promise<void> {
+      const client = newClient()
+      try {
+        let sandbox: DaytonaSandboxLike
+        try {
+          sandbox = await client.get(sandboxId)
+        } catch (err) {
+          if (isNotFound(err)) throw new SandboxBoxGoneError(sandboxId, err)
+          throw err
+        }
+        if (sandbox.state === "paused") return
+        await sandbox.pause({ timeoutSeconds: 120 })
+      } finally {
+        await client.close?.().catch(() => {})
+      }
+    },
+
+    /** Delete without resuming. An id that is already gone is success. */
+    async remove(sandboxId: string): Promise<void> {
+      const client = newClient()
+      try {
+        const sandbox = await client.get(sandboxId)
+        await sandbox.delete({ timeoutSeconds: 60 })
+      } catch (err) {
+        if (!isNotFound(err)) throw err
+      } finally {
+        await client.close?.().catch(() => {})
+      }
+    },
+  }
+}
+
+/** `daytonaSandboxProvider.boot`/`.connect` — see module docs. Needs `DAYTONA_API_KEY`. */
+export const daytonaSandboxProvider: SandboxProvider = createDaytonaSandboxProvider()

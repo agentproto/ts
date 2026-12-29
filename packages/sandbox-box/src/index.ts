@@ -1,5 +1,5 @@
 /**
- * @agentproto/sandbox-box — ascii.dev Box `SandboxProvider` for @agentproto/sandbox.
+ * @agentproto/sandbox-box — boat (boat.dev, formerly ascii.dev Box) `SandboxProvider` for @agentproto/sandbox.
  *
  * Isolated from `@agentproto/sandbox` so the provider-agnostic schema core
  * never pulls the `@asciidev/box-sdk` SDK — see AIP-36 (SANDBOX.md), which

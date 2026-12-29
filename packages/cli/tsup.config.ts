@@ -102,6 +102,7 @@ const require = __agentprotoCreateRequire(import.meta.url);`,
     "@agentproto/sandbox-e2b",
     "@agentproto/sandbox-box",
     "@agentproto/sandbox-computer",
+    "@agentproto/sandbox-daytona",
     "@agentproto/sandbox-instabox",
     // Third-party deps — externalised so the published cli installs
     // them via npm at runtime. `gray-matter` is CJS + does dynamic

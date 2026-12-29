@@ -1,0 +1,319 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { SandboxBoxGoneError, type SandboxSpec } from "@agentproto/sandbox"
+
+vi.mock("@daytona/sdk", () => ({
+  Daytona: vi.fn(() => ({ v2: {}, close: async () => {} })),
+}))
+
+import {
+  createDaytonaSandboxProvider,
+  isNotFound,
+  type DaytonaClientLike,
+  type DaytonaSandboxLike,
+} from "../provider.js"
+
+const SPEC: SandboxSpec = { provider: "daytona", config: { pollIntervalMs: 1, daemonReadyTimeoutMs: 50 } }
+
+function okExec(stdout = ""): { exitCode: number; stdout: string; stderr: string } {
+  return { exitCode: 0, stdout, stderr: "" }
+}
+
+function fakeSandbox(overrides: Partial<Record<keyof DaytonaSandboxLike, unknown>> = {}) {
+  const sandbox = {
+    id: "sbx_1",
+    state: "started",
+    exec: vi.fn(async (command: string) => okExec(command.includes("$HOME") ? "/home/daytona" : "")),
+    process: { start: vi.fn(async () => ({})) },
+    fs: { readBytes: vi.fn(async () => new Uint8Array([1])), writeBytes: vi.fn(async () => {}) },
+    ports: {
+      expose: vi.fn(async (port: number) => ({ url: `https://${port}-sbx_1.daytona.example/` })),
+      previewLink: vi.fn(async (port: number) => ({ url: `https://${port}-sbx_1.daytona.example`, token: "tok" })),
+    },
+    start: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    pause: vi.fn(async () => {}),
+    resume: vi.fn(async () => {}),
+    delete: vi.fn(async () => {}),
+    refreshData: vi.fn(async () => {}),
+    wait: vi.fn(async () => {}),
+    updateLifecyclePolicy: vi.fn(async () => ({})),
+    ...overrides,
+  }
+  return sandbox as typeof sandbox & DaytonaSandboxLike
+}
+
+function fakeClient(sandbox: ReturnType<typeof fakeSandbox>) {
+  const client = {
+    create: vi.fn(async () => sandbox),
+    get: vi.fn(async () => sandbox),
+    close: vi.fn(async () => {}),
+  }
+  return client as typeof client & DaytonaClientLike
+}
+
+describe("daytonaSandboxProvider", () => {
+  let fetchMock: ReturnType<typeof vi.fn>
+  beforeEach(() => {
+    fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  describe("boot", () => {
+    it("creates a persistent sandbox with its own lifetime and starts the daemon", async () => {
+      const sandbox = fakeSandbox()
+      const client = fakeClient(sandbox)
+      // first probe: down; after the daemon start: up
+      fetchMock.mockRejectedValueOnce(new Error("down")).mockResolvedValue({ ok: true })
+      const created = vi.fn()
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+
+      const booted = await provider.boot(
+        { provider: "daytona", config: { pollIntervalMs: 1, healthProbeTimeoutMs: 1 } },
+        { env: { OPENROUTER_API_KEY: "k" }, onRetainedSandboxCreated: created },
+      )
+
+      const [image, options] = client.create.mock.calls[0] as unknown as [unknown, Record<string, any>]
+      expect(image).toBeUndefined()
+      expect(options.persistent).toBe(true)
+      expect(options.env).toEqual({ OPENROUTER_API_KEY: "k" })
+      expect(options.labels).toMatchObject({ agentproto: "1" })
+      expect(options.lifecyclePolicy).toEqual({ timeoutSeconds: 14400, onTimeout: "pause" })
+      expect(created).toHaveBeenCalledWith("sbx_1")
+      expect(sandbox.ports.expose).toHaveBeenCalledWith(18790, { public: true })
+      const commands = sandbox.exec.mock.calls.map(c => c[0] as string)
+      expect(commands.some(c => c.startsWith("npm i -g '@agentproto/cli@latest'"))).toBe(true)
+      const [serve, serveOpts] = sandbox.process.start.mock.calls[0] as unknown as [string, Record<string, any>]
+      expect(serve).toContain("agentproto serve --port 18790 --bind 0.0.0.0 --workspace '/home/daytona'")
+      expect(serve).toContain("--allow-origin 'https://18790-sbx_1.daytona.example'")
+      expect(serveOpts.env).toEqual({ OPENROUTER_API_KEY: "k" })
+      expect(booted.mcpUrl).toBe("https://18790-sbx_1.daytona.example/mcp")
+      expect(booted.sandboxId).toBe("sbx_1")
+      expect(booted.token).toBeUndefined()
+      expect(booted.lifetimeMs).toBe(14_400_000)
+    })
+
+    it("skips install and start when the daemon is already healthy, but still runs setup commands", async () => {
+      const sandbox = fakeSandbox()
+      fetchMock.mockResolvedValue({ ok: true })
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      await provider.boot(
+        { provider: "daytona", config: { setupCommands: ["echo hi"] } },
+        { env: {} },
+      )
+      expect(sandbox.process.start).not.toHaveBeenCalled()
+      const commands = sandbox.exec.mock.calls.map(c => c[0] as string)
+      expect(commands.some(c => c.startsWith("npm i -g"))).toBe(false)
+      expect(commands).toContain("echo hi")
+    })
+
+    it("honours config (image, region, resources, port, lifetime) and resolves extraPorts", async () => {
+      const sandbox = fakeSandbox()
+      const client = fakeClient(sandbox)
+      fetchMock.mockResolvedValue({ ok: true })
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+      const booted = await provider.boot(
+        {
+          provider: "daytona",
+          config: { image: "node:22", region: "eu", cpu: 2, memoryMib: 4096, port: 9000, lifetimeSeconds: 60 },
+          extraPorts: [3000],
+        } as SandboxSpec,
+        { env: {} },
+      )
+      const [image, options] = client.create.mock.calls[0] as unknown as [unknown, Record<string, any>]
+      expect(image).toBe("node:22")
+      expect(options.region).toBe("eu")
+      expect(options.resources).toEqual({ cpu: 2, memoryMib: 4096 })
+      expect(options.lifecyclePolicy.timeoutSeconds).toBe(60)
+      expect(booted.mcpUrl).toContain("9000-sbx_1")
+      expect(booted.ports).toEqual({ 3000: "https://3000-sbx_1.daytona.example" })
+    })
+
+    it("deletes the sandbox it created and throws when the daemon never gets healthy", async () => {
+      const sandbox = fakeSandbox()
+      const client = fakeClient(sandbox)
+      fetchMock.mockRejectedValue(new Error("down"))
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+      await expect(
+        provider.boot({ ...SPEC, config: { ...SPEC.config, healthProbeTimeoutMs: 1 } }, { env: {} }),
+      ).rejects.toThrow(/did not become healthy/)
+      expect(sandbox.delete).toHaveBeenCalled()
+      expect(client.close).toHaveBeenCalled()
+    })
+
+    it("names the missing Node/npm when the CLI install fails", async () => {
+      const sandbox = fakeSandbox({
+        exec: vi.fn(async (c: string) =>
+          c.startsWith("npm")
+            ? { exitCode: 127, stdout: "", stderr: "npm: not found" }
+            : okExec("/home/daytona"),
+        ),
+      })
+      fetchMock.mockRejectedValue(new Error("down"))
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      await expect(
+        provider.boot({ ...SPEC, config: { ...SPEC.config, healthProbeTimeoutMs: 1 } }, { env: {} }),
+      ).rejects.toThrow(/Node\.js and npm.*127.*not found/s)
+      expect(sandbox.delete).toHaveBeenCalled()
+    })
+  })
+
+  describe("BootedSandbox", () => {
+    async function booted() {
+      const sandbox = fakeSandbox()
+      const client = fakeClient(sandbox)
+      fetchMock.mockResolvedValue({ ok: true })
+      const b = await createDaytonaSandboxProvider({ makeClient: () => client }).boot(SPEC, { env: {} })
+      sandbox.exec.mockClear()
+      return { b, sandbox, client }
+    }
+
+    it("exec maps cwd/env/timeout and returns a non-zero exit as a result", async () => {
+      const { b, sandbox } = await booted()
+      sandbox.exec.mockResolvedValueOnce({ exitCode: 2, stdout: "o", stderr: "e" })
+      const res = await b.exec!({ command: "false", cwd: "/w", env: { A: "1" }, timeoutMs: 1500 })
+      expect(sandbox.exec).toHaveBeenCalledWith("false", { cwd: "/w", env: { A: "1" }, timeoutSeconds: 2 })
+      expect(res).toMatchObject({ exitCode: 2, stdout: "o", stderr: "e" })
+    })
+
+    it("exec rejects when the command ended without an exit code (timeout)", async () => {
+      const { b, sandbox } = await booted()
+      sandbox.exec.mockResolvedValueOnce({ reason: "timed_out", stdout: "", stderr: "" })
+      await expect(b.exec!({ command: "sleep 99", timeoutMs: 1000 })).rejects.toThrow(/timed_out/)
+    })
+
+    it("writeFile creates the parent directory, readFile reads bytes", async () => {
+      const { b, sandbox } = await booted()
+      await b.writeFile!("/work/a/b.txt", new Uint8Array([1, 2]))
+      expect(sandbox.exec.mock.calls[0]![0]).toBe("mkdir -p '/work/a'")
+      expect(sandbox.fs.writeBytes).toHaveBeenCalledWith("/work/a/b.txt", new Uint8Array([1, 2]))
+      expect(await b.readFile!("/x")).toEqual(new Uint8Array([1]))
+    })
+
+    it("expose returns a public URL without a trailing slash", async () => {
+      const { b } = await booted()
+      expect(await b.expose!(8080)).toEqual({ url: "https://8080-sbx_1.daytona.example" })
+    })
+
+    it("extendTimeout re-arms the lifetime with a pause action", async () => {
+      const { b, sandbox } = await booted()
+      await b.extendTimeout!(90_000)
+      expect(sandbox.updateLifecyclePolicy).toHaveBeenCalledWith({ timeoutSeconds: 90, onTimeout: "pause" })
+    })
+
+    it("stop deletes (idempotent on not-found) and pause pauses; both close the client", async () => {
+      const { b, sandbox, client } = await booted()
+      sandbox.delete.mockRejectedValueOnce(Object.assign(new Error("nope"), { name: "NotFoundError" }))
+      await b.stop()
+      await b.pause!()
+      expect(sandbox.pause).toHaveBeenCalled()
+      expect(client.close).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  describe("connect", () => {
+    it("resumes a paused sandbox, keeps a still-running daemon, and re-arms for keepAlive", async () => {
+      const sandbox = fakeSandbox({ state: "paused" })
+      fetchMock.mockResolvedValue({ ok: true })
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      const b = await provider.connect!("sbx_1", SPEC, { env: {}, keepAlive: true })
+      expect(sandbox.resume).toHaveBeenCalled()
+      expect(sandbox.start).not.toHaveBeenCalled()
+      expect(sandbox.process.start).not.toHaveBeenCalled()
+      expect(sandbox.updateLifecyclePolicy).toHaveBeenCalledWith({ timeoutSeconds: 14400, onTimeout: "pause" })
+      expect(b.sandboxId).toBe("sbx_1")
+    })
+
+    it("starts a stopped sandbox and restarts the daemon, whose processes did not survive", async () => {
+      const sandbox = fakeSandbox({ state: "stopped" })
+      fetchMock.mockRejectedValueOnce(new Error("down")).mockResolvedValue({ ok: true })
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      await provider.connect!("sbx_1", { provider: "daytona", config: { pollIntervalMs: 1, healthProbeTimeoutMs: 1 } }, { env: { K: "v" } })
+      expect(sandbox.start).toHaveBeenCalled()
+      expect(sandbox.process.start).toHaveBeenCalledTimes(1)
+    })
+
+    it("private expose returns the preview token as a header, not a bearer", async () => {
+      const sandbox = fakeSandbox()
+      fetchMock.mockResolvedValue({ ok: true })
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      const b = await provider.connect!("sbx_1", SPEC, { env: {}, expose: "private" })
+      expect(sandbox.ports.previewLink).toHaveBeenCalledWith(18790)
+      expect(b.token).toBe("tok")
+      expect(b.authHeaders).toEqual({ "X-Daytona-Preview-Token": "tok" })
+      const probeHeaders = (fetchMock.mock.calls[0]![1] as { headers: Record<string, string> }).headers
+      expect(probeHeaders["X-Daytona-Preview-Token"]).toBe("tok")
+    })
+
+    it("throws SandboxBoxGoneError for an unknown id and never deletes a sandbox it did not create", async () => {
+      const sandbox = fakeSandbox()
+      const client = fakeClient(sandbox)
+      client.get.mockRejectedValue(Object.assign(new Error("404"), { name: "NotFoundError" }))
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+      await expect(provider.connect!("sbx_x", SPEC, { env: {} })).rejects.toBeInstanceOf(SandboxBoxGoneError)
+      expect(sandbox.delete).not.toHaveBeenCalled()
+    })
+
+    it("a failed daemon check on connect leaves the sandbox alone", async () => {
+      const sandbox = fakeSandbox()
+      fetchMock.mockRejectedValue(new Error("down"))
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      await expect(
+        provider.connect!("sbx_1", { provider: "daytona", config: { pollIntervalMs: 1, healthProbeTimeoutMs: 1, daemonReadyTimeoutMs: 5 } }, { env: {} }),
+      ).rejects.toThrow(/did not become healthy/)
+      expect(sandbox.delete).not.toHaveBeenCalled()
+    })
+
+    it("connectForExec starts a stopped sandbox but never probes or starts the daemon", async () => {
+      const sandbox = fakeSandbox({ state: "stopped" })
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      const b = await provider.connectForExec!("sbx_1", SPEC, { env: {}, keepAlive: true })
+      expect(sandbox.start).toHaveBeenCalled()
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(sandbox.process.start).not.toHaveBeenCalled()
+      expect(sandbox.updateLifecyclePolicy).not.toHaveBeenCalled()
+      expect(b.exec).toBeTypeOf("function")
+    })
+  })
+
+  describe("probe / pause / remove", () => {
+    it("probe reports alive + state, and not-found as gone", async () => {
+      const sandbox = fakeSandbox({ state: "paused" })
+      const client = fakeClient(sandbox)
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+      expect(await provider.probe!("sbx_1")).toEqual({ alive: true, state: "paused" })
+      client.get.mockRejectedValue(Object.assign(new Error("x"), { status: 404 }))
+      expect(await provider.probe!("sbx_1")).toEqual({ alive: false })
+      client.get.mockRejectedValue(new Error("network"))
+      await expect(provider.probe!("sbx_1")).rejects.toThrow("network")
+    })
+
+    it("remove deletes without resuming and treats not-found as success", async () => {
+      const sandbox = fakeSandbox({ state: "paused" })
+      const client = fakeClient(sandbox)
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+      await provider.remove!("sbx_1")
+      expect(sandbox.delete).toHaveBeenCalled()
+      expect(sandbox.resume).not.toHaveBeenCalled()
+      client.get.mockRejectedValue(Object.assign(new Error("x"), { name: "NotFoundError" }))
+      await expect(provider.remove!("sbx_1")).resolves.toBeUndefined()
+    })
+
+    it("pause is a no-op when already paused and throws SandboxBoxGoneError when gone", async () => {
+      const sandbox = fakeSandbox({ state: "paused" })
+      const client = fakeClient(sandbox)
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+      await provider.pause!("sbx_1")
+      expect(sandbox.pause).not.toHaveBeenCalled()
+      client.get.mockRejectedValue(Object.assign(new Error("x"), { status: 404 }))
+      await expect(provider.pause!("sbx_1")).rejects.toBeInstanceOf(SandboxBoxGoneError)
+    })
+  })
+
+  it("isNotFound only matches 404-shaped errors", () => {
+    expect(isNotFound(Object.assign(new Error(), { name: "NotFoundError" }))).toBe(true)
+    expect(isNotFound({ statusCode: 404 })).toBe(true)
+    expect(isNotFound(new Error("boom"))).toBe(false)
+    expect(isNotFound(null)).toBe(false)
+  })
+})

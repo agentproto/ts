@@ -7,9 +7,9 @@
  * `SandboxProvider` (just `boot()`) rather than a self-describing
  * adapter-kit handle the way the tunnel family's third-party packages do.
  *
- * `modal` and `daytona` are catalog placeholders — AIP-36 day-1 provider
- * ids with no published `@agentproto/sandbox-<slug>` package yet, so they
- * always resolve to `null` (status "supported") until one ships. Their
+ * `modal` is a catalog placeholder — an AIP-36 day-1 provider id with no
+ * published `@agentproto/sandbox-<slug>` package yet, so it
+ * always resolves to `null` (status "supported") until one ships. Its
  * repeated import misses (and every other third-party import here) go
  * through the shared bounded probe in `../provider-probes.ts`, which proves
  * them missing synchronously instead of loading them on every MCP request.
@@ -54,7 +54,7 @@ const CAPABILITIES_TODAY: SandboxProviderCapabilities = {
 /** e2b and Box can both pause/reconnect (e2b: `Sandbox.pause()` +
  *  `Sandbox.connect()`; Box: `box stop` snapshots, `box resume` restores) —
  *  the `local` passthrough tears down its temp workspace on `stop()`, and
- *  `modal`/`daytona` are unpublished catalog placeholders. */
+ *  `modal` is an unpublished catalog placeholder. */
 const E2B_CAPABILITIES: SandboxProviderCapabilities = {
   ...CAPABILITIES_TODAY,
   lifecyclePause: true,
@@ -72,6 +72,16 @@ const E2B_CAPABILITIES: SandboxProviderCapabilities = {
 const BOX_CAPABILITIES: SandboxProviderCapabilities = {
   ...CAPABILITIES_TODAY,
   lifecyclePause: true,
+}
+
+/** Daytona persistent sandboxes pause/resume (memory + processes kept) and
+ *  implement the exec / file / port seams on the booted handle. `autoResume`
+ *  stays off: the provider does not enable Daytona's `wakeOnRequest`, and
+ *  `exposeLocalhostPorts` is an e2b-only network option. */
+const DAYTONA_CAPABILITIES: SandboxProviderCapabilities = {
+  ...CAPABILITIES_TODAY,
+  lifecyclePause: true,
+  exec: true,
 }
 
 const INSTABOX_CAPABILITIES: SandboxProviderCapabilities = {
@@ -243,16 +253,16 @@ const THIRD_PARTY_SANDBOX_PROVIDERS: Record<string, ThirdPartySandboxDescriptor>
   box: {
     packageName: "@agentproto/sandbox-box",
     exportName: "boxSandboxProvider",
-    name: "Box",
+    name: "Box (boat)",
     description:
-      "Runs the agentproto daemon on an ascii.dev Box cloud computer, behind an always-on systemd unit.",
+      "Runs the agentproto daemon on a boat.dev (formerly ascii.dev Box) cloud sandbox, behind an always-on systemd unit.",
     capabilities: BOX_CAPABILITIES,
     credEnvVar: "BOX_API_KEY",
     defaultCwd: REMOTE_WORKSTATION_HOME,
     setupFields: [
       {
         name: "apiKey",
-        description: "Box API key (BOX_API_KEY, from ascii.dev).",
+        description: "boat API key (stored, injected as BOX_API_KEY; the provider also reads BOAT_API_KEY). From boat.dev.",
         required: true,
         sensitive: true,
       },
@@ -289,9 +299,21 @@ const THIRD_PARTY_SANDBOX_PROVIDERS: Record<string, ThirdPartySandboxDescriptor>
     packageName: "@agentproto/sandbox-daytona",
     exportName: "daytonaSandboxProvider",
     name: "Daytona",
-    description: "Daytona sandbox backend — catalog placeholder, no package published yet.",
-    capabilities: CAPABILITIES_TODAY,
-    setupFields: [],
+    description:
+      "Runs the agentproto daemon inside a persistent Daytona sandbox, reached through a preview URL (pause/resume, exec, files, exposed ports).",
+    capabilities: DAYTONA_CAPABILITIES,
+    credEnvVar: "DAYTONA_API_KEY",
+    // Daytona's default image decides the real home; the provider reads $HOME
+    // from the sandbox itself and only falls back to this.
+    defaultCwd: "/home/daytona",
+    setupFields: [
+      {
+        name: "apiKey",
+        description: "Daytona API key (DAYTONA_API_KEY, from the Daytona dashboard).",
+        required: true,
+        sensitive: true,
+      },
+    ],
   },
 }
 
@@ -309,8 +331,8 @@ function isSandboxProvider(x: unknown): x is SandboxProvider {
  * family's resolver produces.
  *
  * By default the import runs through the shared bounded probe cache
- * (`provider-probes.ts`): `@agentproto/sandbox-modal` / `-daytona` are
- * catalog placeholders with no published package, and every MCP POST used to
+ * (`provider-probes.ts`): `@agentproto/sandbox-modal` is a
+ * catalog placeholder with no published package, and every MCP POST used to
  * push both through Node's async loader only to collect
  * `ERR_MODULE_NOT_FOUND`. The sync preflight now answers those without
  * loading, and a resolved module is reused across requests while the handle
@@ -397,7 +419,7 @@ export interface ResolveSandboxProviderOpts {
 
 /**
  * Resolve a slug to a concrete sandbox provider handle. Built-ins first (no
- * import), then the fixed third-party catalog (`e2b`/`box`/`modal`/`daytona`).
+ * import), then the fixed third-party catalog (`e2b`/`box`/`daytona`/`modal`).
  * Returns null when the slug is unknown, or a catalog third-party package
  * isn't installed — the kit's "supported but unavailable" signal.
  */

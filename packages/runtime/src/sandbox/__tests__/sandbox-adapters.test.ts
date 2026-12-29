@@ -148,9 +148,40 @@ describe("resolveSandboxProvider", () => {
     }
   })
 
-  it("returns null for modal/daytona (no package published yet)", async () => {
+  it("returns null for modal (no package published yet)", async () => {
     expect(await resolveSandboxProvider("modal")).toBeNull()
-    expect(await resolveSandboxProvider("daytona")).toBeNull()
+  })
+
+  it("resolves daytona with its capabilities, setup field and DAYTONA_API_KEY wiring", async () => {
+    const saved = process.env.DAYTONA_API_KEY
+    delete process.env.DAYTONA_API_KEY
+    try {
+      const handle = await resolveSandboxProvider("daytona", {
+        creds: { apiKey: "dtn_test_key" },
+        importPackage: async () => ({
+          daytonaSandboxProvider: {
+            boot: async () => ({ mcpUrl: "https://fake/mcp", sandboxId: "sbx_d", stop: async () => {} }),
+          },
+        }),
+      })
+      expect(handle?.slug).toBe("daytona")
+      expect(handle?.requiresSetup).toBe(true)
+      expect(handle?.setupFields?.map((f) => f.name)).toEqual(["apiKey"])
+      expect(handle?.capabilities).toMatchObject({ lifecyclePause: true, exec: true })
+      expect(process.env.DAYTONA_API_KEY).toBe("dtn_test_key")
+    } finally {
+      if (saved === undefined) delete process.env.DAYTONA_API_KEY
+      else process.env.DAYTONA_API_KEY = saved
+    }
+  })
+
+  it("returns null for daytona when its package isn't importable", async () => {
+    const handle = await resolveSandboxProvider("daytona", {
+      importPackage: async () => {
+        throw new Error("Cannot find module '@agentproto/sandbox-daytona'")
+      },
+    })
+    expect(handle).toBeNull()
   })
 
   it("returns null for an unknown slug", async () => {

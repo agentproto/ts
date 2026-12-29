@@ -1,7 +1,7 @@
 # @agentproto/sandbox-box
 
-ascii.dev Box `SandboxProvider` for `@agentproto/sandbox`. Boots a Box cloud
-computer, installs an always-on `systemd` unit for the agentproto daemon, and
+boat `SandboxProvider` for `@agentproto/sandbox` (boat.dev — formerly
+ascii.dev Box; ascii.dev redirects there). Boots a boat cloud sandbox, installs an always-on `systemd` unit for the agentproto daemon, and
 exposes its MCP endpoint as a URL — so `createSandboxAgentSessionHost` can
 hand it straight to `connectDaemonAgentSessionHost` (`@agentproto/worktree`)
 and run any `AgentStep` inside the sandbox, unchanged.
@@ -26,7 +26,19 @@ try {
 }
 ```
 
-Requires `BOX_API_KEY` in the host process's environment.
+Requires `BOX_API_KEY` (or boat's own `BOAT_API_KEY`; `BOX_API_KEY` wins when
+both are set) in the host process's environment.
+
+## Naming
+
+Box is now **boat** (boat.dev, since 2026-09-15). The agentproto identifiers are
+unchanged so nothing breaks: provider slug `box`, package
+`@agentproto/sandbox-box`, `BOX_API_KEY`, and the `@asciidev/box-sdk` client on
+the legacy `https://ascii.dev/api/box/v1` routes, which boat still serves (its
+migration guide marks them deprecated, with no retirement date decided).
+boat's new client is `@boatdev/sdk` against `https://boat.dev/api/v1` with
+`/sandboxes/{id}` routes; moving to it is a separate, breaking-shape change.
+Hosted hostnames `<label>.on.ascii.dev` and `<label>.on.boat.dev` both answer.
 
 ## Notes
 
