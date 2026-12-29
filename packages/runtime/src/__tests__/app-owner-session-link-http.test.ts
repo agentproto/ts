@@ -7,7 +7,8 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { initDataRoot } from "../apps/data-markers.js"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -69,15 +70,25 @@ describe("AIP-53 owner opening: the session link", () => {
   let audit: OwnerAuditEntry[]
   let dispatched: Array<{ tool: string; args: unknown }>
   const clock = { offsetMs: 0, readLagMs: 0 }
+  let importedCalls: Array<{ tool: string; subject: string | undefined }>
+  const savedHome = process.env.AGENTPROTO_HOME
 
   afterEach(async () => {
+    if (savedHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = savedHome
     if (dir) await rm(dir, { recursive: true, force: true })
     resetAppLinkSigningKeyCacheForTests()
   })
 
   async function withServer(fn: (base: string) => Promise<void>): Promise<void> {
     dir = await mkdtemp(join(tmpdir(), "agentproto-owner-session-link-"))
+    await mkdir(join(dir, "home"), { recursive: true })
     keyPath = join(dir, "app_link_hmac")
+    // The imports file binds the alias `media` to the session app; an imported tool sits in its tool scope.
+    process.env.AGENTPROTO_HOME = join(dir, "home")
+    initDataRoot(join(dir, "home", "app-data"))
+    await writeFile(join(dir, "home", "imported-mcps.json"), JSON.stringify({ version: 1, imports: [{ id: "media", alias: "media", addedAt: "2026-01-01T00:00:00.000Z", appId: SC, snapshot: { id: "media", type: "stdio", command: "x", args: [] } }] }))
+    importedCalls = []
     setting.value = on()
     audit = []
     dispatched = []
@@ -93,8 +104,8 @@ describe("AIP-53 owner opening: the session link", () => {
       unvalidatedAgentTools: [],
       ui: {
         path: join(dir, "ui.html"),
-        tools: ["session_list", "conversation_read", "agent_prompt"],
-        toolScope: { conversation_read: { idOrName: "$link.sessionId" }, agent_prompt: { sessionId: "$link.sessionId" } },
+        tools: ["session_list", "conversation_read", "agent_prompt", "imported:media/list"],
+        toolScope: { conversation_read: { idOrName: "$link.sessionId" }, agent_prompt: { sessionId: "$link.sessionId" }, "imported:media/list": { sessionId: "$link.sessionId" } },
       },
     } as never)
     registry.upsertApp({ appId: OTHER, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["notes_list"] } } as never)
@@ -113,7 +124,7 @@ describe("AIP-53 owner opening: the session link", () => {
       ptyEnabled: true,
       appRegistry: registry,
       appLinkKeyPath: keyPath,
-      appToolCallDeps: { dispatchTool: async (tool: string, args: unknown) => { dispatched.push({ tool, args }); return { ok: true } } },
+      appToolCallDeps: { dispatchTool: async (tool: string, args: unknown) => { dispatched.push({ tool, args }); return { ok: true } }, callImportedTool: async (_a: string, tool: string, _args: unknown, _sid?: string, subject?: string) => { importedCalls.push({ tool, subject }); return { ok: true } } },
       ownerOpening: {
         readSetting: async () => { if (clock.readLagMs) await new Promise(r => setTimeout(r, clock.readLagMs)); return setting.value },
         telegramPublicKey: keys.publicKey,
@@ -208,6 +219,20 @@ describe("AIP-53 owner opening: the session link", () => {
       await linkCall(base, token, "conversation_read", { idOrName: "sess_agent_2" })
       const reads = dispatched.filter(d => d.tool === "conversation_read")
       expect(reads.every(d => JSON.stringify(d.args).includes("sess_agent_2") === false)).toBe(true)
+    })
+  })
+
+  it("the token carries that it came from an owner key: an imported tool in the tool scope needs the operator's agreement, and the guard is told who calls", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, SC)
+      const { token } = (await (await issue(base, SC, key, { sessionId: "sess_agent" })).json()) as { token: string }
+      // Bound alias, no agreement: refused. Without the marker `link-gate` puts on the token, this call would pass as a plain link.
+      await linkCall(base, token, "imported:media/list", { sessionId: "sess_agent" })
+      expect(importedCalls).toEqual([])
+      // With the agreement for that exact tool: it runs, as the owner opening.
+      await writeFile(join(dir, "home", "config.json"), JSON.stringify({ apps: { ownerOpening: { enabled: true, telegramIds: [OWNER], telegramBotIds: [BOT], importedOpen: { [SC]: { alias: "media", tools: ["list"] } } } } }))
+      await linkCall(base, token, "imported:media/list", { sessionId: "sess_agent" })
+      expect(importedCalls).toEqual([{ tool: "list", subject: `owner-opening:${OWNER}` }])
     })
   })
 
