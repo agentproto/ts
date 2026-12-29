@@ -163,6 +163,13 @@ function signedIn(
   found: readonly DiscoveredCredential[],
   profiles: readonly AuthProfile[],
 ): PresentAgent | undefined {
+  // A profile names where the login lives (a Codex home, a Claude source), so it
+  // wins over the login found in the daemon's own home: that one may be missing
+  // for this daemon even though the profile points at a working login.
+  const profile = profiles.find(
+    p => p.method === "oauth-bearer" && (harness === "codex" ? p.source === "codex" : p.endpoint === "anthropic"),
+  )
+  if (profile) return { harness, reason: `signed in with auth profile "${profile.id}"`, access: { profileRef: profile.id } }
   if (found.some(c => c.origin === harness)) {
     return {
       harness,
@@ -170,10 +177,7 @@ function signedIn(
       auth: harness === "codex" ? { mode: "subscription" } : { mode: "subscription", source: CLAUDE_CODE_OAUTH_SOURCE },
     }
   }
-  const profile = profiles.find(
-    p => p.method === "oauth-bearer" && (harness === "codex" ? p.source === "codex" : p.endpoint === "anthropic"),
-  )
-  return profile && { harness, reason: `signed in with auth profile "${profile.id}"`, access: { profileRef: profile.id } }
+  return undefined
 }
 
 export type PresentAgentRun =
