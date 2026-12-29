@@ -1312,6 +1312,7 @@ export {
   enrichWithRemainingQuota,
   enrichRollupWithProviderQuota,
 } from "./accounts/usage-rollup-service.js"
+import { sessionHeapProbes } from "./sessions/heap-probes.js"
 export { readUsageSnapshots } from "./accounts/usage-snapshot-log.js"
 export { readUsageGenerations } from "./accounts/usage-generation-log.js"
 export { importUsageJournal, type UsageImportOptions, type UsageImportResult } from "./accounts/usage-import.js"
@@ -6030,12 +6031,7 @@ export async function createGateway(
   const heapMonitor = startHeapMonitor({
     intervalMs: heapLogIntervalFromEnv(),
     probes: {
-      sessions: () => {
-        const all = sessions.list({ includeArchived: true })
-        let live = 0
-        for (const d of all) if (d.status === "running" || d.status === "starting") live++
-        return { total: all.length, live }
-      },
+      ...sessionHeapProbes(sessions),
       policies: () => ({ total: supervisor.list().length }),
       workflowRuns: () => ({ total: workflowRunner?.list().length ?? 0 }),
       eventsIndexCache: () => ({ entries: eventsIndexCacheSize() }),

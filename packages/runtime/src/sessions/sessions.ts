@@ -7419,8 +7419,8 @@ export function createSessionsRegistry(opts?: {
     rt.child.stdout?.on("data", onChunk("stdout"))
     rt.child.stderr?.on("data", onChunk("stderr"))
   }
-
   const registry: SessionsRegistry = {
+    coldHistorySize: () => history.size,
     bootId,
     transcriptBaseDir,
     flushSessionIndexes() {

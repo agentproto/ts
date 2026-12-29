@@ -92,6 +92,8 @@ export interface CacheHints {
 export interface ModernDeps {
   /** Build a FRESH legacy server for this one request (same factory, same query scoping as the legacy path). */
   createServer: () => Promise<McpServer>
+  /** Observe the validated request against the server that will handle it. */
+  onMcpRequest?: (request: ParsedRequest, server: McpServer) => void
   /**
    * Protocol versions ACCEPTED by the modern request validator.
    * Defaults to `supportedVersions` or `["2026-07-28"]`.
@@ -393,7 +395,9 @@ export async function handleModernRequest(input: ModernRequestInput, deps: Moder
   }
   let bridge: Bridge | undefined
   try {
-    bridge = await openBridge(await deps.createServer())
+    const server = await deps.createServer()
+    bridge = await openBridge(server)
+    deps.onMcpRequest?.(request, server)
     const result = await answer(
       { ...request, id },
       bridge,

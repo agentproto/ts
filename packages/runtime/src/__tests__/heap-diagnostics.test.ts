@@ -81,7 +81,7 @@ describe("startHeapMonitor", () => {
     })
     vi.advanceTimersByTime(3500)
     expect(lines).toHaveLength(3)
-    expect(lines[0]).toMatch(/^\[heap\] heapUsed=100MB .* afterMajorGc=none majorGcs=0 handles=none$/)
+    expect(lines[0]).toMatch(/^\[heap\] heapUsed=100MB .* afterMajorGc=none majorGcs=0 eventLoopDelayMaxMs=0\.0 handles=none$/)
     monitor.stop()
     vi.advanceTimersByTime(5000)
     expect(lines).toHaveLength(3)

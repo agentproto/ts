@@ -151,6 +151,11 @@ interface ColdCache {
 
 let cache: ColdCache | undefined
 
+/** Rows still retained in the scan cache, including after its read TTL. */
+export function coldSessionCacheSize(): number {
+  return cache?.rows.length ?? 0
+}
+
 /** Drop the cold-scan cache — tests, and a caller that just rewrote the store. */
 export function resetColdSessionCache(): void {
   cache = undefined
