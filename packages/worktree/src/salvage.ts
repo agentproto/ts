@@ -123,7 +123,7 @@ async function diffHead(repoRoot: string, worktreePath: string): Promise<string>
 }
 
 /** Sanitize a path segment for use in the salvage directory name (no slashes, no leading dot-dot). */
-function sanitizeSegment(value: string): string {
+export function sanitizeSegment(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+/, "") || "worktree"
 }
 

@@ -773,7 +773,11 @@ function toGcPlanEntryView(entry: GcPlanEntry): WorktreeGcPlanEntryView {
 /** Runtime-local projection of one `GcApplyOutcome` — preserves every
  *  discriminant `result` and only the extra fields that variant carries. */
 function toGcOutcomeView(outcome: GcApplyOutcome): WorktreeGcOutcomeView {
-  const base = { path: outcome.path, branch: outcome.branch }
+  const base = {
+    path: outcome.path,
+    branch: outcome.branch,
+    ...("localFilesBackedUp" in outcome && outcome.localFilesBackedUp ? { localFilesBackedUp: outcome.localFilesBackedUp } : {}),
+  }
   switch (outcome.result) {
     case "reclaimed":
       return { ...base, result: outcome.result, ...(outcome.reclaimReason ? { reclaimReason: outcome.reclaimReason } : {}) }
@@ -863,6 +867,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     const activeMinutes = activeMinutesInput ?? layered.activeMinutes
     // An explicit per-call window (even 0) overrides the layered idle window.
     const minIdleHours = activeMinutesInput !== undefined ? undefined : layered.minIdleHours
+    const mergedIdleHours = minIdleHours !== undefined ? layered.mergedIdleHours : undefined
 
     // An empty list means "nothing to settle", never "run a gc instead".
     if (leftovers) {
@@ -905,6 +910,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
             ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
             ...(activeMinutes !== undefined ? { activeMinutes } : {}),
             ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+            ...(mergedIdleHours !== undefined ? { mergedIdleHours } : {}),
             ...(onProgress ? { onProgress } : {}),
           })
 
@@ -926,6 +932,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
       ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
       ...(activeMinutes !== undefined ? { activeMinutes } : {}),
       ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+      ...(mergedIdleHours !== undefined ? { mergedIdleHours } : {}),
       // Same store and repo key `branch_gc` reads its verdicts from.
       ...(reviewedPaths?.length ? { reviewed: { paths: reviewedPaths, verdicts: new FileBranchVerdictStore() } } : {}),
     })
@@ -1658,6 +1665,7 @@ async function runGc(args: readonly string[]): Promise<number> {
   }
   ignoredArtifacts ??= layered.ignoredArtifacts
   const minIdleHours = activeMinutes !== undefined ? undefined : layered.minIdleHours
+  const mergedIdleHours = minIdleHours !== undefined ? layered.mergedIdleHours : undefined
   activeMinutes ??= layered.activeMinutes
 
   const plan = await planGc({
@@ -1675,6 +1683,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
     ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+    ...(mergedIdleHours !== undefined ? { mergedIdleHours } : {}),
   })
 
   if (!values.apply) {
@@ -1695,6 +1704,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
     ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+    ...(mergedIdleHours !== undefined ? { mergedIdleHours } : {}),
   })
   printGcOutcomes(outcomes, Boolean(values.json))
   return outcomes.some((o) => o.result === "failed") ? 1 : 0
@@ -1799,6 +1809,9 @@ function formatGcOutcomeRow(outcome: GcApplyOutcome): string {
     case "failed":
       detail = `failed: ${outcome.message}`
       break
+  }
+  if ("localFilesBackedUp" in outcome && outcome.localFilesBackedUp) {
+    detail += `, ${outcome.localFilesBackedUp.length} local file(s) backed up`
   }
   return `${branch.padEnd(28)}  ${detail}  ${outcome.path}`
 }

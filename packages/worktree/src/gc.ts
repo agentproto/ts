@@ -64,6 +64,7 @@ import { classifyTipAgainstBase, type BranchVerdictStore } from "./branch-gc.js"
 import { execArgv, execGit, withExecDeadline } from "./exec.js"
 import { cleanupWorktreeTool } from "./tools/index.js"
 import { worktreeProvider } from "./provider/index.js"
+import { backupLocalFiles } from "./local-files.js"
 import { salvageWorktree } from "./salvage.js"
 import { discardProvenDirt, proveDirtCarriesNoWork, type DirtyNoWorkCase, type DirtyNoWorkProof } from "./dirty-no-work.js"
 import { listPreciousIgnoredEntries, resolveGcIgnoredArtifacts } from "./ignored-artifacts.js"
@@ -355,6 +356,8 @@ function activeWindowMs(activeMinutes: number | undefined): number {
 interface IndexActivity {
   mtimeMs: number | null
   active: boolean
+  /** Idle-window mode only: the newest commit or file time read, `null` when it could not be read. */
+  contentMs?: number | null
 }
 
 /** Upper bound on files stat'ed per worktree by {@link worktreeContentActivityMs}. */
@@ -412,7 +415,7 @@ async function readIndexActivity(
     // Idle-window mode: judged on commits and tracked/untracked file mtimes, never the index.
     const contentMs = await worktreeContentActivityMs(repoRoot, worktreePath)
     // No readable signal ⇒ hold: the destructive path never treats "unknown" as idle.
-    return { mtimeMs, active: contentMs === null || nowMs - contentMs < minIdleHours * 3_600_000 }
+    return { mtimeMs, contentMs, active: contentMs === null || nowMs - contentMs < minIdleHours * 3_600_000 }
   }
   const windowMs = activeWindowMs(activeMinutes)
   return { mtimeMs, active: windowMs > 0 && mtimeMs !== null && nowMs - mtimeMs < windowMs }
@@ -433,6 +436,38 @@ function isDirtyTreeRecentlyWritten(
   const windowMs = minIdleHours !== undefined && minIdleHours > 0 ? minIdleHours * 3_600_000 : activeWindowMs(activeMinutes)
   if (!(windowMs > 0) || tree.state !== "dirty" || typeof tree.newestMtimeMs !== "number") return false
   return nowMs - tree.newestMtimeMs < windowMs
+}
+
+/** The idle guards of one run, as the gc rules (or the caller) set them. */
+interface IdleGuards {
+  activeMinutes?: number
+  minIdleHours?: number
+  mergedIdleHours?: number
+}
+
+/**
+ * The recent-activity verdict, once the worktree's status is known. A finished
+ * worktree waits for `mergedIdleHours` instead of `minIdleHours`: its PR is
+ * merged at a head that contains its tip, its tree is clean, and the daemon
+ * says no session is in it, so removing it loses nothing. Anything less
+ * certain (unpushed commits, dirt, an open PR, a daemon nobody asked) keeps
+ * the full window. The short window only ever shortens the wait.
+ */
+function isRecentlyActive(
+  activity: IndexActivity,
+  status: { tree: TreeState; integration: IntegrationState; liveness: LivenessState },
+  guards: IdleGuards,
+  nowMs: number,
+): boolean {
+  const finished =
+    status.integration.state === "merged" &&
+    status.tree.state === "clean" &&
+    status.liveness.state === "idle" &&
+    status.liveness.daemonSessions === 0
+  if (activity.active && finished && guards.mergedIdleHours !== undefined && typeof activity.contentMs === "number") {
+    return nowMs - activity.contentMs < guards.mergedIdleHours * 3_600_000
+  }
+  return activity.active || isDirtyTreeRecentlyWritten(status.tree, guards.activeMinutes, nowMs, guards.minIdleHours)
 }
 
 
@@ -800,6 +835,12 @@ export interface PlanGcInput {
    */
   minIdleHours?: number
   /**
+   * Shorter idle window for a finished worktree: PR merged, tree clean, no
+   * session according to the daemon. Only read with `minIdleHours`, and never
+   * lengthens it. Omitted ⇒ `minIdleHours` applies to every worktree.
+   */
+  mergedIdleHours?: number
+  /**
    * cwds of the sessions the daemon's registry reports alive right now. Fills
    * the liveness axis (`liveness.daemonSessions`, so `sessionCount` reflects
    * the registry rather than only the on-disk snapshot) and makes a worktree
@@ -1015,7 +1056,11 @@ async function reclaimOrphan(entry: GcPlanEntry, options: ApplyGcOptions): Promi
   if (state === "not-orphan") {
     return { path: entry.path, branch: null, result: "aborted-reclassified", from: "reclaim", to: "hold" }
   }
+  let kept = {}
   if (state === "confirmed") {
+    const local = await keepLocalFiles(options, { path: entry.path, branch: null }, true)
+    if ("failed" in local) return local.failed
+    kept = local.kept
     try {
       await rm(entry.path, { recursive: true, force: true })
     } catch (err) {
@@ -1028,7 +1073,7 @@ async function reclaimOrphan(entry: GcPlanEntry, options: ApplyGcOptions): Promi
     }
   }
   // state === "gone": already removed — idempotent success, nothing to do.
-  return { path: entry.path, branch: null, result: "reclaimed", reclaimReason: "orphan" }
+  return { path: entry.path, branch: null, result: "reclaimed", reclaimReason: "orphan", ...kept }
 }
 
 // ── prunable reclaim: a registration git already knows is dead ─────────────
@@ -1259,8 +1304,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
             nowMs,
             {
               indexMtimeMs: indexActivity.mtimeMs,
-              recentlyActive:
-                indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, input.activeMinutes, nowMs, input.minIdleHours),
+              recentlyActive: isRecentlyActive(indexActivity, status, input, nowMs),
             },
             input.protectedPaths,
           )
@@ -1318,6 +1362,12 @@ export interface ApplyGcOptions {
    * replaces the index-mtime guard and `activeMinutes`.
    */
   minIdleHours?: number
+  /**
+   * Shorter idle window for a finished worktree: PR merged, tree clean, no
+   * session according to the daemon. Only read with `minIdleHours`, and never
+   * lengthens it. Omitted ⇒ `minIdleHours` applies to every worktree.
+   */
+  mergedIdleHours?: number
   /** See `PlanGcInput.liveSessionCwds` — re-read at apply time (layer 2) so a session that started after the plan holds the worktree. */
   liveSessionCwds?: readonly string[]
   /**
@@ -1342,9 +1392,14 @@ export interface ApplyGcOptions {
   reviewed?: { paths: readonly string[]; verdicts: BranchVerdictStore }
 }
 
+/**
+ * `localFilesBackedUp`: machine-local files (`.env*`, `*.local.json`) that
+ * differed from the main checkout and were copied to the salvage root before
+ * the removal (local-files.ts).
+ */
 export type GcApplyOutcome =
-  | { path: string; branch: string | null; result: "reclaimed"; reclaimReason?: GcReclaimReason }
-  | { path: string; branch: string | null; result: "salvaged"; salvageDir: string }
+  | { path: string; branch: string | null; result: "reclaimed"; reclaimReason?: GcReclaimReason; localFilesBackedUp?: string[] }
+  | { path: string; branch: string | null; result: "salvaged"; salvageDir: string; localFilesBackedUp?: string[] }
   | { path: string; branch: string | null; result: "held"; holdReason?: GcHoldReason }
   /** Salvage-class, but `--salvage-dirty` was not passed: left untouched by design. */
   | { path: string; branch: string | null; result: "skipped-dirty" }
@@ -1359,9 +1414,41 @@ export type GcApplyOutcome =
    */
   | { path: string; branch: string | null; result: "skipped-stale"; reason: string }
   /** Reviewed tier (`ApplyGcOptions.reviewed`): the worktree was removed, its branch kept for `branch gc` to judge. */
-  | { path: string; branch: string | null; result: "removed-keep-branch" }
+  | { path: string; branch: string | null; result: "removed-keep-branch"; localFilesBackedUp?: string[] }
   /** git itself (or the salvage snapshot) refused — the TOCTOU backstop actually firing, or a real I/O failure. */
   | { path: string; branch: string | null; result: "failed"; message: string }
+
+/**
+ * The last step before any removal: back up the machine-local files the main
+ * checkout does not hold. `failed` means the caller must remove nothing.
+ */
+async function keepLocalFiles(
+  options: ApplyGcOptions,
+  worktree: { path: string; branch: string | null },
+  orphan = false,
+): Promise<{ kept: { localFilesBackedUp?: string[] } } | { failed: GcApplyOutcome }> {
+  try {
+    const paths = await backupLocalFiles({
+      repoRoot: options.repoRoot,
+      repoName: options.repoName,
+      worktreePath: worktree.path,
+      branch: worktree.branch,
+      orphan,
+      salvageRoot: options.salvageRoot,
+      now: options.now,
+    })
+    return { kept: paths.length > 0 ? { localFilesBackedUp: paths } : {} }
+  } catch (err) {
+    return {
+      failed: {
+        path: worktree.path,
+        branch: worktree.branch,
+        result: "failed",
+        message: `local files backup failed, nothing removed: ${err instanceof Error ? err.message : String(err)}`,
+      },
+    }
+  }
+}
 
 async function findWorktree(repoRoot: string, path: string): Promise<GitWorktreeRef | null> {
   const worktrees = await linkedWorktreesOf(repoRoot)
@@ -1418,6 +1505,8 @@ async function reclaimOne(
       message: `ignored-entries re-check failed, nothing removed: ${err instanceof Error ? err.message : String(err)}`,
     }
   }
+  const local = await keepLocalFiles(options, worktree)
+  if ("failed" in local) return local.failed
   try {
     if (tree?.state === "clean" && tree.noise?.length) await discardNoise(options.repoRoot, worktree.path, tree.noise)
     // Same posture as the noise discard: only the exact paths the fresh
@@ -1457,6 +1546,7 @@ async function reclaimOne(
     branch: worktree.branch,
     result: "reclaimed",
     ...(reclaimReason ? { reclaimReason } : {}),
+    ...local.kept,
   }
 }
 
@@ -1465,6 +1555,9 @@ async function salvageOne(
   worktree: GitWorktreeRef,
   preciousIgnored?: string[],
 ): Promise<GcApplyOutcome> {
+  // The archive below holds undeclared ignored entries only, not the declared ones.
+  const local = await keepLocalFiles(options, worktree)
+  if ("failed" in local) return local.failed
   let salvageDir: string
   try {
     const result = await salvageWorktree({
@@ -1518,7 +1611,7 @@ async function salvageOne(
     }
   }
 
-  return { path: worktree.path, branch: worktree.branch, result: "salvaged", salvageDir }
+  return { path: worktree.path, branch: worktree.branch, result: "salvaged", salvageDir, ...local.kept }
 }
 
 /** Why `entry` (a plan-time snapshot) no longer describes `fresh`, or `null` when nothing the plan recorded has moved. */
@@ -1637,7 +1730,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   // Recent activity beats everything but an already-`hold` verdict: a
   // worktree someone is in right now is never reclaimed OR salvaged, however
   // fresh the plan was when it said otherwise.
-  const recentlyActive = indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, options.activeMinutes, applyNowMs, options.minIdleHours)
+  const recentlyActive = isRecentlyActive(indexActivity, status, options, applyNowMs)
   if (recentlyActive && resolved.class !== "hold") {
     return {
       path: entry.path,
@@ -1779,6 +1872,8 @@ export async function removeWorktreeKeepBranch(
   } catch (err) {
     return { path: fresh.path, branch: fresh.branch, result: "failed", message: `ignored-entries re-check failed, nothing removed: ${err instanceof Error ? err.message : String(err)}` }
   }
+  const local = await keepLocalFiles(options, fresh)
+  if ("failed" in local) return local.failed
   try {
     if (status.tree.noise?.length) await discardNoise(options.repoRoot, fresh.path, status.tree.noise)
     await runTool({
@@ -1792,7 +1887,7 @@ export async function removeWorktreeKeepBranch(
   } catch (err) {
     return { path: fresh.path, branch: fresh.branch, result: "failed", message: err instanceof Error ? err.message : String(err) }
   }
-  return { path: fresh.path, branch: fresh.branch, result: "removed-keep-branch" }
+  return { path: fresh.path, branch: fresh.branch, result: "removed-keep-branch", ...local.kept }
 }
 
 /**
@@ -1874,7 +1969,7 @@ export async function reclaimOneWorktree(
     reclaimNowMs,
     {
       indexMtimeMs: indexActivity.mtimeMs,
-      recentlyActive: indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, options.activeMinutes, reclaimNowMs, options.minIdleHours),
+      recentlyActive: isRecentlyActive(indexActivity, status, options, reclaimNowMs),
     },
     options.protectedPaths,
   )

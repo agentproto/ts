@@ -1,6 +1,17 @@
 {
   "worktree": {
-    "setup": ["pnpm install --frozen-lockfile --prefer-offline"]
+    "setup": ["pnpm install --frozen-lockfile --prefer-offline"],
+    "gc": {
+      "ignoredArtifacts": [
+        "panel.generated.ts",
+        "packages/cli/docs",
+        "packages/corpus-presets/src/*/files.ts",
+        "packages/skill-pack-*/skills",
+        "packages/skill-pack-*/.claude-plugin",
+        "packages/runtime-profile-standard/files/.claude/hooks/user-prompt-submit.mjs",
+        "packages/apps/*/.agentproto/ui"
+      ]
+    }
   },
   "scripts": {
     "build": { "command": "pnpm build" },
