@@ -5,13 +5,14 @@
  * OFF by default so unit tests never touch ~/.agentproto/.
  */
 
+import { writeFileDurableSync } from "../durable-file.js"
 import type { AppDataBind } from "@agentproto/app"
 import { canonicalAppId } from "@agentproto/apps"
 import { OWN_ORIGIN_PANEL_APPS } from "./builtin-apps.js"
 import { homedir } from "node:os"
 import { randomUUID } from "node:crypto"
 import { join, dirname, resolve } from "node:path"
-import { mkdirSync, readFileSync, existsSync, writeFileSync, renameSync } from "node:fs"
+import { readFileSync, existsSync } from "node:fs"
 import type { AppApprovalsDecl, AppEventDecl, AppExposes, AppModuleBinding, AppModuleSlot, AppRequirement, OpenAIAppUiExtension } from "@agentproto/app"
 
 /** A ref pair as materialized by `@agentproto/app`'s `emit` — an
@@ -581,10 +582,7 @@ function loadState(persistPath: string): { status: AppRegistryLoadStatus; state:
 
 function saveState(state: AppRegistryState, persistPath: string): void {
   try {
-    mkdirSync(dirname(persistPath), { recursive: true })
-    const tmp = `${persistPath}.tmp.${process.pid}`
-    writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", "utf8")
-    renameSync(tmp, persistPath)
+    writeFileDurableSync(persistPath, JSON.stringify(state, null, 2) + "\n")
   } catch {
     // Best-effort — a write failure must not crash the daemon.
   }

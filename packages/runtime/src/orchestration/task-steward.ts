@@ -15,8 +15,9 @@
  * across a restart: the applied-key index is rebuilt from the journal.
  */
 
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, renameSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { appendLineDurableSync, ensurePrivateFileModeSync } from "../durable-file.js"
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { loadConfig } from "../config/config.js"
@@ -108,7 +109,7 @@ const DEFAULT_SWEEP_INTERVAL_MS = 86_400_000
 const SWEEP_DIGEST_EXAMPLES = 5
 /** Journal bytes read back for the counters and for a status call. */
 const JOURNAL_READ_BYTES = 1024 * 1024
-/** A journal over this size is rotated to `<path>.1` at startup. */
+/** A journal over this size is rotated to `<path>.1` at startup or before the next append. */
 const JOURNAL_ROTATE_BYTES = 8 * 1024 * 1024
 
 const handles = new WeakMap<object, TaskStewardHandle>()
@@ -191,11 +192,22 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
   }
   // The applied keys live in their own file, never in a size-bounded read of the journal.
   const keysPath = `${journalPath.replace(/\.jsonl$/, "")}.keys`
-  try {
-    if (existsSync(journalPath) && statSync(journalPath).size > JOURNAL_ROTATE_BYTES) renameSync(journalPath, `${journalPath}.1`)
-  } catch {
-    // Rotation is best effort.
+  const rotateJournal = (): void => {
+    try {
+      const current = statSync(journalPath, { throwIfNoEntry: false })
+      if (!current || current.size <= JOURNAL_ROTATE_BYTES) return
+      const fd = openSync(journalPath, "r")
+      try {
+        ensurePrivateFileModeSync(fd)
+        renameSync(journalPath, `${journalPath}.1`)
+      } finally {
+        closeSync(fd)
+      }
+    } catch {
+      // Rotation is best effort.
+    }
   }
+  rotateJournal()
   for (const key of readKeys(keysPath)) applied.add(key)
   for (const line of readJournal(journalPath)) {
     if (line.outcome === "applied") applied.add(line.key) // a journal from before the key file
@@ -223,8 +235,8 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
     }
     bump(e.rule, outcome)
     try {
-      mkdirSync(dirname(journalPath), { recursive: true })
-      appendFileSync(journalPath, `${JSON.stringify(line)}\n`)
+      rotateJournal()
+      appendLineDurableSync(journalPath, JSON.stringify(line))
     } catch {
       // A journal that cannot be written must not stop the steward; an
       // applied write is still deduped in memory for this run.
@@ -343,7 +355,7 @@ export function createTaskSteward(deps: TaskStewardDeps): TaskStewardHandle {
       if (res === undefined || res.ok) {
         applied.add(e.key)
         try {
-          appendFileSync(keysPath, `${e.key}\n`)
+          appendLineDurableSync(keysPath, e.key)
         } catch {
           // Deduped in memory for this run; the journal line still carries the key.
         }

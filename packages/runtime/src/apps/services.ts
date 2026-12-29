@@ -32,9 +32,10 @@
  * array, shared with `defineApp`/`loadAppHandle`.
  */
 
+import { writeFileDurableSync } from "../durable-file.js"
 import { agentprotoHome } from "../agentproto-home.js"
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import { parseServiceList, type AppService } from "@agentproto/app"
 
 import {
@@ -182,10 +183,7 @@ function loadServiceState(persistPath: string): AppServiceStoreState {
 
 function saveServiceState(state: AppServiceStoreState, persistPath: string): void {
   try {
-    mkdirSync(dirname(persistPath), { recursive: true })
-    const tmp = `${persistPath}.tmp.${process.pid}`
-    writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", "utf8")
-    renameSync(tmp, persistPath)
+    writeFileDurableSync(persistPath, JSON.stringify(state, null, 2) + "\n")
   } catch {
     // Best-effort — a write failure must not crash the daemon.
   }

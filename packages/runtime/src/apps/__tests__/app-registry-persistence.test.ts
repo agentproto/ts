@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest"
-import { mkdtemp, rm } from "node:fs/promises"
+import { chmod, stat, writeFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createAppRegistry } from "../registry.js"
@@ -12,9 +12,13 @@ describe("app-registry persistence", () => {
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
   })
 
-  it("survives a registry restart: upsert → new registry from same path → app present", async () => {
+  it.each(["fresh", "existing"])("survives a registry restart: upsert → new registry from same path → app present (%s)", async (fileState) => {
     dir = await mkdtemp(join(tmpdir(), "app-reg-persist-"))
     persistPath = join(dir, "apps.json")
+    if (fileState === "existing") {
+      await writeFile(persistPath, "{}")
+      await chmod(persistPath, 0o644)
+    }
 
     const reg1 = createAppRegistry({ persist: true, persistPath })
     reg1.upsertApp({
@@ -26,6 +30,7 @@ describe("app-registry persistence", () => {
       unvalidatedAgentTools: [],
     })
 
+    if (process.platform !== "win32") expect((await stat(persistPath)).mode & 0o777).toBe(0o600)
     // Create a fresh registry from the same path — simulates daemon restart
     const reg2 = createAppRegistry({ persist: true, persistPath })
     const loaded = reg2.getApp("@test/persist-check")

@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, statSync, truncateSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -493,6 +493,32 @@ describe("idle wake", () => {
 })
 
 describe("durability", () => {
+  it.skipIf(process.platform === "win32")("keeps the journal and keys private and rotates during a run", async () => {
+    const h = harness()
+    try {
+      const keys = h.journalPath.replace(/\.jsonl$/, ".keys")
+      const first = mk(h)
+      spawnFor(h, first.taskId, "sess_a", PR1)
+      await settle(h, PR1, "merged")
+      const firstModes = [h.journalPath, keys].map(path => statSync(path).mode & 0o777)
+
+      chmodSync(keys, 0o644)
+      chmodSync(h.journalPath, 0o644)
+      truncateSync(h.journalPath, 8 * 1024 * 1024 + 1)
+      const second = mk(h)
+      spawnFor(h, second.taskId, "sess_b", PR2, 2)
+      await settle(h, PR2, "merged")
+
+      expect(statSync(keys).mode & 0o777).toBe(0o600)
+      expect(statSync(h.journalPath).mode & 0o777).toBe(0o600)
+      expect(statSync(`${h.journalPath}.1`).mode & 0o777).toBe(0o600)
+      expect(firstModes).toEqual([0o600, 0o600])
+      expect(h.journal()).toMatchObject([{ taskId: second.taskId, outcome: "applied" }])
+    } finally {
+      h.steward.dispose()
+    }
+  })
+
   it("the applied keys survive a journal that is gone or too big to read back", async () => {
     const h = harness()
     const t = mk(h)

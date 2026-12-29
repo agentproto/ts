@@ -20,9 +20,10 @@
  * future fields go on top, never break v1 readers.
  */
 
-import { agentprotoHome } from "../agentproto-home.js"
+import { writeFileDurable } from "../durable-file.js"
+import { agentprotoHome, ensureDefaultAgentprotoHome } from "../agentproto-home.js"
 import { promises as fs, readFileSync, realpathSync } from "node:fs"
-import { dirname, isAbsolute, relative, resolve } from "node:path"
+import { isAbsolute, relative, resolve } from "node:path"
 import type { CloudRemotePort } from "@agentproto/cloud-agent"
 
 export const WORKSPACES_CONFIG_VERSION = 1 as const
@@ -160,19 +161,14 @@ export function loadWorkspacesConfigSync(
   return normalizeConfig(parsed)
 }
 
-/** Write the config back. Creates the parent directory if missing.
- *  Atomic-ish: writes to a temp file first, then renames over the
- *  target — avoids the partial-write window where a concurrent reader
- *  sees half a JSON object. */
+/** Atomically replace the config, creating its parent directory if needed. */
 export async function saveWorkspacesConfig(
   config: WorkspacesConfig,
-  path: string = DEFAULT_CONFIG_PATH()
+  path?: string,
 ): Promise<void> {
+  if (path === undefined) ensureDefaultAgentprotoHome()
   const normalized = normalizeConfig(config)
-  await fs.mkdir(dirname(path), { recursive: true })
-  const tmp = `${path}.tmp.${process.pid}`
-  await fs.writeFile(tmp, JSON.stringify(normalized, null, 2) + "\n", "utf8")
-  await fs.rename(tmp, path)
+  await writeFileDurable(path ?? DEFAULT_CONFIG_PATH(), JSON.stringify(normalized, null, 2) + "\n")
 }
 
 /**

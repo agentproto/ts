@@ -9,11 +9,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, statSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  appendBatchUsageJournal,
   appendUsageJournal,
   markUsageJournalComplete,
   resetUsageJournalState,
@@ -78,6 +79,31 @@ const usage = (over: Partial<SessionUsage> = {}): SessionUsage => ({
   source: "adapter",
   ...over,
 })
+
+it.skipIf(process.platform === "win32").each(["session", "batch"])(
+  "keeps usage journal files private after a %s append or rewrite",
+  (kind) => {
+    const append = () => {
+      if (kind === "batch") appendBatchUsageJournal({ jobId: "job", ts: TS, usage: { costUsd: 1 } })
+      else expect(appendUsageJournal({ sessionId: "sess_test", ts: TS, transcriptSeq: 1, usage: usage() })).toBe(true)
+    }
+    const records = usageJournalPath(TS)
+    const marker = join(home, "usage", ".complete-through")
+    const id = join(home, "usage", "journal-id")
+    append()
+    markUsageJournalComplete(TS)
+    const firstModes = [records, marker, id].map(path => statSync(path).mode & 0o777)
+
+    chmodSync(records, 0o644)
+    chmodSync(marker, 0o644)
+    append()
+    markUsageJournalComplete(TS)
+    expect(statSync(records).mode & 0o777).toBe(0o600)
+    expect(statSync(marker).mode & 0o777).toBe(0o600)
+    expect(firstModes).toEqual([0o600, 0o600, 0o600])
+    expect(lines()).toHaveLength(2)
+  },
+)
 
 const descriptor = {
   parentSessionId: "sess_parent",

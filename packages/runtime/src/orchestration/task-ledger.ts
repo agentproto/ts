@@ -83,15 +83,9 @@ import { agentprotoHome } from "../agentproto-home.js"
 import { isLiveSession } from "./lineage-handover.js"
 import { isDeclaredSuccessor } from "../sessions/owner.js"
 import { randomUUID } from "node:crypto"
-import { basename, dirname, join } from "node:path"
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-  promises as fsp,
-} from "node:fs"
+import { basename, join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { writeFileDurable, writeFileDurableSync } from "../durable-file.js"
 
 import type {
   ApprovalDecidedEvent,
@@ -703,15 +697,13 @@ export function createTaskLedger(opts: {
   const verifying = new Set<string>()
   let persistTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
+  let persistGeneration = 0
 
   // ── persistence (WP3 pattern: debounced async, sync flush at dispose) ─
 
   const writeSnapshotSync = (): void => {
     try {
-      mkdirSync(dirname(persistPath), { recursive: true })
-      const tmp = `${persistPath}.tmp.${process.pid}`
-      writeFileSync(tmp, serializeTasks(tasks), "utf8")
-      renameSync(tmp, persistPath)
+      writeFileDurableSync(persistPath, serializeTasks(tasks))
     } catch {
       // Best-effort — a write failure must not crash the daemon.
     }
@@ -720,17 +712,15 @@ export function createTaskLedger(opts: {
   const schedulePersist = (): void => {
     if (!persist || disposed) return
     if (persistTimer) clearTimeout(persistTimer)
+    const generation = ++persistGeneration
     persistTimer = setTimeout(() => {
-      void (async () => {
-        try {
-          await fsp.mkdir(dirname(persistPath), { recursive: true })
-          const tmp = `${persistPath}.tmp.${process.pid}`
-          await fsp.writeFile(tmp, serializeTasks(tasks), "utf8")
-          await fsp.rename(tmp, persistPath)
-        } catch {
-          // Best-effort, same as the sync path.
-        }
-      })()
+      try {
+        void writeFileDurable(persistPath, serializeTasks(tasks), {
+          commitIf: () => !disposed && generation === persistGeneration,
+        }).catch(() => undefined)
+      } catch {
+        // Best-effort, same as the sync path.
+      }
     }, PERSIST_DEBOUNCE_MS)
   }
 

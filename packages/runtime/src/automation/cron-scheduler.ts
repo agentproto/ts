@@ -50,13 +50,11 @@ import { agentprotoHome } from "../agentproto-home.js"
 import { planMissedFire } from "../cron/missed-fire.js"
 export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "../cron/missed-fire.js"
 import { randomUUID } from "node:crypto"
-import { join, dirname, basename } from "node:path"
+import { writeFileDurableSync } from "../durable-file.js"
+import { join, basename } from "node:path"
 import {
-  mkdirSync,
   readFileSync,
   existsSync,
-  writeFileSync,
-  renameSync,
 } from "node:fs"
 import { Cron } from "croner"
 import { loadAllowlist, runCommand } from "../command-tools.js"
@@ -475,16 +473,13 @@ function loadJobs(persistPath: string): Map<string, JobState> {
 
 function saveJobs(jobs: Map<string, JobState>, persistPath: string): void {
   try {
-    mkdirSync(dirname(persistPath), { recursive: true })
     const payload =
       JSON.stringify(
         Array.from(jobs.values()).map(s => s.job),
         null,
         2,
       ) + "\n"
-    const tmp = `${persistPath}.tmp.${process.pid}`
-    writeFileSync(tmp, payload, "utf8")
-    renameSync(tmp, persistPath)
+    writeFileDurableSync(persistPath, payload)
   } catch {
     // Best-effort — a write failure must not crash the daemon.
   }

@@ -20,9 +20,9 @@
  * written atomically (temp file + rename), like the reconciler state.
  */
 
+import { writeFileDurableSync } from "../durable-file.js"
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { readFileSync, realpathSync } from "node:fs"
 import type { RoutineFrontmatter } from "@agentproto/routine"
 
 /** The fingerprint format written now. An older `v1:` consent (no identity) is upgraded in place when it still matches. */
@@ -129,10 +129,7 @@ export function loadAgentRoutineConsent(path: string | undefined): AgentRoutineC
 export function saveAgentRoutineConsent(path: string | undefined, state: AgentRoutineConsent): void {
   if (!path) return
   try {
-    mkdirSync(dirname(path), { recursive: true })
-    const tmp = `${path}.tmp.${process.pid}`
-    writeFileSync(tmp, JSON.stringify({ consent: Object.fromEntries([...state.consent].sort()), revoked: Object.fromEntries([...state.revoked].sort()) }, null, 2) + "\n", "utf8")
-    renameSync(tmp, path)
+    writeFileDurableSync(path, JSON.stringify({ consent: Object.fromEntries([...state.consent].sort()), revoked: Object.fromEntries([...state.revoked].sort()) }, null, 2) + "\n")
   } catch {
     // Best-effort, like the reconciler state.
   }

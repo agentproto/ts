@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { chmodSync, statSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -733,9 +733,13 @@ describe("task:changed", () => {
 // ── Persistence ───────────────────────────────────────────────────────
 
 describe("persistence", () => {
-  it("round-trips through tasks.json; boot RELEASES orphaned in_progress owners", () => {
+  it.each(["fresh", "existing"])("round-trips through tasks.json; boot RELEASES orphaned in_progress owners (%s)", (fileState) => {
     const dir = mkdtempSync(join(tmpdir(), "task-ledger-"))
     const persistPath = join(dir, "tasks.json")
+    if (fileState === "existing") {
+      writeFileSync(persistPath, "[]")
+      chmodSync(persistPath, 0o644)
+    }
 
     const first = harness({ sessions: LINEAGE, persistPath })
     const open = mustOk(first.ledger.create({ title: "open" }, session("sup")))
@@ -746,6 +750,7 @@ describe("persistence", () => {
     mustOk(first.ledger.update({ taskId: closed.taskId, rev: 1, status: "done" }, session("exec")))
     // dispose() sync-flushes ahead of the debounce timer.
     first.ledger.dispose()
+    if (process.platform !== "win32") expect((statSync(persistPath)).mode & 0o777).toBe(0o600)
     expect(existsSync(persistPath)).toBe(true)
     // Atomic swap: no .tmp leftovers.
     expect(readdirSync(dir)).toEqual(["tasks.json"])

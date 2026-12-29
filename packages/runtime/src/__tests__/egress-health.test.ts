@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, stat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SandboxExecOpts, SandboxExecResult, SandboxProvider, SandboxSpec } from "@agentproto/sandbox"
@@ -55,8 +55,13 @@ describe("egress health ledger", () => {
     expect(ledger.view(MODEL).cooling(IP_A)).toBeUndefined()
   })
 
-  it("persists across instances, so the CLI and the daemon share one truth", async () => {
+  it.each(["fresh", "existing"])("persists private cooldowns across instances (%s)", async (fileState) => {
+    if (fileState === "existing") {
+      await writeFile(path, JSON.stringify({ cooldowns: [] }))
+      await chmod(path, 0o644)
+    }
     createEgressHealthLedger({ path, now }).mark({ publicIp: IP_A, model: MODEL, errorClass: "usage-limit" })
+    if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o600)
     const other = createEgressHealthLedger({ path, now })
     expect(other.cooling(IP_A, MODEL)?.errorClass).toBe("usage-limit")
     expect(JSON.parse(await readFile(path, "utf8")).cooldowns).toHaveLength(1)
