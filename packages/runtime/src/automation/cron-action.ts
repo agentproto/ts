@@ -368,7 +368,11 @@ export async function assertCronAdapterResolvable(
 /** Real outcome of a single cron run, as recorded in the ledger. */
 export type CronRunOutcome = "produced" | "empty" | "errored" | "timeout"
 
+export type CronRunTrigger = "schedule" | "manual" | "retry"
+
 export interface CronRun {
+  /** Source of the final attempt. Older ledger entries omit it. */
+  trigger?: CronRunTrigger
   runId: string
   jobId: string
   startedAt: string

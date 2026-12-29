@@ -81,6 +81,22 @@ describe("CronScheduler", () => {
     }
   })
 
+  it.each(["../", tmpdir()])("rejects a command cwd outside the workspace: %s", async cwd => {
+    const workspace = makeTmpWorkspace()
+    tmpDirs.push(workspace)
+    const scheduler = createCronScheduler({ ...makeDeps(workspace), workspace })
+    const action = { kind: "command" as const, command: "echo" }
+    try {
+      await expect(scheduler.create({ schedule: "* * * * *", action: { ...action, cwd } })).rejects.toThrow(/cwd escapes/)
+      const job = await scheduler.create({ schedule: "* * * * *", action })
+      await expect(scheduler.update(job.id, { action: { ...action, cwd } })).rejects.toThrow(/cwd escapes/)
+      expect(scheduler.get(job.id)?.action).toEqual(action)
+      await expect(scheduler.update(job.id, { action: { ...action, cwd: "missing" } })).rejects.toThrow(/cwd/)
+    } finally {
+      scheduler.shutdown()
+    }
+  })
+
   it("persists a bounded run ledger with cursor pagination and a structured spawn id", async () => {
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)
@@ -95,7 +111,7 @@ describe("CronScheduler", () => {
       for (let i = 0; i < 52; i++) await scheduler.run(job.id)
       const first = scheduler.runs({ jobId, limit: 20 })
       expect(first.runs).toHaveLength(20)
-      expect(first.runs[0]).toMatchObject({ jobId, ok: true, sessionId: "spawned-123" })
+      expect(first.runs[0]).toMatchObject({ jobId, ok: true, sessionId: "spawned-123", trigger: "manual" })
       expect(first.runs[0]?.runId).toMatch(/^run_/)
       expect(first.runs[0]?.startedAt).toBeTruthy()
       expect(first.runs[0]?.endedAt).toBeTruthy()
@@ -110,6 +126,7 @@ describe("CronScheduler", () => {
     const reloaded = createCronScheduler({ ...deps, workspace, persistPath, dispatchTool })
     try {
       expect(reloaded.runs({ jobId: jobId!, limit: 100 }).runs).toHaveLength(50)
+      expect(reloaded.runs({ jobId: jobId! }).runs[0]?.trigger).toBe("manual")
     } finally {
       reloaded.shutdown()
     }
@@ -274,6 +291,7 @@ describe("CronScheduler", () => {
     tmpDirs.push(workspace)
     const { mkdirSync, writeFileSync } = await import("node:fs")
     mkdirSync(join(workspace, ".agentproto"), { recursive: true })
+    mkdirSync(join(workspace, "work"))
     writeFileSync(
       join(workspace, ".agentproto", "allowed-commands.json"),
       JSON.stringify({ version: 1, commands: ["echo"] }),
@@ -284,7 +302,7 @@ describe("CronScheduler", () => {
       const job = await scheduler.create({
         schedule: "0 0 1 1 *",
         recurring: true,
-        action: { kind: "command", command: "echo", args: ["from-cron"] },
+        action: { kind: "command", command: "echo", args: ["from-cron"], cwd: "work" },
       })
       await scheduler.run(job.id)
 
@@ -294,6 +312,7 @@ describe("CronScheduler", () => {
       expect(desc.status).toBe("exited")
       expect(desc.label).toBe(`cron:${job.id}`)
       expect(desc.origin).toBe("cron")
+      expect(desc.cwd).toBe(join(workspace, "work"))
 
       const entry = await pollUntil(() => registry.readCommandLog(desc.id))
       expect(entry).toMatchObject({ command: "echo", args: ["from-cron"], exitCode: 0 })
@@ -475,10 +494,10 @@ describe("CronScheduler", () => {
       JSON.stringify({ version: 1, commands: ["echo"] }),
     )
     const { sessionEvents, registry } = makeDeps(workspace)
-    const fired: string[] = []
-    const succeeded: string[] = []
-    sessionEvents.on("cron:fired",     ev => fired.push(ev.jobId))
-    sessionEvents.on("cron:succeeded", ev => succeeded.push(ev.jobId))
+    const fired = vi.fn()
+    const succeeded = vi.fn()
+    sessionEvents.on("cron:fired", fired)
+    sessionEvents.on("cron:succeeded", succeeded)
 
     const scheduler = createCronScheduler({ sessionEvents, registry, workspace })
     try {
@@ -488,8 +507,8 @@ describe("CronScheduler", () => {
         action: { kind: "command", command: "echo", args: ["events"] },
       })
       await scheduler.run(job.id)
-      expect(fired).toContain(job.id)
-      expect(succeeded).toContain(job.id)
+      expect(fired).toHaveBeenCalledWith(expect.objectContaining({ jobId: job.id, trigger: "manual" }))
+      expect(succeeded).toHaveBeenCalledWith(expect.objectContaining({ jobId: job.id, trigger: "manual" }))
     } finally {
       scheduler.shutdown()
     }
@@ -636,9 +655,10 @@ describe("CronScheduler", () => {
       expect(dispatchTool).toHaveBeenCalledOnce()
 
       finishStart?.()
-      // Let fireJob finish without draining the scheduler's recurring interval.
-      await Promise.resolve()
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(scheduler.runs({ jobId: job.id }).runs).toEqual([
+        expect.objectContaining({ trigger: "schedule" }),
+      ])
     } finally {
       scheduler.shutdown()
       vi.useRealTimers()
@@ -1489,6 +1509,7 @@ describe("CronScheduler — run health", () => {
       })
       await scheduler.run(job.id)
       expect(dispatchTool).toHaveBeenCalledTimes(2)
+      expect(scheduler.runs({ jobId: job.id }).runs).toEqual([expect.objectContaining({ trigger: "retry" })])
       expect(sendMessage).toHaveBeenCalledTimes(1)
       const [msg] = sendMessage.mock.calls[0] as unknown as [{ to: string; text: string; urgency: string }]
       expect(msg.to).toBe("sess_owner")
@@ -2030,14 +2051,14 @@ describe("CronScheduler — run health", () => {
         action: { kind: "command", command: "echo", timeoutMs: 1000 },
       })
       const patchedCmd = await scheduler.update(cmd.id, {
-        action: { kind: "command", args: ["-v"], cwd: "/repo" },
+        action: { kind: "command", args: ["-v"], cwd: "." },
       })
       expect(patchedCmd.action).toEqual({
         kind: "command",
         command: "echo",
         timeoutMs: 1000,
         args: ["-v"],
-        cwd: "/repo",
+        cwd: ".",
       })
 
       // tool: only inputs in the patch, the tool name is kept.

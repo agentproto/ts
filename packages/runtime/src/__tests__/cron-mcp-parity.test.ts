@@ -119,7 +119,7 @@ describe("cron_create schema — kind:\"tool\"", () => {
     expect(page.isError).toBe(false)
     const body = JSON.parse(page.text) as { runs: Array<{ jobId: string }>; nextCursor: string }
     expect(body.runs).toHaveLength(1)
-    expect(body.runs[0]?.jobId).toBe(jobId)
+    expect(body.runs[0]).toMatchObject({ jobId, trigger: "manual" })
     expect(body.nextCursor).toBeTruthy()
     const next = await call(client, "cron_runs", { jobId, limit: 1, cursor: body.nextCursor })
     expect((JSON.parse(next.text) as { runs: unknown[] }).runs).toHaveLength(1)
@@ -882,14 +882,14 @@ describe("cron_run wait and cron_update action merge", () => {
     const { jobId: cmdId } = JSON.parse(cmd.text) as { jobId: string }
     const patchedCmd = await call(client, "cron_update", {
       jobId: cmdId,
-      action: { kind: "command", args: ["-v"], cwd: "/repo" },
+      action: { kind: "command", args: ["-v"], cwd: "." },
     })
     expect(patchedCmd.isError).toBe(false)
     expect((JSON.parse(patchedCmd.text) as CronJob).action).toEqual({
       kind: "command",
       command: "echo",
       args: ["-v"],
-      cwd: "/repo",
+      cwd: ".",
     })
 
     const prompt = await call(client, "cron_create", {

@@ -175,7 +175,7 @@ export const cronToolDoc = defineToolFamilyDoc({
           outcome: "Newest first, with a `nextCursor` for the next page.",
         },
       ],
-      returns: "Run records and `nextCursor`.",
+      returns: "Run records and `nextCursor`. The final attempt has a `trigger` of `schedule`, `manual`, or `retry`. Older records omit it.",
       pitfalls: ["A session of an app gives the `jobId` of a job of that app."],
     },
   },
