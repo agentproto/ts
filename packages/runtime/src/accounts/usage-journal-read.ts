@@ -27,7 +27,7 @@
  * `profileRef`, matching the transcript path.
  */
 
-import { readFile, readdir, stat } from "node:fs/promises"
+import { open, readdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { usageJournalDir, USAGE_JOURNAL_SCHEMA, USAGE_JOURNAL_SCHEMA_V1 } from "./usage-journal.js"
@@ -49,6 +49,9 @@ interface ParsedJournalRecord {
 
 interface CachedJournalFile {
   key: string
+  identity: string
+  size: number
+  terminated: boolean
   records: ParsedJournalRecord[]
   /** Non-empty lines that did not parse into a record. */
   skipped: number
@@ -64,9 +67,22 @@ interface DayFileRead {
 }
 
 const fileCache = new Map<string, CachedJournalFile>()
+const CACHE_IDLE_MS = 60_000
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+let activeReads = 0
+let cacheGeneration = 0
+
+export function usageJournalReadCacheStats(): { entries: number; records: number } {
+  let records = 0
+  for (const entry of fileCache.values()) records += entry.records.length
+  return { entries: fileCache.size, records }
+}
 
 /** Drop the parsed-file cache. Tests, and a caller that just rewrote the store. */
 export function resetUsageJournalReadCache(): void {
+  clearTimeout(idleTimer)
+  idleTimer = undefined
+  cacheGeneration++
   fileCache.clear()
 }
 
@@ -210,37 +226,51 @@ function parseJournalLine(line: string): ParsedJournalRecord | undefined {
   }
 }
 
-async function readDayFile(path: string): Promise<DayFileRead> {
-  let info
-  try {
-    info = await stat(path)
-  } catch (error) {
-    fileCache.delete(path)
-    // A day file that is not there is not a problem; one that is there and
-    // cannot be stat'ed is.
-    return { records: [], skipped: 0, unreadable: (error as NodeJS.ErrnoException).code !== "ENOENT" }
-  }
-  const key = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+async function readDayFile(path: string, generation: number): Promise<DayFileRead> {
   const cached = fileCache.get(path)
-  if (cached?.key === key) return { records: cached.records, skipped: cached.skipped, unreadable: false }
   try {
-    const raw = await readFile(path, "utf8")
-    const records: ParsedJournalRecord[] = []
-    let skipped = 0
-    for (const line of raw.split("\n")) {
-      if (line.trim() === "") continue
-      const parsed = parseJournalLine(line)
-      if (parsed) records.push(parsed)
-      // A line the writer started and never finished (killed mid-append) parses
-      // into nothing. Skipping it silently would hide a lost record behind a
-      // completeness claim, so it is counted and the claim falls.
-      else skipped += 1
+    await using file = await open(path, "r")
+    const info = await file.stat()
+    const identity = `${info.dev}:${info.ino}`
+    const key = `${identity}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+    if (cached?.key === key) return { records: cached.records, skipped: cached.skipped, unreadable: false }
+
+    // The writer uses O_APPEND. Resume only on the same inode, after a known
+    // newline. A shorter file or an unfinished line needs a fresh parse.
+    const previous = cached?.identity === identity && cached.terminated && info.size > cached.size
+      ? cached
+      : undefined
+    const start = previous?.size ?? 0
+    const appended: ParsedJournalRecord[] = []
+    let skipped = previous?.skipped ?? 0
+    const parse = (line: string): void => {
+      if (line.trim() === "") return
+      const record = parseJournalLine(line)
+      if (record) appended.push(record)
+      else skipped++
     }
-    fileCache.set(path, { key, records, skipped })
+
+    let pending = ""
+    if (info.size > start) {
+      const stream = file.createReadStream({ start, end: info.size - 1, encoding: "utf8", autoClose: false })
+      for await (const chunk of stream) {
+        const lines = (pending + chunk).split("\n")
+        pending = lines.pop()!
+        for (const line of lines) parse(line)
+      }
+      if (stream.bytesRead !== info.size - start) throw new Error("Journal changed during read")
+    }
+    // Preserve the interpretation of a final line without a newline. Re-read
+    // it from zero on growth because the next append may complete that line.
+    parse(pending)
+    const records = previous ? previous.records.concat(appended) : appended
+    if (generation === cacheGeneration && fileCache.get(path) === cached) {
+      fileCache.set(path, { key, identity, size: info.size, terminated: pending === "", records, skipped })
+    }
     return { records, skipped, unreadable: false }
-  } catch {
-    fileCache.delete(path)
-    return { records: [], skipped: 0, unreadable: true }
+  } catch (error) {
+    if (generation === cacheGeneration && fileCache.get(path) === cached) fileCache.delete(path)
+    return { records: [], skipped: 0, unreadable: (error as NodeJS.ErrnoException).code !== "ENOENT" }
   }
 }
 
@@ -253,6 +283,19 @@ function isJournalFile(name: string): boolean {
 export async function readUsageJournalSessions(
   dir: string = usageJournalDir(),
 ): Promise<UsageJournalRead> {
+  clearTimeout(idleTimer)
+  activeReads++
+  try {
+    return await collectJournalSessions(dir, cacheGeneration)
+  } finally {
+    if (--activeReads === 0 && fileCache.size > 0) {
+      idleTimer = setTimeout(resetUsageJournalReadCache, CACHE_IDLE_MS)
+      idleTimer.unref()
+    }
+  }
+}
+
+async function collectJournalSessions(dir: string, generation: number): Promise<UsageJournalRead> {
   let names: string[]
   try {
     names = (await readdir(dir)).filter(isJournalFile).sort()
@@ -273,7 +316,7 @@ export async function readUsageJournalSessions(
   let skipped = 0
   let unreadable = 0
   for (const name of names) {
-    const read = await readDayFile(join(dir, name))
+    const read = await readDayFile(join(dir, name), generation)
     skipped += read.skipped
     if (read.unreadable) unreadable += 1
     for (const record of read.records) {
