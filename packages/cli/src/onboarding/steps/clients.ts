@@ -6,12 +6,12 @@
  */
 
 import {
-  DEFAULT_PORT,
   inspectMcpRegistration,
   type AgentDetection,
   type McpRegistrationInspection,
 } from "../../commands/install-mcp.js"
 import type { OnboardingStep, SetupAction, StepCheck, StepContext } from "../types.js"
+import { resolveDaemonPort } from "../../daemon-target.js"
 import { errorMessage, readText, tildify } from "./_util.js"
 
 function portOf(url: string): number | null {
@@ -54,7 +54,12 @@ export const clientsStep: OnboardingStep = {
     }
     const state = await ctx.sources.loadMcpInstallState().catch(() => ({ entries: [] }))
     const config = await ctx.sources.loadConfig()
-    const daemonPort = config.daemon?.port ?? DEFAULT_PORT
+    let daemonPort = 18790
+    try {
+      daemonPort = resolveDaemonPort({ env: process.env, ...(typeof config.daemon?.port === "number" ? { configPort: config.daemon.port } : {}) }).port
+    } catch {
+      daemonPort = config.daemon?.port ?? 18790
+    }
 
     const checks: StepCheck[] = []
     for (const client of clients) {

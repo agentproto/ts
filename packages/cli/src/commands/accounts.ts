@@ -12,6 +12,7 @@
 
 import { parseArgs } from "node:util"
 import { createDaemonMcpClientGetter, resolveDaemonMcpUrl } from "../app-serve.js"
+import { checkDaemonWriteHome } from "../daemon-target.js"
 
 const USAGE = `Usage:
   agentproto accounts slots [--json]
@@ -67,6 +68,12 @@ interface SwapResult {
   failed: Array<{ id: string; label: string; error: string }>
 }
 
+const MUTATING_ACCOUNT_TOOLS = new Set([
+  "account_slots_swap",
+  "account_slots_prefer",
+  "account_health_clear",
+])
+
 async function callTool(
   verb: string,
   name: string,
@@ -74,8 +81,16 @@ async function callTool(
 ): Promise<{ code: number; value?: unknown }> {
   let content: { type: string; text?: string }[] = []
   let isError = false
+  const mcpUrl = await resolveDaemonMcpUrl()
+  if (MUTATING_ACCOUNT_TOOLS.has(name) && args.dryRun !== true) {
+    const homeCheck = await checkDaemonWriteHome(mcpUrl, {}, `accounts ${verb}`)
+    if (!homeCheck.ok) {
+      process.stderr.write(homeCheck.message)
+      return { code: 1 }
+    }
+  }
   try {
-    const client = await createDaemonMcpClientGetter(await resolveDaemonMcpUrl(), "agentproto-accounts")()
+    const client = await createDaemonMcpClientGetter(mcpUrl, "agentproto-accounts")()
     try {
       const res = (await client.callTool({ name, arguments: args })) as {
         isError?: boolean

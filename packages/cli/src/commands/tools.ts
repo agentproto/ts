@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { daemonFetch, discoverDaemon, printNoDaemonError } from "./_daemon-helpers.js"
+import { checkDaemonWriteHome } from "../daemon-target.js"
 import { argumentsFromValues, describeInputs, optionsFromSchema, type FieldOption } from "../lib/tool-schema-options.js"
 import { cliResultOf, exitOf, printCliResult, type CliResult } from "../lib/tool-result.js"
 
@@ -215,6 +216,10 @@ export async function runCall(argv: string[]): Promise<number> {
     return 2
   }
 
+  if (tool.access !== "read") {
+    const homeCheck = await checkDaemonWriteHome(ep.url, {}, `call ${name}`)
+    if (!homeCheck.ok) return fail(403, { error: "daemon_home_mismatch", message: homeCheck.message }, json)
+  }
   const res = await daemonFetch(`${ep.url}/tools/${encodeURIComponent(name)}`, { method: "POST", headers: headersOf(ep, true), body: JSON.stringify(body) })
   let result = cliResultOf(res.status, (await res.json().catch(() => ({}))) as Record<string, unknown>, res.headers.get("location"))
   if (result.kind === "job" && wait !== undefined) {

@@ -53,6 +53,7 @@ import { join, dirname, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { loadConfig } from "@agentproto/runtime/config"
 import { discoverDaemon, httpGetJson } from "./_daemon-helpers.js"
+import { resolveDaemonPort } from "../daemon-target.js"
 import { DEFAULT_DESKTOP_SESSION_ID, DESKTOP_HOST } from "./hook-install.js"
 import { findInstalledAppDir, readDeclaredCategory, readDeclaredLibraryBookIds } from "../app-serve.js"
 
@@ -389,9 +390,13 @@ export async function runInstallMcp(args: readonly string[]): Promise<number> {
     }
     port = daemonPort
   } else {
-    // Try to read port from config
+    // Try to read port from config / AGENTPROTO_PORT
     const cfg = await loadConfig()
-    port = cfg.daemon?.port ?? DEFAULT_PORT
+    try {
+      port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
+    } catch {
+      port = cfg.daemon?.port ?? DEFAULT_PORT
+    }
   }
 
   // 4. Register each target
@@ -461,7 +466,11 @@ async function resolveDaemonPortReadOnly(): Promise<number> {
   }
   if (foundUrl) return extractPort(foundUrl)
   const cfg = await loadConfig()
-  return cfg.daemon?.port ?? DEFAULT_PORT
+  try {
+    return resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
+  } catch {
+    return cfg.daemon?.port ?? DEFAULT_PORT
+  }
 }
 
 // ── --approvals ──────────────────────────────────────────────────────────────
@@ -1488,7 +1497,10 @@ export async function ensureDaemon(yes: boolean): Promise<number | null> {
   if (startResult.code === 0) {
     // Wait for it to come up — poll health for a few seconds
     const cfg = await loadConfig()
-    const port = cfg.daemon?.port ?? DEFAULT_PORT
+    const port = resolveDaemonPort({
+      env: process.env,
+      ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
+    }).port
     if (await waitForHealth(port, 5000)) {
       process.stdout.write(`Daemon started at http://127.0.0.1:${port}\n`)
       return port
@@ -1498,10 +1510,15 @@ export async function ensureDaemon(yes: boolean): Promise<number | null> {
   // Fallback: `agentproto serve` in background (only if --yes to avoid surprise)
   if (yes) {
     const cfg = await loadConfig()
-    const port = cfg.daemon?.port ?? DEFAULT_PORT
+    const port = resolveDaemonPort({
+      env: process.env,
+      ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
+    }).port
     const serveArgs = ["serve"]
     if (cfg.daemon?.workspace) serveArgs.push("--workspace", cfg.daemon.workspace)
-    if (typeof cfg.daemon?.port === "number") serveArgs.push("--port", String(cfg.daemon.port))
+    if (typeof cfg.daemon?.port === "number" || (process.env.AGENTPROTO_PORT ?? "").trim() !== "") {
+      serveArgs.push("--port", String(port))
+    }
 
     // Spawn in background
     const child = spawn("agentproto", serveArgs, {

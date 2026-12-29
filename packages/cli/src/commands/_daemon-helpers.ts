@@ -18,11 +18,7 @@ import { readDaemonRegistry } from "@agentproto/runtime"
 import type { SessionSpeed } from "@agentproto/runtime"
 import { agentprotoHome, agentprotoHomeFor } from "@agentproto/runtime/agentproto-home"
 import { operatorCredentialHeaders, sessionTokenHeaders } from "@agentproto/runtime/operator-credential"
-
-/** config.json's documented default daemon port. Mirrors the
- *  `cfg.daemon?.port ?? 18790` fallback used across the CLI
- *  (daemon.ts, mcp-bridge.ts, install-mcp.ts). */
-const DEFAULT_DAEMON_PORT = 18790
+import { DEFAULT_DAEMON_PORT, checkDaemonWriteHome, parseDaemonPort, resolveDaemonPort } from "../daemon-target.js"
 
 /** Where a daemon's own entry lives, as the help messages say it. */
 export const DAEMON_ENTRY_PATH = "$AGENTPROTO_HOME/daemons/<port>.json, else ~/.agentproto/daemons/<port>.json"
@@ -133,6 +129,35 @@ async function withRegistryToken(ep: DaemonEndpoint): Promise<DaemonEndpoint> {
   return token ? { ...ep, token } : ep
 }
 
+async function explicitTargetToken(url: string): Promise<string | undefined> {
+  let token: string | undefined = process.env.AGENTPROTO_DAEMON_TOKEN
+  // No token in the environment: the registry entry of this port (a local address only), then the workspaces' own files.
+  if (!token) token = await registryTokenFor(url)
+  // Only a local address walks the workspaces: a token is never looked for on behalf of a remote URL.
+  let local = false
+  try {
+    local = isLocalAddress(new URL(url).hostname, "0.0.0.0", realMachine())
+  } catch {
+    local = false
+  }
+  if (!token && local) {
+    // Walk every registered workspace looking for a runtime.json
+    // whose url matches — that gives us the matching token without
+    // forcing the user to copy it manually.
+    const config = await loadWorkspacesConfig().catch(() => null)
+    if (config) {
+      for (const ws of config.workspaces) {
+        const ep = await readRuntimeJsonWithStatus(ws.path)
+        if (ep.endpoint && ep.endpoint.url === url && ep.endpoint.token) {
+          token = ep.endpoint.token
+          break
+        }
+      }
+    }
+  }
+  return token
+}
+
 export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   // Env overrides win on URL. The token is OPTIONAL via env: when
   // only the URL is set, we still try to find a matching runtime.json
@@ -140,31 +165,20 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   // (or `serve --interactive`) forgot to forward the token.
   if (process.env.AGENTPROTO_DAEMON_URL) {
     const url = process.env.AGENTPROTO_DAEMON_URL.replace(/\/+$/, "")
-    let token: string | undefined = process.env.AGENTPROTO_DAEMON_TOKEN
-    // No token in the environment: the registry entry of this port (a local address only), then the workspaces' own files.
-    if (!token) token = await registryTokenFor(url)
-    // Only a local address walks the workspaces: a token is never looked for on behalf of a remote URL.
-    let local = false
-    try {
-      local = isLocalAddress(new URL(url).hostname, "0.0.0.0", realMachine())
-    } catch {
-      local = false
+    const token = await explicitTargetToken(url)
+    return {
+      found: { url, ...(token ? { token } : {}) },
+      stale: [],
     }
-    if (!token && local) {
-      // Walk every registered workspace looking for a runtime.json
-      // whose url matches — that gives us the matching token without
-      // forcing the user to copy it manually.
-      const config = await loadWorkspacesConfig().catch(() => null)
-      if (config) {
-        for (const ws of config.workspaces) {
-          const ep = await readRuntimeJsonWithStatus(ws.path)
-          if (ep.endpoint && ep.endpoint.url === url && ep.endpoint.token) {
-            token = ep.endpoint.token
-            break
-          }
-        }
-      }
-    }
+  }
+  // An explicit AGENTPROTO_PORT names the daemon target outright (same
+  // precedence as `serve`), so never fall back to a daemon on another port.
+  const envPortRaw = process.env.AGENTPROTO_PORT
+  if (envPortRaw !== undefined && envPortRaw.trim() !== "") {
+    const port = parseDaemonPort(envPortRaw)
+    if (port === undefined) throw new Error(`invalid AGENTPROTO_PORT "${envPortRaw}"`)
+    const url = `http://127.0.0.1:${port}`
+    const token = await explicitTargetToken(url)
     return {
       found: { url, ...(token ? { token } : {}) },
       stale: [],
@@ -198,7 +212,15 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   // live serve daemon. So prefer the entry whose port matches
   // config.json's declared serve port, then fall back to newest-first.
   const cfg = await loadConfig().catch(() => null)
-  const declaredPort = cfg?.daemon?.port ?? DEFAULT_DAEMON_PORT
+  let declaredPort = DEFAULT_DAEMON_PORT
+  try {
+    declaredPort = resolveDaemonPort({
+      env: process.env,
+      ...(typeof cfg?.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
+    }).port
+  } catch {
+    declaredPort = cfg?.daemon?.port ?? DEFAULT_DAEMON_PORT
+  }
   const registry = await readDaemonRegistry().catch(() => [])
   const ordered = [
     ...registry.filter(e => e.meta.port === declaredPort),
@@ -421,12 +443,14 @@ export function describeDaemonError(msg: string): string {
   return `${text}\n  (${[...codes, `HTTP ${m[1]}`].join(", ")})`
 }
 
-export function httpPostJson<T>(
+export async function httpPostJson<T>(
   url: string,
   body: unknown,
   token?: string,
   opts?: { signal?: AbortSignal },
 ): Promise<T> {
+  const homeCheck = await checkDaemonWriteHome(url, {}, "write")
+  if (!homeCheck.ok) throw new Error(homeCheck.message)
   return new Promise((resolve, reject) => {
     const u = new URL(url)
     const payload = Buffer.from(JSON.stringify(body), "utf8")
@@ -506,11 +530,13 @@ export function humaniseDelta(ms: number): string {
  * request-building shape as `httpPostJson`; only the method and the
  * throw-vs-resolve behaviour differ.
  */
-export function httpPatchRaw(
+export async function httpPatchRaw(
   url: string,
   body: unknown,
   token?: string,
 ): Promise<{ status: number; body: unknown }> {
+  const homeCheck = await checkDaemonWriteHome(url, {}, "write")
+  if (!homeCheck.ok) throw new Error(homeCheck.message)
   return new Promise((resolve, reject) => {
     const u = new URL(url)
     const payload = Buffer.from(JSON.stringify(body), "utf8")
@@ -541,7 +567,9 @@ export function httpPatchRaw(
   })
 }
 
-export function httpDelete<T>(url: string, token?: string): Promise<T> {
+export async function httpDelete<T>(url: string, token?: string): Promise<T> {
+  const homeCheck = await checkDaemonWriteHome(url, {}, "write")
+  if (!homeCheck.ok) throw new Error(homeCheck.message)
   return new Promise((resolve, reject) => {
     const u = new URL(url)
     const lib = u.protocol === "https:" ? https : http
@@ -588,7 +616,12 @@ export function loopbackOperatorHeaders(url: string, method: string, body?: stri
  * `loopbackOperatorHeaders`). The one place the CLI's direct daemon calls get
  * their proof; a call that carries a string or byte body is signed for that body; a body it cannot hash gets no proof.
  */
-export function daemonFetch(url: string, init: RequestInit = {}): Promise<Response> {
+export async function daemonFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase()
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const homeCheck = await checkDaemonWriteHome(url, {}, method.toLowerCase())
+    if (!homeCheck.ok) throw new Error(homeCheck.message)
+  }
   const body = init.body
   // A string or byte body is signed for its content; no body is signed as empty. Any other kind
   // (stream, form data, blob) cannot be hashed here, so it goes out with no proof.

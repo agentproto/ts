@@ -50,7 +50,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 
-import { loadConfig } from "@agentproto/runtime/config"
 import { isSameApp } from "@agentproto/apps"
 import { appDataPlanDir } from "@agentproto/runtime/app-data-plan"
 import {
@@ -80,6 +79,7 @@ import { expandHome } from "./commands/skill-install/pack-resolve.js"
 import { STAGEBOARD_JS_PATH, serveStageboard } from "./stageboard/serve.js"
 import { DEFAULT_BRIDGE_POLICY, gateBridge, parseAllowOrigins, publicUrlOrigin, type BridgeOriginPolicy } from "./app-serve-origin.js"
 import { enforceAccess, isLoopbackHost as isLoopbackHostName, resolveAccessToken, type ResolvedAccessToken } from "./app-serve-auth.js"
+import { resolveDaemonTarget } from "./daemon-target.js"
 
 // ── installed-app registry (shared with daemon's ~/.agentproto/apps.json) ──
 
@@ -269,9 +269,7 @@ export function resolveListenHost(hostOpt?: string): string {
  * serve` does.
  */
 export async function resolveDaemonMcpUrl(): Promise<string> {
-  const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
-  return `http://127.0.0.1:${port}/mcp`
+  return (await resolveDaemonTarget()).mcpUrl
 }
 
 /**

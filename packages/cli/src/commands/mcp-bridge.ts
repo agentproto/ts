@@ -55,7 +55,6 @@ import {
   ReadResourceRequestSchema,
   ListResourceTemplatesRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js"
-import { loadConfig } from "@agentproto/runtime/config"
 import {
   claudeSessionHeaders,
   describeClaudeSessionAttestation,
@@ -70,6 +69,7 @@ import { forwardBridgeTool } from "./mcp-bridge-call.js"
 import { DaemonUpstream, readyTimeoutMs } from "./mcp-bridge-upstream.js"
 import { CachedToolsList, createToolsCacheStore, isToolsListCacheable } from "./mcp-bridge-tools-cache.js"
 import { daemonBaseOf, ensureDaemon } from "./ensure-daemon.js"
+import { resolveDaemonTarget } from "../daemon-target.js"
 
 /**
  * Parse the flags, resolve the daemon URL and log the startup lines shared by
@@ -211,7 +211,5 @@ async function ensureForBridge(url: string): Promise<void> {
 }
 
 async function resolveDefaultUrl(): Promise<string> {
-  const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
-  return `http://127.0.0.1:${port}/mcp`
+  return (await resolveDaemonTarget()).mcpUrl
 }

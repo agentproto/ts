@@ -35,6 +35,7 @@ import {
   type LaunchctlResult,
   type ServeSpawnFn,
 } from "../daemon.js"
+import { resolveDaemonPort } from "../../daemon-target.js"
 
 // ---------------------------------------------------------------------------
 // Windows (schtasks + hidden supervisor)
@@ -1376,7 +1377,12 @@ export async function runWinStop(
  *  Injectable so status tests never hit the network. */
 async function probeWinHealth(): Promise<WinHealthSummary> {
   const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
+  let port = cfg.daemon?.port ?? 18790
+  try {
+    port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
+  } catch {
+    /* invalid env override: fall back to config/default for the probe */
+  }
   const bind = cfg.daemon?.bind ?? "127.0.0.1"
   try {
     const res = await fetch(`http://${bind}:${port}/health`, {
@@ -1409,7 +1415,12 @@ export async function runWinStatus(
   const mode = await detectWinDaemonMode(home, deps.appData)
   const p = paths(home)
   const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
+  let port = cfg.daemon?.port ?? 18790
+  try {
+    port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
+  } catch {
+    /* invalid env override: fall back to config/default for the probe */
+  }
   const bind = cfg.daemon?.bind ?? "127.0.0.1"
   const summary = await (deps.probeHealth ?? probeWinHealth)()
 

@@ -6,7 +6,7 @@
  */
 
 import { appIdAliases } from "@agentproto/apps"
-import { DEFAULT_PORT } from "../../commands/install-mcp.js"
+import { resolveDaemonPort } from "../../daemon-target.js"
 import { onboardingLedgerPath, parseOnboardingLedger } from "../ledger.js"
 import type { OnboardingStep, StepCheck } from "../types.js"
 import { agentsStep } from "./agents.js"
@@ -72,7 +72,13 @@ export const firstRunStep: OnboardingStep = {
     const agentChecks = previous.get("agents") ?? (await agentsStep.detect(ctx))
     const harness = pickHarness(agentChecks)
     if (!harness) return []
-    const port = (await ctx.sources.loadConfig()).daemon?.port ?? DEFAULT_PORT
+    const config = await ctx.sources.loadConfig()
+    let port = 18790
+    try {
+      port = resolveDaemonPort({ env: process.env, ...(typeof config.daemon?.port === "number" ? { configPort: config.daemon.port } : {}) }).port
+    } catch {
+      port = config.daemon?.port ?? 18790
+    }
     return [
       {
         id: "first-run.session",

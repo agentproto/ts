@@ -97,7 +97,7 @@ to request a notification turn from Desktop.
 
 | Env var | Default | Description |
 |---------|---------|-------------|
-| `AGENTPROTO_MCP_URL` | `http://127.0.0.1:<daemon.port>/mcp` | Daemon `/mcp` endpoint. |
+| `AGENTPROTO_MCP_URL` | `http://127.0.0.1:<port>/mcp` | Daemon `/mcp` endpoint. Without it the port follows `AGENTPROTO_PORT` > `daemon.port` > `18790`. |
 
 The default port is read from `~/.agentproto/config.json` →
 `daemon.port` (default `18790`). Set `AGENTPROTO_MCP_URL` explicitly if

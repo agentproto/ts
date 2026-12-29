@@ -72,6 +72,7 @@ import {
 } from "@agentproto/runtime/config"
 
 import { discoverDaemon, httpGetJson, isPidAlive } from "./_daemon-helpers.js"
+import { resolveDaemonPort } from "../daemon-target.js"
 import { clearStopMarker, writeCliJson, writeStopMarker } from "./daemon/contract.js"
 import { realBackend, runDaemonAutostart, runDaemonStatusJson } from "./daemon/contract-wiring.js"
 import { renderServiceTarget } from "../registry/install-source.js"
@@ -339,14 +340,23 @@ function currentDaemonHome(): string {
 /** Port this invocation explicitly targets, or null. */
 function explicitDaemonPort(): number | null {
   const url = process.env.AGENTPROTO_DAEMON_URL
-  if (!url) return null
-  try {
-    const u = new URL(url)
-    if (["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && u.port) {
-      return Number(u.port)
+  if (url) {
+    try {
+      const u = new URL(url)
+      if (["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && u.port) {
+        return Number(u.port)
+      }
+    } catch {
+      /* ignore a malformed URL; discovery reports it elsewhere */
     }
-  } catch {
-    /* ignore a malformed URL; discovery reports it elsewhere */
+  }
+  const envPort = process.env.AGENTPROTO_PORT
+  if (envPort !== undefined && envPort.trim() !== "") {
+    try {
+      return resolveDaemonPort({ env: { AGENTPROTO_PORT: envPort } }).port
+    } catch {
+      return null
+    }
   }
   return null
 }
@@ -687,7 +697,16 @@ export function buildServeArgv(cfg: AgentprotoConfig): string[] {
   const daemon = cfg.daemon ?? {}
   const argv = ["serve"]
   if (daemon.workspace) argv.push("--workspace", daemon.workspace)
-  if (typeof daemon.port === "number") argv.push("--port", String(daemon.port))
+  const envPort = (process.env.AGENTPROTO_PORT ?? "").trim()
+  if (envPort !== "") {
+    try {
+      argv.push("--port", String(resolveDaemonPort({ env: process.env, ...(typeof daemon.port === "number" ? { configPort: daemon.port } : {}) }).port))
+    } catch {
+      if (typeof daemon.port === "number") argv.push("--port", String(daemon.port))
+    }
+  } else if (typeof daemon.port === "number") {
+    argv.push("--port", String(daemon.port))
+  }
   if (daemon.bind) argv.push("--bind", daemon.bind)
   for (const origin of daemon.allowedOrigins ?? []) {
     argv.push("--allow-origin", origin)
@@ -799,6 +818,8 @@ async function runUninstall(): Promise<number> {
 /** What `/health` reports about the RUNNING daemon (plus the url we probed). */
 export interface DaemonHealthInfo {
   url: string
+  /** The agentproto home the daemon serves (absent on an older daemon). */
+  home?: string | null
   version?: string | null
   /** Build identity of the running binary — see the runtime's meta.build. */
   build?: { sha?: string; builtAt?: string; source?: string; release?: string } | null
@@ -1018,7 +1039,15 @@ async function fetchHealthAt(
 export async function fetchHealth(deps: FetchHealthDeps = {}): Promise<DaemonHealthInfo | null> {
   const cfg = deps.config ?? (await loadConfig())
   const doFetch = deps.fetchImpl ?? fetch
-  const port = cfg.daemon?.port ?? 18790
+  let port = cfg.daemon?.port ?? 18790
+  try {
+    port = resolveDaemonPort({
+      env: process.env,
+      ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
+    }).port
+  } catch {
+    /* invalid env override: fall back to config/default for the probe */
+  }
   const bind = cfg.daemon?.bind ?? "127.0.0.1"
   const host = bind === "0.0.0.0" || bind === "::" ? "127.0.0.1" : bind
   return fetchHealthAt(`http://${host}:${port}`, doFetch)
@@ -2260,7 +2289,12 @@ export function parseLaunchdJobPid(stdout: string): number | null {
 async function runStatus(): Promise<number> {
   const p = paths()
   const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
+  let port = cfg.daemon?.port ?? 18790
+  try {
+    port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
+  } catch {
+    /* invalid env override: fall back to config/default for the probe */
+  }
   const bind = cfg.daemon?.bind ?? "127.0.0.1"
 
   // 1. plist installed?

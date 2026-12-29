@@ -51,11 +51,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import type { ZodRawShape } from "zod"
 import { EXPOSED_TOOL_ACCESS, type AppExposedToolAccess } from "@agentproto/app"
-import { loadConfig } from "@agentproto/runtime/config"
 import { findInstalledAppDir, readDeclaredExposedTools, readDeclaredUITools } from "../app-serve.js"
 import { runMcpAppHttp } from "./mcp-app-http.js"
 import { ensureDaemon } from "./ensure-daemon.js"
 import { sessionTokenHeaders } from "@agentproto/runtime/operator-credential"
+import { resolveDaemonTarget } from "../daemon-target.js"
 
 const USAGE = `agentproto mcp-app <appId> — stdio MCP server scoped to one installed app
 
@@ -269,11 +269,7 @@ export async function runMcpApp(args: readonly string[]): Promise<number> {
 }
 
 async function resolveDaemonBaseUrl(): Promise<string> {
-  const override = process.env.AGENTPROTO_DAEMON_URL
-  if (override) return override.replace(/\/+$/, "")
-  const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
-  return `http://127.0.0.1:${port}`
+  return (await resolveDaemonTarget()).baseUrl
 }
 
 interface CallToolResult {

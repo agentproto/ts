@@ -38,6 +38,7 @@ import { clearStopMarker, writeCliJson } from "./daemon/contract.js"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
 import { resolveEffortOption } from "./_effort-option.js"
+import { resolveDaemonPort } from "../daemon-target.js"
 import { buildRuntimeStartOptions } from "./serve/runtime-start-options.js"
 import { hostname, userInfo } from "node:os"
 import { resolve as resolvePath } from "node:path"
@@ -394,13 +395,15 @@ export async function runServe(args: readonly string[]): Promise<number> {
     }
   }
 
-  const port = values.port
-    ? Number.parseInt(values.port, 10)
-    : typeof cfgDaemon.port === "number"
-      ? cfgDaemon.port
-      : 18790
-  if (!Number.isFinite(port) || port <= 0 || port > 65535) {
-    process.stderr.write(`agentproto serve: invalid --port "${values.port}".\n`)
+  let port: number
+  try {
+    port = resolveDaemonPort({
+      ...(values.port !== undefined ? { flagPort: values.port } : {}),
+      env: process.env,
+      ...(typeof cfgDaemon.port === "number" ? { configPort: cfgDaemon.port } : {}),
+    }).port
+  } catch (err) {
+    process.stderr.write(`agentproto serve: ${err instanceof Error ? err.message : String(err)}.\n`)
     return 2
   }
 
