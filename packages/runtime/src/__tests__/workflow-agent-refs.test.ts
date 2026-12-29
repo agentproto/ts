@@ -198,7 +198,7 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     expect(refs?.helper).toMatchObject({
       adapter: started?.harness,
       access: started?.access,
-      model: started?.model,
+      hostModel: started?.model,
       turnRetry: started?.turnRetry,
     })
     expect(refs?.helper?.access).toEqual({ profileRef: "work" })
@@ -257,8 +257,8 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     expect(refs?.helper?.adapter).toBe("claude-code")
     expect(refs?.helper?.access).toBeUndefined()
     expect(refs?.helper?.warnings?.[0]).toMatch(/running on claude-code \(signed in to Claude Code\)/)
-    // The login is not pinned for a step (a profile is): said, not silent.
-    expect(refs?.helper?.warnings?.join(" ")).toMatch(/runs on its own login or key, which a workflow step does not pin/)
+    // The login travels with the step, as `app_run` hands it to its spawn.
+    expect(refs?.helper?.auth).toEqual({ mode: "subscription", source: "claude-code-oauth" })
 
     // Nothing configured: the error names what to set up.
     await expect(resolve(claudeOnly, { ...base, discover: () => [] })).rejects.toThrow(/sign in to Claude Code.*codex login.*agentproto auth provider set/s)
@@ -543,6 +543,6 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     }
     const claude = async (slug: string) => (slug === "claude-code" ? { startSession: fakeStartSession(), commandPreview: "claude" } : null)
     const refs = await resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, claude as never, { workflowPath, steps: handle.steps, presentAgents: deps })
-    expect(refs?.helper).toMatchObject({ adapter: "claude-code", access: { profileRef: "team-claude" }, model: "claude-sonnet-5-5", turnRetry: retry })
+    expect(refs?.helper).toMatchObject({ adapter: "claude-code", access: { profileRef: "team-claude" }, hostModel: "claude-sonnet-5-5", turnRetry: retry })
   })
 })

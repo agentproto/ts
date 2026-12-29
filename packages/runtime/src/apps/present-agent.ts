@@ -243,16 +243,15 @@ export async function selectPresentAgent(
   return { ok: false, error: noPresentAgentError(agentId, skipped) }
 }
 
-/** What a workflow step takes from the choice: the harness plus the settings `app_run`'s spawn would apply by itself. */
+/** What a workflow step takes from the choice: the harness plus exactly what `app_run` hands its spawn (`access`, `auth`, `model`, `turnRetry`), with the default preset's own settings added, since only `app_run`'s spawn applies a preset by itself. */
 export type StepHarnessChoice =
-  | { ok: true; harness: string; access?: { profileRef: string }; model?: string; turnRetry?: HarnessPreset["turnRetry"]; warnings: string[] }
+  | { ok: true; harness: string; reason: string; access?: { profileRef: string }; auth?: DefaultsAdapterAuthConfig; model?: string; turnRetry?: HarnessPreset["turnRetry"] }
   | { ok: false; error: string }
 
 /**
  * The choice for an agent step, by the same rule as `app_run` ({@link appRunChoosesHarness}),
- * or undefined when the AGENT.md names a harness, a model or an adapter. A preset's profile,
- * model and retry are applied by `app_run`'s spawn; a step has no such spawn, so they ride
- * the step explicitly (the host refuses the step when the profile cannot be applied).
+ * or undefined when the AGENT.md names a harness, a model or an adapter. The host refuses the
+ * step when the account or login cannot be applied; nothing falls back to ambient auth.
  */
 export async function chooseHarnessForStep(
   agentId: string,
@@ -270,15 +269,11 @@ export async function chooseHarnessForStep(
   return {
     ok: true,
     harness: pick.harness,
+    reason: pick.reason,
     ...(profileRef !== undefined ? { access: { profileRef } } : {}),
+    ...(pick.auth !== undefined ? { auth: pick.auth } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(turnRetry !== undefined ? { turnRetry } : {}),
-    warnings: [
-      `agent "${agentId}" leaves its harness to this machine: running on ${pick.harness} (${pick.reason})`,
-      ...(pick.auth !== undefined && profileRef === undefined
-        ? [`agent "${agentId}": ${pick.harness} runs on its own login or key, which a workflow step does not pin; set an access profile in your default preset to pin the account`]
-        : []),
-    ],
   }
 }
 

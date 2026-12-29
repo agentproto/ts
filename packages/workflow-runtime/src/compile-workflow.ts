@@ -1044,6 +1044,8 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
   let instructions: string | undefined
   let resolvedAdapter: string | undefined
   let resolvedAccess: AgentStepFields["access"] | undefined
+  let resolvedAuth: AgentStepFields["auth"] | undefined
+  let resolvedHostModel: string | undefined
   let resolvedTurnRetry: AgentStepFields["turnRetry"] | undefined
   let harness: AgentHarness | undefined = f<AgentHarness | undefined>(step, "harness")
 
@@ -1080,6 +1082,8 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
     if (model === undefined) model = resolved.model
     resolvedAdapter = resolved.adapter
     resolvedAccess = resolved.access
+    resolvedAuth = resolved.auth
+    resolvedHostModel = resolved.hostModel
     resolvedTurnRetry = resolved.turnRetry
     // `resolved.options` is shaped for `resolved.adapter` specifically (e.g.
     // mastra-agent's `agent` option) — only apply it when the step ends up
@@ -1165,6 +1169,7 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
 
   // What the host chose for the agent applies only while the step spawns the adapter it chose.
   const spawnsResolved = resolvedAdapter !== undefined && adapter === resolvedAdapter
+  if (model === undefined && spawnsResolved && resolvedHostModel !== undefined) model = resolvedHostModel
   const stepAccess = f<AgentStepFields["access"]>(step, "access")
   const access = stepAccess !== undefined ? stepAccess : spawnsResolved ? resolvedAccess : undefined
   // `null` is the explicit opt-out of retries: it is the step's own value, not an absent one.
@@ -1183,6 +1188,8 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
     ...(step.sessionRef !== undefined ? { sessionRef: step.sessionRef } : {}),
     ...(model !== undefined ? { model: model as Selector<string> | string } : {}),
     ...(access !== undefined ? { access } : {}),
+    // The host's login choice never rides along with an account the step names itself, nor to another adapter.
+    ...(spawnsResolved && stepAccess === undefined && resolvedAuth !== undefined ? { auth: resolvedAuth } : {}),
     ...(turnRetry !== undefined ? { turnRetry } : {}),
     ...(route !== undefined ? { route } : {}),
     ...(sandbox !== undefined ? { sandbox } : {}),

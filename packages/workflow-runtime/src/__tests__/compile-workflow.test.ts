@@ -706,6 +706,38 @@ describe("compileWorkflow — declarative agent step", () => {
     expect(other.turnRetry).toBeUndefined()
   })
 
+  it("the host's login and model apply only while the step spawns the adapter the host chose", () => {
+    const refs = { "@my-app/helper": { adapter: "codex", auth: { mode: "subscription" }, hostModel: "gpt-5", model: "from-agent-md" } }
+    const compile = (step: Record<string, unknown>) =>
+      compileWorkflow(
+        defineWorkflow({
+          name: "Chosen auth", id: "chosen-auth", description: "Agent ref with a host login.", version: "0.1.0", inputs: {}, outputs: {},
+          steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go.", ...step } as never],
+        }),
+        { tools, candidates, agentRefs: refs as never },
+      ).steps[0] as AgentStep
+    const plain = compile({})
+    expect(plain.auth).toEqual({ mode: "subscription" })
+    expect(plain.model).toBe("from-agent-md")
+    // Host model is the fallback when AGENT.md names none.
+    expect(compileWorkflow(
+      defineWorkflow({ name: "H", id: "h", description: "Host model only.", version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go." } as never] }),
+      { tools, candidates, agentRefs: { "@my-app/helper": { adapter: "codex", hostModel: "gpt-5" } } as never },
+    ).steps[0]).toMatchObject({ model: "gpt-5" })
+    // Another adapter, or an account the step names itself: no host login, no host model.
+    const other = compile({ adapter: "claude-code" })
+    expect(other.auth).toBeUndefined()
+    expect(other.model).toBe("from-agent-md")
+    expect(compile({ access: { profileRef: "mine" } }).auth).toBeUndefined()
+    const otherHost = compileWorkflow(
+      defineWorkflow({ name: "O", id: "o", description: "Other adapter.", version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, adapter: "claude-code", prompt: "Go." } as never] }),
+      { tools, candidates, agentRefs: { "@my-app/helper": { adapter: "codex", hostModel: "gpt-5" } } as never },
+    ).steps[0] as AgentStep
+    expect(otherHost.model).toBeUndefined()
+  })
+
   it("a step's `turnRetry: null` (the opt-out) wins over the agent ref's policy, and is kept when the ref has none", () => {
     const compile = (refs: Record<string, unknown>) =>
       compileWorkflow(

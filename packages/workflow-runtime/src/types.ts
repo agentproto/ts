@@ -433,6 +433,12 @@ export interface OutputSchemaLike {
 }
 
 /** Named billing credential for an {@link AgentStep}'s spawn. */
+/** The login or key a host chose for a step whose agent leaves its harness to the machine (a reference, never a secret): the host resolves it when it starts the session, as it does for a session started outside a workflow. */
+export interface AgentStepAuth {
+  mode?: "subscription" | "api-key"
+  source?: string
+}
+
 export interface AgentStepAccess {
   /** Single named auth profile. Superseded by {@link profileRefs}. */
   profileRef?: string
@@ -468,6 +474,8 @@ export interface AgentStep {
    *  `agent_start.access`. Only meaningful with `adapter`; ignored on a
    *  `sessionRef` reuse (the reused session keeps its own profile). */
   access?: Selector<AgentStepAccess | undefined> | AgentStepAccess
+  /** The login or key the host chose for this step (see {@link AgentStepAuth}); set by agent-ref resolution, not authored. */
+  auth?: AgentStepAuth
   /** Gateway/route override for this spawn, e.g. `"openrouter"` — same
    *  semantics as the gateway half of `agent_start.route`. Only meaningful
    *  with `adapter`; ignored on a `sessionRef` reuse. */
@@ -728,6 +736,9 @@ export interface AgentRefResolution {
    *  choice. They are the compiled step's `access` / `turnRetry` when the step
    *  sets none of its own and still spawns this adapter. */
   access?: AgentStepAccess
+  auth?: AgentStepAuth
+  /** The model the host chose together with {@link adapter}: the step's model only while it spawns that adapter (another adapter would reject it). AGENT.md's own {@link model} stays a cross-adapter default. */
+  hostModel?: string
   turnRetry?: AgentTurnRetryRef
   /** Set when the agent cannot be resolved on this machine but no step is known to use it (a subworkflow hides the graph): compiling a step that references it fails with this message; any other step is unaffected. */
   unavailable?: string
@@ -922,6 +933,8 @@ export interface AgentSessionHost {
       harness?: AgentHarness
       /** Named billing credential(s) for this spawn (see {@link AgentStep.access}). */
       access?: AgentStepAccess
+      /** The host-chosen login or key (see {@link AgentStep.auth}). */
+      auth?: AgentStepAuth
       /** Gateway/route override for this spawn (see {@link AgentStep.route}). */
       route?: string
       /** The agent manifest's declared tools (see {@link AgentStep.agentTools}). */

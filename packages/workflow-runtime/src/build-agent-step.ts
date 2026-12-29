@@ -13,6 +13,7 @@ import type {
   AgentSandboxRef,
   AgentStep,
   AgentStepAccess,
+  AgentStepAuth,
   AgentTurnRetryRef,
   Bindings,
   Selector,
@@ -27,6 +28,7 @@ export interface AgentStepFields {
   cwd?: Selector<string>
   model?: Selector<string> | string
   access?: Selector<AgentStepAccess | undefined> | AgentStepAccess
+  auth?: AgentStepAuth
   route?: Selector<string | undefined> | string
   sessionRef?: string
   sandbox?: AgentSandboxRef
@@ -58,6 +60,7 @@ export function buildAgentStep(id: string, fields: AgentStepFields): AgentStep {
     ...(fields.cwd !== undefined ? { cwd: fields.cwd } : {}),
     ...(fields.model !== undefined ? { model: fields.model } : {}),
     ...(fields.access !== undefined ? { access: fields.access } : {}),
+    ...(fields.auth !== undefined ? { auth: fields.auth } : {}),
     ...(fields.route !== undefined ? { route: fields.route } : {}),
     ...(fields.sessionRef !== undefined ? { sessionRef: fields.sessionRef } : {}),
     ...(fields.sandbox !== undefined ? { sandbox: fields.sandbox } : {}),

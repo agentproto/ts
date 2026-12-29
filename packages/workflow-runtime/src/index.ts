@@ -71,6 +71,7 @@ export type {
   SubworkflowStep,
   AgentStep,
   AgentStepAccess,
+  AgentStepAuth,
   AgentHarness,
   OutputSchemaLike,
   HarnessKnowledgeSelector,
