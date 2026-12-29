@@ -80,7 +80,7 @@ describe("decide", () => {
     expect(mixed.last.actions).toContainEqual({ type: "restart" }) // the box really failed three times
   })
 
-  it("at most one restart per cooldown window, and the skip is announced once", () => {
+  it("at most one restart per cooldown window, and a down inside the window triggers no restart", () => {
     const first = run([bad, bad, bad]).last.state
     const next = decide({ probe: bad, state: first, hold: false, now: first.lastTickAt! + 60_000, cfg })
     expect(next.actions).toEqual([{ type: "restart" }]) // lastRestartAt not set by decide: the loop sets it

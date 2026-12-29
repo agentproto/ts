@@ -126,7 +126,11 @@ async function runLoop(args: readonly string[]): Promise<number> {
   let messages: Partial<Record<NoticeKind, string>> | undefined
   if (values["messages-file"]) {
     try {
-      messages = JSON.parse(readFileSync(values["messages-file"], "utf8")) as Partial<Record<NoticeKind, string>>
+      const raw: unknown = JSON.parse(readFileSync(values["messages-file"], "utf8"))
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("--messages-file: expected a JSON object keyed by notice kind")
+      const bad = Object.entries(raw).find(([, v]) => typeof v !== "string")
+      if (bad) return fail(`--messages-file: "${bad[0]}" must be a string`)
+      messages = raw as Partial<Record<NoticeKind, string>>
     } catch (e) {
       return fail(`--messages-file: ${e instanceof Error ? e.message : String(e)}`)
     }

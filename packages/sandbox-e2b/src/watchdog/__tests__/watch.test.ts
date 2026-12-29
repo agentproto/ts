@@ -99,6 +99,29 @@ describe("watchTick", () => {
     expect(t.events.filter(e => e === "recover")).toHaveLength(2)
   })
 
+  it("a down inside the cooldown window says it is NOT restarting (one coherent notice)", async () => {
+    const u = setup({ probes: [good, good, bad, bad, bad] })
+    await u.tick()
+    await u.tick()
+    u.store.save("sbx1", { ...u.store.load("sbx1"), lastRestartAt: 10_000_000 + 60_000 })
+    for (let i = 0; i < 3; i++) await u.tick()
+    const down = u.sent.find(n => n.kind === "down")!
+    expect(down.message).toMatch(/Not restarting yet/)
+    expect(down.message).not.toMatch(/Restarting it now/)
+    expect(u.events).not.toContain("recover")
+  })
+
+  it("a failing state save never breaks the tick", async () => {
+    const t = setup({ probes: [good] })
+    const save = t.store.save.bind(t.store)
+    let calls = 0
+    t.store.save = ((...a: Parameters<typeof save>) => {
+      if (++calls >= 2) throw new Error("disk full")
+      return save(...a)
+    }) as typeof t.store.save
+    await expect(t.tick()).resolves.toBeDefined()
+  })
+
   it("a hold marker keeps the watcher quiet (deliberate pause / restore / activation)", async () => {
     const t = setup({ probes: [{ at: 0, control: "ok", state: "paused" }] })
     t.store.setHold("sbx1", "activation", 10_000_000 + 60 * 60_000)

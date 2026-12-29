@@ -53,7 +53,10 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
     for (const a of d.actions) {
       if (a.type === "notice") {
         const lastRestart = state.lastRestartAt
-        enqueue(state, a.kind, { downSince: stamp(downSince), detail, cooldownUntil: lastRestart ? stamp(lastRestart + cfg.cooldownMs) : "" })
+        const cooling = lastRestart !== undefined && t0 - lastRestart < cfg.cooldownMs
+        const cooldownUntil = lastRestart ? stamp(lastRestart + cfg.cooldownMs) : ""
+        const action = a.kind === "down" ? (cooling ? `Not restarting yet: the last restart was less than the cooldown ago, next attempt not before ${cooldownUntil}.` : "Restarting it now.") : ""
+        enqueue(state, a.kind, { downSince: stamp(downSince), detail, cooldownUntil, action })
       } else if (a.type === "restart") {
         // The "down" notice goes out BEFORE the restart, which can take minutes.
         state = await flushOutbox(state, deps.notifier, log)
@@ -74,7 +77,7 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
           delete state.downSince
         } else {
           const extra = check ? [{ name: "verify", ok: false, detail: `health ${check.health ? "ok" : "failing"}, history ${check.history ? "present" : "missing"}${check.detail ? `, ${check.detail}` : ""}` }] : []
-          enqueue(state, "restart-failed", { steps: describeSteps({ ok: false, steps: [...report.steps, ...extra] }), cooldownUntil: stamp(now() + cfg.cooldownMs) })
+          enqueue(state, "restart-failed", { steps: describeSteps({ ok: false, steps: [...report.steps, ...extra] }), cooldownUntil: stamp((state.lastRestartAt ?? now()) + cfg.cooldownMs) })
         }
       } else if (a.type === "confirm-back") {
         const check = await driver.verifyBack(sandboxId).catch(() => ({ health: false, history: false }))
@@ -90,7 +93,11 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
     log(`[watch] tick failed: ${e instanceof Error ? e.message : String(e)}`)
   }
   state = await flushOutbox(state, deps.notifier, log)
-  store.save(sandboxId, state)
+  try {
+    store.save(sandboxId, state)
+  } catch (e) {
+    log(`[watch] could not save state: ${e instanceof Error ? e.message : String(e)}`)
+  }
   return { reason, status: state.status }
 }
 

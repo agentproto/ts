@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -60,5 +60,14 @@ describe("agentproto sandbox watch", () => {
     const c = capture()
     expect(await runSandboxWatch(["--help"])).toBe(0)
     expect(c.out()).toMatch(/--history-command/)
+  })
+
+  it("rejects a messages file whose values are not strings", async () => {
+    const c = capture()
+    const f = join(tmp(), "m.json")
+    writeFileSync(f, JSON.stringify({ down: 3 }))
+    const code = await runSandboxWatch(["sbx1", "--health-command", "true", "--history-command", "true", "--notify-file", join(tmp(), "n"), "--messages-file", f])
+    expect(code).toBe(2)
+    expect(c.err()).toMatch(/must be a string/)
   })
 })

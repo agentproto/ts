@@ -366,8 +366,9 @@ measures the box every `--interval` (default 1 min) and cold-restarts it when it
   inside the box. At most one restart per `--cooldown` (default 30 min).
 - **Back** is announced only once `--health-command` passes and `--history-command` (exit 0 = history present) passes.
   A failed restart is announced too, with the steps that were tried. A missing box is announced, never "restarted".
-- **Quiet on purpose**: a hold (`watch hold <id> --for 30m`, always time-limited), or a fresh file at `--box-hold-path`
-  inside the box, triggers nothing: use it for a deliberate pause, a restore or an activation.
+- **Quiet on purpose**: a hold (`watch hold <id> --for 30m`, always time-limited) triggers nothing: use it for a
+  deliberate pause, a restore or an activation. A fresh file at `--box-hold-path` inside the box does the same, but only
+  while the box is running (nothing can be read inside a paused box): a deliberate pause needs `watch hold`.
 - **Not fooled by this host**: a gap between ticks longer than 2.5 intervals (the machine slept) discards the streak, and a
   provider API that cannot be reached at all is inconclusive, not a box failure.
 - **Never silent**: notices go through `--notify-command` (text on stdin and in `WATCH_MESSAGE`; also `WATCH_KIND`,

@@ -64,6 +64,5 @@ export function decide(input: {
   }
   const last = state.lastRestartAt
   if (last === undefined || now - last >= cfg.cooldownMs) actions.push({ type: "restart" })
-  else if (state.status === "down" && actions.some(a => a.type === "notice")) actions.push({ type: "notice", kind: "restart-skipped" })
   return { state, actions, reason: "bad" }
 }

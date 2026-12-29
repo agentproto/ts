@@ -32,7 +32,7 @@ export const DEFAULT_WATCH_CONFIG: WatchConfig = {
   sleepGapMs: 150_000,
 }
 
-export type NoticeKind = "down" | "back" | "restart-failed" | "restart-skipped" | "missing"
+export type NoticeKind = "down" | "back" | "restart-failed" | "missing"
 
 export interface Notice {
   id: string
@@ -60,7 +60,7 @@ export interface WatchState {
 export const EMPTY_STATE: WatchState = { status: "up", badStreak: 0, outbox: [] }
 
 export type Action =
-  | { type: "notice"; kind: "down" | "restart-skipped" | "missing" }
+  | { type: "notice"; kind: "down" | "missing" }
   | { type: "restart" }
   | { type: "confirm-back" }
 
