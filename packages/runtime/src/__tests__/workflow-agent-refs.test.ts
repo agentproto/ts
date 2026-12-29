@@ -260,6 +260,11 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     // The login travels with the step, as `app_run` hands it to its spawn.
     expect(refs?.helper?.auth).toEqual({ mode: "subscription", source: "claude-code-oauth" })
 
+    // A harness the user configured by hand still carries an (empty) auth, so the host resolves their configured credentials for the step.
+    const configured = await resolve(claudeOnly, { ...base, discover: () => [], configuredHarnesses: async () => ["claude-code"] })
+    expect(configured?.helper?.adapter).toBe("claude-code")
+    expect(configured?.helper?.auth).toEqual({})
+
     // Nothing configured: the error names what to set up.
     await expect(resolve(claudeOnly, { ...base, discover: () => [] })).rejects.toThrow(/sign in to Claude Code.*codex login.*agentproto auth provider set/s)
 

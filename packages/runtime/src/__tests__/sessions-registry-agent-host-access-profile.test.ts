@@ -14,7 +14,11 @@ import { SessionsRegistryAgentHost } from "../sessions/registry-agent-host.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
-const state = vi.hoisted(() => ({ profiles: {} as Record<string, AuthProfile>, token: "" }))
+const state = vi.hoisted(() => ({ profiles: {} as Record<string, AuthProfile>, token: "", defaults: {} as Record<string, unknown> }))
+vi.mock("../config/config.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../config/config.js")>()
+  return { ...actual, loadConfig: vi.fn(async () => ({ ...(await actual.loadConfig("/nonexistent/agentproto-config.json")), defaults: state.defaults })) }
+})
 vi.mock("../accounts/claude-code-oauth-source.js", () => ({
   resolveClaudeCodeOauthToken: async () => state.token,
   verifyLocalLoginPresent: async () => {},
@@ -53,6 +57,7 @@ describe("SessionsRegistryAgentHost.spawn — access.profileRef", () => {
       "work-claude": { id: "work-claude", endpoint: "anthropic", method: "oauth-bearer", source: "claude-code-oauth" } as AuthProfile,
     }
     state.token = "sk-ant-oat01-of-the-work-profile"
+    state.defaults = {}
   })
 
   it("starts the session on the credential of the named profile", async () => {
@@ -72,7 +77,7 @@ describe("SessionsRegistryAgentHost.spawn — access.profileRef", () => {
   })
 
   it("hands the session the same credential as `app_run`'s spawn does, for the same choice (profile, and login alone)", async () => {
-    const received = async (via: "app_run" | "step", choice: { access?: { profileRef: string }; auth?: { mode: "subscription"; source: string } }) => {
+    const received = async (via: "app_run" | "step", choice: { access?: { profileRef: string }; auth?: { mode?: "subscription"; source?: string } }) => {
       const f = fixture()
       if (via === "step") {
         await f.host.spawn("claude-code", { cwd: "/tmp", stepId: "s1", ...choice })
@@ -82,7 +87,7 @@ describe("SessionsRegistryAgentHost.spawn — access.profileRef", () => {
           ({ startSession: f.startSession, commandPreview: "mock-adapter", authDescriptor: DESCRIPTOR }) as never
         const out = await spawnAgentSession(
           { registry, resolveAgentAdapter, resolveAgentsMd: async () => ({ mode: "absent", contractLine: "x" }), resolveWorkspaceRules: async () => ({}) } as never,
-          { adapter: "claude-code", cwd: "/tmp", ...choice },
+          { adapter: "claude-code", cwd: "/tmp", ...choice, ...(choice.auth && Object.keys(choice.auth).length === 0 ? { auth: undefined } : {}) },
         )
         expect(out.ok).toBe(true)
       }
@@ -106,5 +111,28 @@ describe("SessionsRegistryAgentHost.spawn — access.profileRef", () => {
       host.spawn("claude-code", { cwd: "/tmp", stepId: "s1", auth: { mode: "subscription", source: "no-such-source" } }),
     ).rejects.toThrow(/agent step auth failed/)
     expect(startSession).not.toHaveBeenCalled()
+  })
+
+  it("a harness whose credentials the user configured gets them on a step, as on `app_run`", async () => {
+    state.defaults = { harnesses: { "claude-code": { auth: { mode: "subscription", source: "claude-code-oauth" } } } }
+    const via = async (run: "step" | "app_run") => {
+      const f = fixture()
+      if (run === "step") {
+        await f.host.spawn("claude-code", { cwd: "/tmp", stepId: "s1", auth: {} })
+      } else {
+        const registry = createSessionsRegistry({ sessionEvents: createSessionEventBus(), persist: false })
+        const resolveAgentAdapter: AgentAdapterResolver = async () =>
+          ({ startSession: f.startSession, commandPreview: "mock-adapter", authDescriptor: DESCRIPTOR }) as never
+        const out = await spawnAgentSession(
+          { registry, resolveAgentAdapter, resolveAgentsMd: async () => ({ mode: "absent", contractLine: "x" }), resolveWorkspaceRules: async () => ({}) } as never,
+          { adapter: "claude-code", cwd: "/tmp" },
+        )
+        expect(out.ok).toBe(true)
+      }
+      return JSON.stringify(f.startSession.mock.calls[0]?.[0]?.auth)
+    }
+    const step = await via("step")
+    expect(step).toContain("sk-ant-oat01-of-the-work-profile")
+    expect(step).toBe(await via("app_run"))
   })
 })

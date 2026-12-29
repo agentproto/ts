@@ -432,13 +432,13 @@ export interface OutputSchemaLike {
   jsonSchema?: unknown
 }
 
-/** Named billing credential for an {@link AgentStep}'s spawn. */
-/** The login or key a host chose for a step whose agent leaves its harness to the machine (a reference, never a secret): the host resolves it when it starts the session, as it does for a session started outside a workflow. */
+/** The login or key a host chose for a step whose agent leaves its harness to the machine (a reference, never a secret): the host resolves it when it starts the session, as it does for a session started outside a workflow. An empty object means "the user's configured defaults only". */
 export interface AgentStepAuth {
   mode?: "subscription" | "api-key"
   source?: string
 }
 
+/** Named billing credential for an {@link AgentStep}'s spawn. */
 export interface AgentStepAccess {
   /** Single named auth profile. Superseded by {@link profileRefs}. */
   profileRef?: string

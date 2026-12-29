@@ -245,7 +245,7 @@ export async function selectPresentAgent(
 
 /** What a workflow step takes from the choice: the harness plus exactly what `app_run` hands its spawn (`access`, `auth`, `model`, `turnRetry`), with the default preset's own settings added, since only `app_run`'s spawn applies a preset by itself. */
 export type StepHarnessChoice =
-  | { ok: true; harness: string; reason: string; access?: { profileRef: string }; auth?: DefaultsAdapterAuthConfig; model?: string; turnRetry?: HarnessPreset["turnRetry"] }
+  | { ok: true; harness: string; reason: string; access?: { profileRef: string }; auth: { mode?: "subscription" | "api-key"; source?: string }; model?: string; turnRetry?: HarnessPreset["turnRetry"] }
   | { ok: false; error: string }
 
 /**
@@ -271,7 +271,8 @@ export async function chooseHarnessForStep(
     harness: pick.harness,
     reason: pick.reason,
     ...(profileRef !== undefined ? { access: { profileRef } } : {}),
-    ...(pick.auth !== undefined ? { auth: pick.auth } : {}),
+    // Always present for a host choice: even a harness whose credentials come from the user's config needs the host to resolve them, as `app_run`'s spawn does.
+    auth: { ...(pick.auth?.mode !== undefined ? { mode: pick.auth.mode } : {}), ...(pick.auth?.source !== undefined ? { source: pick.auth.source } : {}) },
     ...(model !== undefined ? { model } : {}),
     ...(turnRetry !== undefined ? { turnRetry } : {}),
   }

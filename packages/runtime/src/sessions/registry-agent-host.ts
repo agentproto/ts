@@ -499,7 +499,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     let authSpec = accessAuth?.authSpec
     let authEcho = accessAuth?.authEcho
     // The login or key the host chose for the step (`model: auto`): resolved as `agent_start.auth` is, or the step fails.
-    if (!accessAuth && effectiveRoute === undefined && opts.auth !== undefined) {
+    if (!accessAuth && opts.auth !== undefined) {
       if (!resolved.authDescriptor) {
         throw new Error(`agent step auth cannot be applied: adapter '${adapter}' presents no billing-auth descriptor`)
       }
@@ -507,12 +507,14 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
         adapter,
         descriptor: resolved.authDescriptor,
         auth: opts.auth,
+        ...(effectiveRoute !== undefined ? { routeGateway: effectiveRoute.gateway } : {}),
         ...(opts.harness?.model !== undefined ? { model: opts.harness.model } : {}),
+        ...(resolved.defaultModel !== undefined ? { defaultModel: resolved.defaultModel } : {}),
       })
       authSpec = chosen?.spec
       authEcho = chosen?.echo
     }
-    if (!accessAuth && effectiveRoute !== undefined) {
+    if (!accessAuth && opts.auth === undefined && effectiveRoute !== undefined) {
       if (!resolved.authDescriptor) {
         throw new Error(
           `agent step route "${effectiveRoute.gateway}" cannot be applied: adapter '${adapter}' presents no billing-auth descriptor`,
