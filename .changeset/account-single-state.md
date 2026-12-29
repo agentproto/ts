@@ -1,0 +1,8 @@
+---
+"@agentproto/accounts": minor
+"@agentproto/auth": minor
+"@agentproto/runtime": minor
+"@agentproto/cli": minor
+---
+
+One state per account, login and quota together: `ok`, `expiring`, `exhausted`, `probing`, `login_required` (expired, missing or rejected) or `unknown`. `account_health_list` and `agentproto accounts health` show it for every enabled auth profile, and the daemon announces each change once as an `account.state` event on `/events`.

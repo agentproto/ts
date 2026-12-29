@@ -56,6 +56,8 @@ export type {
   MarkExhaustedInput,
   QuotaWindowFigure,
 } from "./health.js"
+export { ACCOUNT_STATUSES, accountState, accountStateChanged } from "./state.js"
+export type { AccountLogin, AccountLoginProblem, AccountState, AccountStatus } from "./state.js"
 export {
   ACCOUNT_SLOT_NAME_RE,
   AccountSlotError,

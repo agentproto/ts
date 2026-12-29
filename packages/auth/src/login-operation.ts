@@ -216,6 +216,7 @@ export class LoginOperations {
   private readonly operations = new Map<string, Operation>()
   /** Location key → operation id, held until its process is really gone. */
   private readonly running = new Map<string, string>()
+  private readonly finishedListeners = new Set<(login: LoginOperationView) => void>()
   private readonly now: () => number
   private readonly spawn: (plan: HeadlessLoginPlan) => LoginChild
 
@@ -309,6 +310,12 @@ export class LoginOperations {
         .finally(() => this.running.delete(key))
     })
     return this.viewOf(op)
+  }
+
+  /** Called with each login that is over, whatever its outcome. Returns the way to stop. */
+  onFinished(listener: (login: LoginOperationView) => void): () => void {
+    this.finishedListeners.add(listener)
+    return () => void this.finishedListeners.delete(listener)
   }
 
   get(id: string): LoginOperationView {
@@ -518,6 +525,13 @@ export class LoginOperations {
     op.view = rest
     op.output = ""
     this.update(op, { state, ...patch })
+    for (const listener of this.finishedListeners) {
+      try {
+        listener(this.viewOf(op))
+      } catch {
+        // a listener never changes the outcome
+      }
+    }
     this.terminate(op)
   }
 

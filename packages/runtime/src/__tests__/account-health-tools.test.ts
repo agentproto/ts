@@ -27,6 +27,18 @@ function textOf(result: unknown): string {
   return (result as { content?: Array<{ text: string }> }).content?.[0]?.text ?? "{}"
 }
 
+describe("listAccountHealthRows with the single state", () => {
+  it("adds every enabled account with its state; a failing read leaves the quota side", async () => {
+    const store = { list: async () => [] } as unknown as AccountHealthStore
+    const base = { store, loadAccountSlots: async () => ({}), getAuthProfile: async () => undefined }
+    const read = async () => [{ profileRef: "solo", status: "login_required" as const, loginProblem: "missing" as const }]
+    expect(await listAccountHealthRows({ ...base, states: { read } })).toEqual([
+      { profileRef: "solo", state: "ok", account: { status: "login_required", loginProblem: "missing" } },
+    ])
+    expect(await listAccountHealthRows({ ...base, states: { read: async () => Promise.reject(new Error("x")) } })).toEqual([])
+  })
+})
+
 describe("account health MCP tools", () => {
   let dir: string
   let store: AccountHealthStore

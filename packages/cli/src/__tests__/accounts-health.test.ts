@@ -40,6 +40,22 @@ describe("agentproto accounts health / prefer / slots", () => {
     errSpy.mockRestore()
   })
 
+  it("health says which login a person must renew, and never calls an unknown account ok", async () => {
+    replies.account_health_list = {
+      accounts: [
+        { profileRef: "team-a", state: "exhausted", until: "u", untilBasis: "observed", account: { status: "login_required", loginProblem: "expired" } },
+        { profileRef: "team-b", state: "ok", account: { status: "expiring", loginExpiresAt: "2026-11-16T19:00:00.000Z" } },
+        { profileRef: "team-c", state: "ok", account: { status: "unknown" } },
+      ],
+    }
+    expect(await runAccounts(["health"])).toBe(0)
+    expect(out.join("")).toBe(
+      "team-a: login expired: agentproto auth reauth team-a\n" +
+        "team-b: expiring, login ends 2026-11-16T19:00:00.000Z\n" +
+        "team-c: unknown\n",
+    )
+  })
+
   it("health lists each account with its state, until, source and reason", async () => {
     replies.account_health_list = {
       accounts: [

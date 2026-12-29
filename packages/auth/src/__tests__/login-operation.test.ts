@@ -146,6 +146,19 @@ describe("steps", () => {
     expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "verification_failed", message: "a different account" } })
   })
 
+  it("tells listeners once when a login is over, even if one of them fails", async () => {
+    const seen: string[] = []
+    ops.onFinished(() => {
+      throw new Error("listener")
+    })
+    const stop = ops.onFinished(l => seen.push(l.state))
+    ops.cancel((await ops.start("codex")).id)
+    children[0]!.end({ exitCode: null })
+    stop()
+    ops.cancel((await ops.start("codex")).id)
+    expect(seen).toEqual(["cancelled"])
+  })
+
   it("cancel stops the program and drops the code; what it prints or returns afterwards changes nothing", async () => {
     const { id } = await ops.start("codex")
     children[0]!.print("go to https://login.example.test code FAKE-CODE1\n")
