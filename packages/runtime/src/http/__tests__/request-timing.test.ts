@@ -413,3 +413,25 @@ describe("slow request logging", () => {
     expect(lines).toEqual(expected)
   })
 })
+
+it.each([
+  { method: "GET", contentType: "text/event-stream; charset=utf-8", streaming: false, logged: false },
+  { method: "GET", contentType: "multipart/x-mixed-replace; boundary=frame", streaming: false, logged: false },
+  { method: "POST", contentType: "text/event-stream", streaming: true, logged: false },
+  { method: "POST", contentType: "text/event-stream", streaming: false, logged: true },
+])("handles $method $contentType (explicit stream=$streaming)", async ({ method, contentType, streaming, logged }) => {
+  let now = 0
+  const { lines } = await withTimingServer(
+    { env: {}, nowMs: () => now, slowRequests: true },
+    (req, res, timing) => {
+      if (streaming) timing.noteStream(req)
+      now = 1001
+      res.setHeader("Content-Type", contentType)
+      res.end()
+    },
+    async base => {
+      await fetch(`${base}/mcp`, { method })
+    },
+  )
+  expect(lines).toEqual(logged ? ["[slow-request] route=/mcp duration_ms=1001.0"] : [])
+})

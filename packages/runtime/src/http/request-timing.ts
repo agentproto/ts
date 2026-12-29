@@ -1,13 +1,12 @@
 /**
- * Opt-in per-request timing line for the HTTP gateway.
+ * HTTP gateway timing. The gateway logs completed requests over one second
+ * with a safe route or registered tool name and elapsed duration. Streaming
+ * responses are excluded from slow logging, except finite MCP POST replies
+ * transported over SSE.
  *
- * Enabled with `AGENTPROTO_REQUEST_TIMING=1` (optional
- * `AGENTPROTO_REQUEST_TIMING_SAMPLE=<0..1>`, default 1). Off by default:
- * when off, `start()` is a no-op and no timer, listener or log line is
- * created. When on, at most one line is emitted per sampled request on
- * `res.finish`:
- *
- *   [request-timing] method=GET route=/sessions/:id status=200 duration_ms=12.3 response_bytes=456 loop_p50_ms=1.2 loop_max_ms=8.4
+ * Detailed timing is opt-in via `AGENTPROTO_REQUEST_TIMING=1` and sampled by
+ * `AGENTPROTO_REQUEST_TIMING_SAMPLE=<0..1>` (default 1). A slow-request line
+ * takes precedence over a sampled detailed line for that request.
  *
  * Route templates keep only known static route words; every other path
  * segment becomes `:id`, and the query string is always dropped. A parsed
@@ -354,6 +353,7 @@ interface PendingRequest {
   responseBytes: number
   mcpTool?: string
   registeredMcpTool?: string
+  streaming?: boolean
 }
 
 export interface RequestTimingOptions {
@@ -369,7 +369,7 @@ export interface RequestTimingOptions {
 export interface RequestTiming {
   /**
    * Call at request start. Returns a finish callback to attach to
-   * `res.once("finish", …)`, or `undefined` when timing is off/unsampled.
+   * `res.once("finish", …)`, or `undefined` when neither slow nor sampled detailed timing is enabled.
    */
   start(req: IncomingMessage, res: ServerResponse): (() => void) | undefined
   /**
@@ -378,6 +378,7 @@ export interface RequestTiming {
    * Never reads the request stream.
    */
   noteParsedBody(req: IncomingMessage, body: unknown, isRegistered?: (name: string) => boolean): void
+  noteStream(req: IncomingMessage): void
   close(): void
 }
 
@@ -408,7 +409,7 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
   const config = readRequestTimingConfig(options.env ?? process.env)
   const detailed = config.enabled && config.sampleRate > 0
   if (!detailed && !options.slowRequests) {
-    return { start: () => undefined, noteParsedBody: () => {}, close: () => {} }
+    return { start: () => undefined, noteParsedBody: () => {}, noteStream: () => {}, close: () => {} }
   }
 
   const log = options.log ?? ((line: string) => console.error(line))
@@ -438,6 +439,9 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
         pending.delete(req)
         const durationMs = nowMs() - current.startedAt
         if (options.slowRequests && durationMs > 1000) {
+          const contentType = String(res.getHeader("content-type") ?? "").toLowerCase()
+          if (current.streaming || contentType.startsWith("multipart/x-mixed-replace")
+            || (req.method !== "POST" && contentType.startsWith("text/event-stream"))) return
           const route = current.registeredMcpTool
             ? `mcp:${current.registeredMcpTool}`
             : routeTemplate(current.path)
@@ -476,6 +480,10 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
           if (isRegistered?.(name)) entry.registeredMcpTool = entry.mcpTool
         }
       }
+    },
+    noteStream(req) {
+      const entry = pending.get(req)
+      if (entry) entry.streaming = true
     },
     close() {
       if (closed) return

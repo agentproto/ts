@@ -1103,14 +1103,11 @@ export async function startHttpServer(
     observedSessionId?: string,
     parsedBody?: unknown,
   ): Promise<void> {
-    // Read BEFORE the coercion below rewrites it: the observer reports the era
-    // the client actually asked for.
+    // Capture the client's requested version before coercion.
     const rawVersionHeader = req.headers["mcp-protocol-version"]
     const clientProtocolVersion = Array.isArray(rawVersionHeader) ? rawVersionHeader[0] : rawVersionHeader
     coerceUnsupportedProtocolVersionHeader(req)
-    // JSON-only Accept widening + JSON response mode are POST-only: a GET's
-    // SSE stream is its own negotiation and must keep the SDK's 406 for a
-    // client that doesn't accept `text/event-stream`.
+    // Widen Accept only for POST, preserving the SDK's SSE negotiation for GET.
     const jsonResponse = req.method === "POST" ? coerceJsonOnlyAccept(req) : false
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -1143,17 +1140,8 @@ export async function startHttpServer(
           sessionId: observedSessionId,
           ...(clientProtocolVersion ? { clientProtocolVersion } : {}),
         })
-        const innerOnMessage = transport.onmessage
-        transport.onmessage = (message, extra) => {
-          sawMessage = true
-          innerOnMessage?.(message, extra)
-        }
       }
-      const observedOnMessage = transport.onmessage
-      transport.onmessage = (message, extra) => {
-        requestTiming.noteParsedBody(req, message, name => isToolRegistered(server, name) === true)
-        observedOnMessage?.(message, extra)
-      }
+      observeMcpRequest(transport, req, server, requestTiming, () => { sawMessage = true })
       await (parsedBody !== undefined
         ? transport.handleRequest(req, res, parsedBody)
         : transport.handleRequest(req, res))
@@ -1607,9 +1595,7 @@ export async function startHttpServer(
             await opts.mcpModern?.decorateServer?.(server, callerSessionId !== undefined ? { callerSessionId } : {})
             return server
           },
-          onMcpRequest: (message, server) => {
-            requestTiming.noteParsedBody(req, message, name => isToolRegistered(server, name) === true)
-          },
+          onMcpRequest: (message, server) => noteMcpRequest(req, server, requestTiming, message),
           protocolVersions: [MODERN_PROTOCOL_VERSION],
           advertisedVersions: GATEWAY_ADVERTISED_VERSIONS,
           extensions: opts.mcpModern?.extensions ?? {},
@@ -1637,6 +1623,7 @@ export async function startHttpServer(
       if (callerSessionId && opts.mcpObservations && !observedRpc && out.status >= 400) {
         opts.mcpObservations.recordHttpError(callerSessionId, out.status)
       }
+      if (out.stream) requestTiming.noteStream(req)
       await writeModernResponse(res, out, controller.signal)
     }
 
@@ -8892,7 +8879,7 @@ import { prepareOwnerLauncher } from "./routes/owner-launcher.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
-import { isToolRegistered } from "../tools/guarded-call/in-process-tools.js"
+import { noteMcpRequest, observeMcpRequest } from "./mcp-request-timing.js"
 import { createRequestTiming, emitForwardedRequestDiagnostic } from "./request-timing.js"
 import { isJsonContentType } from "./content-type.js"
 import { handleSudoHttp } from "../sudo/http.js"
