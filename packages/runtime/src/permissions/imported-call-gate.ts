@@ -223,7 +223,11 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
 }
 
 function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) => ReturnType<ProxyCallGuard> {
-  return async ({ alias, toolName, args, context, forLauncher, unidentified }) => {
+  return async ({ alias, toolName, args, context, forLauncher, unidentified: unidentifiedIn }) => {
+    // The owner opening makes the call: judged for `owner-opening:<account>`, and what would ask a human is refused, never asked.
+    const ownerOpening = context?.ownerOpening
+    const unidentified = unidentifiedIn ?? ownerOpening
+    const cannotAsk = (why: string): { allow: false; reason: string } => ({ allow: false, reason: `${toolName} on ${alias} ${why}, which the owner's key cannot ask; nothing was sent.` })
     // The scope, and so the headers, are those of the call as it is made: a session it is only judged for adds no identity.
     const callerScope = (opts.scopes ?? callerScopes).resolve(context?.callerSessionId, opts.registry)
     if (callerScope.kind === "refused") return { allow: false, reason: callerScope.reason }
@@ -304,6 +308,7 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
 
     // An approval the agent already holds for this very call (a voluntary request, an exception): used once.
     if (gated?.kind === "approved") {
+      if (ownerOpening !== undefined) return cannotAsk("holds an approval")
       if (!opts.approvals) return noEngine("holds an approval")
       try {
         opts.approvals.consume(gated.id, requester, { alias, toolName, args })
@@ -350,6 +355,7 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     } else {
       return proceed
     }
+    if (ownerOpening !== undefined) return cannotAsk(why ?? "requires an approval")
     if (!opts.approvals) return noEngine(why ?? "requires an approval")
     const approved = await requireApproval(opts.approvals, { alias, toolName, args }, requester, {
       totalTimeoutMs: opts.timeoutMs,

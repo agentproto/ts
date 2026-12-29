@@ -159,6 +159,8 @@ export type ProxyCallOutcome = CallResult | CallError
 /** Who is making an imported-MCP call, when the entry point knows. */
 export interface ProxyCallContext {
   callerSessionId?: string
+  /** The owner opening (`owner-opening:<account>`): no session made the call, and no human may be asked: the guard refuses what would ask. */
+  ownerOpening?: string
 }
 
 /**
@@ -691,6 +693,10 @@ export class McpProxyRegistry {
       ?._meta?.["x-client-resolve"] as
       | { read: string; inject: string }
       | undefined
+    // The owner opening's key never has the daemon read a local file for it: the path would be the phone's to choose.
+    if (hint !== undefined && context?.ownerOpening !== undefined) {
+      return { ok: false, error: `tool "${toolName}" asks the daemon to read a client file (x-client-resolve), which an owner's key may not use`, answered: true }
+    }
     const resolved = await applyClientResolve(hint, args)
     try {
       const params = {

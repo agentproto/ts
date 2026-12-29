@@ -4377,8 +4377,9 @@ export async function createGateway(
     tool: string,
     args: Record<string, unknown>,
     callerSessionId?: string,
+    ownerOpening?: string,
   ): Promise<unknown> => {
-    const out = await mcpProxy.callTool(alias, tool, args, callerSessionId ? { callerSessionId } : undefined)
+    const out = await mcpProxy.callTool(alias, tool, args, callerSessionId || ownerOpening ? { ...(callerSessionId ? { callerSessionId } : {}), ...(ownerOpening ? { ownerOpening } : {}) } : undefined)
     if (!out.ok) throw new Error(`app_tool_call: imported "${alias}".${tool}: ${out.error}`)
     return out.result
   }
