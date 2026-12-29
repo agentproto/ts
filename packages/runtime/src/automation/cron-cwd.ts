@@ -26,10 +26,10 @@ export function resolveStoredCronCommandCwd(
   workspace: string,
   input: string | undefined,
 ): { cwd: string; outside: boolean } {
-  try {
+  // Only a folder that is outside the workspace by its own path is let through.
+  // A path inside the workspace is always checked in full, symlinks included.
+  if (!isCronCwdLexicallyOutside(workspace, input)) {
     return { cwd: resolveCronCommandCwd(workspace, input), outside: false }
-  } catch (err) {
-    if (!/cwd escapes the workspace/.test(err instanceof Error ? err.message : "")) throw err
   }
   const cwd = isAbsolute(input ?? "") ? normalize(input as string) : normalize(join(workspace, input ?? ""))
   try {
@@ -40,8 +40,21 @@ export function resolveStoredCronCommandCwd(
   return { cwd, outside: true }
 }
 
-/** True when a command cwd would be refused as a new setting (outside the workspace). */
+/**
+ * True when a command cwd is outside the workspace, by its path or through a
+ * symlink (what create and update refuse as a new setting).
+ */
 export function isCronCwdOutsideWorkspace(workspace: string, input: string | undefined): boolean {
+  try {
+    resolveCronCommandCwd(workspace, input)
+    return false
+  } catch (err) {
+    return err instanceof Error && /cwd escapes the workspace/.test(err.message)
+  }
+}
+
+/** True when the path itself (before any symlink) is outside the workspace. */
+export function isCronCwdLexicallyOutside(workspace: string, input: string | undefined): boolean {
   try {
     makeCwdAnchor(workspace)(input)
     return false

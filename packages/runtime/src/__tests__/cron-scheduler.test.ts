@@ -12,7 +12,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { join } from "node:path"
-import { chmodSync, statSync, mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs"
+import { chmodSync, statSync, mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import {
   createCronScheduler,
@@ -125,8 +125,39 @@ describe("CronScheduler", () => {
       // Pausing or renaming still works; a new outside cwd is still refused.
       await expect(scheduler.update(job.id, { label: "renamed" })).resolves.toMatchObject({ label: "renamed" })
       await expect(
+        scheduler.update(job.id, { action: { kind: "command", args: ["again"] } }),
+      ).resolves.toMatchObject({ action: { args: ["again"], cwd: outside } })
+      await expect(
         scheduler.update(job.id, { action: { kind: "command", command: "echo", cwd: tmpdir() } }),
       ).rejects.toThrow(/cwd escapes/)
+    } finally {
+      warn.mockRestore()
+      scheduler.shutdown()
+    }
+  })
+
+  it("boots with a persisted job that has no action, and refuses a link that leads out of the workspace", async () => {
+    const workspace = makeTmpWorkspace()
+    const outside = mkdtempSync(join(tmpdir(), "cron-outside-"))
+    tmpDirs.push(workspace, outside)
+    allow(workspace, ["echo"])
+    symlinkSync(outside, join(workspace, "link"))
+    const persistPath = join(workspace, "cron-jobs.json")
+    const deps = makeDeps(workspace)
+    const first = createCronScheduler({ ...deps, workspace, persistPath })
+    const job = await first.create({ schedule: "0 0 1 1 *", action: { kind: "command", command: "echo" } })
+    first.shutdown()
+    const stored = JSON.parse(readFileSync(persistPath, "utf8")) as { action?: unknown }[]
+    stored[0]!.action = { kind: "command", command: "echo", cwd: "link" }
+    stored.push({ id: "cron_broken", schedule: "0 0 1 1 *", active: true, recurring: true, createdAt: "2026-01-01T00:00:00.000Z" } as never)
+    writeFileSync(persistPath, JSON.stringify(stored))
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const scheduler = createCronScheduler({ ...deps, workspace, persistPath })
+    try {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("through a link"))
+      const { result } = await scheduler.run(job.id)
+      expect(result?.ok).toBe(false)
+      expect(result?.summary).toMatch(/cwd escapes/)
     } finally {
       warn.mockRestore()
       scheduler.shutdown()
@@ -157,7 +188,8 @@ describe("CronScheduler", () => {
         action: { kind: "command", command: "ls", args: ["/nonexistent-path-for-test"] },
       })
       await scheduler.run(told.id)
-      expect(events[1]).not.toHaveProperty("unaddressed")
+      // A session that does not exist is nobody either.
+      expect(events[1]).toMatchObject({ jobId: told.id, unaddressed: true })
     } finally {
       scheduler.shutdown()
     }

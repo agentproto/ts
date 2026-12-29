@@ -8,6 +8,7 @@
 import { createSessionMessage } from "../messaging/session-message.js"
 import type { SessionsRegistry } from "../sessions/contract.js"
 import type { CronJob } from "./cron-scheduler.js"
+import { isLiveSession } from "../orchestration/lineage-handover.js"
 
 /** `notifyTo`: a session id, or `label:<label>` (resolved at send time to the
  *  live session carrying that label). */
@@ -75,7 +76,10 @@ export function createCronNotices(deps: CronNoticeDeps): {
     } catch {
       /* oversized data / bad message: best effort */
     }
-    return true
+    // Sent either way (a resumed session still finds it), but only a live
+    // addressee counts as having heard it.
+    const desc = deps.registry.get(to)
+    return desc !== undefined && isLiveSession(desc)
   }
 
   return {
@@ -92,7 +96,7 @@ export function createCronNotices(deps: CronNoticeDeps): {
      * creator that a run failed (called once per run, so after the last retry).
      * Without it a failing job is only visible in `cron_list` and the
      * `cron:failed` event. Returns `false` when the job asked to be told and
-     * nobody could be (no `notifyTo`, owner or creator session), so the caller
+     * nobody live could be (no `notifyTo`, owner or creator session, or an ended one), so the caller
      * can hand the failure to the operator channel; `true` otherwise.
      */
     notifyRunFailure: (job, error) => {

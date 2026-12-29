@@ -55,7 +55,7 @@ const RETRY_DESCRIBE =
   "Re-run a failed `tool` or `command` action in the same run: up to `attempts` more times (1-5), waiting `delayMs` before each. Recorded once, with the last attempt's outcome, so a transient failure that a retry clears does not count toward `maxConsecutiveFailures`. Ignored for `agent` and `prompt-session` actions."
 
 const NOTIFY_TO_DESCRIBE =
-  "Who is told when a run fails (`notify: \"onFailure\"`, `tool` jobs) or the job auto-pauses, before its owner or creator: a session id, or `label:<label>` resolved at send time to the live session carrying that label."
+  "Who is told when a run fails (`notify: \"onFailure\"`, `tool` and `command` jobs) or the job auto-pauses, before its owner or creator: a session id, or `label:<label>` resolved at send time to the live session carrying that label."
 
 const CRON_RUN_WAIT_MS = 45_000
 
@@ -136,7 +136,7 @@ export function registerCronTools(
         "'tool' calls a registered daemon MCP tool in-process (cron_* refused).",
       ),
       notify: z.enum(["always", "onFailure"]).optional().describe(
-        "How loudly a successful `kind:\"command\"` run is heard by followers. On a `kind:\"tool\"` job, `onFailure` tells the owner or creator session when a run fails, after its last retry. " +
+        "How loudly a successful `kind:\"command\"` run is heard by followers. On a `kind:\"tool\"` or `kind:\"command\"` job, `onFailure` tells the owner or creator session when a run fails, after its last retry; with nobody to tell, the failure goes to the global notify URL. " +
           "`always` (default) wakes them; `onFailure` lands the success in the inbox as fyi and only " +
           "a non-zero exit wakes them.",
       ),
