@@ -60,6 +60,39 @@ export interface AppLinkSessionAuth {
   claims: Record<string, string>
 }
 
+/**
+ * A session token issued through the owner opening carries `ownerKeyRef` (the sha256 of the owner key that issued it). It is honoured only
+ * while a host that registered a check says that key still lives and its access is still allowed; with no host that knows the reference
+ * (for instance after a restart, which forgets every key) it is refused. Synchronous: the gates cannot wait.
+ */
+export interface OwnerKeyRefCheck {
+  /** Synchronous: the key still lives (its access re-read in the background at most every 5 s). */
+  live(ref: string): boolean
+  /** Re-reads the access now and waits for the answer; `live` then reflects it. */
+  settle(ref: string): Promise<void>
+}
+const ownerKeyRefChecks = new Set<OwnerKeyRefCheck>()
+export function registerOwnerKeyRefCheck(check: OwnerKeyRefCheck): () => void {
+  ownerKeyRefChecks.add(check)
+  return () => {
+    ownerKeyRefChecks.delete(check)
+  }
+}
+const ownerKeyRefLive = (ref: string): boolean => {
+  for (const check of ownerKeyRefChecks) if (check.live(ref)) return true
+  return false
+}
+
+/** Before a call is judged: a token bound to an owner key has that key's access re-read now, so a withdrawal refuses the very next call. A token with no binding costs nothing. */
+export async function settleOwnerBoundToken(req: IncomingMessage, keyPath?: string): Promise<void> {
+  const token = extractAppLinkBearer(req)
+  if (!token) return
+  const verified = verifyAppLinkSessionToken(token, keyPath)
+  const ref = verified.ok ? verified.payload.claims.ownerKeyRef : undefined
+  if (ref === undefined) return
+  await Promise.all([...ownerKeyRefChecks].map(check => check.settle(ref)))
+}
+
 function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): AppLinkSessionAuth | undefined {
   const token = extractAppLinkBearer(req)
   if (!token) return undefined
@@ -67,13 +100,19 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): 
   if (!verified.ok) return undefined
   const { appId, claims } = verified.payload
   const sessionId = claims.sessionId
-  const { authIp: _authIp, authUaHash: _authUaHash, ...scopeClaims } = claims
+  if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef)) return undefined
+  const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef: _ownerKeyRef, ...scopeClaims } = claims
   return {
     appId,
     ...(sessionId ? { sessionId } : {}),
     claims: scopeClaims,
     ...(claims.telegramUserId ? { telegramUserId: claims.telegramUserId } : {}),
   }
+}
+
+/** True when the request still presents a valid link-session token, read again now: for a stream that was admitted earlier and must end when the token expires or the key that issued it is withdrawn. */
+export function appLinkSessionStillValid(req: IncomingMessage, keyPath?: string): boolean {
+  return resolveSessionAuth(req, keyPath) !== undefined
 }
 
 /** Whether the request presents a valid link-session token at all, on any

@@ -148,7 +148,9 @@ function decode(token: string, key: Buffer, wantKind: "link" | "session"): Verif
 /** Claim names the daemon owns on a link token: a caller of `app_link_mint`
  *  can never set them through the generic `claims` map. `authIp` and
  *  `authUaHash` are the audit claims `authorizeAppLink` stamps on the
- *  session token. */
+ *  session token. `ownerKeyRef` binds a session token to the owner key that
+ *  issued it (the owner opening's session link): the gate asks the host
+ *  whether that key still lives on every use. */
 export const RESERVED_LINK_CLAIM_NAMES: readonly string[] = Object.freeze([
   "telegramUserId",
   "botAlias",
@@ -158,6 +160,7 @@ export const RESERVED_LINK_CLAIM_NAMES: readonly string[] = Object.freeze([
   "appId",
   "authIp",
   "authUaHash",
+  "ownerKeyRef",
 ])
 
 const LINK_CLAIM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,31}$/

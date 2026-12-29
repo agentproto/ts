@@ -5,6 +5,7 @@
  *   GET  /apps/<appId>/open/telegram[/<page>]   the entry page. Public: it carries no secret and does not expire.
  *   POST /apps/<appId>/open/telegram/exchange   { initData } -> { code }
  *   POST /apps/<appId>/open/telegram/key        { code }     -> { key }
+ *   POST /apps/@agentproto/session-chat/open/telegram/session-link   { sessionId } -> { token, exp }   (header: the session key; see `sessionLinkRoute`)
  *
  * These three are the only routes this feature adds to the tunnel gate's public exemptions (`ownerOpeningTunnelAllowed`). A request that
  * carries a session key never takes any other way in: the key lives in its own header and the daemon reads it nowhere else.
@@ -26,7 +27,7 @@ import { resolveInstalledAppId } from "@agentproto/apps"
 import { resolvePublicBase } from "../../public-origins.js"
 import type { IsolationInput } from "../edge.js"
 import { readBoundedJson } from "../http-request-body.js"
-import { isSameOriginRequest } from "../../apps/link-gate.js"
+import { isSameOriginRequest, registerOwnerKeyRefCheck } from "../../apps/link-gate.js"
 import type { AppRegistry } from "../../apps/registry.js"
 import type { AppToolCallDeps } from "../../apps/tools.js"
 import { runOwnerCall } from "./owner-call.js"
@@ -44,6 +45,9 @@ export interface OwnerOpeningHost {
   /** What a page call runs with: the call a key opens goes through the same dispatch, with every way of naming a caller removed. */
   appToolCallDeps?: AppToolCallDeps
   ownerOpening?: Omit<OwnerOpeningDeps, "registry" | "isolation">
+  /** The session records: only used to tell an agent session from the other kinds when a session link is asked for. */
+  sessions?: { get(id: string): { kind?: string } | undefined }
+  appLinkKeyPath?: string
 }
 
 const services = new WeakMap<object, OwnerOpening>()
@@ -52,8 +56,17 @@ export function ownerOpeningFor(host: OwnerOpeningHost): OwnerOpening | undefine
   if (!host.appRegistry) return undefined
   let svc = services.get(host)
   if (!svc) {
-    svc = createOwnerOpening({ ...host.ownerOpening, registry: host.appRegistry, isolation: () => host.appIsolation })
+    const created = createOwnerOpening({
+      ...(host.sessions ? { sessions: host.sessions } : {}),
+      ...(host.appLinkKeyPath ? { linkKeyPath: host.appLinkKeyPath } : {}),
+      ...host.ownerOpening,
+      registry: host.appRegistry,
+      isolation: () => host.appIsolation,
+    })
+    svc = created
     services.set(host, svc)
+    // The link gate asks this service, on every use, whether the key a session link is bound to still lives.
+    registerOwnerKeyRefCheck({ live: ref => created.linkRefLive(ref), settle: ref => created.linkRefSettle(ref) })
   }
   return svc
 }
@@ -114,6 +127,7 @@ export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMe
   const route = svc ? matchOwnerOpenRoute(req.method ?? "GET", path) : undefined
   if (!svc || !route) return false
   if (route.kind === "page") return pageRoute(svc, req, res, route.appId, route.rest, req.method === "HEAD", host.appRegistry)
+  if (route.kind === "session-link") return sessionLinkRoute(svc, req, res, route.appId)
   return route.kind === "exchange" ? exchangeRoute(svc, req, res, route.appId) : keyRoute(svc, req, res, route.appId)
 }
 
@@ -288,6 +302,31 @@ async function keyRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResp
   const out = await svc.redeem(gate.body.code, appId, ipOf(req))
   if (!out.ok) return refused(svc, req, res, out.error === "code_invalid" ? 401 : 403, { ok: false, error: out.error }, appId)
   return json(res, 200, { ok: true, key: out.key, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
+}
+
+const SESSION_LINK_STATUS = new Set([401, 403, 404, 429, 503])
+
+/**
+ * `POST /apps/@agentproto/session-chat/open/telegram/session-link`: a live key of the session app, in its own header, for the link-session
+ * token of one agent session (`issueSessionLink`). Same origin, JSON and rate limit as the other POSTs; the body carries `sessionId` and nothing
+ * else is read from it (app, account and duration come from the host). Never the key of another app. The answer carries the token and its
+ * expiry; the key is never echoed. A refusal is charged to the same budget as the other refusals.
+ */
+async function sessionLinkRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
+  const gate = await postGate(svc, req, res, "session_link", appId)
+  if (!gate.ok) return true
+  const key = req.headers[OWNER_KEY_HEADER]
+  if (typeof key !== "string") {
+    svc.audit({ ok: false, route: "session_link", appId, reason: "owner_key_expired", ip: ipOf(req) })
+    return refused(svc, req, res, 401, { ok: false, error: "owner_key_expired" }, appId)
+  }
+  const out = await svc.issueSessionLink(key, appId, gate.body.sessionId, ipOf(req))
+  if (!out.ok) {
+    const status = SESSION_LINK_STATUS.has(out.status) ? out.status : 403
+    if (status === 429) return json(res, 429, { ok: false, error: out.error }, { "retry-after": "60" })
+    return refused(svc, req, res, status, { ok: false, error: out.error }, appId)
+  }
+  return json(res, 200, { ok: true, token: out.token, exp: out.exp, sessionId: out.sessionId })
 }
 
 /**

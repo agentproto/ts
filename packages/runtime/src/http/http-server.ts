@@ -130,6 +130,8 @@ import { createReconnectLogGate } from "../reconnect-log-gate.js"
 import {
   appLinkApprovalRequest,
   appLinkSessionReadAuth,
+  appLinkSessionStillValid,
+  settleOwnerBoundToken,
   appLinkToolCallAuth,
   appLinkTunnelBypass,
   SESSION_READ_RE,
@@ -3092,6 +3094,21 @@ export async function startHttpServer(
               return
             }
           }
+          // A stream opened with a link-session token ends when that token expires or the owner key it is bound to is withdrawn (re-read every 10 s).
+          if (req.method === "GET" && /\/events\/stream$/.test(path) && appLinkSessionReadAuth(req, path, "GET", opts.appLinkKeyPath) !== undefined) {
+            const watch = setInterval(() => {
+              if (!appLinkSessionStillValid(req, opts.appLinkKeyPath)) {
+                clearInterval(watch)
+                try {
+                  res.end()
+                } catch {
+                  // already closed
+                }
+              }
+            }, 10_000)
+            watch.unref?.()
+            res.once("close", () => clearInterval(watch))
+          }
           const handled = await handleSessions(
             req,
             res,
@@ -5279,6 +5296,7 @@ export async function startHttpServer(
             // trust boundary. `dispatchAllowlistedAppTool`'s scoped mode
             // (app-tools.ts) is the actual enforcement; a bypass here only
             // decides whether the request reaches it at all.
+            await settleOwnerBoundToken(req, opts.appLinkKeyPath)
             const linkAuth = appLinkToolCallAuth(req, requestedAppId, opts.appLinkKeyPath)
             // A paired device (device-access.ts): limited to the apps of its
             // grant and, like the app's own local UI, to `ui.tools`.
