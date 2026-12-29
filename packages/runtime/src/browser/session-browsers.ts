@@ -1406,3 +1406,18 @@ export async function handleSessionBrowsersRoute(
   }
   return false
 }
+
+/**
+ * The tab `live.mjpeg?browser=<id of /browsers>` asks to start on, or
+ * undefined. An absent, unknown, closed or malformed id is not an error: the
+ * live relay then makes its usual pick.
+ */
+export async function preferredLiveTab(
+  req: IncomingMessage,
+  reader: Pick<SessionBrowsersReader, "resolveOpenTab">,
+  sessionId: string,
+): Promise<{ targetId: string; instance?: string } | undefined> {
+  const browserParam = new URL(req.url ?? "/", "http://localhost").searchParams.get("browser")
+  if (!browserParam) return undefined
+  return reader.resolveOpenTab(sessionId, browserParam).catch(() => undefined)
+}

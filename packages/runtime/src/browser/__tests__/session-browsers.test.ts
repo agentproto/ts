@@ -17,8 +17,7 @@ import {
   parseBrowsersQuery,
   serveSessionBrowserThumbnail,
   type SessionBrowsersReaderOptions,
-  type SessionBrowsersPage,
-} from "../session-browsers.js"
+  type SessionBrowsersPage, preferredLiveTab } from "../session-browsers.js"
 import { createSessionScreencastReader } from "../session-screencast.js"
 import { createBrowserTabHistory } from "../browser-tab-history.js"
 import { startHttpServer, type RuntimeHttpServerOptions } from "../../http/http-server.js"
@@ -1386,5 +1385,29 @@ describe("session browser routes", () => {
         expect(await res.json()).toMatchObject({ error: "no_frame" })
       },
     )
+  })
+})
+
+describe("preferredLiveTab", () => {
+  const reqOf = (url: string) => ({ url }) as IncomingMessage
+  const tab = { targetId: "T1", instance: "chrome" }
+  const reader = (resolve: (id: string) => Promise<typeof tab | undefined>) => ({ resolveOpenTab: async (_s: string, id: string) => resolve(id) })
+
+  it("resolves ?browser= to the open tab", async () => {
+    expect(await preferredLiveTab(reqOf("/sessions/s1/live.mjpeg?browser=b1"), reader(async () => tab), "s1")).toEqual(tab)
+  })
+
+  it("has no preference without the parameter, for an empty one, or when the id is unknown", async () => {
+    const r = reader(async () => undefined)
+    expect(await preferredLiveTab(reqOf("/sessions/s1/live.mjpeg"), r, "s1")).toBeUndefined()
+    expect(await preferredLiveTab(reqOf("/sessions/s1/live.mjpeg?browser="), r, "s1")).toBeUndefined()
+    expect(await preferredLiveTab(reqOf("/sessions/s1/live.mjpeg?browser=zzz"), r, "s1")).toBeUndefined()
+  })
+
+  it("never fails the live request when the lookup throws", async () => {
+    const r = reader(async () => {
+      throw new Error("bureau down")
+    })
+    expect(await preferredLiveTab(reqOf("/sessions/s1/live.mjpeg?browser=b1"), r, "s1")).toBeUndefined()
   })
 })
