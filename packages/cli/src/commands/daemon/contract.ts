@@ -179,7 +179,7 @@ export async function collectDaemonStatus(deps: StatusDeps): Promise<DaemonStatu
   ])
   // A wildcard bind is not an address a browser can open.
   const host = cfg.bind === "0.0.0.0" || cfg.bind === "::" ? "127.0.0.1" : cfg.bind
-  const url = `http://${host}:${cfg.port}`
+  const url = `http://${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${cfg.port}`
   const livePid = [service.managerPid, runtimePid].find(p => typeof p === "number" && deps.isAlive(p)) ?? null
   let state: DaemonState
   if (health) state = "running"

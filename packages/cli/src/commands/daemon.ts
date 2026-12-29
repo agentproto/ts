@@ -169,13 +169,18 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
   // The stop-on-purpose marker: the Windows supervisor manages its own copy
   // inside runWin*; here the other platforms. `stop` writes it, the verbs
   // that launch the daemon clear it.
-  if (!win && sub === "stop") await writeStopMarker()
+  if (!win && (sub === "stop" || sub === "uninstall")) await writeStopMarker()
   if (!win && (sub === "start" || sub === "restart" || (sub === "install" && !rest.includes("--dry-run")))) {
     await clearStopMarker()
   }
   switch (sub) {
     case "install": {
-      const code = win ? await runWinInstall(rest) : linux ? await runLinuxInstall(rest) : await runInstall(rest)
+      // macOS: bootstrap refuses a job disabled by `autostart off`; lift it for the call.
+      const code = win
+        ? await runWinInstall(rest)
+        : linux
+          ? await runLinuxInstall(rest)
+          : await withLaunchdAutostartLifted(() => runInstall(rest))
       if (code === 0 && !rest.includes("--dry-run")) await writeCliJson()
       return code
     }

@@ -6,6 +6,7 @@
 
 import { promises as fs } from "node:fs"
 import { homedir, platform as osPlatform } from "node:os"
+import { readDaemonRegistry } from "@agentproto/runtime"
 import { loadConfig } from "@agentproto/runtime/config"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { isPidAlive } from "../_daemon-helpers.js"
@@ -14,7 +15,6 @@ import { controlCenterAppId } from "../../onboarding/steps/first-run.js"
 import { fetchHealth, launchctl, launchdPlistPath, parseLaunchdJobPid, LAUNCHD_LABEL } from "../daemon.js"
 import {
   detectLinuxDaemonMode,
-  execCommand,
   linuxPidfilePath,
   readPidfile,
   SYSTEMD_UNIT_NAME,
@@ -77,16 +77,18 @@ export async function runDaemonAutostart(args: readonly string[]): Promise<numbe
   return runAutostart(args, backend)
 }
 
+async function daemonEndpoint(): Promise<{ port: number; bind: string }> {
+  const cfg = await loadConfig()
+  return { port: cfg.daemon?.port ?? 18790, bind: cfg.daemon?.bind ?? "127.0.0.1" }
+}
+
 /** `daemon status --json`: always exit 0 once the document is printed; the state is in the document. */
 export async function runDaemonStatusJson(): Promise<number> {
   const backend = realBackend()
   const platform = osPlatform()
   const doc: DaemonStatusDocument = await collectDaemonStatus({
     platform,
-    config: async () => {
-      const cfg = await loadConfig()
-      return { port: cfg.daemon?.port ?? 18790, bind: cfg.daemon?.bind ?? "127.0.0.1" }
-    },
+    config: daemonEndpoint,
     health: async () => {
       const h = await fetchHealth()
       return h ? { version: h.version, pid: h.pid } : null
@@ -95,7 +97,13 @@ export async function runDaemonStatusJson(): Promise<number> {
       backend
         ? backend.probe()
         : { manager: "none", installed: false, managerPid: null, autostart: null },
-    runtimePid: () => readHomeRuntimePid(homedir()),
+    runtimePid: async () => {
+      // The central registry (`<home>/daemons/<port>.json`) holds the pid of a
+      // daemon whatever its workspace; `runtime.json` sits in the workspace.
+      const { port } = await daemonEndpoint()
+      const entry = (await readDaemonRegistry().catch(() => [])).find(e => e.meta.port === port)
+      return typeof entry?.meta.pid === "number" ? entry.meta.pid : readHomeRuntimePid(homedir())
+    },
     isAlive: pid => {
       try {
         process.kill(pid, 0)

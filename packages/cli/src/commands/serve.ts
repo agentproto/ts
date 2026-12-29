@@ -249,10 +249,6 @@ export async function runServe(args: readonly string[]): Promise<number> {
   dropDesktopCommandGuardEnv()
   const nodeRefusal = guardDaemonNode()
   if (nodeRefusal !== null) return nodeRefusal
-  // A daemon that boots is not "stopped on purpose" any more, and a GUI shell
-  // finds this CLI through `cli.json`: both best effort.
-  await clearStopMarker()
-  await writeCliJson()
   // Install the process-level crash guard as early as possible. An uncaught
   // exception logs its stack; the known-benign best-effort socket-option
   // failures (undici calling an unsupported setTypeOfService) keep the daemon
@@ -341,6 +337,13 @@ export async function runServe(args: readonly string[]): Promise<number> {
       `agentproto serve: using profile "${profileName}"\n`
     )
   }
+
+  // Arguments, config and profile are valid: this serve is going to run. A
+  // daemon that boots is not "stopped on purpose" any more, and a GUI shell
+  // finds this CLI through `cli.json` (both best effort). A serve that failed
+  // above never gets here, so it cannot erase the user's stop.
+  await clearStopMarker()
+  await writeCliJson()
 
   const discovery = createIsolatedDiscovery()
   const cfgDaemon = { ...(cfg.daemon ?? {}), ...(profile?.daemon ?? {}) }

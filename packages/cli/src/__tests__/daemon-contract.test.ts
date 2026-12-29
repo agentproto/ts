@@ -116,6 +116,12 @@ describe("collectDaemonStatus", () => {
     expect(doc.uiUrl).toBe("http://127.0.0.1:1/apps/@agentproto/session-chat/ui/")
   })
 
+  it("brackets an IPv6 bind in the address", async () => {
+    const doc = await collectDaemonStatus(deps({ config: async () => ({ port: 5, bind: "::1" }), health: async () => ({ pid: 1 }) }))
+    expect(doc.url).toBe("http://[::1]:5")
+    expect(doc.uiUrl).toBe("http://[::1]:5/apps/@agentproto/session-chat/ui/")
+  })
+
   it("unresponsive: a live process and a silent /health is not 'stopped'", async () => {
     const doc = await collectDaemonStatus(
       deps({ probeService: async () => service({ managerPid: 77 }), isAlive: pid => pid === 77 }),
