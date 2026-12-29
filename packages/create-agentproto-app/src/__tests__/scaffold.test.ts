@@ -393,3 +393,40 @@ describe("scaffoldApp with --template book", () => {
     expect(content).toContain("agentproto app install .")
   })
 })
+
+describe("the scaffolded app on a machine with only a ChatGPT or Claude login", () => {
+  it.each(["react-ts", "vanilla", "book", "trame"] as const)("%s leaves the harness and model to the machine", async (template) => {
+    const { readdir } = await import("node:fs/promises")
+    const root = await mktmp()
+    const target = join(root, "app")
+    expect((await scaffoldApp({ targetDir: target, template })).ok).toBe(true)
+    const agentsDir = join(target, ".agentproto", "agents")
+    for (const agent of await readdir(agentsDir)) {
+      const md = await readFile(join(agentsDir, agent, "AGENT.md"), "utf8")
+      expect(md).toMatch(/^model: auto$/m)
+      expect(md).not.toMatch(/claude/i)
+    }
+  })
+
+  it("react-ts ships a button that starts the agent and shows its reply", async () => {
+    const root = await mktmp()
+    const target = join(root, "app")
+    expect((await scaffoldApp({ targetDir: target, id: "my-app" })).ok).toBe(true)
+    const dashboard = await readFile(join(target, "ui", "src", "routes", "dashboard.tsx"), "utf8")
+    expect(dashboard).toContain('useMcpToolMutation<unknown, Record<string, unknown>>("app_run")')
+    expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt })')
+    expect(dashboard).toContain('"agent_output"')
+    const appMd = await readFile(join(target, ".agentproto", "APP.md"), "utf8")
+    expect(appMd).toMatch(/- app_run\n/)
+    expect(appMd).toMatch(/- agent_output\n/)
+  })
+
+  it("react-ts lets pnpm run esbuild's install script", async () => {
+    const root = await mktmp()
+    const target = join(root, "app")
+    expect((await scaffoldApp({ targetDir: target })).ok).toBe(true)
+    const ws = await readFile(join(target, "pnpm-workspace.yaml"), "utf8")
+    expect(ws).toContain("onlyBuiltDependencies:\n  - esbuild")
+    expect(ws).toContain("allowBuilds:\n  esbuild: true")
+  })
+})

@@ -5,7 +5,7 @@ description: >-
   The one agent __APP_NAME__ ships — replace this with the agent's real
   job: what it reads, what it produces, and any constraints specific to
   this app.
-model: anthropic/claude-sonnet-5
+model: auto
 tools:
   - list_dir
   - read_file

@@ -5,7 +5,8 @@
  */
 
 import { parseArgs } from "node:util"
-import { relative } from "node:path"
+import { delimiter, join, relative } from "node:path"
+import { existsSync } from "node:fs"
 
 import { scaffoldApp } from "./scaffold.js"
 
@@ -39,6 +40,21 @@ Scaffolds a .agentproto/ shell (APP.md, one agent, one workflow); the default
 template adds a Vite + TanStack Router + TanStack Query ui/ project. The next
 steps use the \`agentproto\` command; if you do not have it yet:
   npm i -g @agentproto/cli`
+
+/** True when `pnpm` is a command on this machine's PATH. */
+function pnpmOnPath(env: NodeJS.ProcessEnv = process.env): boolean {
+  const names = process.platform === "win32" ? ["pnpm.cmd", "pnpm.exe", "pnpm"] : ["pnpm"]
+  return (env["PATH"] ?? "").split(delimiter).some((dir) => dir !== "" && names.some((n) => existsSync(join(dir, n))))
+}
+
+/**
+ * The install command the next steps show for the `react-ts` template: pnpm
+ * when it is installed, otherwise plain npm in `ui/` (a machine with only Node
+ * has no pnpm, and `agentproto app build` follows the lockfile npm leaves).
+ */
+export function installCommand(hasPnpm: boolean): string {
+  return hasPnpm ? "pnpm install" : "npm install --prefix ui"
+}
 
 /** `create-agentproto-app <dir> [--id ...] [--name ...] [--template ...] [--json]`. */
 export async function runCreateApp(argv: readonly string[]): Promise<number> {
@@ -101,13 +117,17 @@ export async function runCreateApp(argv: readonly string[]): Promise<number> {
   const cdLine = `  cd ${rel.length > 0 ? rel : "."}\n`
   const steps =
     result.template === "react-ts"
-      ? ["pnpm install", "agentproto app dev ."]
+      ? [installCommand(pnpmOnPath()), "agentproto app dev ."]
       : result.template === "trame"
         ? ["node scripts/verify.mjs", "agentproto app serve ."]
         : ["agentproto app serve ."]
   const nextSteps =
     `Next steps:\n${cdLine}${steps.map((l) => `  ${l}\n`).join("")}\n` +
-    "The agentproto command comes from the CLI: npm i -g @agentproto/cli\n"
+    "The agentproto command comes from the CLI: npm i -g @agentproto/cli\n" +
+    (result.template === "react-ts"
+      ? "The \"Ask the agent\" button runs the coding agent signed in on this machine (Codex or Claude Code), on its subscription:\n" +
+        "start the daemon with `agentproto serve` and sign in with `codex login` or `claude`.\n"
+      : "")
   process.stdout.write(
     `agentproto: scaffolded ${result.name} (${result.id}) -> ${result.appDir}\n` +
       `  ${result.fileCount} file(s) written from template '${result.template}'.\n\n` +
