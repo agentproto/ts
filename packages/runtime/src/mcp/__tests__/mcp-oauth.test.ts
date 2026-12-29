@@ -602,7 +602,10 @@ describe("generic OAuth for imported MCPs", () => {
     })
     const res = await callbackResponse!
     expect(res.status).toBe(200)
-    expect(await res.text()).toContain("authorization received")
+    expect(res.headers.get("cache-control")).toBe("no-store")
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'")
+    expect(await res.text()).toContain("Authorization complete")
   })
 
   it("shows a clear error page (and no 'received') when the code exchange is refused", async () => {
@@ -627,9 +630,9 @@ describe("generic OAuth for imported MCPs", () => {
     const res = await callbackResponse!
     expect(res.status).toBe(400)
     const html = await res.text()
-    expect(html).toContain("authorization failed")
+    expect(html).toContain("Authorization failed")
     expect(html).toContain("invalid_client")
-    expect(html).not.toContain("authorization received")
+    expect(html).not.toContain("Authorization complete")
   })
 
   it("accepts only one callback on the loopback URL (single-use)", async () => {
@@ -649,7 +652,7 @@ describe("generic OAuth for imported MCPs", () => {
     const first = await firstResponse!
     const second = await secondResponse!
     expect(first.status).toBe(200)
-    expect(await first.text()).toContain("authorization received")
+    expect(await first.text()).toContain("Authorization complete")
     expect(second.status).toBe(410)
     expect(await second.text()).toContain("already used")
   })
