@@ -162,7 +162,7 @@ describe("resolveDriver — Phase 4 pin override", () => {
     if (r.ok) expect(r.provider.id).toBe("prov-b")
   })
 
-  it("fails with pinned_provider_unavailable when pin doesn't survive earlier phases", () => {
+  it("fails with pinned_provider_unavailable naming the driver and why it was rejected", () => {
     const piiTool = defineTool({
       id: "pii",
       description: "PII redact.",
@@ -184,7 +184,133 @@ describe("resolveDriver — Phase 4 pin override", () => {
       context: { pinnedProvider: "blocked" },
     })
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.error.code).toBe("pinned_provider_unavailable")
+    if (!r.ok) {
+      expect(r.error.code).toBe("pinned_provider_unavailable")
+      expect(r.error.message).toContain("blocked")
+      expect(r.error.message).toContain("phase 1")
+      expect(r.error.message).toContain("kind_forbidden_by_contract")
+      expect(r.error.rejected).toEqual([
+        { providerId: "blocked", phase: 1, reason: "kind_forbidden_by_contract" },
+      ])
+    }
+  })
+
+  it("fails with pinned_provider_unavailable naming a driver not among the candidates", () => {
+    const r = resolveDriver({
+      tool,
+      candidates: [p({ id: "prov-a" })],
+      context: { pinnedProvider: "missing" },
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error.code).toBe("pinned_provider_unavailable")
+      expect(r.error.message).toContain("missing")
+      expect(r.error.message).toContain("not among the candidate drivers")
+      expect(r.error.rejected).toEqual([])
+    }
+  })
+})
+
+describe("resolveDriver — failure messages and unchanged codes", () => {
+  it("snapshots the error codes of every failure path", () => {
+    const noCandidates = resolveDriver({ tool, candidates: [], context: {} })
+    const notImplemented = resolveDriver({
+      tool,
+      candidates: [
+        p({
+          id: "no-match",
+          implements: [{ tool: "./tools/other/TOOL.md", version: "^1" }],
+          execute: { other: async () => undefined },
+        }),
+      ],
+      context: {},
+    })
+    const regionMismatch = resolveDriver({
+      tool,
+      candidates: [p({ id: "us", region: ["us-east-1"] })],
+      context: { regionConstraint: "EU" },
+    })
+    const policyViolation = resolveDriver({
+      tool,
+      candidates: [p({ id: "third", policyTags: ["third-party-llm"] })],
+      context: { policyForbiddenTags: ["third-party-llm"] },
+    })
+    const pinned = resolveDriver({
+      tool,
+      candidates: [p({ id: "prov-a" })],
+      context: { pinnedProvider: "missing" },
+    })
+    expect({
+      noCandidates: noCandidates.ok ? undefined : noCandidates.error.code,
+      notImplemented: notImplemented.ok ? undefined : notImplemented.error.code,
+      regionMismatch: regionMismatch.ok ? undefined : regionMismatch.error.code,
+      policyViolation: policyViolation.ok ? undefined : policyViolation.error.code,
+      pinned: pinned.ok ? undefined : pinned.error.code,
+    }).toMatchInlineSnapshot(`
+      {
+        "noCandidates": "no_route",
+        "notImplemented": "no_route",
+        "pinned": "pinned_provider_unavailable",
+        "policyViolation": "policy_violation",
+        "regionMismatch": "region_mismatch",
+      }
+    `)
+  })
+
+  it("explains no_route with the tool and each rejected driver's phase and reason", () => {
+    const r = resolveDriver({
+      tool,
+      candidates: [
+        p({
+          id: "no-match",
+          implements: [{ tool: "./tools/other/TOOL.md", version: "^1" }],
+          execute: { other: async () => undefined },
+        }),
+      ],
+      context: {},
+    })
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.error.code).toBe("no_route")
+      expect(r.error.message).toContain("image-create")
+      expect(r.error.message).toContain("no-match")
+      expect(r.error.message).toContain("phase 1")
+      expect(r.error.message).toContain("tool_not_implemented")
+      expect(r.error.rejected).toEqual([
+        { providerId: "no-match", phase: 1, reason: "tool_not_implemented" },
+      ])
+    }
+  })
+
+  it("explains policy_violation and region_mismatch with the rejected drivers", () => {
+    const policy = resolveDriver({
+      tool,
+      candidates: [p({ id: "third", policyTags: ["third-party-llm"] })],
+      context: { policyForbiddenTags: ["third-party-llm"] },
+    })
+    expect(policy.ok).toBe(false)
+    if (!policy.ok) {
+      expect(policy.error.code).toBe("policy_violation")
+      expect(policy.error.message).toContain("image-create")
+      expect(policy.error.message).toContain("third")
+      expect(policy.error.message).toContain("phase 3")
+      expect(policy.error.message).toContain("policy_tag_forbidden")
+    }
+
+    const region = resolveDriver({
+      tool,
+      candidates: [p({ id: "us", region: ["us-east-1"] })],
+      context: { regionConstraint: "EU" },
+    })
+    expect(region.ok).toBe(false)
+    if (!region.ok) {
+      expect(region.error.code).toBe("region_mismatch")
+      expect(region.error.message).toContain("EU")
+      expect(region.error.message).toContain("image-create")
+      expect(region.error.message).toContain("us")
+      expect(region.error.message).toContain("phase 3")
+      expect(region.error.message).toContain("region_mismatch:wanted=EU")
+    }
   })
 })
 
