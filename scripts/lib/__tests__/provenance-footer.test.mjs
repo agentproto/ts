@@ -37,7 +37,7 @@ describe("buildFooter", () => {
         ...baseProv,
         source: "local",
         host: "workstation",
-        cwd: "/Volumes/SSD/Code/_agentproto-worktrees/ts/local-pr-provenance-audit",
+        cwd: "/Volumes/Work/acme/_worktrees/ts/local-pr-provenance-audit",
         workspaceSlug: "ts",
       },
       authMode: "subscription",

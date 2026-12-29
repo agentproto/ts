@@ -64,7 +64,7 @@ describe("sendOutbound", () => {
 
     const result = await sendOutbound(
       "agentpush",
-      { alias: "agentpush-prod", source: "whatsapp", contactRef: "+33679942048", text: "hello" },
+      { alias: "agentpush-prod", source: "whatsapp", contactRef: "+33600000000", text: "hello" },
       { mcpProxy },
     )
 

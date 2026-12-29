@@ -42,9 +42,9 @@ agentproto remote enable
 ```
 
 ```text
-tunnel up  https://ensure-opera-satisfactory-embassy.trycloudflare.com
-  bearer   bE2C9kyQ2fgcodKsG9nY2mPRF24razhjAZSlm4RPM38  (shown once; only its hash is persisted)
-  mcp      https://ensure-opera-satisfactory-embassy.trycloudflare.com/mcp
+tunnel up  https://example.test
+  bearer   <TOKEN>  (shown once; only its hash is persisted)
+  mcp      https://example.test/mcp
 ```
 
 For a browser without service workers, opt in to the tunnel phone link:
@@ -55,10 +55,10 @@ agentproto remote enable --qr
 
 ```text
 agentproto remote enable: pairing is the recommended phone path (`agentproto pair offer --qr`); this link is readable by Cloudflare.
-tunnel up  https://ensure-opera-satisfactory-embassy.trycloudflare.com
-  bearer   bE2C9kyQ2fgcodKsG9nY2mPRF24razhjAZSlm4RPM38  (shown once; only its hash is persisted)
-  mcp      https://ensure-opera-satisfactory-embassy.trycloudflare.com/mcp
-  phone    https://ensure-opera-satisfactory-embassy.trycloudflare.com/apps/@agentproto/session-chat/ui#token=bE2C9kyQ2fgcodKsG9nY2mPRF24razhjAZSlm4RPM38
+tunnel up  https://example.test
+  bearer   <TOKEN>  (shown once; only its hash is persisted)
+  mcp      https://example.test/mcp
+  phone    https://example.test/apps/@agentproto/session-chat/ui#token=<TOKEN>
 [QR code of the phone URL]
 ```
 

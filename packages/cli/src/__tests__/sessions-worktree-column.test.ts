@@ -40,8 +40,8 @@ const inWorktree: SessionDescriptor = {
   pid: 12345,
   status: "running",
   startedAt: "2026-07-16T22:41:00.000Z",
-  cwd: "/Volumes/Code/_worktrees/ts/session-worktree-identity/packages/runtime",
-  worktreePath: "/Volumes/Code/_worktrees/ts/session-worktree-identity",
+  cwd: "/Volumes/Work/acme/_worktrees/ts/session-worktree-identity/packages/runtime",
+  worktreePath: "/Volumes/Work/acme/_worktrees/ts/session-worktree-identity",
   worktreeId: "wt_f6bbf517",
   adapterSlug: "claude-code",
 }
@@ -56,7 +56,7 @@ const inCheckout: SessionDescriptor = {
   pid: 12346,
   status: "running",
   startedAt: "2026-07-16T22:42:00.000Z",
-  cwd: "/Volumes/Code/agentproto/ts",
+  cwd: "/Volumes/Work/acme/repo",
   adapterSlug: "hermes",
 }
 
@@ -88,7 +88,7 @@ describe("agentproto sessions — WORKTREE column", () => {
     expect(out).toContain("WORKTREE")
     // The leaf name, not the full path — the path is in --json / DETAIL.
     expect(out).toContain("session-worktree-identity")
-    expect(out).not.toContain("/Volumes/Code/_worktrees")
+    expect(out).not.toContain("/Volumes/Work/acme/_worktrees")
     // The plain-checkout row still renders, just with nothing in the column.
     expect(out).toContain("sess_main01")
     expect(out).toContain("—")
@@ -97,7 +97,7 @@ describe("agentproto sessions — WORKTREE column", () => {
   it("truncates a worktree name too long for the column", async () => {
     const longName = "feat-a-very-long-branch-name-that-will-not-fit-in-the-column"
     httpGetJson.mockResolvedValue({
-      sessions: [{ ...inWorktree, worktreePath: `/Volumes/Code/_worktrees/ts/${longName}` }],
+      sessions: [{ ...inWorktree, worktreePath: `/Volumes/Work/acme/_worktrees/ts/${longName}` }],
     })
 
     expect(await runSessions([])).toBe(0)
@@ -124,7 +124,7 @@ describe("agentproto sessions — WORKTREE column", () => {
 
     const rows = JSON.parse(stdout.join("")) as SessionDescriptor[]
     expect(rows.find(r => r.id === "sess_wt0001")).toMatchObject({
-      worktreePath: "/Volumes/Code/_worktrees/ts/session-worktree-identity",
+      worktreePath: "/Volumes/Work/acme/_worktrees/ts/session-worktree-identity",
       worktreeId: "wt_f6bbf517",
     })
     expect(rows.find(r => r.id === "sess_main01")?.worktreePath).toBeUndefined()

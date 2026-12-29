@@ -281,9 +281,9 @@ describe("renderMarkdown autolinking", () => {
   })
 
   it("autolinks an absolute path with no extension", () => {
-    const html = renderMarkdown("cd /Volumes/Code/project then build")
+    const html = renderMarkdown("cd /Volumes/Work/project then build")
     expect(html).toContain('data-open="file"')
-    expect(html).toContain('data-target="/Volumes/Code/project"')
+    expect(html).toContain('data-target="/Volumes/Work/project"')
   })
 
   it("autolinks a home-relative path", () => {
