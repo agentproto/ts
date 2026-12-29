@@ -107,6 +107,7 @@ const DEFAULT_WORKSPACE = "/home/user"
 const BOX_HOME = "/home/user"
 const DAEMON_AUTH_TOKEN_PATH = `${BOX_HOME}/.agentproto/daemon-auth-token`
 const DAEMON_CONFIG_PATH = `${BOX_HOME}/.agentproto/config.json`
+const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
 const HEALTH_PROBE_TIMEOUT_MS = 3_000
 const DAEMON_READY_TIMEOUT_MS = 30_000
 const POLL_INTERVAL_MS = 500
@@ -831,7 +832,8 @@ async function verifyDaemonAuth(
     })
     await authed.body?.cancel?.().catch(() => undefined)
     if (typeof authed.status !== "number") return "unknown"
-    return authed.status === 401 ? "wrong-token" : "ok"
+    if (authed.status >= 200 && authed.status < 300) return "ok"
+    return authed.status === 401 ? "wrong-token" : "unknown"
   } catch {
     return "unknown"
   }
@@ -858,19 +860,30 @@ async function ensureDaemonHealthy(
     await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
   }
   let alreadyUp = config.restartDaemon ? false : await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
+  const read = await readDaemonAuthToken(sandbox)
   let token: string | undefined
+  if (read.status === "error") {
+    // A transient read failure must never kill a healthy daemon or overwrite
+    // a token we could not read.
+    throw new Error(`@agentproto/sandbox-e2b: could not read the daemon auth token (${read.message}); daemon left untouched`)
+  }
+  if (read.status === "found") token = read.token
   if (alreadyUp) {
-    const read = await readDaemonAuthToken(sandbox)
-    if (read.status === "error") {
-      // A transient read failure must never kill a healthy daemon.
-      throw new Error(`@agentproto/sandbox-e2b: could not read the daemon auth token (${read.message}); daemon left untouched`)
-    }
-    if (read.status === "found") {
-      const gate = await verifyDaemonAuth(host, read.token, healthProbeTimeoutMs)
-      if (gate === "wrong-token") {
-        throw new Error("@agentproto/sandbox-e2b: the stored daemon auth token does not match the running daemon; daemon left untouched")
+    if (read.status === "missing") {
+      if (behavior.reattach) {
+        behavior.log?.("@agentproto/sandbox-e2b: reattach found a daemon without a stored auth token; leaving it running so its sessions survive")
+        token = undefined
+      } else {
+        // Missing token file: a template-autostarted or pre-auth daemon is not
+        // gated, so replace it with an auth-gated one.
+        await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
+        alreadyUp = false
       }
-      if (gate === "ungated") {
+    } else if (read.status === "found") {
+      const gate = await verifyDaemonAuth(host, read.token, healthProbeTimeoutMs)
+      if (gate === "ok") {
+        token = read.token
+      } else if (gate === "ungated") {
         if (behavior.reattach) {
           behavior.log?.("@agentproto/sandbox-e2b: reattach found an ungated daemon; leaving it running so its sessions survive")
           token = read.token
@@ -878,19 +891,18 @@ async function ensureDaemonHealthy(
           await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
           alreadyUp = false
         }
+      } else if (gate === "wrong-token") {
+        throw new Error("@agentproto/sandbox-e2b: the stored daemon auth token does not match the running daemon; daemon left untouched")
       } else {
-        token = read.token
+        // Unproven gate (5xx, timeout, missing status): never reuse the token
+        // as if it were verified and never kill the daemon.
+        if (behavior.reattach) {
+          behavior.log?.("@agentproto/sandbox-e2b: could not verify the daemon auth gate during reattach; leaving it running")
+          token = undefined
+        } else {
+          throw new Error("@agentproto/sandbox-e2b: could not verify the daemon auth gate; daemon left untouched")
+        }
       }
-    } else {
-      // Missing token file: a template-autostarted or pre-auth daemon is not
-      // gated, so replace it with an auth-gated one unless this is a reattach
-      // (killing it would cut the sessions still running inside).
-      if (behavior.reattach) {
-        behavior.log?.("@agentproto/sandbox-e2b: reattach found a daemon without a stored auth token; leaving it running so its sessions survive")
-        return undefined
-      }
-      await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
-      alreadyUp = false
     }
   }
 
@@ -945,7 +957,7 @@ async function ensureDaemonHealthy(
   // shell that sources `/etc/profile.d/*.sh`) picks the vars up, with the
   // caller's own value winning. Only the already-running daemon process and
   // its direct children keep the template's env until they are restarted.
-  if (alreadyUp && token) return token
+  if (alreadyUp) return token
 
   if (!token) token = sandbox.trafficAccessToken ?? randomBytes(32).toString("hex")
   await writeDaemonAuthToken(sandbox, token, env)
@@ -958,7 +970,7 @@ async function ensureDaemonHealthy(
   // window. See PR fix (2026-09-05): a boot that can't become healthy must
   // fail fast with the box's daemon output, never hang the HTTP/MCP call.
   const serve = await sandbox.commands.run(
-    `agentproto serve --port ${port} --bind 0.0.0.0 --workspace ${workspace} --allow-origin https://${host}`,
+    `agentproto serve --port ${port} --bind 0.0.0.0 --workspace ${shellQuote(workspace)} --allow-origin ${shellQuote(`https://${host}`)}`,
     // timeoutMs: 0 disables e2b's per-command timeout — which DEFAULTS TO 60
     // SECONDS and applies to `background: true` commands too, silently
     // SIGKILLing the daemon one minute after boot. That was the root cause of
@@ -1542,7 +1554,9 @@ export const e2bSandboxProvider: SandboxProvider = {
       return {
         alive: true,
         ...(info.state !== undefined ? { state: String(info.state) } : {}),
-        ...(info.lifecycle !== undefined ? { autoResume: info.lifecycle.autoResume === true } : {}),
+        ...(typeof info.lifecycle?.autoResume === "boolean"
+          ? { autoResume: info.lifecycle.autoResume }
+          : {}),
       }
     } catch (err) {
       if (err instanceof SandboxNotFoundError) return { alive: false }
@@ -1680,8 +1694,7 @@ function finishConnect(
   // readonly property with no documented guarantee it's populated on a
   // reconnect for a sandbox that wasn't created with traffic restriction
   // enabled. Unverified against a live sandbox.
-  const token = opts.expose === "private" ? (sandbox.trafficAccessToken ?? daemonToken) : daemonToken
-  return toBootedSandbox(sandbox, host, token, spec.extraPorts, lifetimeMs)
+  return toBootedSandbox(sandbox, host, daemonToken, spec.extraPorts, lifetimeMs)
 }
 
 interface PreConnectObservation {

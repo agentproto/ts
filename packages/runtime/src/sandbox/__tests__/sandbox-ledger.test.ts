@@ -299,10 +299,14 @@ describe("sandbox liveness fields", () => {
     expect(alive?.sandboxAutoResume).toBe(true)
     expect(typeof alive?.sandboxCheckedAt).toBe("string")
 
+    recordSandboxLiveness("bx_p", true, path, undefined)
+    expect(readSandboxLedger(path)[0]?.sandboxAutoResume).toBeUndefined()
+    recordSandboxLiveness("bx_p", true, path, true)
     recordSandboxLiveness("bx_p", false, path)
     const dead = readSandboxLedger(path)[0]
     expect(dead?.state).toBe("gone")
     expect(dead?.sandboxAlive).toBe(false)
+    expect(dead?.sandboxAutoResume).toBeUndefined()
     expect(typeof dead?.sandboxCheckedAt).toBe("string")
   })
 

@@ -41,6 +41,16 @@ const runCalls = (sandbox: { commands: { run: ReturnType<typeof vi.fn> } }) =>
 
 const commandOf = (call: unknown[]) => String(call[0])
 
+const okFetch = async (url: unknown, init?: RequestInit) => {
+  if (String(url).includes("/sessions")) {
+    const headers = init?.headers as Record<string, string> | undefined
+    return headers?.Authorization
+      ? { ok: true, status: 200 }
+      : { ok: false, status: 401 }
+  }
+  return { ok: true, status: 200 }
+}
+
 describe("buildEnvForBox", () => {
   it.each([
     [1, 1024, "--max-old-space-size=768", "1"],
@@ -111,7 +121,7 @@ describe("config.buildEnv on boot", () => {
   ) => {
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused")) // initial probe: not up
-    fetchMock.mockResolvedValue({ ok: true }) // post-start probe: healthy
+    fetchMock.mockImplementation(okFetch) // post-start probe: healthy
     const spec: SandboxSpec = { provider: "e2b", config: { healthProbeTimeoutMs: 0, ...config } }
     const booted = await e2bSandboxProvider.boot(spec, { env })
     const run = sandbox.commands.run as ReturnType<typeof vi.fn>

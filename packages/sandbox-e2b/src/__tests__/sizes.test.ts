@@ -34,12 +34,22 @@ const entries = Object.entries(SIZES) as [Size, (typeof SIZES)[Size]][]
 const available = entries.filter(([, preset]) => preset.available)
 const unavailable = entries.filter(([, preset]) => !preset.available)
 
+const okFetch = async (url: unknown, init?: RequestInit) => {
+  if (String(url).includes("/sessions")) {
+    const headers = init?.headers as Record<string, string> | undefined
+    return headers?.Authorization
+      ? { ok: true, status: 200 }
+      : { ok: false, status: 401 }
+  }
+  return { ok: true, status: 200 }
+}
+
 describe("size presets (config.size)", () => {
   let fetchMock: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     sandboxCreateMock.mockReset()
-    fetchMock = vi.fn().mockResolvedValue({ ok: true }) // daemon already up
+    fetchMock = vi.fn().mockImplementation(okFetch) // daemon already up
     vi.stubGlobal("fetch", fetchMock)
   })
   afterEach(() => {

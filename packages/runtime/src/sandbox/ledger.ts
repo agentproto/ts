@@ -376,13 +376,14 @@ export function recordSandboxLiveness(
     const target = path ?? sandboxLedgerPath()
     const prior = readSandboxLedger(target).find(e => e.sandboxId === sandboxId)
     if (!prior) return
+    const { sandboxAutoResume: _previousAutoResume, ...rest } = prior
     upsertSandboxLedger(
       {
-        ...prior,
+        ...rest,
         ...(alive ? {} : { state: "gone" as const }),
         sandboxAlive: alive,
         sandboxCheckedAt: nowIso(),
-        ...(autoResume !== undefined ? { sandboxAutoResume: autoResume } : {}),
+        ...(alive && autoResume !== undefined ? { sandboxAutoResume: autoResume } : {}),
         updatedAt: nowIso(),
       },
       target,

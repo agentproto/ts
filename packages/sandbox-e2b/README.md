@@ -152,9 +152,11 @@ by this provider listens on `0.0.0.0` with a generated bearer token written to
 `/home/user/.agentproto/config.json` (`daemon.authToken`) and
 `/home/user/.agentproto/daemon-auth-token` (both mode 0600, outside any git
 workspace; the token is never in argv) and returned as `BootedSandbox.token`.
-An already-running daemon is checked: a token read error or a mismatched token
-leaves it untouched and fails clearly; a missing token or an open auth gate
-replaces it with a gated one. `connectForExec` (one-shot `sandbox exec`) opens
+An already-running daemon is checked: a token read error, a mismatched token
+or an unproven gate (5xx/timeout) leaves it untouched and fails clearly; a
+missing token or an open auth gate (2xx without token) replaces it with a gated
+one outside reattach. A stored token is reused when a daemon is restarted, and
+`BootedSandbox.token` is always the verified daemon token. `connectForExec` (one-shot `sandbox exec`) opens
 the box with the full connect timeout (`timeoutMs`), without probing or
 restarting the daemon, and its `stop()` never tears the box down. During the
 boot-time reattach pass (`reattach: true`) a missing token or an open auth gate
