@@ -289,5 +289,9 @@ export async function grantRelayedCredential(input: {
       `for a nested ${input.request.adapter} spawn`,
   )
   const { ok: _ok, ...rest } = result
-  return { ok: true, ...rest }
+  if (!rest.authSpec) return { ok: true, ...rest }
+  // `nativeLogin` means "use the login of this machine": in the box that is
+  // no login, or someone else's. The box gets the token it asked for.
+  const { nativeLogin: _hostOnly, ...authSpec } = rest.authSpec
+  return { ok: true, ...rest, authSpec }
 }

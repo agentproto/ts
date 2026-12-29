@@ -26,8 +26,19 @@ export interface LoginDocument {
   expiresAtMs?: number
   /** Opaque account id from the document, when it carries one. */
   accountId?: string
+  /** Human name of the account. Display only. */
+  accountLabel?: string
+  /** `expiresAtMs` is the end of the login itself, not of an access token its
+   *  CLI renews. */
+  expiryIsFinal?: boolean
   /** The document holds a refresh token. */
   hasRefreshToken: boolean
+}
+
+export type LoginDescription = Partial<Pick<LoginDocument, "accountId" | "accountLabel" | "expiresAtMs">> & {
+  loggedIn: boolean
+  /** How it is logged in, in the vendor CLI's own word (`api_key`, …). */
+  method?: string
 }
 
 export interface LoginDocumentSource {
@@ -36,6 +47,10 @@ export interface LoginDocumentSource {
   displayName: string
   /** Parse the raw login document. Throws when it is not a usable login. */
   parse(raw: unknown): LoginDocument
+  /** What the document does not say, asked to the vendor CLI. Also asked when
+   *  there is no document: the CLI can hold another access, such as an API key.
+   *  `undefined` ⇒ it could not be asked; `loggedIn: false` ⇒ it has no access it accepts. */
+  describe?(): Promise<LoginDescription | undefined>
   /** The raw document, or undefined when nothing is stored. Throws when
    *  something is there but cannot be read: that is not an absence. `target` is the
    *  profile being inspected, for a source whose login location is per-profile. */
@@ -88,6 +103,32 @@ export function parseJsonDocument(raw: unknown): unknown {
 }
 
 export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () => number = Date.now): ReauthAdapter {
+  /** The last answer of `describe`, for the login it was about: it starts a program. */
+  let described: { key: string; answer: ReturnType<NonNullable<LoginDocumentSource["describe"]>> } | undefined
+  async function describe(key: string) {
+    if (!spec.describe) return undefined
+    if (described?.key !== key) described = { key, answer: spec.describe() }
+    const mine = described
+    const said = await mine.answer.catch(() => undefined)
+    // Kept only when it settles something.
+    if (!said?.loggedIn && described === mine) described = undefined
+    return said
+  }
+
+  /** No login document: absent only if the vendor CLI, when there is one to ask, says so too. */
+  async function inspectWithoutDocument(): Promise<ParentAccountInfo> {
+    const none = `no ${spec.displayName} login is stored on this host`
+    if (!spec.describe) return { loggedIn: false, note: none }
+    const said = await describe("")
+    // Not kept: nothing here tells when that access changes.
+    if (described?.key === "") described = undefined
+    if (said === undefined) {
+      return { loggedIn: false, occupied: true, note: `${none}, but its program did not say whether it has another access: check that it is installed and on the PATH of this process` }
+    }
+    if (!said.loggedIn) return { loggedIn: false, note: none }
+    return { loggedIn: false, occupied: true, note: `its program has another access${said.method ? `: ${said.method}` : ""}` }
+  }
+
   async function inspect(target?: ReauthTarget): Promise<ParentAccountInfo> {
     let raw: unknown
     try {
@@ -95,20 +136,26 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
     } catch (err) {
       return { loggedIn: false, occupied: true, note: `${spec.displayName} login unreadable: ${err instanceof Error ? err.message : String(err)}` }
     }
-    if (raw === undefined) return { loggedIn: false, note: `no ${spec.displayName} login is stored on this host` }
+    if (raw === undefined) return inspectWithoutDocument()
     let doc: LoginDocument
     try {
       doc = spec.parse(raw)
     } catch (err) {
       return { loggedIn: false, occupied: true, note: `${spec.displayName} login is not usable: ${err instanceof Error ? err.message : String(err)}` }
     }
+    const fingerprint = digest(doc.secret)
+    const said = await describe(fingerprint)
+    if (said?.loggedIn === false) return { loggedIn: false, occupied: true, note: `a ${spec.displayName} login is stored, but its program says it is not logged in` }
+    if (said) doc = { ...doc, ...said, ...(said.expiresAtMs !== undefined ? { expiryIsFinal: true } : {}) }
+    const selfRefreshing = spec.selfRefreshing === true && doc.hasRefreshToken && !doc.expiryIsFinal
     return {
       loggedIn: true,
       ...(doc.accountId !== undefined ? { id: doc.accountId } : {}),
+      ...(doc.accountLabel !== undefined ? { label: doc.accountLabel } : {}),
       ...(doc.expiresAtMs !== undefined ? { expiresAtMs: doc.expiresAtMs } : {}),
-      fingerprint: digest(doc.secret),
-      ...(spec.selfRefreshing && doc.hasRefreshToken ? { selfRefreshing: true } : {}),
-      ...(spec.selfRefreshing && doc.hasRefreshToken
+      fingerprint,
+      ...(selfRefreshing ? { selfRefreshing: true } : {}),
+      ...(selfRefreshing
         ? { note: `${spec.displayName} renews this access token itself; log in again only if it fails` }
         : doc.expiresAtMs === undefined
           ? { note: "the login document carries no expiry" }

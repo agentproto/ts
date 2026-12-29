@@ -11,6 +11,8 @@
  * What leaves this module:
  *  - never the CLI's raw output, only the link and code read out of it while
  *    they are useful, and messages written here or by the adapter;
+ *  - never the code a person brings back: it goes to the CLI's stdin and is not
+ *    kept, returned or quoted in an error;
  *  - never a token: the vendor CLI stores its login itself, and nothing here
  *    reads that store except through the adapter's `inspect`.
  * Operations live in memory only: a daemon restart forgets them.
@@ -41,6 +43,8 @@ export type LoginOperationState =
   | "starting"
   /** `prompt` says what the person has to do */
   | "waiting"
+  /** the code brought back was handed to the vendor CLI, which checks it */
+  | "confirming"
   /** the vendor CLI is done; the stored login is being checked */
   | "verifying"
   | "succeeded"
@@ -86,6 +90,8 @@ export type LoginOperationErrorCode =
   | "login_in_progress"
   | "too_many_logins"
   | "not_found"
+  | "input_not_expected"
+  | "invalid_input"
 
 /** A login that could not be started, or an operation that does not exist. */
 export class LoginOperationError extends Error {
@@ -104,6 +110,8 @@ export interface LoginChild {
   onOutput(listener: (text: string) => void): void
   /** Once, when the process and its output are finished, or it never started. */
   onEnd(listener: (end: { exitCode: number | null } | { error: NodeJS.ErrnoException }) => void): void
+  /** One line on its stdin, for a plan with `readInput`. */
+  write?(line: string): void
   kill(signal: "SIGTERM" | "SIGKILL"): void
 }
 
@@ -119,16 +127,22 @@ const MAX_OUTPUT_CHARS = 64 * 1024
 /** The vendor CLI gives up by itself at the end of the lifetime: let it say so first. */
 const LIFETIME_GRACE_MS = 15_000
 const KILL_AFTER_MS = 5_000
+const MAX_INPUT_CHARS = 4096
 
 const FINAL: ReadonlySet<LoginOperationState> = new Set(["succeeded", "expired", "cancelled", "failed"])
 
 interface Operation {
   view: LoginOperationView
+  plan: HeadlessLoginPlan
   adapter: ReauthAdapter
   target: ReauthTarget
   before: ParentAccountInfo
   replace: boolean
   staged?: StagedLogin
+  /** What was stored just before the code was handed over; set once it was. */
+  beforeCode?: ParentAccountInfo
+  /** Stopped after the code was handed over: the end depends on what got stored. */
+  stopped?: { state: "expired" | "cancelled"; error?: LoginFailure }
   output: string
   child?: LoginChild
   timer?: NodeJS.Timeout
@@ -246,7 +260,7 @@ export class LoginOperations {
           "login_exists",
           before.loggedIn
             ? `a ${adapter.displayName} login is already stored there. Ask for it to be replaced to log in again.`
-            : `something is already stored there that is not a readable ${adapter.displayName} login` +
+            : `${adapter.displayName} may already have an access stored there that is not a readable login` +
               `${before.note ? ` (${before.note})` : ""}. Ask for it to be replaced to log in anyway.`,
         )
       }
@@ -266,6 +280,7 @@ export class LoginOperations {
           startedAt: at,
           updatedAt: at,
         },
+        plan,
         adapter,
         target,
         before,
@@ -282,7 +297,7 @@ export class LoginOperations {
     this.prune()
     this.operations.set(id, op)
     op.timer = setTimeout(() => {
-      this.finish(op, "expired", { error: { code: "expired", message: "The login was not completed in time. Start again." } })
+      this.stop(op, "expired", { code: "expired", message: "The login was not completed in time. Start again." })
     }, plan.lifetimeMs + LIFETIME_GRACE_MS)
     op.timer.unref()
     op.child.onOutput(text => this.onOutput(op, plan, text))
@@ -306,11 +321,72 @@ export class LoginOperations {
     return [...this.operations.values()].map(op => this.viewOf(op)).reverse()
   }
 
-  /** Stop waiting. No effect on an operation that is being checked or is over. */
+  /**
+   * Hand the vendor CLI the code the provider's page gave. What is stored is
+   * looked at once more first: the program replaces it without asking.
+   */
+  async submit(id: string, pasted: string): Promise<LoginOperationView> {
+    const op = this.find(id)
+    if (op.view.state !== "waiting" || !op.plan.readInput || !op.child?.write) {
+      throw new LoginOperationError("input_not_expected", `this login is not waiting for a code (it is ${op.view.state})`)
+    }
+    const line = pasted.length > MAX_INPUT_CHARS ? undefined : op.plan.readInput(pasted.trim())
+    // One line, whatever the adapter let through.
+    if (line === undefined || !/^[\x20-\x7e]+$/.test(line)) {
+      throw new LoginOperationError("invalid_input", "this is not the code the page gives: copy it again, whole. The login is still waiting.")
+    }
+    const { prompt: _answered, expiresAt: _expiresAt, ...rest } = op.view
+    op.view = rest
+    // Before the await: a code is taken once.
+    this.update(op, { state: "confirming" })
+    const stored = await op.adapter.inspect(op.target).catch((): ParentAccountInfo => ({ loggedIn: false, occupied: true }))
+    // Cancelled, expired or ended meanwhile.
+    if (op.view.state !== "confirming" || !op.child?.write) return this.viewOf(op)
+    if ((stored.loggedIn || stored.occupied) && !op.replace) {
+      this.finish(op, "failed", {
+        error: {
+          code: "login_exists",
+          message:
+            `${op.view.displayName} may have got another access while this login was waiting. ` +
+            "The code was not used and nothing was replaced. Start again and ask for it to be replaced to log in anyway.",
+        },
+      })
+      return this.viewOf(op)
+    }
+    op.beforeCode = stored
+    op.child.write(line)
+    return this.viewOf(op)
+  }
+
+  /**
+   * Stop waiting. No effect once the stored login is being verified, or at the end.
+   * Once the code was handed over, the state only changes when the program is
+   * gone: it may have stored the login just before.
+   */
   cancel(id: string): LoginOperationView {
     const op = this.find(id)
-    if (op.view.state === "starting" || op.view.state === "waiting") this.finish(op, "cancelled")
+    if (["starting", "waiting", "confirming"].includes(op.view.state)) this.stop(op, "cancelled")
     return this.viewOf(op)
+  }
+
+  private stop(op: Operation, state: "expired" | "cancelled", error?: LoginFailure): void {
+    if (op.stopped) return
+    if (!op.beforeCode) {
+      this.finish(op, state, error ? { error } : {})
+      return
+    }
+    op.stopped = { state, ...(error ? { error } : {}) }
+    if (op.timer) clearTimeout(op.timer)
+    this.terminate(op)
+  }
+
+  private terminate(op: Operation): void {
+    const child = op.child
+    if (!child) return
+    child.kill("SIGTERM")
+    setTimeout(() => {
+      if (op.child) child.kill("SIGKILL")
+    }, KILL_AFTER_MS).unref()
   }
 
   private find(id: string): Operation {
@@ -343,11 +419,15 @@ export class LoginOperations {
     end: { exitCode: number | null } | { error: NodeJS.ErrnoException },
   ): Promise<void> {
     // A stopped launcher may leave a child that ignored the first signal.
-    if (FINAL.has(op.view.state)) op.child?.kill("SIGKILL")
+    if (FINAL.has(op.view.state) || op.stopped) op.child?.kill("SIGKILL")
     delete op.child
     // The time limit is for the person; checking the stored login is not under it.
     if (op.timer) clearTimeout(op.timer)
     if (FINAL.has(op.view.state)) return
+    if (op.stopped) {
+      await this.endStopped(op, op.stopped)
+      return
+    }
     if ("error" in end) {
       this.finish(op, "failed", {
         error:
@@ -367,7 +447,22 @@ export class LoginOperations {
       this.finish(op, error.code === "expired" ? "expired" : "failed", { error })
       return
     }
-    const { prompt: _done, ...rest } = op.view
+    await this.check(op)
+  }
+
+  /** Stopped with the code already handed over: say what is stored, not what was asked. */
+  private async endStopped(op: Operation, stopped: NonNullable<Operation["stopped"]>): Promise<void> {
+    const after = await op.adapter.inspect(op.target).catch(() => undefined)
+    if (after?.loggedIn && after.fingerprint !== op.beforeCode?.fingerprint) {
+      await this.check(op, [`the login had already been stored when it ${stopped.state === "expired" ? "ran out of time" : "was cancelled"}`])
+      return
+    }
+    this.finish(op, stopped.state, stopped.error ? { error: stopped.error } : {})
+  }
+
+  /** The program is done: check what is stored, and put it in place when it was made aside. */
+  private async check(op: Operation, remarks: string[] = []): Promise<void> {
+    const { prompt: _done, expiresAt: _expiresAt, ...rest } = op.view
     op.view = rest
     op.output = ""
     this.update(op, { state: "verifying" })
@@ -402,7 +497,7 @@ export class LoginOperations {
           loginExpiresAt: after?.expiresAtMs !== undefined ? new Date(after.expiresAtMs).toISOString() : null,
           checked: verification.checked,
           notChecked: verification.notChecked,
-          sideEffects: [...verification.sideEffects, ...notes, ...(restored === undefined ? [] : [restored].flat())],
+          sideEffects: [...remarks, ...verification.sideEffects, ...notes, ...(restored === undefined ? [] : [restored].flat())],
         },
       })
     } catch {
@@ -423,12 +518,7 @@ export class LoginOperations {
     op.view = rest
     op.output = ""
     this.update(op, { state, ...patch })
-    const child = op.child
-    if (!child) return
-    child.kill("SIGTERM")
-    setTimeout(() => {
-      if (op.child) child.kill("SIGKILL")
-    }, KILL_AFTER_MS).unref()
+    this.terminate(op)
   }
 
   private prune(): void {
@@ -470,7 +560,7 @@ function spawnLogin(plan: HeadlessLoginPlan): LoginChild {
   const posix = process.platform !== "win32"
   // Its own process group: vendor CLIs are often a launcher around the real program, and both must stop together.
   const child = spawn(plan.command, plan.args, {
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [plan.readInput ? "pipe" : "ignore", "pipe", "pipe"],
     env: { ...loginEnv(process.env), ...plan.env },
     detached: posix,
     windowsHide: true,
@@ -491,9 +581,12 @@ function spawnLogin(plan: HeadlessLoginPlan): LoginChild {
     process.once("exit", () => liveGroups.forEach(s => s()))
   }
   let failed: NodeJS.ErrnoException | undefined
+  // A program that stopped before reading its code: `onEnd` says so.
+  child.stdin?.on("error", () => {})
   return {
+    write: line => void child.stdin?.write(`${line}\n`),
     onOutput(listener) {
-      for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", listener)
+      for (const stream of [child.stdout, child.stderr]) stream?.setEncoding("utf8").on("data", listener)
     },
     onEnd(listener) {
       let ended = false

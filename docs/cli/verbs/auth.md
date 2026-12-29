@@ -12,7 +12,7 @@ agentproto auth subaccounts list <profile|account> [--create [--prefix <p>]] [--
                                            — orgs / workspaces / projects of an account
 agentproto auth reauth <profile|parent> [--check] [--headless|--browser] [--json]
                                            — log the account behind a profile in again
-agentproto auth connect <start|status|cancel> …
+agentproto auth connect <start|status|input|cancel> …
                                            — the same login run by the daemon, without a terminal
 agentproto auth discover [--endpoint <e>] [--json]
                                            — scan this host for importable credentials
@@ -300,10 +300,34 @@ agentproto auth connect cancel login_…
 
 The daemon runs the same provider login on its machine and keeps track of it, so
 a script, a page or a bot can follow it. Steps: `starting`, `waiting` (with the
-link and the one-time code), `verifying`, then `succeeded`, `expired`,
+link and the one-time code), `confirming` (the code you brought back is being
+checked), `verifying`, then `succeeded`, `expired`,
 `cancelled` or `failed` (with a reason, for example `device_code_disabled` when
-the ChatGPT account or workspace does not allow device codes). Available today
-for Codex; other sources answer `headless_unsupported`.
+the ChatGPT account or workspace does not allow device codes). Available for
+Codex and Claude Code; other sources answer `headless_unsupported`.
+
+Claude works the other way round: the page gives a code to bring back. Paste it
+on the standard input of `input`, never as an argument:
+
+```bash
+agentproto auth connect start claude
+agentproto auth connect status            # shows the link
+agentproto auth connect input login_…     # then paste the code
+```
+
+The daemon runs the official `claude auth login` and writes the code to it, then
+reads the account and the end of the login from `claude auth status`. An
+unanswered login is dropped after 10 minutes. A stored Claude login is left alone
+unless `--replace` is given, also when it cannot be read (a locked keychain, a
+file without permission) or when `claude auth status` does not accept it. The same
+goes for an API key that Claude Code keeps itself, which a login erases, and when
+`claude auth status` gives no answer. What is stored is looked at again just before
+the code is used: an access that appeared meanwhile is not replaced either. No page
+is opened on the daemon's machine, except on Windows.
+
+`cancel` stops the program. Once the code is handed over, the login stays
+`confirming` until the program is gone, and ends `succeeded` if it had already been
+stored.
 
 - One ChatGPT workspace per Codex directory: `--codex-home <dir>` logs in there
   (created owner-only), then `auth profile create <id> openai --method
@@ -330,6 +354,7 @@ Over HTTP, with the daemon token itself, reads included. An allowed browser
 |---|---|---|
 | `POST /auth/logins` | `{ target, codexHome?, replace? }` | `202 { login }` |
 | `GET /auth/logins`, `GET /auth/logins/:id` | | `{ logins }`, `{ login }` |
+| `POST /auth/logins/:id/input` | `{ text }`, the code the page gave | `{ login }` |
 | `DELETE /auth/logins/:id` | | `{ login }`, waiting stopped |
 
 These routes are for the operator: a call from an agent session gets `403

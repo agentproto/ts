@@ -48,6 +48,13 @@ vi.mock("node:child_process", async (importOriginal) => {
   }
 })
 
+// Confinement is asked for by the call alone, and nothing is really wrapped.
+vi.mock("../command-sandbox-wrap.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../command-sandbox-wrap.js")>()),
+  willConfineAgentCliSpawn: vi.fn(async (o: { mode?: string }) => o.mode === "workspace"),
+  wrapAgentCliSpawn: vi.fn(async (bin: string, args: string[]) => [bin, args]),
+}))
+
 vi.mock("@agentproto/acp/client", () => ({
   createAcpClient: vi.fn(async () => ({
     agentCapabilities: {},
@@ -184,6 +191,46 @@ const claudeCodeLike = (): AgentCliDefinition => ({
       env_unset: ["ANTHROPIC_API_KEY"],
     },
   ],
+})
+
+describe("claude-code auth: its own login instead of a token read out of it", () => {
+  const FAKE = "sk-ant-oat01-FAKE"
+  const native = (): ResolvedAuthSpec => ({ ...subSpec({ credential: FAKE }), nativeLogin: { env: { CLAUDE_SECURESTORAGE_CONFIG_DIR: "" } } })
+  const start = async (auth: ResolvedAuthSpec, opts: Record<string, unknown> = {}) => {
+    spawnCalls.length = 0
+    await createAgentCliRuntime(defineHarness(claudeCodeLike())).start({ cwd: process.cwd(), auth, ...opts } as never)
+    return spawnCalls[0]!.env
+  }
+  beforeEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("no token reaches the process, the login location does, and stray keys are still scrubbed", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "FAKE-KEY")
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "FAKE-AMBIENT")
+    const env = await start(native())
+    expect(env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN")
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY")
+    expect(env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBe("")
+    expect(JSON.stringify(env)).not.toContain(FAKE)
+  })
+
+  it("a token the caller sets itself is kept", async () => {
+    const env = await start(native(), { env: { CLAUDE_CODE_OAUTH_TOKEN: "FAKE-CALLER" } })
+    expect(env).not.toHaveProperty("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+  })
+
+  it("a confined session, which cannot reach the login, still gets the token", async () => {
+    const env = await start(native(), { commandSandbox: "workspace" })
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(FAKE)
+    expect(env).not.toHaveProperty("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+  })
+
+  it("a configured token is still injected", async () => {
+    const env = await start(subSpec({ credential: FAKE }))
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(FAKE)
+    expect(env).not.toHaveProperty("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+  })
 })
 
 describe("claude-code auth — mechanical resolved-spec application", () => {

@@ -48,6 +48,7 @@ export {
 } from "./registry.js"
 export {
   resolveSourceSpec,
+  NothingStoredError,
   readRecipeLoginJson,
   readRecipeOauthJson,
   extractOauthJson,

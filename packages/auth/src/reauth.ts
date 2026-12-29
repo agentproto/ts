@@ -160,6 +160,9 @@ export interface LoginPrompt {
   url: string
   /** The one-time code to type on that page. */
   userCode?: string
+  /** The page gives a code to bring back: the operation waits for it
+   *  (`LoginOperations.submit`). */
+  expectsInput?: true
   /** One sentence for the person. */
   instructions: string
 }
@@ -167,6 +170,10 @@ export interface LoginPrompt {
 export type LoginFailureCode =
   /** the account or workspace does not allow signing in with a device code */
   | "device_code_disabled"
+  /** the provider refused the code that was brought back */
+  | "code_refused"
+  /** another access was stored while this login was waiting, and replacing it was not asked for */
+  | "login_exists"
   /** the code was not approved in time */
   | "expired"
   /** the vendor CLI could not reach the provider */
@@ -214,6 +221,9 @@ export interface HeadlessLoginPlan {
   readPrompt(output: string): LoginPrompt | undefined
   /** Names a known failure. Undefined ⇒ `login_failed`. */
   readFailure?(output: string): LoginFailure | undefined
+  /** The vendor CLI waits on its stdin for a code the page gives. Turns what
+   *  the person pasted into the line to write; undefined ⇒ not such a code. */
+  readInput?(pasted: string): string | undefined
 }
 
 export interface ReauthVerification {

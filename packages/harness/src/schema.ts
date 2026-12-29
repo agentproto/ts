@@ -265,6 +265,7 @@ const authSubscriptionEntrySchema = z.object({
   // Provider scope for a multi-provider adapter's bearer surface (pi's
   // ANTHROPIC_OAUTH_TOKEN is anthropic-only) — see AgentCliAuthSubscription.
   provider: z.string().min(1).optional(),
+  nativeLogin: z.object({ env: z.record(z.string().min(1), z.string()) }).strict().optional(),
   boxLogin: boxLoginSchema.optional(),
 }).strict().superRefine((v, ctx) => {
   if (v.external) {
@@ -284,6 +285,13 @@ const authSubscriptionEntrySchema = z.object({
         "authSubscription requires setEnv unless external: true (the bearer must be " +
         "injected into some env var).",
       path: ["setEnv"],
+    })
+  }
+  if (v.nativeLogin && v.external) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "authSubscription.nativeLogin replaces an injected bearer: an external surface injects none.",
+      path: ["nativeLogin"],
     })
   }
   if (v.boxLogin && v.external !== true) {

@@ -16,6 +16,8 @@ const STATUS: Readonly<Record<LoginOperationErrorCode, number>> = {
   login_exists: 409,
   login_in_progress: 409,
   too_many_logins: 429,
+  input_not_expected: 409,
+  invalid_input: 400,
 }
 
 /**
@@ -27,6 +29,7 @@ const STATUS: Readonly<Record<LoginOperationErrorCode, number>> = {
  *   POST   /auth/logins        { target, codexHome?, replace? } → 202 { login }
  *   GET    /auth/logins/:id    → { login }
  *   DELETE /auth/logins/:id    → { login }  (stop waiting)
+ *   POST   /auth/logins/:id/input  { text } → { login }  (the code the page gave)
  *
  * `target` is an auth profile id or a parent (`codex`, …). `login.prompt` holds
  * the link and one-time code while the person has to act: whoever reads or
@@ -42,9 +45,10 @@ export async function handleLoginRoutes(
   guards: ProviderCredentialGuards,
   operations: LoginOperations = loginOperations,
 ): Promise<boolean> {
-  const match = /^\/auth\/logins(?:\/([^/]+))?$/.exec(path)
+  const match = /^\/auth\/logins(?:\/([^/]+)(\/input)?)?$/.exec(path)
   if (!match) return false
   const id = match[1]
+  const isInput = match[2] !== undefined
   const json = (status: number, body: unknown): true => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
     res.end(JSON.stringify(body))
@@ -75,6 +79,12 @@ export async function handleLoginRoutes(
         replace: replace === true,
       })
       return json(202, { login })
+    }
+    if (isInput) {
+      if (req.method !== "POST") return json(405, { error: "method_not_allowed" })
+      const { text } = ((await readBoundedJson(req, 16 * 1024).catch(() => null)) ?? {}) as { text?: unknown }
+      if (typeof text !== "string") return json(400, { error: "invalid_body", message: "body must be { text: string }" })
+      return json(200, { login: await operations.submit(id!, text) })
     }
     if (id !== undefined && req.method === "GET") return json(200, { login: operations.get(id) })
     if (id !== undefined && req.method === "DELETE") return json(200, { login: operations.cancel(id) })

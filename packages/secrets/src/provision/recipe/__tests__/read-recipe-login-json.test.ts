@@ -8,11 +8,11 @@
  */
 
 import { describe, it, expect, beforeAll } from "vitest"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { defineProvisionRecipe, registerRecipe, readRecipeLoginJson } from "../index.js"
+import { defineProvisionRecipe, NothingStoredError, registerRecipe, readRecipeLoginJson } from "../index.js"
 
 const dir = mkdtempSync(join(tmpdir(), "recipe-login-json-"))
 const FILE_A = join(dir, "a-auth.json")
@@ -98,6 +98,52 @@ describe("readRecipeLoginJson", () => {
     expect(err).toBeInstanceOf(Error)
     expect(err.message).toContain("test-login-missing")
     expect(err.message).not.toContain("at-a")
+  })
+
+  describe("nothing stored, or something that cannot be read", () => {
+    const failure = (id: string, source: Parameters<typeof defineProvisionRecipe>[0]["methods"][number]["source"]) => {
+      registerRecipe(defineProvisionRecipe({ id, description: "fake", methods: [{ id: "default", source }] }))
+      return readRecipeLoginJson(id).catch((e: unknown) => e)
+    }
+    const missing = { file: join(dir, "absent.json") }
+
+    it("only files that do not exist: nothing is stored", async () => {
+      expect(await failure("t-absent", [missing, { file: join(dir, "no-dir", "x.json") }])).toBeInstanceOf(NothingStoredError)
+    })
+
+    it("a file without permission, a directory or a dangling link is not an absence", async () => {
+      const locked = join(dir, "locked.json")
+      writeFileSync(locked, DOC_A)
+      chmodSync(locked, 0o000)
+      mkdirSync(join(dir, "folder.json"))
+      symlinkSync(join(dir, "gone.json"), join(dir, "link.json"))
+      // Root reads any file, and Windows has no such permission.
+      const files = ["folder.json", "link.json", ...(process.platform !== "win32" && process.getuid?.() !== 0 ? ["locked.json"] : [])]
+      for (const [i, name] of files.entries()) {
+        const err = await failure(`t-unreadable-${i}`, [missing, { file: join(dir, name) }])
+        expect(err, name).toBeInstanceOf(Error)
+        expect(err, name).not.toBeInstanceOf(NothingStoredError)
+        expect((err as Error).message).not.toContain("at-a")
+      }
+    })
+
+    it.runIf(process.platform === "darwin")("keychain: no such item is an absence, an answer that never came is not", async () => {
+      const chain = [{ keychain: "agentproto-nonexistent-test-xyz" }, missing]
+      expect(await failure("t-keychain-none", chain)).toBeInstanceOf(NothingStoredError)
+      const path = process.env.PATH
+      try {
+        // A stand-in `security` that fails the way a locked keychain does.
+        const bin = join(dir, "bin")
+        mkdirSync(bin)
+        writeFileSync(join(bin, "security"), "#!/bin/sh\nexit 36\n", { mode: 0o755 })
+        process.env.PATH = bin
+        const err = await failure("t-keychain-locked", chain)
+        expect(err).not.toBeInstanceOf(NothingStoredError)
+        expect((err as Error).message).toMatch(/could not be read/)
+      } finally {
+        process.env.PATH = path
+      }
+    })
   })
 
   it("fails loudly for an unknown recipe", async () => {

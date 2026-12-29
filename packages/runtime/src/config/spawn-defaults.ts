@@ -42,6 +42,8 @@ import {
 import type { DeferredToolsConfig } from "../tools/deferred-tools.js"
 import type { SandboxCheckpointConfig } from "../sandbox/delivery.js"
 import type { BoxLoginDecl } from "../accounts/box-login-bridge.js"
+import type { AuthSubscriptionSurface } from "./auth-surface.js"
+export type { AuthSubscriptionSurface } from "./auth-surface.js"
 import type { TaskStewardDefaults } from "./task-steward-config.js"
 
 /**
@@ -706,37 +708,6 @@ export function credentialFingerprint(
 }
 
 /**
- * One subscription (OAuth/bearer) surface — mirrors the driver's
- * `AgentCliAuthSubscription`. `external: true` (codex/mastracode/
- * opencode) ⇒ file-based: the CLI reads its own local-login file, so
- * `setEnv` is absent and the runtime injects NO bearer — it only scrubs the
- * conflicting api-key vars.
- */
-export interface AuthSubscriptionSurface {
-  /** Env var SET to the resolved subscription credential — absent for an
-   *  {@link external} surface. */
-  setEnv?: string
-  external?: boolean
-  conflictEnv?: string[]
-  unsetEnvAdd?: string[]
-  /** Provider scope for a multi-provider adapter's surface — pi's
-   *  `ANTHROPIC_OAUTH_TOKEN` is an anthropic-only door; mastracode/opencode's
-   *  file-based ChatGPT login is an openai-only door alongside their
-   *  anthropic one. When set, this surface only MATCHES a spawn whose
-   *  resolved provider equals this id (see {@link subscriptionSurfaceFor}).
-   *  Omitted for a fixed-provider adapter (claude-code, codex) — their
-   *  descriptor-level `provider` already pins it. */
-  provider?: string
-  /** BOX-LOGIN BRIDGE declaration — see `box-login-bridge.ts`. Only valid on
-   *  an {@link external} surface (the schema enforces that): how the host
-   *  re-creates a REDACTED copy of this file-based login inside a sandbox
-   *  box, which boots with neither the host's login file nor its keychain.
-   *  `keep` is the allowlist; refresh-like keys are dropped unconditionally
-   *  even when keep-listed. */
-  boxLogin?: BoxLoginDecl
-}
-
-/**
  * The adapter's billing-auth capability, projected from its AIP-45 manifest
  * (`provider` / `authEnforce` / `authSubscription`) by the host resolver. The
  * runtime reads THIS, never the manifest directly — keeping the LLM-catalog
@@ -806,6 +777,10 @@ export interface ResolvedAuthSpec {
    *  NO credential — it only applies {@link unsetEnv} and does NOT fail-fast on
    *  a missing `credential`. Money-safe: no bearer ever reaches an env var. */
   externalCredential?: boolean
+  /** `credential` was read out of the adapter CLI's own stored login
+   *  (`claude-code-oauth`): the driver lets the CLI use that login itself when
+   *  it can, instead of injecting a bearer nobody would renew. */
+  nativeLogin?: { env: Record<string, string> }
   /** Non-authenticating hint: true when `providers.json` HAS a key for the
    *  resolved provider that is currently being ignored because auth isn't
    *  explicitly configured (no `defaults.adapters.<slug>.auth` block — the
@@ -1295,6 +1270,7 @@ export function resolveAuthSpec(
     explicit: input.explicit,
     enforce,
     ...(externalCredential ? { externalCredential: true } : {}),
+    ...(credentialSource === CLAUDE_CODE_OAUTH_SOURCE && sub?.nativeLogin ? { nativeLogin: sub.nativeLogin } : {}),
     // The bridge marker rides ONLY with a credential-less external login —
     // an injected bearer (or an api-key) needs no file to point at.
     ...(input.loginFile === true && externalCredential ? { loginFile: true } : {}),

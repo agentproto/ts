@@ -17,6 +17,7 @@ import {
   resolveSubscriptionCredential,
   SubscriptionSourceError,
   CLAUDE_CODE_OAUTH_SOURCE,
+  type AuthSubscriptionSurface,
   subscriptionSurfaceFor,
   type SpawnDefaultsConfig,
   type AdapterAuthDescriptor,
@@ -1125,6 +1126,22 @@ describe("resolveAuthSpec — claude-code byte-identical scrub sets (#312)", () 
 })
 
 describe("resolveAuthSpec — subscriptionCredentialSource label (Mode 3)", () => {
+  it("only the CLI's own login is left to the CLI, never a configured token or an adapter that does not say how", () => {
+    const nativeLogin = { env: { CLAUDE_SECURESTORAGE_CONFIG_DIR: "" } }
+    const surface = CLAUDE_CODE_DESCRIPTOR.authSubscription as AuthSubscriptionSurface
+    const resolve = (credentialSource: "claude-code-oauth" | "explicit-config", declared: boolean) =>
+      resolveAuthSpec({
+        descriptor: { ...CLAUDE_CODE_DESCRIPTOR, authSubscription: { ...surface, ...(declared ? { nativeLogin } : {}) } },
+        explicit: true,
+        requestedMode: "subscription",
+        subscriptionCredential: "sk-ant-oat01-FAKE",
+        subscriptionCredentialSource: credentialSource,
+      })?.spec.nativeLogin
+    expect(resolve("claude-code-oauth", true)).toEqual(nativeLogin)
+    expect(resolve("explicit-config", true)).toBeUndefined()
+    expect(resolve("claude-code-oauth", false)).toBeUndefined()
+  })
+
   it("echoes credentialSource:claude-code-oauth when the caller labels the subscription credential", () => {
     const r = resolveAuthSpec({
       descriptor: CLAUDE_CODE_DESCRIPTOR,

@@ -28,6 +28,10 @@ let ops: LoginOperations
 
 class FakeChild implements LoginChild {
   signals: string[] = []
+  written: string[] = []
+  write(line: string) {
+    this.written.push(line)
+  }
   print: (text: string) => void = () => {}
   end: Parameters<LoginChild["onEnd"]>[0] = () => {}
   onOutput(l: (text: string) => void) {
@@ -242,6 +246,137 @@ describe("a login made aside", () => {
   })
 })
 
+describe("a login that waits for a code brought back from the page", () => {
+  beforeEach(() => {
+    registerReauthAdapter(
+      adapter({
+        headless: () =>
+          plan({
+            readInput: t => (t.startsWith("FAKE-") ? t : undefined),
+            readFailure: o => (o.includes("refused") ? { code: "code_refused", message: "start again" } : undefined),
+          }),
+      }),
+    )
+  })
+  const waiting = async () => {
+    const { id } = await ops.start("codex")
+    children.at(-1)!.print("go to https://login.example.test code -\n")
+    return id
+  }
+
+  it("the code goes to the program once and is never shown again", async () => {
+    const id = await waiting()
+    const sending = ops.submit(id, "  FAKE-PASTED\n")
+    // Taken once, even while the first one is still on its way.
+    await expect(ops.submit(id, "FAKE-PASTED")).rejects.toMatchObject({ code: "input_not_expected" })
+    const sent = await sending
+    expect(sent.state).toBe("confirming")
+    expect(sent.prompt).toBeUndefined()
+    expect(sent.expiresAt).toBeUndefined()
+    expect(children[0]!.written).toEqual(["FAKE-PASTED"])
+    children[0]!.end({ exitCode: 0 })
+    await settle()
+    expect(ops.get(id).state).toBe("succeeded")
+    expect(JSON.stringify(ops.list())).not.toContain("FAKE-PASTED")
+  })
+
+  it("something else than a code is refused without quoting it, and the login keeps waiting", async () => {
+    const id = await waiting()
+    for (const bad of ["nope-secret", "", "FAKE-a\nFAKE-b", "FAKE-\u0003", `FAKE-${"x".repeat(5000)}`]) {
+      let error: Error | undefined
+      try {
+        await ops.submit(id, bad)
+      } catch (e) {
+        error = e as Error
+      }
+      expect(error).toMatchObject({ code: "invalid_input" })
+      if (bad) expect(error!.message).not.toContain(bad)
+    }
+    expect(children[0]!.written).toEqual([])
+    expect(ops.get(id).state).toBe("waiting")
+  })
+
+  it("a code the provider refuses is named", async () => {
+    const id = await waiting()
+    await ops.submit(id, "FAKE-OLD")
+    children[0]!.print("refused")
+    children[0]!.end({ exitCode: 1 })
+    expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "code_refused" } })
+  })
+
+  it("an access stored while waiting is not replaced: the code is not used", async () => {
+    for (const stored of [{ loggedIn: true, fingerprint: "other" }, { loggedIn: false, occupied: true }]) {
+      parent = { loggedIn: false }
+      const id = await waiting()
+      parent = stored
+      expect(await ops.submit(id, "FAKE-1")).toMatchObject({ state: "failed", error: { code: "login_exists" } })
+      const child = children.at(-1)!
+      expect(child.written).toEqual([])
+      expect(child.signals).toEqual(["SIGTERM"])
+      child.end({ exitCode: null })
+      await settle()
+    }
+    parent = { loggedIn: true, fingerprint: "old" }
+    const { id } = await ops.start("codex", { replace: true })
+    children.at(-1)!.print("go to https://login.example.test code -\n")
+    await ops.submit(id, "FAKE-1")
+    expect(children.at(-1)!.written).toEqual(["FAKE-1"])
+  })
+
+  it("cancelled before the code is handed over: the code is not used", async () => {
+    const id = await waiting()
+    const sending = ops.submit(id, "FAKE-1")
+    expect(ops.cancel(id).state).toBe("cancelled")
+    expect((await sending).state).toBe("cancelled")
+    expect(children[0]!.written).toEqual([])
+  })
+
+  it("cancelled once the code is handed over: the end says what got stored", async () => {
+    const first = await waiting()
+    await ops.submit(first, "FAKE-1")
+    expect(ops.cancel(first).state).toBe("confirming")
+    ops.cancel(first)
+    expect(children[0]!.signals).toEqual(["SIGTERM"])
+    children[0]!.end({ exitCode: null })
+    await settle()
+    expect(ops.get(first).state).toBe("cancelled")
+
+    const second = await waiting()
+    await ops.submit(second, "FAKE-2")
+    ops.cancel(second)
+    parent = { loggedIn: true, id: "acct_1", fingerprint: "new" }
+    children[1]!.end({ exitCode: null })
+    await settle()
+    expect(ops.get(second)).toMatchObject({
+      state: "succeeded",
+      result: { account: { id: "acct_1" }, sideEffects: [expect.stringMatching(/already been stored when it was cancelled/)] },
+    })
+  })
+
+  it("out of time once the code is handed over: expired, unless the login got stored", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    for (const [i, stored] of [false, true].entries()) {
+      parent = { loggedIn: false }
+      const id = await waiting()
+      await ops.submit(id, "FAKE-1")
+      vi.advanceTimersByTime(LIFETIME + 20_000)
+      if (stored) parent = { loggedIn: true, fingerprint: "new" }
+      children[i]!.end({ exitCode: null })
+      await settle()
+      expect(ops.get(id)).toMatchObject(stored ? { state: "succeeded" } : { state: "expired", error: { code: "expired" } })
+    }
+  })
+
+  it("no code is taken by a login that does not ask for one, or before the link is there", async () => {
+    const { id } = await ops.start("codex")
+    await expect(ops.submit(id, "FAKE-1")).rejects.toMatchObject({ code: "input_not_expected" })
+    children[0]!.end({ exitCode: 1 })
+    registerReauthAdapter(adapter())
+    const other = await waiting()
+    await expect(ops.submit(other, "FAKE-1")).rejects.toMatchObject({ code: "input_not_expected" })
+  })
+})
+
 describe("what start refuses", () => {
   it("something stored that cannot be read is not an absence", async () => {
     parent = { loggedIn: false, occupied: true, note: "closed file" }
@@ -357,6 +492,17 @@ describe.skipIf(process.platform === "win32")("with a real process", () => {
     const pid = Number((await import("node:fs")).readFileSync(pidFile, "utf8"))
     real.cancel(id)
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 })
+  })
+
+  it("the program reads the code on its stdin", async () => {
+    node(
+      'console.log("go to https://x.test code -"); require("readline").createInterface({ input: process.stdin }).once("line", l => process.exit(l === "FAKE-IN" ? 0 : 9))',
+      { readInput: t => t },
+    )
+    const { id } = await real.start("codex")
+    await until(id, "waiting")
+    await real.submit(id, "FAKE-IN")
+    await until(id, "succeeded")
   })
 
   it("a program that is not installed is said so", async () => {

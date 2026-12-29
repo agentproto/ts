@@ -39,6 +39,33 @@ describe("resolveTerminalAccess", () => {
     )
   })
 
+  it("lets Claude Code use its own login: no token in the PTY, not even an ambient one", async () => {
+    const out = await resolveTerminalAccess({
+      argv: ["claude"],
+      profileRef: "claude-team",
+      resolveAgentAdapter: async () => adapter,
+      resolveProfile: (async () => ({
+        ok: true as const,
+        authSpec: {
+          mode: "subscription" as const,
+          credential: "FAKE-TOKEN",
+          setEnv: "CLAUDE_CODE_OAUTH_TOKEN",
+          unsetEnv: ["ANTHROPIC_API_KEY"],
+          explicit: true,
+          enforce: "always" as const,
+          nativeLogin: { env: { CLAUDE_SECURESTORAGE_CONFIG_DIR: "" } },
+        },
+        accessProfileEcho: echo,
+      })) as unknown as typeof resolveAccessProfileAuth,
+    })
+    expect(out).toMatchObject({
+      ok: true,
+      env: { CLAUDE_SECURESTORAGE_CONFIG_DIR: "" },
+      unsetEnv: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+    })
+    expect(JSON.stringify(out)).not.toContain("FAKE-TOKEN")
+  })
+
   it("passes on the warning that another login is billed", async () => {
     const out = await resolveTerminalAccess({
       argv: ["claude"],
