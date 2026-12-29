@@ -526,6 +526,9 @@ export async function applySettingsBundle(
     )
   }
   const dryRun = opts.dryRun ?? false
+  // The local configuration is read first, strictly: a `config.json` that exists but cannot be read stops the import before anything else is
+  // written (profiles, presets, endpoints, MCPs), dry run included, instead of failing at the end with the other sections half applied.
+  const localConfig = await deps.loadConfig()
 
   // ── adapters — report only ──
   const installedSlugs = new Set((await deps.listInstalledAdapters()).map(a => a.slug))
@@ -702,7 +705,6 @@ export async function applySettingsBundle(
 
   // ── config — only fill keys that are UNSET locally; never overwrite ──
   const config = emptyOutcome()
-  const localConfig = await deps.loadConfig()
   let nextConfig = localConfig
   for (const { path, value } of flattenConfig(bundle.config)) {
     const current = getConfigKey(localConfig, path)

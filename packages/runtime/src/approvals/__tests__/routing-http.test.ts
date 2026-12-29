@@ -107,6 +107,20 @@ async function storedRouting(): Promise<Record<string, Record<string, Record<str
   return (cfg?.routing ?? {}) as Record<string, Record<string, Record<string, unknown>>>
 }
 
+describe("POST /approvals/routing/<target> on a config.json that cannot be read", () => {
+  it("answers 409 config_unreadable and leaves the file exactly as it was", async () => {
+    const { writeFile } = await import("node:fs/promises")
+    for (const content of ['{ "approvals": { "routing": ', "[1]", "null", ""]) {
+      await writeFile(join(dir, "config.json"), content)
+      const { res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"] })
+      expect(res.status, content).toBe(409)
+      expect(res.body?.error).toBe("config_unreadable")
+      expect(JSON.stringify(res.body)).not.toContain("approvals\": {")
+      expect(await readFile(join(dir, "config.json"), "utf8")).toBe(content)
+    }
+  })
+})
+
 describe("POST /approvals/routing/<target>", () => {
   it("refuses a write with a mismatched bearer token, before anything changes", async () => {
     await writeConfig({ approvals: { routing: {} } })

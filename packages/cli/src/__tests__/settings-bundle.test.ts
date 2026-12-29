@@ -327,6 +327,16 @@ describe("applySettingsBundle", () => {
     expect(await applyDeps.getAuthProfile("work-openrouter")).toBeUndefined()
   })
 
+  it("reads the local configuration first: when it cannot be read nothing else is written, dry run or not", async () => {
+    const { ConfigUnreadableError } = await import("@agentproto/runtime/config")
+    const { bundle } = await gatherSettingsBundle({}, fakeGatherDeps())
+    const applyDeps = fakeApplyDeps()
+    applyDeps.loadConfig = async () => { throw new ConfigUnreadableError("/x/config.json", "is not valid JSON") }
+    await expect(applySettingsBundle(bundle, {}, applyDeps)).rejects.toBeInstanceOf(ConfigUnreadableError)
+    await expect(applySettingsBundle(bundle, { dryRun: true }, applyDeps)).rejects.toBeInstanceOf(ConfigUnreadableError)
+    expect(await applyDeps.getAuthProfile("work-openrouter")).toBeUndefined()
+  })
+
   it("creates a disabled, secret-less profile stub when no secret is restored", async () => {
     const { bundle } = await gatherSettingsBundle({}, fakeGatherDeps())
     const applyDeps = fakeApplyDeps()

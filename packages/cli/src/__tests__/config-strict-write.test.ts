@@ -14,6 +14,8 @@ vi.mock("node:os", async importOriginal => ({ ...(await importOriginal<typeof im
 import { runConfig } from "../commands/config.js"
 import { runToolModes } from "../commands/tool-modes.js"
 import { runAcp } from "../commands/acp.js"
+import { runDevices } from "../commands/devices.js"
+import { runSettings } from "../commands/settings.js"
 import { runMcp } from "../commands/mcp.js"
 import { addAdapterToConfig, removeAdapterFromConfig, setAdapterAuthMode } from "../util/agentproto-config.js"
 import { saveImportedMcps } from "@agentproto/runtime/mcp-imports"
@@ -21,7 +23,11 @@ import { saveImportedMcps } from "@agentproto/runtime/mcp-imports"
 const path = () => join(FAKE_HOME.value, ".agentproto", "config.json")
 let err: string[]
 
+const prevHome = process.env["AGENTPROTO_HOME"]
+
 beforeEach(() => {
+  // The runtime resolves its home from AGENTPROTO_HOME first: the test must not follow one set in the environment.
+  delete process.env["AGENTPROTO_HOME"]
   FAKE_HOME.value = mkdtempSync(join(tmpdir(), "agp-strict-write-"))
   mkdirSync(join(FAKE_HOME.value, ".agentproto"), { recursive: true })
   err = []
@@ -30,6 +36,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.restoreAllMocks()
+  if (prevHome === undefined) delete process.env["AGENTPROTO_HOME"]
+  else process.env["AGENTPROTO_HOME"] = prevHome
   rmSync(FAKE_HOME.value, { recursive: true, force: true })
 })
 
@@ -106,5 +114,40 @@ describe("the writers that were missed", () => {
     expect(JSON.parse(readFileSync(path(), "utf8"))).toMatchObject({ keep: 1, adapters: ["@agentproto/adapter-x"] })
     expect(readdirSync(join(FAKE_HOME.value, ".agentproto")).filter(n => n.endsWith(".tmp"))).toEqual([])
     expect(existsSync(`${path()}.tmp`)).toBe(false)
+  })
+})
+
+describe("config edit, devices and settings import", () => {
+  for (const content of BROKEN) {
+    const label = JSON.stringify(content.slice(0, 20))
+    it(`config edit refuses ${label} before it opens an editor`, async () => {
+      writeFileSync(path(), content)
+      process.env["EDITOR"] = "/usr/bin/false"
+      expect(await runConfig(["edit"])).toBe(1)
+      expect(readFileSync(path(), "utf8")).toBe(content)
+      expect(err.join("")).toMatch(/nothing was written/)
+    })
+    it(`devices share-inference and allow-spawn leave ${label} untouched`, async () => {
+      writeFileSync(path(), content)
+      expect(await runDevices(["share-inference", "on"])).toBe(1)
+      expect(await runDevices(["allow-spawn", "on"])).toBe(1)
+      expect(readFileSync(path(), "utf8")).toBe(content)
+      expect(err.join("")).toMatch(/nothing was written/)
+    })
+  }
+
+  it("settings import stops with one clean line, before writing anything, dry run included", async () => {
+    const bundle = join(FAKE_HOME.value, "bundle.json")
+    writeFileSync(bundle, JSON.stringify({ version: 1, adapters: [], harnessPresets: [], authProfiles: [], llmEndpoints: [], mcpServers: [], configSkipped: [], config: { titler: { model: "x" } } }))
+    writeFileSync(path(), '{ "daemon": { "port": 1 ')
+    const before = readdirSync(join(FAKE_HOME.value, ".agentproto")).sort()
+    for (const flag of ["--yes", "--dry-run"]) {
+      err = []
+      expect(await runSettings(["import", bundle, flag]), flag).toBe(1)
+      expect(err.join("")).toMatch(/^agentproto settings import: .*nothing was written/s)
+      expect(err.join("")).not.toMatch(/\n\s+at /)
+    }
+    expect(readFileSync(path(), "utf8")).toBe('{ "daemon": { "port": 1 ')
+    expect(readdirSync(join(FAKE_HOME.value, ".agentproto")).sort()).toEqual(before)
   })
 })

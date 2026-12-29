@@ -9,6 +9,7 @@ import { configSet } from "../config/config-tools.js"
 import { ConfigUnreadableError, loadConfigStrict } from "../config/config.js"
 import { createRuntimeEvents } from "../events.js"
 import { toolModesSet } from "../tool-mode/mcp-tools.js"
+import { applyAccountSlotPrefer, applyAccountSlotSwap } from "../accounts/slots.js"
 
 let home: string
 const prev = process.env["AGENTPROTO_HOME"]
@@ -48,8 +49,21 @@ describe("the runtime writers", () => {
       const events = createRuntimeEvents()
       const set = await configSet({ key: "titler.model", value: "foo" }, { configPath: () => file(), bootConfig: {}, events })
       expect(set).toMatchObject({ ok: false })
-      const modes = await toolModesSet({ target: "agent_start", mode: "approve" }, {}).catch((e: unknown) => ({ ok: false, thrown: String(e) }))
-      expect(modes).toMatchObject({ ok: false })
+      // A structured refusal, like `config_set`: the promise resolves, it does not reject.
+      const modes = await toolModesSet({ target: "app:crm/send_mail", mode: "approve" }, {})
+      expect(modes).toMatchObject({ ok: false, error: "invalid_config" })
+      expect((modes as { message: string }).message).toMatch(/nothing was written/)
+      expect(readFileSync(file(), "utf8")).toBe(content)
+    })
+  }
+})
+
+describe("the account slot writers read strictly", () => {
+  for (const content of BROKEN) {
+    it(`swap and prefer report ${JSON.stringify(content.slice(0, 20))} as unreadable (not as a slot that changed) and leave it untouched`, async () => {
+      writeFileSync(file(), content)
+      await expect(applyAccountSlotSwap({} as never, file())).rejects.toBeInstanceOf(ConfigUnreadableError)
+      await expect(applyAccountSlotPrefer({} as never, file())).rejects.toBeInstanceOf(ConfigUnreadableError)
       expect(readFileSync(file(), "utf8")).toBe(content)
     })
   }

@@ -55,7 +55,7 @@ import {
   type AccountSlotTarget,
   type AccountSlots,
 } from "@agentproto/accounts"
-import { loadConfig, saveConfig, type AgentprotoConfig } from "../config/config.js"
+import { loadConfig, loadConfigStrict, saveConfig, type AgentprotoConfig } from "../config/config.js"
 import { profileAllowsModelId } from "./profile-model-allowlist.js"
 import { createAccountHealthStore, type AccountHealthStore } from "./health.js"
 
@@ -286,7 +286,8 @@ export function planAccountSlotSwap(slots: AccountSlots, family: string): Accoun
  *  concurrent edit of another key is kept. Refuses when the pair changed
  *  since the plan was computed. */
 export async function applyAccountSlotSwap(plan: AccountSlotSwapPlan, path?: string): Promise<void> {
-  const cfg = await loadConfig(path)
+  // Read strictly: a config.json that cannot be read is reported as such (`ConfigUnreadableError`), not mistaken for a slot that changed.
+  const cfg = await loadConfigStrict(path)
   const current = accountSlotsOf(cfg)
   if (current[plan.primarySlot] !== plan.departing || current[plan.secondarySlot] !== plan.arriving) {
     throw new AccountSlotError(
@@ -472,7 +473,7 @@ export function planAccountSlotPrefer(slots: AccountSlots, slot: string, profile
 /** Write a prefer plan to config.json, re-reading the file first. Refuses when
  *  the slot changed since the plan was computed. */
 export async function applyAccountSlotPrefer(plan: AccountSlotPreferPlan, path?: string): Promise<void> {
-  const cfg = await loadConfig(path)
+  const cfg = await loadConfigStrict(path)
   const current = accountSlotsOf(cfg)[plan.slot]
   const before = plan.before[plan.slot]
   if (current === undefined || JSON.stringify(current) !== JSON.stringify(before)) {
