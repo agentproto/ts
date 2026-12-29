@@ -32,7 +32,7 @@ const MSG_GENERIC = "Something went wrong. Try again."
  *  handling can never drift. */
 const ERROR_RULES: ReadonlyArray<readonly [string, string]> = [
   ["ticket", MSG_EXPIRED],
-  ["not pending|already|not found|no approval|not approved|expired before|was not", MSG_NOT_WAITING],
+  ["not pending|already|not found|no approval|not approved|expired before|was not|is pending|is denied|is cancelled", MSG_NOT_WAITING],
 ]
 
 /** Map any engine error text to plain copy. Never echoes the input. */

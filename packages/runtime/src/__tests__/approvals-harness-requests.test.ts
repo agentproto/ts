@@ -124,7 +124,9 @@ describe("a held prompt under an `ask`", () => {
     await engine.decideByChannel(fiche.id, "deny", WEB_CLICK_CHANNEL, OWNER)
     await expect(held.outcome).resolves.toEqual({ decision: "deny", optionId: "reject_once" })
     expect(engine.get(fiche.id)?.status).toBe("denied")
-    expect(() => engine.consume(fiche.id, { sessionId: held.sessionId }, {})).toThrow(/not approved/)
+    expect(() => engine.consume(fiche.id, { sessionId: held.sessionId }, {})).toThrowError(
+      expect.objectContaining({ code: "approval_denied" }),
+    )
     expect(registry.listPendingPermissions()).toHaveLength(0)
     await until(() => audit().some(l => l["action"] === "approval.denied"), "the audit line of the refusal")
   })
@@ -136,7 +138,9 @@ describe("a held prompt under an `ask`", () => {
     await registry.respondPermission(held.pending.id, { decision: "deny" })
     await until(() => engine.get(fiche.id)?.status === "cancelled", "the request closed")
     expect(engine.get(fiche.id)).toMatchObject({ status: "cancelled", cancelReason: "answered_elsewhere" })
-    expect(() => engine.consume(fiche.id, { sessionId: held.sessionId }, {})).toThrow(/not approved/)
+    expect(() => engine.consume(fiche.id, { sessionId: held.sessionId }, {})).toThrowError(
+      expect.objectContaining({ code: "approval_cancelled" }),
+    )
     // The status is written first and the audit line after it, by design: wait for the line itself.
     await until(() => audit().some(l => l["action"] === "approval.cancelled" && l["payload"]?.reason === "answered_elsewhere"), "the audit line of the withdrawal")
   })
@@ -161,7 +165,9 @@ describe("a held prompt under an `ask`", () => {
     await expect(held.outcome).resolves.toMatchObject({ decision: "approve" })
     await until(() => engine.get(fiche.id)?.applied === "not_applied", "the lost approval marked")
     expect(engine.get(fiche.id)).toMatchObject({ status: "approved", applied: "not_applied", appliedReason: "answered_elsewhere" })
-    expect(() => engine.consume(fiche.id, { sessionId: held.sessionId }, {})).toThrow(/not approved/)
+    expect(() => engine.consume(fiche.id, { sessionId: held.sessionId }, {})).toThrowError(
+      expect.objectContaining({ code: "approval_not_approved" }),
+    )
   })
 
   it("the session ends while the request waits: the request is withdrawn, a late yes finds nothing to answer", async () => {
@@ -213,7 +219,9 @@ describe("a held prompt under an `ask`", () => {
     expect(await fresh.sweepLeftovers()).toBe(2)
     expect(engine.get(left.id)).toMatchObject({ status: "cancelled", cancelReason: "restart" })
     expect(engine.get(decided.id)).toMatchObject({ status: "approved", applied: "not_applied", appliedReason: "restart" })
-    expect(() => engine.consume(decided.id, { sessionId: "sess_gone" }, { content: "B" })).toThrow(/not approved/)
+    expect(() => engine.consume(decided.id, { sessionId: "sess_gone" }, { content: "B" })).toThrowError(
+      expect.objectContaining({ code: "approval_not_approved" }),
+    )
     expect(engine.get(other.id)?.status).toBe("pending")
     expect(await fresh.sweepLeftovers()).toBe(0)
   })

@@ -311,6 +311,9 @@ export const DEFAULT_APPROVAL_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export type ApprovalErrorCode =
   | "approval_not_found"
   | "approval_not_approved"
+  | "approval_pending"
+  | "approval_denied"
+  | "approval_cancelled"
   | "approval_reserved"
   | "approval_already_consumed"
   | "payload_mismatch"

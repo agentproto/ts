@@ -305,6 +305,18 @@ This is the
 delivery half of a target's setting; the execution mode and approver live in
 `tools.modes` (`docs/cli/verbs/tool-modes.md`).
 
+## States and consume refusals
+
+A request moves `pending -> approved | denied | expired | cancelled`; an
+`approved` request moves to `consumed` once, and `denied`, `expired`,
+`cancelled` and `consumed` are terminal. `approval_consume` refuses a request
+that is not approved with a code naming its state — `approval_pending`,
+`approval_denied`, `approval_cancelled` or `approval_expired` — and an already
+consumed one with `approval_already_consumed`. An approved record whose answer
+was marked `applied: "not_applied"` (it never reached the harness) is refused
+as `approval_not_approved`; a changed payload is `payload_mismatch` and a
+different requester is `not_requester`.
+
 ## Expiry and operator cancel
 
 A request that names no `expiresAt` gets one: its request time plus

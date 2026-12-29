@@ -382,7 +382,7 @@ describe("approval_cancel: a later session of the same attested operator withdra
       engine.decideByChannel(record.id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "x", userAgent: "x" }),
     ).rejects.toBeInstanceOf(ApprovalNotPendingError)
     expect(() => engine.consume(record.id, { sessionId: "sess_req_again" }, payload)).toThrowError(
-      expect.objectContaining({ code: "approval_not_approved" }),
+      expect.objectContaining({ code: "approval_cancelled" }),
     )
   })
 

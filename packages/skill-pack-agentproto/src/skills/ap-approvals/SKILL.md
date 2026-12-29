@@ -55,8 +55,9 @@ an approved request cannot be edited, and a changed payload fails to consume.
   the right payload; a second consume returns `approval_already_consumed`.
   A session may consume only what it requested itself.
 - Tool failures come back as a result with an `error` field (for example
-  `not_requester`, `approval_not_approved`, `approval_expired`), not as a
-  thrown error. Check for it before acting.
+  `not_requester`, `approval_pending`, `approval_denied`, `approval_cancelled`,
+  `approval_expired`, `approval_not_approved`), not as a thrown error. Check
+  for it before acting.
 - `approval_wait` takes `timeoutMs` from 0 to 45,000 (default 45,000). To
   wait longer, call it again. A timed-out call returns the record still
   `pending`.

@@ -73,6 +73,7 @@ import type { RulesChangeMark } from "./rules-change/mark.js"
 import { createDeviceGrantGlue, sameAppDevice, type DeviceGrantMark } from "./device-grant/engine-glue.js"
 import { auditActorOf } from "./requester.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
+import { assertConsumableStatus } from "./error-status.js"
 import { openWakeFor, resumeFieldFor } from "./resumption/open-wake.js"
 import { createResumptionOps } from "./resumption/engine-ops.js"
 import {
@@ -1224,11 +1225,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       }
       viaAgent = true
     }
-    if (existing.status === "consumed") throw new ApprovalError("approval_already_consumed", `approval ${id} was already consumed`)
-    if (existing.status === "expired") throw new ApprovalError("approval_expired", `approval ${id} expired before it was consumed`)
-    if (existing.status !== "approved" || existing.applied === "not_applied") {
-      throw new ApprovalError("approval_not_approved", `approval ${id} is not approved`)
-    }
+    assertConsumableStatus(existing)
     if (payloadSha256(payload) !== existing.payloadHash) {
       throw new ApprovalError("payload_mismatch", "payload does not match the approved payload")
     }
