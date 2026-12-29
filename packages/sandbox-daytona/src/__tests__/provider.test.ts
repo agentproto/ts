@@ -22,7 +22,7 @@ function fakeSandbox(overrides: Partial<Record<keyof DaytonaSandboxLike, unknown
   const sandbox = {
     id: "sbx_1",
     state: "started",
-    exec: vi.fn(async (command: string) => okExec(command.includes("$HOME") ? "/home/daytona" : "")),
+    exec: vi.fn(async (command: string) => okExec(command.includes("$HOME") ? "/work/home" : "")),
     process: { start: vi.fn(async () => ({})) },
     fs: { readBytes: vi.fn(async () => new Uint8Array([1])), writeBytes: vi.fn(async () => {}) },
     ports: {
@@ -92,7 +92,7 @@ describe("daytonaSandboxProvider", () => {
       const commands = sandbox.exec.mock.calls.map(c => c[0] as string)
       expect(commands.some(c => c.startsWith("npm i -g '@agentproto/cli@latest'"))).toBe(true)
       const [serve, serveOpts] = sandbox.process.start.mock.calls[0] as unknown as [string, Record<string, any>]
-      expect(serve).toContain("agentproto serve --port 18790 --bind 0.0.0.0 --workspace '/home/daytona'")
+      expect(serve).toContain("agentproto serve --port 18790 --bind 0.0.0.0 --workspace '/work/home'")
       expect(serve).toContain("--allow-origin 'https://18790-sbx_1.daytona.example'")
       expect(serveOpts.env).toEqual({ OPENROUTER_API_KEY: "k" })
       expect(booted.mcpUrl).toBe("https://18790-sbx_1.daytona.example/mcp")
@@ -159,12 +159,20 @@ describe("daytonaSandboxProvider", () => {
       expect(client.close).toHaveBeenCalled()
     })
 
+    it("asks for config.workspace when $HOME cannot be read", async () => {
+      const sandbox = fakeSandbox({ exec: vi.fn(async () => ({ exitCode: 1, stdout: "", stderr: "" })) })
+      fetchMock.mockResolvedValue({ ok: true })
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      await expect(provider.boot(SPEC, { env: {} })).rejects.toThrow(/config\.workspace/)
+      expect(sandbox.delete).toHaveBeenCalled()
+    })
+
     it("names the missing Node/npm when the CLI install fails", async () => {
       const sandbox = fakeSandbox({
         exec: vi.fn(async (c: string) =>
           c.startsWith("npm")
             ? { exitCode: 127, stdout: "", stderr: "npm: not found" }
-            : okExec("/home/daytona"),
+            : okExec("/work/home"),
         ),
       })
       fetchMock.mockRejectedValue(new Error("down"))

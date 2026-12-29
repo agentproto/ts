@@ -134,6 +134,9 @@ interface ThirdPartySandboxDescriptor {
    *  logged in as `user` with home `/home/user` (`DEFAULT_WORKSPACE` in each
    *  package's own provider.ts). */
   defaultCwd?: string
+  /** Forwarded as `SandboxProviderHandle.omitCwdWhenImplicit`: the box resolves
+   *  its own default cwd (its image decides the home directory). */
+  omitCwdWhenImplicit?: boolean
 }
 
 /** Login home both e2b and Box's workstation images boot into — mirrors
@@ -303,9 +306,8 @@ const THIRD_PARTY_SANDBOX_PROVIDERS: Record<string, ThirdPartySandboxDescriptor>
       "Runs the agentproto daemon inside a persistent Daytona sandbox, reached through a preview URL (pause/resume, exec, files, exposed ports).",
     capabilities: DAYTONA_CAPABILITIES,
     credEnvVar: "DAYTONA_API_KEY",
-    // Daytona's default image decides the real home; the provider reads $HOME
-    // from the sandbox itself and only falls back to this.
-    defaultCwd: "/home/daytona",
+    // The image decides the home directory, so no host-side default is forwarded.
+    omitCwdWhenImplicit: true,
     setupFields: [
       {
         name: "apiKey",
@@ -396,6 +398,7 @@ async function importThirdPartyProvider(
     capabilities: descriptor.capabilities,
     setupFields: descriptor.setupFields,
     ...(descriptor.defaultCwd ? { defaultCwd: descriptor.defaultCwd } : {}),
+    ...(descriptor.omitCwdWhenImplicit ? { omitCwdWhenImplicit: true } : {}),
     async check(): Promise<boolean> {
       return creds !== null
     },

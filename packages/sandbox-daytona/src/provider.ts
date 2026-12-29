@@ -39,8 +39,6 @@ import {
 
 /** `serve.ts`'s default port (`DEFAULT_MCP_URL` in `@agentproto/session-presets`). */
 const DEFAULT_PORT = 18790
-/** Used only when `$HOME` cannot be read from the sandbox. */
-const FALLBACK_WORKSPACE = "/home/daytona"
 /** Persistent sandboxes default to a 300 s lifetime then pause; far too short for an agent turn. */
 const DEFAULT_LIFETIME_SECONDS = 4 * 60 * 60
 const HEALTH_PROBE_TIMEOUT_MS = 3_000
@@ -261,14 +259,12 @@ async function exposeDaemon(
 }
 
 async function readHome(sandbox: DaytonaSandboxLike): Promise<string> {
-  try {
-    const res = await sandbox.exec('printf %s "$HOME"', { timeoutSeconds: 15 })
-    const home = res.stdout.trim()
-    if (res.exitCode === 0 && home.startsWith("/")) return home
-  } catch {
-    // fall through
-  }
-  return FALLBACK_WORKSPACE
+  const res = await sandbox.exec('printf %s "$HOME"', { executionTimeoutSeconds: 15, timeoutSeconds: 30 })
+  const home = res.stdout.trim()
+  if (res.exitCode === 0 && home.startsWith("/")) return home
+  throw new Error(
+    "@agentproto/sandbox-daytona: could not read $HOME in the sandbox; set config.workspace.",
+  )
 }
 
 /** `executionTimeoutSeconds` makes the sandbox KILL the process; `timeoutSeconds`
