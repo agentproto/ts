@@ -45,6 +45,7 @@ DELETE /^\/auth\/profiles\/(.+)$/
 DELETE /^\/devices\/join-tokens\/([^/]+)$/
 DELETE /^\/follows\/([^/]+)$/
 DELETE /^\/mcps\/imports\/(.+)$/
+DELETE /^\/mcps\/login\/[^/]+$/
 DELETE /^\/pairings\/([^/]+)$/
 DELETE /^\/sessions\/([^/]+)\/queue\/([^/]+)$/
 DELETE /^\/sessions\/[^/]+$/
@@ -60,6 +61,7 @@ DELETE|GET|POST /^\/sessions\/([^/]+)(\/events\/stream|\/stream|\/reap|\/kill|\/
 DELETE|PATCH /^\/auth\/profiles\/[^/]+$/
 DELETE|PATCH|POST /^\/cron(?:\/.*)?$/
 DELETE|POST /^\/apps\/[^/]+\/apply$/
+DELETE|POST /^\/mcps\/login(?:\/([^/]+)(\/complete)?)?$/
 DELETE|POST /^\/tunnels\/([^/]+)\/hostnames(?:\/([^/]+))?$/
 DELETE|POST|PUT /^\/(?:remote|tunnels)(?:\/.*)?$/
 GET /.well-known/assetlinks.json
@@ -201,6 +203,8 @@ POST /^\/devices\/([^/]+)\/sessions\/([^/]+)\/prompt$/
 POST /^\/host\/processes\/(\d+)\/stop$/
 POST /^\/inbound\/([^/]+)$/
 POST /^\/inbound\/[^/]+$/
+POST /^\/mcps\/login$/
+POST /^\/mcps\/login\/[^/]+\/complete$/
 POST /^\/permissions\/([^/]+)$/
 POST /^\/permissions\/[^/]+$/
 POST /^\/policies\/([^/]+)\/ack$/

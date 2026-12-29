@@ -38,6 +38,10 @@ export const NATIVE_TOOL_DECLARATIONS: readonly NativeToolDeclaration[] = [
   { name: "batch_status", access: "read" },
   { name: "batch_submit", access: "write" },
   { name: "memory_recall", access: "read" },
+  // Starting hands out an authorization link and opens a loopback listener; the person approves on the service's own page.
+  { name: "mcp_login_start", access: "write" },
+  { name: "mcp_login_complete", access: "write" },
+  { name: "mcp_login_cancel", access: "write" },
   { name: "approval_rules_propose", access: "write" },
   { name: "workflow_definition_get", access: "read" },
   { name: "workflow_definition_list", access: "read" },

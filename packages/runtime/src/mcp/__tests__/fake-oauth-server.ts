@@ -1,0 +1,141 @@
+/**
+ * A small fake OAuth-protected MCP server for the login-session tests:
+ * RFC 9728 + RFC 8414 metadata, dynamic client registration, PKCE authorize
+ * (a "browser" is a plain fetch that follows the redirect by hand), a token
+ * endpoint, and a bearer-gated `/mcp` with one tool. No real service, no real
+ * credential.
+ */
+
+import { createHash, randomBytes } from "node:crypto"
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
+
+export interface FakeOAuthServer {
+  url: string
+  origin: string
+  /** Every access/refresh token this server ever issued. */
+  issued: string[]
+  /** Every authorization code this server ever issued. */
+  codes: string[]
+  close(): Promise<void>
+}
+
+const readBody = async (req: IncomingMessage): Promise<string> => {
+  const chunks: Buffer[] = []
+  for await (const c of req) chunks.push(c as Buffer)
+  return Buffer.concat(chunks).toString("utf8")
+}
+
+const json = (res: ServerResponse, status: number, value: unknown): void => {
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value))
+}
+
+export async function startFakeOAuthServer(
+  opts: { deny?: boolean; tool?: string } = {}
+): Promise<FakeOAuthServer> {
+  const pending = new Map<string, { challenge: string; redirect: string }>()
+  const valid = new Set<string>()
+  const refreshes = new Set<string>()
+  const state: FakeOAuthServer = { url: "", origin: "", issued: [], codes: [], close: async () => {} }
+  const server: Server = createServer(async (req, res) => {
+    const u = new URL(req.url ?? "/", state.origin)
+    if (u.pathname === "/.well-known/oauth-protected-resource/mcp") {
+      return json(res, 200, { resource: `${state.origin}/mcp`, authorization_servers: [state.origin] })
+    }
+    if (u.pathname === "/.well-known/oauth-authorization-server") {
+      return json(res, 200, {
+        issuer: state.origin,
+        authorization_endpoint: `${state.origin}/authorize`,
+        token_endpoint: `${state.origin}/token`,
+        registration_endpoint: `${state.origin}/register`,
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none"],
+      })
+    }
+    if (u.pathname === "/register" && req.method === "POST") {
+      const reg = JSON.parse(await readBody(req)) as Record<string, unknown>
+      return json(res, 201, { ...reg, client_id: `client-${randomBytes(4).toString("hex")}` })
+    }
+    if (u.pathname === "/authorize") {
+      const redirect = u.searchParams.get("redirect_uri") ?? ""
+      const back = new URL(redirect)
+      back.searchParams.set("state", u.searchParams.get("state") ?? "")
+      if (opts.deny) {
+        back.searchParams.set("error", "access_denied")
+      } else {
+        const code = `code-${randomBytes(6).toString("hex")}`
+        state.codes.push(code)
+        pending.set(code, { challenge: u.searchParams.get("code_challenge") ?? "", redirect })
+        back.searchParams.set("code", code)
+      }
+      res.writeHead(302, { location: back.toString() }).end()
+      return
+    }
+    if (u.pathname === "/token" && req.method === "POST") {
+      const form = new URLSearchParams(await readBody(req))
+      const grant = form.get("grant_type")
+      if (grant === "authorization_code") {
+        const rec = pending.get(form.get("code") ?? "")
+        const ok =
+          rec &&
+          createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url") === rec.challenge &&
+          form.get("redirect_uri") === rec.redirect
+        if (!ok) return json(res, 400, { error: "invalid_grant" })
+        pending.delete(form.get("code") ?? "")
+      } else if (grant === "refresh_token") {
+        if (!refreshes.has(form.get("refresh_token") ?? "")) return json(res, 400, { error: "invalid_grant" })
+      } else {
+        return json(res, 400, { error: "unsupported_grant_type" })
+      }
+      const access = `at-${randomBytes(8).toString("hex")}`
+      const refresh = `rt-${randomBytes(8).toString("hex")}`
+      valid.add(access)
+      refreshes.add(refresh)
+      state.issued.push(access, refresh)
+      return json(res, 200, { access_token: access, token_type: "Bearer", refresh_token: refresh, expires_in: 3600, scope: "catalog.read" })
+    }
+    if (u.pathname === "/mcp") {
+      const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1]
+      if (!bearer || !valid.has(bearer)) {
+        res
+          .writeHead(401, {
+            "www-authenticate": `Bearer resource_metadata="${state.origin}/.well-known/oauth-protected-resource/mcp"`,
+          })
+          .end()
+        return
+      }
+      const mcp = new McpServer({ name: "fake-shop", version: "0.0.0" })
+      mcp.tool(opts.tool ?? "search_catalog", "Search the catalog (read-only)", async () => ({
+        content: [{ type: "text", text: "[]" }],
+      }))
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
+      res.on("close", () => {
+        void transport.close()
+        void mcp.close()
+      })
+      await mcp.connect(transport)
+      await transport.handleRequest(req, res, JSON.parse((await readBody(req)) || "null"))
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", () => r()))
+  state.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  state.url = `${state.origin}/mcp`
+  state.close = () =>
+    new Promise<void>(r => {
+      server.closeAllConnections()
+      server.close(() => r())
+    })
+  return state
+}
+
+/** A person's browser: opens the authorization URL and returns where it was sent back to (not followed). */
+export async function browserApproves(authorizationUrl: string): Promise<string> {
+  const r = await fetch(authorizationUrl, { redirect: "manual" })
+  return r.headers.get("location") ?? ""
+}

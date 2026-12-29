@@ -19,6 +19,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
     "After the user agrees, call `mcp_import {sourceMcpId}`; the import is keyed by that id and has an `alias`.",
     "Call `mcp_imported_tool_list {alias, full: true}` to read each tool's `inputSchema`, then `mcp_imported_call {alias, toolName, args}`.",
     "Check the connection with `mcp_imported_status`; remove with `mcp_imported_remove {id}`.",
+    "When a server answers `auth_required` (or `mcp_imported_status` shows `authRequired`), a person has to sign in: call `mcp_login_start {alias}`, give them the `authorizationUrl`, then `mcp_login_complete {loginId}` until it says `connected`. If their browser is on another device, ask for the address it ended on and pass it as `callbackUrl`.",
   ],
   cliCommands: [
     {
@@ -95,6 +96,36 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
         "The daemon does not validate `args`; the upstream does, and its error comes back as the result.",
         "A tool outside `allowTools`, an unknown alias or a connection failure is returned as a tool error naming the alias and tool.",
       ],
+    },
+    mcp_login_start: {
+      effect: "write",
+      examples: [
+        { label: "Connect an imported server", args: { alias: "shop" }, outcome: "Returns `{loginId, alias, status: \"pending\", expiresAt, authorizationUrl, instruction}`." },
+      ],
+      returns: "`loginId` (for the next two tools), the `authorizationUrl` to give the person, and `instruction`, the sentence to relay.",
+      pitfalls: [
+        "A person must open the link and approve; you never do it for them. The link carries the OAuth `state`: give it to that person only and do not write it to notes or logs.",
+        "The server must already be imported. One connection per import at a time (`login_in_progress` returns the open `loginId`); at most 8 at once. It expires by itself (10 minutes by default).",
+        "The same route exists for the operator: `POST /mcps/login`, which refuses a session.",
+      ],
+    },
+    mcp_login_complete: {
+      effect: "write",
+      examples: [
+        { label: "Wait for the approval", args: { loginId: "<loginId>" }, outcome: "Waits up to 20 s and returns `{status}`: `pending` (call again), `connected` with the server's `tools`, `denied`, `failed`, `expired` or `cancelled`." },
+        { label: "Hand over the pasted address", args: { loginId: "<loginId>", callbackUrl: "http://127.0.0.1:33418/callback?code=…&state=…" }, outcome: "Uses it once, then reports the outcome." },
+      ],
+      returns: "`{loginId, alias, status, expiresAt, tools?, grantedScope?, message?}`; never a code, a state or a token.",
+      pitfalls: [
+        "`callbackUrl` is the address the person's browser ended on after approving (it starts with http://127.0.0.1 and may not load). It is a credential in flight: use it once, do not repeat it. A wrong or replayed one ends the connection (`failed`); start again.",
+        "A finished connection answers `already_finished` to a second `callbackUrl`.",
+      ],
+    },
+    mcp_login_cancel: {
+      effect: "write",
+      examples: [{ label: "Give up", args: { loginId: "<loginId>" }, outcome: "Returns the session with `status: \"cancelled\"`; its link stops working." }],
+      returns: "The session view; a finished one is returned unchanged.",
+      pitfalls: ["`loginId` is forgotten five minutes after the connection ends (`unknown_login`)."],
     },
     mcp_imported_remove: {
       effect: "write",

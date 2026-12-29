@@ -5300,6 +5300,73 @@
     }
   },
   {
+    "name": "mcp_login_start",
+    "description": "Start connecting an imported MCP server that signs in with OAuth, with no terminal. Returns `{loginId, authorizationUrl, instruction, expiresAt}`: give the person the link and ask them to approve; a person must do that, never you. Then call `mcp_login_complete`. The server must already be imported (`mcp_import`). One connection per import at a time; it expires by itself.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "alias": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Alias (or id) of the imported MCP, from `mcp_imported_status`."
+        },
+        "scope": {
+          "description": "OAuth scope to request; default: the import's own or the server's.",
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "alias"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "mcp_login_complete",
+    "description": "Finish a connection started with `mcp_login_start`. Waits for the person's approval to reach this machine (`waitMs`, default 20 s, at most 120 s) and returns `{status}`: `pending` (call again), `connected` (with `tools`), `denied`, `failed`, `expired` or `cancelled`. If the person's browser is on another device, pass the whole address it ended on (it starts with http://127.0.0.1 and will not load) as `callbackUrl`; it works once.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "loginId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "callbackUrl": {
+          "description": "The address the browser ended on, when the redirect could not reach this machine.",
+          "type": "string",
+          "maxLength": 8192
+        },
+        "waitMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120000
+        }
+      },
+      "required": [
+        "loginId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
+    "name": "mcp_login_cancel",
+    "description": "Cancel a connection that is waiting for the person: its link stops working. Safe to call on a finished one.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "loginId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "loginId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    }
+  },
+  {
     "name": "capability_discover",
     "description": "Find what on this daemon answers a need: the capability bundles that provide it (`bundle_list {capability}` is the strict filter; this is the discovery call), the state of the imported servers those bundles mount, and the registry skills that relate. `query` takes a capability id (`mail`, `google-calendar`) or a plain-language request ('prepare a reply to everyone') — words are matched against bundle capabilities, bundle names, and skill names and descriptions, so a bundle is also reached through a skill it carries. At most 10 findings, no tool definitions. When no bundle claims the capability, `next` says how to connect one. Read-only.",
     "inputSchema": {
