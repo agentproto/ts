@@ -16,30 +16,38 @@ const profile = (id: string, over: Partial<AuthProfile> = {}): AuthProfile => ({
 let profiles: AuthProfile[]
 let login: Partial<ProfileAuthStatus>
 let fingerprint: string
+let unreadable: boolean
 let spent: AccountHealthView[]
 let sent: RuntimeEvent[]
 let finishLogin: () => void
 let bus: ReturnType<typeof createSessionEventBus>
 let states: AccountStates
 
-beforeEach(async () => {
-  vi.useFakeTimers({ now: T0 })
-  profiles = [profile("a")]
-  login = { state: "ok", expiresAt: "2026-12-15T10:00:00.000Z", parent: { source: "codex", loggedIn: true } }
-  fingerprint = "one"
-  spent = []
-  sent = []
-  bus = createSessionEventBus()
-  states = startAccountStates({
+const start = () =>
+  startAccountStates({
     events: { emit: ev => void sent.push(ev) },
     sessionEvents: bus,
     profileOf: id => (id === "sess_a" ? "a" : undefined),
     listProfiles: async () => profiles,
     loginStatus: async () => login as ProfileAuthStatus,
-    loginFingerprint: async () => fingerprint,
+    loginFingerprint: async () => {
+      if (unreadable) throw new Error("keychain locked")
+      return fingerprint
+    },
     onLoginFinished: l => ((finishLogin = l), () => {}),
     health: { list: async () => spent },
   })
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: T0 })
+  profiles = [profile("a")]
+  login = { state: "ok", expiresAt: "2026-12-15T10:00:00.000Z", parent: { source: "codex", loggedIn: true } }
+  fingerprint = "one"
+  unreadable = false
+  spent = []
+  sent = []
+  bus = createSessionEventBus()
+  states = start()
   await vi.advanceTimersByTimeAsync(MIN)
 })
 afterEach(() => {
@@ -97,6 +105,50 @@ describe("account states", () => {
     expect(await status()).toMatchObject({ loginProblem: "rejected" })
     turnEnd({ reason: "completed" })
     expect(await status()).toMatchObject({ status: "ok" })
+  })
+
+  it("the refused login is the one stored when the turn failed: its replacement is never called refused", async () => {
+    // Replaced before the first look at it.
+    turnEnd({ reason: "error", error: "401 unauthorized" })
+    await later(0)
+    fingerprint = "two"
+    await later(3_000)
+    expect(await status()).toMatchObject({ status: "ok" })
+    expect(sent).toEqual([])
+
+    // Expired when the turn failed, then replaced.
+    login = { state: "expired", expiresAt: null, parent: { source: "codex", loggedIn: true } }
+    turnEnd({ reason: "error", error: "401 unauthorized" })
+    await later(3_000)
+    expect(sent.at(-1)).toMatchObject({ status: "login_required", loginProblem: "expired" })
+    login = { state: "ok", expiresAt: null }
+    fingerprint = "three"
+    finishLogin()
+    await later(3_000)
+    expect(sent.at(-1)).toMatchObject({ previous: "login_required", status: "ok" })
+    expect(sent).toHaveLength(2)
+  })
+
+  it("a login that could not be read when it was refused stays refused until it changes", async () => {
+    unreadable = true
+    turnEnd({ reason: "error", error: "401 unauthorized" })
+    await later(3_000)
+    expect(await status()).toMatchObject({ status: "login_required", loginProblem: "rejected" })
+    unreadable = false
+    expect(await status()).toMatchObject({ status: "login_required", loginProblem: "rejected" })
+    fingerprint = "two"
+    expect(await status()).toMatchObject({ status: "ok" })
+  })
+
+  it("a turn that fails before the first check is announced", async () => {
+    states.dispose()
+    sent = []
+    states = start()
+    turnEnd({ reason: "error", error: "401 unauthorized" })
+    await later(3_000)
+    expect(sent).toEqual([expect.objectContaining({ previous: "unknown", status: "login_required", loginProblem: "rejected" })])
+    await later(30 * MIN)
+    expect(sent).toHaveLength(1)
   })
 
   it("an unreadable login is unknown until a real turn works; an empty or interrupted turn proves nothing", async () => {

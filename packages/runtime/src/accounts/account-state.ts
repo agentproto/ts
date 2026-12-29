@@ -34,7 +34,8 @@ export interface AccountStatesDeps {
   profileOf: (sessionId: string) => string | undefined
   listProfiles?: () => Promise<AuthProfile[]>
   loginStatus?: (profile: AuthProfile) => Promise<ProfileAuthStatus>
-  /** Digest of the stored login, to notice that it was replaced. */
+  /** Digest of the stored login, to notice that it was replaced. Undefined when
+   *  none is stored; throws when that could not be read. */
   loginFingerprint?: (profile: AuthProfile) => Promise<string | undefined>
   onLoginFinished?: (listener: () => void) => () => void
   health?: Pick<AccountHealthStore, "list">
@@ -47,7 +48,10 @@ export interface AccountStates {
   dispose(): void
 }
 
-type LastTurn = { accepted: true } | { accepted: false; fingerprint?: string }
+/** What was stored at some moment; undefined when that could not be read. */
+type Stored = { fingerprint: string | undefined } | undefined
+/** `refused`: the login the provider refused, read when it did. */
+type LastTurn = { accepted: true } | { accepted: false; refused: Promise<Stored> }
 
 export function startAccountStates(deps: AccountStatesDeps): AccountStates {
   const now = deps.now ?? Date.now
@@ -58,12 +62,17 @@ export function startAccountStates(deps: AccountStatesDeps): AccountStates {
     deps.loginFingerprint ??
     (async p => {
       const adapter = findReauthAdapter(p.source)
-      return adapter ? (await adapter.inspect({ source: adapter.source, profile: p })).fingerprint : undefined
+      if (!adapter) return undefined
+      const info = await adapter.inspect({ source: adapter.source, profile: p })
+      if (info.undetermined) throw new Error("stored login unreadable")
+      return info.fingerprint
     })
   const onLoginFinished = deps.onLoginFinished ?? (l => loginOperations.onFinished(l))
 
   const lastTurn = new Map<string, LastTurn>()
   let known: Map<string, AccountState> | undefined
+  /** Accounts a turn failed on before the first check: what it finds there is news. */
+  const failedEarly = new Set<string>()
   let disposed = false
   let timer: NodeJS.Timeout | undefined
   let dueAt = Infinity
@@ -75,13 +84,22 @@ export function startAccountStates(deps: AccountStatesDeps): AccountStates {
     if (status?.state === "expired") return { state: status.parent?.loggedIn === false ? "missing" : "expired", ...expiresAt }
     const turn = lastTurn.get(profile.id)
     if (turn?.accepted === false) {
-      const current = await loginFingerprint(profile).catch(() => undefined)
-      turn.fingerprint ??= current
-      if (turn.fingerprint === current) return { state: "rejected", ...expiresAt }
+      const refused = await turn.refused
+      const current = await storedLogin(profile)
+      if (!refused && current) turn.refused = Promise.resolve(current)
+      if (!refused || !current || refused.fingerprint === current.fingerprint) return { state: "rejected", ...expiresAt }
       // Another login is stored since: it has not been tried yet.
-      lastTurn.delete(profile.id)
+      if (lastTurn.get(profile.id) === turn) lastTurn.delete(profile.id)
     }
     return { state: status?.state ?? "unknown", ...expiresAt, ...(turn?.accepted ? { proven: true } : {}) }
+  }
+
+  const storedLogin = (profile: AuthProfile): Promise<Stored> =>
+    loginFingerprint(profile).then(fingerprint => ({ fingerprint }), () => undefined)
+
+  async function storedLoginOf(ref: string): Promise<Stored> {
+    const profile = (await listProfiles().catch(() => [])).find(p => p.id === ref)
+    return profile && storedLogin(profile)
   }
 
   async function read(): Promise<AccountState[]> {
@@ -100,13 +118,15 @@ export function startAccountStates(deps: AccountStatesDeps): AccountStates {
     const states = await read()
     if (disposed) return
     for (const s of states) {
-      const before = known?.get(s.profileRef)
+      const before: AccountState | undefined =
+        known?.get(s.profileRef) ?? (failedEarly.has(s.profileRef) ? { profileRef: s.profileRef, status: "unknown" } : undefined)
       if (!before || !accountStateChanged(before, s)) continue
       // `reason` stays out: it quotes the provider. `account_health_list` has it.
       const { reason: _reason, ...shown } = s
       deps.events.emit({ type: "account.state", at: new Date(now()).toISOString(), previous: before.status, ...shown })
     }
     known = new Map(states.map(s => [s.profileRef, s]))
+    failedEarly.clear()
     // A spent account is announced when it returns, not at the next round.
     const returns = states.filter(s => s.status === "exhausted" && s.until).map(s => Date.parse(s.until!) - now() + 1_000)
     schedule(Math.min(CHECK_EVERY_MS, ...returns.filter(Number.isFinite)))
@@ -131,8 +151,11 @@ export function startAccountStates(deps: AccountStatesDeps): AccountStates {
       if (ref === undefined || ev.interrupted) return
       if (ev.reason === "error" || ev.error !== undefined) {
         const kind = classifyTurnError(ev.error)
-        if (kind === "auth" && lastTurn.get(ref)?.accepted !== false) lastTurn.set(ref, { accepted: false })
-        if (kind === "auth" || kind === "usage-limit") schedule(SETTLE_MS)
+        if (kind !== "auth" && kind !== "usage-limit") return
+        // Read now: by the next check another login may be stored.
+        if (kind === "auth") lastTurn.set(ref, { accepted: false, refused: storedLoginOf(ref) })
+        if (!known) failedEarly.add(ref)
+        schedule(SETTLE_MS)
       } else if (!ev.empty && !NON_CLEAN_REASONS.has(ev.reason ?? "")) {
         lastTurn.set(ref, { accepted: true })
         if (known?.get(ref)?.status !== "ok") schedule(SETTLE_MS)

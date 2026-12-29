@@ -11,7 +11,7 @@ export type AccountLoginProblem = "expired" | "missing" | "rejected"
 
 /** What is known of the login behind an account. */
 export interface AccountLogin {
-  /** `unknown`: nothing says (an API key, a login whose end is not readable). */
+  /** `unknown`: nothing says (an API key, a login that cannot be read). */
   state: "ok" | "expiring" | "unknown" | AccountLoginProblem
   /** ISO-8601 end of the login, when known. */
   expiresAt?: string

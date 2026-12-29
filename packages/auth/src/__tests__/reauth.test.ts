@@ -122,6 +122,8 @@ describe("reauth adapter registry and profileAuthStatus", () => {
     const st = await profileAuthStatus(profile, { now: NOW })
     expect(st.state).toBe("unknown")
     expect(st.note).toMatch(/db locked/)
+    use(fake({ loggedIn: false, undetermined: true, note: "keychain locked" }))
+    expect(await profileAuthStatus(profile, { now: NOW })).toMatchObject({ state: "unknown", expiresAt: null, note: "keychain locked" })
     expect(await profileAuthStatus({ ...profile, source: "unregistered" })).toEqual({ expiresAt: null, state: "unknown" })
   })
 })

@@ -83,10 +83,10 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   })
-  const answer = (await res.json().catch(() => ({}))) as { error?: string; message?: string; loginId?: string }
+  const answer = (await res.json().catch(() => ({}))) as { error?: string; message?: string; loginId?: string; path?: string }
   if (res.ok) return answer
-  // A daemon older than this command has no such route.
-  if (res.status === 404 && answer.error !== "not_found" && answer.error !== "unknown_target") {
+  // A daemon older than this command has no such route: its answer names the path.
+  if (res.status === 404 && (answer.path !== undefined || (answer.error !== "not_found" && answer.error !== "unknown_target"))) {
     throw new DaemonRefusal("this daemon cannot run logins: update agentproto and restart it")
   }
   throw new DaemonRefusal(

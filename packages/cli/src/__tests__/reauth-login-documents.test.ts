@@ -81,6 +81,9 @@ describe("inspect", () => {
       throw new Error("keychain locked")
     }).inspect({ source: "codex" })
     expect(boom.note).toMatch(/keychain locked/)
+    // Could not tell, unlike the two above: not announced as a missing login.
+    expect(boom.undetermined).toBe(true)
+    expect(none.undetermined ?? bad.undetermined).toBeUndefined()
   })
   it("never returns a token", async () => {
     const info = await createClaudeCodeReauthAdapter(async () => claudeDoc(), silent).inspect({ source: "claude-code-oauth" })

@@ -99,7 +99,7 @@ describe("auth connect", () => {
   it("refusals: an existing login, a daemon that has no such route, bad usage", async () => {
     answers = [
       [409, { error: "login_exists", message: "already stored." }],
-      [404, { error: "not found" }],
+      [404, { error: "not_found", path: "/auth/logins" }],
     ]
     expect(await runAuth(["connect", "start", "codex"])).toBe(1)
     expect(err).toContain("already stored. Pass --replace.")

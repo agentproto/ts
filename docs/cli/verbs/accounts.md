@@ -110,13 +110,14 @@ Each account has one state, login and quota together (`account.status` in
 (until `until`); `probing`; `login_required`, with the reason in `loginProblem`
 (`expired`, `missing`, or `rejected` when the provider refused it on a real
 turn); `unknown` when nothing says that it works, for example an API key not
-used since the daemon started. Every enabled auth profile is listed.
+used since the daemon started, or a login that cannot be read right now (a
+locked keychain). Every enabled auth profile is listed.
 
 When a state changes the daemon sends one `account.state` event on `/events`:
 `{ profileRef, previous, status, loginProblem?, loginExpiresAt?, until?,
 untilBasis? }`. It checks after a failed turn, after a login, when a spent
 account is due back, and every 10 minutes. The states found at boot are not
-announced.
+announced, except on an account whose turn has just failed.
 
 The quota side is a circuit breaker per REAL account in
 `~/.agentproto/account-health.json` (never a slot): which accounts are empty,
