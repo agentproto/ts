@@ -42,6 +42,7 @@ export const HOST_USAGE = `Usage:
   agentproto host guard  [--dry-run] [--json] [--agent <slug>] [--notify-session <id>] [...]
   agentproto host stop-process <pid> --reason <text> [--grace <ms>] [--json]
   agentproto host reap-orphans [--apply --pid <pid>... --reason <text>] [--json]
+  agentproto host guard-exception --session <id> (--reason <why> [--minutes <n>] | --revoke)
 
 host load: one-screen host load report: load average vs core count, CPU
 user/sys/idle, RAM (used/wired/compressor/free) and swap, per-disk transfers/s +
@@ -57,6 +58,9 @@ session ("orphan" / "system" / "daemon" otherwise), and WARNINGS.
   --local           sample in this process instead of asking the daemon
                     (no session attribution)
   --no-color        plain output
+
+host guard-exception: the operator lets one session past the command guard
+(default 60 minutes, at most 1440). Run it from your own terminal.
 
 host health: "is this host OK to spawn more agents?" as one verdict line
 (OK / WARN / CRIT) with the reasons, then a table of the checks. Exit code
@@ -479,6 +483,10 @@ export async function runHost(args: readonly string[]): Promise<number> {
   if (sub === "stop-process") {
     const { runHostStopProcess } = await import("./host-stop-process.js")
     return runHostStopProcess(args.slice(1))
+  }
+  if (sub === "guard-exception") {
+    const { runHostGuardException } = await import("./host-guard-exception.js")
+    return runHostGuardException(args.slice(1))
   }
   if (sub === "reap-orphans") {
     const { runHostReapOrphans } = await import("./host-reap-orphans.js")
