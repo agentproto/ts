@@ -146,6 +146,8 @@ export interface WorktreeGcOutcomeView {
   reclaimReason?: WorktreeGcReclaimReason
   /** Set only for `salvaged`. */
   salvageDir?: string
+  /** Machine-local files (`.env*`, `*.local.json`) that differed from the main checkout and were backed up before the removal. */
+  localFilesBackedUp?: string[]
   /** Set only for `aborted-reclassified`. */
   from?: WorktreeGcClass
   /** Set only for `aborted-reclassified`. */

@@ -64,6 +64,7 @@ import { classifyTipAgainstBase, type BranchVerdictStore } from "./branch-gc.js"
 import { execArgv, execGit, withExecDeadline } from "./exec.js"
 import { cleanupWorktreeTool } from "./tools/index.js"
 import { worktreeProvider } from "./provider/index.js"
+import { backupLocalFiles } from "./local-files.js"
 import { salvageWorktree } from "./salvage.js"
 import { discardProvenDirt, proveDirtCarriesNoWork, type DirtyNoWorkCase, type DirtyNoWorkProof } from "./dirty-no-work.js"
 import { listPreciousIgnoredEntries, resolveGcIgnoredArtifacts } from "./ignored-artifacts.js"
@@ -1055,7 +1056,11 @@ async function reclaimOrphan(entry: GcPlanEntry, options: ApplyGcOptions): Promi
   if (state === "not-orphan") {
     return { path: entry.path, branch: null, result: "aborted-reclassified", from: "reclaim", to: "hold" }
   }
+  let kept = {}
   if (state === "confirmed") {
+    const local = await keepLocalFiles(options, { path: entry.path, branch: null }, true)
+    if ("failed" in local) return local.failed
+    kept = local.kept
     try {
       await rm(entry.path, { recursive: true, force: true })
     } catch (err) {
@@ -1068,7 +1073,7 @@ async function reclaimOrphan(entry: GcPlanEntry, options: ApplyGcOptions): Promi
     }
   }
   // state === "gone": already removed — idempotent success, nothing to do.
-  return { path: entry.path, branch: null, result: "reclaimed", reclaimReason: "orphan" }
+  return { path: entry.path, branch: null, result: "reclaimed", reclaimReason: "orphan", ...kept }
 }
 
 // ── prunable reclaim: a registration git already knows is dead ─────────────
@@ -1387,9 +1392,14 @@ export interface ApplyGcOptions {
   reviewed?: { paths: readonly string[]; verdicts: BranchVerdictStore }
 }
 
+/**
+ * `localFilesBackedUp`: machine-local files (`.env*`, `*.local.json`) that
+ * differed from the main checkout and were copied to the salvage root before
+ * the removal (local-files.ts).
+ */
 export type GcApplyOutcome =
-  | { path: string; branch: string | null; result: "reclaimed"; reclaimReason?: GcReclaimReason }
-  | { path: string; branch: string | null; result: "salvaged"; salvageDir: string }
+  | { path: string; branch: string | null; result: "reclaimed"; reclaimReason?: GcReclaimReason; localFilesBackedUp?: string[] }
+  | { path: string; branch: string | null; result: "salvaged"; salvageDir: string; localFilesBackedUp?: string[] }
   | { path: string; branch: string | null; result: "held"; holdReason?: GcHoldReason }
   /** Salvage-class, but `--salvage-dirty` was not passed: left untouched by design. */
   | { path: string; branch: string | null; result: "skipped-dirty" }
@@ -1404,9 +1414,41 @@ export type GcApplyOutcome =
    */
   | { path: string; branch: string | null; result: "skipped-stale"; reason: string }
   /** Reviewed tier (`ApplyGcOptions.reviewed`): the worktree was removed, its branch kept for `branch gc` to judge. */
-  | { path: string; branch: string | null; result: "removed-keep-branch" }
+  | { path: string; branch: string | null; result: "removed-keep-branch"; localFilesBackedUp?: string[] }
   /** git itself (or the salvage snapshot) refused — the TOCTOU backstop actually firing, or a real I/O failure. */
   | { path: string; branch: string | null; result: "failed"; message: string }
+
+/**
+ * The last step before any removal: back up the machine-local files the main
+ * checkout does not hold. `failed` means the caller must remove nothing.
+ */
+async function keepLocalFiles(
+  options: ApplyGcOptions,
+  worktree: { path: string; branch: string | null },
+  orphan = false,
+): Promise<{ kept: { localFilesBackedUp?: string[] } } | { failed: GcApplyOutcome }> {
+  try {
+    const paths = await backupLocalFiles({
+      repoRoot: options.repoRoot,
+      repoName: options.repoName,
+      worktreePath: worktree.path,
+      branch: worktree.branch,
+      orphan,
+      salvageRoot: options.salvageRoot,
+      now: options.now,
+    })
+    return { kept: paths.length > 0 ? { localFilesBackedUp: paths } : {} }
+  } catch (err) {
+    return {
+      failed: {
+        path: worktree.path,
+        branch: worktree.branch,
+        result: "failed",
+        message: `local files backup failed, nothing removed: ${err instanceof Error ? err.message : String(err)}`,
+      },
+    }
+  }
+}
 
 async function findWorktree(repoRoot: string, path: string): Promise<GitWorktreeRef | null> {
   const worktrees = await linkedWorktreesOf(repoRoot)
@@ -1463,6 +1505,8 @@ async function reclaimOne(
       message: `ignored-entries re-check failed, nothing removed: ${err instanceof Error ? err.message : String(err)}`,
     }
   }
+  const local = await keepLocalFiles(options, worktree)
+  if ("failed" in local) return local.failed
   try {
     if (tree?.state === "clean" && tree.noise?.length) await discardNoise(options.repoRoot, worktree.path, tree.noise)
     // Same posture as the noise discard: only the exact paths the fresh
@@ -1502,6 +1546,7 @@ async function reclaimOne(
     branch: worktree.branch,
     result: "reclaimed",
     ...(reclaimReason ? { reclaimReason } : {}),
+    ...local.kept,
   }
 }
 
@@ -1510,6 +1555,9 @@ async function salvageOne(
   worktree: GitWorktreeRef,
   preciousIgnored?: string[],
 ): Promise<GcApplyOutcome> {
+  // The archive below holds undeclared ignored entries only, not the declared ones.
+  const local = await keepLocalFiles(options, worktree)
+  if ("failed" in local) return local.failed
   let salvageDir: string
   try {
     const result = await salvageWorktree({
@@ -1563,7 +1611,7 @@ async function salvageOne(
     }
   }
 
-  return { path: worktree.path, branch: worktree.branch, result: "salvaged", salvageDir }
+  return { path: worktree.path, branch: worktree.branch, result: "salvaged", salvageDir, ...local.kept }
 }
 
 /** Why `entry` (a plan-time snapshot) no longer describes `fresh`, or `null` when nothing the plan recorded has moved. */
@@ -1824,6 +1872,8 @@ export async function removeWorktreeKeepBranch(
   } catch (err) {
     return { path: fresh.path, branch: fresh.branch, result: "failed", message: `ignored-entries re-check failed, nothing removed: ${err instanceof Error ? err.message : String(err)}` }
   }
+  const local = await keepLocalFiles(options, fresh)
+  if ("failed" in local) return local.failed
   try {
     if (status.tree.noise?.length) await discardNoise(options.repoRoot, fresh.path, status.tree.noise)
     await runTool({
@@ -1837,7 +1887,7 @@ export async function removeWorktreeKeepBranch(
   } catch (err) {
     return { path: fresh.path, branch: fresh.branch, result: "failed", message: err instanceof Error ? err.message : String(err) }
   }
-  return { path: fresh.path, branch: fresh.branch, result: "removed-keep-branch" }
+  return { path: fresh.path, branch: fresh.branch, result: "removed-keep-branch", ...local.kept }
 }
 
 /**

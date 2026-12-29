@@ -773,7 +773,11 @@ function toGcPlanEntryView(entry: GcPlanEntry): WorktreeGcPlanEntryView {
 /** Runtime-local projection of one `GcApplyOutcome` — preserves every
  *  discriminant `result` and only the extra fields that variant carries. */
 function toGcOutcomeView(outcome: GcApplyOutcome): WorktreeGcOutcomeView {
-  const base = { path: outcome.path, branch: outcome.branch }
+  const base = {
+    path: outcome.path,
+    branch: outcome.branch,
+    ...("localFilesBackedUp" in outcome && outcome.localFilesBackedUp ? { localFilesBackedUp: outcome.localFilesBackedUp } : {}),
+  }
   switch (outcome.result) {
     case "reclaimed":
       return { ...base, result: outcome.result, ...(outcome.reclaimReason ? { reclaimReason: outcome.reclaimReason } : {}) }
@@ -1805,6 +1809,9 @@ function formatGcOutcomeRow(outcome: GcApplyOutcome): string {
     case "failed":
       detail = `failed: ${outcome.message}`
       break
+  }
+  if ("localFilesBackedUp" in outcome && outcome.localFilesBackedUp) {
+    detail += `, ${outcome.localFilesBackedUp.length} local file(s) backed up`
   }
   return `${branch.padEnd(28)}  ${detail}  ${outcome.path}`
 }

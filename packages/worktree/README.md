@@ -345,6 +345,7 @@ discarded — and only when `salvageDirty` is `true`.
 ```
 
 - `ignoredArtifacts` is additive across layers; set `replaceIgnoredArtifacts: true` to start from that layer's list instead. Entries are basenames (`dist`, `*.log`) or relative path globs (`*` within a segment, `**` across segments).
+- Machine-local files (`.env*`, `*.local.json`) are never lost, even when declared here: before a removal, each one that differs from the main checkout's copy is saved to `~/.agentproto/worktree-salvage/<repo>/local-files/` (private, one file per distinct content, `index.jsonl` says where each came from). If the backup fails, the worktree stays. `node_modules` and tool caches are not searched.
 - `minIdleHours` (last layer wins): a worktree is only removed once its last commit and its tracked/untracked files are all older than this. The git index, `.git` and anything a fetch touches never count.
 - `mergedIdleHours` (only with `minIdleHours`): a shorter window for a finished worktree, meaning its PR is merged, its tree is clean and the daemon knows of no session in it. Unpushed commits, uncommitted files and open PRs still wait for `minIdleHours`, then stay held. It never lengthens the wait, and a higher layer that sets `minIdleHours` or `activeMinutes` alone clears it.
 - `activeMinutes` is the legacy index-mtime guard; an explicit per-call value overrides the layered idle window. Explicit per-call `ignoredArtifacts` replace the layers.
