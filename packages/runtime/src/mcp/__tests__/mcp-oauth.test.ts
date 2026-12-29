@@ -659,7 +659,7 @@ describe("generic OAuth for imported MCPs", () => {
   })
 
   describe("authorization response issuer (RFC 9207)", () => {
-    const loginExpectingFailure = async (): Promise<Error> => {
+    const loginExpectingFailure = async (pageText = "different issuer"): Promise<Error> => {
       let page: Promise<Response> | undefined
       const err = await login(undefined, {
         onAuthorizationUrl: async url => {
@@ -676,7 +676,7 @@ describe("generic OAuth for imported MCPs", () => {
       expect(res.status).toBe(400)
       const html = await res.text()
       expect(html).not.toContain("Authorization complete")
-      expect(html).toContain("different issuer")
+      expect(html).toContain(pageText)
       expect(res.headers.get("cache-control")).toBe("no-store")
       return err
     }
@@ -699,7 +699,7 @@ describe("generic OAuth for imported MCPs", () => {
 
     it("refuses a response without iss when the server announced support", async () => {
       await useServer({ announceIss: true, issParam: "none" })
-      const err = await loginExpectingFailure()
+      const err = await loginExpectingFailure("no issuer")
       expect(err.message).toMatch(/no issuer/)
       expect(server.tokenGrants).not.toContain("authorization_code")
     })
