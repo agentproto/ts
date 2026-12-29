@@ -25,6 +25,7 @@ import {
   isValidClientMetadataUrl,
   loginMcpOAuth,
   mcpOAuthRef,
+  revokeMcpOAuthTokens,
   McpOAuthLoginRequiredError,
   type McpOAuthSecretIO,
 } from "../oauth.js"
@@ -40,6 +41,12 @@ interface FakeOAuthOptions {
   expectedClientId?: string
   /** Delay the token endpoint response to observe in-flight browser waits. */
   tokenDelayMs?: number
+  /** Announce `authorization_response_iss_parameter_supported: true` (RFC 9207). */
+  announceIss?: boolean
+  /** The `iss` the authorize redirect carries: the real issuer, a wrong one, or none (default). */
+  issParam?: "match" | "wrong" | "none"
+  /** Publish a revocation endpoint answering this status. */
+  revocationStatus?: number
 }
 
 interface FakeOAuthServer {
@@ -58,6 +65,7 @@ interface FakeOAuthServer {
   validAccess: Set<string>
   refreshTokens: Set<string>
   tokenGrants: string[]
+  revoked: Array<{ token: string | null; hint: string | null; clientId: string | null }>
   close(): Promise<void>
 }
 
@@ -83,6 +91,7 @@ async function startFakeOAuthMcp(opts: FakeOAuthOptions = {}): Promise<FakeOAuth
     validAccess: new Set(),
     refreshTokens: new Set(),
     tokenGrants: [],
+    revoked: [],
     close: async () => {},
   }
   let n = 0
@@ -104,11 +113,23 @@ async function startFakeOAuthMcp(opts: FakeOAuthOptions = {}): Promise<FakeOAuth
         ...(opts.clientMetadataDocumentSupported
           ? { client_id_metadata_document_supported: true }
           : {}),
+        ...(opts.announceIss ? { authorization_response_iss_parameter_supported: true } : {}),
+        ...(opts.revocationStatus ? { revocation_endpoint: `${state.origin}/revoke` } : {}),
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
       })
+    }
+    if (u.pathname === "/revoke" && req.method === "POST") {
+      const form = new URLSearchParams(await body(req))
+      state.revoked.push({
+        token: form.get("token"),
+        hint: form.get("token_type_hint"),
+        clientId: form.get("client_id"),
+      })
+      res.writeHead(opts.revocationStatus ?? 200).end()
+      return
     }
     if (u.pathname === "/register" && req.method === "POST") {
       const reg = JSON.parse(await body(req)) as Record<string, unknown>
@@ -143,6 +164,8 @@ async function startFakeOAuthMcp(opts: FakeOAuthOptions = {}): Promise<FakeOAuth
       const back = new URL(redirect)
       back.searchParams.set("code", code)
       back.searchParams.set("state", stateParam)
+      if (opts.issParam === "match") back.searchParams.set("iss", state.origin)
+      if (opts.issParam === "wrong") back.searchParams.set("iss", "https://evil.example")
       res.writeHead(302, { location: back.toString() }).end()
       return
     }
@@ -635,6 +658,82 @@ describe("generic OAuth for imported MCPs", () => {
     expect(html).not.toContain("Authorization complete")
   })
 
+  describe("authorization response issuer (RFC 9207)", () => {
+    const loginExpectingFailure = async (pageText = "different issuer"): Promise<Error> => {
+      let page: Promise<Response> | undefined
+      const err = await login(undefined, {
+        onAuthorizationUrl: async url => {
+          const r = await fetch(url, { redirect: "manual" })
+          page = fetch(r.headers.get("location")!)
+        },
+      }).then(
+        () => {
+          throw new Error("expected the login to be refused")
+        },
+        (e: Error) => e
+      )
+      const res = await page!
+      expect(res.status).toBe(400)
+      const html = await res.text()
+      expect(html).not.toContain("Authorization complete")
+      expect(html).toContain(pageText)
+      expect(res.headers.get("cache-control")).toBe("no-store")
+      return err
+    }
+
+    it("accepts a matching iss when the server announced it", async () => {
+      await useServer({ announceIss: true, issParam: "match" })
+      await expect(login(undefined, { onAuthorizationUrl: approve })).resolves.toBeDefined()
+    })
+
+    it("refuses a different iss, announced or not, and stores no tokens", async () => {
+      for (const announceIss of [true, false]) {
+        await useServer({ announceIss, issParam: "wrong" })
+        io = memoryIO()
+        const err = await loginExpectingFailure()
+        expect(err.message).toMatch(/different issuer/)
+        expect(server.tokenGrants).not.toContain("authorization_code")
+        expect(JSON.parse(io.data.get(mcpOAuthRef("manual:cli:bank")) ?? "{}").tokens).toBeUndefined()
+      }
+    })
+
+    it("refuses a response without iss when the server announced support", async () => {
+      await useServer({ announceIss: true, issParam: "none" })
+      const err = await loginExpectingFailure("no issuer")
+      expect(err.message).toMatch(/no issuer/)
+      expect(server.tokenGrants).not.toContain("authorization_code")
+    })
+
+    it("accepts a response without iss when the server did not announce support", async () => {
+      await useServer({ announceIss: false, issParam: "none" })
+      await expect(login(undefined, { onAuthorizationUrl: approve })).resolves.toBeDefined()
+    })
+
+    it("applies the same check to a pasted callback URL", async () => {
+      await useServer({ announceIss: true, issParam: "wrong" })
+      const err = await login(undefined, {
+        onAuthorizationUrl: async url => {
+          const r = await fetch(url, { redirect: "manual" })
+          pasted = r.headers.get("location")!
+        },
+        manualCallback: async () => {
+          while (!pasted) await new Promise(r => setTimeout(r, 5))
+          return pasted
+        },
+      }).then(
+        () => {
+          throw new Error("expected the login to be refused")
+        },
+        (e: Error) => e
+      )
+      expect(err.message).toMatch(/different issuer/)
+    })
+    let pasted: string | undefined
+    beforeEach(() => {
+      pasted = undefined
+    })
+  })
+
   it("accepts only one callback on the loopback URL (single-use)", async () => {
     await useServer({ clientMetadataDocumentSupported: true, registration: false })
     let firstResponse: Promise<Response> | undefined
@@ -834,5 +933,88 @@ describe("Client ID Metadata Document", () => {
     await expect(
       loginMcpOAuth({ ...base, clientMetadataUrl: "http://example.sh/c.json" })
     ).rejects.toThrow(/HTTPS URL/)
+  })
+})
+
+describe("revokeMcpOAuthTokens", () => {
+  const stored = (origin: string): string =>
+    JSON.stringify({
+      serverOrigin: origin,
+      clientInformation: { client_id: "client-1" },
+      tokens: { access_token: "at-1", refresh_token: "rt-1", token_type: "Bearer" },
+    })
+  const setup = async (opts: FakeOAuthOptions) => {
+    const server = await startFakeOAuthMcp(opts)
+    const io = memoryIO()
+    io.data.set(mcpOAuthRef("imp"), stored(server.origin))
+    return { server, io }
+  }
+
+  it("posts both tokens to the revocation endpoint (RFC 7009) on a 200", async () => {
+    const { server, io } = await setup({ revocationStatus: 200 })
+    try {
+      const r = await revokeMcpOAuthTokens({ importId: "imp", serverUrl: server.url, io })
+      expect(r).toEqual({ status: "revoked" })
+      expect(server.revoked).toEqual([
+        { token: "rt-1", hint: "refresh_token", clientId: "client-1" },
+        { token: "at-1", hint: "access_token", clientId: "client-1" },
+      ])
+    } finally {
+      await server.close()
+    }
+  })
+
+  it("reports a failure on a 500 without echoing a token", async () => {
+    const { server, io } = await setup({ revocationStatus: 500 })
+    try {
+      const r = await revokeMcpOAuthTokens({ importId: "imp", serverUrl: server.url, io })
+      expect(r.status).toBe("failed")
+      expect(JSON.stringify(r)).toMatch(/500/)
+      expect(JSON.stringify(r)).not.toMatch(/rt-1|at-1/)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it("skips, without any request, when the server publishes no revocation endpoint", async () => {
+    const { server, io } = await setup({})
+    try {
+      const r = await revokeMcpOAuthTokens({ importId: "imp", serverUrl: server.url, io })
+      expect(r).toMatchObject({ status: "skipped" })
+      expect(server.revoked).toEqual([])
+    } finally {
+      await server.close()
+    }
+  })
+
+  it("gives up on a metadata endpoint that never answers instead of hanging", async () => {
+    const hang = createServer(() => {})
+    await new Promise<void>(r => hang.listen(0, "127.0.0.1", () => r()))
+    const origin = `http://127.0.0.1:${(hang.address() as AddressInfo).port}`
+    const io = memoryIO()
+    io.data.set(mcpOAuthRef("imp"), stored(origin))
+    try {
+      const r = await revokeMcpOAuthTokens({ importId: "imp", serverUrl: `${origin}/mcp`, io, timeoutMs: 300 })
+      expect(r.status).toBe("failed")
+    } finally {
+      hang.closeAllConnections()
+      hang.close()
+    }
+  })
+
+  it("never sends tokens bound to another origin, and reports an unreachable server as failed", async () => {
+    const { server, io } = await setup({ revocationStatus: 200 })
+    try {
+      io.data.set(mcpOAuthRef("imp"), stored("https://other.example"))
+      expect(await revokeMcpOAuthTokens({ importId: "imp", serverUrl: server.url, io })).toMatchObject({
+        status: "skipped",
+      })
+      expect(server.revoked).toEqual([])
+      io.data.set(mcpOAuthRef("imp"), stored(server.origin))
+    } finally {
+      await server.close()
+    }
+    const down = await revokeMcpOAuthTokens({ importId: "imp", serverUrl: server.url, io, timeoutMs: 500 })
+    expect(down.status).toBe("failed")
   })
 })
