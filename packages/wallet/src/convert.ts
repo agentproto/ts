@@ -42,8 +42,8 @@ export function planConvert(params: {
   /** Amount to convert, in minor units of `fromAsset`. */
   amount: number
   sourceRestriction: Restriction
-  /** Destination-major per source-major rate (resolved fixed or via RatePort). */
-  majorRate: number
+  /** Destination-major per source-major rate for an oracle edge. Fixed edges use their declared ratio. */
+  majorRate?: number
   /**
    * Amount already converted over this edge within the current cap window, in
    * minor units of `fromAsset`. Required when the edge declares `cap`.
@@ -66,8 +66,21 @@ export function planConvert(params: {
     }
   }
   // minor→minor: scale by the decimals delta so units stay honest.
-  const scale = 10 ** (toAsset.decimals - fromAsset.decimals)
-  const inAmount = Math.floor(amount * majorRate * scale)
+  const shift = toAsset.decimals - fromAsset.decimals
+  let inAmount: number
+  if (edge.rate.kind === "fixed") {
+    if (!Number.isSafeInteger(amount) || amount < 0) throw new Error("convert amount must be a non-negative safe integer")
+    const [whole, fraction = ""] = edge.rate.ratio.split(".")
+    const digits = BigInt(whole + fraction)
+    const exponent = shift - fraction.length
+    const product = BigInt(amount) * digits
+    const result = exponent >= 0 ? product * 10n ** BigInt(exponent) : product / 10n ** BigInt(-exponent)
+    if (result > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("convert result exceeds the safe integer range")
+    inAmount = Number(result)
+  } else {
+    if (majorRate === undefined) throw new Error("convert oracle edge requires majorRate")
+    inAmount = Math.floor(amount * majorRate * 10 ** shift)
+  }
   return {
     outAmount: amount,
     inAmount,
@@ -75,8 +88,8 @@ export function planConvert(params: {
   }
 }
 
-/** Resolve an edge's rate to a concrete destination-major-per-source-major number. */
-export type RateResolver = (edge: ConvertEdge, from: AssetRef) => number
+/** Resolve an edge's rate to a destination-major-per-source-major rate. */
+export type RateResolver = (edge: ConvertEdge, from: AssetRef) => number | string
 
 export interface NoArbitrageResult {
   ok: boolean
@@ -104,7 +117,7 @@ export function verifyNoArbitrage(
 
   for (const asset of assets) {
     for (const e of asset.ruleSet.convertEdges) {
-      const rate = resolveRate(e, asset.ref)
+      const rate = Number(resolveRate(e, asset.ref))
       if (!(rate > 0) || !Number.isFinite(rate)) continue
       edges.push({ from: asset.ref, to: e.to, weight: -Math.log(rate) })
     }

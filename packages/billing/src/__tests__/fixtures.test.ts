@@ -28,6 +28,20 @@ describe("the four product files of the AIP-74 draft (fixtures, see __fixtures__
     })
   }
 
+  it.each([
+    'rate: { kind: fixed, ratio: 1.000000000000000001 }',
+    'rate: { kind: fixed, ratio: "1.000000000000000001" }',
+    "rate:\n      kind: fixed\n      ratio: 1.000000000000000001",
+  ])("preserves the full decimal ratio in %s", rate => {
+    const source = read("../__fixtures__/examples/demo.BILLING.md").replace(
+      'rate: { kind: fixed, ratio: "1" }',
+      rate,
+    )
+    const conversion = loadBillingManifest(source, { strategies: STRATEGIES }).derived.conversions.get("points-to-credits")
+    expect(conversion?.ratioDecimal).toBe("1.000000000000000001")
+    expect(conversion?.edge.rate).toEqual({ kind: "fixed", ratio: "1.000000000000000001" })
+  })
+
   it("derives the rates of the anchor decision: EUR at 118 per euro, USD at 100, Usage SaaS at 1 000 per dollar", () => {
     const rate = (name: string, id: string) => loadBillingManifest(read(`../__fixtures__/examples/${name}.BILLING.md`), { strategies: STRATEGIES }).derived.conversions.get(id)!.ratio
     expect(rate("demo", "eur-to-credits")).toBe(118)
@@ -78,13 +92,15 @@ describe("the zod schema and BILLING.schema.json give the same verdict (no silen
     "overdraft with a fractional limit": d => { d.overdraft = { limits: { [d.primaryAsset]: 1.5 } } },
     "overdraft with an unknown key": d => { d.overdraft = { limits: {}, floor: 1 } },
     "overdraft without limits": d => { d.overdraft = {} },
-    "fiat conversion writes its own rate": d => { d.conversions[0].rate = { kind: "fixed", ratio: 100 } },
+    "fiat conversion writes its own rate": d => { d.conversions[0].rate = { kind: "fixed", ratio: "100" } },
+    "numeric fixed ratio": d => { d.conversions.find((c: any) => c.id === "points-to-credits").rate.ratio = 1 },
+    "zero fixed ratio": d => { d.conversions.find((c: any) => c.id === "points-to-credits").rate.ratio = "0.00" },
     "no anchor": d => { delete d.anchor },
     "unknown top-level key": d => { d.salePeg = {} },
     "subscription without includes": d => { delete d.offers.find((o: any) => o.price.model === "subscription").includes },
     "prepaid-pool with includes": d => { d.offers.find((o: any) => o.price.model === "prepaid-pool").includes = [{ feature: "credits" }] },
     "prepaid-pool without convert": d => { delete d.offers.find((o: any) => o.price.model === "prepaid-pool").convert },
-    "bonus on a non-fiat conversion": d => { d.conversions.push({ id: "p2c", from: "DEMO_POINTS", to: "DEMO_CREDITS", rate: { kind: "fixed", ratio: 1 }, mint: { partition: "DEMO_CREDITS:grant" }, bonus: d.conversions[0].bonus }) },
+    "bonus on a non-fiat conversion": d => { d.conversions.push({ id: "p2c", from: "DEMO_POINTS", to: "DEMO_CREDITS", rate: { kind: "fixed", ratio: "1" }, mint: { partition: "DEMO_CREDITS:grant" }, bonus: d.conversions[0].bonus }) },
     "grant key without {account}": d => { d.grants[0].key = "once" },
     "four-letter currency": d => { d.fx = { EURO: "1.18" } },
     "lower-case currency (accepted, normalised later)": d => { d.fx = { eur: "1.2" } },

@@ -70,7 +70,7 @@ conversions:
 
     from: DEMO_POINTS
     to: DEMO_CREDITS
-    rate: { kind: fixed, ratio: 1 }    # default 1 credit per point (config:46-49), overridable by env POINTS_CONVERSION_CREDITS_PER_POINT
+    rate: { kind: fixed, ratio: "1" }    # default 1 credit per point (config:46-49), overridable by env POINTS_CONVERSION_CREDITS_PER_POINT
     mint: { partition: "DEMO_CREDITS:grant" }
     # The 100-point minimum and the optional cap per conversion (POINTS_CONVERSION_MIN_POINTS, _MAX_POINTS) are env
     # settings with no field here: one product only (weight rule). No cap by default.

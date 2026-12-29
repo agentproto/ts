@@ -13,6 +13,7 @@
  * so the raw scalar text is re-extracted from the frontmatter and the parsed
  * values are replaced with it before the schema runs.
  */
+import { isScalar, parseDocument } from "yaml"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { fromFrontmatter } from "@agentproto/manifest/from-frontmatter"
 import { billingFrontmatterSchema, type BillingFrontmatter } from "../schema.js"
@@ -115,6 +116,16 @@ export function parseBillingManifest(source: string): BillingManifest {
     const fx = data.fx as Record<string, unknown>
     for (const [currency, text] of Object.entries(raw.fx)) {
       if (fx[currency] !== undefined) fx[currency] = text
+    }
+  }
+  if (Array.isArray(data.conversions)) {
+    const document = parseDocument(parsed.matter)
+    for (const [index, conversion] of data.conversions.entries()) {
+      if (conversion?.rate?.kind !== "fixed" || typeof conversion.rate.ratio !== "number") continue
+      const scalar = document.getIn(["conversions", index, "rate", "ratio"], true)
+      if (isScalar(scalar) && scalar.type === "PLAIN" && scalar.source !== undefined) {
+        conversion.rate.ratio = scalar.source
+      }
     }
   }
   const result = billingFrontmatterSchema.safeParse(data)

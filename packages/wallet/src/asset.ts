@@ -48,7 +48,7 @@ export interface ConvertEdge {
   to: AssetRef
   /** Rate basis: fixed multiplier, or an oracle source resolved by RatePort. */
   rate:
-    | { kind: "fixed"; ratio: number }
+    | { kind: "fixed"; ratio: string }
     | { kind: "oracle"; source: string }
   /** Restriction added to the output (accumulates via the lattice meet). */
   addsRestriction?: Restriction

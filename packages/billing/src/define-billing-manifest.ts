@@ -416,19 +416,18 @@ export function deriveManifest(def: BillingDefinition, opts: DefineBillingManife
   for (const c of def.conversions ?? []) {
     const fromDecl = raw.get(c.from)!
     const toDecl = raw.get(c.to)!
-    const fiatRatio = isFiatRef(c.from) ? entryRatio(def, c.from) : null
-    if (isFiatRef(c.from) && fiatRatio === null) throw new Error(`conversions.${c.id}: no rate for '${c.from}'`)
-    const ratio = isFiatRef(c.from) ? fiatRatio! : c.rate && c.rate.kind === "fixed" ? c.rate.ratio : 0
+    const fiat = isFiatRef(c.from)
     const cpu = parseDecimalString(def.anchor.creditsPerUnit)
-    const rate = isFiatRef(c.from) ? rateDecimal(def, c.from, exactRates) : null
-    if (isFiatRef(c.from) && (cpu === null || rate === null)) throw new Error(`conversions.${c.id}: no rate for '${c.from}'`)
-    const exact = isFiatRef(c.from) ? mul(cpu!, rate!) : decimalOfNumber(ratio)
-    if (exact === null) throw new Error(`conversions.${c.id}: ratio '${ratio}' is not a finite number`)
+    const rate = fiat ? rateDecimal(def, c.from, exactRates) : null
+    if (fiat && (cpu === null || rate === null)) throw new Error(`conversions.${c.id}: no rate for '${c.from}'`)
+    const exact = fiat ? mul(cpu!, rate!) : parseDecimalString(c.rate?.kind === "fixed" ? c.rate.ratio : "0")
+    if (exact === null) throw new Error(`conversions.${c.id}: invalid fixed ratio`)
     const ratioDecimal = canonical(exact)
+    const ratio = Number(ratioDecimal)
     const excludes = c.bonus ? [...restrictionOf(c.bonus.partition)] : []
     const edge: ConvertEdge = {
       to: c.to,
-      rate: c.rate && c.rate.kind === "oracle" ? { kind: "oracle", source: c.rate.source } : { kind: "fixed", ratio },
+      rate: c.rate && c.rate.kind === "oracle" ? { kind: "oracle", source: c.rate.source } : { kind: "fixed", ratio: ratioDecimal },
       addsRestriction: [] as Restriction,
       ...(c.capMinor ? { cap: { amount: c.capMinor.amount, windowSec: c.capMinor.windowSec } } : {}),
     }
