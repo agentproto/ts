@@ -35,8 +35,14 @@
 import type { ResolvedAdapter } from "./resolve.js"
 import { resolveAdapter } from "./resolve.js"
 import { CATALOG } from "./catalog.js"
-import { spawn } from "node:child_process"
 import { withNpmGlobalPrefix } from "../util/npm-prefix.js"
+import {
+  exitOutcome,
+  exitStatus,
+  killedChildMessage,
+  spawnInheritOutcome,
+  type SpawnOutcome,
+} from "../util/spawn-outcome.js"
 
 /** True when `err` is resolveAdapter's "the adapter package is not
  *  installed" failure shape — the only shape the bootstrap may answer.
@@ -64,8 +70,9 @@ export interface BootstrapDeps {
     /* packageName? */ string | undefined,
   ])[]
   /** The package-manager spawn (defaults to a real inherit-spawn of npm —
-   *  cmd.exe-wrapped on win32, see the module doc). */
-  npmSpawn?: (args: readonly string[]) => Promise<number>
+   *  cmd.exe-wrapped on win32, see the module doc). A plain number keeps the
+   *  old test double shape; a full outcome carries a terminating signal. */
+  npmSpawn?: (args: readonly string[]) => Promise<number | SpawnOutcome>
   /** The adapter resolver (defaults to the real `resolveAdapter`;
    *  injected in tests so no real resolution happens). */
   resolve?: (slug: string) => Promise<ResolvedAdapter>
@@ -82,39 +89,38 @@ interface BootstrapOptions {
 }
 
 /** Spawn one npm invocation with its output inherited by this process.
- *  Returns the child's exit code; a spawn error (npm not on PATH) resolves
- *  127 instead of rejecting — a missing package manager is "install
- *  failed", not "crashed the verb". `deps.npmSpawn` replaces it in tests
- *  (fake package-manager command, no network). Shared with
- *  `commands/install.ts` (the manifest `npm` steps + vendored install
- *  hints spawn through the same helper). */
+ *  Returns the child's real outcome (preserving a terminating signal); a
+ *  spawn error (npm not on PATH) resolves exit 127 instead of rejecting — a
+ *  missing package manager is "install failed", not "crashed the verb".
+ *  `deps.npmSpawn` replaces it in tests (fake package-manager command, no
+ *  network). Shared with `commands/install.ts` (the manifest `npm` steps +
+ *  vendored install hints spawn through the same helper). */
 export async function spawnNpmInherit(
   args: readonly string[],
-  npmSpawn?: (args: readonly string[]) => Promise<number>
-): Promise<number> {
+  npmSpawn?: (args: readonly string[]) => Promise<number | SpawnOutcome>
+): Promise<SpawnOutcome> {
   // A `-g` install must land in the SAME prefix as the CLI — otherwise a
   // CLI installed with `npm i -g --prefix <dir>` (the no-sudo Linux path)
   // cannot resolve the adapter it just installed. npmSpawn receives the
   // pinned argv too, so tests and custom spawners see the real command.
   const argv = withNpmGlobalPrefix(args)
-  if (npmSpawn) return npmSpawn(argv)
-  return new Promise<number>((resolve) => {
-    let child: ReturnType<typeof spawn>
-    if (process.platform === "win32") {
-      // npm is a `.cmd` shim on Windows: a shell-less argv spawn resolves
-      // only `.exe` through libuv, and Node ≥ 18.20.2 (CVE-2024-27980)
-      // refuses a literal `.cmd` without `shell: true` — go through cmd.exe.
-      child = spawn(
-        process.env["ComSpec"] ?? "cmd.exe",
-        ["/d", "/s", "/c", `npm ${argv.join(" ")}`],
-        { stdio: "inherit" }
-      )
-    } else {
-      child = spawn("npm", [...argv], { stdio: "inherit" })
-    }
-    child.once("error", () => resolve(127))
-    child.once("exit", (code) => resolve(code ?? 0))
-  })
+  if (npmSpawn) {
+    const result = await npmSpawn(argv)
+    return typeof result === "number" ? exitOutcome(result, null) : result
+  }
+  if (process.platform === "win32") {
+    // npm is a `.cmd` shim on Windows: a shell-less argv spawn resolves
+    // only `.exe` through libuv, and Node ≥ 18.20.2 (CVE-2024-27980)
+    // refuses a literal `.cmd` without `shell: true` — go through cmd.exe.
+    return spawnInheritOutcome(
+      process.env["ComSpec"] ?? "cmd.exe",
+      ["/d", "/s", "/c", `npm ${argv.join(" ")}`],
+      { stdio: "inherit" },
+    ).catch(() => exitOutcome(127, null))
+  }
+  return spawnInheritOutcome("npm", argv, { stdio: "inherit" }).catch(() =>
+    exitOutcome(127, null),
+  )
 }
 
 /**
@@ -150,8 +156,15 @@ export async function bootstrapAdapterPackage(
     return 0
   }
   out.write(`agentproto ${verb}: [bootstrap] running: npm i -g ${pkg}\n`)
-  const code = await spawnNpmInherit(["install", "-g", pkg], opts.deps?.npmSpawn)
+  const outcome = await spawnNpmInherit(["install", "-g", pkg], opts.deps?.npmSpawn)
+  const code = exitStatus(outcome)
   if (code !== 0) {
+    const killed = killedChildMessage({
+      label: "npm",
+      outcome,
+      command: `npm i -g ${pkg}`,
+    })
+    if (killed) errOut.write(killed)
     errOut.write(
       `agentproto ${verb}: npm i -g ${pkg} failed (exit ${code}). ` +
         `Install it manually: npm i -g ${pkg}\n`

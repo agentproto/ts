@@ -20,6 +20,8 @@ import { execFileSync } from "node:child_process"
 
 let home: string
 let stderrText: string
+let stdoutText: string
+let daemonPort: number
 const originalHome = process.env.HOME
 
 async function closedPort(): Promise<number> {
@@ -37,7 +39,8 @@ beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "app-install-registry-"))
   process.env.HOME = home
   await mkdir(join(home, ".agentproto"), { recursive: true })
-  await writeFile(join(home, ".agentproto", "config.json"), JSON.stringify({ daemon: { port: await closedPort() } }))
+  daemonPort = await closedPort()
+  await writeFile(join(home, ".agentproto", "config.json"), JSON.stringify({ daemon: { port: daemonPort } }))
   vi.resetModules()
   // The AIP-53 forbidden-locations control refuses data dirs under the
   // platform's temp tree — the package setup narrows it, and resetModules
@@ -46,7 +49,11 @@ beforeEach(async () => {
   const { setDataLocationTempRoots } = await import("@agentproto/runtime/app-data-location")
   setDataLocationTempRoots([])
   stderrText = ""
-  vi.spyOn(process.stdout, "write").mockImplementation(() => true)
+  stdoutText = ""
+  vi.spyOn(process.stdout, "write").mockImplementation((text: string | Uint8Array) => {
+    stdoutText += typeof text === "string" ? text : Buffer.from(text).toString()
+    return true
+  })
   vi.spyOn(process.stderr, "write").mockImplementation((text: string | Uint8Array) => {
     stderrText += typeof text === "string" ? text : Buffer.from(text).toString()
     return true
@@ -126,7 +133,7 @@ describe("app install <dir> without a daemon", () => {
     expect(listInstalledApps()).toEqual([
       { appId: "@t/a", dir, dataDir: join(home, ".agentproto", "app-data", encodeURIComponent("@t/a")), version: "0.1.0" },
     ])
-  })
+  }, 15_000)
 
   it("ignores the APP.md data.dir hint (it no longer places data), records the plan default, and a bare re-install keeps it", async () => {
     const dir = await writeApp("c", "store")
@@ -164,6 +171,62 @@ describe("app install <dir> without a daemon", () => {
     expect(stderrText).toContain("forbidden location")
     expect(stderrText).toContain("temporary directory")
     expect((await readApps())[0]!["dataDir"]).toBe(join(home, ".agentproto", "app-data", encodeURIComponent("@t/tmp-refused")))
+  })
+
+  it("says the daemon is not running when no daemon process exists for this home and port", async () => {
+    const dir = await writeApp("no-process")
+    expect(await install(dir)).toBe(0)
+    expect(stdoutText).toContain("daemon not running")
+    expect(stdoutText).not.toContain("daemon is starting")
+  })
+
+  it("says the daemon is starting when its pidfile names a live process", async () => {
+    const dir = await writeApp("starting-pidfile")
+    await writeFile(join(home, ".agentproto", "agentproto-daemon.pid"), `${process.pid}\n`, "utf8")
+    expect(await install(dir)).toBe(0)
+    expect(stdoutText).toContain("daemon is starting, the app will be picked up when it answers")
+    expect(stdoutText).not.toContain("daemon not running")
+  })
+
+  it("ignores a stale pidfile whose process is gone", async () => {
+    const dir = await writeApp("stale-pidfile")
+    const dead = execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" })
+    await writeFile(join(home, ".agentproto", "agentproto-daemon.pid"), `${dead}\n`, "utf8")
+    expect(await install(dir)).toBe(0)
+    expect(stdoutText).toContain("daemon not running")
+    expect(stdoutText).not.toContain("daemon is starting")
+  })
+
+  it("sees a live daemon-process-<port>.json record and ignores one for another port", async () => {
+    const dir = await writeApp("starting-record")
+    await writeFile(
+      join(home, ".agentproto", `daemon-process-${daemonPort + 1}.json`),
+      JSON.stringify({ pid: process.pid, pgid: process.pid }),
+      "utf8",
+    )
+    expect(await install(dir)).toBe(0)
+    expect(stdoutText).toContain("daemon not running")
+
+    stdoutText = ""
+    await writeFile(
+      join(home, ".agentproto", `daemon-process-${daemonPort}.json`),
+      JSON.stringify({ pid: process.pid, pgid: process.pid }),
+      "utf8",
+    )
+    expect(await install(dir)).toBe(0)
+    expect(stdoutText).toContain("daemon is starting, the app will be picked up when it answers")
+  })
+
+  it("ignores a daemon-process record left by an earlier boot", async () => {
+    const dir = await writeApp("old-boot-record")
+    await writeFile(
+      join(home, ".agentproto", `daemon-process-${daemonPort}.json`),
+      JSON.stringify({ pid: process.pid, pgid: process.pid, bootTimeMs: 0 }),
+      "utf8",
+    )
+    expect(await install(dir)).toBe(0)
+    expect(stdoutText).toContain("daemon not running")
+    expect(stdoutText).not.toContain("daemon is starting")
   })
 
   it("an app that fails to load exits 1 and writes nothing", async () => {

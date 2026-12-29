@@ -277,6 +277,29 @@ describe("runAppBuild", () => {
     SPAWN_TEST_TIMEOUT_MS,
   )
 
+  it(
+    "reports a SIGKILLed build as likely OOM with free memory instead of exit 0",
+    async () => {
+      const appDir = await mktmp()
+      await writeAppMd(appDir)
+      await writeUiProject(
+        appDir,
+        `process.kill(process.pid, "SIGKILL")\n`,
+      )
+      const stderr = captureStderr()
+      expect(await runAppBuild([appDir])).toBe(1)
+      const text = stderr.join("")
+      expect(text).toContain("signal SIGKILL")
+      expect(text).toContain("most likely out of memory")
+      expect(text).toMatch(/this machine has \d+ MB free/)
+      expect(text).toContain("Stop the daemon or use a larger machine")
+      // Must not fall through to the "exit code 0" / missing-index path.
+      expect(text).not.toContain("failed with exit code 0")
+      expect(text).not.toContain("build succeeded")
+    },
+    SPAWN_TEST_TIMEOUT_MS,
+  )
+
   it("returns 1 when the build script exits non-zero", async () => {
     const appDir = await mktmp()
     await writeAppMd(appDir)
