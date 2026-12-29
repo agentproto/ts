@@ -41,6 +41,7 @@ export const reachToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "A tell only: no question, no answer comes back. Use `approval_request` when you need a decision.",
         "`summary` is 1 to 1000 characters, at most 3 `links`, https only; at most 20 tells per session per day.",
+        "When the host sets `reach.tells.principal`, a tell from any other session is handed to that principal agent as a message: `status` is `redirected` and nothing reaches the owner directly. If the principal cannot be reached the answer is `reach_redirect_failed` and nothing is sent.",
         "Without a reach route configured, the answer is `reach_not_available` or `undelivered` with `no-route`.",
       ],
     },

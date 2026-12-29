@@ -23,7 +23,9 @@ export function registerReachTools(server: McpServer, opts: RegisterReachToolsOp
     "Tell the owner something through the daemon's REACH route (the owner's phone or chat). A tell only: " +
       "no question, no answer comes back. Use it sparingly, for what the owner would want to know now. " +
       "`dedupeKey` is required: the same key from your session within 24 h sends nothing and answers " +
-      '"deduped". At most 20 tells per session per day. Answers { status, adapterId?, attempts }.',
+      '"deduped". At most 20 tells per session per day. Answers { status, adapterId?, attempts }. ' +
+      'When the host declares a principal agent, your tell is handed to it instead: status "redirected", ' +
+      "and it decides what the owner reads; if it cannot take it you get reach_redirect_failed.",
     {
       summary: z.string().min(1).max(1000).describe("What the owner reads. Plain text, 1 to 1000 characters."),
       links: z
