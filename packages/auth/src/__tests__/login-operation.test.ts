@@ -165,6 +165,24 @@ describe("steps", () => {
   })
 })
 
+it("the time limit does not cut short the check of a login that was completed", async () => {
+  let done = () => {}
+  registerReauthAdapter(
+    adapter({
+      verify: () => new Promise(r => (done = () => r({ status: "verified", checked: ["stored"], notChecked: [], problems: [], sideEffects: [] }))),
+    }),
+  )
+  vi.useFakeTimers()
+  const { id } = await ops.start("codex")
+  children[0]!.end({ exitCode: 0 })
+  vi.advanceTimersByTime(LIFETIME * 2)
+  expect(ops.get(id).state).toBe("verifying")
+  vi.useRealTimers()
+  done()
+  await settle()
+  expect(ops.get(id).state).toBe("succeeded")
+})
+
 describe("what start refuses", () => {
   it("an existing login is left alone unless replacing it is asked for", async () => {
     parent = { loggedIn: true, id: "acct_1" }
@@ -191,6 +209,13 @@ describe("what start refuses", () => {
     await ops.start("codex")
     await expect(ops.start("codex", { codexHome: "~/.codex" })).rejects.toMatchObject({ code: "login_in_progress" })
     vi.unstubAllEnvs()
+  })
+
+  it("also before the directory exists, through a symlinked parent", async () => {
+    mkdirSync(join(home, "real"))
+    symlinkSync(join(home, "real"), join(home, "link"))
+    await ops.start("codex", { codexHome: join(home, "link", "new") })
+    await expect(ops.start("codex", { codexHome: join(home, "real", "new") })).rejects.toMatchObject({ code: "login_in_progress" })
   })
 
   it("a relative Codex home is refused before anything runs", async () => {

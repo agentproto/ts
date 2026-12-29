@@ -20,6 +20,7 @@ import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { resolveCodexHome } from "./codex-login.js"
 import { getAuthProfile } from "./profile-store.js"
@@ -133,11 +134,16 @@ interface Operation {
 /** Two operations on the same key would write the same stored login, however its directory is spelled. */
 function locationKey(t: ReauthTarget): string {
   if (t.source !== "codex") return t.source
-  const home = resolveCodexHome(codexHomeOf(t))
+  return `codex\u0000${realPath(resolveCodexHome(codexHomeOf(t)))}`
+}
+
+/** `path` without symlinks, for a directory that may not exist yet. */
+function realPath(path: string): string {
   try {
-    return `codex\u0000${realpathSync(home)}`
+    return realpathSync(path)
   } catch {
-    return `codex\u0000${home}` // not created yet
+    const parent = dirname(path)
+    return parent === path ? path : join(realPath(parent), basename(path))
   }
 }
 const codexHomeOf = (t: ReauthTarget) => (t.profile ? t.profile.codexHome : t.codexHome)
@@ -322,6 +328,8 @@ export class LoginOperations {
     end: { exitCode: number | null } | { error: NodeJS.ErrnoException },
   ): Promise<void> {
     delete op.child
+    // The time limit is for the person; checking the stored login is not under it.
+    if (op.timer) clearTimeout(op.timer)
     if (FINAL.has(op.view.state)) return
     if ("error" in end) {
       this.finish(op, "failed", {
