@@ -163,8 +163,12 @@ interface E2bSandboxConfig {
   autoResume?: boolean
   /** Network options forwarded to `Sandbox.create` (AIP-36 `network` block).
    *  `exposeLocalhostPorts: false` closes loopback-bound services to the
-   *  public edge; services listening on 0.0.0.0 stay reachable. */
-  network?: { exposeLocalhostPorts?: boolean }
+   *  public edge; services listening on 0.0.0.0 stay reachable.
+   *  `allowPublicTraffic: false` closes the box's public URLs: e2b then
+   *  answers 403 to any request without its traffic-access header (and does
+   *  not wake a paused box for it). This provider sends that header on its
+   *  own calls and in the returned `authHeaders`. Omitted ⇒ e2b's default. */
+  network?: { exposeLocalhostPorts?: boolean; allowPublicTraffic?: boolean }
   /** How long e2b keeps a box it PAUSED before deleting it: the box's
    *  `lifecycle.pausedRetentionMs`, in milliseconds. It is the only thing that
    *  bounds a `"pause"` box's afterlife — e2b otherwise keeps a paused box
@@ -331,7 +335,9 @@ function readPausedRetentionMs(value: unknown): number | null | undefined {
   return value
 }
 
-function readNetworkOptions(value: unknown): { exposeLocalhostPorts?: boolean } | undefined {
+function readNetworkOptions(
+  value: unknown,
+): { exposeLocalhostPorts?: boolean; allowPublicTraffic?: boolean } | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new Error("e2b sandbox: config.network must be an object")
@@ -340,9 +346,13 @@ function readNetworkOptions(value: unknown): { exposeLocalhostPorts?: boolean } 
   if (raw.exposeLocalhostPorts !== undefined && typeof raw.exposeLocalhostPorts !== "boolean") {
     throw new Error("e2b sandbox: config.network.exposeLocalhostPorts must be a boolean")
   }
-  return typeof raw.exposeLocalhostPorts === "boolean"
-    ? { exposeLocalhostPorts: raw.exposeLocalhostPorts }
-    : undefined
+  if (raw.allowPublicTraffic !== undefined && typeof raw.allowPublicTraffic !== "boolean") {
+    throw new Error("e2b sandbox: config.network.allowPublicTraffic must be a boolean")
+  }
+  const out: { exposeLocalhostPorts?: boolean; allowPublicTraffic?: boolean } = {}
+  if (typeof raw.exposeLocalhostPorts === "boolean") out.exposeLocalhostPorts = raw.exposeLocalhostPorts
+  if (typeof raw.allowPublicTraffic === "boolean") out.allowPublicTraffic = raw.allowPublicTraffic
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
@@ -765,6 +775,17 @@ async function resolveBuildEnv(
   return env
 }
 
+/** Header e2b's edge requires on a box whose public traffic is closed. */
+const TRAFFIC_ACCESS_HEADER = "e2b-traffic-access-token"
+
+/** Edge header for `sandbox`, or `{}` when its public traffic is open. The
+ *  value is a credential: it only goes into request headers, never into logs
+ *  or error text. */
+function trafficHeaders(sandbox: Sandbox): Record<string, string> {
+  const t = sandbox.trafficAccessToken
+  return typeof t === "string" && t !== "" ? { [TRAFFIC_ACCESS_HEADER]: t } : {}
+}
+
 type DaemonTokenRead =
   | { status: "found"; token: string }
   | { status: "missing" }
@@ -815,10 +836,12 @@ async function verifyDaemonAuth(
   host: string,
   token: string,
   timeoutMs: number,
+  edge: Record<string, string> = {},
 ): Promise<"ok" | "ungated" | "wrong-token" | "unknown"> {
   try {
     const noAuth = await fetch(`https://${host}/sessions`, {
       method: "GET",
+      headers: edge,
       signal: AbortSignal.timeout(timeoutMs),
     })
     await noAuth.body?.cancel?.().catch(() => undefined)
@@ -827,7 +850,7 @@ async function verifyDaemonAuth(
     if (noAuth.status !== 401) return "unknown"
     const authed = await fetch(`https://${host}/sessions`, {
       method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { ...edge, Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(timeoutMs),
     })
     await authed.body?.cancel?.().catch(() => undefined)
@@ -854,6 +877,7 @@ async function ensureDaemonHealthy(
   const daemonReadyTimeoutMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
   const pollIntervalMs = config.pollIntervalMs ?? POLL_INTERVAL_MS
 
+  const edge = trafficHeaders(sandbox)
   const read = await readDaemonAuthToken(sandbox)
   if (read.status === "error") {
     // Read the token BEFORE any restartDaemon pkill: a transient read failure
@@ -866,7 +890,7 @@ async function ensureDaemonHealthy(
     // it so the daemon started below runs what the setup commands install.
     await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
   }
-  let alreadyUp = config.restartDaemon ? false : await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
+  let alreadyUp = config.restartDaemon ? false : await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs, edge)
   let token: string | undefined
   if (read.status === "found") token = read.token
   if (alreadyUp) {
@@ -881,7 +905,7 @@ async function ensureDaemonHealthy(
         alreadyUp = false
       }
     } else if (read.status === "found") {
-      const gate = await verifyDaemonAuth(host, read.token, healthProbeTimeoutMs)
+      const gate = await verifyDaemonAuth(host, read.token, healthProbeTimeoutMs, edge)
       if (gate === "ok") {
         token = read.token
       } else if (gate === "ungated") {
@@ -960,7 +984,10 @@ async function ensureDaemonHealthy(
   // its direct children keep the template's env until they are restarted.
   if (alreadyUp) return token
 
-  if (!token) token = sandbox.trafficAccessToken ?? randomBytes(32).toString("hex")
+  // Always an independent random secret: the edge traffic token gates the
+  // box's public URL, the daemon token gates the daemon, and one must never
+  // unlock the other. A box that already stores a token (read above) keeps it.
+  if (!token) token = randomBytes(32).toString("hex")
   await writeDaemonAuthToken(sandbox, token, env)
 
   // Start the daemon in the background and KEEP THE HANDLE. Its stdout/stderr
@@ -982,7 +1009,7 @@ async function ensureDaemonHealthy(
     // SANDBOX (lifetime cap above), not as long as a shell command.
     { background: true, envs: env, timeoutMs: 0 },
   )
-  const outcome = await probeHealthOrExit(healthUrl, serve, daemonReadyTimeoutMs, pollIntervalMs)
+  const outcome = await probeHealthOrExit(healthUrl, serve, daemonReadyTimeoutMs, pollIntervalMs, edge)
   if (!outcome.healthy) {
     // Deliberately do NOT kill the box here — `boot` owns that cleanup (and
     // `connect` keeps the box) so EVERY failure path (a throwing npm install, a
@@ -1026,6 +1053,9 @@ function toBootedSandbox(
     sandboxId: sandbox.sandboxId,
     lifetimeMs,
     ...(token ? { token } : {}),
+    ...(token
+      ? { authHeaders: { Authorization: `Bearer ${token}`, ...trafficHeaders(sandbox) } }
+      : {}),
     ...(Object.keys(ports).length > 0 ? { ports } : {}),
     expose(port: number): Promise<{ url: string }> {
       return Promise.resolve({ url: `https://${sandbox.getHost(port)}` })
@@ -1777,11 +1807,16 @@ async function failedConnectError(
 }
 
 /** Poll `url` until it responds OK, or return false once `timeoutMs` elapses. */
-async function probeHealth(url: string, timeoutMs: number, pollIntervalMs: number): Promise<boolean> {
+async function probeHealth(
+  url: string,
+  timeoutMs: number,
+  pollIntervalMs: number,
+  headers: Record<string, string> = {},
+): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(pollIntervalMs) })
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(pollIntervalMs) })
       if (res.ok) return true
     } catch {
       // not up yet — fall through to the deadline check
@@ -1819,6 +1854,7 @@ async function probeHealthOrExit(
   handle: BackgroundCommand,
   timeoutMs: number,
   pollIntervalMs: number,
+  headers: Record<string, string> = {},
 ): Promise<{ healthy: boolean; exited: boolean }> {
   const deadline = Date.now() + timeoutMs
   let exited = false
@@ -1838,7 +1874,7 @@ async function probeHealthOrExit(
   }
   for (;;) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(pollIntervalMs) })
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(pollIntervalMs) })
       if (res.ok) return { healthy: true, exited: false }
     } catch {
       // not up yet — fall through to the exit/deadline checks

@@ -320,6 +320,76 @@ describe("e2bSandboxProvider.boot", () => {
       expect(String(serveCall?.[0])).not.toContain(booted.token)
     })
 
+    describe("closed public traffic (e2b traffic-access header)", () => {
+      const notFound = () => {
+        throw Object.assign(new Error("not found"), { name: "FileNotFoundError" })
+      }
+      // Edge behaviour: a request without the header is refused (403).
+      const edgeFetch = async (url: unknown, init?: RequestInit) => {
+        const h = (init?.headers ?? {}) as Record<string, string>
+        if (h["e2b-traffic-access-token"] !== "edge_secret") return { ok: false, status: 403 }
+        return okFetch(url, init)
+      }
+
+      it("forwards config.network.allowPublicTraffic to Sandbox.create; omitted stays omitted", async () => {
+        sandboxCreateMock.mockResolvedValue(fakeSandbox())
+        fetchMock.mockImplementation(okFetch)
+        const { e2bSandboxProvider } = await import("../provider.js")
+        await e2bSandboxProvider.boot(
+          { provider: "e2b", config: { network: { allowPublicTraffic: false } } },
+          { env: {} },
+        )
+        expect(sandboxCreateMock.mock.calls[0]?.[1]).toMatchObject({ network: { allowPublicTraffic: false } })
+        sandboxCreateMock.mockClear()
+        sandboxCreateMock.mockResolvedValue(fakeSandbox())
+        await e2bSandboxProvider.boot({ provider: "e2b", config: {} }, { env: {} })
+        expect(sandboxCreateMock.mock.calls[0]?.[1]).not.toHaveProperty("network")
+        await expect(
+          e2bSandboxProvider.boot(
+            { provider: "e2b", config: { network: { allowPublicTraffic: "no" } } },
+            { env: {} },
+          ),
+        ).rejects.toThrow(/allowPublicTraffic/)
+      })
+
+      it("generates a daemon token independent of the traffic token and sends the header on its calls", async () => {
+        const sandbox = fakeSandbox({
+          trafficAccessToken: "edge_secret",
+          files: { read: vi.fn(notFound), write: vi.fn(async () => ({})) },
+        })
+        sandboxCreateMock.mockResolvedValue(sandbox)
+        fetchMock.mockImplementation(edgeFetch)
+        const { e2bSandboxProvider } = await import("../provider.js")
+        const booted = await e2bSandboxProvider.boot(
+          { provider: "e2b", config: { network: { allowPublicTraffic: false }, healthProbeTimeoutMs: 0 } },
+          { env: {} },
+        )
+        expect(booted.token).toMatch(/^[0-9a-f]{64}$/)
+        expect(booted.token).not.toBe("edge_secret")
+        expect(booted.authHeaders).toEqual({
+          Authorization: `Bearer ${booted.token}`,
+          "e2b-traffic-access-token": "edge_secret",
+        })
+        // Every probe carried the edge header (none would have passed otherwise).
+        for (const call of fetchMock.mock.calls) {
+          expect((call[1] as RequestInit).headers).toMatchObject({ "e2b-traffic-access-token": "edge_secret" })
+        }
+        // The traffic token is never written into the box as the daemon token.
+        const written = (sandbox.commands.run.mock.calls as unknown as Array<[string, { envs?: Record<string, string> }?]>)
+          .map(c => c[1]?.envs?.AGENTPROTO_DAEMON_AUTH_TOKEN)
+          .filter(Boolean)
+        expect(written).toEqual([booted.token])
+      })
+
+      it("sends no traffic header when the box has no traffic token", async () => {
+        sandboxCreateMock.mockResolvedValue(fakeSandbox())
+        fetchMock.mockImplementation(okFetch)
+        const { e2bSandboxProvider } = await import("../provider.js")
+        const booted = await e2bSandboxProvider.boot(spec, { env: {} })
+        expect(booted.authHeaders).toEqual({ Authorization: "Bearer test-daemon-token" })
+      })
+    })
+
     it("reuses the stored token when the daemon is already up, without restarting it", async () => {
       const sandbox = fakeSandbox()
       sandboxCreateMock.mockResolvedValue(sandbox)

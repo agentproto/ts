@@ -628,6 +628,35 @@ describe("e2bSandboxProvider.connect", () => {
       expect(booted.token).toBe("test-daemon-token")
     })
 
+    it("keeps answering for a box created before the tokens were split (stored token == traffic token)", async () => {
+      // Old boxes stored the e2b traffic token AS the daemon token. Resume
+      // reads the stored token, verifies it against the running daemon and
+      // keeps using it: no rotation, no restart.
+      const sandbox = fakeSandbox({
+        trafficAccessToken: "legacy_same",
+        files: { read: vi.fn(async () => "legacy_same"), write: vi.fn(async () => ({})) },
+      })
+      sandboxConnectMock.mockResolvedValue(sandbox)
+      fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) => {
+        const h = (init?.headers ?? {}) as Record<string, string>
+        if (h["e2b-traffic-access-token"] !== "legacy_same") return { ok: false, status: 403 }
+        if (String(url).includes("/sessions")) {
+          return h.Authorization === "Bearer legacy_same" ? { ok: true, status: 200 } : { ok: false, status: 401 }
+        }
+        return { ok: true, status: 200 }
+      })
+
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
+      expect(booted.token).toBe("legacy_same")
+      expect(booted.authHeaders).toEqual({
+        Authorization: "Bearer legacy_same",
+        "e2b-traffic-access-token": "legacy_same",
+      })
+      const ran = (sandbox.commands.run.mock.calls as unknown as Array<[string]>).map(c => c[0])
+      expect(ran.some(c => c.includes("AGENTPROTO_DAEMON_AUTH_TOKEN") || c.includes("pkill"))).toBe(false)
+    })
+
     it("does not return a traffic token different from the verified daemon token", async () => {
       const sandbox = fakeSandbox({ trafficAccessToken: "e2b_secret" })
       sandboxConnectMock.mockResolvedValue(sandbox)
