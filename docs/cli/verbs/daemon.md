@@ -55,12 +55,33 @@ Logs (stdout + stderr) go to `~/.agentproto/daemon.log`.
   `loginctl enable-linger $USER` is off (they never run it for you).
 - **Windows:** `agentproto daemon install` registers a **per-user
   scheduled task** (`schtasks /Create /TN agentproto-daemon /SC ONLOGON
-  /F`) whose payload is a generated
-  `~/.agentproto/agentproto-daemon.cmd` launcher that captures the same
-  `node cli.mjs serve …` argv snapshot the macOS plist does, and merges
-  stdout+stderr into `~/.agentproto/daemon.log`. `install` then starts
-  the task once; `start`/`restart`/`stop` map to `schtasks /Run`,
-  `/End` + `/Run`, and `/End`. `status` queries the task and probes
+  /F`) whose action is the hidden WScript supervisor
+  `wscript.exe //B //Nologo "~/.agentproto/agentproto-daemon.vbs"`.
+  The supervisor runs the generated
+  `~/.agentproto/agentproto-daemon.cmd` launcher with window style 0
+  (`WshShell.Run(..., 0, True)`), so neither cmd, node nor console
+  children open a visible console window. The `.cmd` captures the same
+  `node cli.mjs serve …` argv snapshot the macOS plist does, the same
+  captured PATH, and `daemon.env` variables, and merges stdout+stderr
+  into `~/.agentproto/daemon.log` (rotated in place by `serve`, bounded
+  to 20 MiB × 4 files). `install` then starts the task once.
+
+  The supervisor is **crash-only** like launchd's `SuccessfulExit=false`
+  and systemd's `Restart=on-failure`: a clean exit 0 stays settled,
+  while a non-zero exit restarts the launcher with exponential backoff
+  (2 s doubling up to 60 s, reset after a stable 60 s run). An explicit
+  `agentproto daemon stop` writes `~/.agentproto/agentproto-daemon.stopped`
+  before ending the task; the supervisor checks that marker before
+  launching, after exit and during backoff, and exits instead of
+  resurrecting the daemon. `start`, `restart` and `install` remove the
+  marker. `start`/`restart` also detect an older install whose task
+  still points at the `.cmd` launcher and re-register the task with the
+  hidden supervisor (and rewrite an old simple Startup shim / remove
+  the legacy Startup `.cmd`), so upgrading leaves exactly one launcher.
+  `restart` writes the marker, ends the task, kills any surviving node
+  child that still owns the port, migrates the definition, clears the
+  marker and starts the task again. `stop` maps to `/End` (plus killing
+  the node child if it survived); `status` queries the task and probes
   `/health` with the same three-part shape as the macOS branch. The
   task runs at user logon, so the daemon survives closing the terminal
   window.
@@ -69,17 +90,20 @@ Logs (stdout + stderr) go to `~/.agentproto/daemon.log`.
   enterprise account can still be refused by group policy**, where
   `schtasks /Create` exits non-zero (typically `Access is denied`,
   localized in the display language). When that happens, `install` falls
-  back to a launcher in
-  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` that calls
-  the same `.cmd`. That needs no admin rights and creates no scheduled
-  task. `install` also starts the daemon immediately with a detached
-  `serve`, so it leaves a running daemon rather than only a next-logon
-  promise. In this mode `start`/`restart` spawn the detached serve,
-  `stop` kills its process tree, `status` says
-  `startup fallback ... not a scheduled task`, and `uninstall` removes
-  the Startup launcher and stops the process. The fallback is used only
-  after `schtasks /Create` fails; a successful task registration removes
-  any stale Startup launcher.
+  back to the same hidden supervisor copied to
+  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\agentproto-daemon.vbs`.
+  That needs no admin rights and creates no scheduled task; any legacy
+  Startup `.cmd` launcher is removed so the two autostart mechanisms
+  never coexist. `install` also launches the supervisor immediately, so
+  it leaves a running daemon rather than only a next-logon promise. In
+  this mode `start`/`restart` launch that hidden supervisor (after
+  migrating/removing old launchers; `restart` uses the stop marker to
+  stop the old supervisor cleanly), `stop` writes the marker and kills
+  the daemon process tree, `status` says
+  `startup fallback ... not a scheduled task`, and `uninstall` stops the
+  process and removes every generated launcher/supervisor file. The
+  fallback is used only after `schtasks /Create` fails; a successful task
+  registration removes any stale Startup launcher.
 
 ## Subverbs
 
@@ -93,7 +117,7 @@ agentproto config set daemon.allowedOrigins https://example.com
 # Optional: let a browser-based Telegram client frame the app page
 # (see serve.md, "Framing the app page").
 agentproto config set daemon.frameAncestors https://web.telegram.org,https://webk.telegram.org,https://webz.telegram.org
-# Optional (macOS): environment variables for the daemon process.
+# Optional (macOS/Linux/Windows): environment variables for the daemon process.
 agentproto config set daemon.env.AGENTPROTO_OPERATOR_APPS @example/console
 agentproto config set tunnel.host wss://example.com/api/v1/agentproto/tunnel
 agentproto config set tunnel.autoconnect true

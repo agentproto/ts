@@ -14,6 +14,12 @@ describe("commands/daemon/windows.ts", () => {
     expect(daemon.SCHTASKS_TASK_NAME).toBe(windows.SCHTASKS_TASK_NAME)
     expect(daemon.WIN_EXECUTION_POLICY_PROBE).toBe(windows.WIN_EXECUTION_POLICY_PROBE)
     expect(daemon.schtasksTaskScriptPath).toBe(windows.schtasksTaskScriptPath)
+    expect(daemon.winSupervisorScriptPath).toBe(windows.winSupervisorScriptPath)
+    expect(daemon.winStopMarkerPath).toBe(windows.winStopMarkerPath)
+    expect(daemon.renderWinSupervisorScript).toBe(windows.renderWinSupervisorScript)
+    expect(daemon.renderWinSupervisorForHome).toBe(windows.renderWinSupervisorForHome)
+    expect(daemon.isCurrentWinSupervisorScript).toBe(windows.isCurrentWinSupervisorScript)
+    expect(daemon.winTaskDefinitionUsesSupervisor).toBe(windows.winTaskDefinitionUsesSupervisor)
     expect(daemon.winStartupDir).toBe(windows.winStartupDir)
     expect(daemon.winLegacyStartupScriptPath).toBe(windows.winLegacyStartupScriptPath)
     expect(daemon.winStartupScriptPath).toBe(windows.winStartupScriptPath)
@@ -36,8 +42,8 @@ describe("commands/daemon/windows.ts", () => {
 
   it("keeps the pure helpers' output", () => {
     expect(windows.SCHTASKS_TASK_NAME).toBe("agentproto-daemon")
-    expect(windows.renderSchtasksTr("C:\\Users\\u\\.agentproto\\agentproto-daemon.cmd")).toBe(
-      '"C:\\Users\\u\\.agentproto\\agentproto-daemon.cmd"',
+    expect(windows.renderSchtasksTr("C:\\Users\\u\\.agentproto\\agentproto-daemon.vbs")).toBe(
+      'wscript.exe //B //Nologo "C:\\Users\\u\\.agentproto\\agentproto-daemon.vbs"',
     )
   })
 
@@ -53,16 +59,22 @@ describe("commands/daemon/windows.ts", () => {
     )
   })
 
-  it("renders the Startup shim and the /TR payload", () => {
-    expect(windows.renderWinStartupShim("C:\\u\\launcher.cmd")).toContain(
-      'shell.Run Chr(34) & "C:\\u\\launcher.cmd" & Chr(34), 0, False',
-    )
-    expect(windows.renderWinStartupShim('a"b')).toContain('"a""b"')
-    expect(windows.renderSchtasksTr('a"b')).toBe('"a\\"b"')
+  it("renders the hidden supervisor Startup shim and the /TR payload", () => {
+    const shim = windows.renderWinStartupShim("C:\\u\\launcher.cmd")
+    expect(shim).toContain(windows.WIN_SUPERVISOR_VERSION_MARKER)
+    expect(shim).toContain('launcher = "C:\\u\\launcher.cmd"')
+    expect(shim).toContain("shell.Run(launchCommand, 0, True)")
+    expect(shim).toContain("restartDelayMs = 2000")
+    expect(shim).toContain("If fso.FileExists(stopMarker) Then WScript.Quit 0")
+    expect(windows.isCurrentWinSupervisorScript(shim)).toBe(true)
+    expect(windows.renderWinStartupShim('a"b')).toContain('launcher = "a""b"')
+    expect(windows.renderSchtasksTr('a"b')).toBe('wscript.exe //B //Nologo "a\\"b"')
   })
 
   it("derives the launcher and Startup paths", () => {
     expect(windows.schtasksTaskScriptPath("/h")).toMatch(/[\\/]\.agentproto[\\/]agentproto-daemon\.cmd$/)
+    expect(windows.winSupervisorScriptPath("/h")).toMatch(/[\\/]\.agentproto[\\/]agentproto-daemon\.vbs$/)
+    expect(windows.winStopMarkerPath("/h")).toMatch(/[\\/]\.agentproto[\\/]agentproto-daemon\.stopped$/)
     expect(windows.winStartupScriptPath("/h", "/roam")).toMatch(
       /^[\\/]roam[\\/]Microsoft[\\/]Windows[\\/]Start Menu[\\/]Programs[\\/]Startup[\\/]agentproto-daemon\.vbs$/,
     )

@@ -4,7 +4,8 @@
  * Service-management shim. On macOS we wrap `launchctl` with a
  * generated `~/Library/LaunchAgents/sh.agentproto.plist`; on Windows
  * we wrap the Task Scheduler — a per-user `schtasks /SC ONLOGON`
- * task (no admin needed) whose payload is a generated
+ * task (no admin needed) whose action is a hidden WScript supervisor
+ * (`~/.agentproto/agentproto-daemon.vbs`) that runs the generated
  * `~/.agentproto/agentproto-daemon.cmd` launcher. On Linux we wrap
  * `systemctl --user` with a generated
  * `~/.config/systemd/user/agentproto.service`; when the box has no
@@ -2459,13 +2460,20 @@ import {
 export {
   SCHTASKS_TASK_NAME,
   WIN_EXECUTION_POLICY_PROBE,
+  WIN_SUPERVISOR_INITIAL_DELAY_MS,
+  WIN_SUPERVISOR_MAX_DELAY_MS,
+  WIN_SUPERVISOR_STABLE_MS,
+  WIN_SUPERVISOR_VERSION_MARKER,
   detectWinDaemonMode,
   extractWinLauncherPath,
+  isCurrentWinSupervisorScript,
   readWinExecutionPolicy,
   refreshWinLauncherPathIfNeeded,
   renderSchtasksTr,
   renderWinDaemonScript,
   renderWinStartupShim,
+  renderWinSupervisorForHome,
+  renderWinSupervisorScript,
   runWinInstall,
   runWinRestart,
   runWinStart,
@@ -2480,6 +2488,9 @@ export {
   winLegacyStartupScriptPath,
   winStartupDir,
   winStartupScriptPath,
+  winStopMarkerPath,
+  winSupervisorScriptPath,
+  winTaskDefinitionUsesSupervisor,
 } from "./daemon/windows.js"
 export type {
   SchtasksFn,
@@ -2489,6 +2500,8 @@ export type {
   WinHealthProbeFn,
   WinHealthSummary,
   WinStopDeps,
+  WinSupervisorSpawnFn,
+  WinSupervisorScriptOptions,
 } from "./daemon/windows.js"
 // Shared with ./daemon/windows.ts.
 export { spawnDetachedServe }

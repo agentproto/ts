@@ -12,13 +12,17 @@ import { tmpdir } from "node:os"
 import { describe, it, expect, vi, afterEach } from "vitest"
 import {
   SCHTASKS_TASK_NAME,
+  WIN_SUPERVISOR_VERSION_MARKER,
   extractWinLauncherPath,
+  isCurrentWinSupervisorScript,
   parseCmdSetPath,
   refreshWinLauncherPathIfNeeded,
   detectWinDaemonMode,
   renderSchtasksTr,
   renderWinDaemonScript,
   renderWinStartupShim,
+  renderWinSupervisorForHome,
+  renderWinSupervisorScript,
   schtasksTaskScriptPath,
   runWinInstall,
   runWinUninstall,
@@ -31,17 +35,24 @@ import {
   winExecutionPolicyBlocksScripts,
   winStartupScriptPath,
   winLegacyStartupScriptPath,
+  winStopMarkerPath,
+  winSupervisorScriptPath,
+  winTaskDefinitionUsesSupervisor,
   type SchtasksFn,
 } from "../commands/daemon.js"
 
+const tempHomes: string[] = []
 afterEach(() => {
   vi.restoreAllMocks()
+  for (const home of tempHomes.splice(0)) rmSync(home, { recursive: true, force: true })
 })
 
 /** Each test gets its own throwaway HOME so no real launcher file is ever
  *  written to the developer's `~/.agentproto`. */
 function tempHome(): string {
-  return mkdtempSync(join(tmpdir(), "agentproto-daemon-win-"))
+  const home = mkdtempSync(join(tmpdir(), "agentproto-daemon-win-"))
+  tempHomes.push(home)
+  return home
 }
 
 function captureStdout(): { chunks: string[]; restore: () => void } {
@@ -95,10 +106,36 @@ describe("winDaemonInstallCommand", () => {
 })
 
 describe("renderSchtasksTr", () => {
-  it("double-quotes the launcher path", () => {
-    expect(renderSchtasksTr("C:\\Users\\u\\.agentproto\\agentproto-daemon.cmd")).toBe(
-      '"C:\\Users\\u\\.agentproto\\agentproto-daemon.cmd"',
+  it("runs the hidden wscript supervisor with a quoted path (spaces work)", () => {
+    expect(renderSchtasksTr("C:\\Users\\Some User\\.agentproto\\agentproto-daemon.vbs")).toBe(
+      'wscript.exe //B //Nologo "C:\\Users\\Some User\\.agentproto\\agentproto-daemon.vbs"',
     )
+  })
+})
+
+describe("renderWinSupervisorScript", () => {
+  it("runs the cmd launcher hidden, waits, restarts only non-zero exits with capped backoff and honors the stop marker", () => {
+    const vbs = renderWinSupervisorScript({
+      launcherPath: "C:\\Users\\Some User\\.agentproto\\agentproto-daemon.cmd",
+      stopMarkerPath: "C:\\Users\\Some User\\.agentproto\\agentproto-daemon.stopped",
+      logPath: "C:\\Users\\Some User\\.agentproto\\daemon.log",
+    })
+    expect(vbs).toContain(WIN_SUPERVISOR_VERSION_MARKER)
+    expect(vbs).toContain("launcher = \"C:\\Users\\Some User\\.agentproto\\agentproto-daemon.cmd\"")
+    expect(vbs).toContain("shell.Run(launchCommand, 0, True)")
+    expect(vbs).toContain("If exitCode = 0 Then WScript.Quit 0")
+    expect(vbs).toContain("restartDelayMs = 2000")
+    expect(vbs).toContain('DateDiff("s", startedAt, Now) >= 60')
+    expect(vbs).toContain("If restartDelayMs > 60000 Then restartDelayMs = 60000")
+    expect(vbs).toContain("WScript.Sleep slice")
+    expect(vbs).toContain("If fso.FileExists(stopMarker) Then WScript.Quit 0")
+    expect(vbs).toContain("fso.OpenTextFile(logFile, 8, True)")
+    expect(isCurrentWinSupervisorScript(vbs)).toBe(true)
+  })
+
+  it("escapes embedded quotes and detects legacy simple Startup shims as stale", () => {
+    expect(renderWinSupervisorForHome("C:\\Users\\a\"b", "C:\\launcher.cmd")).toContain('launcher = "C:\\launcher.cmd"')
+    expect(isCurrentWinSupervisorScript("Set shell = CreateObject(\"WScript.Shell\")\r\nshell.Run ..., 0, False\r\n")).toBe(false)
   })
 })
 
@@ -171,6 +208,28 @@ describe("renderWinDaemonScript", () => {
 
   it("omits the set line without a PATH (inherits the logon session)", () => {
     expect(renderWinDaemonScript(["node", "cli.mjs", "serve"], "log")).not.toContain("set \"PATH=")
+  })
+
+  it("renders daemon.env keys and keeps PATH/HOME inherited (same filter as plist/unit)", () => {
+    const body = renderWinDaemonScript(
+      ["node", "cli.mjs", "serve"],
+      "log",
+      undefined,
+      "C:\\bin",
+      {
+        AGENTPROTO_OPERATOR_APPS: "@example/console",
+        PATH: "ignored",
+        HOME: "ignored",
+        "BAD-KEY": "x",
+        MULTILINE: "a\nb",
+      },
+    )
+    const lines = body.split("\n")
+    expect(lines[3]).toBe('set "PATH=C:\\bin"')
+    expect(lines[4]).toBe('set "AGENTPROTO_OPERATOR_APPS=@example/console"')
+    expect(body).not.toContain("HOME=")
+    expect(body).not.toContain("BAD-KEY")
+    expect(body).not.toContain("MULTILINE")
   })
 })
 
@@ -282,12 +341,22 @@ describe("runWinInstall", () => {
     expect(first).toContain("/SC")
     expect(esc(first.indexOf("/SC") + 1)).toBe("ONLOGON")
     expect(first).toContain("/F")
-    // /TR names the generated launcher, quoted.
+    // /TR runs the hidden wscript supervisor, never the .cmd directly.
     const tr = esc(first.indexOf("/TR") + 1)
-    expect(tr).toBe(`"${schtasksTaskScriptPath(home)}"`)
-    expect(tr).toContain("agentproto-daemon.cmd")
+    expect(tr).toBe(renderSchtasksTr(winSupervisorScriptPath(home)))
+    expect(tr).toContain("wscript.exe //B //Nologo")
+    expect(tr).toContain("agentproto-daemon.vbs")
     expect(calls[1]).toEqual(["/Run", "/TN", SCHTASKS_TASK_NAME])
     expect(out.chunks.join("")).toContain("scheduled task")
+
+    // Launcher + hidden supervisor both exist; the supervisor body is current.
+    expect(existsSync(schtasksTaskScriptPath(home))).toBe(true)
+    const supervisorPath = winSupervisorScriptPath(home)
+    expect(existsSync(supervisorPath)).toBe(true)
+    const supervisor = readFileSync(supervisorPath, "utf16le")
+    expect(supervisor).toBe("\ufeff" + renderWinSupervisorForHome(home, schtasksTaskScriptPath(home)))
+    expect(isCurrentWinSupervisorScript(supervisor)).toBe(true)
+    expect(existsSync(winStopMarkerPath(home))).toBe(false)
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
@@ -330,8 +399,33 @@ describe("runWinInstall", () => {
       expect(code).toBe(0)
       expect(invoked).toBe(false)
       expect(out.chunks.join("")).toContain(schtasksTaskScriptPath(home))
+      expect(out.chunks.join("")).toContain(winSupervisorScriptPath(home))
     } finally {
       rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("task install removes legacy Startup launchers and clears the stop marker (never two autostarts)", async () => {
+    const home = tempHome()
+    const appData = join(home, "AppData", "Roaming")
+    const legacy = winLegacyStartupScriptPath(home, appData)
+    const startup = winStartupScriptPath(home, appData)
+    mkdirSync(dirname(legacy), { recursive: true })
+    writeFileSync(legacy, "@echo off")
+    writeFileSync(startup, "Set shell = CreateObject(\"WScript.Shell\")\r\n")
+    mkdirSync(dirname(winStopMarkerPath(home)), { recursive: true })
+    writeFileSync(winStopMarkerPath(home), "stopped")
+    const fake: SchtasksFn = async () => ({ code: 0, stdout: "", stderr: "" })
+    const out = captureStdout()
+    try {
+      const code = await runWinInstall([], fake, home, { appData })
+      expect(code).toBe(0)
+      expect(existsSync(legacy)).toBe(false)
+      expect(existsSync(startup)).toBe(false)
+      expect(existsSync(winStopMarkerPath(home))).toBe(false)
+      expect(isCurrentWinSupervisorScript(readFileSync(winSupervisorScriptPath(home), "utf16le"))).toBe(true)
+    } finally {
+      out.restore()
     }
   })
 })
@@ -348,7 +442,7 @@ describe("runWinUninstall / start / restart / stop", () => {
       return { code: 0, stdout: "deleted", stderr: "" }
     }
     let out = captureStdout()
-    expect(await runWinUninstall(fake)).toBe(0)
+    expect(await runWinUninstall(fake, { home: tempHome() })).toBe(0)
     out.restore()
     expect(calls).toEqual([
       ["/Query", "/TN", SCHTASKS_TASK_NAME],
@@ -359,7 +453,7 @@ describe("runWinUninstall / start / restart / stop", () => {
     calls.length = 0
     present = false
     out = captureStdout()
-    expect(await runWinUninstall(fake)).toBe(0)
+    expect(await runWinUninstall(fake, { home: tempHome() })).toBe(0)
     out.restore()
     expect(calls).toEqual([["/Query", "/TN", SCHTASKS_TASK_NAME]])
     expect(out.chunks.join("")).toContain("already absent")
@@ -379,7 +473,7 @@ describe("runWinUninstall / start / restart / stop", () => {
         return { code: 1, stdout: "", stderr }
       }
       const out = captureStdout()
-      expect(await runWinUninstall(fake)).toBe(0)
+      expect(await runWinUninstall(fake, { home: tempHome() })).toBe(0)
       out.restore()
       expect(calls.map(c => c[0])).toEqual(["/Query"])
       expect(out.chunks.join("")).toContain("already absent")
@@ -394,7 +488,7 @@ describe("runWinUninstall / start / restart / stop", () => {
     }
     const out = captureStdout()
     const err = captureStderr()
-    expect(await runWinUninstall(fake)).toBe(1)
+    expect(await runWinUninstall(fake, { home: tempHome() })).toBe(1)
     out.restore()
     err.restore()
     expect(calls).toEqual([["/Query", "/TN", SCHTASKS_TASK_NAME]])
@@ -408,7 +502,7 @@ describe("runWinUninstall / start / restart / stop", () => {
       return { code: 1, stdout: "", stderr: "denied" }
     }
     const err = captureStderr()
-    expect(await runWinUninstall(fake)).toBe(1)
+    expect(await runWinUninstall(fake, { home: tempHome() })).toBe(1)
     err.restore()
     expect(err.chunks.join("")).toContain("schtasks delete failed")
   })
@@ -424,7 +518,7 @@ describe("runWinUninstall / start / restart / stop", () => {
       url: "http://127.0.0.1:18790",
       version: "0.31.0",
       pid: 1234,
-    }), 1)
+    }), 1, async () => null, { home: tempHome() })
     out.restore()
     expect(code).toBe(0)
     expect(calls).toEqual([["/Run", "/TN", SCHTASKS_TASK_NAME]])
@@ -443,14 +537,14 @@ describe("runWinUninstall / start / restart / stop", () => {
       return true
     }
     let out = captureStdout()
-    await runWinStart(fake, async () => null, 1, async () => null, {}, syncPath)
+    await runWinStart(fake, async () => null, 1, async () => null, { home: tempHome() }, syncPath)
     out.restore()
     expect(synced).toHaveLength(1)
     expect(calls).toEqual([["/Run", "/TN", SCHTASKS_TASK_NAME]])
 
     calls.length = 0
     out = captureStdout()
-    await runWinRestart(fake, async () => null, 1, async () => null, {}, syncPath)
+    await runWinRestart(fake, async () => null, 1, async () => null, { home: tempHome() }, syncPath)
     out.restore()
     expect(synced).toHaveLength(2)
     expect(calls.map(c => c[0])).toEqual(["/End", "/Run"])
@@ -462,7 +556,7 @@ describe("runWinUninstall / start / restart / stop", () => {
       calls.push(args)
       return { code: 0, stdout: "", stderr: "" }
     }
-    await runWinRestart(fake, async () => null, 1)
+    await runWinRestart(fake, async () => null, 1, async () => null, { home: tempHome() })
     expect(calls).toEqual([
       ["/End", "/TN", SCHTASKS_TASK_NAME],
       ["/Run", "/TN", SCHTASKS_TASK_NAME],
@@ -473,14 +567,18 @@ describe("runWinUninstall / start / restart / stop", () => {
     const fake: SchtasksFn = async () => ({ code: 0, stdout: "", stderr: "" })
     // Explicit dead-port health stubs: the default deps would probe a REAL
     // daemon port, and these tests must stay hermetic.
-    expect(await runWinStop(fake, { health: async () => null })).toBe(0)
-    expect(await runWinStop(async () => ({ code: 1, stdout: "", stderr: "not yet running" }))).toBe(1)
+    expect(await runWinStop(fake, { home: tempHome(), health: async () => null })).toBe(0)
+    expect(await runWinStop(
+      async () => ({ code: 1, stdout: "", stderr: "not yet running" }),
+      { home: tempHome(), health: async () => null },
+    )).toBe(1)
   })
 
   it("stop with a dead port right after /End writes 'task ended' and never kills (healthy release)", async () => {
     const fake: SchtasksFn = async () => ({ code: 0, stdout: "", stderr: "" })
     const out = captureStdout()
     const code = await runWinStop(fake, {
+      home: tempHome(),
       health: async () => null,
       killTree: async (pid: number) => {
         throw new Error("never called: " + pid)
@@ -501,6 +599,7 @@ describe("runWinUninstall / start / restart / stop", () => {
     let probes = 0
     const out = captureStdout()
     const code = await runWinStop(fake, {
+      home: tempHome(),
       health: async () => {
         probes++
         // First probe: still alive (with the pid). Post-kill probes: dead.
@@ -527,6 +626,7 @@ describe("runWinUninstall / start / restart / stop", () => {
     let probes = 0
     captureStdout()
     const code = await runWinStop(fake, {
+      home: tempHome(),
       health: async () => {
         probes++
         return probes === 1 ? { url: "http://127.0.0.1:18790" } : null
@@ -552,6 +652,7 @@ describe("runWinUninstall / start / restart / stop", () => {
     })
     try {
       const code = await runWinStop(fake, {
+        home: tempHome(),
         health: async () => ({ url: "http://127.0.0.1:18790", pid: 123 }),
         killTree: async (pid: number) => {
           killed.push(pid)
@@ -574,6 +675,7 @@ describe("runWinUninstall / start / restart / stop", () => {
       async () => null,
       1,
       async () => "RemoteSigned",
+      { home: tempHome() },
     )
     expect(code).toBe(1)
   })
@@ -585,6 +687,7 @@ describe("runWinUninstall / start / restart / stop", () => {
       async () => null,
       1,
       async () => "Restricted",
+      { home: tempHome() },
     )
     err.restore()
     expect(code).toBe(1)
@@ -601,6 +704,7 @@ describe("runWinUninstall / start / restart / stop", () => {
       async () => null,
       1,
       async () => "RemoteSigned",
+      { home: tempHome() },
     )
     err.restore()
     expect(err.chunks.join("")).toContain("Run `agentproto daemon install` first.")
@@ -613,10 +717,118 @@ describe("runWinUninstall / start / restart / stop", () => {
       async () => null,
       1,
       async () => "AllSigned",
+      { home: tempHome() },
     )
     err.restore()
     expect(code).toBe(1)
     expect(err.chunks.join("")).toContain("agentproto.cmd daemon install")
+  })
+
+  it("restart migrates an old .cmd scheduled task to the hidden supervisor and leaves one launcher", async () => {
+    const home = tempHome()
+    try {
+      const appData = join(home, "AppData", "Roaming")
+      const launcherPath = schtasksTaskScriptPath(home)
+      mkdirSync(dirname(launcherPath), { recursive: true })
+      writeFileSync(
+        launcherPath,
+        renderWinDaemonScript(["node", "cli.mjs", "serve"], join(home, ".agentproto", "daemon.log")),
+        "utf8",
+      )
+      const calls: string[][] = []
+      const oldXml = `<Task><Actions><Exec><Command>${launcherPath}</Command></Exec></Actions></Task>`
+      const fake: SchtasksFn = async args => {
+        calls.push(args)
+        if (args[0] === "/Query") return { code: 0, stdout: oldXml, stderr: "" }
+        return { code: 0, stdout: "", stderr: "" }
+      }
+      const out = captureStdout()
+      const code = await runWinRestart(
+        fake,
+        async () => null,
+        1,
+        async () => null,
+        { home, appData, releaseDelayMs: 0 },
+        async () => false,
+      )
+      out.restore()
+
+      expect(code).toBe(0)
+      expect(calls.map(c => c[0])).toEqual(["/End", "/Query", "/Create", "/Run"])
+      const create = calls.find(c => c[0] === "/Create")
+      expect(create).toContain("/SC")
+      expect(create?.[create.indexOf("/SC") + 1]).toBe("ONLOGON")
+      expect(create?.[create.indexOf("/TR") + 1]).toBe(renderSchtasksTr(winSupervisorScriptPath(home)))
+      expect(isCurrentWinSupervisorScript(readFileSync(winSupervisorScriptPath(home), "utf16le"))).toBe(true)
+      expect(existsSync(winStartupScriptPath(home, appData))).toBe(false)
+      expect(existsSync(winLegacyStartupScriptPath(home, appData))).toBe(false)
+      expect(existsSync(winStopMarkerPath(home))).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("start also migrates an old .cmd scheduled task when the task XML still names it", async () => {
+    const home = tempHome()
+    try {
+      const launcherPath = schtasksTaskScriptPath(home)
+      mkdirSync(dirname(launcherPath), { recursive: true })
+      writeFileSync(launcherPath, renderWinDaemonScript(["node", "cli.mjs", "serve"], "log"), "utf8")
+      const calls: string[][] = []
+      const fake: SchtasksFn = async args => {
+        calls.push(args)
+        if (args[0] === "/Query") {
+          return { code: 0, stdout: `<Task><Command>${launcherPath}</Command></Task>`, stderr: "" }
+        }
+        return { code: 0, stdout: "", stderr: "" }
+      }
+      const out = captureStdout()
+      const code = await runWinStart(
+        fake,
+        async () => null,
+        1,
+        async () => null,
+        { home },
+        async () => false,
+      )
+      out.restore()
+      expect(code).toBe(0)
+      expect(calls.map(c => c[0])).toEqual(["/Query", "/Create", "/Run"])
+      expect(isCurrentWinSupervisorScript(readFileSync(winSupervisorScriptPath(home), "utf16le"))).toBe(true)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("stop writes the stop marker before /End even when /health is unreachable or /End fails; start clears it", async () => {
+    const home = tempHome()
+    try {
+      const out = captureStdout()
+      const err = captureStderr()
+      const failed = await runWinStop(
+        async () => ({ code: 1, stdout: "", stderr: "not registered" }),
+        { home, health: async () => null },
+      )
+      out.restore()
+      err.restore()
+      expect(failed).toBe(1)
+      expect(existsSync(winStopMarkerPath(home))).toBe(true)
+
+      const err2 = captureStderr()
+      const startCode = await runWinStart(
+        async () => ({ code: 1, stdout: "", stderr: "" }),
+        async () => null,
+        1,
+        async () => null,
+        { home },
+        async () => false,
+      )
+      err2.restore()
+      expect(startCode).toBe(1)
+      expect(existsSync(winStopMarkerPath(home))).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })
 
@@ -630,9 +842,16 @@ describe("runWinUninstall / start / restart / stop", () => {
  */
 describe("Windows Startup-folder fallback (schtasks refused)", () => {
   function installStartupMarker(home: string, appData: string): string {
+    const launcherPath = schtasksTaskScriptPath(home)
+    mkdirSync(dirname(launcherPath), { recursive: true })
+    writeFileSync(
+      launcherPath,
+      renderWinDaemonScript(["node", "cli.mjs", "serve"], join(home, ".agentproto", "daemon.log")),
+      "utf8",
+    )
     const startupPath = winStartupScriptPath(home, appData)
     mkdirSync(dirname(startupPath), { recursive: true })
-    writeFileSync(startupPath, renderWinStartupShim(schtasksTaskScriptPath(home)), "utf8")
+    writeFileSync(startupPath, "\ufeff" + renderWinStartupShim(launcherPath), "utf16le")
     return startupPath
   }
 
@@ -649,15 +868,15 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
         calls.push(args)
         return { code: 1, stdout: "", stderr: "ERROR: Access is denied.\n" }
       }
-      const spawned: Array<{ fullArgv: string[]; cwd: string; logPath: string }> = []
+      const spawned: string[] = []
       const out = captureStdout()
       const err = captureStderr()
       const code = await runWinInstall([], fake, home, {
         appData,
         probeAttempts: 1,
         health: async () => null,
-        spawnServe: async opts => {
-          spawned.push(opts)
+        spawnSupervisor: async scriptPath => {
+          spawned.push(scriptPath)
           return 4242
         },
       })
@@ -675,13 +894,15 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
       const startupPath = winStartupScriptPath(home, appData)
       expect(existsSync(startupPath)).toBe(true)
       expect(existsSync(legacy)).toBe(false)
-      expect(readFileSync(startupPath, "utf16le")).toBe(
-        "\ufeff" + renderWinStartupShim(schtasksTaskScriptPath(home)),
-      )
+      expect(existsSync(winSupervisorScriptPath(home))).toBe(true)
+      expect(existsSync(winStopMarkerPath(home))).toBe(false)
+      const startupBody = readFileSync(startupPath, "utf16le")
+      expect(startupBody).toBe("\ufeff" + renderWinSupervisorForHome(home, schtasksTaskScriptPath(home)))
+      expect(isCurrentWinSupervisorScript(startupBody)).toBe(true)
 
-      // install leaves a daemon running NOW, not only at the next logon.
-      expect(spawned).toHaveLength(1)
-      expect(spawned[0]?.fullArgv).toContain("serve")
+      // install leaves a daemon running NOW via the same hidden supervisor,
+      // not only at the next logon.
+      expect(spawned).toEqual([startupPath])
 
       const text = out.chunks.join("") + err.chunks.join("")
       expect(text).toContain("schtasks create failed")
@@ -704,17 +925,19 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
     }
   })
 
-  it("start in fallback mode spawns a detached serve and never calls schtasks", async () => {
+  it("start in fallback mode launches the hidden supervisor, clears a stop marker, and never calls schtasks", async () => {
     const home = tempHome()
     try {
       const appData = join(home, "AppData", "Roaming")
-      installStartupMarker(home, appData)
+      const startupPath = installStartupMarker(home, appData)
+      mkdirSync(dirname(winStopMarkerPath(home)), { recursive: true })
+      writeFileSync(winStopMarkerPath(home), "stopped")
       let schtasksCalls = 0
       const fake: SchtasksFn = async () => {
         schtasksCalls++
         return { code: 0, stdout: "", stderr: "" }
       }
-      const spawned: string[][] = []
+      const spawned: string[] = []
       let probes = 0
       const out = captureStdout()
       const code = await runWinStart(fake, async () => null, 1, async () => null, {
@@ -727,8 +950,8 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
             ? null
             : { url: "http://127.0.0.1:18790", version: "1.0.0", pid: 4242 }
         },
-        spawnServe: async opts => {
-          spawned.push(opts.fullArgv)
+        spawnSupervisor: async scriptPath => {
+          spawned.push(scriptPath)
           return 4242
         },
       })
@@ -736,8 +959,9 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
 
       expect(code).toBe(0)
       expect(schtasksCalls).toBe(0)
-      expect(spawned).toHaveLength(1)
-      expect(spawned[0]).toContain("serve")
+      expect(spawned).toEqual([startupPath])
+      expect(existsSync(winStopMarkerPath(home))).toBe(false)
+      expect(out.chunks.join("")).toContain("hidden supervisor")
       expect(out.chunks.join("")).toContain("started")
     } finally {
       rmSync(home, { recursive: true, force: true })
@@ -760,7 +984,7 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
         async () => null,
         1,
         async () => null,
-        { home, appData, spawnServe: async () => 1234 },
+        { home, appData, spawnSupervisor: async () => 1234 },
         syncPath,
       )
       out.restore()
@@ -778,7 +1002,7 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
           releaseDelayMs: 0,
           health: async () => null,
           killTree: async () => 0,
-          spawnServe: async () => 1235,
+          spawnSupervisor: async () => 1235,
         },
         syncPath,
       )
@@ -820,6 +1044,7 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
       expect(code).toBe(0)
       expect(schtasksCalls).toBe(0)
       expect(killed).toEqual([4242])
+      expect(existsSync(winStopMarkerPath(home))).toBe(true)
       expect(out.chunks.join("")).toContain("startup fallback")
     } finally {
       rmSync(home, { recursive: true, force: true })
@@ -857,7 +1082,73 @@ describe("Windows Startup-folder fallback (schtasks refused)", () => {
       expect(schtasksCalls).toBe(0)
       expect(killed).toEqual([4242])
       expect(existsSync(startupPath)).toBe(false)
+      expect(existsSync(schtasksTaskScriptPath(home))).toBe(false)
+      expect(existsSync(winSupervisorScriptPath(home))).toBe(false)
       expect(out.chunks.join("")).toContain("removed")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("restart in fallback mode stops via the marker, migrates an old simple Startup shim and legacy .cmd, then relaunches the hidden supervisor", async () => {
+    const home = tempHome()
+    try {
+      const appData = join(home, "AppData", "Roaming")
+      const legacy = winLegacyStartupScriptPath(home, appData)
+      const startup = winStartupScriptPath(home, appData)
+      mkdirSync(dirname(legacy), { recursive: true })
+      writeFileSync(
+        legacy,
+        renderWinDaemonScript(["node", "cli.mjs", "serve"], join(home, ".agentproto", "daemon.log")),
+        "utf8",
+      )
+      writeFileSync(
+        startup,
+        "Set shell = CreateObject(\"WScript.Shell\")\r\nshell.Run Chr(34) & \"old.cmd\" & Chr(34), 0, False\r\n",
+        "utf8",
+      )
+      const scheduled: string[][] = []
+      const fake: SchtasksFn = async args => {
+        scheduled.push(args)
+        return { code: 0, stdout: "", stderr: "" }
+      }
+      let live = true
+      const killed: number[] = []
+      const spawned: string[] = []
+      const out = captureStdout()
+      const code = await runWinRestart(
+        fake,
+        async () => (live ? { url: "http://127.0.0.1:18790", pid: 555 } : null),
+        1,
+        async () => null,
+        {
+          home,
+          appData,
+          releaseDelayMs: 0,
+          health: async () => (live ? { url: "http://127.0.0.1:18790", pid: 555 } : null),
+          killTree: async pid => {
+            killed.push(pid)
+            live = false
+            return 0
+          },
+          spawnSupervisor: async scriptPath => {
+            spawned.push(scriptPath)
+            return 777
+          },
+        },
+        async () => false,
+      )
+      out.restore()
+
+      expect(code).toBe(0)
+      expect(scheduled).toEqual([])
+      expect(killed).toEqual([555])
+      expect(spawned).toEqual([startup])
+      expect(existsSync(legacy)).toBe(false)
+      expect(existsSync(schtasksTaskScriptPath(home))).toBe(true)
+      expect(isCurrentWinSupervisorScript(readFileSync(startup, "utf16le"))).toBe(true)
+      expect(isCurrentWinSupervisorScript(readFileSync(winSupervisorScriptPath(home), "utf16le"))).toBe(true)
+      expect(existsSync(winStopMarkerPath(home))).toBe(false)
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
