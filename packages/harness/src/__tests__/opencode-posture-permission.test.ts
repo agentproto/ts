@@ -116,8 +116,22 @@ describe("opencodePermissionForPosture", () => {
     expect(opencodePermissionForPosture("accept-edits")).toEqual({ edit: "allow" })
   })
 
-  it("read-only denies edits and shell", () => {
-    expect(opencodePermissionForPosture("read-only")).toEqual({ edit: "deny", bash: "deny" })
+  it("read-only denies everything first, then allows only the read tools", () => {
+    const block = opencodePermissionForPosture("read-only")!
+    expect(Object.keys(block)[0]).toBe("*")
+    expect(block["*"]).toBe("deny")
+    expect(block.edit).toBe("deny")
+    expect(block.bash).toBe("deny")
+    const allowed = Object.entries(block).filter(([, v]) => v === "allow" || typeof v === "object").map(([k]) => k)
+    expect(allowed.sort()).toEqual(["glob", "grep", "list", "read"])
+    expect((block.read as Record<string, string>)["*"]).toBe("allow")
+  })
+
+  it("read-only wins over an operator's earlier allowances (the catch-all is written last of the operator's keys)", () => {
+    const out = JSON.parse(mergeOpencodePermission('{"permission":{"bash":"allow","execute":"allow"}}', opencodePermissionForPosture("read-only")!, "X"))
+    const keys = Object.keys(out.permission)
+    expect(keys.indexOf("*")).toBeGreaterThan(keys.indexOf("execute"))
+    expect(out.permission.bash).toBe("deny")
   })
 
   it("has no config mapping for default, plan (native opencode agent), unknown, or absent", () => {
@@ -222,7 +236,7 @@ describe("opencode spawn: posture → OPENCODE_CONFIG_CONTENT permission", () =>
     })
 
     const inline = inlineConfig()
-    expect(inline.permission).toEqual({ edit: "deny", bash: "deny" })
+    expect(inline.permission).toEqual(opencodePermissionForPosture("read-only"))
     expect(inline.mcp).toEqual({ agentproto: { enabled: false } })
     const instructions = inline.instructions as string[]
     expect(instructions).toHaveLength(1)
