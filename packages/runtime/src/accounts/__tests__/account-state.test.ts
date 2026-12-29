@@ -189,6 +189,129 @@ describe("account states", () => {
     expect(sent).toHaveLength(1)
   })
 
+  it("a profile that first appears already spent or logged out is announced once, from unknown", async () => {
+    login = { state: "expired", expiresAt: null, parent: { source: "codex", loggedIn: false } }
+    profiles = [profile("a"), profile("b")]
+    await later(10 * MIN)
+    expect(sent).toEqual([
+      expect.objectContaining({ profileRef: "a", previous: "ok", status: "login_required" }),
+      expect.objectContaining({ profileRef: "b", previous: "unknown", status: "login_required", loginProblem: "missing" }),
+    ])
+    await later(60 * MIN)
+    expect(sent).toHaveLength(2)
+  })
+
+  it("a profile that first appears spent is announced once, and its return is announced too", async () => {
+    const until = new Date(T0 + 40 * MIN).toISOString()
+    spent = [{ profileRef: "b", state: "exhausted", until, untilBasis: "observed", reason: "limit", since: until, strikes: 1, remainingMs: 1 }]
+    profiles = [profile("a"), profile("b")]
+    await later(10 * MIN)
+    expect(sent).toEqual([expect.objectContaining({ profileRef: "b", previous: "unknown", status: "exhausted" })])
+    spent = []
+    await later(40 * MIN)
+    expect(sent.map(e => (e as { status?: string }).status)).toEqual(["exhausted", "ok"])
+  })
+
+  it("a restart announces nothing for a profile that is already in a bad state", async () => {
+    states.dispose()
+    sent = []
+    login = { state: "expired", expiresAt: null, parent: { source: "codex", loggedIn: false } }
+    states = start()
+    await later(10 * MIN)
+    await later(60 * MIN)
+    expect(sent).toEqual([])
+  })
+
+  describe("across a restart", () => {
+    const memoryStore = (initial?: Record<string, { status: string; loginProblem?: string }>) => {
+      let saved = initial
+      return {
+        load: async () => saved,
+        save: async (v: Record<string, { status: string; loginProblem?: string }>) => void (saved = v),
+        get saved() {
+          return saved
+        },
+      }
+    }
+    const restart = async (store: ReturnType<typeof memoryStore>) => {
+      states.dispose()
+      sent = []
+      states = start({ store })
+      await later(MIN)
+    }
+    const lost = () => {
+      login = { state: "expired", expiresAt: null, parent: { source: "codex", loggedIn: false } }
+    }
+
+    it("announces an account that went bad while the daemon was stopped, once", async () => {
+      lost()
+      await restart(memoryStore({ a: { status: "ok" } }))
+      expect(sent).toEqual([expect.objectContaining({ profileRef: "a", previous: "ok", status: "login_required", loginProblem: "missing" })])
+      await later(60 * MIN)
+      expect(sent).toHaveLength(1)
+    })
+
+    it("says nothing when the stored state is the one found, or when nothing was stored", async () => {
+      await restart(memoryStore({ a: { status: "ok" } }))
+      expect(sent).toEqual([])
+      lost()
+      await restart(memoryStore({ a: { status: "login_required", loginProblem: "missing" } }))
+      expect(sent).toEqual([])
+      await restart(memoryStore())
+      expect(sent).toEqual([])
+    })
+
+    it("keeps what it announced, so the next run repeats nothing", async () => {
+      const store = memoryStore({ a: { status: "ok" } })
+      lost()
+      await restart(store)
+      expect(sent).toHaveLength(1)
+      expect(store.saved).toEqual({ a: { status: "login_required", loginProblem: "missing" } })
+      await restart(store)
+      expect(sent).toEqual([])
+    })
+
+    it("a store that throws at once, not through a promise, never stops the checks", async () => {
+      lost()
+      const throwing = {
+        load: () => {
+          throw new Error("sync")
+        },
+        save: () => {
+          throw new Error("sync")
+        },
+      }
+      await restart(throwing as never)
+      expect(sent).toEqual([])
+      expect((await status())?.status).toBe("login_required")
+    })
+
+    it("a write that failed is tried again at the next check", async () => {
+      let fail = true
+      const saves: unknown[] = []
+      const store = {
+        load: async () => ({ a: { status: "ok" } }),
+        save: async (v: unknown) => {
+          if (fail) throw new Error("disk")
+          saves.push(v)
+        },
+      }
+      lost()
+      await restart(store as never)
+      expect(saves).toEqual([])
+      fail = false
+      await later(11 * MIN)
+      expect(saves).toEqual([{ a: { status: "login_required", loginProblem: "missing" } }])
+    })
+
+    it("a store that cannot be read or written never stops the checks", async () => {
+      lost()
+      await restart({ load: async () => Promise.reject(new Error("disk")), save: async () => Promise.reject(new Error("disk")) } as never)
+      expect(sent).toEqual([])
+      expect((await status())?.status).toBe("login_required")
+    })
+  })
+
   it("a proof is worth what it was given for: another login, or one that cannot be read, is unknown again", async () => {
     login = { state: "unknown", expiresAt: null }
     expect(await status()).toMatchObject({ status: "unknown" })

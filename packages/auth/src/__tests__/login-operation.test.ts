@@ -544,3 +544,157 @@ describe("environment", () => {
     expect(isHeadlessHost({ platform: "win32", env: {} })).toBe(false)
   })
 })
+
+describe("a network failure under a waiting code", () => {
+  const netPlan = () =>
+    plan({ readFailure: o => (o.includes("net down") ? { code: "network", message: "no network" } : undefined) })
+  const withNetPlan = (retryDelayMs = 1, now?: () => number, failSpawnAt?: number) => {
+    let spawns = 0
+    unregisterReauthAdapter("codex")
+    registerReauthAdapter(adapter({ headless: () => netPlan() }))
+    return new LoginOperations({
+      retryDelayMs,
+      ...(now ? { now } : {}),
+      spawn: () => {
+        if (spawns++ === failSpawnAt) throw new Error("spawn failed")
+        const c = new FakeChild()
+        children.push(c)
+        return c
+      },
+    })
+  }
+  const code = (c: FakeChild, n: string) => c.print(`go to https://login.example.test code ${n}\n`)
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+  it("starts the program again and shows the new code, instead of failing", async () => {
+    ops = withNetPlan()
+    const { id } = await ops.start("codex")
+    code(children[0]!, "OLD-CODE1")
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await settle()
+    expect(ops.get(id)).toMatchObject({ state: "starting", notice: expect.stringContaining("no longer works") })
+    expect(ops.get(id).prompt).toBeUndefined()
+    await sleep(20)
+    expect(children).toHaveLength(2)
+    code(children[1]!, "NEW-CODE2")
+    expect(ops.get(id)).toMatchObject({ state: "waiting", prompt: { userCode: "NEW-CODE2" }, notice: expect.any(String) })
+    parent = { loggedIn: true, id: "acct_1", fingerprint: "digest" }
+    children[1]!.end({ exitCode: 0 })
+    await settle()
+    expect(ops.get(id).state).toBe("succeeded")
+  })
+
+  it("keeps trying through repeated failures while time remains, waiting longer each time", async () => {
+    vi.useFakeTimers()
+    ops = withNetPlan(1_000)
+    const { id } = await ops.start("codex")
+    const waits = [1_000, 2_000, 4_000, 8_000]
+    for (let i = 0; i < waits.length; i++) {
+      children[i]!.print("net down")
+      children[i]!.end({ exitCode: 1 })
+      await vi.advanceTimersByTimeAsync(waits[i]! - 1)
+      expect(children).toHaveLength(i + 1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(children).toHaveLength(i + 2)
+    }
+    expect(ops.get(id).state).toBe("starting")
+  })
+
+  it("starts again from the short wait once a code was obtained", async () => {
+    vi.useFakeTimers()
+    ops = withNetPlan(1_000)
+    await ops.start("codex")
+    for (let i = 0; i < 2; i++) {
+      children[i]!.print("net down")
+      children[i]!.end({ exitCode: 1 })
+      await vi.advanceTimersByTimeAsync(1_000 * 2 ** i)
+    }
+    code(children[2]!, "GOT-CODE3")
+    children[2]!.print("net down")
+    children[2]!.end({ exitCode: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(children).toHaveLength(4)
+  })
+
+  it("fails with the network error once its own time is up", async () => {
+    let t = 1_000_000
+    ops = withNetPlan(1, () => t)
+    const { id } = await ops.start("codex")
+    t += LIFETIME + 20_000
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await settle()
+    expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "network" } })
+    expect(children).toHaveLength(1)
+  })
+
+  it("does not retry a real refusal", async () => {
+    ops = withNetPlan()
+    const { id } = await ops.start("codex")
+    children[0]!.print("error 404")
+    children[0]!.end({ exitCode: 1 })
+    await settle()
+    expect(ops.get(id).state).toBe("failed")
+    await sleep(20)
+    expect(children).toHaveLength(1)
+  })
+
+  it("can be cancelled while it waits to try again, and frees its place", async () => {
+    ops = withNetPlan(50)
+    const { id } = await ops.start("codex")
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await settle()
+    expect(ops.cancel(id).state).toBe("cancelled")
+    await sleep(100)
+    expect(children).toHaveLength(1)
+    await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
+  })
+
+  it("still expires at its own deadline when the restarted program never exits", async () => {
+    vi.useFakeTimers()
+    ops = withNetPlan(1_000)
+    const { id } = await ops.start("codex")
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(children).toHaveLength(2)
+    code(children[1]!, "NEW-CODE2")
+    const view = ops.get(id)
+    expect(Date.parse(view.expiresAt!)).toBeLessThanOrEqual(Date.now() + LIFETIME)
+    await vi.advanceTimersByTimeAsync(LIFETIME + 20_000)
+    expect(ops.get(id)).toMatchObject({ state: "expired" })
+    expect(children[1]!.signals).toContain("SIGTERM")
+    children[1]!.end({ exitCode: null }) // its place is free once the program is really gone
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
+  })
+
+  it("expires during the wait before a restart, and the restart never happens", async () => {
+    vi.useFakeTimers()
+    ops = withNetPlan(5_000)
+    const { id } = await ops.start("codex")
+    for (let i = 0; i < 6; i++) {
+      children[i]!.print("net down")
+      children[i]!.end({ exitCode: 1 })
+      await vi.advanceTimersByTimeAsync(5_000 * Math.min(2 ** i, 12))
+      if (ops.get(id).state === "failed" || ops.get(id).state === "expired") break
+    }
+    await vi.advanceTimersByTimeAsync(2 * LIFETIME)
+    expect(["failed", "expired"]).toContain(ops.get(id).state)
+    const n = children.length
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(children).toHaveLength(n)
+  })
+
+  it("frees the location when the program cannot be started again", async () => {
+    ops = withNetPlan(1, undefined, 1)
+    const { id } = await ops.start("codex")
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await sleep(30)
+    expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "network" } })
+    await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
+  })
+})

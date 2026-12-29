@@ -26,6 +26,8 @@ import type { RuntimeEvents } from "../events.js"
 import { classifyTurnError, NON_CLEAN_REASONS } from "../lifecycle/turn-retry.js"
 import type { SessionDescriptor } from "../sessions/descriptor.js"
 import type { SessionEventBus } from "../sessions/event-bus.js"
+import type { AccountStateStore, AnnouncedState } from "./account-state-store.js"
+export { createAccountStateStore } from "./account-state-store.js"
 import { createAccountHealthStore, type AccountHealthStore } from "./health.js"
 
 const CHECK_EVERY_MS = 10 * 60_000
@@ -63,6 +65,8 @@ export interface AccountStatesDeps {
   storedLogin?: (profile: AuthProfile) => Promise<StoredLogin>
   onLoginFinished?: (listener: () => void) => () => void
   health?: Pick<AccountHealthStore, "list">
+  /** Keeps the last announced states across runs, so a change made while the daemon was stopped is announced. */
+  store?: AccountStateStore
   now?: () => number
 }
 
@@ -136,8 +140,14 @@ export function startAccountStates(deps: AccountStatesDeps): AccountStates {
   /** By profile, the account (`StoredLogin.account`) its last good turn used. */
   const accepted = new Map<string, string>()
   let known: Map<string, AccountState> | undefined
+  /** The states announced by the previous run, read once; they stand in for `known` at the first check. */
+  let stored: Map<string, AccountState> | undefined
+  let storedRead = false
+  let lastSaved = ""
   /** Accounts a turn failed on before the first check: a problem found there is news. */
   const failedEarly = new Set<string>()
+  /** Every profile this process has read, so one that comes back is not new. */
+  const seen = new Set<string>()
   let disposed = false
   let timer: NodeJS.Timeout | undefined
   let dueAt = Infinity
@@ -198,15 +208,42 @@ export function startAccountStates(deps: AccountStatesDeps): AccountStates {
     // Its own read: one already under way may predate what it was called for.
     const states = await readAll()
     if (disposed) return
+    if (!storedRead) {
+      storedRead = true
+      // `async` so a store that throws before returning a promise is caught too.
+      const previous = deps.store ? await (async () => deps.store!.load())().catch(() => undefined) : undefined
+      if (disposed) return
+      if (previous) {
+        stored = new Map(Object.entries(previous).map(([profileRef, v]) => [profileRef, { profileRef, ...v } as AccountState]))
+        lastSaved = JSON.stringify(previous)
+        for (const ref of stored.keys()) seen.add(ref)
+      }
+    }
+    const baseline = known ?? stored
     for (const s of states) {
+      // The first round only records a baseline, so a restart does not repeat what was announced. A
+      // profile that shows up after it, already spent or logged out, is announced once, from "unknown".
+      const bad = s.status === "exhausted" || s.status === "login_required"
       const before: AccountState | undefined =
-        known?.get(s.profileRef) ?? (failedEarly.has(s.profileRef) && (s.status === "exhausted" || s.status === "login_required") ? { profileRef: s.profileRef, status: "unknown" } : undefined)
+        baseline?.get(s.profileRef) ?? ((failedEarly.has(s.profileRef) || (baseline !== undefined && !seen.has(s.profileRef))) && bad ? { profileRef: s.profileRef, status: "unknown" } : undefined)
       if (!before || !accountStateChanged(before, s)) continue
       // `reason` stays out: it quotes the provider. `account_health_list` has it.
       const { reason: _reason, ...shown } = s
       deps.events.emit({ type: "account.state", at: new Date(now()).toISOString(), previous: before.status, ...shown })
     }
     known = new Map(states.map(s => [s.profileRef, s]))
+    for (const s of states) seen.add(s.profileRef)
+    if (deps.store) {
+      const now = Object.fromEntries(
+        states.map(s => [s.profileRef, { status: s.status, ...(s.loginProblem !== undefined ? { loginProblem: s.loginProblem } : {}) } satisfies AnnouncedState]),
+      )
+      const text = JSON.stringify(now)
+      if (text !== lastSaved) {
+        // Remembered only once written, so a failed write is tried again at the next check.
+        const written = await (async () => deps.store!.save(now))().then(() => true, () => false)
+        if (written) lastSaved = text
+      }
+    }
     failedEarly.clear()
     // A spent account is announced when it returns, not at the next round.
     const returns = states.filter(s => s.status === "exhausted" && s.until).map(s => Date.parse(s.until!) - now() + 1_000)

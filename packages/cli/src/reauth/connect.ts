@@ -49,6 +49,7 @@ export function describeLogin(login: LoginOperationView): string {
     lines.push(`  ${login.prompt.instructions}`)
     if (login.prompt.expectsInput) lines.push(`  then: agentproto auth connect input ${login.id}`)
   }
+  if (login.notice) lines.push(`  note: ${login.notice}`)
   if (login.error) lines.push(`  ${login.error.code}: ${login.error.message}`)
   if (login.result) {
     const { account, loginExpiresAt, checked, notChecked, sideEffects } = login.result

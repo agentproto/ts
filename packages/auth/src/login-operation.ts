@@ -78,6 +78,8 @@ export interface LoginOperationView {
   updatedAt: string
   /** When the prompt stops being valid. */
   expiresAt?: string
+  /** Set after the program was started again: any code shown before no longer works. */
+  notice?: string
   error?: LoginFailure
   result?: LoginOperationResult
 }
@@ -118,6 +120,8 @@ export interface LoginChild {
 export interface LoginOperationsDeps {
   spawn?: (plan: HeadlessLoginPlan) => LoginChild
   now?: () => number
+  /** Wait before the program is started again after a network failure. */
+  retryDelayMs?: number
 }
 
 const MAX_ACTIVE = 5
@@ -127,6 +131,11 @@ const MAX_OUTPUT_CHARS = 64 * 1024
 /** The vendor CLI gives up by itself at the end of the lifetime: let it say so first. */
 const LIFETIME_GRACE_MS = 15_000
 const KILL_AFTER_MS = 5_000
+const NETWORK_RETRY_MS = 5_000
+/** The wait doubles after each failure in a row, up to this many times the first. */
+const NETWORK_RETRY_MAX_FACTOR = 12
+const RESTART_NOTICE =
+  "The connection dropped, so the earlier code no longer works. A new code replaces it here as soon as the network is back."
 const MAX_INPUT_CHARS = 4096
 
 const FINAL: ReadonlySet<LoginOperationState> = new Set(["succeeded", "expired", "cancelled", "failed"])
@@ -146,6 +155,14 @@ interface Operation {
   output: string
   child?: LoginChild
   timer?: NodeJS.Timeout
+  /** When the operation gives up for good (its timer). */
+  deadlineMs: number
+  /** The location it holds in `running`. */
+  key: string
+  /** Pending restart of the program after a network failure. */
+  retry?: NodeJS.Timeout
+  /** Network failures in a row since a code was last obtained. */
+  failures: number
 }
 
 /** Two operations on the same key would write the same stored login, however its directory is spelled. */
@@ -219,8 +236,10 @@ export class LoginOperations {
   private readonly finishedListeners = new Set<(login: LoginOperationView) => void>()
   private readonly now: () => number
   private readonly spawn: (plan: HeadlessLoginPlan) => LoginChild
+  private readonly retryDelayMs: number
 
   constructor(deps: LoginOperationsDeps = {}) {
+    this.retryDelayMs = deps.retryDelayMs ?? NETWORK_RETRY_MS
     this.now = deps.now ?? Date.now
     this.spawn = deps.spawn ?? spawnLogin
   }
@@ -288,6 +307,9 @@ export class LoginOperations {
         replace: opts.replace === true,
         ...(staged ? { staged } : {}),
         output: "",
+        deadlineMs: this.now() + plan.lifetimeMs + LIFETIME_GRACE_MS,
+        key,
+        failures: 0,
       }
       op.child = this.spawn(plan)
     } catch (err) {
@@ -297,19 +319,68 @@ export class LoginOperations {
     }
     this.prune()
     this.operations.set(id, op)
+    this.armDeadline(op)
+    this.attach(op, plan)
+    return this.viewOf(op)
+  }
+
+  /** (Re)starts the timer that ends the operation at its deadline. */
+  private armDeadline(op: Operation): void {
+    if (op.timer) clearTimeout(op.timer)
     op.timer = setTimeout(() => {
       this.stop(op, "expired", { code: "expired", message: "The login was not completed in time. Start again." })
-    }, plan.lifetimeMs + LIFETIME_GRACE_MS)
+    }, Math.max(0, op.deadlineMs - this.now()))
     op.timer.unref()
-    op.child.onOutput(text => this.onOutput(op, plan, text))
-    op.child.onEnd(end => {
-      // Its place is free once the result is checked and what was made aside is gone.
-      void this.onEnd(op, plan, end)
-        .finally(() => op.staged?.discard())
-        .catch(() => {})
-        .finally(() => this.running.delete(key))
+  }
+
+  private attach(op: Operation, plan: HeadlessLoginPlan): void {
+    const child = op.child!
+    child.onOutput(text => this.onOutput(op, plan, text))
+    child.onEnd(end => {
+      void this.onEnd(op, plan, end).then(
+        retrying => (retrying ? undefined : this.release(op)),
+        () => this.release(op),
+      )
     })
-    return this.viewOf(op)
+  }
+
+  /** Its place is free once the result is checked and what was made aside is gone. */
+  private async release(op: Operation): Promise<void> {
+    await Promise.resolve(op.staged?.discard()).catch(() => {})
+    this.running.delete(op.key)
+  }
+
+  /**
+   * The network dropped under a code that is still waiting (a machine that was
+   * paused, a link that blipped): start the program again, for a fresh code,
+   * until the operation's own time is up. Never once the code was handed over.
+   */
+  private retryAfterNetworkFailure(op: Operation, plan: HeadlessLoginPlan, error: LoginFailure): boolean {
+    if (error.code !== "network" || op.beforeCode || op.stopped) return false
+    // Waits longer after each failure in a row: a provider is not asked for a code every few seconds.
+    const delay = Math.min(this.retryDelayMs * 2 ** op.failures, this.retryDelayMs * NETWORK_RETRY_MAX_FACTOR)
+    if (this.now() + delay >= op.deadlineMs) return false
+    op.failures++
+    const { prompt: _prompt, expiresAt: _expiresAt, ...rest } = op.view
+    op.view = rest
+    op.output = ""
+    this.update(op, { state: "starting", notice: RESTART_NOTICE })
+    // `onEnd` stopped the timer of the program that ended; the operation's own time keeps running.
+    this.armDeadline(op)
+    op.retry = setTimeout(() => {
+      if (FINAL.has(op.view.state) || op.stopped) return
+      try {
+        op.child = this.spawn(plan)
+      } catch {
+        // `op.retry` is still set: `finish` frees the location and the staged login.
+        this.finish(op, "failed", { error })
+        return
+      }
+      op.retry = undefined
+      this.attach(op, plan)
+    }, delay)
+    op.retry.unref()
+    return true
   }
 
   /** Called with each login that is over, whatever its outcome. Returns the way to stop. */
@@ -416,7 +487,8 @@ export class LoginOperations {
     if (op.view.state !== "starting") return
     const prompt = plan.readPrompt(stripVTControlCharacters(op.output))
     if (prompt) {
-      this.update(op, { state: "waiting", prompt, expiresAt: new Date(this.now() + plan.lifetimeMs).toISOString() })
+      op.failures = 0
+      this.update(op, { state: "waiting", prompt, expiresAt: new Date(Math.min(this.now() + plan.lifetimeMs, op.deadlineMs)).toISOString() })
     }
   }
 
@@ -424,16 +496,16 @@ export class LoginOperations {
     op: Operation,
     plan: HeadlessLoginPlan,
     end: { exitCode: number | null } | { error: NodeJS.ErrnoException },
-  ): Promise<void> {
+  ): Promise<boolean> {
     // A stopped launcher may leave a child that ignored the first signal.
     if (FINAL.has(op.view.state) || op.stopped) op.child?.kill("SIGKILL")
     delete op.child
     // The time limit is for the person; checking the stored login is not under it.
     if (op.timer) clearTimeout(op.timer)
-    if (FINAL.has(op.view.state)) return
+    if (FINAL.has(op.view.state)) return false
     if (op.stopped) {
       await this.endStopped(op, op.stopped)
-      return
+      return false
     }
     if ("error" in end) {
       this.finish(op, "failed", {
@@ -442,7 +514,7 @@ export class LoginOperations {
             ? { code: "program_missing", message: `\`${plan.command}\` is not installed on this machine, or not on the PATH of this process.` }
             : { code: "login_failed", message: `\`${plan.command}\` could not be started (${end.error.code ?? "unknown error"}).` },
       })
-      return
+      return false
     }
     if (end.exitCode !== 0) {
       const error = plan.readFailure?.(stripVTControlCharacters(op.output)) ?? {
@@ -451,10 +523,12 @@ export class LoginOperations {
           `\`${plan.description}\` stopped (exit code ${end.exitCode ?? "none"}) for a reason agentproto does not recognise. ` +
           "Run it in a terminal on this machine to read its message.",
       }
+      if (this.retryAfterNetworkFailure(op, plan, error)) return true
       this.finish(op, error.code === "expired" ? "expired" : "failed", { error })
-      return
+      return false
     }
     await this.check(op)
+    return false
   }
 
   /** Stopped with the code already handed over: say what is stored, not what was asked. */
@@ -521,7 +595,13 @@ export class LoginOperations {
     patch: Pick<LoginOperationView, "error" | "result"> = {},
   ): void {
     if (op.timer) clearTimeout(op.timer)
-    const { prompt: _prompt, expiresAt: _expiresAt, ...rest } = op.view
+    if (op.retry) {
+      // No program is running to release this place when it ends.
+      clearTimeout(op.retry)
+      op.retry = undefined
+      void this.release(op)
+    }
+    const { prompt: _prompt, expiresAt: _expiresAt, notice: _notice, ...rest } = op.view
     op.view = rest
     op.output = ""
     this.update(op, { state, ...patch })
