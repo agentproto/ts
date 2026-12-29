@@ -1,5 +1,13 @@
 # @agentproto/agent
 
+## 0.7.3
+
+### Patch Changes
+
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/manifest@0.6.0
+
 ## 0.7.2
 
 ### Patch Changes

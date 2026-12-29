@@ -1,5 +1,13 @@
 # @agentproto/decision
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/manifest@0.6.0
+
 ## 0.4.1
 
 ### Patch Changes

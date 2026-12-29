@@ -1,5 +1,15 @@
 # @agentproto/workspace-brain
 
+## 0.7.15
+
+### Patch Changes
+
+- @agentproto/knowledge-engine@0.4.14
+- @agentproto/adapter-knowledge-files@0.5.15
+- @agentproto/adapter-knowledge-gbrain-doc@0.3.20
+- @agentproto/adapter-knowledge-qdrant@0.3.20
+- @agentproto/corpus@1.0.12
+
 ## 0.7.14
 
 ### Patch Changes

@@ -1,5 +1,24 @@
 # @agentproto/app-client
 
+## 0.10.1
+
+### Patch Changes
+
+- 084dd94: An app page now gets the daemon tool's real answer: `callTool` opens the second MCP envelope the daemon's app tool route puts around it, so the dashboard finds the session it started. The generated react-ts dashboard shows the agent's answer alone (not the raw log or the priming prompt), its next-steps text says to run `agentproto daemon install` (registers and starts the daemon; safe to repeat) then `agentproto doctor`, and `agentproto app install` prints the app's address.
+- ab9476d: The injected UI bridge only lands after a real structural tag again: the tag
+  name has to be followed by a space, `/` or `>`, so `<header>` is no longer
+  taken for `<head>`. On a page without a `<head>`, the old pattern matched a
+  `<header>` element — or a `<header>` string inside an inline script — and
+  inserted the bridge there, breaking the script and spilling its source into
+  the page as text. The fallback now reaches `<body>` (then `<html>`, then a
+  prepend) as documented. A self-closing `<head/>` still counts as a head,
+  which HTML agrees with: the closing slash is ignored on a non-void element.
+
+  Same anchor in the four other copies of the pattern: the app-client
+  runner-select script, the CLI's standalone `app serve` bridge, the install
+  manifest/link tags (`injectIntoHead`), and the session-chat blob pass-through
+  that adds `<base>` to the fetched widget html.
+
 ## 0.10.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # @agentproto/corpus-presets
 
+## 0.2.30
+
+### Patch Changes
+
+- @agentproto/corpus@1.0.12
+
 ## 0.2.29
 
 ### Patch Changes

@@ -1,5 +1,20 @@
 # @agentproto/billing
 
+## 2.0.0
+
+### Major Changes
+
+- 3902178: Use positive decimal strings for fixed conversion ratios. Preserve the decimal text when deriving billing edges and floor wallet conversions using exact decimal arithmetic.
+
+### Patch Changes
+
+- Updated dependencies [3902178]
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/wallet@1.0.0
+  - @agentproto/manifest@0.6.0
+  - @agentproto/product@1.0.8
+
 ## 1.0.4
 
 ### Patch Changes

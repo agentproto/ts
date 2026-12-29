@@ -1,5 +1,11 @@
 # @agentproto/plugin-local-browser
 
+## 0.3.19
+
+### Patch Changes
+
+- @agentproto/browser-profiles@0.2.17
+
 ## 0.3.18
 
 ### Patch Changes

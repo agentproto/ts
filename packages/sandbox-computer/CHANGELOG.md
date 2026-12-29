@@ -1,5 +1,14 @@
 # @agentproto/sandbox-computer
 
+## 0.9.12
+
+### Patch Changes
+
+- Updated dependencies [ce7f029]
+- Updated dependencies [948d57b]
+- Updated dependencies [00f6047]
+  - @agentproto/sandbox@1.1.0
+
 ## 0.9.11
 
 ### Patch Changes

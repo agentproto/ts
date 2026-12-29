@@ -1,5 +1,31 @@
 # @agentproto/secrets
 
+## 2.7.0
+
+### Minor Changes
+
+- 86a79f0: Claude Code sessions use Claude Code's own login instead of a short-lived token read out of it, so a long session no longer ends up signed out when that token expires. A session confined by the filesystem policy, a sandbox box and an explicitly configured token keep the injected token. `agentproto auth connect start claude` logs Claude in without a terminal: open the link, then hand the code the page shows to `agentproto auth connect input <id>` (or `POST /auth/logins/:id/input`). `auth` now shows the Claude account and the real end of its login. A stored Claude login that cannot be read (locked keychain, file without permission) and an API key kept by Claude Code are no longer taken for an absence: they are left alone unless replacing them is asked for.
+
+### Patch Changes
+
+- 02533bd: One state per account, login and quota together: `ok`, `expiring`, `exhausted`, `probing`, `login_required` (expired, missing or rejected) or `unknown`. `account_health_list` and `agentproto accounts health` show it for every enabled auth profile, and the daemon announces each change once as an `account.state` event on `/events`.
+
+  A stored login that cannot be read right now (a locked keychain) is `unknown`, no longer `expired`: `inspect` marks it `undetermined`. `agentproto auth connect` now recognises a daemon that has no login route and says to update it.
+
+  The macOS keychain source of a recipe is read without blocking the process, within 15 seconds; past that it is unreadable, not absent.
+
+- Updated dependencies [02533bd]
+- Updated dependencies [86a79f0]
+- Updated dependencies [657d209]
+- Updated dependencies [10551af]
+- Updated dependencies [f2674b9]
+- Updated dependencies [ecc7b39]
+- Updated dependencies [e27cbea]
+- Updated dependencies [e27cbea]
+- Updated dependencies [578aba9]
+  - @agentproto/auth@2.4.0
+  - @agentproto/manifest@0.6.0
+
 ## 2.6.4
 
 ### Patch Changes

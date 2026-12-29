@@ -1,5 +1,19 @@
 # @agentproto/operator
 
+## 1.2.3
+
+### Patch Changes
+
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/manifest@0.6.0
+  - @agentproto/skill@0.4.7
+  - @agentproto/role@0.3.8
+  - @agentproto/agent@0.7.3
+  - @agentproto/identity@0.3.6
+  - @agentproto/persona@0.2.6
+  - @agentproto/policy@0.3.7
+
 ## 1.2.2
 
 ### Patch Changes
