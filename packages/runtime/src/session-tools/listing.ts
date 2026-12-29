@@ -165,7 +165,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       // membership (its parent chain may not be held by the registry
       // either), so it never sees cold rows.
       if (wantCold && !callerScope) {
-        rows = narrow(listSessionHistory(registry))
+        rows = narrow(await listSessionHistory(registry))
       }
 
       if (input.kind === "external" || input.includeExternal) {
@@ -269,13 +269,14 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       "Read-only; use `session_recap` on a hit to see where that session stopped.",
     inputSchema: sessionSearchSchema,
     handler: async input => {
+      const matches = (row: SessionDescriptor): boolean =>
+        matchesSessionQuery(row, input.query) && (!input.status || row.status === input.status)
       let rows = registry.list({ includeArchived: true })
       if (callerScope) {
         const subtree = collectSubtree(callerScope.ownerSessionId, rows)
         rows = rows.filter(s => subtree.has(s.id))
       }
-      rows = rows.filter(s => matchesSessionQuery(s, input.query))
-      if (input.status) rows = rows.filter(s => s.status === input.status)
+      rows = rows.filter(matches)
       // Cold fallback — same rule as `session_list`: search is where you go
       // for a session you remember, and "the registry dropped it at boot"
       // is not an acceptable answer while its transcript is still on disk.
@@ -286,12 +287,13 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       // never sees cold rows (see session_list's docblock).
       const wantCold = input.includeCold === true || rows.length === 0
       if (wantCold && !callerScope) {
-        const held = new Set(registry.list({ includeArchived: true }).map(s => s.id))
-        const cold = listSessionHistory(registry)
-          .filter(s => !held.has(s.id))
-          .filter(s => matchesSessionQuery(s, input.query))
-          .filter(s => (input.status ? s.status === input.status : true))
-        rows = rows.concat(cold)
+        const history = await listSessionHistory(registry)
+        const live = registry.list({ includeArchived: true })
+        rows = live.filter(matches)
+        if (input.includeCold === true || rows.length === 0) {
+          const held = new Set(live.map(s => s.id))
+          rows = rows.concat(history.filter(s => !held.has(s.id) && matches(s)))
+        }
       }
       rows = rows.sort((a, b) => (b.lastActivityAt ?? b.startedAt).localeCompare(a.lastActivityAt ?? a.startedAt))
       // Pre-slice ONLY for the default (no `limit`, no `cursor`) call, which
@@ -425,7 +427,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
   // doesn't silently undercount. Same report `GET /sessions/report` returns.
   registerBuiltinTool<
     { since?: string; topN?: number },
-    ReturnType<typeof buildSessionReportFromRegistry>
+    Awaited<ReturnType<typeof buildSessionReportFromRegistry>>
   >(server, {
     id: "sessions_report",
     description:

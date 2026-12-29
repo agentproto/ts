@@ -32,12 +32,15 @@ import { join } from "node:path"
 
 import {
   deriveIndexFromTranscript,
-  readAllSessionIndexes,
+  deriveIndexFromTranscriptAsync,
+  mapSessionIndexBatches,
+  readAllSessionIndexesAsync,
   readSessionIndex,
+  readSessionIndexAsync,
   type SessionIndexEntry,
 } from "./index-store.js"
 import { defaultTranscriptBaseDir } from "../transcripts/transcript-writer.js"
-import type { SessionDescriptor, SessionKind, SessionStatus } from "./types.js"
+import type { SessionDescriptor, SessionKind, SessionStatus, SessionsRegistry } from "./types.js"
 
 /** How long one cold scan is reused before the store is re-read. */
 export const COLD_TTL_MS = 30_000
@@ -147,45 +150,74 @@ interface ColdCache {
   at: number
   baseDir: string
   rows: SessionDescriptor[]
+  expiry: NodeJS.Timeout
 }
 
 let cache: ColdCache | undefined
+const inFlight = new Map<string, Promise<SessionDescriptor[]>>()
 
 /** Rows still retained in the scan cache, including after its read TTL. */
 export function coldSessionCacheSize(): number {
   return cache?.rows.length ?? 0
 }
 
-/** Drop the cold-scan cache — tests, and a caller that just rewrote the store. */
-export function resetColdSessionCache(): void {
+function clearCachedRows(): void {
+  if (cache) clearTimeout(cache.expiry)
   cache = undefined
 }
 
+/** Drop cached rows and prevent pending scans from repopulating the cache. */
+export function resetColdSessionCache(): void {
+  clearCachedRows()
+  inFlight.clear()
+}
+
 /**
- * Every session the registry is NOT holding, newest activity first. One
- * directory scan per {@link COLD_TTL_MS} window per base dir.
- *
- * Returns the CACHED array by reference — treat it as read-only (every
- * caller copies before filtering/splicing). It is rebuilt on the next
- * TTL-expired call, so a mutation would survive only until then, but
- * silently vanish after — a bug class not worth the defensive copy.
+ * The on-disk session rows, newest activity first. Concurrent calls for a
+ * directory share a scan; the latest cached directory's rows are released at
+ * {@link COLD_TTL_MS}. Treat the returned array as read-only.
  */
 export function coldSessionRows(
   baseDir?: string,
   now: number = Date.now(),
-): SessionDescriptor[] {
+): Promise<SessionDescriptor[]> {
   const dir = baseDir ?? defaultTranscriptBaseDir()
-  if (cache && cache.baseDir === dir && now - cache.at < COLD_TTL_MS) return cache.rows
-  const rows = readAllSessionIndexes(dir).filter(entry => !isForgottenSession(entry.id, dir)).map(sessionDescriptorFromIndexEntry)
-  cache = { at: now, baseDir: dir, rows }
-  return rows
+  if (cache && cache.baseDir === dir && now - cache.at < COLD_TTL_MS) return Promise.resolve(cache.rows)
+  const pending = inFlight.get(dir)
+  if (pending) return pending
+
+  const startedAt = Date.now()
+  const scan = readAllSessionIndexesAsync(dir, async entry => !await isForgottenSessionAsync(entry.id, dir))
+    .then(entries => {
+      const rows = entries.map(sessionDescriptorFromIndexEntry)
+      const remaining = COLD_TTL_MS - (Date.now() - startedAt)
+      if (inFlight.get(dir) === scan && remaining > 0) {
+        clearCachedRows()
+        const expiry = setTimeout(clearCachedRows, remaining)
+        expiry.unref()
+        cache = { at: now, baseDir: dir, rows, expiry }
+      }
+      return rows
+    })
+    .finally(() => {
+      if (inFlight.get(dir) === scan) inFlight.delete(dir)
+    })
+  inFlight.set(dir, scan)
+  return scan
 }
 
 /** Prefer complete snapshot records over transcript summaries for the same id. */
-export function listSessionHistory(
-  registry: Pick<import("./types.js").SessionsRegistry, "get" | "list" | "transcriptBaseDir">,
-): SessionDescriptor[] {
-  const rows = new Map(coldSessionRows(registry.transcriptBaseDir).filter(row => registry.get(row.id)).map(row => [row.id, row]))
+export async function listSessionHistory(
+  registry: Pick<SessionsRegistry, "get" | "hasSessionForHistory" | "list" | "transcriptBaseDir">,
+): Promise<SessionDescriptor[]> {
+  const cold = await coldSessionRows(registry.transcriptBaseDir)
+  const visible = await mapSessionIndexBatches(cold, async row =>
+    registry.hasSessionForHistory?.(row.id) ?? registry.get(row.id) !== undefined,
+  )
+  const rows = new Map<string, SessionDescriptor>()
+  cold.forEach((row, i) => {
+    if (visible[i]) rows.set(row.id, row)
+  })
   for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
   return [...rows.values()]
 }
@@ -260,4 +292,12 @@ export function coldSessionDescriptor(
   if (!isSafeSessionDirName(idOrName) || isForgottenSession(idOrName, baseDir)) return undefined
   const entry = readSessionIndex(idOrName, baseDir) ?? deriveIndexFromTranscript(idOrName, baseDir)
   return entry?.id === idOrName ? sessionDescriptorFromIndexEntry(entry) : undefined
+}
+
+/** The same disk membership check as {@link coldSessionDescriptor}, without
+ *  a synchronous sidecar read or transcript tail. */
+export async function hasColdSession(id: string, baseDir: string): Promise<boolean> {
+  if (!isSafeSessionDirName(id) || await isForgottenSessionAsync(id, baseDir)) return false
+  const entry = (await readSessionIndexAsync(id, baseDir)) ?? await deriveIndexFromTranscriptAsync(id, baseDir)
+  return entry?.id === id
 }

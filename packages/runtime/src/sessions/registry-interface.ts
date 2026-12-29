@@ -686,6 +686,8 @@ export interface SessionsRegistry {
     offset?: number
   }): { summaries: SessionSummary[]; total: number }
   get(id: string): SessionDescriptor | undefined
+  /** Membership equivalent to get(), with asynchronous legacy transcript reads. */
+  hasSessionForHistory?(id: string): Promise<boolean>
   /** The row `get(id)` returns (hot, then history, then legacy transcript),
    *  WITHOUT refreshing the costly read-time projections: `waitingOn`,
    *  `childrenBusy`, `sandboxAlive`, `watchers`, live modes, queue views may

@@ -41,12 +41,12 @@ function toReportInput(d: SessionDescriptor): SessionReportInput {
  * `onlyIds` is the subtree scope a scoped orchestrator caller is restricted
  * to (same convention as `collectSessionSnapshots` in usage-rollup-service).
  */
-export function collectSessionReportInputs(
+export async function collectSessionReportInputs(
   registry: SessionsRegistry,
   opts?: { onlyIds?: Set<string>; now?: number },
-): SessionReportInput[] {
-  const byId = new Map<string, SessionDescriptor>()
-  for (const d of coldSessionRows(registry.transcriptBaseDir, opts?.now)) byId.set(d.id, d)
+): Promise<SessionReportInput[]> {
+  const cold = await coldSessionRows(registry.transcriptBaseDir, opts?.now)
+  const byId = new Map(cold.map(d => [d.id, d]))
   for (const d of registry.list({ includeArchived: true })) byId.set(d.id, d)
 
   let descriptors = Array.from(byId.values()).filter(d => d.kind === "agent-cli")
@@ -58,11 +58,11 @@ export function collectSessionReportInputs(
 }
 
 /** Collect + reduce in one call — the common case for both surfaces. */
-export function buildSessionReportFromRegistry(
+export async function buildSessionReportFromRegistry(
   registry: SessionsRegistry,
   opts: { since: string; nowMs?: number; topN?: number; onlyIds?: Set<string> },
-): SessionReport {
-  const inputs = collectSessionReportInputs(registry, {
+): Promise<SessionReport> {
+  const inputs = await collectSessionReportInputs(registry, {
     ...(opts.onlyIds ? { onlyIds: opts.onlyIds } : {}),
     ...(opts.nowMs !== undefined ? { now: opts.nowMs } : {}),
   })

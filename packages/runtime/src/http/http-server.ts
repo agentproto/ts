@@ -5872,7 +5872,7 @@ async function handleSessions(
       throw err
     }
     let rows = params.get("includeCold") === "true"
-      ? listSessionHistory(registry).filter(row => includeArchived || !row.archived)
+      ? (await listSessionHistory(registry)).filter(row => includeArchived || !row.archived)
       : registry.list({ includeArchived })
     rows = narrow(rows.filter(matchesFilter))
     if (narrowed || params.get("includeCold") === "true") rows = sortNewestActivityFirst(rows)
@@ -5983,7 +5983,7 @@ async function handleSessions(
       return true
     }
     try {
-      json(200, buildSessionReportFromRegistry(registry, { since, ...(topN !== undefined ? { topN } : {}) }))
+      json(200, await buildSessionReportFromRegistry(registry, { since, ...(topN !== undefined ? { topN } : {}) }))
     } catch (err) {
       json(400, { error: "report_failed", message: err instanceof Error ? err.message : String(err) })
     }
