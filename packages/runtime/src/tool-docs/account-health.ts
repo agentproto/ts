@@ -40,13 +40,12 @@ export const accountHealthToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`accounts[].account.status` is `ok`, `expiring` (`loginExpiresAt`), `exhausted` (`until`), `probing`, `login_required` (`loginProblem`: `expired`, `missing`, `rejected`) or `unknown`; it is absent for a disabled or deleted profile. `accounts[].state` is the quota side alone: `ok`, `exhausted` (closed until `until`) or `probing` (`until` passed, eligible again, the next real turn is the trial). `untilBasis` is `provider`, `probe`, `observed` or `estimated`. `quota` appears only after a live probe stored a reading; `quota_status` reads live and reconciles account health but does not populate it.",
+        "`accounts[].account.status` is `ok`, `expiring` (`loginExpiresAt`), `exhausted` (`until`), `probing`, `login_required` (`loginProblem`: `expired`, `missing`, `rejected`) or `unknown`; it is absent for a disabled or deleted profile. Changes are announced as `account.state` on the daemon's `/events`: listen instead of polling. `accounts[].state` is the quota side alone: `ok`, `exhausted` (closed until `until`) or `probing` (`until` passed, eligible again, the next real turn is the trial). `untilBasis` is `provider`, `probe`, `observed` or `estimated`. `quota` appears only after a live probe stored a reading; `quota_status` reads live and reconciles account health but does not populate it.",
       pitfalls: [
         "`estimated` means nothing said when the account returns: the daemon applies 30 minutes, 2 hours, 6 hours, then 24 hours by strike.",
         "`quota` is whatever a live probe stored earlier and may be old (see `fetchedAt`), and it is omitted when no probe has stored one; no live probe is made here, so use `quota_status` for a fresh figure (a `quota_status` read does not store its figures here).",
         "A live remaining-quota probe fills the store (for example `usage_rollup` with `probe: true`); a `quota_status` reading only updates account health.",
         "`unknown` is not `ok`: nothing says the account works (an API key not used since the daemon started, for example). `rejected` and a proven `ok` come from real turns and are forgotten when the daemon restarts.",
-        "To follow changes, listen to `account.state` on the daemon's `/events` instead of polling.",
         "An account with no entry is reported `state: ok` even if its real balance is empty; the daemon learns only from failed turns and quota readings.",
       ],
     },
