@@ -93,6 +93,9 @@ export interface SandboxLedgerEntry {
   sandboxAlive?: boolean
   /** ISO instant `sandboxAlive` was computed. */
   sandboxCheckedAt?: string
+  /** Last PROVIDER probe reported traffic-triggered resume (`lifecycle.autoResume`).
+   *  Absent when the provider does not report it. */
+  sandboxAutoResume?: boolean
 }
 
 export interface SandboxLedgerSnapshot {
@@ -367,6 +370,7 @@ export function recordSandboxLiveness(
   sandboxId: string,
   alive: boolean,
   path?: string,
+  autoResume?: boolean,
 ): void {
   try {
     const target = path ?? sandboxLedgerPath()
@@ -378,6 +382,7 @@ export function recordSandboxLiveness(
         ...(alive ? {} : { state: "gone" as const }),
         sandboxAlive: alive,
         sandboxCheckedAt: nowIso(),
+        ...(autoResume !== undefined ? { sandboxAutoResume: autoResume } : {}),
         updatedAt: nowIso(),
       },
       target,

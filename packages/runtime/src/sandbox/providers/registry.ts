@@ -61,6 +61,8 @@ const E2B_CAPABILITIES: SandboxProviderCapabilities = {
   // `BootedSandbox.exec` shells through `sandbox.commands.run` — the seam
   // the `sandbox_exec` MCP tool uses. Box's provider hasn't implemented it.
   exec: true,
+  autoResume: true,
+  exposeLocalhostPorts: true,
 }
 
 /** Box's `box stop` snapshots the box for later `box resume`/`box fork` —

@@ -42,6 +42,7 @@ function fakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {
     sandboxId: "sbx_abc",
     getHost: vi.fn((port: number) => `sbx-abc-${port}.e2b.dev`),
     commands: { run: vi.fn(async () => ({})) },
+    files: { read: vi.fn(async () => "test-daemon-token"), write: vi.fn(async () => ({})) },
     kill: vi.fn(async () => true),
     ...overrides,
   }
@@ -245,6 +246,82 @@ describe("e2bSandboxProvider.boot", () => {
     it("ignores an invalid config.onTimeout and keeps the pause default", async () => {
       const { opts, DEFAULT_PAUSED_RETENTION_MS } = await bootWith({ provider: "e2b", config: { onTimeout: "explode" } })
       expect(opts.lifecycle).toEqual({ onTimeout: "pause", pausedRetentionMs: DEFAULT_PAUSED_RETENTION_MS })
+    })
+  })
+
+  describe("network and daemon auth", () => {
+    it("forwards config.network.exposeLocalhostPorts to Sandbox.create and rejects a non-boolean", async () => {
+      sandboxCreateMock.mockResolvedValue(fakeSandbox())
+      fetchMock.mockResolvedValue({ ok: true })
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await e2bSandboxProvider.boot(
+        { provider: "e2b", config: { network: { exposeLocalhostPorts: false } } },
+        { env: {} },
+      )
+      expect(sandboxCreateMock.mock.calls[0]?.[1]).toMatchObject({
+        network: { exposeLocalhostPorts: false },
+      })
+      await expect(
+        e2bSandboxProvider.boot(
+          { provider: "e2b", config: { network: { exposeLocalhostPorts: "no" } } },
+          { env: {} },
+        ),
+      ).rejects.toThrow(/exposeLocalhostPorts/)
+    })
+
+    it("starts the daemon with a generated auth token, writes it 0600 and returns it", async () => {
+      const sandbox = fakeSandbox()
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+      fetchMock.mockResolvedValue({ ok: true })
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const booted = await e2bSandboxProvider.boot(
+        { provider: "e2b", config: { healthProbeTimeoutMs: 0 } },
+        { env: {} },
+      )
+      expect(booted.token).toMatch(/^[0-9a-f]{64}$/)
+      const calls = sandbox.commands.run.mock.calls as unknown as Array<
+        [string, { envs?: Record<string, string> }?]
+      >
+      const tokenCall = calls.find(c => c[0].includes("daemon-auth-token"))
+      expect(tokenCall?.[0]).toContain("umask 077")
+      expect(tokenCall?.[0]).toContain("AGENTPROTO_DAEMON_AUTH_TOKEN")
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_AUTH_TOKEN).toBe(booted.token)
+      const serveCall = calls.find(c => c[0].includes("agentproto serve"))
+      expect(serveCall?.[0]).toContain('--auth-token "$(cat /home/user/.agentproto/daemon-auth-token)"')
+      expect(String(serveCall?.[0])).not.toContain(booted.token)
+    })
+
+    it("reuses the stored token when the daemon is already up, without restarting it", async () => {
+      const sandbox = fakeSandbox()
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockResolvedValue({ ok: true })
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const booted = await e2bSandboxProvider.boot({ provider: "e2b", config: {} }, { env: {} })
+      expect(booted.token).toBe("test-daemon-token")
+      expect(sandbox.commands.run).not.toHaveBeenCalledWith(
+        expect.stringContaining("agentproto serve"),
+        expect.anything(),
+      )
+    })
+
+    it("replaces an ungated already-running daemon with an auth-gated one", async () => {
+      const sandbox = fakeSandbox({
+        files: { read: vi.fn(async () => ""), write: vi.fn(async () => ({})) },
+      })
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockResolvedValue({ ok: true })
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const booted = await e2bSandboxProvider.boot({ provider: "e2b", config: {} }, { env: {} })
+      expect(sandbox.commands.run).toHaveBeenCalledWith(
+        expect.stringContaining("pkill -f '[a]gentproto serve'"),
+        expect.anything(),
+      )
+      expect(sandbox.commands.run).toHaveBeenCalledWith(
+        expect.stringContaining("--auth-token"),
+        expect.anything(),
+      )
+      expect(booted.token).toMatch(/^[0-9a-f]{64}$/)
     })
   })
 
@@ -669,9 +746,9 @@ describe("e2bSandboxProvider.boot", () => {
     await e2bSandboxProvider.boot(bootSpec, { env: {} })
 
     // proven stable bake + no cliVersion → install skipped; the box gets its
-    // profile.d build-env file and the daemon serve command runs (no stray
-    // provision commands)
-    expect(sandbox.commands.run).toHaveBeenCalledTimes(2)
+    // profile.d build-env file, writes the daemon auth token and runs the
+    // daemon serve command (no stray provision commands)
+    expect(sandbox.commands.run).toHaveBeenCalledTimes(3)
   })
 
   it("enables swap on a fresh boot, before the daemon starts, unless swapMb is 0", async () => {

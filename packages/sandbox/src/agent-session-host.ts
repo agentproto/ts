@@ -440,6 +440,9 @@ export interface SandboxProbeResult {
   alive: boolean
   /** Provider-reported box state (e.g. "running", "paused"), when available. */
   state?: string
+  /** Provider-reported traffic-triggered resume setting (`lifecycle.autoResume`),
+   *  when the provider exposes it. */
+  autoResume?: boolean
 }
 
 /**

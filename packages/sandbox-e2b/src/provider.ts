@@ -27,6 +27,7 @@
  * overrides either way.
  */
 
+import { randomBytes } from "node:crypto"
 import { CommandExitError, Sandbox, SandboxNotFoundError, TemplateNotFoundError } from "e2b"
 import type { SandboxInfo } from "e2b"
 import type {
@@ -155,6 +156,10 @@ interface E2bSandboxConfig {
   onTimeout?: "pause" | "kill"
   /** Enable E2B traffic-triggered resume for newly created sandboxes. Requires pause on timeout. */
   autoResume?: boolean
+  /** Network options forwarded to `Sandbox.create` (AIP-36 `network` block).
+   *  `exposeLocalhostPorts: false` closes loopback-bound services to the
+   *  public edge; services listening on 0.0.0.0 stay reachable. */
+  network?: { exposeLocalhostPorts?: boolean }
   /** How long e2b keeps a box it PAUSED before deleting it: the box's
    *  `lifecycle.pausedRetentionMs`, in milliseconds. It is the only thing that
    *  bounds a `"pause"` box's afterlife — e2b otherwise keeps a paused box
@@ -321,6 +326,20 @@ function readPausedRetentionMs(value: unknown): number | null | undefined {
   return value
 }
 
+function readNetworkOptions(value: unknown): { exposeLocalhostPorts?: boolean } | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("e2b sandbox: config.network must be an object")
+  }
+  const raw = value as Record<string, unknown>
+  if (raw.exposeLocalhostPorts !== undefined && typeof raw.exposeLocalhostPorts !== "boolean") {
+    throw new Error("e2b sandbox: config.network.exposeLocalhostPorts must be a boolean")
+  }
+  return typeof raw.exposeLocalhostPorts === "boolean"
+    ? { exposeLocalhostPorts: raw.exposeLocalhostPorts }
+    : undefined
+}
+
 function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
   const config = (spec.config ?? {}) as Record<string, unknown>
   return {
@@ -332,6 +351,7 @@ function readE2bConfig(spec: SandboxSpec): E2bSandboxConfig {
     connectTimeoutMs: typeof config.connectTimeoutMs === "number" ? config.connectTimeoutMs : undefined,
     onTimeout: config.onTimeout === "pause" || config.onTimeout === "kill" ? config.onTimeout : undefined,
     autoResume: typeof config.autoResume === "boolean" ? config.autoResume : undefined,
+    network: readNetworkOptions(config.network),
     pausedRetentionMs: readPausedRetentionMs(config.pausedRetentionMs),
     healthProbeTimeoutMs:
       typeof config.healthProbeTimeoutMs === "number" ? config.healthProbeTimeoutMs : undefined,
@@ -740,6 +760,35 @@ async function resolveBuildEnv(
   return env
 }
 
+const DAEMON_AUTH_TOKEN_FILE = ".agentproto/daemon-auth-token"
+
+async function readDaemonAuthToken(sandbox: Sandbox, workspace: string): Promise<string | undefined> {
+  try {
+    const files = (sandbox as { files?: { read?: (path: string, opts?: { format: "text" }) => Promise<string> } }).files
+    if (!files?.read) return undefined
+    const raw = await files.read(`${workspace}/${DAEMON_AUTH_TOKEN_FILE}`, { format: "text" })
+    return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function writeDaemonAuthToken(
+  sandbox: Sandbox,
+  workspace: string,
+  token: string,
+  env: Record<string, string>,
+): Promise<void> {
+  const path = `${workspace}/${DAEMON_AUTH_TOKEN_FILE}`
+  const result = await sandbox.commands.run(
+    `umask 077; mkdir -p ${workspace}/.agentproto; printf '%s' "$AGENTPROTO_DAEMON_AUTH_TOKEN" > ${path}`,
+    { envs: { ...env, AGENTPROTO_DAEMON_AUTH_TOKEN: token } },
+  )
+  if (result && typeof result === "object" && "exitCode" in result && result.exitCode !== 0) {
+    throw new Error(`@agentproto/sandbox-e2b: could not write the daemon auth token file (exit ${String(result.exitCode)})`)
+  }
+}
+
 async function ensureDaemonHealthy(
   sandbox: Sandbox,
   host: string,
@@ -748,7 +797,7 @@ async function ensureDaemonHealthy(
   config: E2bSandboxConfig,
   env: Record<string, string>,
   updateCli: boolean,
-): Promise<void> {
+): Promise<string> {
   const healthUrl = `https://${host}/health`
   const healthProbeTimeoutMs = config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS
   const daemonReadyTimeoutMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
@@ -759,7 +808,14 @@ async function ensureDaemonHealthy(
     // it so the daemon started below runs what the setup commands install.
     await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
   }
-  const alreadyUp = config.restartDaemon ? false : await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
+  let alreadyUp = config.restartDaemon ? false : await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
+  let token = alreadyUp ? await readDaemonAuthToken(sandbox, workspace) : undefined
+  if (alreadyUp && !token) {
+    // A daemon that is up without our bearer token (template autostart or a
+    // box created before auth gating) must not stay reachable without auth.
+    await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
+    alreadyUp = false
+  }
 
   if (!alreadyUp && updateCli) {
     // One `npm i -g` for the CLI update AND any caller-declared extras
@@ -812,7 +868,11 @@ async function ensureDaemonHealthy(
   // shell that sources `/etc/profile.d/*.sh`) picks the vars up, with the
   // caller's own value winning. Only the already-running daemon process and
   // its direct children keep the template's env until they are restarted.
-  if (alreadyUp) return
+  if (alreadyUp && token) return token
+
+  if (!token) token = sandbox.trafficAccessToken ?? randomBytes(32).toString("hex")
+  await writeDaemonAuthToken(sandbox, workspace, token, env)
+  const tokenPath = `${workspace}/${DAEMON_AUTH_TOKEN_FILE}`
 
   // Start the daemon in the background and KEEP THE HANDLE. Its stdout/stderr
   // accumulate on the handle, and `probeHealthOrExit` races the health poll
@@ -822,7 +882,7 @@ async function ensureDaemonHealthy(
   // window. See PR fix (2026-09-05): a boot that can't become healthy must
   // fail fast with the box's daemon output, never hang the HTTP/MCP call.
   const serve = await sandbox.commands.run(
-    `agentproto serve --port ${port} --bind 0.0.0.0 --workspace ${workspace} --allow-origin https://${host}`,
+    `agentproto serve --port ${port} --bind 0.0.0.0 --workspace ${workspace} --allow-origin https://${host} --auth-token "$(cat ${tokenPath})"`,
     // timeoutMs: 0 disables e2b's per-command timeout — which DEFAULTS TO 60
     // SECONDS and applies to `background: true` commands too, silently
     // SIGKILLing the daemon one minute after boot. That was the root cause of
@@ -848,6 +908,7 @@ async function ensureDaemonHealthy(
         `${detail ? `\n--- box daemon output ---\n${detail}` : ""}`,
     )
   }
+  return token
 }
 
 /** Wrap a healthy sandbox handle into the `BootedSandbox` shape common to
@@ -1201,6 +1262,7 @@ export const e2bSandboxProvider: SandboxProvider = {
         ...(config.autoResume !== undefined ? { autoResume: config.autoResume } : {}),
         ...(pausedRetentionMs !== undefined ? { pausedRetentionMs } : {}),
       },
+      ...(config.network ? { network: config.network } : {}),
       ...(metadata ? { metadata } : {}),
     }).catch((err: unknown) => {
       if (isTemplateNotFound(err)) throw templateNotFoundError(template, err)
@@ -1228,11 +1290,19 @@ export const e2bSandboxProvider: SandboxProvider = {
         const buildEnv = await resolveBuildEnv(sandbox, config)
         if (buildEnv !== null) await writeBuildEnvProfile(sandbox, buildEnv)
         const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
-        await ensureDaemonHealthy(sandbox, host, port, workspace, config, env, resolveUpdateCli(config, template))
+        const daemonToken = await ensureDaemonHealthy(
+          sandbox,
+          host,
+          port,
+          workspace,
+          config,
+          env,
+          resolveUpdateCli(config, template),
+        )
         return toBootedSandbox(
           sandbox,
           host,
-          undefined,
+          daemonToken,
           spec.extraPorts,
           config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS,
         )
@@ -1332,8 +1402,16 @@ export const e2bSandboxProvider: SandboxProvider = {
       // env a fresh boot would give them.
       const buildEnv = await resolveBuildEnv(sandbox, config)
       const env = buildEnv !== null ? mergeBuildEnv(opts.env, buildEnv) : opts.env
-      await ensureDaemonHealthy(sandbox, host, port, workspace, config, env, resolveUpdateCli(config, template))
-      return finishConnect(sandbox, host, opts, spec, arm.lifetimeMs)
+      const daemonToken = await ensureDaemonHealthy(
+        sandbox,
+        host,
+        port,
+        workspace,
+        config,
+        env,
+        resolveUpdateCli(config, template),
+      )
+      return finishConnect(sandbox, host, opts, spec, arm.lifetimeMs, daemonToken)
     } catch (err) {
       throw await failedConnectError(
         sandbox,
@@ -1360,7 +1438,11 @@ export const e2bSandboxProvider: SandboxProvider = {
   async probe(sandboxId: string): Promise<SandboxProbeResult> {
     try {
       const info = await Sandbox.getInfo(sandboxId, { apiKey: process.env.E2B_API_KEY })
-      return { alive: true, ...(info.state !== undefined ? { state: String(info.state) } : {}) }
+      return {
+        alive: true,
+        ...(info.state !== undefined ? { state: String(info.state) } : {}),
+        ...(info.lifecycle !== undefined ? { autoResume: info.lifecycle.autoResume === true } : {}),
+      }
     } catch (err) {
       if (err instanceof SandboxNotFoundError) return { alive: false }
       throw err
@@ -1486,6 +1568,7 @@ function finishConnect(
   opts: SandboxBootOpts,
   spec: SandboxSpec,
   lifetimeMs: number,
+  daemonToken: string,
 ): BootedSandbox {
   // `opts.expose === "private"` (only ever set by `attachSandbox`, see
   // @agentproto/runtime) surfaces e2b's own "restricted public traffic"
@@ -1496,7 +1579,7 @@ function finishConnect(
   // readonly property with no documented guarantee it's populated on a
   // reconnect for a sandbox that wasn't created with traffic restriction
   // enabled. Unverified against a live sandbox.
-  const token = opts.expose === "private" ? sandbox.trafficAccessToken : undefined
+  const token = opts.expose === "private" ? (sandbox.trafficAccessToken ?? daemonToken) : daemonToken
   return toBootedSandbox(sandbox, host, token, spec.extraPorts, lifetimeMs)
 }
 

@@ -35,6 +35,7 @@ function fakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {
     sandboxId: "sbx_abc",
     getHost: vi.fn((port: number) => `sbx-abc-${port}.e2b.dev`),
     commands: { run: vi.fn(async () => ({})) },
+    files: { read: vi.fn(async () => "test-daemon-token"), write: vi.fn(async () => ({})) },
     kill: vi.fn(async () => true),
     pause: vi.fn(async () => true),
     setTimeout: vi.fn(async () => {}),
@@ -395,14 +396,14 @@ describe("e2bSandboxProvider.connect", () => {
   })
 
   describe("expose: \"private\" (attachSandbox's token-gated path)", () => {
-    it("omits the token when expose is not requested, even if the sandbox has one", async () => {
+    it("returns the daemon auth token even when expose is not requested", async () => {
       const sandbox = fakeSandbox({ trafficAccessToken: "e2b_secret" })
       sandboxConnectMock.mockResolvedValue(sandbox)
       fetchMock.mockResolvedValue({ ok: true })
 
       const { e2bSandboxProvider } = await import("../provider.js")
       const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
-      expect(booted.token).toBeUndefined()
+      expect(booted.token).toBe("test-daemon-token")
     })
 
     it("surfaces the sandbox's trafficAccessToken when expose is private", async () => {
@@ -415,14 +416,14 @@ describe("e2bSandboxProvider.connect", () => {
       expect(booted.token).toBe("e2b_secret")
     })
 
-    it("omits the token when expose is private but the sandbox has none (no traffic restriction enabled)", async () => {
+    it("falls back to the daemon auth token when expose is private and the sandbox has no traffic token", async () => {
       const sandbox = fakeSandbox()
       sandboxConnectMock.mockResolvedValue(sandbox)
       fetchMock.mockResolvedValue({ ok: true })
 
       const { e2bSandboxProvider } = await import("../provider.js")
       const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {}, expose: "private" })
-      expect(booted.token).toBeUndefined()
+      expect(booted.token).toBe("test-daemon-token")
     })
   })
 })

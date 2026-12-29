@@ -144,6 +144,15 @@ Loopback bind is enough inside the VM — e2b's edge handles forwarding. See
 `SandboxPortExposureUnsupportedError` in `@agentproto/sandbox` for the error
 thrown when calling `exposePort()` on a provider that does not support exposure.
 
+By default E2B also exposes services bound to loopback on the public edge.
+Set `config.network.exposeLocalhostPorts: false` to close those loopback-only
+services to the public URLs (needs a template with envd 0.12.0 or newer);
+services listening on `0.0.0.0` stay reachable either way. The daemon started
+by this provider always listens on `0.0.0.0` with a generated bearer token
+(`--auth-token`, stored in `<workspace>/.agentproto/daemon-auth-token`, mode
+0600, and returned as `BootedSandbox.token`). An already-running daemon without
+a stored token (template autostart or an old box) is replaced by a gated one.
+
 ## Paused retention
 
 A box is created with `lifecycle.onTimeout: "pause"`, so a box that outlives
@@ -225,3 +234,10 @@ option to use E2B's default, or set it to `false` to opt out explicitly.
 Reconnecting to an existing sandbox does not change its lifecycle settings.
 Ordinary requests to publicly accessible sandbox ports can resume the
 sandbox before the application checks the request.
+
+### Network options and daemon authentication
+
+Set `config.network.exposeLocalhostPorts: false` to keep loopback-only
+services off the public E2B edge. `probe()` reports the sandbox's real
+`lifecycle.autoResume` value, and `sandbox list --reconcile` stamps it on the
+ledger row as `sandboxAutoResume`.
