@@ -716,9 +716,7 @@ async function listenForCallback(
       if (refusal) {
         // A response from another issuer is a mix-up attempt: end the login.
         settle.reject(new Error(refusal))
-        res
-          .writeHead(400, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" })
-          .end("authorization refused: issuer mismatch")
+        respondWithPage(res, { ok: false, message: refusal })
         return
       }
       pendingResponse = res

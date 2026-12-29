@@ -674,7 +674,10 @@ describe("generic OAuth for imported MCPs", () => {
       )
       const res = await page!
       expect(res.status).toBe(400)
-      expect(await res.text()).not.toContain("authorization received")
+      const html = await res.text()
+      expect(html).not.toContain("Authorization complete")
+      expect(html).toContain("different issuer")
+      expect(res.headers.get("cache-control")).toBe("no-store")
       return err
     }
 
