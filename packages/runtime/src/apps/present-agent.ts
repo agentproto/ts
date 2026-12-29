@@ -180,14 +180,19 @@ export type PresentAgentRun =
   | { ok: true; sessionId: string; harness: string; reason: string }
   | { ok: false; error: string }
 
-/** Start `agentId` on the first candidate that is installed and starts. */
-export async function runOnPresentAgent(
-  agentId: string,
+/**
+ * The one choice both paths make: `app_run` and a workflow step whose agent
+ * says `model: auto`. Walks {@link listPresentAgents} and yields each candidate
+ * whose harness is installed here and reads no model from the AGENT.md, with
+ * its profile, model and retry settings; a skipped one is noted in `skipped`.
+ * Whether a candidate really starts is only known by starting it, which a
+ * caller that spawns does (`runOnPresentAgent`).
+ */
+export async function* usablePresentAgents(
   resolveAgentAdapter: AgentAdapterResolver,
   deps: PresentAgentDeps | undefined,
-  start: (agent: PresentAgent) => Promise<PresentAgentStart>,
-): Promise<PresentAgentRun> {
-  const skipped: string[] = []
+  skipped: string[],
+): AsyncGenerator<PresentAgent> {
   for (const agent of await listPresentAgents(deps)) {
     const adapter = await resolveAgentAdapter(agent.harness)
     if (!adapter) {
@@ -198,6 +203,40 @@ export async function runOnPresentAgent(
       skipped.push(`${agent.harness}: it reads its model from the AGENT.md, which names none`)
       continue
     }
+    yield agent
+  }
+}
+
+/** The error when no candidate is usable: what to connect, and what was tried. */
+export function noPresentAgentError(agentId: string, skipped: readonly string[]): string {
+  return (
+    `agent "${agentId}" leaves its harness to this machine, and no coding agent here is installed, signed in and able to start. ` +
+    "Do one of these, then run again: sign in to Claude Code (`claude`, then `/login`); sign in to Codex (`codex login`); " +
+    "or store an API key (`agentproto auth provider set anthropic <key>`)." +
+    (skipped.length > 0 ? ` Tried: ${skipped.join("; ")}` : "")
+  )
+}
+
+/** The first usable candidate for `agentId`, or the error to show. The choice a workflow step resolves to. */
+export async function selectPresentAgent(
+  agentId: string,
+  resolveAgentAdapter: AgentAdapterResolver,
+  deps?: PresentAgentDeps,
+): Promise<{ ok: true; agent: PresentAgent } | { ok: false; error: string }> {
+  const skipped: string[] = []
+  for await (const agent of usablePresentAgents(resolveAgentAdapter, deps, skipped)) return { ok: true, agent }
+  return { ok: false, error: noPresentAgentError(agentId, skipped) }
+}
+
+/** Start `agentId` on the first candidate that is installed and starts. */
+export async function runOnPresentAgent(
+  agentId: string,
+  resolveAgentAdapter: AgentAdapterResolver,
+  deps: PresentAgentDeps | undefined,
+  start: (agent: PresentAgent) => Promise<PresentAgentStart>,
+): Promise<PresentAgentRun> {
+  const skipped: string[] = []
+  for await (const agent of usablePresentAgents(resolveAgentAdapter, deps, skipped)) {
     const started = await start(agent)
     if (started.ok) {
       const after = skipped.length > 0 ? `; skipped ${skipped.join("; ")}` : ""
@@ -208,12 +247,5 @@ export async function runOnPresentAgent(
     }
     skipped.push(`${agent.harness}: did not start: ${started.message}`)
   }
-  return {
-    ok: false,
-    error:
-      `agent "${agentId}" leaves its harness to this machine, and no coding agent here is installed, signed in and able to start. ` +
-      "Do one of these, then run again: sign in to Claude Code (`claude`, then `/login`); sign in to Codex (`codex login`); " +
-      "or store an API key (`agentproto auth provider set anthropic <key>`)." +
-      (skipped.length > 0 ? ` Tried: ${skipped.join("; ")}` : ""),
-  }
+  return { ok: false, error: noPresentAgentError(agentId, skipped) }
 }
