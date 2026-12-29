@@ -113,6 +113,46 @@ describe("agentproto worktree rm — resolve a slug from a cwd outside the repo 
     expect(existsSync(wtDir)).toBe(false)
   })
 
+  it("reports directory, cause and --repo distinctly for outside-repo vs missing git", { timeout: 20_000 }, async () => {
+    await makeWorktreesRoot()
+    const outside = await makeUnrelatedCwd()
+    const previousPath = process.env.PATH
+    const err = captureStderr()
+    try {
+      for (const verb of ["rm", "archive"] as const) {
+        err.chunks.length = 0
+        const code = await runWorktree([verb, outside])
+        expect(code).toBe(2)
+        const text = err.chunks.join("")
+        expect(text).toContain(outside)
+        expect(text).toContain("not inside a git repository")
+        expect(text).toContain("--repo")
+
+        err.chunks.length = 0
+        const missingCode = await (async () => {
+          process.env.PATH = ""
+          try {
+            return await runWorktree([verb, outside])
+          } finally {
+            if (previousPath === undefined) delete process.env.PATH
+            else process.env.PATH = previousPath
+          }
+        })()
+        expect(missingCode).toBe(2)
+        const missingText = err.chunks.join("")
+        expect(missingText).toContain(outside)
+        expect(missingText).toContain("git is not installed")
+        expect(missingText).toContain("--repo")
+        expect(missingText).not.toContain("not inside a git repository")
+        expect(missingText).not.toBe(text)
+      }
+    } finally {
+      err.restore()
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+    }
+  })
+
   it("errors with where it looked when the slug is not a known worktree", { timeout: 20_000 }, async () => {
     const repoRoot = await makeRepo()
     const root = await makeWorktreesRoot()
