@@ -1,13 +1,11 @@
-import { readFile } from "node:fs/promises"
 import {
-  codexAuthFilePath,
   parseCodexLoginDocument,
   resolveCodexHome,
   type LoginFailure,
   type LoginPrompt,
   type ReauthTarget,
 } from "@agentproto/auth"
-import { readRecipeLoginJson } from "@agentproto/secrets/provision/recipe"
+import { readCodexAuthFile, stageCodexLogin } from "./codex-staging.js"
 import {
   asRecord,
   createLoginDocumentAdapter,
@@ -92,6 +90,7 @@ export function createCodexReauthAdapter(read: (target?: ReauthTarget) => Promis
         kind: "command",
         command: "codex",
         args: headless ? DEVICE_LOGIN_ARGS : ["login"],
+        stage: () => stageCodexLogin(target),
         ...(dir === undefined ? {} : { env: { CODEX_HOME: dir }, ensureDir: dir }),
         description: headless
           ? `codex login --device-auth${where} (prints a link and a code: open the link on any device and sign in with ${who})`
@@ -105,6 +104,7 @@ export function createCodexReauthAdapter(read: (target?: ReauthTarget) => Promis
         args: DEVICE_LOGIN_ARGS,
         ...(dir === undefined ? {} : { env: { CODEX_HOME: dir }, ensureDir: dir }),
         description: "codex login --device-auth",
+        stage: () => stageCodexLogin(target),
         lifetimeMs: DEVICE_CODE_LIFETIME_MS,
         readPrompt: readCodexDevicePrompt,
         readFailure: readCodexLoginFailure,
@@ -117,21 +117,9 @@ export function createCodexReauthAdapter(read: (target?: ReauthTarget) => Promis
   })
 }
 
+/** Where codex itself writes: the target's home, else `CODEX_HOME`, else `~/.codex`. */
 async function readLogin(target?: ReauthTarget): Promise<unknown | undefined> {
-  // Without a home of its own, codex itself follows `CODEX_HOME`: read where it writes.
-  const home = loginHome(target) ?? (process.env.CODEX_HOME ? resolveCodexHome(undefined) : undefined)
-  if (home !== undefined) {
-    try {
-      return await readFile(codexAuthFilePath(home), "utf8")
-    } catch {
-      return undefined
-    }
-  }
-  try {
-    return await readRecipeLoginJson("codex", "oauth-subscription")
-  } catch {
-    return undefined
-  }
+  return readCodexAuthFile(loginHome(target) ?? resolveCodexHome(undefined))
 }
 
 export const codexReauth = createCodexReauthAdapter()

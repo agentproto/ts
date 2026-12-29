@@ -183,7 +183,87 @@ it("the time limit does not cut short the check of a login that was completed", 
   expect(ops.get(id).state).toBe("succeeded")
 })
 
+describe("a login made aside", () => {
+  let calls: string[]
+  let installs: () => Promise<string[]>
+  beforeEach(() => {
+    calls = []
+    installs = async () => ["open to others"]
+    registerReauthAdapter(
+      adapter({
+        headless: target =>
+          plan({
+            stage: async () => ({
+              target: { ...target, codexHome: "/aside" },
+              env: { CODEX_HOME: "/aside" },
+              install: async ({ replace }) => (calls.push(`install ${replace}`), installs()),
+              discard: async () => void calls.push("discard"),
+            }),
+          }),
+        verify: async t => (
+          calls.push(`verify ${t.codexHome}`),
+          { status: "verified", checked: [], notChecked: [], problems: [], sideEffects: [], parent }
+        ),
+      }),
+    )
+  })
+
+  it("is checked aside, then put in place, then cleaned up", async () => {
+    parent = { loggedIn: true }
+    const { id } = await ops.start("codex", { replace: true })
+    children[0]!.end({ exitCode: 0 })
+    await settle()
+    expect(calls).toEqual(["verify /aside", "install true", "discard"])
+    expect(ops.get(id)).toMatchObject({ state: "succeeded", result: { sideEffects: ["open to others"] } })
+  })
+
+  it("cancelled, expired, failed or refused by the check: never put in place", async () => {
+    const cancelled = await ops.start("codex")
+    ops.cancel(cancelled.id)
+    // The program had just finished: its login is dropped all the same.
+    children[0]!.end({ exitCode: 0 })
+    await settle()
+    await ops.start("codex")
+    children[1]!.end({ exitCode: 1 })
+    await settle()
+    expect(calls).toEqual(["discard", "discard"])
+  })
+
+  it("a login that cannot be put in place is failed, and says that nothing changed", async () => {
+    installs = async () => {
+      throw new Error("EXDEV /private/path")
+    }
+    const { id } = await ops.start("codex")
+    children[0]!.end({ exitCode: 0 })
+    await settle()
+    expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "verification_failed", message: expect.stringMatching(/unchanged/) } })
+    expect(ops.get(id).error!.message).not.toContain("/private/path")
+    expect(calls.at(-1)).toBe("discard")
+  })
+})
+
 describe("what start refuses", () => {
+  it("something stored that cannot be read is not an absence", async () => {
+    parent = { loggedIn: false, occupied: true, note: "closed file" }
+    await expect(ops.start("codex")).rejects.toMatchObject({ code: "login_exists", message: expect.stringContaining("closed file") })
+    expect(children).toHaveLength(0)
+    await expect(ops.start("codex", { replace: true })).resolves.toMatchObject({ state: "starting" })
+  })
+
+  it("a second login while the first one is being checked", async () => {
+    let done = () => {}
+    registerReauthAdapter(
+      adapter({ verify: () => new Promise(r => (done = () => r({ status: "verified", checked: [], notChecked: [], problems: [], sideEffects: [] }))) }),
+    )
+    await ops.start("codex")
+    children[0]!.end({ exitCode: 0 })
+    await settle()
+    await expect(ops.start("codex", { replace: true })).rejects.toMatchObject({ code: "login_in_progress" })
+    done()
+    await settle()
+    await expect(ops.start("codex", { replace: true })).resolves.toMatchObject({ state: "starting" })
+  })
+
   it("an existing login is left alone unless replacing it is asked for", async () => {
     parent = { loggedIn: true, id: "acct_1" }
     await expect(ops.start("codex")).rejects.toMatchObject({ code: "login_exists" })
@@ -192,9 +272,11 @@ describe("what start refuses", () => {
   })
 
   it("two logins at the same place, even started together; another Codex home is independent", async () => {
-    const [a, b] = await Promise.allSettled([ops.start("codex"), ops.start("codex")])
-    expect(a.status).toBe("fulfilled")
-    expect(b).toMatchObject({ status: "rejected", reason: { code: "login_in_progress" } })
+    // Either may come first: each reads the profile store before it takes the place.
+    const results = await Promise.allSettled([ops.start("codex"), ops.start("codex")])
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1)
+    expect(results.find(r => r.status === "rejected")).toMatchObject({ reason: { code: "login_in_progress" } })
+    expect(children).toHaveLength(1)
     await expect(ops.start("codex", { codexHome: join(home, "other") })).resolves.toMatchObject({ codexHome: join(home, "other") })
   })
 
@@ -228,6 +310,8 @@ describe("what start refuses", () => {
     ops.cancel(id)
     await expect(ops.start("codex")).rejects.toMatchObject({ code: "login_in_progress" })
     children[0]!.end({ exitCode: null })
+    expect(children[0]!.signals.at(-1)).toBe("SIGKILL")
+    await settle()
     await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
   })
 

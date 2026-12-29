@@ -5,7 +5,7 @@ import {
   type LoginOperationErrorCode,
   type LoginOperations,
 } from "@agentproto/auth"
-import { readJsonBody } from "../http-request-body.js"
+import { readBoundedJson } from "../http-request-body.js"
 import type { ProviderCredentialGuards } from "./provider-credentials.js"
 
 const STATUS: Readonly<Record<LoginOperationErrorCode, number>> = {
@@ -62,7 +62,7 @@ export async function handleLoginRoutes(
   try {
     if (id === undefined && req.method === "GET") return json(200, { logins: operations.list() })
     if (id === undefined && req.method === "POST") {
-      const body = (await readJsonBody(req).catch(() => null)) as Record<string, unknown> | null
+      const body = (await readBoundedJson(req, 16 * 1024).catch(() => null)) as Record<string, unknown> | null
       const { target, codexHome, replace } = body ?? {}
       if (typeof target !== "string" || target === "" || (codexHome !== undefined && typeof codexHome !== "string")) {
         return json(400, {
@@ -87,6 +87,6 @@ export async function handleLoginRoutes(
         ...(err.operationId !== undefined ? { loginId: err.operationId } : {}),
       })
     }
-    return json(500, { error: "login_failed", message: err instanceof Error ? err.message : String(err) })
+    return json(500, { error: "login_failed", message: "the login could not be started" })
   }
 }

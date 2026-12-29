@@ -33,6 +33,7 @@ import {
   type ParentAccountInfo,
   type ReauthAdapter,
   type ReauthTarget,
+  type StagedLogin,
 } from "./reauth.js"
 
 export type LoginOperationState =
@@ -126,6 +127,8 @@ interface Operation {
   adapter: ReauthAdapter
   target: ReauthTarget
   before: ParentAccountInfo
+  replace: boolean
+  staged?: StagedLogin
   output: string
   child?: LoginChild
   timer?: NodeJS.Timeout
@@ -208,8 +211,8 @@ export class LoginOperations {
   }
 
   /**
-   * Start a login. A usable login already stored at that place is replaced
-   * only with `replace: true`.
+   * Start a login. Anything already stored at that place, readable or not, is
+   * replaced only with `replace: true`.
    */
   async start(
     name: string,
@@ -235,16 +238,22 @@ export class LoginOperations {
     this.running.set(key, id)
     let op: Operation
     let plan: HeadlessLoginPlan
+    let staged: StagedLogin | undefined
     try {
       const before = await adapter.inspect(target)
-      if (before.loggedIn && opts.replace !== true) {
+      if ((before.loggedIn || before.occupied) && opts.replace !== true) {
         throw new LoginOperationError(
           "login_exists",
-          `a ${adapter.displayName} login is already stored there. Ask for it to be replaced to log in again.`,
+          before.loggedIn
+            ? `a ${adapter.displayName} login is already stored there. Ask for it to be replaced to log in again.`
+            : `something is already stored there that is not a readable ${adapter.displayName} login` +
+              `${before.note ? ` (${before.note})` : ""}. Ask for it to be replaced to log in anyway.`,
         )
       }
       plan = adapter.headless(target, before)
       if (plan.ensureDir !== undefined) await mkdir(plan.ensureDir, { recursive: true, mode: 0o700 })
+      staged = await plan.stage?.()
+      if (staged) plan = { ...plan, env: { ...plan.env, ...staged.env } }
       const at = new Date(this.now()).toISOString()
       op = {
         view: {
@@ -260,10 +269,13 @@ export class LoginOperations {
         adapter,
         target,
         before,
+        replace: opts.replace === true,
+        ...(staged ? { staged } : {}),
         output: "",
       }
       op.child = this.spawn(plan)
     } catch (err) {
+      await staged?.discard().catch(() => {})
       this.running.delete(key)
       throw err
     }
@@ -275,8 +287,11 @@ export class LoginOperations {
     op.timer.unref()
     op.child.onOutput(text => this.onOutput(op, plan, text))
     op.child.onEnd(end => {
-      this.running.delete(key)
+      // Its place is free once the result is checked and what was made aside is gone.
       void this.onEnd(op, plan, end)
+        .finally(() => op.staged?.discard())
+        .catch(() => {})
+        .finally(() => this.running.delete(key))
     })
     return this.viewOf(op)
   }
@@ -327,6 +342,8 @@ export class LoginOperations {
     plan: HeadlessLoginPlan,
     end: { exitCode: number | null } | { error: NodeJS.ErrnoException },
   ): Promise<void> {
+    // A stopped launcher may leave a child that ignored the first signal.
+    if (FINAL.has(op.view.state)) op.child?.kill("SIGKILL")
     delete op.child
     // The time limit is for the person; checking the stored login is not under it.
     if (op.timer) clearTimeout(op.timer)
@@ -355,14 +372,24 @@ export class LoginOperations {
     op.output = ""
     this.update(op, { state: "verifying" })
     try {
-      const verification = await op.adapter.verify(op.target, op.before)
+      const verification = await op.adapter.verify(op.staged?.target ?? op.target, op.before)
+      const notes: string[] = []
+      if (op.staged && verification.status !== "failed") {
+        try {
+          notes.push(...(await op.staged.install({ replace: op.replace })))
+        } catch (err) {
+          verification.status = "failed"
+          verification.problems.push(err instanceof LoginOperationError ? err.message : "the new login could not be put in place")
+        }
+      }
       const restored = await op.adapter.restore?.({
         target: op.target,
         before: op.before,
         ...(verification.parent ? { after: verification.parent } : {}),
       })
       if (verification.status === "failed") {
-        this.finish(op, "failed", { error: { code: "verification_failed", message: verification.problems.join("; ") } })
+        const kept = op.staged ? ". The new login was discarded, what was stored before is unchanged." : ""
+        this.finish(op, "failed", { error: { code: "verification_failed", message: verification.problems.join("; ") + kept } })
         return
       }
       const after = verification.parent
@@ -375,7 +402,7 @@ export class LoginOperations {
           loginExpiresAt: after?.expiresAtMs !== undefined ? new Date(after.expiresAtMs).toISOString() : null,
           checked: verification.checked,
           notChecked: verification.notChecked,
-          sideEffects: [...verification.sideEffects, ...(restored === undefined ? [] : [restored].flat())],
+          sideEffects: [...verification.sideEffects, ...notes, ...(restored === undefined ? [] : [restored].flat())],
         },
       })
     } catch {

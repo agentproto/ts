@@ -36,7 +36,8 @@ export interface LoginDocumentSource {
   displayName: string
   /** Parse the raw login document. Throws when it is not a usable login. */
   parse(raw: unknown): LoginDocument
-  /** The raw document, or undefined when no login is stored. `target` is the
+  /** The raw document, or undefined when nothing is stored. Throws when
+   *  something is there but cannot be read: that is not an absence. `target` is the
    *  profile being inspected, for a source whose login location is per-profile. */
   read(target?: ReauthTarget): Promise<unknown | undefined>
   /** The vendor CLI invocation that logs in again, or manual instructions;
@@ -92,14 +93,14 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
     try {
       raw = await spec.read(target)
     } catch (err) {
-      return { loggedIn: false, note: `${spec.displayName} login unreadable: ${err instanceof Error ? err.message : String(err)}` }
+      return { loggedIn: false, occupied: true, note: `${spec.displayName} login unreadable: ${err instanceof Error ? err.message : String(err)}` }
     }
     if (raw === undefined) return { loggedIn: false, note: `no ${spec.displayName} login is stored on this host` }
     let doc: LoginDocument
     try {
       doc = spec.parse(raw)
     } catch (err) {
-      return { loggedIn: false, note: `${spec.displayName} login is not usable: ${err instanceof Error ? err.message : String(err)}` }
+      return { loggedIn: false, occupied: true, note: `${spec.displayName} login is not usable: ${err instanceof Error ? err.message : String(err)}` }
     }
     return {
       loggedIn: true,
@@ -132,7 +133,9 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
         problems.push(`no usable ${spec.displayName} login is stored after the login${after.note ? ` (${after.note})` : ""}`)
       } else {
         checked.push(`a ${spec.displayName} login is stored`)
-        if (!before.loggedIn) {
+        if (before.occupied) {
+          checked.push("it takes the place of something that was not a readable login")
+        } else if (!before.loggedIn) {
           checked.push("a login now exists where none was stored before")
         } else if (before.fingerprint !== undefined && before.fingerprint === after.fingerprint) {
           problems.push("the stored login did not change: the login did not complete")

@@ -103,6 +103,8 @@ describe("/auth/logins", () => {
     const busy = await post({ target: "codex" })
     expect(busy.status).toBe(409)
     expect(await busy.json()).toMatchObject({ error: "login_in_progress", loginId: id })
+    const huge = await post({ target: "codex", codexHome: "x".repeat(20_000) })
+    expect(huge.status).toBe(400)
     loggedIn = true
     expect(await (await post({ target: "codex", codexHome: join(home, "x") })).json()).toMatchObject({ error: "login_exists" })
   })

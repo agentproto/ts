@@ -137,6 +137,7 @@ export {
   type ReauthLoginPlan,
   type ReauthReason,
   type ReauthTarget,
+  type StagedLogin,
   type ReauthVerification,
 } from "./reauth.js"
 export {

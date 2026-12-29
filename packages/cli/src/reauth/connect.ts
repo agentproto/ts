@@ -23,8 +23,8 @@ outcome: succeeded, expired, cancelled or failed. No token is ever shown.
   --codex-home <dir>  (parent "codex" only) log in to this Codex directory, one
                       per ChatGPT workspace. Then point a profile at it with
                       \`auth profile create … --source codex --codex-home <dir>\`.
-  --replace           replace a login already stored there. Without it, \`start\`
-                      refuses rather than touch an existing login.
+  --replace           replace what is already stored there. Without it, \`start\`
+                      refuses. The old login stays until the new one is checked.
   --wait              follow the operation until it is over.
 
 Exit codes: 0 ok, 1 refused, failed, expired or no daemon, 2 usage error.

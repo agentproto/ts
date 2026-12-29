@@ -100,6 +100,10 @@ export interface ParentAccountInfo {
   label?: string
   /** Some login for this parent is stored on this host. */
   loggedIn: boolean
+  /** Something is stored where this login lives, even when it is not a login
+   *  that can be read (a key, a damaged or closed file). Not to be replaced
+   *  without being asked, exactly like a login. */
+  occupied?: boolean
   /** Session/token expiry, epoch ms. */
   expiresAtMs?: number
   /** The provider's own active/default account, for a provider that has one:
@@ -144,6 +148,8 @@ export type ReauthLoginPlan =
       env?: Record<string, string>
       /** Directory the command needs to exist, created owner-only when missing. */
       ensureDir?: string
+      /** Set ⇒ the login must be made aside. Its env comes on top of `env`. */
+      stage?(): Promise<StagedLogin>
     }
   /** The provider's CLI cannot be driven from here: say what to run instead. */
   | { kind: "manual"; instructions: string }
@@ -178,6 +184,20 @@ export interface LoginFailure {
   message: string
 }
 
+/** A login made aside, for a vendor CLI that drops the stored login when it
+ *  starts. Nothing the person has is touched before `install`. */
+export interface StagedLogin {
+  /** The same target, reading the login made aside. */
+  target: ReauthTarget
+  /** Makes the vendor CLI write there. Paths only. */
+  env: Record<string, string>
+  /** Puts the login in place in one step. Without `replace`, fails when
+   *  something is stored there by then. Returns what is worth saying. */
+  install(opts: { replace: boolean }): Promise<string[]>
+  /** Removes what was made aside. Safe to call after `install`. */
+  discard(): Promise<void>
+}
+
 /** A login the vendor CLI can do without a terminal or a local browser. */
 export interface HeadlessLoginPlan {
   command: string
@@ -186,6 +206,8 @@ export interface HeadlessLoginPlan {
   env?: Record<string, string>
   ensureDir?: string
   description: string
+  /** Set ⇒ the login must be made aside. Its env comes on top of `env`. */
+  stage?(): Promise<StagedLogin>
   /** How long the provider keeps the prompt valid. */
   lifetimeMs: number
   /** Reads the prompt out of everything printed so far (escape codes removed). */

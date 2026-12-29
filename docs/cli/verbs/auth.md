@@ -309,7 +309,16 @@ for Codex; other sources answer `headless_unsupported`.
   (created owner-only), then `auth profile create <id> openai --method
   oauth-bearer --source codex --codex-home <dir>` points a profile at it. The
   profile records the directory, never the login.
-- An existing login is never replaced unless `--replace` is given.
+- Anything already stored in `auth.json` (a login, an API key, a file that cannot
+  be read) is never replaced unless `--replace` is given.
+- `codex login` drops the stored login as soon as it starts. So it runs in a
+  directory of its own, and the new login takes the place of the old one only
+  once it is checked: cancelled, expired, failed or for another account, what was
+  stored before is unchanged. `auth reauth codex` works the same way. Whether
+  OpenAI ends the old login on its side when a new one is approved is not known.
+- Only `auth.json` is looked at. A Codex set to keep its login in the system
+  keyring (`cli_auth_credentials_store` in `config.toml`) is refused with the
+  reason; a login left in the keyring by an earlier setting is not detected.
 - A profile that pins a workspace fails the check when the login is for another.
 - The code is shown while it is useful, kept in memory only, and never logged.
   The provider's program does not receive the daemon's provider keys.

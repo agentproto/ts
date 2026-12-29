@@ -22,6 +22,7 @@ import {
   type ParentAccountInfo,
   type ReauthLoginPlan,
   type ReauthVerification,
+  type StagedLogin,
 } from "@agentproto/auth"
 import { registerBuiltinReauthAdapters } from "./register.js"
 
@@ -224,12 +225,27 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
 
   let ran: boolean
   let exitCode = 0
+  let staged: StagedLogin | undefined
   if (plan.kind === "command") {
+    try {
+      staged = await plan.stage?.()
+    } catch (e) {
+      err(`agentproto auth reauth: ${e instanceof Error ? e.message : String(e)}\n`)
+      return 1
+    }
+    if (staged) say("The login is made aside: what is stored now stays until the new one is checked.\n")
     say(`Running: ${planPublic.kind === "command" ? planPublic.command : ""}  (${plan.description})\n`)
-    exitCode = await (deps.runLogin ?? defaultRunLogin)(plan, { json })
+    exitCode = await (deps.runLogin ?? defaultRunLogin)(
+      staged ? { ...plan, env: { ...plan.env, ...staged.env } } : plan,
+      { json },
+    )
     ran = true
     if (exitCode !== 0) {
-      err(`agentproto auth reauth: the login command exited ${exitCode}; nothing was verified, the stored login may be unchanged.\n`)
+      await staged?.discard().catch(() => {})
+      err(
+        `agentproto auth reauth: the login command exited ${exitCode}; nothing was verified, the stored login ` +
+          `${staged ? "is" : "may be"} unchanged.\n`,
+      )
       if (json) out(JSON.stringify({ target: arg, source: adapter.source, ran, exitCode, verification: null, parent: { before: beforePublic } }, null, 2) + "\n")
       return 1
     }
@@ -243,7 +259,18 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
     }
   }
 
-  const verification: ReauthVerification = await adapter.verify(target, before)
+  const verification: ReauthVerification = await adapter.verify(staged?.target ?? target, before)
+  if (staged) {
+    try {
+      if (verification.status !== "failed") verification.sideEffects.push(...(await staged.install({ replace: true })))
+    } catch (e) {
+      verification.status = "failed"
+      verification.problems.push(e instanceof LoginOperationError ? e.message : "the new login could not be put in place")
+    } finally {
+      await staged.discard().catch(() => {})
+    }
+    if (verification.status === "failed") verification.sideEffects.push("none: the new login was discarded, what was stored before is unchanged")
+  }
   const afterPublic = verification.parent ? publicParent(verification.parent, now()) : undefined
 
   // A login may move provider state that must stay as it was (opencode's own
