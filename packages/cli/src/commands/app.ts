@@ -388,6 +388,16 @@ export function appAddress(mcpUrl: string, appId: string): string {
   return `${new URL(mcpUrl).origin}/apps/${encodeURIComponent(appId)}/ui/`
 }
 
+/** The `open:` line for the daemon's `app_install` answer; empty when the answer names no app. */
+function installedAddressLine(mcpUrl: string, answer: string): string {
+  try {
+    const id = (JSON.parse(answer) as { appId?: unknown }).appId
+    return typeof id === "string" ? `open: ${appAddress(mcpUrl, id)}\n` : ""
+  } catch {
+    return ""
+  }
+}
+
 /** `agentproto app install <appDir>` — register the app's id→dir mapping. */
 export async function runAppInstall(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -548,7 +558,8 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
   // Daemon up → it installs (and owns the registry it holds in memory).
   // Daemon down → run the same `performInstall` in-process against the same
   // apps.json. Both write the full record; only a failed CONNECT falls back.
-  const daemonUp = await createDaemonMcpClientGetter(await resolveDaemonMcpUrl(), "agentproto-app")().then(
+  const daemonMcpUrl = await resolveDaemonMcpUrl()
+  const daemonUp = await createDaemonMcpClientGetter(daemonMcpUrl, "agentproto-app")().then(
     async (probe) => {
       await closeQuietly(probe)
       return true
@@ -559,25 +570,12 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     // The CLI finds the daemon by port (`daemon.port` of this home's config, else
     // 18790), never by HOME: a second home that sets no port reaches the default
     // daemon, which writes to ITS own registry. Say which one is answering.
-    if (homeLooksIsolated()) process.stderr.write(daemonInstallNotice(await resolveDaemonMcpUrl()))
-    const mcpUrl = await resolveDaemonMcpUrl()
-    return callDaemonAppTool(
-      "install",
-      "app_install",
-      {
-        dir: appDir,
-        ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
-        ...(repoint ? { repoint: true } : {}),
-      },
-      (text) => {
-        try {
-          const id = (JSON.parse(text) as { appId?: unknown }).appId
-          return typeof id === "string" ? `open: ${appAddress(mcpUrl, id)}\n` : ""
-        } catch {
-          return ""
-        }
-      },
-    )
+    if (homeLooksIsolated()) process.stderr.write(daemonInstallNotice(daemonMcpUrl))
+    return callDaemonAppTool("install", "app_install", {
+      dir: appDir,
+      ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
+      ...(repoint ? { repoint: true } : {}),
+    })
   }
 
   const { installAppDirOffline } = await import("@agentproto/runtime/app-install-offline")
@@ -594,7 +592,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
   process.stdout.write(
     `agentproto: registered app '${result.record.appId}' -> ${appDir} (daemon not running; restart or start it to pick this up)\n` +
       `  data dir: ${result.record.dataDir}\n` +
-      `  open (once the daemon runs): ${appAddress(await resolveDaemonMcpUrl(), result.record.appId)}\n`,
+      `  open (once the daemon runs): ${appAddress(daemonMcpUrl, result.record.appId)}\n`,
   )
   return 0
 }
@@ -811,13 +809,15 @@ async function callDaemonAppTool(
   verb: string,
   tool: string,
   args: Record<string, unknown>,
-  /** Extra line(s) to print after a successful answer, from the answer's text. */
+  /** Extra line(s) to print after a successful answer, from the answer's text.
+   *  An install says where the app is served unless told otherwise. */
   after?: (text: string) => string,
 ): Promise<number> {
   let text: string | undefined
   let isError = false
+  const mcpUrl = await resolveDaemonMcpUrl()
   try {
-    const client = await createDaemonMcpClientGetter(await resolveDaemonMcpUrl(), "agentproto-app")()
+    const client = await createDaemonMcpClientGetter(mcpUrl, "agentproto-app")()
     let res: { isError?: boolean; content?: { type: string; text?: string }[] }
     try {
       res = (await client.callTool({ name: tool, arguments: args })) as typeof res
@@ -845,7 +845,10 @@ async function callDaemonAppTool(
     return 1
   }
   process.stdout.write((text ?? "{}") + "\n")
-  if (after !== undefined && text !== undefined) process.stdout.write(after(text))
+  if (text !== undefined) {
+    const extra = after ?? (verb === "install" ? (t: string) => installedAddressLine(mcpUrl, t) : undefined)
+    if (extra !== undefined) process.stdout.write(extra(text))
+  }
   return 0
 }
 
