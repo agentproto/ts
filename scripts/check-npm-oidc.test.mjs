@@ -130,13 +130,27 @@ test('runChecks: npm refusing any pending package is blocking before anything pu
   assert.match(all.fatal.join(), /refused the OIDC token for all 2 package/)
 })
 
-test('runChecks: a repository.url mismatch stays per-package', async () => {
+test('runChecks: a repository.url mismatch is blocking before any exchange', async () => {
   const calls = []
   const bad = pkg('@agentproto/cli', { repository: { type: 'git', url: 'https://github.com/someone/fork' } })
   const res = await runChecks({ env: GOOD_ENV, npmVersion: '11.15.0', npmrcFiles: [], packages: [bad], fetchImpl: fakeFetch(() => 201, calls) })
+  assert.match(res.fatal.join(), /repository\.url/)
+  assert.deepEqual(res.perPackage, [])
+  assert.equal(calls.length, 0)
+})
+
+test('runChecks --exclude-new-names: repository mismatch on an excluded package does not block', async () => {
+  const badNew = pkg('@agentproto/accounts', { repository: { type: 'git', url: 'https://github.com/someone/fork' } })
+  const res = await runChecks({
+    env: GOOD_ENV,
+    npmVersion: '11.15.0',
+    npmrcFiles: [],
+    packages: [badNew],
+    excludeNewNames: true,
+    fetchImpl: registryFetch(() => 404, () => 404),
+  })
   assert.deepEqual(res.fatal, [])
-  assert.match(res.perPackage.join(), /repository\.url/)
-  assert.equal(calls.length, 2)
+  assert.deepEqual(res.excluded, [{ name: '@agentproto/accounts', version: '1.0.0', blockedBy: null }])
 })
 
 test('runChecks: a stored token is fatal and stops before any exchange', async () => {

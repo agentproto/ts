@@ -311,9 +311,10 @@ export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchIm
     fatal.push(`a stored npm token is configured (${source}): in oidc mode a missing trusted publisher would fall back to it instead of failing`)
   }
   const perPackage = []
+  const repositoryProblems = new Map()
   for (const { pkg, dir } of packages) {
     const problem = checkRepository(pkg, dir)
-    if (problem) perPackage.push(problem)
+    if (problem) repositoryProblems.set(pkg.name, problem)
   }
   const warnings = []
   const done = (extra = {}) => (excludeNewNames ? { fatal, perPackage, warnings, excluded: [], ...extra } : { fatal, perPackage, warnings })
@@ -326,7 +327,14 @@ export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchIm
     const out = new Set(excluded.map((e) => e.name))
     packages = packages.filter(({ pkg }) => !out.has(pkg.name))
   }
-  if (skipExchange || packages.length === 0) return done({ excluded })
+  // A repository mismatch will make npm refuse that package at publish time;
+  // block the whole run before the exchange instead of half-publishing. A
+  // package already left out of this run by --exclude-new-names is not checked.
+  for (const { pkg } of packages) {
+    const problem = repositoryProblems.get(pkg.name)
+    if (problem) fatal.push(problem)
+  }
+  if (fatal.length > 0 || skipExchange || packages.length === 0) return done({ excluded })
 
   let idToken
   try {

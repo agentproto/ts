@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { planPublishLayers } from './lib/release-deps.mjs'
 import { alreadyPublishedOnly, classifyFailure, runPublish, runStagedPublish } from './publish-with-retry.mjs'
 
 test('classifyFailure: HTTP 429 is transient', () => {
@@ -150,4 +151,33 @@ test('runStagedPublish: a failed dependency layer stops before its dependents pu
   assert.equal(code, 1)
   assert.deepEqual(publishCalls, [['sdk']])
   assert.deepEqual(privateState(root), { sdk: false, 'create-agentproto-app': false, cli: false })
+})
+
+test('planPublishLayers: cycle members share a layer, their dependents stay later', () => {
+  const packages = [
+    { name: '@scope/d', dependencies: ['@scope/c'] },
+    { name: '@scope/a', dependencies: ['@scope/b'] },
+    { name: '@scope/b', dependencies: ['@scope/a'] },
+    { name: '@scope/c', dependencies: ['@scope/a'] },
+    { name: '@scope/z', dependencies: [] },
+  ]
+  assert.deepEqual(planPublishLayers(packages), [
+    ['@scope/a', '@scope/b', '@scope/z'],
+    ['@scope/c'],
+    ['@scope/d'],
+  ])
+})
+
+test('planPublishLayers: dependencies outside a cycle still publish first', () => {
+  const packages = [
+    { name: '@scope/a', dependencies: ['@scope/b', '@scope/base'] },
+    { name: '@scope/b', dependencies: ['@scope/a'] },
+    { name: '@scope/base', dependencies: [] },
+    { name: '@scope/c', dependencies: ['@scope/a'] },
+  ]
+  assert.deepEqual(planPublishLayers(packages), [
+    ['@scope/base'],
+    ['@scope/a', '@scope/b'],
+    ['@scope/c'],
+  ])
 })

@@ -92,28 +92,77 @@ export function dependencyGraph(packages, { root, known } = {}) {
 /**
  * Publish layers for `pending` (default: every package in `packages`): each
  * layer contains only packages whose pending dependencies are in earlier
- * layers. Empty when there is nothing pending. A dependency cycle is kept
- * together in one final layer after everything it can depend on outside the
- * cycle, since its members cannot be ordered against each other.
+ * layers. Empty when there is nothing pending. A dependency cycle is condensed
+ * into one strongly connected component, so cycle members publish together
+ * while their dependents stay in a later layer and their dependencies in an
+ * earlier one.
  */
 export function planPublishLayers(packages, { root, pending } = {}) {
   const graph = dependencyGraph(packages, { root })
   const requested = pending ?? graph.keys()
   const remaining = new Set([...requested].filter((name) => graph.has(name)))
+  if (remaining.size === 0) return []
+
+  const deps = new Map(
+    [...remaining].map((name) => [
+      name,
+      new Set([...(graph.get(name) ?? [])].filter((dep) => dep !== name && remaining.has(dep))),
+    ]),
+  )
+
+  // Tarjan's strongly connected components over the pending dependency graph.
+  let nextIndex = 0
+  const indices = new Map()
+  const lowLinks = new Map()
+  const stack = []
+  const onStack = new Set()
+  const components = []
+  const componentOf = new Map()
+  const visit = (name) => {
+    indices.set(name, nextIndex)
+    lowLinks.set(name, nextIndex)
+    nextIndex++
+    stack.push(name)
+    onStack.add(name)
+    for (const dep of deps.get(name)) {
+      if (!indices.has(dep)) {
+        visit(dep)
+        lowLinks.set(name, Math.min(lowLinks.get(name), lowLinks.get(dep)))
+      } else if (onStack.has(dep)) {
+        lowLinks.set(name, Math.min(lowLinks.get(name), indices.get(dep)))
+      }
+    }
+    if (lowLinks.get(name) === indices.get(name)) {
+      const component = []
+      let member
+      do {
+        member = stack.pop()
+        onStack.delete(member)
+        component.push(member)
+        componentOf.set(member, components.length)
+      } while (member !== name)
+      component.sort()
+      components.push(component)
+    }
+  }
+  for (const name of [...remaining].sort()) if (!indices.has(name)) visit(name)
+
+  // Layering the condensed DAG: a component waits only for its own dependencies.
+  const componentDeps = components.map(() => new Set())
+  for (const [name, nameDeps] of deps) {
+    const from = componentOf.get(name)
+    for (const dep of nameDeps) {
+      const to = componentOf.get(dep)
+      if (from !== to) componentDeps[from].add(to)
+    }
+  }
+  const unplaced = new Set(components.keys())
   const layers = []
-  while (remaining.size > 0) {
-    const layer = []
-    for (const name of remaining) {
-      const waits = [...(graph.get(name) ?? [])].some((dep) => dep !== name && remaining.has(dep))
-      if (!waits) layer.push(name)
-    }
-    if (layer.length === 0) {
-      layers.push([...remaining].sort())
-      break
-    }
-    layer.sort()
-    layers.push(layer)
-    for (const name of layer) remaining.delete(name)
+  while (unplaced.size > 0) {
+    const ready = [...unplaced].filter((id) => [...componentDeps[id]].every((dep) => !unplaced.has(dep)))
+    if (ready.length === 0) throw new Error('dependency graph changed while planning publish layers')
+    layers.push(ready.flatMap((id) => components[id]).sort())
+    for (const id of ready) unplaced.delete(id)
   }
   return layers
 }
