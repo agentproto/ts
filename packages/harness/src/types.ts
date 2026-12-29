@@ -172,6 +172,16 @@ export interface AgentCliAuthSubscription {
    */
   provider?: string
   /**
+   * The CLI can use its OWN stored login from a session whose config dir is
+   * isolated, given these env vars (paths or empty values, never a secret).
+   * When the resolved credential was read out of that very login
+   * ({@link ResolvedAuthSpec.nativeLogin}), an unconfined spawn gets these
+   * instead of the bearer: the CLI then renews its login by itself, which it
+   * cannot do for a token handed to it. A confined spawn, which cannot reach
+   * the stored login, and a sandbox box keep the injected bearer.
+   */
+  nativeLogin?: { env: Record<string, string> }
+  /**
    * BOX-LOGIN BRIDGE declaration — how a host re-creates a REDACTED copy of
    * this file-based login inside a sandbox box (a fresh box has neither the
    * host's `~/.codex/auth.json` nor its keychain, so the box's own fail-loud
@@ -1960,6 +1970,11 @@ export interface ResolvedAuthSpec {
    *  a missing `credential` (there deliberately is none). Money-safe: no bearer
    *  ever reaches an env var. Absent/false ⇒ today's inject-a-credential path. */
   externalCredential?: boolean
+  /** `credential` was read out of the CLI's own stored login, which the CLI
+   *  can use itself with this env (the adapter's
+   *  `authSubscription.nativeLogin`): an unconfined spawn gets the env and
+   *  not the credential. */
+  nativeLogin?: { env: Record<string, string> }
   /** The directory holding the login an {@link externalCredential}
    *  subscription reads, when it is not the CLI's default home (a profile with
    *  its own Codex home). The driver points the adapter's `stateHome.env` at it,

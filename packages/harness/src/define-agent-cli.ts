@@ -1024,6 +1024,22 @@ export function createAgentCliRuntime(
         (confinedSpawn ??=
           definition.protocol !== "proprietary" &&
           (await willConfineAgentCliSpawn({ mode: opts?.commandSandbox, cwd, zones: opts?.fsZones })))
+      // The CLI's own login instead of the bearer read out of it (see
+      // `AgentCliAuthSubscription.nativeLogin`). Decided here, once it is known
+      // whether this spawn can reach that login. A bearer the caller set
+      // itself in `opts.env` is not ours to remove.
+      if (
+        authSpec?.nativeLogin &&
+        engageAuth &&
+        !(authSpec.setEnv in (opts?.env ?? {})) &&
+        !(await willConfine())
+      ) {
+        delete env[authSpec.setEnv]
+        for (const [key, value] of Object.entries(authSpec.nativeLogin.env)) {
+          env[key] = value
+          pinnedEnv.add(key)
+        }
+      }
       // Never let a Seatbelt-confined agent launch the macOS system Chrome
       // bundle (it aborts in TransformProcessType under the profile and pops
       // a crash dialog). Point Chrome consumers at the already-downloaded

@@ -21,12 +21,14 @@ let prevHome: string | undefined
 let loggedIn: boolean
 let guard: { token: boolean; session: boolean; bearer?: boolean }
 let print: (text: string) => void
+let written: string[]
 
 beforeEach(async () => {
   prevHome = process.env.HOME
   home = mkdtempSync(join(tmpdir(), "login-routes-"))
   process.env.HOME = home
   loggedIn = false
+  written = []
   guard = { token: true, session: false }
   registerReauthAdapter({
     source: "codex",
@@ -38,11 +40,12 @@ beforeEach(async () => {
       args: [],
       description: "fake",
       lifetimeMs: 60_000,
+      readInput: t => (t.startsWith("FAKE-") ? t : undefined),
       readPrompt: o => (o.includes("ready") ? { url: "https://login.example.test", userCode: "FAKE-CODE", instructions: "i" } : undefined),
     }),
     verify: async () => ({ status: "verified", checked: [], notChecked: [], problems: [], sideEffects: [] }),
   })
-  const child: LoginChild = { onOutput: l => void (print = l), onEnd: () => {}, kill: () => {} }
+  const child: LoginChild = { onOutput: l => void (print = l), onEnd: () => {}, write: l => void written.push(l), kill: () => {} }
   const operations = new LoginOperations({ spawn: () => child })
   server = createServer((req, res) => {
     const refuse = () => {
@@ -82,6 +85,24 @@ describe("/auth/logins", () => {
     expect(await login(await fetch(`${base}/${id}`, { method: "DELETE" }))).toMatchObject({ state: "cancelled" })
   })
 
+  it("hands over the code the page gave, without returning it", async () => {
+    const { id } = await login(await post({ target: "codex" }))
+    const send = (body: unknown) => fetch(`${base}/${id}/input`, { method: "POST", body: JSON.stringify(body) })
+    expect((await send({ text: "FAKE-1" })).status).toBe(409)
+    print("ready")
+    expect((await send({})).status).toBe(400)
+    const bad = await send({ text: "secret-looking" })
+    expect(bad.status).toBe(400)
+    expect(await bad.text()).not.toContain("secret-looking")
+    const ok = await send({ text: "FAKE-1" })
+    expect(ok.status).toBe(200)
+    const shown = await ok.text()
+    expect(shown).toContain("confirming")
+    expect(shown).not.toContain("FAKE-1")
+    expect(written).toEqual(["FAKE-1"])
+    expect((await fetch(`${base}/${id}/input`)).status).toBe(405)
+  })
+
   it("reads and writes both need the credential, and a session is refused either way", async () => {
     const { id } = await login(await post({ target: "codex" }))
     for (const [state, status] of [[{ token: false, session: false }, 401], [{ token: true, session: false, bearer: false }, 401], [{ token: true, session: true }, 403]] as const) {
@@ -90,6 +111,7 @@ describe("/auth/logins", () => {
       expect((await fetch(`${base}/${id}`)).status).toBe(status)
       expect((await post({ target: "codex" })).status).toBe(status)
       expect((await fetch(`${base}/${id}`, { method: "DELETE" })).status).toBe(status)
+      expect((await fetch(`${base}/${id}/input`, { method: "POST", body: '{"text":"FAKE-1"}' })).status).toBe(status)
     }
   })
 
@@ -111,6 +133,7 @@ describe("/auth/logins", () => {
 
   it("starting and cancelling count as host-auth acts for the operator proof", () => {
     expect(httpReservedActOf("POST", "/auth/logins")?.act).toBe("host_exec_and_auth")
+    expect(httpReservedActOf("POST", "/auth/logins/login_1/input")?.act).toBe("host_exec_and_auth")
     expect(httpReservedActOf("DELETE", "/auth/logins/login_1")?.act).toBe("host_exec_and_auth")
   })
 })

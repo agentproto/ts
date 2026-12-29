@@ -26,6 +26,11 @@ export interface LoginDocument {
   expiresAtMs?: number
   /** Opaque account id from the document, when it carries one. */
   accountId?: string
+  /** Human name of the account. Display only. */
+  accountLabel?: string
+  /** `expiresAtMs` is the end of the login itself, not of an access token its
+   *  CLI renews. */
+  expiryIsFinal?: boolean
   /** The document holds a refresh token. */
   hasRefreshToken: boolean
 }
@@ -36,6 +41,9 @@ export interface LoginDocumentSource {
   displayName: string
   /** Parse the raw login document. Throws when it is not a usable login. */
   parse(raw: unknown): LoginDocument
+  /** What the document does not say, asked to the vendor CLI. `undefined` ⇒ it
+   *  could not be asked; `loggedIn: false` ⇒ it does not accept this login. */
+  describe?(): Promise<(Partial<Pick<LoginDocument, "accountId" | "accountLabel" | "expiresAtMs">> & { loggedIn: boolean }) | undefined>
   /** The raw document, or undefined when nothing is stored. Throws when
    *  something is there but cannot be read: that is not an absence. `target` is the
    *  profile being inspected, for a source whose login location is per-profile. */
@@ -88,6 +96,18 @@ export function parseJsonDocument(raw: unknown): unknown {
 }
 
 export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () => number = Date.now): ReauthAdapter {
+  /** The last answer of `describe`, for the login it was about: it starts a program. */
+  let described: { key: string; answer: ReturnType<NonNullable<LoginDocumentSource["describe"]>> } | undefined
+  async function describe(key: string) {
+    if (!spec.describe) return undefined
+    if (described?.key !== key) described = { key, answer: spec.describe() }
+    const mine = described
+    const said = await mine.answer.catch(() => undefined)
+    // Kept only when it settles something.
+    if (!said?.loggedIn && described === mine) described = undefined
+    return said
+  }
+
   async function inspect(target?: ReauthTarget): Promise<ParentAccountInfo> {
     let raw: unknown
     try {
@@ -102,13 +122,19 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
     } catch (err) {
       return { loggedIn: false, occupied: true, note: `${spec.displayName} login is not usable: ${err instanceof Error ? err.message : String(err)}` }
     }
+    const fingerprint = digest(doc.secret)
+    const said = await describe(fingerprint)
+    if (said?.loggedIn === false) return { loggedIn: false, occupied: true, note: `a ${spec.displayName} login is stored, but its program says it is not logged in` }
+    if (said) doc = { ...doc, ...said, ...(said.expiresAtMs !== undefined ? { expiryIsFinal: true } : {}) }
+    const selfRefreshing = spec.selfRefreshing === true && doc.hasRefreshToken && !doc.expiryIsFinal
     return {
       loggedIn: true,
       ...(doc.accountId !== undefined ? { id: doc.accountId } : {}),
+      ...(doc.accountLabel !== undefined ? { label: doc.accountLabel } : {}),
       ...(doc.expiresAtMs !== undefined ? { expiresAtMs: doc.expiresAtMs } : {}),
-      fingerprint: digest(doc.secret),
-      ...(spec.selfRefreshing && doc.hasRefreshToken ? { selfRefreshing: true } : {}),
-      ...(spec.selfRefreshing && doc.hasRefreshToken
+      fingerprint,
+      ...(selfRefreshing ? { selfRefreshing: true } : {}),
+      ...(selfRefreshing
         ? { note: `${spec.displayName} renews this access token itself; log in again only if it fails` }
         : doc.expiresAtMs === undefined
           ? { note: "the login document carries no expiry" }

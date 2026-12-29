@@ -11,6 +11,8 @@
  * What leaves this module:
  *  - never the CLI's raw output, only the link and code read out of it while
  *    they are useful, and messages written here or by the adapter;
+ *  - never the code a person brings back: it goes to the CLI's stdin and is not
+ *    kept, returned or quoted in an error;
  *  - never a token: the vendor CLI stores its login itself, and nothing here
  *    reads that store except through the adapter's `inspect`.
  * Operations live in memory only: a daemon restart forgets them.
@@ -41,6 +43,8 @@ export type LoginOperationState =
   | "starting"
   /** `prompt` says what the person has to do */
   | "waiting"
+  /** the code brought back was handed to the vendor CLI, which checks it */
+  | "confirming"
   /** the vendor CLI is done; the stored login is being checked */
   | "verifying"
   | "succeeded"
@@ -86,6 +90,8 @@ export type LoginOperationErrorCode =
   | "login_in_progress"
   | "too_many_logins"
   | "not_found"
+  | "input_not_expected"
+  | "invalid_input"
 
 /** A login that could not be started, or an operation that does not exist. */
 export class LoginOperationError extends Error {
@@ -104,6 +110,8 @@ export interface LoginChild {
   onOutput(listener: (text: string) => void): void
   /** Once, when the process and its output are finished, or it never started. */
   onEnd(listener: (end: { exitCode: number | null } | { error: NodeJS.ErrnoException }) => void): void
+  /** One line on its stdin, for a plan with `readInput`. */
+  write?(line: string): void
   kill(signal: "SIGTERM" | "SIGKILL"): void
 }
 
@@ -119,11 +127,13 @@ const MAX_OUTPUT_CHARS = 64 * 1024
 /** The vendor CLI gives up by itself at the end of the lifetime: let it say so first. */
 const LIFETIME_GRACE_MS = 15_000
 const KILL_AFTER_MS = 5_000
+const MAX_INPUT_CHARS = 4096
 
 const FINAL: ReadonlySet<LoginOperationState> = new Set(["succeeded", "expired", "cancelled", "failed"])
 
 interface Operation {
   view: LoginOperationView
+  plan: HeadlessLoginPlan
   adapter: ReauthAdapter
   target: ReauthTarget
   before: ParentAccountInfo
@@ -266,6 +276,7 @@ export class LoginOperations {
           startedAt: at,
           updatedAt: at,
         },
+        plan,
         adapter,
         target,
         before,
@@ -306,10 +317,28 @@ export class LoginOperations {
     return [...this.operations.values()].map(op => this.viewOf(op)).reverse()
   }
 
+  /** Hand the vendor CLI the code the provider's page gave. */
+  submit(id: string, pasted: string): LoginOperationView {
+    const op = this.find(id)
+    if (op.view.state !== "waiting" || !op.plan.readInput || !op.child?.write) {
+      throw new LoginOperationError("input_not_expected", `this login is not waiting for a code (it is ${op.view.state})`)
+    }
+    const line = pasted.length > MAX_INPUT_CHARS ? undefined : op.plan.readInput(pasted.trim())
+    // One line, whatever the adapter let through.
+    if (line === undefined || !/^[\x20-\x7e]+$/.test(line)) {
+      throw new LoginOperationError("invalid_input", "this is not the code the page gives: copy it again, whole. The login is still waiting.")
+    }
+    const { prompt: _answered, expiresAt: _expiresAt, ...rest } = op.view
+    op.view = rest
+    this.update(op, { state: "confirming" })
+    op.child.write(line)
+    return this.viewOf(op)
+  }
+
   /** Stop waiting. No effect on an operation that is being checked or is over. */
   cancel(id: string): LoginOperationView {
     const op = this.find(id)
-    if (op.view.state === "starting" || op.view.state === "waiting") this.finish(op, "cancelled")
+    if (["starting", "waiting", "confirming"].includes(op.view.state)) this.finish(op, "cancelled")
     return this.viewOf(op)
   }
 
@@ -470,7 +499,7 @@ function spawnLogin(plan: HeadlessLoginPlan): LoginChild {
   const posix = process.platform !== "win32"
   // Its own process group: vendor CLIs are often a launcher around the real program, and both must stop together.
   const child = spawn(plan.command, plan.args, {
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [plan.readInput ? "pipe" : "ignore", "pipe", "pipe"],
     env: { ...loginEnv(process.env), ...plan.env },
     detached: posix,
     windowsHide: true,
@@ -491,9 +520,12 @@ function spawnLogin(plan: HeadlessLoginPlan): LoginChild {
     process.once("exit", () => liveGroups.forEach(s => s()))
   }
   let failed: NodeJS.ErrnoException | undefined
+  // A program that stopped before reading its code: `onEnd` says so.
+  child.stdin?.on("error", () => {})
   return {
+    write: line => void child.stdin?.write(`${line}\n`),
     onOutput(listener) {
-      for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", listener)
+      for (const stream of [child.stdout, child.stderr]) stream?.setEncoding("utf8").on("data", listener)
     },
     onEnd(listener) {
       let ended = false

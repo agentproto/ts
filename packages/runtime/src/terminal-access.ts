@@ -97,11 +97,13 @@ export async function resolveTerminalAccess(input: {
     }
   }
   const env: Record<string, string> = { ...(spec?.extraEnv ?? {}) }
-  if (spec?.credential !== undefined && spec.setEnv) env[spec.setEnv] = spec.credential
+  // Claude Code reading its own login renews it; a token handed to it does not renew.
+  if (spec?.nativeLogin) Object.assign(env, spec.nativeLogin.env)
+  else if (spec?.credential !== undefined && spec.setEnv) env[spec.setEnv] = spec.credential
   return {
     ok: true,
     env,
-    unsetEnv: spec?.unsetEnv ?? [],
+    unsetEnv: [...(spec?.unsetEnv ?? []), ...(spec?.nativeLogin ? [spec.setEnv] : [])],
     echo: result.accessProfileEcho,
     ...(result.warning !== undefined ? { warning: result.warning } : {}),
   }

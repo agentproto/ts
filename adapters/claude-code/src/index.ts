@@ -136,7 +136,9 @@ export const claudeCode: AgentCliHandle = defineHarness({
   // ANTHROPIC_AUTH_TOKEN). authEnforce "always" preserves #312: claude-code
   // engages on EVERY spawn and fails fast with no credential.
   //
-  // authSubscription: "subscription" SETS CLAUDE_CODE_OAUTH_TOKEN to a bearer
+  // authSubscription: with the local Claude Code login (`claude-code-oauth`),
+  // Claude Code uses and renews that login itself (`nativeLogin`). Given a
+  // token instead, "subscription" SETS CLAUDE_CODE_OAUTH_TOKEN to a bearer
   // token minted via `claude setup-token` (bills Max/Pro, not API credits) —
   // the var Claude Code documents for that token and the ONLY one that yields
   // the clean native claude.ai-login path. (The same token as
@@ -158,6 +160,12 @@ export const claudeCode: AgentCliHandle = defineHarness({
     setEnv: "CLAUDE_CODE_OAUTH_TOKEN",
     conflictEnv: ["ANTHROPIC_AUTH_TOKEN"],
     unsetEnvAdd: [...CLAUDE_CODE_CLOUD_TOGGLES, "ANTHROPIC_BASE_URL"],
+    // Every session runs in its own CLAUDE_CONFIG_DIR, where Claude Code would
+    // look for a login of that dir and find none. An EMPTY value sends it back
+    // to the default login (macOS Keychain, else ~/.claude/.credentials.json)
+    // while everything else stays isolated. Checked on Claude Code 2.1.355
+    // with `claude auth status`; re-check it when the pin above moves.
+    nativeLogin: { env: { CLAUDE_SECURESTORAGE_CONFIG_DIR: "" } },
   },
   // How this adapter receives a GATEWAY-routed bearer credential (D4) —
   // ANTHROPIC_AUTH_TOKEN, the SAME var as the `auth_token` option below

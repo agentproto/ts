@@ -3,8 +3,10 @@
  * Claude Code subscription OAuth access token FRESH from the local login on
  * every call (macOS Keychain `Claude Code-credentials` → jsonPath
  * `claudeAiOauth.accessToken`, falling back to `~/.claude/.credentials.json`).
- * Because Claude Code keeps that item refreshed, resolving it per-spawn makes
- * agentproto's subscription auth effectively self-refreshing (Mode 3).
+ * The spawn uses it to check that a login exists and to show which one is used.
+ * An unconfined Claude Code session is not given the token: it uses and renews
+ * the login itself (`nativeLogin`). A confined session or a sandbox box, which
+ * cannot reach the login, still gets this token, and nothing renews it there.
  *
  * Kept OUT of `spawn-defaults.ts` so that file stays pure and unit-testable in
  * isolation: the precedence logic there ({@link resolveSubscriptionCredential})

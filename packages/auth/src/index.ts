@@ -141,6 +141,7 @@ export {
   type ReauthVerification,
 } from "./reauth.js"
 export {
+  loginEnv,
   LoginOperationError,
   LoginOperations,
   loginOperations,

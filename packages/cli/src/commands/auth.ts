@@ -204,12 +204,13 @@ Usage:
                           — log the PARENT account behind a profile in again
                             (one login fixes every sub-account under it),
                             then verify it; --check only reports its state
-  agentproto auth connect <start|status|cancel> …
+  agentproto auth connect <start|status|input|cancel> …
                           — the same login run by the daemon, followed without
                             a terminal (a link and a code to open anywhere)
                           start <profile|parent> [--codex-home <dir>]
                                 [--replace] [--wait] [--json]
                           status [<id>] [--json]
+                          input <id> [--json]   (the code the page shows, on stdin)
                           cancel <id> [--json]
   agentproto auth discover [--endpoint <e>] [--json]
                           — scan this host for credentials you can import

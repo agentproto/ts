@@ -23,6 +23,13 @@ export interface ResolveSourceOptions {
   promptImpl?: (prompt: string) => Promise<string>
 }
 
+/** Every source was looked at and holds nothing. Any other failure (a locked
+ *  keychain, a file that cannot be read) is not this: something may be there. */
+export class NothingStoredError extends Error {}
+
+/** `security` exits with this when the item does not exist (errSecItemNotFound). */
+const KEYCHAIN_ITEM_NOT_FOUND = 44
+
 export async function resolveSourceSpec(
   source: CredentialSourceSpec | CredentialSourceSpec[],
   opts: ResolveSourceOptions = {},
@@ -72,7 +79,7 @@ async function resolveKeychain(source: {
   jsonPath?: string
 }): Promise<string> {
   if (process.platform !== "darwin") {
-    throw new Error("keychain source is macOS-only")
+    throw new NothingStoredError("keychain source is macOS-only")
   }
   const { execFileSync } = await import("node:child_process")
   const args = ["find-generic-password", "-w", "-s", source.keychain]
@@ -80,8 +87,12 @@ async function resolveKeychain(source: {
   let raw: string
   try {
     raw = execFileSync("security", args, { encoding: "utf8" }).trim()
-  } catch {
-    throw new Error(`keychain item '${source.keychain}' not found`)
+  } catch (err) {
+    if ((err as { status?: unknown }).status === KEYCHAIN_ITEM_NOT_FOUND) {
+      throw new NothingStoredError(`keychain item '${source.keychain}' not found`)
+    }
+    // Not the command's own message, only that it could not answer.
+    throw new Error(`keychain item '${source.keychain}' could not be read`)
   }
   if (!raw) throw new Error(`keychain item '${source.keychain}' is empty`)
   return source.jsonPath ? extractJsonPath(raw, source.jsonPath) : raw
@@ -99,6 +110,9 @@ async function resolveKeychain(source: {
  * CLI itself parses, not the one extractable field inside it. The value is
  * sensitive: hand it straight to the bridge, never print it.
  *
+ * Throws {@link NothingStoredError} only when every document source is known to
+ * be empty; a source that exists but cannot be read throws a plain error.
+ *
  * `methodId` selects a multi-surface recipe's flavor (opencode:
  * `anthropic-oauth` / `openai-oauth`); omitted ⇒ the recipe's default method,
  * matching {@link resolveSourceSpec}'s callers.
@@ -110,21 +124,37 @@ export async function readRecipeLoginJson(
   const { method } = resolveRecipeMethod(recipeId, methodId)
   const chain = Array.isArray(method.source) ? method.source : [method.source]
   const errors: string[] = []
+  let absent = 0
   for (const spec of chain) {
     try {
       if ("file" in spec) {
-        return await resolveCredential({ fromFile: spec.file })
+        return await readLoginFile(spec.file)
       }
       if ("keychain" in spec) {
         return await resolveKeychain({ keychain: spec.keychain, ...(spec.account !== undefined ? { account: spec.account } : {}) })
       }
     } catch (err) {
       errors.push(err instanceof Error ? err.message : String(err))
+      if (err instanceof NothingStoredError) absent++
     }
   }
-  throw new Error(
+  const Failure = absent > 0 && absent === errors.length ? NothingStoredError : Error
+  throw new Failure(
     `no login file for recipe '${recipeId}' method '${method.id}' (${errors.join("; ") || "only env/prompt sources declared"})`,
   )
+}
+
+async function readLoginFile(file: string): Promise<string> {
+  try {
+    return await resolveCredential({ fromFile: file })
+  } catch (err) {
+    const { code, path } = err as NodeJS.ErrnoException
+    if (code !== "ENOENT") throw new Error(`${file} exists but cannot be read (${code ?? "unknown error"})`)
+    // A link to a file that is gone is something, not an absence.
+    const { lstatSync } = await import("node:fs")
+    if (path !== undefined && lstatSync(path, { throwIfNoEntry: false })) throw new Error(`${file} is a link to a file that is gone`)
+    throw new NothingStoredError(`${file} does not exist`)
+  }
 }
 
 /** Extract each dot-path of `fields` (AIP-19 `oauth` mapping) from one login

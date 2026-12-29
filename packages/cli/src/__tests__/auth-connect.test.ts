@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
+import { Readable } from "node:stream"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { registerReauthAdapter, unregisterReauthAdapter } from "@agentproto/auth"
@@ -65,6 +66,16 @@ describe("auth connect", () => {
     expect(out).toMatch(/link: https:\/\/auth\.openai\.com\/codex\/device\n {2}code: FAKE-CODE/)
     expect(out).toMatch(/succeeded\n {2}account: ws_1/)
   }, 15_000)
+
+  it("input sends the code read on stdin, and shows it nowhere", async () => {
+    vi.spyOn(process, "stdin", "get").mockReturnValue(Readable.from(["\nFAKE-PASTED#s\n"]) as never)
+    answers = [[200, view({ state: "confirming" })]]
+    expect(await runAuth(["connect", "input", "login_1"])).toBe(0)
+    expect(seen[0]).toMatchObject({ method: "POST", url: "/auth/logins/login_1/input" })
+    expect(JSON.parse(seen[0]!.body)).toEqual({ text: "FAKE-PASTED#s" })
+    expect(out).toContain("confirming")
+    expect(out + err).not.toContain("FAKE-PASTED")
+  })
 
   it("a failed login exits 1 with the reason; status and cancel address one operation", async () => {
     answers = [

@@ -11,7 +11,13 @@ A subscription (non-API-credit) login can reach a daemon-spawned CLI two ways:
 1. **Bearer-injection** — the runtime reads the OAuth bearer fresh from the
    local login and INJECTS it into an env var the CLI consumes
    (`authSubscription.setEnv`). Claude Code: `claude-code-oauth` recipe →
-   `CLAUDE_CODE_OAUTH_TOKEN`. This is #640.
+   `CLAUDE_CODE_OAUTH_TOKEN`. This is #640. Since then an adapter can also
+   declare `authSubscription.nativeLogin` (Claude Code does): when the bearer
+   was read out of the CLI's own login, the session is not given the token but
+   the env that points it at that login, so the CLI renews it by itself. The
+   token is still injected where the login cannot be reached (a session
+   confined by the filesystem policy, a sandbox box), and when a token was
+   configured explicitly.
 
 2. **File-based / external** — the CLI reads its OWN login file itself; there is
    no env-bearer channel. The runtime injects NOTHING. It only:

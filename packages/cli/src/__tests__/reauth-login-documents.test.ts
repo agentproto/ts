@@ -4,12 +4,19 @@
  * and cannot claim. Fixtures carry fake tokens and example.test identities.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { profileAuthStatus, registerReauthAdapter, unregisterReauthAdapter } from "@agentproto/auth"
-import { createClaudeCodeReauthAdapter, parseClaudeCodeLogin } from "../reauth/claude-code.js"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { LoginOperations, profileAuthStatus, registerReauthAdapter, unregisterReauthAdapter } from "@agentproto/auth"
+import {
+  createClaudeCodeReauthAdapter,
+  parseClaudeAuthStatus,
+  parseClaudeCodeLogin,
+  readClaudeLoginCode,
+  readClaudeLoginFailure,
+  readClaudeLoginPrompt,
+} from "../reauth/claude-code.js"
 import { createCodexReauthAdapter, parseCodexLogin, readCodexDevicePrompt, readCodexLoginFailure } from "../reauth/codex.js"
 
 // verify() reads the wall clock, so fixtures are relative to it
@@ -28,6 +35,10 @@ const codexDoc = (over: { exp?: number; account_id?: string; refresh?: boolean }
     account_id: over.account_id ?? "acct_codex_1",
   },
 })
+/** `claude auth status` that gives nothing: no program is run by these tests. */
+const silent = async () => undefined
+const silentClaude = (read: () => Promise<unknown>) => createClaudeCodeReauthAdapter(read, silent)
+
 describe("login document parsers", () => {
   it("claude: access token expiry in ms, refresh token presence, no account id", () => {
     expect(parseClaudeCodeLogin(claudeDoc())).toMatchObject({ expiresAtMs: NOW + 48 * HOUR, hasRefreshToken: true })
@@ -45,12 +56,6 @@ describe("inspect", () => {
     unregisterReauthAdapter("codex")
   })
 
-  it("claude: an expired access token is expired, because nothing renews it for agentproto", async () => {
-    const a = createClaudeCodeReauthAdapter(async () => claudeDoc({ expiresAt: NOW - HOUR }))
-    const info = await a.inspect({ source: a.source })
-    expect(info).toMatchObject({ loggedIn: true, expiresAtMs: NOW - HOUR })
-    expect(info.selfRefreshing).toBeUndefined()
-  })
   it("codex: the workspace comes from the id token when the document has no account id", () => {
     const { account_id: _none, ...tokens } = codexDoc().tokens
     const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "ws_claim" } })).toString("base64url")
@@ -78,7 +83,7 @@ describe("inspect", () => {
     expect(boom.note).toMatch(/keychain locked/)
   })
   it("never returns a token", async () => {
-    const info = await createClaudeCodeReauthAdapter(async () => claudeDoc()).inspect({ source: "claude-code-oauth" })
+    const info = await createClaudeCodeReauthAdapter(async () => claudeDoc(), silent).inspect({ source: "claude-code-oauth" })
     expect(JSON.stringify(info)).not.toContain("sk-FAKE-claude-1")
     expect(JSON.stringify(info)).not.toContain("rt-FAKE-1")
   })
@@ -128,12 +133,12 @@ describe("verify", () => {
     expect(v.status).toBe("failed")
   })
   it("failed: a claude login that is still expired afterwards", async () => {
-    const v = await run(claudeDoc({ expiresAt: NOW - 2 * HOUR }), claudeDoc({ accessToken: "sk-FAKE-claude-2", expiresAt: NOW - HOUR }), createClaudeCodeReauthAdapter)
+    const v = await run(claudeDoc({ expiresAt: NOW - 2 * HOUR }), claudeDoc({ accessToken: "sk-FAKE-claude-2", expiresAt: NOW - HOUR, refreshToken: undefined }), silentClaude)
     expect(v.status).toBe("failed")
     expect(v.problems.join("\n")).toMatch(/already expired/)
   })
   it("claude carries no account id: says it could not check which account", async () => {
-    const v = await run(claudeDoc({ expiresAt: NOW - HOUR }), claudeDoc({ accessToken: "sk-FAKE-claude-2" }), createClaudeCodeReauthAdapter)
+    const v = await run(claudeDoc({ expiresAt: NOW - HOUR }), claudeDoc({ accessToken: "sk-FAKE-claude-2" }), silentClaude)
     expect(v.status).toBe("verified")
     expect(v.notChecked.join("\n")).toMatch(/which account was meant/)
   })
@@ -144,6 +149,109 @@ describe("verify", () => {
   })
 })
 
+
+describe("claude: what its own program adds", () => {
+  const target = { source: "claude-code-oauth" }
+  const status = (over: object = {}) =>
+    JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "someone@example.test", orgId: "org_1", loginExpiresAt: new Date(NOW + 72 * HOUR).toISOString(), ...over })
+
+  it("the account and the real end of the login, asked once per stored login", async () => {
+    let asked = 0
+    let token = "sk-FAKE-1"
+    const a = createClaudeCodeReauthAdapter(
+      async () => claudeDoc({ accessToken: token, expiresAt: NOW - HOUR }),
+      async () => (asked++, parseClaudeAuthStatus(status())),
+    )
+    const info = await a.inspect(target)
+    expect(info).toMatchObject({ loggedIn: true, id: "org_1", label: "someone@example.test", expiresAtMs: NOW + 72 * HOUR })
+    expect(info.selfRefreshing).toBeUndefined()
+    await a.inspect(target)
+    expect(asked).toBe(1)
+    token = "sk-FAKE-2"
+    await a.inspect(target)
+    expect(asked).toBe(2)
+  })
+
+  it("without that answer, an old access token is not an expired login: Claude Code renews it", async () => {
+    const info = await silentClaude(async () => claudeDoc({ expiresAt: NOW - HOUR })).inspect(target)
+    expect(info).toMatchObject({ loggedIn: true, selfRefreshing: true })
+  })
+
+  it("a stored login its program does not accept is no login", async () => {
+    const info = await createClaudeCodeReauthAdapter(async () => claudeDoc(), async () => parseClaudeAuthStatus('{"loggedIn":false}')).inspect(target)
+    expect(info).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/not logged in/) })
+  })
+
+  it("a stored login that cannot be read is not an absence; only a missing one is", async () => {
+    const home = mkdtempSync(join(tmpdir(), "reauth-claude-"))
+    vi.stubEnv("HOME", home)
+    // No keychain item, as far as this `security` knows.
+    writeFileSync(join(home, "security"), "#!/bin/sh\nexit 44\n", { mode: 0o755 })
+    vi.stubEnv("PATH", home)
+    try {
+      const real = createClaudeCodeReauthAdapter(undefined, silent)
+      const none = await real.inspect(target)
+      expect(none.loggedIn).toBe(false)
+      expect(none.occupied).toBeUndefined()
+      // A directory where the file should be: there, and not readable, for any user.
+      mkdirSync(join(home, ".claude", ".credentials.json"), { recursive: true })
+      expect(await real.inspect(target)).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/cannot be read/) })
+      registerReauthAdapter(real)
+      await expect(new LoginOperations({ spawn: () => { throw new Error("must not run") } }).start("claude")).rejects.toMatchObject({ code: "login_exists" })
+    } finally {
+      unregisterReauthAdapter(target.source)
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it("unreadable status output is ignored", () => {
+    for (const bad of ["", "not json", "{}", "null"]) expect(parseClaudeAuthStatus(bad)).toBeUndefined()
+    expect(parseClaudeAuthStatus(status({ loginExpiresAt: null }))).not.toHaveProperty("expiresAtMs")
+  })
+})
+
+describe("claude: signing in without a terminal", () => {
+  // Shape of `claude auth login` on plain pipes, with a fake link.
+  const PRINTED =
+    "Opening browser to sign in…\nIf the browser didn't open, visit:\n" +
+    "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=FAKE-STATE\nPaste code here if prompted > "
+
+  it("reads the link, whole, and says a code is expected", () => {
+    expect(readClaudeLoginPrompt(PRINTED)).toMatchObject({
+      url: "https://claude.ai/oauth/authorize?code=true&client_id=fake&state=FAKE-STATE",
+      expectsInput: true,
+    })
+    expect(readClaudeLoginPrompt("visit: https://claude.ai/oauth/auth")).toBeUndefined()
+  })
+
+  it("never relays a link to another site", () => {
+    for (const url of ["https://claude.ai.evil.test/x", "https://evil.test/claude.ai", "https://claude.ai@evil.test/x", "http://claude.ai/x"]) {
+      expect(readClaudeLoginPrompt(`visit:\n${url}\n`), url).toBeUndefined()
+    }
+  })
+
+  it("takes the code as shown, or the address of the page that shows it", () => {
+    expect(readClaudeLoginCode("FAKECODE1#FAKESTATE")).toBe("FAKECODE1#FAKESTATE")
+    expect(readClaudeLoginCode("https://platform.claude.com/oauth/code/callback?code=FAKECODE1&state=FAKESTATE")).toBe("FAKECODE1#FAKESTATE")
+    for (const bad of ["", "two words here", "FAKECODE1\nmore", "https://evil.test/?code=FAKECODE1", "https://claude.ai/login", "http://claude.ai/?code=FAKECODE1"]) {
+      expect(readClaudeLoginCode(bad), bad).toBeUndefined()
+    }
+  })
+
+  it("names a refused code and an unreachable provider", () => {
+    expect(readClaudeLoginFailure("Couldn't log in: That code wasn't accepted. It may be incomplete")).toMatchObject({ code: "code_refused" })
+    expect(readClaudeLoginFailure("getaddrinfo ENOTFOUND claude.ai")).toMatchObject({ code: "network" })
+    expect(readClaudeLoginFailure("something else")).toBeUndefined()
+  })
+
+  it("runs the official login command", () => {
+    expect(silentClaude(async () => undefined).headless!({ source: "claude-code-oauth" }, { loggedIn: false })).toMatchObject({
+      command: "claude",
+      args: ["auth", "login"],
+    })
+  })
+})
 
 describe("codex: a profile with its own login home", () => {
   const withHome = (dir: string) => ({

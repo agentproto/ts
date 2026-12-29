@@ -1,9 +1,10 @@
 /**
- * `agentproto auth connect <start|status|cancel>`: a login run by the daemon
+ * `agentproto auth connect <start|status|input|cancel>`: a login run by the daemon
  * and followed without a terminal. A thin client of the daemon's `/auth/logins`
  * routes, so a script, a page or a chat bot sees exactly the same steps.
  */
 
+import { createInterface } from "node:readline"
 import { setTimeout as sleep } from "node:timers/promises"
 import { parseArgs } from "node:util"
 import type { LoginOperationView } from "@agentproto/auth"
@@ -14,11 +15,13 @@ export const CONNECT_USAGE = `agentproto auth connect — log an account in thro
 Usage:
   agentproto auth connect start <profile|parent> [--codex-home <dir>] [--replace] [--wait] [--json]
   agentproto auth connect status [<id>] [--json]
+  agentproto auth connect input <id> [--json]     (reads the code on stdin)
   agentproto auth connect cancel <id> [--json]
 
 The daemon runs the provider's own login program on its machine. \`start\` returns
 at once; \`status\` shows the link and the code to enter from any device, then the
-outcome: succeeded, expired, cancelled or failed. No token is ever shown.
+outcome: succeeded, expired, cancelled or failed. When the provider's page gives a
+code to bring back (Claude), hand it over with \`input\`. No token is ever shown.
 
   --codex-home <dir>  (parent "codex" only) log in to this Codex directory, one
                       per ChatGPT workspace. Then point a profile at it with
@@ -43,6 +46,7 @@ export function describeLogin(login: LoginOperationView): string {
     if (login.prompt.userCode) lines.push(`  code: ${login.prompt.userCode}`)
     if (login.expiresAt) lines.push(`  valid until ${login.expiresAt}`)
     lines.push(`  ${login.prompt.instructions}`)
+    if (login.prompt.expectsInput) lines.push(`  then: agentproto auth connect input ${login.id}`)
   }
   if (login.error) lines.push(`  ${login.error.code}: ${login.error.message}`)
   if (login.result) {
@@ -55,6 +59,14 @@ export function describeLogin(login: LoginOperationView): string {
     for (const c of sideEffects) lines.push(`  side effect: ${c}`)
   }
   return `${lines.join("\n")}\n`
+}
+
+/** The code, on stdin so that it stays out of the shell history and the process list. */
+async function readCode(): Promise<string> {
+  if (process.stdin.isTTY) err("Paste the code the page shows, then Enter: ")
+  const lines = createInterface({ input: process.stdin, terminal: false })
+  for await (const line of lines) if (line.trim() !== "") return line.trim()
+  return ""
 }
 
 class DaemonRefusal extends Error {}
@@ -117,9 +129,15 @@ export async function runAuthConnect(args: readonly string[]): Promise<number> {
       else out(logins.length === 0 ? "No login in progress or recently finished.\n" : logins.map(describeLogin).join(""))
       return 0
     }
-    if (positionals.length !== 1 || arg === undefined) return usage("expected `start <profile|parent>`, `status [<id>]` or `cancel <id>`.")
+    if (positionals.length !== 1 || arg === undefined) return usage("expected `start <profile|parent>`, `status [<id>]`, `input <id>` or `cancel <id>`.")
     if (verb === "status") {
       show(await login("GET", `/${encodeURIComponent(arg)}`))
+      return 0
+    }
+    if (verb === "input") {
+      const text = await readCode()
+      if (text === "") return usage("no code on stdin.")
+      show(await login("POST", `/${encodeURIComponent(arg)}/input`, { text }))
       return 0
     }
     if (verb === "cancel") {
