@@ -10,6 +10,9 @@ export interface ProviderCredentialGuards {
   refuseToken(): boolean
   /** Token gate plus origin guard and a JSON content-type precondition. */
   refuseWrite(label: string): boolean
+  /** The request carries the per-boot token itself, not an allowed `Origin` or
+   *  another stand-in `refuseToken` takes. */
+  presentsDaemonToken(): boolean
   /** The call comes from a session of this daemon, not from the operator. */
   isSessionPrincipal(): boolean
 }

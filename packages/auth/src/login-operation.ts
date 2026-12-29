@@ -18,8 +18,10 @@
 
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
+import { realpathSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { stripVTControlCharacters } from "node:util"
+import { resolveCodexHome } from "./codex-login.js"
 import { getAuthProfile } from "./profile-store.js"
 import {
   findReauthAdapter,
@@ -128,8 +130,16 @@ interface Operation {
   timer?: NodeJS.Timeout
 }
 
-/** Two operations on the same key would write the same stored login. */
-const locationKey = (t: ReauthTarget) => `${t.source}\u0000${codexHomeOf(t) ?? ""}`
+/** Two operations on the same key would write the same stored login, however its directory is spelled. */
+function locationKey(t: ReauthTarget): string {
+  if (t.source !== "codex") return t.source
+  const home = resolveCodexHome(codexHomeOf(t))
+  try {
+    return `codex\u0000${realpathSync(home)}`
+  } catch {
+    return `codex\u0000${home}` // not created yet
+  }
+}
 const codexHomeOf = (t: ReauthTarget) => (t.profile ? t.profile.codexHome : t.codexHome)
 
 /**
@@ -162,12 +172,19 @@ export async function resolveReauthTarget(
         : `a Codex home only applies to the "codex" parent, not to "${adapter.source}".`,
     )
   }
+  let codexHome: string | undefined
+  try {
+    if (opts.codexHome !== undefined) codexHome = resolveCodexHome(opts.codexHome)
+    else if (profile?.codexHome !== undefined) resolveCodexHome(profile.codexHome)
+  } catch (err) {
+    throw new LoginOperationError("invalid_target", (err as Error).message)
+  }
   return {
     adapter,
     target: {
       source: adapter.source,
       ...(profile ? { profile } : {}),
-      ...(opts.codexHome !== undefined ? { codexHome: opts.codexHome } : {}),
+      ...(codexHome !== undefined ? { codexHome } : {}),
     },
   }
 }

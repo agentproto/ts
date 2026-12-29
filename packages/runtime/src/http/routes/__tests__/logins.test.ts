@@ -19,7 +19,7 @@ let base: string
 let home: string
 let prevHome: string | undefined
 let loggedIn: boolean
-let guard: { token: boolean; session: boolean }
+let guard: { token: boolean; session: boolean; bearer?: boolean }
 let print: (text: string) => void
 
 beforeEach(async () => {
@@ -50,7 +50,7 @@ beforeEach(async () => {
       res.writeHead(401).end("{}")
       return true
     }
-    const guards: ProviderCredentialGuards = { refuseToken: refuse, refuseWrite: refuse, isSessionPrincipal: () => guard.session }
+    const guards: ProviderCredentialGuards = { refuseToken: refuse, refuseWrite: refuse, presentsDaemonToken: () => guard.bearer !== false, isSessionPrincipal: () => guard.session }
     void handleLoginRoutes(req, res, req.url!, guards, operations).then(handled => {
       if (!handled) res.writeHead(404).end("{}")
     })
@@ -84,7 +84,7 @@ describe("/auth/logins", () => {
 
   it("reads and writes both need the credential, and a session is refused either way", async () => {
     const { id } = await login(await post({ target: "codex" }))
-    for (const [state, status] of [[{ token: false, session: false }, 401], [{ token: true, session: true }, 403]] as const) {
+    for (const [state, status] of [[{ token: false, session: false }, 401], [{ token: true, session: false, bearer: false }, 401], [{ token: true, session: true }, 403]] as const) {
       guard = state
       expect((await fetch(base)).status).toBe(status)
       expect((await fetch(`${base}/${id}`)).status).toBe(status)

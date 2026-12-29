@@ -4139,10 +4139,10 @@ export async function startHttpServer(
           await handleProviderCredentialRoutes(req, res, path, {
             refuseToken: () => {
               const gate = checkSessionsToken(req)
-              if (gate === "ok") return false
-              rejectUnauthorizedSession(req, res, gate)
-              return true
+              if (gate !== "ok") rejectUnauthorizedSession(req, res, gate)
+              return gate !== "ok"
             },
+            presentsDaemonToken: () => (opts.token ? presentsPerBootToken(req) : isLoopback(req) && req.headers.origin === undefined),
             refuseWrite: label => refuseUnlessAuthorizedWrite(req, res, label),
             isSessionPrincipal: () => isSessionPrincipal(req),
           })

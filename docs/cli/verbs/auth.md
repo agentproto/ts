@@ -314,7 +314,8 @@ for Codex; other sources answer `headless_unsupported`.
 - The code is shown while it is useful, kept in memory only, and never logged.
   The provider's program does not receive the daemon's provider keys.
 
-Over HTTP, with the daemon token:
+Over HTTP, with the daemon token itself, reads included. An allowed browser
+`Origin` is not enough here, unlike on other routes:
 
 | Route | Body | Answer |
 |---|---|---|

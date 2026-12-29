@@ -51,6 +51,12 @@ describe("inspect", () => {
     expect(info).toMatchObject({ loggedIn: true, expiresAtMs: NOW - HOUR })
     expect(info.selfRefreshing).toBeUndefined()
   })
+  it("codex: the workspace comes from the id token when the document has no account id", () => {
+    const { account_id: _none, ...tokens } = codexDoc().tokens
+    const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "ws_claim" } })).toString("base64url")
+    expect(parseCodexLogin({ tokens: { ...tokens, id_token: `h.${claims}.s` } }).accountId).toBe("ws_claim")
+  })
+
   it("codex: a refresh token makes the state unknown, with the expiry still shown", async () => {
     const a = createCodexReauthAdapter(async () => codexDoc({ exp: NOW - HOUR }))
     registerReauthAdapter(a)

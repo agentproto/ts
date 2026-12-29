@@ -124,6 +124,29 @@ describe("POST /auth/profiles and sibling writes", () => {
   })
 })
 
+describe("/auth/logins", () => {
+  it("an allowed local Origin does not replace the daemon token, for reads and writes", async () => {
+    await withServer(async (base) => {
+      const origin = "http://localhost:5173"
+      const calls: Array<[string, string]> = [
+        ["GET", "/auth/logins"],
+        ["GET", "/auth/logins/login_x"],
+        ["POST", "/auth/logins"],
+        ["DELETE", "/auth/logins/login_x"],
+      ]
+      for (const [method, path] of calls) {
+        const send = (headers: Record<string, string>) =>
+          fetch(`${base}${path}`, { method, headers: { ...json, ...headers }, ...(method === "POST" ? { body: "{}" } : {}) })
+        const refused = await send({ origin })
+        expect(refused.status, `${method} ${path}`).toBe(401)
+        expect(((await refused.json()) as { error: string }).error).toBe("daemon_token_required")
+        expect((await send({})).status).toBe(401)
+        expect((await send({ origin, authorization: `Bearer ${TOKEN}` })).status, `${method} ${path}`).not.toBe(401)
+      }
+    })
+  })
+})
+
 describe("POST/DELETE /apps/:appId/apply", () => {
   it("POST without a token is refused with 401 and installs nothing", async () => {
     await withServer(async (base, installCalls) => {

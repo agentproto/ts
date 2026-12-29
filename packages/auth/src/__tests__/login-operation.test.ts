@@ -4,7 +4,7 @@
  * the last block runs small node scripts to exercise the real process handling.
  */
 
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -178,6 +178,24 @@ describe("what start refuses", () => {
     expect(a.status).toBe("fulfilled")
     expect(b).toMatchObject({ status: "rejected", reason: { code: "login_in_progress" } })
     await expect(ops.start("codex", { codexHome: join(home, "other") })).resolves.toMatchObject({ codexHome: join(home, "other") })
+  })
+
+  it("the same directory spelled another way is the same place", async () => {
+    mkdirSync(join(home, "work"))
+    symlinkSync(join(home, "work"), join(home, "link"))
+    vi.stubEnv("CODEX_HOME", "")
+    await expect(ops.start("codex", { codexHome: join(home, "work") })).resolves.toMatchObject({ state: "starting" })
+    for (const codexHome of ["~/work", `${home}/x/../work/`, join(home, "link")]) {
+      await expect(ops.start("codex", { codexHome })).rejects.toMatchObject({ code: "login_in_progress" })
+    }
+    await ops.start("codex")
+    await expect(ops.start("codex", { codexHome: "~/.codex" })).rejects.toMatchObject({ code: "login_in_progress" })
+    vi.unstubAllEnvs()
+  })
+
+  it("a relative Codex home is refused before anything runs", async () => {
+    await expect(ops.start("codex", { codexHome: "work" })).rejects.toMatchObject({ code: "invalid_target" })
+    expect(children).toHaveLength(0)
   })
 
   it("a cancelled login still blocks its place until its program is gone", async () => {

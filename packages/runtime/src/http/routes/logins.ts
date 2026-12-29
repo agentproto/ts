@@ -29,10 +29,11 @@ const STATUS: Readonly<Record<LoginOperationErrorCode, number>> = {
  *   DELETE /auth/logins/:id    → { login }  (stop waiting)
  *
  * `target` is an auth profile id or a parent (`codex`, …). `login.prompt` holds
- * the link and one-time code while the person has to act, so reads take the
- * token too, and every response is `no-store`. Reserved to the operator: a
- * session that could start a login could make this machine work on an account
- * the operator did not choose.
+ * the link and one-time code while the person has to act: whoever reads or
+ * starts one could have this machine work on an account the operator did not
+ * choose. So every call, reads included, needs the daemon token itself (an
+ * allowed browser `Origin` is not enough: any local dev server has one),
+ * sessions are refused, and every response is `no-store`.
  */
 export async function handleLoginRoutes(
   req: IncomingMessage,
@@ -51,6 +52,9 @@ export async function handleLoginRoutes(
   }
 
   if (req.method === "GET" ? guards.refuseToken() : guards.refuseWrite("/auth/logins")) return true
+  if (!guards.presentsDaemonToken()) {
+    return json(401, { error: "daemon_token_required", message: "logins need the daemon token itself; an allowed browser origin is not enough" })
+  }
   if (guards.isSessionPrincipal()) {
     return json(403, { error: "operator_only", message: "logins are reserved to the operator; this call came from a session" })
   }

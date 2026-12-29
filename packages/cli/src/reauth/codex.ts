@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import {
   codexAuthFilePath,
+  parseCodexLoginDocument,
   resolveCodexHome,
   type LoginFailure,
   type LoginPrompt,
@@ -19,10 +20,12 @@ export function parseCodexLogin(raw: unknown): LoginDocument {
   const tokens = asRecord(asRecord(parseJsonDocument(raw)).tokens)
   if (typeof tokens.access_token !== "string" || tokens.access_token === "") throw new Error("no tokens.access_token")
   const expiresAtMs = jwtExpiryMs(tokens.access_token)
+  // The same reading as the workspace-pin check at spawn, so both agree on which workspace this is.
+  const accountId = parseCodexLoginDocument(typeof raw === "string" ? raw : JSON.stringify(raw))?.accountId
   return {
     secret: tokens.access_token,
     ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
-    ...(typeof tokens.account_id === "string" && tokens.account_id !== "" ? { accountId: tokens.account_id } : {}),
+    ...(accountId !== undefined ? { accountId } : {}),
     hasRefreshToken: typeof tokens.refresh_token === "string" && tokens.refresh_token !== "",
   }
 }
