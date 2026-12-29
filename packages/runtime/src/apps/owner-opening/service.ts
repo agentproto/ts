@@ -18,11 +18,16 @@ import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
 import { verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
 import { DurableProofBindings } from "./proof-bindings.js"
 import { readOwnerOpeningFromConfig, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
-import { newSecret, ProofBindings, RateLimiter, SecretTable, WindowCounter, type Grant } from "./stores.js"
+import { mintAppLinkSessionToken } from "../link-token.js"
+import { newSecret, sha256hex, ProofBindings, RateLimiter, SecretTable, WindowCounter, type Grant } from "./stores.js"
 
 export { OWNER_KEY_HEADER } from "./header.js"
 export const CODE_TTL_MS = 60_000
 export const KEY_TTL_MS = 12 * 60 * 60_000
+/** The one app whose key may be traded for a session link (fixed here: nothing a caller sends names it). */
+export const SESSION_LINK_APP_ID = "@agentproto/session-chat"
+/** A session link token lasts this long (the same default as the link a chat message carries), and never past its key. */
+export const SESSION_LINK_TTL_MS = 30 * 60_000
 const CODE_PREFIX = "aoc_"
 const KEY_PREFIX = "aok_"
 
@@ -31,7 +36,7 @@ export type AccessRefusal = "switch_off" | "not_listed" | "app_unknown" | "app_c
 
 export interface OwnerAuditEntry {
   ok: boolean
-  /** `page`, `exchange`, `key`, `call`. */
+  /** `page`, `exchange`, `key`, `call`, `session_link`. */
   route: string
   appId?: string
   telegramUserId?: string
@@ -74,9 +79,13 @@ export interface OwnerOpeningDeps {
   /** Durable binding state shared by daemons with the same home. Ephemeral runtimes omit it. */
   proofBindingsPath?: string
   /** Per minute: the POSTs per client (default 20), and the refused POSTs overall (default 3000), a cost guard that never turns a valid request away. */
-  postLimits?: { perClient: number; refusedOverall: number }
+  postLimits?: { perClient: number; refusedOverall: number; sessionLinkPerClient?: number }
   /** Calls running at once per key (default 8). */
   callSlotsPerKey?: number
+  /** The session records, to tell an agent session from a terminal, a command, a browser or an external client. Without it no session link is issued. */
+  sessions?: { get(id: string): { kind?: string } | undefined }
+  /** Where the link-session signing key lives (default: the daemon's own); the same path the gate verifies with. */
+  linkKeyPath?: string
 }
 
 export type ExchangeResult =
@@ -86,6 +95,10 @@ export type ExchangeResult =
 export type RedeemResult =
   | { ok: true; key: string; expiresAtMs: number; appId: string }
   | { ok: false; error: "code_invalid" | "access_withdrawn" }
+
+export type SessionLinkResult =
+  | { ok: true; token: string; exp: number; sessionId: string }
+  | { ok: false; status: 401 | 403 | 404 | 429 | 503; error: string }
 
 export type KeyCheck =
   | { ok: true; appId: string; telegramUserId: string }
@@ -108,6 +121,15 @@ export interface OwnerOpening {
   keyLive(key: string, appId: string): boolean
   /** The full per-call check: the key, then everything that can withdraw access, read afresh. */
   checkKey(key: string, appId: string): Promise<KeyCheck>
+  /**
+   * Trades a live key of the session app for a link-session token about one agent session, bound to that key (AIP-53, owner opening, session link).
+   * The token is the one a chat message's link yields (same claims, same tool scope, same reads); what is added is the tie to the key.
+   */
+  issueSessionLink(key: string, appId: string, sessionId: unknown, ip: string | undefined): Promise<SessionLinkResult>
+  /** Synchronous: does the key a bound token names (the sha256 of the key) still live with its access allowed? Re-read in the background at most every 5 s. */
+  linkRefLive(ref: string): boolean
+  /** Re-reads the access of the key a bound token names, now, and drops the key when it is withdrawn. */
+  linkRefSettle(ref: string): Promise<void>
   /** The same withdrawal checks for ANOTHER app the key's holder reaches through `ui.crossApp`: switch, listed id, installed, not closed by the owner, `access.remote`, not isolated. */
   checkTargetApp(telegramUserId: string, appId: string): Promise<{ ok: true; appId: string } | { ok: false }>
   audit: OwnerAuditLogger
@@ -119,6 +141,8 @@ export interface OwnerOpening {
   /** Charges one refused POST to the overall budget; false once it is spent (the route then answers 429 for refusals only). */
   chargeRefusal(): boolean
   postLimiter: RateLimiter
+  /** The per-client count of the session link route alone: opening sessions never uses up the openings' budget. */
+  sessionLinkClientLimiter: RateLimiter
   pageLimiter: RateLimiter
   now(): number
 }
@@ -166,7 +190,11 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const launcherGrants = new SecretTable<LauncherGrant>(512)
   const ownerLaunches = new RateLimiter(20)
   const keys = new SecretTable<Grant & { launcher?: LauncherGrant }>(1024)
+  const sessionLinkLimiter = new RateLimiter(30)
+  /** The last verdict of the withdrawal checks for each key, by its hash: a bound token is judged on it, and it is refreshed in the background. */
+  const verdicts = new Map<string, { at: number; busy: boolean }>()
   const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20)
+  const sessionLinkClientLimiter = new RateLimiter(deps.postLimits?.sessionLinkPerClient ?? 60)
   const pageLimiter = new RateLimiter(120)
   const running = new Map<string, number>()
   const maxRunning = deps.callSlotsPerKey ?? 8
@@ -267,6 +295,24 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     return { ok: true, key, expiresAtMs, appId: verdict.appId }
   }
 
+  /** Re-reads the access of one key, by its hash; a key whose access is withdrawn (or whose setting cannot be read) is dropped with every token bound to it. */
+  async function revalidate(ref: string): Promise<void> {
+    const grant = keys.getByHash(ref, now())
+    if (grant === undefined) {
+      verdicts.delete(ref)
+      return
+    }
+    const prior = verdicts.get(ref)
+    verdicts.set(ref, { at: prior?.at ?? now(), busy: true })
+    const setting = await readSetting()
+    const verdict = grant.launcher ? launcherAccess(setting, grant.launcher, grant.appId) : evaluate(setting, grant.telegramUserId, grant.appId)
+    if (verdict?.ok) verdicts.set(ref, { at: now(), busy: false })
+    else {
+      keys.dropByHash(ref)
+      verdicts.delete(ref)
+    }
+  }
+
   const sameAppAs = (granted: string, routeApp: string): boolean => {
     const resolved = resolveInstalledAppId(deps.registry, routeApp)
     return resolved !== undefined ? isSameApp(granted, resolved) : isSameApp(granted, routeApp)
@@ -349,6 +395,54 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       if (!verdict?.ok) return { ok: false, status: 403, error: "owner_access_withdrawn" }
       return { ok: true, appId: verdict.appId, telegramUserId: grant.telegramUserId }
     },
+    async issueSessionLink(key, appIdIn, sessionId, ip) {
+      const route = "session_link"
+      const refuse = (status: 401 | 403 | 404 | 429 | 503, error: string, telegramUserId?: string): SessionLinkResult => {
+        audit({ ok: false, route, appId: SESSION_LINK_APP_ID, reason: error, ...(telegramUserId ? { telegramUserId } : {}), ...(ip ? { ip } : {}) })
+        return { ok: false, status, error }
+      }
+      const grant = keys.get(key, now())
+      if (grant === undefined) return refuse(401, "owner_key_expired")
+      // Only the key of the session app: any other app's key is refused, before anything else is read.
+      if (!isSameApp(grant.appId, SESSION_LINK_APP_ID) || !sameAppAs(grant.appId, appIdIn)) return refuse(403, "owner_key_wrong_app", grant.telegramUserId)
+      const checked = await this.checkKey(key, appIdIn)
+      if (!checked.ok) return refuse(checked.status, checked.error, grant.telegramUserId)
+      if (!sessionLinkLimiter.take(checked.telegramUserId, now())) return refuse(429, "rate_limited", checked.telegramUserId)
+      if (deps.sessions === undefined) return refuse(503, "session_link_unavailable", checked.telegramUserId)
+      // An exact id of an agent session: no name, no terminal, command, browser or external client.
+      const record = typeof sessionId === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(sessionId) ? deps.sessions.get(sessionId) : undefined
+      if (record === undefined || record.kind !== "agent-cli") return refuse(404, "session_not_found", checked.telegramUserId)
+      const t = now()
+      const keyExpires = keys.get(key, t)?.expiresAtMs ?? t
+      const ttlMs = Math.min(SESSION_LINK_TTL_MS, keyExpires - t)
+      if (ttlMs <= 1000) return refuse(401, "owner_key_expired", checked.telegramUserId)
+      const { token, exp } = mintAppLinkSessionToken({
+        appId: SESSION_LINK_APP_ID,
+        claims: { sessionId: sessionId as string, telegramUserId: checked.telegramUserId, ownerKeyRef: sha256hex(key), ...(ip ? { authIp: ip } : {}) },
+        ttlMs,
+        ...(deps.linkKeyPath ? { keyPath: deps.linkKeyPath } : {}),
+      })
+      for (const ref of verdicts.keys()) if (keys.getByHash(ref, t) === undefined) verdicts.delete(ref)
+      verdicts.set(sha256hex(key), { at: t, busy: false })
+      audit({ ok: true, route, appId: SESSION_LINK_APP_ID, telegramUserId: checked.telegramUserId, reason: `session=${sessionId}`, ...(ip ? { ip } : {}) })
+      return { ok: true, token, exp, sessionId: sessionId as string }
+    },
+    linkRefLive(ref) {
+      const t = now()
+      if (keys.getByHash(ref, t) === undefined) {
+        verdicts.delete(ref)
+        return false
+      }
+      const v = verdicts.get(ref)
+      // No verdict for a key that lives: refused now (fail closed), re-read for the next call.
+      if (v === undefined) {
+        void revalidate(ref)
+        return false
+      }
+      if (!v.busy && t - v.at >= 5000) void revalidate(ref)
+      return true
+    },
+    linkRefSettle: revalidate,
     async checkTargetApp(telegramUserId, appId) {
       const verdict = evaluate(await readSetting(), telegramUserId, appId)
       return verdict.ok ? { ok: true, appId: verdict.appId } : { ok: false }
@@ -356,6 +450,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     audit,
     chargeRefusal: () => refusals.charge(now()),
     postLimiter,
+    sessionLinkClientLimiter,
     pageLimiter,
     now,
   }

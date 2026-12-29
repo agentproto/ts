@@ -407,6 +407,10 @@ export const STANDALONE_REST_BRIDGE_SCRIPT = `<script>
       window.McpApp.displayMode = displayMode;
       return operatorSession.then(function (authenticated) { return {
         operatorSession: authenticated,
+        // Only on a page opened by the owner from a chat: the link-session token of one agent session (see owner-opening/bridge-script.ts).
+        openSession: function (sessionId) {
+          return OW ? OW.session(String(sessionId)) : Promise.reject(new Error("openSession: not an owner opening"));
+        },
         callTool: function (name, args) {
           if (OW) return OW.call(toolTarget, name, args);
           return fetch(operatorToken ? operatorTarget : toolTarget, {

@@ -79,6 +79,22 @@ export class SecretTable<T extends Grant = Grant> {
     return g
   }
 
+  /** The grant by the sha256 of its secret (what a bound token carries instead of the secret), still valid, or undefined. */
+  getByHash(hash: string, nowMs: number): T | undefined {
+    const g = this.byHash.get(hash)
+    if (g === undefined) return undefined
+    if (g.expiresAtMs <= nowMs) {
+      this.byHash.delete(hash)
+      return undefined
+    }
+    return g
+  }
+
+  /** Forgets the grant by the sha256 of its secret. */
+  dropByHash(hash: string): void {
+    this.byHash.delete(hash)
+  }
+
   /** Takes the grant out (single use), valid or not. */
   take(secret: string, nowMs: number): T | undefined {
     const hash = sha256hex(secret)

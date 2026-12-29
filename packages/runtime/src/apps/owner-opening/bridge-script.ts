@@ -179,7 +179,33 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
         if (active < 6) go(); else queue.push(go);
       });
     }
-    return { call: call, open: chatWindow(facts) };
+    // The link-session token of ONE agent session, traded for the key held here (the key itself is never handed to the page). The page calls it
+    // again before the token ends. Answers { token, exp, sessionId }, or rejects with the host's code (for instance "session_not_found").
+    var sessionUrl = null;
+    try { var su = new URL(toolTarget, location.href); if (su.origin === location.origin && /tool-call$/.test(su.pathname)) { su.pathname = su.pathname.replace(/tool-call$/, "open/telegram/session-link"); su.search = ""; sessionUrl = su.href; } } catch (e) {}
+    function session(id) {
+      if (!sessionUrl) return Promise.reject(fail("bad_target"));
+      return ready.then(function () {
+        if (key === null) throw fail(failure);
+        var h = { "content-type": "application/json" };
+        h[${JSON.stringify(OWNER_KEY_HEADER)}] = key;
+        return timed(15000, function (signal) {
+          return fetch(sessionUrl, { method: "POST", headers: h, redirect: "error", cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer", body: JSON.stringify({ sessionId: id }), signal: signal })
+            .then(function (res) { return res.json().then(function (b) { return { res: res, b: b }; }, function () { return { res: res, b: null }; }); });
+        });
+      }).then(function (o) {
+        var b = o.b;
+        if (o.res.ok && b && typeof b.token === "string") return { token: b.token, exp: b.exp, sessionId: b.sessionId };
+        var slug = b && typeof b.error === "string" ? b.error : "http_" + o.res.status;
+        var kind = kindOf(slug, o.res.status);
+        if (kind === "reopen" || kind === "withdrawn" || kind === "busy" || kind === "down") ownerNotice(kind, Date.now());
+        throw fail(slug, b && (b.message || b.error), o.res.status);
+      }, function (e) {
+        if (e && e.code) throw e;
+        throw fail("host_unreachable", "session link failed: host unreachable");
+      });
+    }
+    return { call: call, session: session, open: chatWindow(facts) };
   }
 
   // The chat window: its native interface only, no remote script.

@@ -45,7 +45,7 @@
  * a production caller never passes one.
  */
 
-import type { IncomingMessage } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import { verifyAppLinkSessionToken, extractAppLinkBearer } from "./link-token.js"
 import { isSameApp } from "@agentproto/apps"
 import { resolvePublicBase } from "../public-origins.js"
@@ -60,6 +60,89 @@ export interface AppLinkSessionAuth {
   claims: Record<string, string>
 }
 
+/**
+ * A session token issued through the owner opening carries `ownerKeyRef` (the sha256 of the owner key that issued it). It is honoured only
+ * while a host that registered a check says that key still lives and its access is still allowed; with no host that knows the reference
+ * (for instance after a restart, which forgets every key) it is refused. Synchronous: the gates cannot wait.
+ */
+export interface OwnerKeyRefCheck {
+  /** Synchronous: the key still lives (its access re-read in the background at most every 5 s). */
+  live(ref: string): boolean
+  /** Re-reads the access now and waits for the answer; `live` then reflects it. */
+  settle(ref: string): Promise<void>
+}
+/** One check per signing-key path (a server): a new server on the same path replaces the old one, and a token is only ever judged by the server whose key signed it. */
+const ownerKeyRefChecks = new Map<string, OwnerKeyRefCheck>()
+const checkKeyOf = (keyPath: string | undefined): string => keyPath ?? ""
+export function registerOwnerKeyRefCheck(keyPath: string | undefined, check: OwnerKeyRefCheck): () => void {
+  const k = checkKeyOf(keyPath)
+  ownerKeyRefChecks.set(k, check)
+  return () => {
+    if (ownerKeyRefChecks.get(k) === check) ownerKeyRefChecks.delete(k)
+  }
+}
+const ownerKeyRefLive = (ref: string, keyPath: string | undefined): boolean => ownerKeyRefChecks.get(checkKeyOf(keyPath))?.live(ref) === true
+
+/** Before a call is judged: a token bound to an owner key has that key's access re-read now, so a withdrawal refuses the very next call. A token with no binding costs nothing. */
+export async function settleOwnerBoundToken(req: IncomingMessage, keyPath?: string): Promise<void> {
+  const token = extractAppLinkBearer(req)
+  if (!token) return
+  const verified = verifyAppLinkSessionToken(token, keyPath)
+  const ref = verified.ok ? verified.payload.claims.ownerKeyRef : undefined
+  if (ref === undefined) return
+  await ownerKeyRefChecks.get(checkKeyOf(keyPath))?.settle(ref)
+}
+
+/**
+ * A read of one session made with a token bound to an owner key (`ownerKeyRef`): the key's access is re-read and awaited BEFORE the read is served,
+ * so a withdrawal that happened while the connection was idle refuses this very read (401), whatever the age of the last check. A long read (the
+ * event stream, the live view, the screencast) is then watched until it ends. True when the request was answered here; a token with no binding
+ * costs nothing.
+ */
+export async function guardBoundSessionRead(req: IncomingMessage, res: ServerResponse, path: string, keyPath?: string): Promise<boolean> {
+  const token = extractAppLinkBearer(req)
+  if (!token) return false
+  const verified = verifyAppLinkSessionToken(token, keyPath)
+  if (!verified.ok || verified.payload.claims.ownerKeyRef === undefined) return false
+  await settleOwnerBoundToken(req, keyPath)
+  if (!appLinkSessionStillValid(req, keyPath)) {
+    res.writeHead(401, { "content-type": "application/json" })
+    res.end(JSON.stringify({ ok: false, error: "owner_key_expired" }))
+    return true
+  }
+  if (req.method === "GET" && /\/(events\/stream|live\.mjpeg|screencast\.mjpg)$/.test(path)) watchBoundStream(req, res, keyPath)
+  return false
+}
+
+/**
+ * Ends a long-lived response (a stream) opened with a link-session token once the token is no longer good: expired, or its owner key withdrawn or
+ * gone. Every `intervalMs` the key's access is re-read and awaited (`settleOwnerBoundToken`), then the token is judged, so a withdrawal ends the
+ * stream within one interval. Stops with the response.
+ */
+export function watchBoundStream(req: IncomingMessage, res: ServerResponse, keyPath?: string, intervalMs = 10_000): void {
+  let busy = false
+  const watch = setInterval(() => {
+    if (busy) return
+    busy = true
+    void settleOwnerBoundToken(req, keyPath)
+      .catch(() => undefined)
+      .then(() => {
+        if (appLinkSessionStillValid(req, keyPath)) return
+        clearInterval(watch)
+        try {
+          res.end()
+        } catch {
+          // already closed
+        }
+      })
+      .finally(() => {
+        busy = false
+      })
+  }, intervalMs)
+  watch.unref?.()
+  res.once("close", () => clearInterval(watch))
+}
+
 function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): AppLinkSessionAuth | undefined {
   const token = extractAppLinkBearer(req)
   if (!token) return undefined
@@ -67,13 +150,19 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): 
   if (!verified.ok) return undefined
   const { appId, claims } = verified.payload
   const sessionId = claims.sessionId
-  const { authIp: _authIp, authUaHash: _authUaHash, ...scopeClaims } = claims
+  if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef, keyPath)) return undefined
+  const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef: _ownerKeyRef, ...scopeClaims } = claims
   return {
     appId,
     ...(sessionId ? { sessionId } : {}),
     claims: scopeClaims,
     ...(claims.telegramUserId ? { telegramUserId: claims.telegramUserId } : {}),
   }
+}
+
+/** True when the request still presents a valid link-session token, read again now: for a stream that was admitted earlier and must end when the token expires or the key that issued it is withdrawn. */
+export function appLinkSessionStillValid(req: IncomingMessage, keyPath?: string): boolean {
+  return resolveSessionAuth(req, keyPath) !== undefined
 }
 
 /** Whether the request presents a valid link-session token at all, on any

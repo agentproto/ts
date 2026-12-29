@@ -22,6 +22,18 @@ On `app_data_*` and `app_state_*` the app id of the route is forced. A value nam
 
 Every closed call answers `403 {"error":"host_only"}`, with no detail that could name another app. The reason is written to the audit line.
 
+## One exception: a link for one agent session
+
+The closed set says the owner's key never sends a message, interrupts a session or answers a permission. One route deliberately steps around that, and only that route: `POST /apps/@agentproto/session-chat/open/telegram/session-link` with `{ "sessionId": "<id>" }`, the key in its own header. It trades the key of the session app (never another app's) for the same link-session token that the link a chat message carries yields: the same claims, the same `ui.toolScope`, the same reads of that one session, nothing more. The key itself opens no tool it did not open before.
+
+What the route adds, each with a test:
+
+- the app is fixed in the host (the key of any other app is refused with 403, no token); the body is read for `sessionId` only, and the app, the account and the duration come from the host;
+- the session is an agent session named by its exact id (a terminal, a command, a browser, an external client, a name or an unknown id is refused alike);
+- the token is bound to the key that issued it: on every use the key must still live and its access still be allowed (account, bot, app switch, `allowedApps`, `closedApps`). A withdrawal is re-read before a tool call, within 5 s for a read, and within 10 s every long-lived read opened with the token (the event stream, the live view, the screencast) is closed, the access being re-read and awaited at each check. A host restart forgets every key, so every token bound to one stops working;
+- it lasts 30 minutes, or what is left of the key if that is less. The page asks again before it ends (the bridge's `openSession(sessionId)` returns the token without exposing the key);
+- one audit line per issue and per refusal, with the real address of the client (never the key or the token), and a limit per account, apart from the limit on openings.
+
 ## Another app, through `ui.crossApp`
 
 With the key, a call to another app's tool (`?crossApp=<target>`) is open only if: the key's app declares the tool in `ui.crossApp`; the target exposes it with `access: read` and its TOOL.md agrees (the stricter wins); it is outside the closed set and the target's `ui.remote.close`; and the target is installed, not closed by the owner, not isolated and not `access.remote: false`. A write is refused. Link and device tokens keep being refused there.

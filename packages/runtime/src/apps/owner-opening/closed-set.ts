@@ -7,6 +7,11 @@
  * `ui.remote.open` say. It is closed by NAME even for a tool of an app that bears the same name: a deliberate, stricter choice than the spec asks
  * for (the spec says the name decides nothing for an app tool), so the names of the host's own tools are not the apps' to reuse.
  *
+ * One deliberate exception to "no sending, no permissions": `POST /apps/@agentproto/session-chat/open/telegram/session-link` trades the key of the
+ * session app for the link-session token of one agent session, bound to that key (`service.ts`, `issueSessionLink`). It is not a tool call and
+ * it opens nothing in this file: what the token may do is the app's `ui.toolScope`, exactly as for the link a chat message carries. See
+ * `docs/reference/owner-opening-tools.md`, "One exception".
+ *
  * The open list is explicit: a host read is open only if it is in `OPEN_HOST_READS` (and the app lists it in its own `ui.tools`). A host tool
  * in neither list is closed too. Each open read was opened after reading the code that builds its output (see the table in the pull request):
  * no field carries a credential, a token, an env value, a signed or tokenised link, or a host file read by a path the caller chooses, and each
