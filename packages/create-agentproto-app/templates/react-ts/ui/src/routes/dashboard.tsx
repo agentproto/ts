@@ -1,15 +1,14 @@
 import { useState } from "react"
 import { useMcpConnection, useMcpTool, useMcpToolMutation } from "@agentproto/sdk/client/react"
 
-interface AppStatus {
-  running: boolean
-  appId: string
-}
-
 interface AppRunResult {
   appRunId: string
   sessions?: { sessionId: string }[]
   errors?: unknown
+}
+
+interface RunStatus {
+  sessions?: { activity?: { state?: string } }[]
 }
 
 interface AgentOutput {
@@ -29,7 +28,6 @@ function unwrap<T>(answer: unknown): T | undefined {
 
 export function DashboardRoute() {
   const connection = useMcpConnection()
-  const status = useMcpTool<AppStatus>("app_status", { appId: "__APP_ID__" })
   const [prompt, setPrompt] = useState("Say hello in one short sentence.")
 
   // The agent is whichever coding agent is installed and signed in on this
@@ -37,10 +35,18 @@ export function DashboardRoute() {
   const run = useMcpToolMutation<unknown, Record<string, unknown>>("app_run")
   const started = unwrap<AppRunResult>(run.data)
   const sessionId = started?.sessions?.[0]?.sessionId
+  // `app_status` says when the work is over; both polls stop then.
+  const runStatus = useMcpTool<unknown>(
+    "app_status",
+    { appRunId: started?.appRunId },
+    { enabled: started?.appRunId !== undefined, refetchInterval: 2000 },
+  )
+  const state = unwrap<RunStatus>(runStatus.data)?.sessions?.[0]?.activity?.state
+  const finished = state === "succeeded" || state === "error"
   const reply = useMcpTool<unknown>(
     "agent_output",
     { sessionId, lastN: 200, clean: true },
-    { enabled: sessionId !== undefined, refetchInterval: 2000 },
+    { enabled: sessionId !== undefined, refetchInterval: finished ? undefined : 2000 },
   )
   const lines = unwrap<AgentOutput>(reply.data)?.lines ?? []
 
@@ -48,16 +54,6 @@ export function DashboardRoute() {
     <section>
       <h1>__APP_NAME__</h1>
       <p>Connection mode: {connection?.mode ?? "connecting…"}</p>
-      {status.isError && <p role="alert">{status.error.message}</p>}
-      {status.data && (
-        <dl>
-          <dt>Running</dt>
-          <dd>{String(status.data.running)}</dd>
-          <dt>App id</dt>
-          <dd>{status.data.appId}</dd>
-        </dl>
-      )}
-
       <h2>Ask the agent</h2>
       <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={3} aria-label="Prompt" />
       <p>

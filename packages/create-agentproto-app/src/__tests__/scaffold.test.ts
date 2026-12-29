@@ -416,6 +416,9 @@ describe("the scaffolded app on a machine with only a ChatGPT or Claude login", 
     expect(dashboard).toContain('useMcpToolMutation<unknown, Record<string, unknown>>("app_run")')
     expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt })')
     expect(dashboard).toContain('"agent_output"')
+    // app_status takes an appRunId (never an appId); the app id goes to app_run only.
+    expect(dashboard).toContain('"app_status",\n    { appRunId: started?.appRunId }')
+    expect(dashboard).not.toMatch(/app_status", \{ appId/)
     const appMd = await readFile(join(target, ".agentproto", "APP.md"), "utf8")
     expect(appMd).toMatch(/- app_run\n/)
     expect(appMd).toMatch(/- agent_output\n/)
