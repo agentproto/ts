@@ -42,7 +42,7 @@
  * paths where a stat is already the norm (`dir-missing` checks).
  */
 
-import { randomUUID } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
@@ -118,8 +118,9 @@ export function appMarkerFileExists(dataDir: string): boolean {
 /** Write a marker file atomically (tmp + rename), creating the parent. */
 function writeMarkerFile(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })
-  const tmp = `${path}.tmp.${process.pid}`
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8")
+  // An unpredictable name, created exclusively: a link left at a guessable name is never followed.
+  const tmp = `${path}.tmp.${randomBytes(8).toString("hex")}`
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", { encoding: "utf8", flag: "wx" })
   renameSync(tmp, path)
 }
 
