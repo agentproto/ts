@@ -37,6 +37,7 @@ export function parseClaudeAuthStatus(stdout: string): Awaited<ReturnType<NonNul
   const ends = typeof s.loginExpiresAt === "string" ? Date.parse(s.loginExpiresAt) : NaN
   return {
     loggedIn: s.loggedIn,
+    ...(typeof s.authMethod === "string" && /^[\w.-]{1,40}$/.test(s.authMethod) ? { method: s.authMethod } : {}),
     ...(typeof s.orgId === "string" && s.orgId !== "" ? { accountId: s.orgId } : {}),
     ...(typeof s.email === "string" && s.email !== "" ? { accountLabel: s.email } : {}),
     ...(Number.isFinite(ends) ? { expiresAtMs: ends } : {}),
@@ -106,6 +107,8 @@ export function createClaudeCodeReauthAdapter(
       command: "claude",
       args: ["auth", "login"],
       description: "claude auth login",
+      // The link is relayed: no page opens on this machine, where nobody may be.
+      ...(process.platform === "win32" ? {} : { env: { BROWSER: "true" } }),
       lifetimeMs: LOGIN_LIFETIME_MS,
       readPrompt: readClaudeLoginPrompt,
       readFailure: readClaudeLoginFailure,

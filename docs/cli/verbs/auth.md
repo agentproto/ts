@@ -319,7 +319,15 @@ The daemon runs the official `claude auth login` and writes the code to it, then
 reads the account and the end of the login from `claude auth status`. An
 unanswered login is dropped after 10 minutes. A stored Claude login is left alone
 unless `--replace` is given, also when it cannot be read (a locked keychain, a
-file without permission) or when `claude auth status` does not accept it.
+file without permission) or when `claude auth status` does not accept it. The same
+goes for an API key that Claude Code keeps itself, which a login erases, and when
+`claude auth status` gives no answer. What is stored is looked at again just before
+the code is used: an access that appeared meanwhile is not replaced either. No page
+is opened on the daemon's machine.
+
+`cancel` stops the program. Once the code is handed over, the login stays
+`confirming` until the program is gone, and ends `succeeded` if it had already been
+stored.
 
 - One ChatGPT workspace per Codex directory: `--codex-home <dir>` logs in there
   (created owner-only), then `auth profile create <id> openai --method

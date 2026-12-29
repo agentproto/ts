@@ -35,15 +35,22 @@ export interface LoginDocument {
   hasRefreshToken: boolean
 }
 
+export type LoginDescription = Partial<Pick<LoginDocument, "accountId" | "accountLabel" | "expiresAtMs">> & {
+  loggedIn: boolean
+  /** How it is logged in, in the vendor CLI's own word (`api_key`, …). */
+  method?: string
+}
+
 export interface LoginDocumentSource {
   source: string
   aliases?: readonly string[]
   displayName: string
   /** Parse the raw login document. Throws when it is not a usable login. */
   parse(raw: unknown): LoginDocument
-  /** What the document does not say, asked to the vendor CLI. `undefined` ⇒ it
-   *  could not be asked; `loggedIn: false` ⇒ it does not accept this login. */
-  describe?(): Promise<(Partial<Pick<LoginDocument, "accountId" | "accountLabel" | "expiresAtMs">> & { loggedIn: boolean }) | undefined>
+  /** What the document does not say, asked to the vendor CLI. Also asked when
+   *  there is no document: the CLI can hold another access, such as an API key.
+   *  `undefined` ⇒ it could not be asked; `loggedIn: false` ⇒ it has no access it accepts. */
+  describe?(): Promise<LoginDescription | undefined>
   /** The raw document, or undefined when nothing is stored. Throws when
    *  something is there but cannot be read: that is not an absence. `target` is the
    *  profile being inspected, for a source whose login location is per-profile. */
@@ -108,6 +115,20 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
     return said
   }
 
+  /** No login document: absent only if the vendor CLI, when there is one to ask, says so too. */
+  async function inspectWithoutDocument(): Promise<ParentAccountInfo> {
+    const none = `no ${spec.displayName} login is stored on this host`
+    if (!spec.describe) return { loggedIn: false, note: none }
+    const said = await describe("")
+    // Not kept: nothing here tells when that access changes.
+    if (described?.key === "") described = undefined
+    if (said === undefined) {
+      return { loggedIn: false, occupied: true, note: `${none}, but its program could not be asked whether it has another access` }
+    }
+    if (!said.loggedIn) return { loggedIn: false, note: none }
+    return { loggedIn: false, occupied: true, note: `its program has another access${said.method ? `: ${said.method}` : ""}` }
+  }
+
   async function inspect(target?: ReauthTarget): Promise<ParentAccountInfo> {
     let raw: unknown
     try {
@@ -115,7 +136,7 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
     } catch (err) {
       return { loggedIn: false, occupied: true, note: `${spec.displayName} login unreadable: ${err instanceof Error ? err.message : String(err)}` }
     }
-    if (raw === undefined) return { loggedIn: false, note: `no ${spec.displayName} login is stored on this host` }
+    if (raw === undefined) return inspectWithoutDocument()
     let doc: LoginDocument
     try {
       doc = spec.parse(raw)

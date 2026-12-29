@@ -65,10 +65,11 @@ import type { AdapterAuthDescriptor } from "../config/spawn-defaults.js"
 import {
   clearCredentialRelays,
   clearParentRelayGrants,
+  mintBoxRelayGrant,
   resolveParentRelayGrant,
   revokeParentRelayGrantsForSession,
 } from "../orchestration/parent-relay.js"
-import { requestRelayedCredential } from "../accounts/credential-relay.js"
+import { grantRelayedCredential, requestRelayedCredential } from "../accounts/credential-relay.js"
 import { setSentinelIngress, setSentinelPublicUrlSource } from "@agentproto/sentinel"
 
 const DESCRIPTOR: AdapterAuthDescriptor = {
@@ -343,6 +344,34 @@ describe("box credential relay: a box-side nested spawn bills a host-owned profi
     )
     expect(result.ok).toBe(false)
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe("box credential relay: a login only the host has", () => {
+  afterEach(() => clearParentRelayGrants())
+
+  it("the box gets the token, not the order to use the login of its own machine", async () => {
+    const { token } = mintBoxRelayGrant({ boxSessionId: "sess_box", url: "https://host.example.test", profileRefs: ["claude-max"] })
+    const authSpec = {
+      mode: "subscription",
+      setEnv: "CLAUDE_CODE_OAUTH_TOKEN",
+      credential: SCOPED_TOKEN,
+      nativeLogin: { env: { CLAUDE_SECURESTORAGE_CONFIG_DIR: "" } },
+    }
+    const result = await grantRelayedCredential({
+      token,
+      request: { adapter: "claude-code", profileRef: "claude-max" },
+      resolveAgentAdapter: async () => ({ authDescriptor: DESCRIPTOR }),
+      resolveAccessProfileAuth: (async () => ({
+        ok: true,
+        authSpec,
+        accessProfileEcho: { profileRef: "claude-max" },
+      })) as unknown as Parameters<typeof grantRelayedCredential>[0]["resolveAccessProfileAuth"],
+    })
+    expect(result).toMatchObject({ ok: true, authSpec: { setEnv: "CLAUDE_CODE_OAUTH_TOKEN", credential: SCOPED_TOKEN } })
+    expect(JSON.stringify(result)).not.toContain("nativeLogin")
+    // The host's own spec is untouched: it may serve a session on the host.
+    expect(authSpec.nativeLogin).toBeDefined()
   })
 })
 

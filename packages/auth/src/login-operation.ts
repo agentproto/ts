@@ -139,6 +139,10 @@ interface Operation {
   before: ParentAccountInfo
   replace: boolean
   staged?: StagedLogin
+  /** What was stored just before the code was handed over; set once it was. */
+  beforeCode?: ParentAccountInfo
+  /** Stopped after the code was handed over: the end depends on what got stored. */
+  stopped?: { state: "expired" | "cancelled"; error?: LoginFailure }
   output: string
   child?: LoginChild
   timer?: NodeJS.Timeout
@@ -256,7 +260,7 @@ export class LoginOperations {
           "login_exists",
           before.loggedIn
             ? `a ${adapter.displayName} login is already stored there. Ask for it to be replaced to log in again.`
-            : `something is already stored there that is not a readable ${adapter.displayName} login` +
+            : `${adapter.displayName} may already have an access stored there that is not a readable login` +
               `${before.note ? ` (${before.note})` : ""}. Ask for it to be replaced to log in anyway.`,
         )
       }
@@ -293,7 +297,7 @@ export class LoginOperations {
     this.prune()
     this.operations.set(id, op)
     op.timer = setTimeout(() => {
-      this.finish(op, "expired", { error: { code: "expired", message: "The login was not completed in time. Start again." } })
+      this.stop(op, "expired", { code: "expired", message: "The login was not completed in time. Start again." })
     }, plan.lifetimeMs + LIFETIME_GRACE_MS)
     op.timer.unref()
     op.child.onOutput(text => this.onOutput(op, plan, text))
@@ -317,8 +321,11 @@ export class LoginOperations {
     return [...this.operations.values()].map(op => this.viewOf(op)).reverse()
   }
 
-  /** Hand the vendor CLI the code the provider's page gave. */
-  submit(id: string, pasted: string): LoginOperationView {
+  /**
+   * Hand the vendor CLI the code the provider's page gave. What is stored is
+   * looked at once more first: the program replaces it without asking.
+   */
+  async submit(id: string, pasted: string): Promise<LoginOperationView> {
     const op = this.find(id)
     if (op.view.state !== "waiting" || !op.plan.readInput || !op.child?.write) {
       throw new LoginOperationError("input_not_expected", `this login is not waiting for a code (it is ${op.view.state})`)
@@ -330,16 +337,56 @@ export class LoginOperations {
     }
     const { prompt: _answered, expiresAt: _expiresAt, ...rest } = op.view
     op.view = rest
+    // Before the await: a code is taken once.
     this.update(op, { state: "confirming" })
+    const stored = await op.adapter.inspect(op.target).catch((): ParentAccountInfo => ({ loggedIn: false, occupied: true }))
+    // Cancelled, expired or ended meanwhile.
+    if (op.view.state !== "confirming" || !op.child?.write) return this.viewOf(op)
+    if ((stored.loggedIn || stored.occupied) && !op.replace) {
+      this.finish(op, "failed", {
+        error: {
+          code: "login_exists",
+          message:
+            `${op.view.displayName} may have got another access while this login was waiting. ` +
+            "The code was not used and nothing was replaced. Start again and ask for it to be replaced to log in anyway.",
+        },
+      })
+      return this.viewOf(op)
+    }
+    op.beforeCode = stored
     op.child.write(line)
     return this.viewOf(op)
   }
 
-  /** Stop waiting. No effect on an operation that is being checked or is over. */
+  /**
+   * Stop waiting. No effect on an operation that is being checked or is over.
+   * Once the code was handed over, the state only changes when the program is
+   * gone: it may have stored the login just before.
+   */
   cancel(id: string): LoginOperationView {
     const op = this.find(id)
-    if (["starting", "waiting", "confirming"].includes(op.view.state)) this.finish(op, "cancelled")
+    if (["starting", "waiting", "confirming"].includes(op.view.state)) this.stop(op, "cancelled")
     return this.viewOf(op)
+  }
+
+  private stop(op: Operation, state: "expired" | "cancelled", error?: LoginFailure): void {
+    if (op.stopped) return
+    if (!op.beforeCode) {
+      this.finish(op, state, error ? { error } : {})
+      return
+    }
+    op.stopped = { state, ...(error ? { error } : {}) }
+    if (op.timer) clearTimeout(op.timer)
+    this.terminate(op)
+  }
+
+  private terminate(op: Operation): void {
+    const child = op.child
+    if (!child) return
+    child.kill("SIGTERM")
+    setTimeout(() => {
+      if (op.child) child.kill("SIGKILL")
+    }, KILL_AFTER_MS).unref()
   }
 
   private find(id: string): Operation {
@@ -372,11 +419,15 @@ export class LoginOperations {
     end: { exitCode: number | null } | { error: NodeJS.ErrnoException },
   ): Promise<void> {
     // A stopped launcher may leave a child that ignored the first signal.
-    if (FINAL.has(op.view.state)) op.child?.kill("SIGKILL")
+    if (FINAL.has(op.view.state) || op.stopped) op.child?.kill("SIGKILL")
     delete op.child
     // The time limit is for the person; checking the stored login is not under it.
     if (op.timer) clearTimeout(op.timer)
     if (FINAL.has(op.view.state)) return
+    if (op.stopped) {
+      await this.endStopped(op, op.stopped)
+      return
+    }
     if ("error" in end) {
       this.finish(op, "failed", {
         error:
@@ -396,6 +447,21 @@ export class LoginOperations {
       this.finish(op, error.code === "expired" ? "expired" : "failed", { error })
       return
     }
+    await this.check(op)
+  }
+
+  /** Stopped with the code already handed over: say what is stored, not what was asked. */
+  private async endStopped(op: Operation, stopped: NonNullable<Operation["stopped"]>): Promise<void> {
+    const after = await op.adapter.inspect(op.target).catch(() => undefined)
+    if (after?.loggedIn && after.fingerprint !== op.beforeCode?.fingerprint) {
+      await this.check(op, [`the login had already been stored when it ${stopped.state === "expired" ? "ran out of time" : "was cancelled"}`])
+      return
+    }
+    this.finish(op, stopped.state, stopped.error ? { error: stopped.error } : {})
+  }
+
+  /** The program is done: check what is stored, and put it in place when it was made aside. */
+  private async check(op: Operation, remarks: string[] = []): Promise<void> {
     const { prompt: _done, ...rest } = op.view
     op.view = rest
     op.output = ""
@@ -431,7 +497,7 @@ export class LoginOperations {
           loginExpiresAt: after?.expiresAtMs !== undefined ? new Date(after.expiresAtMs).toISOString() : null,
           checked: verification.checked,
           notChecked: verification.notChecked,
-          sideEffects: [...verification.sideEffects, ...notes, ...(restored === undefined ? [] : [restored].flat())],
+          sideEffects: [...remarks, ...verification.sideEffects, ...notes, ...(restored === undefined ? [] : [restored].flat())],
         },
       })
     } catch {
@@ -452,12 +518,7 @@ export class LoginOperations {
     op.view = rest
     op.output = ""
     this.update(op, { state, ...patch })
-    const child = op.child
-    if (!child) return
-    child.kill("SIGTERM")
-    setTimeout(() => {
-      if (op.child) child.kill("SIGKILL")
-    }, KILL_AFTER_MS).unref()
+    this.terminate(op)
   }
 
   private prune(): void {

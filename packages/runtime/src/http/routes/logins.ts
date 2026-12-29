@@ -84,7 +84,7 @@ export async function handleLoginRoutes(
       if (req.method !== "POST") return json(405, { error: "method_not_allowed" })
       const { text } = ((await readBoundedJson(req, 16 * 1024).catch(() => null)) ?? {}) as { text?: unknown }
       if (typeof text !== "string") return json(400, { error: "invalid_body", message: "body must be { text: string }" })
-      return json(200, { login: operations.submit(id!, text) })
+      return json(200, { login: await operations.submit(id!, text) })
     }
     if (id !== undefined && req.method === "GET") return json(200, { login: operations.get(id) })
     if (id !== undefined && req.method === "DELETE") return json(200, { login: operations.cancel(id) })

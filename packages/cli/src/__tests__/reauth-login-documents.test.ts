@@ -182,6 +182,39 @@ describe("claude: what its own program adds", () => {
     expect(info).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/not logged in/) })
   })
 
+  it("an API key kept by Claude Code itself is not an absence: a login would erase it", async () => {
+    // Shape of `claude auth status --json` with a key saved by `/login`.
+    const key = async () => parseClaudeAuthStatus(JSON.stringify({ loggedIn: true, authMethod: "api_key", apiProvider: "firstParty" }))
+    const a = createClaudeCodeReauthAdapter(async () => undefined, key)
+    expect(await a.inspect(target)).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/api_key/) })
+    registerReauthAdapter(a)
+    const spawned: string[] = []
+    const ops = new LoginOperations({ spawn: p => (spawned.push(p.command), { onOutput() {}, onEnd() {}, kill() {} }) })
+    try {
+      await expect(ops.start("claude")).rejects.toMatchObject({ code: "login_exists", message: expect.stringMatching(/api_key/) })
+      expect(spawned).toEqual([])
+      await expect(ops.start("claude", { replace: true })).resolves.toMatchObject({ state: "starting" })
+    } finally {
+      unregisterReauthAdapter(target.source)
+    }
+  })
+
+  it("nothing stored is an absence only when its program says so, asked again each time", async () => {
+    let answer: string | undefined = '{"loggedIn":false,"authMethod":"none"}'
+    const a = createClaudeCodeReauthAdapter(async () => undefined, async () => (answer === undefined ? undefined : parseClaudeAuthStatus(answer)))
+    const none = await a.inspect(target)
+    expect(none.loggedIn).toBe(false)
+    expect(none.occupied).toBeUndefined()
+    for (const no of [undefined, "", "not json"]) {
+      answer = no
+      expect(await a.inspect(target)).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/could not be asked/) })
+    }
+    answer = '{"loggedIn":true,"authMethod":"api_key"}'
+    expect((await a.inspect(target)).occupied).toBe(true)
+    answer = '{"loggedIn":false}'
+    expect((await a.inspect(target)).occupied).toBeUndefined()
+  })
+
   it("a stored login that cannot be read is not an absence; only a missing one is", async () => {
     const home = mkdtempSync(join(tmpdir(), "reauth-claude-"))
     vi.stubEnv("HOME", home)
@@ -189,7 +222,7 @@ describe("claude: what its own program adds", () => {
     writeFileSync(join(home, "security"), "#!/bin/sh\nexit 44\n", { mode: 0o755 })
     vi.stubEnv("PATH", home)
     try {
-      const real = createClaudeCodeReauthAdapter(undefined, silent)
+      const real = createClaudeCodeReauthAdapter(undefined, async () => ({ loggedIn: false }))
       const none = await real.inspect(target)
       expect(none.loggedIn).toBe(false)
       expect(none.occupied).toBeUndefined()
@@ -243,6 +276,13 @@ describe("claude: signing in without a terminal", () => {
     expect(readClaudeLoginFailure("Couldn't log in: That code wasn't accepted. It may be incomplete")).toMatchObject({ code: "code_refused" })
     expect(readClaudeLoginFailure("getaddrinfo ENOTFOUND claude.ai")).toMatchObject({ code: "network" })
     expect(readClaudeLoginFailure("something else")).toBeUndefined()
+  })
+
+  it.skipIf(process.platform === "win32")("opens no page on the daemon's machine, only in the login followed from elsewhere", () => {
+    const a = silentClaude(async () => undefined)
+    const target = { source: "claude-code-oauth" }
+    expect(a.headless!(target, { loggedIn: false }).env).toEqual({ BROWSER: "true" })
+    expect(a.plan(target, { loggedIn: false })).not.toHaveProperty("env")
   })
 
   it("runs the official login command", () => {

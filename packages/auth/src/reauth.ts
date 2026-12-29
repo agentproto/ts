@@ -172,6 +172,8 @@ export type LoginFailureCode =
   | "device_code_disabled"
   /** the provider refused the code that was brought back */
   | "code_refused"
+  /** another access was stored while this login was waiting, and replacing it was not asked for */
+  | "login_exists"
   /** the code was not approved in time */
   | "expired"
   /** the vendor CLI could not reach the provider */
