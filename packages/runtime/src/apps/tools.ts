@@ -83,6 +83,7 @@ import {
   ensureAppServiceOwners,
   parseAppServices,
   reensureAppServiceOwners,
+  removeAppServiceOwners,
   serviceActivationMode,
   serviceDisplayEntry,
   serviceOwnerLabel,
@@ -1052,12 +1053,12 @@ interface AppRefsSkill {
   readonly description?: string
 }
 
-async function readAppRefs(
+export async function readAppRefs(
   dir: string,
-): Promise<{ agents: InstalledAppRef[]; workflows: InstalledAppRef[]; ui?: AppRefsUi; artifact?: AppRefsArtifact; skill?: AppRefsSkill; services?: unknown }> {
+): Promise<{ id?: unknown; agents: InstalledAppRef[]; workflows: InstalledAppRef[]; ui?: AppRefsUi; artifact?: AppRefsArtifact; skill?: AppRefsSkill; services?: unknown }> {
   const appPath = join(dir, ".agentproto", "APP.md")
   const source = await readFile(appPath, "utf8")
-  const { data } = readFrontMatter(source) as { data: { agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
+  const { data } = readFrontMatter(source) as { data: { id?: unknown; agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
   const toRefs = (v: unknown): InstalledAppRef[] =>
     Array.isArray(v)
       ? v
@@ -1085,7 +1086,7 @@ async function readAppRefs(
     const skillData = data.skill as AppRefsSkill
     skill = { ...skillData, path: resolveRef(dir, skillData.path) }
   }
-  return { agents: toRefs(data.agents), workflows: toRefs(data.workflows), ...(ui ? { ui } : {}), ...(artifact ? { artifact } : {}), ...(skill ? { skill } : {}), ...(data.services !== undefined ? { services: data.services } : {}) }
+  return { id: data.id, agents: toRefs(data.agents), workflows: toRefs(data.workflows), ...(ui ? { ui } : {}), ...(artifact ? { artifact } : {}), ...(skill ? { skill } : {}), ...(data.services !== undefined ? { services: data.services } : {}) }
 }
 
 export interface RegisterAppToolsOptions {
@@ -1322,13 +1323,10 @@ export interface PerformInstallOptions {
    *  refused. */
   readonly allowWorktreeRepoint?: boolean
   /**
-   * Service-owner launcher (frozen `services:` semantics). Called after the
-   * record is upserted and the app workspace registered, once per install,
-   * for an app whose manifest declares `services`. Omitted ⇒ a `services:`
-   * block is validated but no owners are spawned (e.g. the offline CLI
-   * install, which has no daemon to spawn sessions on). The callback is
-   * itself idempotent (`ensureAppServiceOwners`) so a reinstall does not
-   * spawn a duplicate owner for a service already alive.
+   * Reconciles service owners after the record and workspace are registered.
+   * Each install calls it when wired, including an empty list to retire old
+   * owners and tunnels. Reinstalls keep live owners for unchanged services.
+   * Offline installs validate the declaration and leave ownership to the daemon.
    */
   readonly ensureServices?: (input: {
     app: InstalledApp
@@ -1786,10 +1784,10 @@ export async function performInstall(
 
   // Service-owner launch (frozen `services:` semantics, Phase 1b item 2).
   // Runs AFTER the record + workspace exist; idempotent and best-effort — a
-  // service that fails to spawn is reported, never fails the install. An app
-  // without `services` skips this entirely (byte-for-byte unchanged).
+  // service that fails to spawn is reported, never fails the install. An empty
+  // service list still retires owners left by an earlier install.
   let services: AppServiceInstallReport | undefined
-  if (parsedServices.services.length > 0 && opts?.ensureServices) {
+  if (opts?.ensureServices) {
     try {
       services = serviceInstallReport(
         await opts.ensureServices({ app: record, dir, services: parsedServices.services }),
@@ -1975,16 +1973,6 @@ export async function repairWorktreeMissingApps(
 
 const repairStarted = new WeakSet<AppRegistry>()
 
-/** Result of the boot-time app-service re-ensure (`reensureInstalledAppServicesOnBoot`). */
-export interface AppServiceBootReensureResult {
-  /** Installed apps that declared a non-empty `services:` block. */
-  apps: number
-  /** Owners freshly spawned across those apps. */
-  spawned: number
-  /** Per-service failures, `"<appId>:<name>: <error>"` — surfaced, never thrown. */
-  errors: string[]
-}
-
 /** Everything `buildAppServiceEnsurer` needs to spawn/kill service owners —
  *  all of it available where a gateway is built. */
 export interface AppServiceEnsurerDeps {
@@ -2020,7 +2008,7 @@ export interface AppServiceEnsurerDeps {
  * recorded pid may name an unrelated process by now (recycling), so it is
  * only signalled when the recorded start ticks still match.
  */
-function createServiceOwnerKiller(
+export function createServiceOwnerKiller(
   registry: SessionsRegistry,
   custom?: (owner: AppServiceOwner) => void | Promise<void>,
 ): (owner: AppServiceOwner) => Promise<void> {
@@ -2158,6 +2146,17 @@ export function buildAppServiceEnsurer(
   }
 
   return async ({ app, dir, services, force }) => {
+    const killOwner = createServiceOwnerKiller(deps.registry, deps.killServiceOwner)
+    if (services.length === 0) {
+      const removed = await removeAppServiceOwners({
+        appId: app.appId,
+        store: deps.serviceStore,
+        killOwner,
+        ...(deps.exposer !== undefined ? { exposer: deps.exposer } : {}),
+      })
+      return { removed, spawned: [], kept: [], errors: [] }
+    }
+
     // AIP-53 availability guard: a service start is a start, so it runs
     // behind the same guard as app_run - the app's data root and state root
     // (the service log lives under the state dir) must be the ones the host
@@ -2189,7 +2188,6 @@ export function buildAppServiceEnsurer(
         ...(workspaceSlug !== undefined ? { workspaceSlug } : {}),
         ...(extra?.env !== undefined ? { env: extra.env } : {}),
       })
-    const killOwner = createServiceOwnerKiller(deps.registry, deps.killServiceOwner)
     const result =
       force === true
         ? await reensureAppServiceOwners({
@@ -2229,60 +2227,6 @@ export function buildAppServiceEnsurer(
     }
     return result
   }
-}
-
-/**
- * Boot re-ensure of app-service owners (Orchestrator phase 1b item 2).
- * `app_install`'s `ensureServices` runs only on the install path, so a service
- * whose owner died with the previous daemon stays down until the next
- * reinstall. This force-replaces every recorded owner for every installed app
- * that declares `services:` (see `reensureAppServiceOwners` for why force, not
- * an `isOwnerAlive` check). Best-effort: a per-app failure is collected, never
- * thrown. The daemon boot path (serve.ts) calls this AFTER the session resume
- * passes, so it never races them for an owner session id.
- *
- * Deliberately NOT bucket-scoped, unlike the three sibling boot passes it
- * runs after (`reattachSandboxSessionsOnBoot` / `resumeSessionsOnBoot` /
- * `continueInterruptedOnBoot`, each threading an `isServed` predicate so a
- * daemon never touches another bucket's sessions): `deps.appRegistry` (the
- * installed-app registry, `~/.agentproto/apps.json`) and the app-service
- * store (`~/.agentproto/app-services.json`) carry no workspace/bucket field
- * to filter on — `InstalledApp` never has, and `ensureServices` already
- * iterates every installed app unfiltered on the pre-existing `app_install`
- * path this re-ensure mirrors. Apps and their declared services are
- * machine-global, single-daemon-owned state; running two daemons for
- * different buckets of the SAME machine against the same shared apps.json
- * would double-own a service's owner regardless of this pass.
- */
-export async function reensureInstalledAppServicesOnBoot(
-  deps: AppServiceEnsurerDeps & { appRegistry: AppRegistry },
-): Promise<AppServiceBootReensureResult> {
-  const ensureServices = buildAppServiceEnsurer(deps)
-  let apps = 0
-  let spawned = 0
-  const errors: string[] = []
-  for (const app of deps.appRegistry.listApps()) {
-    let services: readonly AppService[]
-    try {
-      services = parseAppServices((await readAppRefs(app.dir)).services).services
-    } catch {
-      // Unreadable APP.md (dir moved/removed) — not this pass's job to repair.
-      continue
-    }
-    if (services.length === 0) continue
-    apps += 1
-    try {
-      const result = await ensureServices({ app, dir: app.dir, services, force: true })
-      spawned += result.spawned.length
-      for (const e of result.errors) errors.push(`${app.appId}:${e.name}: ${e.error}`)
-      for (const x of result.exposures ?? []) {
-        if (x.state === "error") errors.push(`${app.appId}:${x.name}: tunnel: ${x.error ?? "failed"}`)
-      }
-    } catch (err) {
-      errors.push(`${app.appId}: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-  return { apps, spawned, errors }
 }
 
 /** Default period of the availability sweep (see
