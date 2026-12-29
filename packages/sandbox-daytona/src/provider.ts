@@ -174,7 +174,7 @@ function extraPortsOf(spec: SandboxSpec): number[] {
 /** The SDK reads `DAYTONA_API_KEY` from the process env when no key is passed. */
 function makeClient(): DaytonaClientLike {
   const daytona = new Daytona()
-  const v2 = daytona.v2 as unknown as DaytonaClientLike
+  const v2: DaytonaClientLike = daytona.v2
   return {
     create: (image, options) => v2.create(image, options),
     get: id => v2.get(id),
