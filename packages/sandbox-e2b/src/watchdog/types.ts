@@ -12,6 +12,10 @@ export interface Probe {
   health?: boolean
   /** A fresh hold marker exists inside the box (activation / restore in progress). */
   boxHold?: boolean
+  /** Newest write the in-box stamp command reports (ms epoch), when a stamp command is configured. */
+  lastWriteAt?: number
+  /** Machine-readable cause, rendered through the message templates. `detail` stays the raw provider text. */
+  reason?: "paused" | "health-failing" | "no-answer"
   detail?: string
 }
 
@@ -32,7 +36,7 @@ export const DEFAULT_WATCH_CONFIG: WatchConfig = {
   sleepGapMs: 150_000,
 }
 
-export type NoticeKind = "down" | "back" | "restart-failed" | "missing"
+export type NoticeKind = "down" | "back" | "back-lost" | "back-unsure" | "restart-failed" | "missing"
 
 export interface Notice {
   id: string
@@ -53,6 +57,10 @@ export interface WatchState {
   downSince?: number
   /** Start of the current run of bad measurements. */
   firstBadAt?: number
+  /** Last measurement that was healthy: anything written after it may be missing from a restored disk. */
+  lastGoodAt?: number
+  /** Newest in-box write seen by a healthy measurement (only with a stamp command). */
+  lastWriteAt?: number
   /** Notices not delivered yet: retried every tick, so a notifier outage never means silence. */
   outbox: Notice[]
 }
@@ -67,7 +75,7 @@ export type Action =
 export interface Decision {
   state: WatchState
   actions: Action[]
-  reason: "hold" | "host-slept" | "inconclusive" | "good" | "bad" | "missing"
+  reason: "hold" | "idle" | "host-slept" | "inconclusive" | "good" | "bad" | "missing"
 }
 
 export interface RecoveryStep {
@@ -78,10 +86,16 @@ export interface RecoveryStep {
 export interface RecoveryReport {
   ok: boolean
   steps: RecoveryStep[]
+  /** The watchdog itself paused the box successfully in this recovery, so the disk it resumed is current. */
+  pausedByUs?: boolean
 }
 export interface BackCheck {
   health: boolean
   history: boolean
+  /** Newest write on the disk that was resumed (ms epoch), when a stamp command is configured. */
+  lastWriteAt?: number
+  /** Health passed but the history command did not (rendered through the message templates). */
+  historyFailing?: boolean
   detail?: string
 }
 

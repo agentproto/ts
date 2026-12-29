@@ -14,7 +14,8 @@ import {
   fileNotifier,
   runWatch,
   watchTick,
-  type NoticeKind,
+  MESSAGE_KEYS,
+  type MessageKey,
   type Notifier,
 } from "@agentproto/sandbox-e2b"
 import { parseDuration } from "../util/duration.js"
@@ -23,7 +24,7 @@ export const WATCH_USAGE = `agentproto sandbox watch — external watchdog for o
 
 Usage:
   agentproto sandbox watch <sandboxId> (--notify-command <cmd> | --notify-file <path>) --health-command <cmd> --history-command <cmd>
-                           [--startup-command <cmd>] [--box-hold-path <path>] [--interval <dur>] [--bad-limit <n>]
+                           [--startup-command <cmd>] [--history-stamp-command <cmd>] [--box-hold-path <path>] [--interval <dur>] [--bad-limit <n>]
                            [--cooldown <dur>] [--resume-timeout <dur>] [--messages-file <path>] [--state-dir <dir>] [--once]
   agentproto sandbox watch hold <sandboxId> --for <dur> [--reason <text>] [--state-dir <dir>]
   agentproto sandbox watch release <sandboxId> [--state-dir <dir>]
@@ -99,6 +100,7 @@ async function runLoop(args: readonly string[]): Promise<number> {
       "health-command": { type: "string" },
       "history-command": { type: "string" },
       "startup-command": { type: "string" },
+      "history-stamp-command": { type: "string" },
       "box-hold-path": { type: "string" },
       interval: { type: "string" },
       "bad-limit": { type: "string" },
@@ -135,14 +137,16 @@ async function runLoop(args: readonly string[]): Promise<number> {
   if (intervalMs === undefined || cooldownMs === undefined || resumeTimeoutMs === undefined) return 2
   const badLimit = values["bad-limit"] ? Number(values["bad-limit"]) : 3
   if (!Number.isInteger(badLimit) || badLimit < 1) return fail("--bad-limit must be a positive integer")
-  let messages: Partial<Record<NoticeKind, string>> | undefined
+  let messages: Partial<Record<MessageKey, string>> | undefined
   if (values["messages-file"]) {
     try {
       const raw: unknown = JSON.parse(readFileSync(values["messages-file"], "utf8"))
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("--messages-file: expected a JSON object keyed by notice kind")
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return fail("--messages-file: expected a JSON object keyed by message key")
       const bad = Object.entries(raw).find(([, v]) => typeof v !== "string")
       if (bad) return fail(`--messages-file: "${bad[0]}" must be a string`)
-      messages = raw as Partial<Record<NoticeKind, string>>
+      const unknown = Object.keys(raw).find(k => !(MESSAGE_KEYS as readonly string[]).includes(k))
+      if (unknown) return fail(`--messages-file: unknown key "${unknown}" (known keys: ${MESSAGE_KEYS.join(", ")})`)
+      messages = raw as Partial<Record<MessageKey, string>>
     } catch (e) {
       return fail(`--messages-file: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -156,6 +160,7 @@ async function runLoop(args: readonly string[]): Promise<number> {
     driver: e2bDriver({
       healthCommand: values["health-command"],
       historyCommand: values["history-command"],
+      ...(values["history-stamp-command"] ? { stampCommand: values["history-stamp-command"] } : {}),
       ...(values["startup-command"] ? { startupCommand: values["startup-command"] } : {}),
       ...(values["box-hold-path"] ? { boxHoldPath: values["box-hold-path"] } : {}),
       resumeTimeoutMs,

@@ -1,8 +1,10 @@
 import { decide } from "./decide.js"
-import { DEFAULT_MESSAGES, describeSteps, formatDuration, render } from "./messages.js"
+import { assessLoss } from "./loss.js"
+import { DEFAULT_MESSAGES, describeSteps, formatDuration, render, type MessageKey, type Messages } from "./messages.js"
 import type { WatchStore } from "./store.js"
 import {
   DEFAULT_WATCH_CONFIG,
+  type BackCheck,
   type BoxDriver,
   type Notice,
   type NoticeKind,
@@ -18,7 +20,7 @@ export interface WatchDeps {
   store: WatchStore
   notifier: Notifier
   cfg?: Partial<WatchConfig>
-  messages?: Partial<Record<NoticeKind, string>>
+  messages?: Partial<Record<MessageKey, string>>
   now?: () => number
   log?: (line: string) => void
 }
@@ -31,12 +33,14 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
   const now = deps.now ?? Date.now
   const log = deps.log ?? (() => {})
   const { sandboxId, driver, store } = deps
-  const templates = { ...DEFAULT_MESSAGES, ...deps.messages }
+  const templates: Messages = { ...DEFAULT_MESSAGES, ...deps.messages }
   const t0 = now()
   const stamp = (ms: number): string => new Date(ms).toISOString().slice(11, 16) + "Z"
+  /** With the date: a lost period can straddle midnight, so its ends must be unambiguous. */
+  const stampDated = (ms: number): string => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + "Z"
   const enqueue = (state: WatchState, kind: NoticeKind, vars: Record<string, string>): void => {
     const at = now()
-    const message = render(templates[kind], { sandbox: sandboxId, time: stamp(at), detail: "", steps: "", downSince: "", downFor: "", cooldownUntil: "", ...vars })
+    const message = render(templates[kind], { sandbox: sandboxId, time: stamp(at), detail: "", steps: "", downSince: "", downFor: "", cooldownUntil: "", lostFrom: "", lostTo: "", ...vars })
     state.outbox.push({ id: `${at}-${++seq}`, kind, at, sandboxId, message, attempts: 0 })
   }
   let state = store.load(sandboxId)
@@ -49,13 +53,21 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
     reason = d.reason
     store.save(sandboxId, state)
     const downSince = state.downSince ?? t0
-    const detail = probe.detail ?? `state ${probe.state ?? "unknown"}, health ${probe.health === undefined ? "not measured" : probe.health ? "ok" : "failing"}`
+    const health = probe.health === undefined ? templates["health-unmeasured"] : probe.health ? templates["health-ok"] : templates["health-failing"]
+    const detail =
+      probe.reason === "paused"
+        ? templates["detail-paused"]
+        : probe.reason === "health-failing"
+          ? templates["detail-health-failing"]
+          : probe.reason === "no-answer"
+            ? render(templates["detail-no-answer"], { error: probe.detail ?? "" })
+            : (probe.detail ?? render(templates["detail-state"], { state: probe.state ?? "unknown", health }))
     for (const a of d.actions) {
       if (a.type === "notice") {
         const lastRestart = state.lastRestartAt
         const cooling = lastRestart !== undefined && t0 - lastRestart < cfg.cooldownMs
         const cooldownUntil = lastRestart ? stamp(lastRestart + cfg.cooldownMs) : ""
-        const action = a.kind === "down" ? (cooling ? `Not restarting yet: the last restart was less than the cooldown ago, next attempt not before ${cooldownUntil}.` : "Restarting it now.") : ""
+        const action = a.kind === "down" ? (cooling ? render(templates["action-cooldown"], { cooldownUntil }) : templates["action-restart"]) : ""
         enqueue(state, a.kind, { downSince: stamp(downSince), detail, cooldownUntil, action })
       } else if (a.type === "restart") {
         // The "down" notice goes out BEFORE the restart, which can take minutes.
@@ -68,22 +80,59 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
         } catch (e) {
           report = { ok: false, steps: [{ name: "recover", ok: false, detail: e instanceof Error ? e.message : String(e) }] }
         }
-        const check = report.ok ? await driver.verifyBack(sandboxId).catch(() => ({ health: false, history: false, detail: "verification failed" })) : undefined
+        const check = report.ok ? await driver.verifyBack(sandboxId).catch((): BackCheck => ({ health: false, history: false, detail: templates["verify-failed"] })) : undefined
         if (report.ok && check?.health && check.history) {
-          enqueue(state, "back", { downFor: formatDuration(now() - downSince), steps: describeSteps(report) })
+          const loss = assessLoss({
+            pausedByUs: report.pausedByUs === true,
+            ...(check.lastWriteAt !== undefined ? { restoredWriteAt: check.lastWriteAt } : {}),
+            ...(state.lastWriteAt !== undefined ? { knownWriteAt: state.lastWriteAt } : {}),
+            since: state.lastGoodAt ?? downSince,
+          })
+          const vars = { downFor: formatDuration(now() - downSince, templates), steps: describeSteps(report, templates) }
+          if (loss.kind === "lost") enqueue(state, "back-lost", { ...vars, lostFrom: stampDated(loss.from), lostTo: stampDated(loss.to) })
+          else if (loss.kind === "unsure") enqueue(state, "back-unsure", { ...vars, lostFrom: stampDated(loss.since) })
+          else enqueue(state, "back", vars)
           state.status = "up"
           state.badStreak = 0
+          state.lastGoodAt = now()
+          if (check.lastWriteAt !== undefined) state.lastWriteAt = check.lastWriteAt
           delete state.wasMissing
           delete state.downSince
         } else {
-          const extra = check ? [{ name: "verify", ok: false, detail: `health ${check.health ? "ok" : "failing"}, history ${check.history ? "present" : "missing"}${check.detail ? `, ${check.detail}` : ""}` }] : []
-          enqueue(state, "restart-failed", { steps: describeSteps({ ok: false, steps: [...report.steps, ...extra] }), cooldownUntil: stamp((state.lastRestartAt ?? now()) + cfg.cooldownMs) })
+          const extra = check
+            ? [
+                {
+                  name: "verify",
+                  ok: false,
+                  detail: render(templates["verify-detail"], {
+                    health: check.health ? templates["health-ok"] : templates["health-failing"],
+                    history: check.history ? templates["history-present"] : templates["history-missing"],
+                    extra: check.historyFailing ? `, ${templates["history-failing"]}` : check.detail ? `, ${check.detail}` : "",
+                  }),
+                },
+              ]
+            : []
+          enqueue(state, "restart-failed", { steps: describeSteps({ ok: false, steps: [...report.steps, ...extra] }, templates), cooldownUntil: stamp((state.lastRestartAt ?? now()) + cfg.cooldownMs) })
         }
       } else if (a.type === "confirm-back") {
-        const check = await driver.verifyBack(sandboxId).catch(() => ({ health: false, history: false }))
+        const check = await driver.verifyBack(sandboxId).catch((): BackCheck => ({ health: false, history: false }))
         if (check.health && check.history) {
-          enqueue(state, "back", { downFor: formatDuration(now() - downSince), steps: "it recovered by itself or by hand" })
+          // Nobody paused the box on purpose here (it came back by itself, or was restored by hand from a snapshot):
+          // A stamp older than the newest write seen while healthy is a loss; a box that reappeared after being missing
+          // (restored from a snapshot) without a stamp is only "possibly older"; one that never stopped being reachable
+          // by the provider kept its own disk.
+          const loss = assessLoss({
+            pausedByUs: false,
+            ...(check.lastWriteAt !== undefined ? { restoredWriteAt: check.lastWriteAt } : {}),
+            ...(state.lastWriteAt !== undefined ? { knownWriteAt: state.lastWriteAt } : {}),
+            since: state.lastGoodAt ?? downSince,
+          })
+          const vars = { downFor: formatDuration(now() - downSince, templates), steps: templates["recovered-alone"] }
+          if (loss.kind === "lost") enqueue(state, "back-lost", { ...vars, lostFrom: stampDated(loss.from), lostTo: stampDated(loss.to) })
+          else if (loss.kind === "unsure" && state.wasMissing) enqueue(state, "back-unsure", { ...vars, lostFrom: stampDated(loss.since) })
+          else enqueue(state, "back", vars)
           state.status = "up"
+          if (check.lastWriteAt !== undefined) state.lastWriteAt = check.lastWriteAt
           delete state.wasMissing
           delete state.downSince
         }
