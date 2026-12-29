@@ -46,6 +46,7 @@ export interface AgentRoutineEntry {
   readonly owner: string
   readonly cardKey: string
   readonly agentId: string
+  readonly appId?: string
   /** The ROUTINE.md file, or the card's AGENT.md for an inline routine. */
   readonly file: string
   readonly frontmatter: RoutineFrontmatter
@@ -276,6 +277,7 @@ export function createAgentRoutineReader(opts: {
             owner,
             cardKey: card.key,
             agentId: card.agentId,
+            ...(card.origin.kind === "app" ? { appId: card.origin.appId } : {}),
             file,
             frontmatter,
             root,

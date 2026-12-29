@@ -12,6 +12,7 @@ import { tmpdir } from "node:os"
 import { defineApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { createAppRegistry } from "../apps/registry.js"
+import { scanDaemonWorkflows } from "../workflows/sources.js"
 import { performInstall } from "../apps/tools.js"
 import type { CronScheduler, CronJob } from "../automation/cron-scheduler.js"
 import { createRoutineRegistrar, routineTargetToToolCall, type AppRoutineSource } from "../automation/routine-registrar.js"
@@ -159,6 +160,42 @@ describe("app routines in the routine registrar", () => {
     await registrar.setAppRoutineEnabled("@acme/batch-runner/nightly", false)
     expect(cron.list()).toEqual([])
     await expect(registrar.setAppRoutineEnabled("@acme/other/x", true)).rejects.toThrow(/not found/)
+  })
+
+  it("binds a registry-only workflow to consent without exposing another app's workflows", async () => {
+    const f = appFixture({ routineYaml: cronRoutine("nightly", "  workflow:\n    ref: app:batch-runner/report") })
+    const writeWorkflow = (description: string) => {
+      mkdirSync(join(f.wfPath, ".."), { recursive: true })
+      writeFileSync(f.wfPath, `---\nname: Report\nid: report\ndescription: ${description}\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: report\n    kind: tool\n    tool: noop\n---\n`)
+    }
+    writeWorkflow("Original")
+    const source = { ...f.source, appId: "batch-runner" }
+    const cron = makeFakeCronScheduler()
+    let enabled = false
+    const registrar = createRoutineRegistrar({
+      workspace: f.workspace,
+      cronScheduler: cron,
+      dispatchTool: async () => ({}),
+      appRoutines: () => [source, { ...source, appId: "other-app" }],
+      appRoutineEnabled: () => enabled,
+      persistAppRoutineEnabled: (_id, on) => (enabled = on, true),
+      workflowRegistry: () => scanDaemonWorkflows({
+        apps: () => [{ appId: source.appId, workflows: source.workflows }],
+        workspaces: () => [],
+        homeDir: () => join(f.workspace, "home"),
+      }),
+    })
+    await registrar.reconcile()
+    const ref = "batch-runner/nightly"
+    const fingerprint = registrar.list().find(r => r.id === ref)!.fingerprint!
+    expect(fingerprint).toMatch(/:[a-f0-9]{64}$/)
+    await expect(registrar.setAppRoutineEnabled("other-app/nightly", true)).rejects.toMatchObject({ code: "ROUTINE_UNRESOLVED" })
+    await registrar.setAppRoutineEnabled(ref, true, { fingerprint })
+    expect(cron.list()[0]?.action).toMatchObject({ inputs: { path: f.wfPath } })
+    writeWorkflow("Edited")
+    await registrar.reconcile()
+    expect(cron.list()).toEqual([])
+    await expect(registrar.setAppRoutineEnabled(ref, true, { fingerprint })).rejects.toMatchObject({ code: "ROUTINE_FINGERPRINT_MISMATCH" })
   })
 
   it("an event-scheduled app routine stays inactive and warns once", async () => {

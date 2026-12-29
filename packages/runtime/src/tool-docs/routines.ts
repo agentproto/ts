@@ -79,7 +79,7 @@ export const routinesToolDoc = defineToolFamilyDoc({
           outcome: "Stores the consent for the version you reviewed (schedule, target, trigger identity and, for a workflow target, the file's content) and reconciles: its cron job is registered, created as the owning agent.",
         },
       ],
-      returns: "The reconcile report, plus `ref` and `enabled`.",
+      returns: "The reconcile report, plus `ref` and `enabled`. A refusal returns `{ error, message }` with one of `ROUTINE_NOT_FOUND` (404), `ROUTINE_FINGERPRINT_MISMATCH` (409), `ROUTINE_UNRESOLVED` (422) or `ROUTINE_INVALID` (400). An ambiguous workflow ref names the candidates in its message.",
       pitfalls: [
         "Only routines an installed app declares in APP.md `routines:`, or an agent card declares in AGENT.md `routines:` (by its full `agent:<cardKey>/<id>` name, taken whole); a workspace routine is switched with its own `enabled` field. An unknown `ref`, or an unknown field, is an error. Pass the `fingerprint` you saw in `routine_list` (agent or app routine): a mismatch is refused, so you switch on exactly what you reviewed; a `v1:` fingerprint from a read made before the `v2:` format is refused as stale (409 on REST).",
         "This is a reserved act (`host_exec_and_auth`, like `cron_create`): an operator that closed it refuses a caller without operator proof, for app routines too.",

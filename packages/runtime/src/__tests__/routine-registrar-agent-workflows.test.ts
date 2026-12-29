@@ -10,6 +10,8 @@ import { tmpdir } from "node:os"
 import type { CronJob, CronScheduler } from "../automation/cron-scheduler.js"
 import { createRoutineRegistrar } from "../automation/routine-registrar.js"
 import { createAgentRoutineReader } from "../routines/agent-routine-source.js"
+import { scanDaemonWorkflows } from "../workflows/sources.js"
+import type { WorkflowRegistry } from "@agentproto/workflow/registry"
 import { resolveWorkflowRef } from "../routines/workflow-ref.js"
 
 function fakeCron(): CronScheduler {
@@ -63,7 +65,7 @@ const routine = (id: string, ref: string) => ({
   target: { workflow: { ref } },
 })
 
-function setup(opts: { workflows?: unknown[]; routines?: unknown[] }) {
+function setup(opts: { workflows?: unknown[]; routines?: unknown[]; registry?: (workspace: string) => WorkflowRegistry }) {
   const workspace = tmp()
   const cardPath = join(workspace, ".agents", "coach", "AGENT.md")
   const writeCard = (o: { workflows?: unknown[]; routines?: unknown[] }) =>
@@ -75,6 +77,11 @@ function setup(opts: { workflows?: unknown[]; routines?: unknown[] }) {
     cronScheduler: cron,
     dispatchTool: async () => ({}),
     agentRoutines: createAgentRoutineReader({ workspace }),
+    workflowRegistry: () => opts.registry?.(workspace) ?? scanDaemonWorkflows({
+      apps: () => [],
+      workspaces: () => [{ slug: "here", path: workspace }],
+      homeDir: () => join(workspace, "home"),
+    }),
     statePath: join(workspace, "state.json"),
     agentConsentPath: join(workspace, "consent.json"),
   })
@@ -92,6 +99,37 @@ describe("workflows declared on an agent card", () => {
     expect(r.errors).toEqual([])
     expect(f.cron.list()).toHaveLength(1)
     expect(f.cron.list()[0]!.action).toMatchObject({ kind: "tool", tool: "workflow_run_file", inputs: { path: file } })
+  })
+
+  it("consents to a registry-only workflow from the card's workspace", async () => {
+    const f = setup({ routines: [{ inline: routine("daily", "ws:here\/digest") }] })
+    const file = write(join(f.workspace, ".workflows\/digest/WORKFLOW.md"), {
+      name: "Digest", id: "digest", description: "Digest", version: "0.1.0",
+      inputs: {}, outputs: {}, steps: [{ id: "first", kind: "tool", tool: "noop" }],
+    })
+    await f.registrar.reconcile()
+    const fingerprint = f.registrar.list()[0]!.fingerprint!
+    expect(fingerprint).toMatch(/:[a-f0-9]{64}$/)
+    await f.registrar.setAppRoutineEnabled(NAME, true, { fingerprint })
+    expect(f.cron.list()[0]?.action).toMatchObject({ inputs: { path: file } })
+  })
+
+  it("refuses an ambiguous bare ref and reports the eligible owners", async () => {
+    const f = setup({
+      routines: [{ inline: routine("daily", "digest") }],
+      registry: workspace => ({
+        definitions: ["here", "alias"].map((owner, i) => ({
+          id: "digest", ref: `ws:${owner}/digest`, owner, scope: "workspace",
+          addressable: true, status: "ok", shadowed: [],
+          path: join(workspace, i === 0 ? ".workflows" : ".agentproto/workflows", "digest", "WORKFLOW.md"),
+        })),
+      }),
+    })
+    await expect(f.registrar.setAppRoutineEnabled(NAME, true)).rejects.toMatchObject({
+      code: "ROUTINE_UNRESOLVED",
+      message: expect.stringMatching(/ambiguous.*ws:here\/digest.*ws:alias\/digest/),
+    })
+    expect(f.cron.list()).toEqual([])
   })
 
   it("takes a file entry, an object entry and a path from the workspace root", async () => {

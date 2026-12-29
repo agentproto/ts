@@ -10,6 +10,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
 
+import { RoutineError } from "../routines/routine-error.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
@@ -101,7 +102,7 @@ describe("/routines REST route", () => {
         overrides: {
           setAppRoutineEnabled: async (ref, enabled) => {
             calls.push([ref, enabled])
-            if (ref.startsWith("nope")) throw new Error(`routine '${ref}' not found`)
+            if (ref.startsWith("nope")) throw new RoutineError("ROUTINE_NOT_FOUND", "Unknown routine.")
             return { registered: [], skipped: [], removed: [], errors: [] }
           },
         },
@@ -109,29 +110,26 @@ describe("/routines REST route", () => {
     )
   })
 
-  it("POST /routine-defs/:ref/enabled maps a stale fingerprint to 409 and an unresolvable agent target to 422", async () => {
+  it.each([
+    ["ROUTINE_NOT_FOUND", 404],
+    ["ROUTINE_FINGERPRINT_MISMATCH", 409],
+    ["ROUTINE_UNRESOLVED", 422],
+    ["ROUTINE_INVALID", 400],
+  ] as const)("maps %s to HTTP %i independently of the message", async (code, status) => {
     await withServer(
       async base => {
-        const post = (ref: string) =>
-          fetch(`${base}/routine-defs/${encodeURIComponent(ref)}/enabled`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ enabled: true }),
-          })
-        const stale = await post("agent:coach/weekly-plan")
-        expect(stale.status).toBe(409)
-        const unresolved = await post("agent:researcher/digest")
-        expect(unresolved.status).toBe(422)
-        expect(await unresolved.json()).toMatchObject({
-          error: "set_enabled_failed",
-          message: expect.stringContaining("its target does not resolve"),
+        const response = await fetch(`${base}/routine-defs/agent:coach%2Fweekly/enabled`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled: true }),
         })
+        expect(response.status).toBe(status)
+        expect(await response.json()).toEqual({ error: code, message: "Cannot enable this routine." })
       },
       {
         overrides: {
-          setAppRoutineEnabled: async ref => {
-            if (ref === "agent:coach/weekly-plan") throw new Error(`fingerprint mismatch for '${ref}': the routine changed since you read it`)
-            throw new Error(`routine '${ref}': its target does not resolve, so there is nothing to consent to yet`)
+          setAppRoutineEnabled: async () => {
+            throw new RoutineError(code, "Cannot enable this routine.")
           },
         },
       },

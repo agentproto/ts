@@ -28,6 +28,7 @@ import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { resolveRoutineEventBinding, type ResolvedEventBinding } from "../action-hooks/event-bindings.js"
 import { appOwner, loadReconcilerState, saveReconcilerState, WORKSPACE_OWNER } from "./routine-owners/owner-state.js"
 import { createReconcileGate } from "./routine-owners/reconcile-gate.js"
+import { RoutineError } from "../routines/routine-error.js"
 import { resolveWorkflowRef, type WorkflowRefOptions } from "../routines/workflow-ref.js"
 import type { AgentRoutineEntry, AgentRoutineRead } from "../routines/agent-routine-source.js"
 import { agentRoutineFingerprint, compareConsent, fingerprintFilePart, isStaleFingerprintFormat, legacyRoutineFingerprint, loadAgentRoutineConsent, saveAgentRoutineConsent, workflowFileState } from "../routines/agent-routine-consent.js"
@@ -92,7 +93,7 @@ export function routineTargetToToolCall(
       file = resolveWorkflowRef(w.ref, opts, routineId)
     }
     if (!file) {
-      throw new Error(
+      throw new RoutineError("ROUTINE_INVALID",
         "target.workflow: only the 'file' and 'ref' forms (or a bare string, treated as a file path) are " +
           "dispatchable by this runtime - an 'inline' workflow has no saved-workflow registry to resolve against.",
       )
@@ -116,7 +117,7 @@ export function routineTargetToToolCall(
     }
   }
   // target.action — AIP-39 ACTION ref. Validated by the schema, not dispatchable here.
-  throw new Error(
+  throw new RoutineError("ROUTINE_INVALID",
     `target.action ('${(target as { action: string }).action}') is not dispatchable by this runtime bridge — ` +
       "no AIP-39 action resolver is wired. Use target.tool instead.",
   )
@@ -161,6 +162,8 @@ interface ParsedRoutine {
   fingerprint?: string
   /** The same routine's `v1:` fingerprint (no identity), to upgrade a consent stored before `v2:`. */
   legacyFingerprint?: string
+  targetError?: RoutineError
+  workflowRegistry?: WorkflowRefOptions["registry"]
 }
 
 /** What `list()` returns: the definition with the source that declares it and its real state. */
@@ -295,6 +298,7 @@ export function createRoutineRegistrar(opts: {
   hostEvents?: () => readonly HostEventRegistration[]
   cronScheduler: CronScheduler
   dispatchTool: (name: string, inputs: Record<string, unknown>) => Promise<unknown>
+  workflowRegistry?: WorkflowRefOptions["registry"]
   /** Routines installed apps bring. Read on every pass, so an install or an
    *  uninstall followed by `reconcile()` registers or removes them. */
   appRoutines?: () => readonly AppRoutineSource[]
@@ -386,6 +390,9 @@ export function createRoutineRegistrar(opts: {
     /** agent card path -> owner after this read. */
     cardOwners: ReadonlyMap<string, string>
   }> => {
+    const scanRegistry = opts.workflowRegistry
+    let registry: ReturnType<NonNullable<WorkflowRefOptions["registry"]>> | undefined
+    const workflowRegistry = scanRegistry ? { workflowRegistry: () => registry ??= scanRegistry() } : {}
     const parsed: ParsedRoutine[] = []
     const errors: ReconcileResult["errors"] = []
     const declared = new Map<string, string>()
@@ -413,7 +420,7 @@ export function createRoutineRegistrar(opts: {
         const manifest = parseRoutineManifest(source)
         // The cron label uses the file's own id, which may differ from the folder name (and contain `/`).
         declared.set(manifest.frontmatter.id, WORKSPACE_OWNER); noteSeen(manifest.frontmatter.id, WORKSPACE_OWNER)
-        parsed.push({ file, frontmatter: manifest.frontmatter, owner: WORKSPACE_OWNER })
+        parsed.push({ file, frontmatter: manifest.frontmatter, owner: WORKSPACE_OWNER, ...workflowRegistry })
       } catch (err) {
         errors.push({ file, error: err instanceof Error ? err.message : String(err) })
       }
@@ -442,7 +449,7 @@ export function createRoutineRegistrar(opts: {
         if (manifest.frontmatter.id !== app.id) {
           throw new Error(`routine file id '${manifest.frontmatter.id}' must equal the APP.md entry id '${app.id}'`)
         }
-        const item: ParsedRoutine = { file: app.file, frontmatter: { ...manifest.frontmatter, id: hostId }, owner, app }
+        const item: ParsedRoutine = { file: app.file, frontmatter: { ...manifest.frontmatter, id: hostId }, owner, app, ...workflowRegistry }
         Object.assign(item, fingerprintsOf(item))
         parsed.push(item)
       } catch (err) {
@@ -474,7 +481,7 @@ export function createRoutineRegistrar(opts: {
         appAgentsUnreadable = read.appAgentsUnreadable
         for (const entry of read.entries) {
           declared.set(entry.name, entry.owner); noteSeen(entry.name, entry.owner)
-          const item: ParsedRoutine = { file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry }
+          const item: ParsedRoutine = { file: entry.file, frontmatter: { ...entry.frontmatter, id: entry.name }, owner: entry.owner, agent: entry, ...workflowRegistry }
           Object.assign(item, fingerprintsOf(item))
           parsed.push(item)
         }
@@ -486,12 +493,18 @@ export function createRoutineRegistrar(opts: {
     return { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners }
   }
 
-  const targetOptions = (p: ParsedRoutine): RoutineTargetOptions =>
-    p.agent
-      ? { workspaceRoot: p.agent.root, routineDir: dirname(p.file), ...(p.agent.bundledWorkflows ? { bundledWorkflows: p.agent.bundledWorkflows } : {}) }
-      : p.app
-      ? { workspaceRoot: p.app.appDir, routineDir: dirname(p.file), bundledWorkflows: p.app.workflows }
-      : { workspaceRoot: workspace, routineDir: dirname(p.file) }
+  const targetOptions = (p: ParsedRoutine): RoutineTargetOptions => {
+    const workspaceRoot = p.agent?.root ?? p.app?.appDir ?? workspace
+    const bundledWorkflows = p.agent?.bundledWorkflows ?? p.app?.workflows
+    const appId = p.agent?.appId ?? p.app?.appId
+    return {
+      workspaceRoot,
+      routineDir: dirname(p.file),
+      ...(bundledWorkflows ? { bundledWorkflows } : {}),
+      ...(p.workflowRegistry ? { registry: p.workflowRegistry } : {}),
+      registryOwner: appId === undefined ? { workspace: workspaceRoot, includeCreated: !p.agent } : { appId },
+    }
+  }
 
   // Closed over the registrar, never called through `this`: a method handed to another module (`appsOfJob` of the lookup) keeps working detached.
   const appsOfRoutine = (ref: string): string[] => {
@@ -524,7 +537,8 @@ export function createRoutineRegistrar(opts: {
       const call = routineTargetToToolCall(p.frontmatter.target, p.frontmatter.id, targetOptions(p))
       const path = "workflow" in p.frontmatter.target && call.tool === "workflow_run_file" ? call.inputs.path : undefined
       file = typeof path === "string" ? workflowFileState(path) : undefined
-    } catch {
+    } catch (err) {
+      p.targetError = err instanceof RoutineError ? err : new RoutineError("ROUTINE_INVALID", err instanceof Error ? err.message : String(err))
       file = "unresolved"
     }
     return { fingerprint: agentRoutineFingerprint(p.frontmatter, file, derived), legacyFingerprint: legacyRoutineFingerprint(p.frontmatter, file) }
@@ -533,9 +547,9 @@ export function createRoutineRegistrar(opts: {
   const checkFingerprint = (ref: string, given: string | undefined, current: string): void => {
     if (given === undefined || given === current) return
     if (isStaleFingerprintFormat(given)) {
-      throw new Error(`fingerprint mismatch for '${ref}': '${given.split(":")[0]}:' is an older fingerprint format (now ${current}); read routine_list again and switch on the version you reviewed`)
+      throw new RoutineError("ROUTINE_FINGERPRINT_MISMATCH", `fingerprint mismatch for '${ref}': '${given.split(":")[0]}:' is an older fingerprint format (now ${current}); read routine_list again and switch on the version you reviewed`)
     }
-    throw new Error(`fingerprint mismatch for '${ref}': the routine changed since you read it (now ${current}); read routine_list again and switch on the version you reviewed`)
+    throw new RoutineError("ROUTINE_FINGERPRINT_MISMATCH", `fingerprint mismatch for '${ref}': the routine changed since you read it (now ${current}); read routine_list again and switch on the version you reviewed`)
   }
 
   return {
@@ -586,12 +600,12 @@ export function createRoutineRegistrar(opts: {
             if (consents.consent.delete(id)) consentChanged = true
           } else if (entry.agent || entry.app) {
             let given = consents.consent.get(id)
-            if (entry.app && !given && !consents.revoked.has(id) && entry.fingerprint !== undefined && !entry.fingerprint.endsWith(":unresolved")) {
+            if (entry.app && !given && !consents.revoked.has(id) && entry.fingerprint !== undefined && !entry.targetError) {
               // Switched on before app routines were bound (or by the app record only): bound to what it is now, still on.
               given = { fingerprint: entry.fingerprint, at: new Date().toISOString() }
               consents.consent.set(id, given)
               consentChanged = true
-            } else if (entry.app && !given && !consents.revoked.has(id) && entry.fingerprint?.endsWith(":unresolved")) {
+            } else if (entry.app && !given && !consents.revoked.has(id) && entry.targetError) {
               // Switched on before app routines were bound, but its target does not resolve: what it would run once it
               // resolves was never reviewed, so it is not bound to it. It stays off until a person switches it on again.
               consents.revoked.set(id, { at: new Date().toISOString(), reason: APP_UNBOUND_REASON })
@@ -854,11 +868,11 @@ export function createRoutineRegistrar(opts: {
           const found = parsed.find(p => p.agent && p.frontmatter.id === ref)
           // Withdrawing consent works even when the card is unreadable or gone (its cron is kept or its consent is
           // kept for a comeback, so the person must be able to end both): only an unknown name is an error.
-          if (!found && (enabled || !(consents.consent.has(ref) || consents.revoked.has(ref)))) throw new Error(`routine '${ref}' not found: no agent card declares it`)
+          if (!found && (enabled || !(consents.consent.has(ref) || consents.revoked.has(ref)))) throw new RoutineError("ROUTINE_NOT_FOUND", `routine '${ref}' not found: no agent card declares it`)
           if (enabled && found) {
             const current = found.fingerprint!
             checkFingerprint(ref, setOpts?.fingerprint, current)
-            if (current.endsWith(":unresolved")) throw new Error(`routine '${ref}': its target does not resolve, so there is nothing to consent to yet`)
+            if (found.targetError) throw new RoutineError(found.targetError.code, `routine '${ref}': its target does not resolve: ${found.targetError.message}`)
             consents.consent.set(ref, { fingerprint: current, at: new Date().toISOString() })
           } else {
             consents.consent.delete(ref)
@@ -870,19 +884,19 @@ export function createRoutineRegistrar(opts: {
         return this.reconcile()
       }
       const known = (opts.appRoutines?.() ?? []).some(a => `${a.appId}/${a.id}` === ref)
-      if (!known) throw new Error(`routine '${ref}' not found: only a routine an installed app declares can be switched`)
+      if (!known) throw new RoutineError("ROUTINE_NOT_FOUND", `routine '${ref}' not found: only a routine an installed app declares can be switched`)
       await exclusive(async () => {
         // Switching on binds the app routine to what it is now (or to the fingerprint the person read, if it still is),
         // so it needs a routine that reads and a target that resolves, as for an agent routine.
         let current: string | undefined
         if (enabled) {
           const found = (await parseAll()).parsed.find(p => p.app && p.frontmatter.id === ref)
-          if (!found?.fingerprint) throw new Error(`routine '${ref}' not found: its routine file could not be read or is not valid, so there is nothing to switch on`)
+          if (!found?.fingerprint) throw new RoutineError("ROUTINE_INVALID", `routine '${ref}': its routine file could not be read or is not valid, so there is nothing to switch on`)
           current = found.fingerprint
           checkFingerprint(ref, setOpts?.fingerprint, current)
-          if (current.endsWith(":unresolved")) throw new Error(`routine '${ref}': its target does not resolve, so there is nothing to consent to yet`)
+          if (found.targetError) throw new RoutineError(found.targetError.code, `routine '${ref}': its target does not resolve: ${found.targetError.message}`)
         }
-        if (!opts.persistAppRoutineEnabled?.(ref, enabled)) throw new Error(`routine '${ref}' not found: only a routine an installed app declares can be switched`)
+        if (!opts.persistAppRoutineEnabled?.(ref, enabled)) throw new RoutineError("ROUTINE_NOT_FOUND", `routine '${ref}' not found: only a routine an installed app declares can be switched`)
         consents.consent.delete(ref)
         if (current !== undefined) consents.consent.set(ref, { fingerprint: current, at: new Date().toISOString() })
         consents.revoked.delete(ref)
@@ -902,7 +916,8 @@ export function createRoutineRegistrar(opts: {
       const found = parsed.find(p => p.frontmatter.id === routineId)
       if (!found) {
         const parseError = errors.find(e => e.file.includes(`/${routineId}/`))
-        throw new Error(
+        throw new RoutineError(
+          parseError || read.declared.has(routineId) ? "ROUTINE_INVALID" : "ROUTINE_NOT_FOUND",
           parseError
             ? `routine '${routineId}' failed to parse: ${parseError.error}`
             : `routine '${routineId}' not found`,
@@ -910,7 +925,7 @@ export function createRoutineRegistrar(opts: {
       }
       // A trigger must not run an agent or app routine that is off, or that changed since it was switched on.
       if ((found.agent || found.app) && !consented(found)) {
-        throw new Error(`routine '${routineId}' is an ${found.agent ? "agent" : "app"} routine that is switched off; switch it on with routine_set_enabled first`)
+        throw new RoutineError("ROUTINE_INVALID", `routine '${routineId}' is an ${found.agent ? "agent" : "app"} routine that is switched off; switch it on with routine_set_enabled first`)
       }
       const call = routineTargetToToolCall(found.frontmatter.target, routineId, targetOptions(found))
       const result = await dispatchTool(call.tool, call.inputs)
