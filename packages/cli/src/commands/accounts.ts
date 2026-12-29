@@ -35,8 +35,9 @@ const USAGE = `Usage:
       sessions on the slot that bill another account.
 
   agentproto accounts health [--clear <profile>] [--json]
-      Which accounts are exhausted and until when (the daemon's circuit
-      breaker): state (ok / exhausted / probing), until, where until came from
+      The state of each account, login and quota together: ok, expiring, login
+      expired / missing / rejected, unknown (nothing says it works), exhausted or
+      probing, and for the last two until when, where until came from
       (provider / probe / observed / estimated), the reason. An account
       returns by itself once until has passed; --clear <profile> reopens one
       now (a recharge before until).
@@ -258,6 +259,8 @@ async function runPrefer(args: readonly string[]): Promise<number> {
 
 interface HealthRow {
   profileRef: string
+  /** Login and quota together. Absent from an older daemon. */
+  account?: { status: string; loginProblem?: string; loginExpiresAt?: string }
   state: "ok" | "exhausted" | "probing"
   until?: string
   untilBasis?: string
@@ -301,8 +304,14 @@ async function runHealth(args: readonly string[]): Promise<number> {
   }
   for (const row of rows) {
     const slots = row.slots?.length ? ` [slot ${row.slots.join(", ")}]` : ""
-    if (row.state === "ok") {
-      process.stdout.write(`${row.profileRef}: ok${slots}\n`)
+    const account = row.account
+    if (account?.status === "login_required") {
+      process.stdout.write(
+        `${row.profileRef}: login ${account.loginProblem}${slots}: agentproto auth reauth ${row.profileRef}${account.loginProblem === "rejected" ? " (an API key: replace it)" : ""}\n`,
+      )
+    } else if (row.state === "ok") {
+      const ends = account?.status === "expiring" ? `, login ends ${account.loginExpiresAt}` : ""
+      process.stdout.write(`${row.profileRef}: ${account?.status ?? "ok"}${ends}${slots}\n`)
     } else {
       process.stdout.write(
         `${row.profileRef}: ${row.state} until ${row.until} (${row.untilBasis}, strike ${row.strikes})${slots}: ${row.reason}\n`,

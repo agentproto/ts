@@ -105,7 +105,23 @@ agentproto accounts health --json
 agentproto accounts health --clear example-ws01
 ```
 
-The daemon keeps a circuit breaker per REAL account in
+Each account has one state, login and quota together (`account.status` in
+`--json`): `ok`; `expiring` (its login ends at `loginExpiresAt`); `exhausted`
+(until `until`); `probing`; `login_required`, with the reason in `loginProblem`
+(`expired`, `missing`, or `rejected` when the provider refused it on a real
+turn); `unknown` when nothing says that it works, for example an API key not
+used since the daemon started, or a login that cannot be read right now (a
+locked keychain). A refusal counts against the login the session was started
+with: an older session, or one that holds a copy of a login that renews itself (a
+sandbox, a confined session), does not make the stored login `rejected`. Every enabled auth profile is listed.
+
+When a state changes the daemon sends one `account.state` event on `/events`:
+`{ profileRef, previous, status, loginProblem?, loginExpiresAt?, until?,
+untilBasis? }`. It checks after a failed turn, after a login, when a spent
+account is due back, and every 10 minutes. The states found at boot are not
+announced, except on an account whose turn has just failed.
+
+The quota side is a circuit breaker per REAL account in
 `~/.agentproto/account-health.json` (never a slot): which accounts are empty,
 and until when. `health` lists every account it knows (those with an entry plus
 every account of a slot) with:

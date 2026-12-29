@@ -148,7 +148,7 @@ export interface SpawnContext {
   callerExposedToolOptIn: string[] | undefined
   worktreeAutoProvisioned: boolean
   descriptorRoute: RouteSpec | undefined
-  accessProfileEcho: | { profileRef: string; label?: string; endpoint: string; method: AuthMethod; subaccount?: SubaccountPin }
+  accessProfileEcho: | { profileRef: string; label?: string; endpoint: string; method: AuthMethod; subaccount?: SubaccountPin; ownLogin?: boolean }
     | undefined
   accessSlotByProfile: Map<string, string> | undefined
   resumeLabel: string | undefined

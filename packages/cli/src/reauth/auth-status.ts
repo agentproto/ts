@@ -14,7 +14,7 @@ export async function profileStatuses(
 
 /** `expires in 3h`, `expired 2d ago`, `no expiry known`. */
 export function describeExpiry(status: ProfileAuthStatus, now: number = Date.now()): string {
-  if (status.expiresAt === null) return status.parent?.loggedIn === false ? "no login stored" : "no expiry known"
+  if (status.expiresAt === null) return status.state === "expired" && status.parent?.loggedIn === false ? "no login stored" : "no expiry known"
   const ms = Date.parse(status.expiresAt) - now
   const abs = Math.abs(ms)
   const span =

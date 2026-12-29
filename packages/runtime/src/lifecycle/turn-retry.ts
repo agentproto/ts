@@ -472,7 +472,7 @@ export function decideTurnRetryAction(
 /** Turn-end reasons that are NOT a clean completion — they never reset the
  *  retry counter (our own stall interrupt ends a turn as `cancelled`/
  *  `aborted`, and must not wipe the count it is incrementing). */
-const NON_CLEAN_REASONS = new Set(["error", "aborted", "cancelled", "watchdog-timeout"])
+export const NON_CLEAN_REASONS = new Set(["error", "aborted", "cancelled", "watchdog-timeout"])
 
 /** Registry slice the controller needs — structural, so tests can stub it. */
 export interface TurnRetryRegistry {

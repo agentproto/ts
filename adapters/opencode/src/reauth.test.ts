@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { profileAuthStatus, registerReauthAdapter, unregisterReauthAdapter, type AuthProfile } from "@agentproto/auth"
@@ -128,6 +128,17 @@ describe("opencode console reauth adapter", () => {
     const info = await adapterFor(join(tmpdir(), "definitely-absent-oc.db")).inspect({ source: "opencode-console" })
     expect(info.loggedIn).toBe(false)
     expect(info.note).toBeTruthy()
+  })
+
+  it("an opencode.db that is there but cannot be read is unknown, not a missing login", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "oc-reauth-"))
+    dirs.push(dir)
+    const dbPath = join(dir, "opencode.db")
+    writeFileSync(dbPath, "not a database, padded so that it is read as one ".repeat(40))
+    const adapter = createOpencodeReauthAdapter({ dbPath })
+    expect(await adapter.inspect({ source: "opencode-console" })).toMatchObject({ loggedIn: false, occupied: true, undetermined: true })
+    const none = await createOpencodeReauthAdapter({ dbPath: join(dir, "none.db") }).inspect({ source: "opencode-console" })
+    expect(none.undetermined).toBeUndefined()
   })
 
   it("feeds expiresAt and state into profileAuthStatus for a sub-account profile", async () => {

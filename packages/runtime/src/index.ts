@@ -104,6 +104,7 @@ export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config/config-schema.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
 import { registerAccountSlotTools } from "./accounts/slot-tools.js"
 import { registerAccountHealthTools, summarizeAccountHealth } from "./accounts/health-tools.js"
+import { sessionAccount, startAccountStates } from "./accounts/account-state.js"
 import { registerUserPresetTools } from "./user-preset-tools.js"
 import { registerModelListTools } from "./model-list-tools.js"
 import { loadModelListSource } from "./model-list-store.js"
@@ -3621,6 +3622,7 @@ export async function createGateway(
         return result.descriptor
       }
     : undefined
+  const accountStates = startAccountStates({ events, sessionEvents, accountOf: id => sessionAccount(sessions.get(id)) })
   const turnRetryController = createTurnRetryController({
     registry: sessions,
     sessionEvents,
@@ -5268,9 +5270,7 @@ export async function createGateway(
     // Account slots (accountSlots in config.json): account_slots_list /
     // account_slots_swap. `moveAlive` restarts alive sessions through the same
     // restart-with-override path as `session_restart`, cron targets re-armed.
-    // account_health_list / account_health_clear: which accounts are closed,
-    // until when and why (the circuit breaker of account-health.ts).
-    registerAccountHealthTools(server)
+    registerAccountHealthTools(server, { states: accountStates })
     registerAccountSlotTools(server, {
       registry: sessions,
       ...(opts.resolveAgentAdapter
@@ -6840,9 +6840,9 @@ export async function createGateway(
       // Stop the AIP-58 liveness sweep before sessions shut down (P3b).
       clearInterval(livenessSweepTimer)
       heapMonitor.stop()
-      // Detach the restart-scheduler's session:exited subscription.
       restartScheduler.dispose()
       turnRetryController.dispose()
+      accountStates.dispose()
       // Detach the clerk turn-end subscriber + cancel its pending debounce
       // timers (a pending pass must not fire into a shutting-down daemon).
       clerkTurnEnd.dispose()

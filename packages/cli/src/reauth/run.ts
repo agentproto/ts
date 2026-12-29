@@ -117,14 +117,14 @@ function publicParent(info: ParentAccountInfo, now: number) {
     ...(info.label !== undefined ? { label: info.label } : {}),
     loggedIn: info.loggedIn,
     expiresAt: iso(info.expiresAtMs),
-    state: !info.loggedIn ? "expired" : info.selfRefreshing ? "unknown" : deriveAuthState(info.expiresAtMs, now),
+    state: !info.loggedIn && !info.undetermined ? "expired" : info.selfRefreshing || info.undetermined ? "unknown" : deriveAuthState(info.expiresAtMs, now),
     ...(info.activeAccountId !== undefined ? { activeAccountId: info.activeAccountId } : {}),
     ...(info.note !== undefined ? { note: info.note } : {}),
   }
 }
 
 function describeParent(p: ReturnType<typeof publicParent>): string {
-  if (!p.loggedIn) return `not logged in${p.note ? ` (${p.note})` : ""}`
+  if (!p.loggedIn) return `${p.state === "unknown" ? "login unreadable" : "not logged in"}${p.note ? ` (${p.note})` : ""}`
   const who = p.label ?? p.id ?? "an account"
   return `${who}, ${p.expiresAt ? `session expires ${p.expiresAt}` : "no expiry known"} [${p.state}]${p.note ? ` (${p.note})` : ""}`
 }

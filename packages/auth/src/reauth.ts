@@ -104,6 +104,9 @@ export interface ParentAccountInfo {
    *  that can be read (a key, a damaged or closed file). Not to be replaced
    *  without being asked, exactly like a login. */
   occupied?: boolean
+  /** With `loggedIn: false`: nothing could say whether a login is stored (a
+   *  locked keychain, a vendor CLI that does not answer). Not a missing login. */
+  undetermined?: boolean
   /** Session/token expiry, epoch ms. */
   expiresAtMs?: number
   /** The provider's own active/default account, for a provider that has one:
@@ -349,9 +352,9 @@ export async function profileAuthStatus(
   }
   const expiresAt = info.expiresAtMs !== undefined ? new Date(info.expiresAtMs).toISOString() : null
   // A missing login is a state of its own: nothing to spawn with.
-  const state: AuthState = !info.loggedIn
+  const state: AuthState = !info.loggedIn && !info.undetermined
     ? "expired"
-    : info.selfRefreshing
+    : info.selfRefreshing || info.undetermined
       ? "unknown"
       : deriveAuthState(info.expiresAtMs, opts.now, opts.windowMs)
   return {

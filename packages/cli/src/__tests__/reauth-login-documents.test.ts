@@ -81,6 +81,9 @@ describe("inspect", () => {
       throw new Error("keychain locked")
     }).inspect({ source: "codex" })
     expect(boom.note).toMatch(/keychain locked/)
+    // Could not tell, unlike the two above: not announced as a missing login.
+    expect(boom.undetermined).toBe(true)
+    expect(none.undetermined ?? bad.undetermined).toBeUndefined()
   })
   it("never returns a token", async () => {
     const info = await createClaudeCodeReauthAdapter(async () => claudeDoc(), silent).inspect({ source: "claude-code-oauth" })
@@ -175,6 +178,12 @@ describe("claude: what its own program adds", () => {
   it("without that answer, an old access token is not an expired login: Claude Code renews it", async () => {
     const info = await silentClaude(async () => claudeDoc({ expiresAt: NOW - HOUR })).inspect(target)
     expect(info).toMatchObject({ loggedIn: true, selfRefreshing: true })
+  })
+
+  it("no document and a program that does not answer: could not tell, unlike a program that says no", async () => {
+    expect(await silentClaude(async () => undefined).inspect(target)).toMatchObject({ loggedIn: false, occupied: true, undetermined: true })
+    const none = await createClaudeCodeReauthAdapter(async () => undefined, async () => parseClaudeAuthStatus('{"loggedIn":false}')).inspect(target)
+    expect(none.undetermined).toBeUndefined()
   })
 
   it("a stored login its program does not accept is no login", async () => {

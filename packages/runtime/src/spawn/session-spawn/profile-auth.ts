@@ -94,6 +94,7 @@ export interface AccessProfileAuthResult {
     endpoint: string
     method: AuthMethod
     subaccount?: SubaccountPin
+    ownLogin?: boolean
   }
 }
 
@@ -636,6 +637,7 @@ export async function resolveAccessProfileAuth(
   let externalSubscriptionVerified = false
   let codexLoginHome: string | undefined
   let warning: string | undefined
+  let billsOtherLogin = false
   // File-based (external) subscription — codex/mastracode/opencode:
   // the CLI reads its OWN login file, so a source-backed profile injects
   // NOTHING. Verify the login is present (fail-loud) and let
@@ -694,6 +696,7 @@ export async function resolveAccessProfileAuth(
         // The in-process Mastra Code arm reads the CLI's own login file.
         const loginOwner = adapter === "mastracode-inprocess" ? "mastracode" : adapter
         if (profile.source !== adapter && profile.source !== loginOwner) {
+          billsOtherLogin = true
           warning =
             `profile "${profile.id}" is not the login this session uses. ${adapter} reads only its own ` +
             `${profile.endpoint} login, so the turns are billed to the account signed in there.`
@@ -796,8 +799,14 @@ export async function resolveAccessProfileAuth(
       endpoint: profile.endpoint,
       method: profile.method,
       ...(subaccount ? { subaccount: subaccount.pin } : profile.source === "codex" && profile.subaccount ? { subaccount: profile.subaccount } : {}),
+      ...(usesOwnLogin(authSpec) ? { ownLogin: !billsOtherLogin } : {}),
     },
   }
+}
+
+/** The CLI reads the stored login itself instead of being given a credential. */
+function usesOwnLogin(spec: ResolvedAuthSpec | undefined): boolean {
+  return spec?.nativeLogin !== undefined || spec?.externalCredential === true
 }
 
 /** Matches `RegisterAgentToolsOptions.buildOrchestratorMcp` in

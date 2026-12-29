@@ -9,6 +9,7 @@
  */
 
 import { EventEmitter } from "node:events"
+import type { AccountLoginProblem, AccountStatus, AccountUntilBasis } from "@agentproto/accounts"
 
 export interface BootEvent {
   type: "boot"
@@ -168,6 +169,25 @@ export interface PermissionResolvedEvent {
   decision: "approve" | "deny" | "cancelled"
 }
 
+/**
+ * An account changed state (`accounts/account-state.ts`): its login ended or
+ * came back, its quota is spent or returned. Sent once per change, never for
+ * the states found at boot; `account_health_list` gives them, and the reason.
+ */
+export interface AccountStateEvent {
+  type: "account.state"
+  at: string
+  profileRef: string
+  previous: AccountStatus
+  status: AccountStatus
+  /** With `login_required`. */
+  loginProblem?: AccountLoginProblem
+  loginExpiresAt?: string
+  /** With `exhausted`: when it returns, and where that figure comes from. */
+  until?: string
+  untilBasis?: AccountUntilBasis
+}
+
 export type RuntimeEvent =
   | BootEvent
   | HeartbeatFiredEvent
@@ -184,6 +204,7 @@ export type RuntimeEvent =
   | ApprovalResolvedEvent
   | PermissionRequestedEvent
   | PermissionResolvedEvent
+  | AccountStateEvent
 
 export interface RuntimeEvents {
   on<E extends RuntimeEvent["type"]>(

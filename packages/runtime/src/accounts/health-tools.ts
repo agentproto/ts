@@ -7,6 +7,9 @@
  *    (`untilBasis`), the reason, strikes, and—only when a live probe has
  *    stored one—for an Anthropic profile the last remaining-quota figures a
  *    reader stored (this call makes no live probe, so nothing is billed).
+ *    In the daemon each row also has `account`, the single state of the account
+ *    (login and quota together, `account-state.ts`), and every enabled auth
+ *    profile is listed.
  *  - `account_health_clear`: forget an account's entry, for the day it is
  *    topped up before its `until`.
  *
@@ -24,10 +27,14 @@ import {
   type AccountHealthStore,
   type AccountHealthView,
 } from "./health.js"
+import type { AccountState } from "@agentproto/accounts"
+import type { AccountStates } from "./account-state.js"
 import { loadAccountSlots, slotMembers, type AccountSlots } from "./slots.js"
 import { readProfileQuota, type StoredProfileQuota } from "./remaining-quota-store.js"
 
 export interface AccountHealthToolsDeps {
+  /** Single state of every enabled account. Omitted ⇒ rows carry health only. */
+  states?: Pick<AccountStates, "read">
   /** Health source. Defaults to `~/.agentproto/account-health.json`. */
   store?: AccountHealthStore
   /** Slot map source. Defaults to config.json's `accountSlots`. */
@@ -40,6 +47,8 @@ export interface AccountHealthToolsDeps {
 
 export interface AccountHealthRow {
   profileRef: string
+  /** Login and quota in one answer. The other fields are the quota side alone. */
+  account?: Omit<AccountState, "profileRef">
   state: "ok" | "exhausted" | "probing"
   until?: string
   untilBasis?: AccountHealthView["untilBasis"]
@@ -64,7 +73,8 @@ export async function listAccountHealthRows(deps: AccountHealthToolsDeps = {}): 
   for (const [slot, target] of Object.entries(slots)) {
     for (const member of slotMembers(target)) slotsOf.set(member, [...(slotsOf.get(member) ?? []), slot])
   }
-  const refs = [...new Set([...views.keys(), ...slotsOf.keys()])]
+  const states = new Map((await deps.states?.read().catch(() => []) ?? []).map(({ profileRef, ...s }) => [profileRef, s]))
+  const refs = [...new Set([...views.keys(), ...slotsOf.keys(), ...states.keys()])]
   const rows: AccountHealthRow[] = []
   for (const profileRef of refs) {
     const view = views.get(profileRef)
@@ -72,6 +82,7 @@ export async function listAccountHealthRows(deps: AccountHealthToolsDeps = {}): 
     const stored = profile?.endpoint === "anthropic" ? await readQuota(profileRef).catch(() => undefined) : undefined
     rows.push({
       profileRef,
+      ...(states.has(profileRef) ? { account: states.get(profileRef)! } : {}),
       state: view ? view.state : "ok",
       ...(view
         ? { until: view.until, untilBasis: view.untilBasis, reason: view.reason, since: view.since, strikes: view.strikes }
@@ -105,7 +116,10 @@ export function registerAccountHealthTools(server: McpServer, deps: AccountHealt
     id: "account_health_list",
     description:
       "List every account the daemon knows: those with a health entry plus every account listed in " +
-      "`accountSlots`. `state`: `ok`, `exhausted` (closed until `until`: nothing is started on it, a slot " +
+      "`accountSlots` and every enabled auth profile. `account.status` is the one to show, login and quota together: `ok`, " +
+      "`expiring` (its login ends at `account.loginExpiresAt`), `exhausted` (until `account.until`), `probing`, " +
+      "`login_required` (`account.loginProblem`: `expired`, `missing` or `rejected`; a person must log in again) or " +
+      "`unknown` (nothing says it works). The daemon announces a change as an `account.state` event. The other fields are the quota side alone. `state`: `ok`, `exhausted` (closed until `until`: nothing is started on it, a slot " +
       "skips it) or `probing` (`until` has passed: eligible again, the next real turn is the trial). " +
       "`untilBasis` (AIP-67 `basis` vocabulary): `provider` or `probe` (a quota reader's resetsAt), " +
       "`observed` (the provider's own message said when) or `estimated` (a 30 min, 2 h, 6 h, then 24 h " +
