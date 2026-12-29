@@ -979,3 +979,24 @@ for that.
 
 ### image:openrouter
 - Added: google/gemini-nano-banana-3:batch, sourceful/riverflow-v2.7-pro
+
+## 2026-12-28
+
+### llm:openrouter
+- Added: deepseek/deepseek-v3.2:tee, meta/muse-glimmer-1.5:tee, mistralai/mistral-nemo:tee, openai/gpt-oss-120b:tee, qwen/qwen3-vl-30b-a3b-instruct:tee
+- Removed: anthropic/claude-opus-4.1:batch, google/gemini-2.5-pro-preview, google/gemini-3-pro-image-preview, google/gemini-3.1-flash-image-preview, google/gemini-3.1-flash-lite-preview, moonshotai/kimi-k3:tee, ~moonshotai/kimi-latest:tee
+
+### llm:requesty
+- Added: melious/glm-5.4, tencent/hy4.1-flash
+
+### llm:context-windows
+- Added: kimi-k3.2-flash
+
+### image:openrouter
+- Removed: google/gemini-3-pro-image-preview, google/gemini-3.1-flash-image-preview
+
+### llm:moonshot
+- Added: kimi-k3.2-flash
+
+### llm:openai
+- Added: gpt-oss-120b:tee

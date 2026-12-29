@@ -73,6 +73,7 @@ export const CONTEXT_WINDOWS: Record<string, ContextWindowEntry> = {
   "kimi-k3": { contextWindow: 1048576, provider: "moonshot" },
   "kimi-k3.1-pro": { contextWindow: 1048576, provider: "moonshot" },
   "kimi-k3.1-pro-highspeed": { contextWindow: 1048576, provider: "moonshot" },
+  "kimi-k3.2-flash": { contextWindow: 1048576, provider: "moonshot" },
   "magistral-medium-latest": { contextWindow: 262144, provider: "mistral" },
   "magistral-small-latest": { contextWindow: 262144, provider: "mistral" },
   "meta-llama/llama-prompt-guard-2-22m": { contextWindow: 512, maxOutput: 512, provider: "groq" },
