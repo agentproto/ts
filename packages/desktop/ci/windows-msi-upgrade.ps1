@@ -70,37 +70,40 @@ $task = 'agentproto-daemon'
 $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0'
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -User $env:USERNAME | Out-Null
-$before = Export-ScheduledTask -TaskName $task
+try {
+    $before = Export-ScheduledTask -TaskName $task
 
-$msi = Join-Path $env:RUNNER_TEMP 'agentproto-0.2.0.msi'
-Invoke-WebRequest -Uri 'https://github.com/agentproto/ts/releases/download/desktop-v0.2.0/agentproto_0.2.0_x64_en-US.msi' -OutFile $msi
-Invoke-Quiet 'msiexec.exe' "/i `"$msi`" /qn /norestart"
-Show-State 'after the 0.2.0 MSI'
-$installs = @(Get-Installs)
-if ($installs.Count -ne 1 -or $installs[0].Version -ne '0.2.0') { throw 'The MSI install is not the single 0.2.0 version' }
+    $msi = Join-Path $env:RUNNER_TEMP 'agentproto-0.2.0.msi'
+    Invoke-WebRequest -Uri 'https://github.com/agentproto/ts/releases/download/desktop-v0.2.0/agentproto_0.2.0_x64_en-US.msi' -OutFile $msi
+    Invoke-Quiet 'msiexec.exe' "/i `"$msi`" /qn /norestart"
+    Show-State 'after the 0.2.0 MSI'
+    $installs = @(Get-Installs)
+    if ($installs.Count -ne 1 -or $installs[0].Version -ne '0.2.0') { throw 'The MSI install is not the single 0.2.0 version' }
 
-Invoke-Quiet $new[0].FullName '/S'
-Start-Sleep -Seconds 5
-Show-State 'after the new installer'
-$installs = @(Get-Installs)
-if ($installs.Count -ne 1) { throw "Expected one install after the upgrade, found $($installs.Count)" }
-if ($installs[0].Version -ne $want) { throw "Expected version $want, found $($installs[0].Version)" }
+    Invoke-Quiet $new[0].FullName '/S'
+    Start-Sleep -Seconds 5
+    Show-State 'after the new installer'
+    $installs = @(Get-Installs)
+    if ($installs.Count -ne 1) { throw "Expected one install after the upgrade, found $($installs.Count)" }
+    if ($installs[0].Version -ne $want) { throw "Expected version $want, found $($installs[0].Version)" }
 
-$exe = Join-Path (Join-Path $env:LOCALAPPDATA 'agentproto') 'agentproto-desktop.exe'
-if (-not (Test-Path $exe)) { throw "Missing $exe" }
-Invoke-Quiet $exe '--enable-tray-login'
-$logins = @(Get-LoginEntries)
-Show-State 'after enabling the tray login'
-if ($logins.Count -ne 1) { throw "Expected one login entry, found $($logins.Count)" }
+    $exe = Join-Path (Join-Path $env:LOCALAPPDATA 'agentproto') 'agentproto-desktop.exe'
+    if (-not (Test-Path $exe)) { throw "Missing $exe" }
+    Invoke-Quiet $exe '--enable-tray-login'
+    $logins = @(Get-LoginEntries)
+    Show-State 'after enabling the tray login'
+    if ($logins.Count -ne 1) { throw "Expected one login entry, found $($logins.Count)" }
 
-$uninstall = $installs[0].Uninstall
-Invoke-Quiet ($uninstall.Trim('"')) '/S'
-Wait-Until 'uninstall' { @(Get-Installs).Count -eq 0 }
-Start-Sleep -Seconds 3
-Show-State 'after uninstall'
-if (@(Get-LoginEntries).Count -ne 0) { throw 'A login entry remains after uninstall' }
-foreach ($dir in @((Join-Path $env:LOCALAPPDATA 'agentproto'), (Join-Path $env:ProgramFiles 'agentproto'))) {
-    if (Test-Path (Join-Path $dir 'agentproto-desktop.exe')) { throw "Executable remains in $dir" }
+    $uninstall = $installs[0].Uninstall
+    Invoke-Quiet ($uninstall.Trim('"')) '/S'
+    Wait-Until 'uninstall' { @(Get-Installs).Count -eq 0 }
+    Start-Sleep -Seconds 3
+    Show-State 'after uninstall'
+    if (@(Get-LoginEntries).Count -ne 0) { throw 'A login entry remains after uninstall' }
+    foreach ($dir in @((Join-Path $env:LOCALAPPDATA 'agentproto'), (Join-Path $env:ProgramFiles 'agentproto'))) {
+        if (Test-Path (Join-Path $dir 'agentproto-desktop.exe')) { throw "Executable remains in $dir" }
+    }
+    if ((Export-ScheduledTask -TaskName $task) -cne $before) { throw 'Daemon task changed' }
+} finally {
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
 }
-if ((Export-ScheduledTask -TaskName $task) -cne $before) { throw 'Daemon task changed' }
-Unregister-ScheduledTask -TaskName $task -Confirm:$false

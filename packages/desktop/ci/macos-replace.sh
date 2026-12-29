@@ -34,7 +34,7 @@ app=$!
 trap 'kill -TERM "$app" 2> /dev/null || true' EXIT
 sleep 15
 kill -0 "$app" || { echo "The new app exited"; cat "$work/app.log"; exit 1; }
-running=$(ps -p "$app" -o command=)
+running=$(ps -ww -p "$app" -o command=)
 case "$running" in
   "$apps/agentproto.app/Contents/MacOS/"*) ;;
   *) echo "Unexpected process: $running"; exit 1 ;;

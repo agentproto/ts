@@ -19,6 +19,14 @@ registrations="$work/registrations.log"
 : > "$registrations"
 python3 -I "$(dirname "$0")/status-watcher.py" "$registrations" &
 watcher=$!
+# The app asks once at startup whether a status icon host exists: own the name first.
+for _ in $(seq 1 30); do
+  dbus-send --session --dest=org.freedesktop.DBus --print-reply /org/freedesktop/DBus \
+    org.freedesktop.DBus.NameHasOwner string:org.kde.StatusNotifierWatcher 2> /dev/null | grep -q 'boolean true' && break
+  sleep 1
+done
+dbus-send --session --dest=org.freedesktop.DBus --print-reply /org/freedesktop/DBus \
+  org.freedesktop.DBus.NameHasOwner string:org.kde.StatusNotifierWatcher | grep -q 'boolean true'
 setsid "$work/agentproto.AppImage" > "$work/app.log" 2>&1 &
 app=$!
 cleanup() {
