@@ -67,7 +67,7 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { randomBytes, createHmac, timingSafeEqual } from "node:crypto"
 import { mkdir, readFile, writeFile, chmod, rename } from "node:fs/promises"
 import { dirname, join, basename } from "node:path"
-import { daemonHandshakeOverSink, type FrameSink, type E2eFrameSink } from "@agentproto/acp/tunnel"
+import { daemonHandshakeOverSink, E2eError, type FrameSink, type E2eFrameSink } from "@agentproto/acp/tunnel"
 import {
   decodePairingHello,
   encodePairingMessage,
@@ -561,7 +561,13 @@ export function createJoinTokenRegistry(deps: JoinTokenRegistryDeps): JoinTokenR
         } catch {
           /* already closing */
         }
-        log(`[join-tokens] "${record.name}": handshake failed: ${errMsg(err)}`)
+        // An idle park (no hello arrived before handshakeTimeoutMs) is the
+        // normal state of a standing loop whose box is not around, so it is
+        // re-parked silently. Every other failure (transport closed
+        // mid-handshake, rejected or malformed hello) is still logged.
+        if (!isIdleParkTimeout(err)) {
+          log(`[join-tokens] "${record.name}": handshake failed: ${errMsg(err)}`)
+        }
         await sleep(backoff, signal)
         backoff = Math.min(backoff * 2, reconnectMaxMs)
         continue
@@ -595,6 +601,13 @@ export function createJoinTokenRegistry(deps: JoinTokenRegistryDeps): JoinTokenR
 }
 
 // ── helpers ────────────────────────────────────────────────────
+
+/** The daemon-side handshake waited out its whole timeout without a single
+ *  frame: nobody was on the other end of the park. `awaitHandshakeFrame`
+ *  (`@agentproto/acp/tunnel`) is the only source of this exact error. */
+function isIdleParkTimeout(err: unknown): boolean {
+  return err instanceof E2eError && err.code === "decode" && err.message === "handshake timed out"
+}
 
 export function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
