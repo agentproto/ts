@@ -468,6 +468,30 @@ describe("app-service boot re-ensure (reensureAppServicesOnBoot)", () => {
     expect(after[0]?.sessionId).toBe("owner_sess_2")
   })
 
+  it("retires the owner at boot when the installed app drops its last service", async () => {
+    await buildServiceApp(dir, [{ name: "web", entry: "node server.js" }])
+    const spawnServiceOwner = vi.fn(async () => ({ ok: true as const, sessionId: "owner_sess_web" }))
+    const killServiceOwner = vi.fn()
+    const { client, serviceStore, reensureServicesOnBoot } = await setup({
+      spawnServiceOwner,
+      killServiceOwner,
+      workspacesConfigPath: join(dir, "workspaces.json"),
+    })
+    expect(isError(await client.callTool({ name: "app_install", arguments: { dir } }))).toBe(false)
+    const [owner] = serviceStore.listForApp(APP_ID)
+    expect(owner).toBeDefined()
+
+    const manifest = join(dir, ".agentproto", "APP.md")
+    const parsed = matter(await readFile(manifest, "utf8"))
+    delete parsed.data.services
+    await writeFile(manifest, matter.stringify(parsed.content, parsed.data))
+
+    expect(await reensureServicesOnBoot()).toEqual({ apps: 0, spawned: 0, errors: [] })
+    expect(killServiceOwner).toHaveBeenCalledExactlyOnceWith(owner)
+    expect(serviceStore.listForApp(APP_ID)).toEqual([])
+    expect(spawnServiceOwner).toHaveBeenCalledTimes(1)
+  })
+
   it("is a no-op for an app that declares no services", async () => {
     await defineApp({
       id: "@test/plain-boot",

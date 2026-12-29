@@ -7,32 +7,17 @@ export interface AppServiceBootReensureResult {
   apps: number
   /** Owners freshly spawned across those apps. */
   spawned: number
-  /** Per-service failures, `"<appId>:<name>: <error>"` — surfaced, never thrown. */
+  /** Manifest validation, owner cleanup, service startup, and tunnel errors, prefixed with the app ID. */
   errors: string[]
 }
 
 /**
- * Boot re-ensure of app-service owners (Orchestrator phase 1b item 2).
- * `app_install`'s `ensureServices` runs only on the install path, so a service
- * whose owner died with the previous daemon stays down until the next
- * reinstall. This force-replaces every recorded owner for every installed app
- * that declares `services:` (see `reensureAppServiceOwners` for why force, not
- * an `isOwnerAlive` check). Best-effort: a per-app failure is collected, never
- * thrown. The daemon boot path (serve.ts) calls this AFTER the session resume
- * passes, so it never races them for an owner session id.
- *
- * Deliberately NOT bucket-scoped, unlike the three sibling boot passes it
- * runs after (`reattachSandboxSessionsOnBoot` / `resumeSessionsOnBoot` /
- * `continueInterruptedOnBoot`, each threading an `isServed` predicate so a
- * daemon never touches another bucket's sessions): `deps.appRegistry` (the
- * installed-app registry, `~/.agentproto/apps.json`) and the app-service
- * store (`~/.agentproto/app-services.json`) carry no workspace/bucket field
- * to filter on — `InstalledApp` never has, and `ensureServices` already
- * iterates every installed app unfiltered on the pre-existing `app_install`
- * path this re-ensure mirrors. Apps and their declared services are
- * machine-global, single-daemon-owned state; running two daemons for
- * different buckets of the SAME machine against the same shared apps.json
- * would double-own a service's owner regardless of this pass.
+ * Reconcile service owners after the daemon's session resume passes.
+ * Clean up owners of uninstalled apps when the persisted registry establishes
+ * their absence. For installed apps with a readable service declaration,
+ * retire obsolete owners and force-replace the owners of declared services.
+ * Apps whose manifest cannot be read or whose services are invalid keep their
+ * owners. The app registry and service store are shared across workspace buckets.
  */
 export async function reensureInstalledAppServicesOnBoot(
   deps: AppServiceEnsurerDeps,
@@ -42,23 +27,26 @@ export async function reensureInstalledAppServicesOnBoot(
   let spawned = 0
   const errors: string[] = []
   const ownerAppIds = new Set(deps.serviceStore.list().map(owner => owner.appId))
+  const killOwner = createServiceOwnerKiller(deps.registry, deps.killServiceOwner)
+  const removeOwners = async (appId: string, shouldRemove: () => boolean | Promise<boolean>): Promise<void> => {
+    try {
+      const removed = await removeAppServiceOwners({
+        appId,
+        store: deps.serviceStore,
+        killOwner,
+        shouldRemove,
+        ...(deps.exposer !== undefined ? { exposer: deps.exposer } : {}),
+      })
+      if (removed.length > 0) console.warn(`[app-services] removed obsolete owners of app "${appId}": ${removed.join(", ")}`)
+    } catch (err) {
+      errors.push(`${appId}: owner cleanup: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   if (deps.appRegistry.loadStatus === "parsed") {
-    const killOwner = createServiceOwnerKiller(deps.registry, deps.killServiceOwner)
     for (const appId of ownerAppIds) {
       const isUninstalled = () => !deps.appRegistry.hasAppRecord(appId)
-      if (!isUninstalled()) continue
-      try {
-        const removed = await removeAppServiceOwners({
-          appId,
-          store: deps.serviceStore,
-          killOwner,
-          shouldRemove: isUninstalled,
-          ...(deps.exposer !== undefined ? { exposer: deps.exposer } : {}),
-        })
-        if (removed.length > 0) console.warn(`[app-services] removed owners of uninstalled app "${appId}": ${removed.join(", ")}`)
-      } catch (err) {
-        errors.push(`${appId}: owner cleanup: ${err instanceof Error ? err.message : String(err)}`)
-      }
+      if (isUninstalled()) await removeOwners(appId, isUninstalled)
     }
   } else if (ownerAppIds.size > 0) {
     console.warn(`[app-services] skipped uninstalled-app owner cleanup: app registry is ${deps.appRegistry.loadStatus}`)
@@ -66,8 +54,11 @@ export async function reensureInstalledAppServicesOnBoot(
 
   for (const app of deps.appRegistry.listApps()) {
     let services: readonly AppService[]
+    let manifestId: unknown
     try {
-      const parsed = parseAppServices((await readAppRefs(app.dir)).services)
+      const refs = await readAppRefs(app.dir)
+      manifestId = refs.id
+      const parsed = parseAppServices(refs.services)
       if (parsed.errors.length > 0) {
         for (const error of parsed.errors) errors.push(`${app.appId}: ${error}`)
         continue
@@ -77,7 +68,19 @@ export async function reensureInstalledAppServicesOnBoot(
       // Unreadable APP.md (dir moved/removed) — not this pass's job to repair.
       continue
     }
-    if (services.length === 0) continue
+    if (services.length === 0) {
+      if (manifestId === app.appId && ownerAppIds.has(app.appId)) {
+        await removeOwners(app.appId, async () => {
+          // Recheck the manifest under the service lock in case an install
+          // changed the declaration while boot cleanup was waiting.
+          const current = await readAppRefs(app.dir).catch(() => undefined)
+          if (current?.id !== app.appId || deps.appRegistry.getApp(app.appId)?.dir !== app.dir) return false
+          const parsed = parseAppServices(current.services)
+          return parsed.errors.length === 0 && parsed.services.length === 0
+        })
+      }
+      continue
+    }
     apps += 1
     try {
       const result = await ensureServices({ app, dir: app.dir, services, force: true })

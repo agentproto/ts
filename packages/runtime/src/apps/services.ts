@@ -61,9 +61,8 @@ export interface AppServiceValidation {
  * Validate a raw APP.md `services` frontmatter value — delegates to
  * app's `parseServiceList`, the single validator shared with
  * `defineApp`/`loadAppHandle`. `undefined`/`null` (no block) yields
- * `{ services: [], errors: [] }` — the launcher's no-op case, so an app
- * WITHOUT `services` is byte-for-byte unaffected. Any other malformed value
- * returns an `errors` entry and the caller refuses the install.
+ * `{ services: [], errors: [] }`. Reconciling an empty list retires obsolete
+ * owners and tunnels. Invalid values return an `errors` entry.
  */
 export function parseAppServices(raw: unknown): AppServiceValidation {
   const { services, errors } = parseServiceList(raw)
@@ -521,12 +520,12 @@ export async function removeAppServiceOwners(deps: {
   appId: string
   killOwner: (owner: AppServiceOwner) => void | Promise<void>
   /** Check that boot cleanup still applies after waiting for the per-app lock. */
-  shouldRemove?: () => boolean
+  shouldRemove?: () => boolean | Promise<boolean>
   /** AIP-53 Exposure rule 7: every tunnel of the app is deleted too. */
   exposer?: AppServiceExposer
 }): Promise<string[]> {
   return withAppServiceLock(deps.appId, async () => {
-    if (deps.shouldRemove?.() === false) return []
+    if (deps.shouldRemove && !await deps.shouldRemove()) return []
     const owners = deps.store.listForApp(deps.appId)
     const removed: string[] = []
     for (const owner of owners) {

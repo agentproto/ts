@@ -1055,10 +1055,10 @@ interface AppRefsSkill {
 
 export async function readAppRefs(
   dir: string,
-): Promise<{ agents: InstalledAppRef[]; workflows: InstalledAppRef[]; ui?: AppRefsUi; artifact?: AppRefsArtifact; skill?: AppRefsSkill; services?: unknown }> {
+): Promise<{ id?: unknown; agents: InstalledAppRef[]; workflows: InstalledAppRef[]; ui?: AppRefsUi; artifact?: AppRefsArtifact; skill?: AppRefsSkill; services?: unknown }> {
   const appPath = join(dir, ".agentproto", "APP.md")
   const source = await readFile(appPath, "utf8")
-  const { data } = readFrontMatter(source) as { data: { agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
+  const { data } = readFrontMatter(source) as { data: { id?: unknown; agents?: unknown; workflows?: unknown; ui?: unknown; artifact?: unknown; skill?: unknown; services?: unknown } }
   const toRefs = (v: unknown): InstalledAppRef[] =>
     Array.isArray(v)
       ? v
@@ -1086,7 +1086,7 @@ export async function readAppRefs(
     const skillData = data.skill as AppRefsSkill
     skill = { ...skillData, path: resolveRef(dir, skillData.path) }
   }
-  return { agents: toRefs(data.agents), workflows: toRefs(data.workflows), ...(ui ? { ui } : {}), ...(artifact ? { artifact } : {}), ...(skill ? { skill } : {}), ...(data.services !== undefined ? { services: data.services } : {}) }
+  return { id: data.id, agents: toRefs(data.agents), workflows: toRefs(data.workflows), ...(ui ? { ui } : {}), ...(artifact ? { artifact } : {}), ...(skill ? { skill } : {}), ...(data.services !== undefined ? { services: data.services } : {}) }
 }
 
 export interface RegisterAppToolsOptions {
@@ -1323,13 +1323,10 @@ export interface PerformInstallOptions {
    *  refused. */
   readonly allowWorktreeRepoint?: boolean
   /**
-   * Service-owner launcher (frozen `services:` semantics). Called after the
-   * record is upserted and the app workspace registered, once per install,
-   * for an app whose manifest declares `services`. Omitted ⇒ a `services:`
-   * block is validated but no owners are spawned (e.g. the offline CLI
-   * install, which has no daemon to spawn sessions on). The callback is
-   * itself idempotent (`ensureAppServiceOwners`) so a reinstall does not
-   * spawn a duplicate owner for a service already alive.
+   * Reconciles service owners after the record and workspace are registered.
+   * Each install calls it when wired, including an empty list to retire old
+   * owners and tunnels. Reinstalls keep live owners for unchanged services.
+   * Offline installs validate the declaration and leave ownership to the daemon.
    */
   readonly ensureServices?: (input: {
     app: InstalledApp
