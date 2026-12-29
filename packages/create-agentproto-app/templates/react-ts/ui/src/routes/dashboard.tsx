@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useMcpConnection, useMcpTool, useMcpToolMutation } from "@agentproto/sdk/client/react"
 
 interface AppRunResult {
@@ -24,19 +24,31 @@ export function DashboardRoute() {
   const run = useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")
   const started = run.data
   const sessionId = started?.sessions?.[0]?.sessionId
-  // `app_status` says when the work is over; both polls stop then.
+  // `app_status` says when the work is over; both polls stop then, after one
+  // last read of the reply (the two polls are not in step).
+  const [finished, setFinished] = useState(false)
   const runStatus = useMcpTool<RunStatus>(
     "app_status",
     { appRunId: started?.appRunId },
-    { enabled: started?.appRunId !== undefined, refetchInterval: 2000 },
+    { enabled: started?.appRunId !== undefined && !finished, refetchInterval: finished ? undefined : 2000 },
   )
   const state = runStatus.data?.sessions?.[0]?.activity?.state
-  const finished = state === "succeeded" || state === "error"
   const reply = useMcpTool<AgentOutput>(
     "agent_output",
     { sessionId, lastN: 200, clean: true },
     { enabled: sessionId !== undefined, refetchInterval: finished ? undefined : 2000 },
   )
+  const refetchReply = reply.refetch
+  useEffect(() => {
+    if (state === "succeeded" || state === "error") {
+      setFinished(true)
+      void refetchReply()
+    }
+  }, [state, refetchReply])
+  // A new run starts a new wait.
+  useEffect(() => {
+    if (started?.appRunId !== undefined) setFinished(false)
+  }, [started?.appRunId])
   const lines = reply.data?.lines ?? []
 
   return (
