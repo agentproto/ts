@@ -109,6 +109,7 @@ import { harnessFlags } from "../util/harness-flag.js"
 import { describeExpiry, profileStatuses } from "../reauth/auth-status.js"
 import { runAuthConnect } from "../reauth/connect.js"
 import { runAuthReauth } from "../reauth/run.js"
+import { runAuthPhoneConnect } from "./auth-phone-connect.js"
 
 export async function runAuth(args: readonly string[]): Promise<number> {
   const sub = args[0]
@@ -140,6 +141,8 @@ export async function runAuth(args: readonly string[]): Promise<number> {
       return runAuthReauth(rest)
     case "connect":
       return runAuthConnect(rest)
+    case "phone-connect":
+      return runAuthPhoneConnect(rest)
     case "discover":
       return runAuthDiscover(rest)
     case undefined:
@@ -213,6 +216,13 @@ Usage:
                           cancel <id> [--json]
   agentproto auth discover [--endpoint <e>] [--json]
                           — scan this host for credentials you can import
+  agentproto auth phone-connect <allow|revoke|status> …
+                          — who may open the phone connection page (local
+                            administration; neither config_set nor a
+                            dedicated agent tool writes it)
+                          allow --telegram-id <digits> --bot-id <digits>
+                          revoke (--telegram-id <digits> | --all)
+                          status [--json]
 
 The default host is the one most recently logged into; on first use,
 \`--host\` is required.

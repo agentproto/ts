@@ -88,7 +88,7 @@ const USAGE = `agentproto — AIP-45 agent CLI host
 
 ${NEW_HERE_BLOCK}
 Usage:
-  agentproto auth      <provider|profile|discover|login|status|logout|…> [args]
+  agentproto auth      <provider|profile|discover|phone-connect|login|status|logout|…> [args]
                                            provider API keys, auth profiles, host login
   agentproto config    <show|path|get|set|unset|edit> [args]
   agentproto tool-modes <list|set|unset> [args]

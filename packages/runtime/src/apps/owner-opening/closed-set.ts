@@ -12,6 +12,10 @@
  * it opens nothing in this file: what the token may do is the app's `ui.toolScope`, exactly as for the link a chat message carries. See
  * `docs/reference/owner-opening-tools.md`, "One exception".
  *
+ * Accounts stay out of this file's reach on purpose. The one place an account is connected from a phone has its own setting, `accounts.phoneConnect`
+ * (`accounts/phone-connect/settings.ts`), its own proof-to-key chain (`accounts/phone-connect/access.ts`) and its own audit: an owner key of an app
+ * never opens it, and opening it never opens an app. See `docs/reference/phone-connect-owner-access.md`.
+ *
  * The open list is explicit: a host read is open only if it is in `OPEN_HOST_READS` (and the app lists it in its own `ui.tools`). A host tool
  * in neither list is closed too. Each open read was opened after reading the code that builds its output (see the table in the pull request):
  * no field carries a credential, a token, an env value, a signed or tokenised link, or a host file read by a path the caller chooses, and each
