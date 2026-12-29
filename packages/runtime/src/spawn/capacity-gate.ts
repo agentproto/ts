@@ -9,12 +9,21 @@ import { getMemoryGuard } from "../host/memory-guard.js"
 import type { SessionsRegistry } from "../sessions/contract.js"
 import type { SpawnAgentSessionResult } from "./session-spawn.js"
 
-export async function withCapacityGate(
+export function withCapacityGate(
   registry: Pick<SessionsRegistry, "list">,
   run: () => Promise<SpawnAgentSessionResult>,
 ): Promise<SpawnAgentSessionResult> {
+  // Not an `async` function on purpose: with the guard off the caller awaits the very same promise as before
+  // (an extra async hop shifts microtask ordering that turn-end races depend on).
   const gate = getMemoryGuard()
-  if (!gate?.config.admission) return run()
+  return gate?.config.admission ? gated(gate, registry, run) : run()
+}
+
+async function gated(
+  gate: NonNullable<ReturnType<typeof getMemoryGuard>>,
+  registry: Pick<SessionsRegistry, "list">,
+  run: () => Promise<SpawnAgentSessionResult>,
+): Promise<SpawnAgentSessionResult> {
   const live = registry.list().filter(s => s.kind === "agent-cli" && (s.status === "running" || s.status === "starting")).length
   const verdict = gate.admit(live)
   if (!verdict.ok) {
