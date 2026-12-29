@@ -1,5 +1,14 @@
 # @agentproto/sandbox-instabox
 
+## 0.2.29
+
+### Patch Changes
+
+- Updated dependencies [ce7f029]
+- Updated dependencies [948d57b]
+- Updated dependencies [00f6047]
+  - @agentproto/sandbox@1.1.0
+
 ## 0.2.28
 
 ### Patch Changes

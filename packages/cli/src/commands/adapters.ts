@@ -19,7 +19,6 @@
  * a built-in or another adapter.
  */
 
-import { spawn } from "node:child_process"
 import { parseArgs } from "node:util"
 import {
   MAX_HERMES_SYSTEM_PROMPT_CHARS,
@@ -42,6 +41,11 @@ import {
   removeAdapterFromConfig,
 } from "../util/agentproto-config.js"
 import { withNpmGlobalPrefix } from "../util/npm-prefix.js"
+import {
+  exitStatus,
+  killedChildMessage,
+  spawnInheritOutcome,
+} from "../util/spawn-outcome.js"
 
 const FIRST_PARTY_ADAPTER_PKG_RE =
   /^@agentproto\/(?:adapter|harness)-([a-z][a-z0-9-]*)$/
@@ -907,10 +911,16 @@ async function runHermesPluginInstall(args: readonly string[]): Promise<number> 
   return 0
 }
 
-function spawnInherit(cmd: string, argv: string[]): Promise<number> {
-  return new Promise((resolveP, rejectP) => {
-    const child = spawn(cmd, argv, { stdio: "inherit" })
-    child.once("error", rejectP)
-    child.once("exit", (code) => resolveP(code ?? 0))
-  })
+async function spawnInherit(cmd: string, argv: string[]): Promise<number> {
+  const outcome = await spawnInheritOutcome(cmd, argv, { stdio: "inherit" })
+  const code = exitStatus(outcome)
+  if (code !== 0) {
+    const killed = killedChildMessage({
+      label: cmd,
+      outcome,
+      command: `${cmd} ${argv.join(" ")}`,
+    })
+    if (killed) process.stderr.write(killed)
+  }
+  return code
 }

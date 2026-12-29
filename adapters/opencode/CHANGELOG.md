@@ -1,5 +1,28 @@
 # @agentproto/adapter-opencode
 
+## 1.15.1
+
+### Patch Changes
+
+- 02533bd: One state per account, login and quota together: `ok`, `expiring`, `exhausted`, `probing`, `login_required` (expired, missing or rejected) or `unknown`. `account_health_list` and `agentproto accounts health` show it for every enabled auth profile, and the daemon announces each change once as an `account.state` event on `/events`.
+
+  A stored login that cannot be read right now (a locked keychain) is `unknown`, no longer `expired`: `inspect` marks it `undetermined`. `agentproto auth connect` now recognises a daemon that has no login route and says to update it.
+
+  The macOS keychain source of a recipe is read without blocking the process, within 15 seconds; past that it is unreadable, not absent.
+
+- Updated dependencies [02533bd]
+- Updated dependencies [ca53b80]
+- Updated dependencies [86a79f0]
+- Updated dependencies [657d209]
+- Updated dependencies [10551af]
+- Updated dependencies [ecc7b39]
+- Updated dependencies [0299a1a]
+- Updated dependencies [e27cbea]
+- Updated dependencies [e27cbea]
+  - @agentproto/auth@2.4.0
+  - @agentproto/model-catalog@0.22.2
+  - @agentproto/harness@4.9.0
+
 ## 1.15.0
 
 ### Minor Changes

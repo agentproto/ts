@@ -1042,6 +1042,11 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
   let agentWarnings: readonly string[] | undefined
   let agentNativeTools: "none" | undefined
   let instructions: string | undefined
+  let resolvedAdapter: string | undefined
+  let resolvedAccess: AgentStepFields["access"] | undefined
+  let resolvedAuth: AgentStepFields["auth"] | undefined
+  let resolvedHostModel: string | undefined
+  let resolvedTurnRetry: AgentStepFields["turnRetry"] | undefined
   let harness: AgentHarness | undefined = f<AgentHarness | undefined>(step, "harness")
 
   const agentRef: unknown = f<{ ref?: unknown } | undefined>(step, "agent")?.ref
@@ -1063,6 +1068,7 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
             : " — no agent refs are configured for this compile (not running in an app context?)"),
       )
     }
+    if (resolved.unavailable !== undefined) throw new WorkflowCompileError(`agent step '${id}': ${resolved.unavailable}`)
     // An explicit step-level declaration is the author's override; the
     // agent-ref resolution only supplies the DEFAULT.
     if (adapter === undefined) adapter = resolved.adapter
@@ -1074,6 +1080,11 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
       adapter = (b: Bindings) => select(b) ?? fallback
     }
     if (model === undefined) model = resolved.model
+    resolvedAdapter = resolved.adapter
+    resolvedAccess = resolved.access
+    resolvedAuth = resolved.auth
+    resolvedHostModel = resolved.hostModel
+    resolvedTurnRetry = resolved.turnRetry
     // `resolved.options` is shaped for `resolved.adapter` specifically (e.g.
     // mastra-agent's `agent` option) — only apply it when the step ends up
     // spawning THAT adapter. A step-level `adapter:` override to a
@@ -1156,7 +1167,14 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
         ? (b: Bindings) => resolveRefString(id, "cwd", rawCwd, b, "error")
         : undefined
 
-  const access = f<AgentStepFields["access"]>(step, "access")
+  // What the host chose for the agent applies only while the step spawns the adapter it chose.
+  const spawnsResolved = resolvedAdapter !== undefined && adapter === resolvedAdapter
+  if (model === undefined && spawnsResolved && resolvedHostModel !== undefined) model = resolvedHostModel
+  const stepAccess = f<AgentStepFields["access"]>(step, "access")
+  const access = stepAccess !== undefined ? stepAccess : spawnsResolved ? resolvedAccess : undefined
+  // `null` is the explicit opt-out of retries: it is the step's own value, not an absent one.
+  const stepTurnRetry = f<AgentStepFields["turnRetry"]>(step, "turnRetry")
+  const turnRetry = stepTurnRetry !== undefined ? stepTurnRetry : spawnsResolved ? resolvedTurnRetry : undefined
   const route = f<AgentStepFields["route"]>(step, "route")
   const sandbox = f<AgentStepFields["sandbox"]>(step, "sandbox")
   const retry = compileAgentRetry(step.retry, id)
@@ -1170,6 +1188,9 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
     ...(step.sessionRef !== undefined ? { sessionRef: step.sessionRef } : {}),
     ...(model !== undefined ? { model: model as Selector<string> | string } : {}),
     ...(access !== undefined ? { access } : {}),
+    // The host's login choice never rides along with an account the step names itself, nor to another adapter.
+    ...(spawnsResolved && stepAccess === undefined && resolvedAuth !== undefined ? { auth: resolvedAuth } : {}),
+    ...(turnRetry !== undefined ? { turnRetry } : {}),
     ...(route !== undefined ? { route } : {}),
     ...(sandbox !== undefined ? { sandbox } : {}),
     ...(step.cacheable ? { cacheable: true } : {}),

@@ -685,6 +685,83 @@ describe("compileWorkflow — declarative agent step", () => {
     expect(step.agentTools).toBeUndefined()
   })
 
+  it("an agent ref's host-chosen access and turnRetry are the step's defaults, while the step spawns that adapter", () => {
+    const retry = { on: ["rate-limit"] }
+    const refs = { "@my-app/helper": { adapter: "codex", access: { profileRef: "work" }, turnRetry: retry } }
+    const compile = (step: Record<string, unknown>) =>
+      compileWorkflow(
+        defineWorkflow({
+          name: "Chosen", id: "chosen", description: "Agent ref with a host choice.", version: "0.1.0", inputs: {}, outputs: {},
+          steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go.", ...step } as never],
+        }),
+        { tools, candidates, agentRefs: refs },
+      ).steps[0] as AgentStep
+    const plain = compile({})
+    expect(plain.access).toEqual({ profileRef: "work" })
+    expect(plain.turnRetry).toEqual(retry)
+    // The step's own settings win; another adapter does not inherit the choice.
+    expect(compile({ access: { profileRef: "mine" } }).access).toEqual({ profileRef: "mine" })
+    const other = compile({ adapter: "claude-code" })
+    expect(other.access).toBeUndefined()
+    expect(other.turnRetry).toBeUndefined()
+  })
+
+  it("the host's login and model apply only while the step spawns the adapter the host chose", () => {
+    const refs = { "@my-app/helper": { adapter: "codex", auth: { mode: "subscription" }, hostModel: "gpt-5", model: "from-agent-md" } }
+    const compile = (step: Record<string, unknown>) =>
+      compileWorkflow(
+        defineWorkflow({
+          name: "Chosen auth", id: "chosen-auth", description: "Agent ref with a host login.", version: "0.1.0", inputs: {}, outputs: {},
+          steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go.", ...step } as never],
+        }),
+        { tools, candidates, agentRefs: refs as never },
+      ).steps[0] as AgentStep
+    const plain = compile({})
+    expect(plain.auth).toEqual({ mode: "subscription" })
+    expect(plain.model).toBe("from-agent-md")
+    // Host model is the fallback when AGENT.md names none.
+    expect(compileWorkflow(
+      defineWorkflow({ name: "Host model", id: "host-model", description: "Host model only.", version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go." } as never] }),
+      { tools, candidates, agentRefs: { "@my-app/helper": { adapter: "codex", hostModel: "gpt-5" } } as never },
+    ).steps[0]).toMatchObject({ model: "gpt-5" })
+    // Another adapter, or an account the step names itself: no host login, no host model.
+    const other = compile({ adapter: "claude-code" })
+    expect(other.auth).toBeUndefined()
+    expect(other.model).toBe("from-agent-md")
+    expect(compile({ access: { profileRef: "mine" } }).auth).toBeUndefined()
+    const otherHost = compileWorkflow(
+      defineWorkflow({ name: "Other adapter", id: "other-adapter", description: "Other adapter.", version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, adapter: "claude-code", prompt: "Go." } as never] }),
+      { tools, candidates, agentRefs: { "@my-app/helper": { adapter: "codex", hostModel: "gpt-5" } } as never },
+    ).steps[0] as AgentStep
+    expect(otherHost.model).toBeUndefined()
+  })
+
+  it("a step's `turnRetry: null` (the opt-out) wins over the agent ref's policy, and is kept when the ref has none", () => {
+    const compile = (refs: Record<string, unknown>) =>
+      compileWorkflow(
+        defineWorkflow({
+          name: "Opt out", id: "optout", description: "Step opts out of retries.", version: "0.1.0", inputs: {}, outputs: {},
+          steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go.", turnRetry: null } as never],
+        }),
+        { tools, candidates, agentRefs: refs as never },
+      ).steps[0] as AgentStep
+    expect(compile({ "@my-app/helper": { adapter: "codex", turnRetry: { on: ["rate-limit"] } } }).turnRetry).toBeNull()
+    expect(compile({ "@my-app/helper": { adapter: "codex" } }).turnRetry).toBeNull()
+  })
+
+  it("an agent ref marked unavailable fails only the step that uses it", () => {
+    const refs = { "@my-app/idle": { adapter: "", unavailable: "no coding agent here is installed" } }
+    const wf = (ref: string) =>
+      defineWorkflow({
+        name: "Unavailable", id: "unavail", description: "Agent ref that cannot run here.", version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "s1", kind: "agent", agent: { ref }, prompt: "Go." } as never],
+      })
+    expect(() => compileWorkflow(wf("@my-app/idle"), { tools, candidates, agentRefs: refs })).toThrow(/no coding agent here is installed/)
+    expect(() => compileWorkflow(wf("@my-app/ok"), { tools, candidates, agentRefs: { ...refs, "@my-app/ok": { adapter: "codex" } } })).not.toThrow()
+  })
+
   it("a projected agent ref leads the prompt with its instructions, fills harness.skills and carries its warnings", () => {
     const wf = defineWorkflow({
       name: "Projected ref",

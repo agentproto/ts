@@ -1,5 +1,13 @@
 # @agentproto/adapter-codex
 
+## 2.3.2
+
+### Patch Changes
+
+- Updated dependencies [86a79f0]
+- Updated dependencies [0299a1a]
+  - @agentproto/harness@4.9.0
+
 ## 2.3.1
 
 ### Patch Changes

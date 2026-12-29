@@ -1,5 +1,15 @@
 # @agentproto/agencies
 
+## 1.0.6
+
+### Patch Changes
+
+- Updated dependencies [16ed37d]
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/governance@1.0.6
+  - @agentproto/manifest@0.6.0
+
 ## 1.0.5
 
 ### Patch Changes

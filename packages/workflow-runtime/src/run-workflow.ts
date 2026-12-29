@@ -20,6 +20,7 @@ import type {
   AgentSandboxRef,
   AgentStep,
   AgentStepAccess,
+  AgentStepAuth,
   AgentStepRetry,
   AgentTurnRetryRef,
   ApprovalCardInput,
@@ -792,6 +793,7 @@ async function spawnOrResolveSession(
     harness: AgentHarness | undefined
     access: AgentStepAccess | undefined
     route: string | undefined
+    auth?: AgentStepAuth | undefined
   },
 ): Promise<string> {
   let sessionId: string | undefined
@@ -804,7 +806,7 @@ async function spawnOrResolveSession(
     // WHILE this step's own body is already running (knowledge
     // materialization, sandbox/model resolution, …), before it reaches spawn.
     if (ctx.signal?.aborted) throw new WorkflowCancelledError(step.id)
-    const { cwd, sandbox, placement, turnRetry, harness, access, route } = spawnOpts
+    const { cwd, sandbox, placement, turnRetry, harness, access, route, auth } = spawnOpts
     try {
       sessionId = await ctx.agents!.spawn(resolveSel(step.adapter, b), {
         cwd,
@@ -816,6 +818,7 @@ async function spawnOrResolveSession(
         ...(step.options !== undefined ? { options: step.options } : {}),
         ...(harness !== undefined ? { harness } : {}),
         ...(access !== undefined ? { access } : {}),
+        ...(auth !== undefined ? { auth } : {}),
         ...(route !== undefined ? { route } : {}),
         ...(step.agentTools !== undefined ? { agentTools: step.agentTools } : {}),
         ...(step.agentWarnings !== undefined ? { agentWarnings: step.agentWarnings } : {}),
@@ -973,6 +976,7 @@ async function execAgentStep(step: AgentStep, ctx: RunCtx, b: Bindings): Promise
         harness,
         access,
         route,
+        auth: step.auth,
       })
       if (step.adapter) ctx.spawned?.push(attemptSession)
       if (knowledgeWarnings.length > 0 && ctx.agents!.emitHarnessWarning) {

@@ -32,6 +32,11 @@ import { CATALOG } from "./catalog.js"
 import { runInstall } from "../commands/install.js"
 import { EXIT_SETUP_NEEDS_TTY } from "../commands/setup.js"
 import {
+  exitOutcome,
+  exitStatus,
+  killedChildMessage,
+} from "../util/spawn-outcome.js"
+import {
   KNOWN_INSTALL_COMMANDS,
   parseNpmPackageFromHint,
   parseShellHint,
@@ -150,6 +155,8 @@ interface RunResult {
   code: number
   timedOut: boolean
   output: string
+  /** Terminating signal, when the child was killed rather than exiting. */
+  signal?: NodeJS.Signals | null
 }
 
 /** Spawn a command, capture combined stdout+stderr, and enforce a timeout.
@@ -181,11 +188,17 @@ function runCommand(
       clearTimeout(timer)
       resolve({ code: 127, timedOut: false, output: `${output}${err.message}` })
     })
-    child.once("exit", (code) => {
+    child.once("exit", (code, signal) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      resolve({ code: code ?? 0, timedOut: false, output })
+      const outcome = exitOutcome(code, signal)
+      resolve({
+        code: exitStatus(outcome),
+        timedOut: false,
+        output,
+        signal: outcome.signal,
+      })
     })
   })
 }
@@ -303,9 +316,18 @@ export async function installAdapter(
     ok = res.code === 0
     exitCode = res.code
     if (!ok) {
-      failureDetail = res.timedOut
-        ? ` (timed out after ${INSTALL_TIMEOUT_MS / 60_000}m)`
-        : ` (exit ${res.code})${lastLine(res.output)}`
+      if (res.timedOut) {
+        failureDetail = ` (timed out after ${INSTALL_TIMEOUT_MS / 60_000}m)`
+      } else {
+        const killed = killedChildMessage({
+          label: plan.command,
+          outcome: { code: res.signal ? null : res.code, signal: res.signal ?? null },
+          command,
+        })
+        failureDetail = killed
+          ? ` (${killed.trim()})`
+          : ` (exit ${res.code})${lastLine(res.output)}`
+      }
     }
   } else {
     // agentproto-install. `runInstall` is the handler FOR the `install`

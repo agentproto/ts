@@ -1,5 +1,36 @@
 # @agentproto/app-kit
 
+## 2.15.0
+
+### Minor Changes
+
+- 048d1b5: AIP-53 1.6.0: module slots and modules, the declarations.
+
+  `@agentproto/app` reads, validates and writes the two declarations: `moduleSlots` on a host (places, each with a slot version, a JSON Schema for the descriptor and roles) and `moduleOf` on a module (which slot it fills, the descriptor and which of its own `exposes` entries answers each role). Both are closed objects checked by `defineApp` without I/O and by the loader, which also refuses a bundle that lacks a slot `schema` or a `descriptor` file. `AppModuleSlotRole.access` omitted on a tool role resolves to `read` and `required` omitted resolves to `false`; read them with `moduleRoleAccess` and `moduleRoleRequired`.
+
+- 72c5211: Owner opening from a messaging client, second part (AIP-53): the owner's session key now calls the reads of the app it was issued for, through the same path and action gate as a page call. Host tools are judged for the owner's key on the written approval rules, a short list of host reads is open with fixed arguments, a closed set stays shut, at most 8 calls run at once per key, and an optional `ui.remote` block (`open`, `close`, `page`) lets an app open a few small writes, close a read, or set the landing page.
+
+### Patch Changes
+
+- Updated dependencies [39bc96b]
+- Updated dependencies [064aca6]
+- Updated dependencies [17ba0d3]
+- Updated dependencies [4bb80b5]
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+- Updated dependencies [4342c79]
+- Updated dependencies [cdfb7cb]
+  - @agentproto/driver-cli@0.5.0
+  - @agentproto/driver@0.7.0
+  - @agentproto/tool@0.9.5
+  - @agentproto/driver-http@0.4.0
+  - @agentproto/manifest@0.6.0
+  - @agentproto/workflow@0.10.0
+  - @agentproto/agent@0.7.3
+  - @agentproto/workspace@2.0.8
+  - @agentproto/workflow-loader@0.2.18
+  - @agentproto/bridge@0.3.13
+
 ## 2.14.0
 
 ### Minor Changes

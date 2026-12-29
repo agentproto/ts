@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { agentprotoHome, ensureDefaultAgentprotoHome } from "../agentproto-home.js"
 import { writeFileDurable } from "../durable-file.js"
@@ -26,5 +27,22 @@ export async function saveConfig(
   if (path === undefined) ensureDefaultAgentprotoHome()
   const target = path ?? CONFIG_FILE_PATH()
   const payload = { ...next, version: CONFIG_VERSION }
-  await writeFileDurable(target, JSON.stringify(payload, null, 2) + "\n")
+  await writeFileDurable(target, JSON.stringify(payload, null, 2) + "\n", {
+    mode: await configFileMode(target),
+  })
+}
+
+/**
+ * config.json can hold credentials, so it is written 0600. An existing file
+ * that is already stricter (no bit outside 0600, e.g. 0400) keeps its mode;
+ * a wider one is tightened to 0600.
+ */
+async function configFileMode(target: string): Promise<number> {
+  if (process.platform === "win32") return 0o600
+  try {
+    const existing = (await stat(target)).mode & 0o777
+    return (existing & ~0o600) === 0 && existing !== 0 ? existing : 0o600
+  } catch {
+    return 0o600
+  }
 }

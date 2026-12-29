@@ -1,5 +1,33 @@
 # @agentproto/sandbox
 
+## 1.1.0
+
+### Minor Changes
+
+- ce7f029: E2B boxes accept `config.network.exposeLocalhostPorts` (forwarded to `Sandbox.create`), start the in-box daemon with a generated bearer auth token in the box's `~/.agentproto/config.json` (mode 0600 enforced; unreadable config refused) and token file (outside workspaces, never in argv) returned as `BootedSandbox.token`, verify the running daemon's auth gate without killing it on a read error, mismatch or non-2xx/5xx gate answer, leave the daemon running during boot-time reattach, and expose `connectForExec` (with the full connect timeout) so one-shot `sandbox exec` never restarts a daemon. They reuse a stored daemon token when restarting a daemon, return only the verified daemon token (never a different traffic token), report the sandbox's real `lifecycle.autoResume` from `probe()` (absent stays absent; stamped as `sandboxAutoResume` by `sandbox list --reconcile` and cleared when gone or no longer reported). The e2b provider capabilities advertise `autoResume` and `exposeLocalhostPorts`, and `sandbox app serve` sends the box daemon auth headers.
+- 00f6047: Keep provider-paused sandboxes when their daemons become unreachable. The
+  watchdog checks provider state before probing the box daemon or releasing it, so a paused box is neither woken by health probes (traffic-triggered resume) nor treated as dead.
+
+  Add durable retention for E2B sandboxes with `sandbox.config.retain: true`.
+  Retained boxes pause during session teardown and garbage collection and have
+  no paused expiry. Use `agentproto sandbox protect <sandboxId>` to protect
+  an existing box and check whether provider-side expiry could be removed.
+
+### Patch Changes
+
+- 948d57b: e2b boxes get a paused retention. A box is created with `lifecycle.onTimeout: "pause"`, so an expired box is parked with its disk and memory instead of being destroyed — and e2b keeps a paused box until it is killed, with no time-to-live of its own, so every abandoned session left one behind forever. Every `"pause"` boot now also sends `lifecycle.pausedRetentionMs`, tunable with `config.pausedRetentionMs`: 7 days by default, so a box resumed within the week still has its state; `null` keeps paused boxes indefinitely, which is e2b's own default and this provider's behaviour before the option existed. The value must be a whole number of seconds inside e2b's bounds, 1 hour to 100 years — anything else fails the boot with the accepted range instead of degrading into "no retention" — and a `config.onTimeout: "kill"` box sends none, since it never pauses. `connect()` does not re-set it: the retention is a create-time property that survives a resume, and e2b restarts its clock each time a run of the box ends, so a reconnected box must not have a setting written onto it by a call that did not create it.
+- Updated dependencies [02533bd]
+- Updated dependencies [86a79f0]
+- Updated dependencies [39bc96b]
+- Updated dependencies [73adb50]
+- Updated dependencies [b3fc955]
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/secrets@2.7.0
+  - @agentproto/worktree@0.31.0
+  - @agentproto/manifest@0.6.0
+  - @agentproto/workflow-runtime@0.26.1
+
 ## 1.0.20
 
 ### Patch Changes

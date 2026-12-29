@@ -51,7 +51,8 @@ import { ensureAppUiBuilt } from "./ui-build.js"
 import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { grantsOfCaller, type CallerRefusals } from "../tools/inherit-deny.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { noAdapterError, resolveAgentModelRef, resolveAgentSpawnAdapter, type ModelRoleResolver } from "./agent-harness.js"
-import { appRunChoosesHarness, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
+import { collectAgentRefs } from "./agent-ref-graph.js"
+import { appRunChoosesHarness, chooseHarnessForStep, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -184,38 +185,6 @@ function agentManifestReadError(app: InstalledApp, agentId: string, agentPath: s
   return `agent "${agentId}": could not read AGENT.md "${agentPath}": ${cause}${dirGone}`
 }
 
-type WorkflowStep = WorkflowHandle["steps"][number]
-
-/**
- * Recursively collect every `agent.ref` in the step graph. Returns `false`
- * when a `subworkflow` step is present: its own WORKFLOW.md is not loaded
- * here, so the caller must keep resolving every agent of the app (the
- * pre-filter behaviour).
- */
-function collectAgentRefs(steps: readonly WorkflowStep[], out: Set<string>): boolean {
-  for (const step of steps) {
-    switch (step.kind) {
-      case "agent":
-        if (step.agent !== undefined) out.add(step.agent.ref)
-        break
-      case "map":
-      case "loop":
-        if (!collectAgentRefs(step.steps, out)) return false
-        break
-      case "parallel":
-        for (const branch of step.branches) {
-          if (!collectAgentRefs(branch.steps, out)) return false
-        }
-        break
-      case "subworkflow":
-        return false
-      default:
-        break
-    }
-  }
-  return true
-}
-
 /**
  * The installed app that owns a workflow. A known WORKFLOW.md path wins:
  * resolve its app root ({@link findAppRootFromFile}) and match an installed
@@ -279,7 +248,7 @@ export async function resolveAgentRefsForWorkflow(
   workflowId: string,
   resolveRole?: ModelRoleResolver,
   resolveAgentAdapter?: AgentAdapterResolver,
-  opts?: { workflowPath?: string; steps?: WorkflowHandle["steps"] },
+  opts?: { workflowPath?: string; steps?: WorkflowHandle["steps"]; presentAgents?: PresentAgentDeps },
 ): Promise<Record<string, AgentRefResolution> | undefined> {
   const app = resolveOwningApp(appRegistry, workflowId, opts?.workflowPath)
   if (!app) return undefined
@@ -306,8 +275,18 @@ export async function resolveAgentRefsForWorkflow(
       // error sends the reader to edit a file that is not there.
       throw new Error(agentManifestReadError(app, agent.id, agent.path, err))
     }
-    const adapter = resolveAgentSpawnAdapter(loaded.model, loaded.metadata)
-    if (adapter === undefined) throw new Error(noAdapterError(agent.id))
+    // `model: auto` with no harness leaves it to this machine: the step takes the choice `app_run` makes.
+    const declared = resolveAgentSpawnAdapter(loaded.model, loaded.metadata)
+    const pick = declared === undefined && resolveAgentAdapter !== undefined ? await chooseHarnessForStep(agent.id, loaded, resolveAgentAdapter, opts?.presentAgents) : undefined
+    const chosen = pick?.ok ? pick : undefined
+    const adapter = declared ?? chosen?.harness
+    if (adapter === undefined) {
+      const failure = pick && !pick.ok ? pick.error : noAdapterError(agent.id)
+      // Not known to be used (the graph has a subworkflow, which hides its steps): only a step that uses it fails. Without a graph, as before, it fails here.
+      if (opts?.steps === undefined || referencedAgentIds !== undefined) throw new Error(failure)
+      refs[agent.id] = { adapter: "", unavailable: failure }
+      continue
+    }
     let adapterCaps = caps.get(adapter)
     if (adapterCaps === undefined) {
       adapterCaps = projectionCapsFor(resolveAgentAdapter, adapter)
@@ -318,12 +297,16 @@ export async function resolveAgentRefsForWorkflow(
       adapter,
       ...(projected.options !== undefined ? { options: projected.options } : {}),
       ...(projected.model !== undefined ? { model: projected.model } : {}),
+      ...(chosen?.model !== undefined ? { hostModel: chosen.model } : {}),
+      ...(chosen?.access !== undefined ? { access: chosen.access } : {}),
+      ...(chosen?.auth !== undefined ? { auth: chosen.auth } : {}),
+      ...(chosen?.turnRetry !== undefined ? { turnRetry: chosen.turnRetry } : {}),
       ...(projected.tools !== undefined ? { tools: projected.tools } : {}),
       ...(projected.nativeTools !== undefined ? { nativeTools: projected.nativeTools } : {}),
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),
       ...(projected.instructions !== undefined ? { instructions: projected.instructions } : {}),
       ...(projected.systemPrompt !== undefined ? { systemPrompt: projected.systemPrompt } : {}),
-      ...(projected.warnings.length > 0 ? { warnings: projected.warnings } : {}),
+      ...(projected.warnings.length > 0 || chosen !== undefined ? { warnings: [...(chosen ? [`agent "${agent.id}" leaves its harness to this machine: running on ${chosen.harness} (${chosen.reason})`] : []), ...projected.warnings] } : {}),
     }
   }
   return refs

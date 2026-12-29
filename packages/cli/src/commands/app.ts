@@ -67,6 +67,7 @@ import { catalogDependencies, normalizeCatalogUrl, parseReleaseDate, type AppCat
 import { defaultMediaBaseUrl, readStoreListing, StoreListingError, type StoreListing } from "../app-store-listing.js"
 import type { PaidAppCatalog } from "@agentproto/runtime/app-license"
 import { plain } from "../util/plain-text.js"
+import { findDaemonProcessForPort } from "../util/daemon-process.js"
 import type { LicenseRequest } from "./app-license.js"
 import { openInBrowser } from "../lib/open-browser.js"
 
@@ -589,10 +590,16 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto app install: ${result.error}\n`)
     return 1
   }
+  const daemonPort = Number(new URL(daemonMcpUrl).port || 18790)
+  const daemonStarting = (await findDaemonProcessForPort(daemonPort)).running
   process.stdout.write(
-    `agentproto: registered app '${result.record.appId}' -> ${appDir} (daemon not running; restart or start it to pick this up)\n` +
-      `  data dir: ${result.record.dataDir}\n` +
-      `  open (once the daemon runs): ${appAddress(daemonMcpUrl, result.record.appId)}\n`,
+    daemonStarting
+      ? `agentproto: registered app '${result.record.appId}' -> ${appDir} (daemon is starting, the app will be picked up when it answers)\n` +
+          `  data dir: ${result.record.dataDir}\n` +
+          `  open (once the daemon answers): ${appAddress(daemonMcpUrl, result.record.appId)}\n`
+      : `agentproto: registered app '${result.record.appId}' -> ${appDir} (daemon not running; restart or start it to pick this up)\n` +
+          `  data dir: ${result.record.dataDir}\n` +
+          `  open (once the daemon runs): ${appAddress(daemonMcpUrl, result.record.appId)}\n`,
   )
   return 0
 }

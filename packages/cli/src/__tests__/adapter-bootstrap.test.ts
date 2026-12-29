@@ -87,6 +87,22 @@ describe("bootstrapAdapterPackage", () => {
     expect(errLines.join("")).toContain("Install it manually: npm i -g @agentproto/adapter-opencode")
   })
 
+  it("reports a SIGKILLed npm as likely OOM with free memory and exits 137", async () => {
+    const errLines: string[] = []
+    const code = await bootstrapAdapterPackage("opencode", {
+      deps: {
+        catalog: CATALOG,
+        npmSpawn: async () => ({ code: null, signal: "SIGKILL" }),
+        stderr: { write: (c: string) => (errLines.push(c), undefined) },
+      },
+    })
+    expect(code).toBe(137)
+    const text = errLines.join("")
+    expect(text).toContain("npm was killed (signal SIGKILL), most likely out of memory")
+    expect(text).toMatch(/this machine has \d+ MB free/)
+    expect(text).toContain("Stop the daemon or use a larger machine, then run: npm i -g @agentproto/adapter-opencode")
+  })
+
   it("refuses a slug the catalog doesn't know (no package name to guess)", async () => {
     const { calls, fn } = fakeNpm()
     const code = await bootstrapAdapterPackage("not-in-catalog", {

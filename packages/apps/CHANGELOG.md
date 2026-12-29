@@ -1,5 +1,99 @@
 # @agentproto/apps
 
+## 0.33.1
+
+### Patch Changes
+
+- 39bc96b: A tool call served by a CLI driver is now bounded by a deadline the driver owns,
+  and a call that reaches it says so.
+
+  A bundled tool runs through its DRIVER.md's CLI driver, which had no deadline of
+  its own: `runTool` aborted the signal at the tool contract's `timeout_ms` (30 s
+  by default) and the driver answered with the stopped child's exit code, so the
+  caller read `exit code 1` — not the tool, not the delay, not the child's last
+  words. A provider that never watched its signal could hold its caller forever,
+  since `runTool` awaited the dispatch without racing the abort.
+
+  - `@agentproto/driver-cli`: new `DEFAULT_CLI_CALL_TIMEOUT_MS`, the documented
+    default AIP-53's "Call timeout" asks a host to have. It sits at 30 minutes
+    rather than at the spec's minute floor because the driver cannot see the work
+    behind a call nobody bounded: bundled tools, tools `create_tool` generates and
+    third-party tools all arrive with no `timeout_ms`, a bundled id may not declare
+    one in its APP.md (AIP-53 reserves that field for `imported:` ids), and
+    `timeout_override_ms` may only narrow (AIP-30). A shorter default would cut an
+    install, a build, a download or an index whose author had no way to ask for
+    more; a tool that knows its own duration narrows or widens it with `timeout_ms`,
+    and that declaration wins. One call gets one deadline — the one `runTool`
+    computes and hands over as `deadlineMs`, or the driver's own
+    `timeoutOverrideMs`, or the constant. At the deadline the whole process group is
+    stopped (SIGTERM, then SIGKILL for a survivor) and the call rejects with a
+    `CliDriverError` of code `timeout` naming the tool, the delay, the child's last
+    few lines of output, and the declaration that lifts the ceiling.
+  - `@agentproto/driver`: `runTool` enforces the ceiling itself instead of
+    trusting the provider to honour its abort — a provider that ignores the signal
+    still answers its caller with `tool '<id>' timed out after <ms> ms`. **A ceiling
+    applies only when one is declared** (contract, implementation, driver, or the
+    host's per-call `timeoutMs`); an undeclared one is not a bound, so a provider
+    whose work legitimately runs long — a search, a download, a provision, a card
+    waiting on a person — is not cut by a default nobody asked for. New optional
+    `timeoutMs` on `runTool` and `deadlineMs` on `ExecuteArgs`.
+    `timeout_override_ms` now narrows the contract ceiling instead of replacing it,
+    as AIP-30 states.
+  - `@agentproto/tool`: `defineTool` no longer invents a 30 s ceiling;
+    `ToolHandle.timeoutMs` is `undefined` unless the author declared one. The
+    field's meaning is unchanged for contracts that do declare it.
+  - `@agentproto/runtime`: an app's bundled tool call that may detach into a
+    background job keeps the raised ceiling a detachable call gets everywhere else,
+    instead of being cut at its contract's `timeout_ms` once nobody waits on it.
+  - `@agentproto/worktree`: `worktree.provision`, `worktree.run-gate`,
+    `worktree.run-script` and `worktree.start-service` now declare a 30-minute
+    ceiling instead of inheriting the tool contract's 30-second default, which a
+    provisioning that waits five minutes in the scheduler queue and then installs
+    could never meet once `runTool` enforced its own ceiling.
+  - `@agentproto/apps`: `mailtriage.rules.get` and `mailtriage.run.list` — the two
+    reads a screen waits on — declare a 30-second ceiling instead of taking the
+    driver's long default, so a stuck read answers quickly while the default stays
+    permissive for work nobody described.
+
+- b3fc955: Worktree gc rules accept `mergedIdleHours`: a finished worktree (PR merged, tree clean, no session) can leave after a short idle window while everything else still waits for `minIdleHours`. The maintain report now lists why worktrees are held and flags a pass that removes almost nothing from a large pool.
+
+  Gc now backs up machine-local files (`.env*`, `*.local.json`) that differ from the main checkout before it removes a worktree, and keeps the worktree if the backup fails.
+
+- a11b55a: Mail Triage grants its own pass-report tools (`mailtriage_run_open`, `mailtriage_run_record`) to its agents through `requires.apps`, so an `app_run` session can see them and the triager can record its pass.
+
+  The triager now names the six mailbox tools filing needs and never files billing, payment, account or API-key alerts; the starting rules gain a guard term for them. Existing installs keep their own `rules.json`: add the guard term there by hand.
+
+  The install planner and the catalog entry builder no longer treat an optional `requires.apps` entry that names the app itself as a dependency (it is a grant to the app's own agents): `app_install_plan` accepts such an app, and a packed catalog entry does not list the app as depending on itself. A non-optional self entry is still a cycle.
+
+- e67181b: Mail Triage: the triager can now open and record its pass with the app's own run tools, so a pass leaves a report without writing a file outside the app. The older screen shows a mailbox error, including a rate limit, in the search results instead of "No results.".
+- 5550531: Mail Triage on a phone (under 640 px) now reads as cards top to bottom: the sender and the age share the first line, then the subject (a 44 px tap target), then why the mail stayed in smaller type, then the reply state. The history totals stack as a counter name over its three named periods instead of squeezing three columns into the width, so no word is broken in the middle any more; each figure carries its period name in `data-label`. The rules page numbers each family once: the ordered list numbers it, the heading no longer repeats the number. The four rights stay on one line at the top of each page instead of wrapping over the content. Desktop is unchanged.
+- c64c8aa: Mail Triage: on a phone (under 640 px) each row of the "to answer" table becomes a card, with the subject first, then the sender, why it stays, its age and its reply state, with their short labels. The table roles stay on the markup, desktop is unchanged, and a long mailbox address in the header line wraps instead of widening the page.
+- d5e2b6b: Approval previews of a free-form shape (a list of objects, a plain object, invented keys) now render as readable text instead of raw JSON: one block per list item with its first short field as a bold title and `label: value` lines, long texts as paragraphs with real line breaks, and literal `\n` sequences shown as real breaks. A free-form preview too long for one Telegram message becomes a short card (title, summary, one title per item, an honest cut count) with the button to the approval page; the approval page renders the same free-form preview as readable text. The Telegram card shows expiry as a readable date in the host machine's time zone with its abbreviation instead of an ISO timestamp, no longer prints the session id in the body, and lays deferral buttons one per row with long labels visibly shortened. Legacy `approvals.telegramApprovalCards` conversion keeps every channel of a mixed route in route order (with a load warning) instead of silently narrowing it to the Telegram entries. `approval_request` still accepts a preview outside `{ summary, sections }` and adds a `warning` naming the expected shape; the pinned payload and its hash are unchanged.
+- ab9476d: The injected UI bridge only lands after a real structural tag again: the tag
+  name has to be followed by a space, `/` or `>`, so `<header>` is no longer
+  taken for `<head>`. On a page without a `<head>`, the old pattern matched a
+  `<header>` element — or a `<header>` string inside an inline script — and
+  inserted the bridge there, breaking the script and spilling its source into
+  the page as text. The fallback now reaches `<body>` (then `<html>`, then a
+  prepend) as documented. A self-closing `<head/>` still counts as a head,
+  which HTML agrees with: the closing slash is ignored on a non-void element.
+
+  Same anchor in the four other copies of the pattern: the app-client
+  runner-select script, the CLI's standalone `app serve` bridge, the install
+  manifest/link tags (`injectIntoHead`), and the session-chat blob pass-through
+  that adds `<base>` to the fetched widget html.
+
+- Updated dependencies [048d1b5]
+- Updated dependencies [084dd94]
+- Updated dependencies [72c5211]
+- Updated dependencies [ab9476d]
+- Updated dependencies [4342c79]
+- Updated dependencies [cdfb7cb]
+  - @agentproto/app@2.15.0
+  - @agentproto/app-client@0.10.1
+  - @agentproto/workflow@0.10.0
+  - @agentproto/agent@0.7.3
+
 ## 0.33.0
 
 ### Minor Changes

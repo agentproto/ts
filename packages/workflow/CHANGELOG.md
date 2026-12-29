@@ -1,5 +1,18 @@
 # @agentproto/workflow
 
+## 0.10.0
+
+### Minor Changes
+
+- 4342c79: Add `@agentproto/workflow/registry`: `scanWorkflowScopes` lists the WORKFLOW.md definitions found under workspace, app and created scope folders (read-only, a broken file or a symlink leaving its root never throws), and `resolveWorkflow` resolves a bare id by precedence workspace > app > created or a qualified ref (`ws:<slug>/<id>`, `app:<appId>/<id>`, `created:<id>`), reporting shadowed duplicates and refusing an ambiguous bare id.
+- cdfb7cb: Add `workflow_definition_list` and `workflow_definition_get`, read-only MCP tools that list and read WORKFLOW.md definitions (not runs) from registered workspaces, installed apps and the daemon home, with qualified refs, shadowed duplicates and a per-entry error instead of a failed call. The workflow registry resolver now also accepts the WORKFLOW.md files an owner declares one by one. Folder-derived entries whose id cannot form a valid reference are listed as errors with `addressable: false` and no `ref`.
+
+### Patch Changes
+
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/manifest@0.6.0
+
 ## 0.9.1
 
 ### Patch Changes

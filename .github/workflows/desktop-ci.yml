@@ -59,6 +59,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test the tray logic
+        run: cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml
+
       - name: Build installers
         run: pnpm --filter agentproto-desktop exec tauri build --no-sign --ci
 
