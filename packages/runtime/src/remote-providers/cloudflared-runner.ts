@@ -176,6 +176,18 @@ export interface CloudflaredRunnerDeps {
   setTimer?: (fn: () => void, ms: number) => () => void
   /** Supervisor tuning (backoff, crash-loop cap, clock seams). */
   supervisor?: Partial<Omit<ProcessSupervisorOptions, "spawner" | "request">>
+  /**
+   * Transport to the Cloudflare edge. `http2` is TCP only (port 7844), for machines whose egress rules cannot
+   * express UDP. Unset = cloudflared's own choice (QUIC first).
+   */
+  protocol?: "http2" | "quic"
+  /**
+   * Start the connector with a closed list of environment variables ({@link CONNECTOR_ENV}) instead of all of ours.
+   * Real spawner only. Default false: other tunnels may be tuned through `TUNNEL_*` variables.
+   */
+  closedEnv?: boolean
+  /** Called with every connector process, restarts included. If it throws, the process is stopped and the start fails. */
+  onSpawn?: (proc: SupervisedProcess) => void
   /** Pre-flight binary check. Skipped when a custom spawner is injected. */
   checkBinary?: () => Promise<boolean>
   /**
@@ -270,15 +282,29 @@ export class CloudflaredRunner {
 
     let spawner = this.deps.spawner
     if (!spawner) {
-      const real = makeCloudflaredSpawner(opts.workspace, opts.label)
+      const real = makeCloudflaredSpawner(opts.workspace, opts.label, { closedEnv: this.deps.closedEnv === true })
       spawner = real.spawner
       this.cleanup = real.cleanup
+    }
+    const { onSpawn } = this.deps
+    if (onSpawn) {
+      const inner = spawner
+      spawner = req => {
+        const proc = inner(req)
+        try {
+          onSpawn(proc)
+        } catch (err) {
+          proc.kill("SIGKILL")
+          throw err
+        }
+        return proc
+      }
     }
     const sup = new ProcessSupervisor({
       ...this.deps.supervisor,
       spawner,
       // The token rides in the env only (cloudflared reads TUNNEL_TOKEN).
-      request: { args: ["tunnel", "--no-autoupdate", "run"], env: { TUNNEL_TOKEN: opts.token } },
+      request: { args: ["tunnel", "--no-autoupdate", ...(this.deps.protocol ? ["--protocol", this.deps.protocol] : []), "run"], env: { TUNNEL_TOKEN: opts.token } },
       onState: (state, detail) => {
         this.supDetail = detail
         this.log(`[cloudflared] ${state}: ${detail}`)
@@ -526,6 +552,16 @@ export async function cloudflaredOnPath(): Promise<boolean> {
   }
 }
 
+/** What a connector needs of our environment: where things are, and which certificates to trust. */
+export const CONNECTOR_ENV: readonly string[] = [
+  "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "SSL_CERT_FILE", "SSL_CERT_DIR",
+  "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+]
+
+function connectorEnv(): Record<string, string> {
+  return Object.fromEntries(CONNECTOR_ENV.flatMap(k => (process.env[k] === undefined ? [] : [[k, process.env[k]]])))
+}
+
 /**
  * The production spawner: `cloudflared tunnel --config <sentinel> …` with
  * stdout/stderr redirected to an owner-only log file (a pipe can wedge
@@ -535,6 +571,7 @@ export async function cloudflaredOnPath(): Promise<boolean> {
 export function makeCloudflaredSpawner(
   workspace: string,
   label: string,
+  opts: { closedEnv?: boolean } = {},
 ): { spawner: ProcessSpawner; cleanup: () => void } {
   const dir = join(workspace, ".agentproto")
   const configPath = join(dir, `cloudflared-${label}.yml`)
@@ -555,7 +592,7 @@ export function makeCloudflaredSpawner(
       child = spawn("cloudflared", [first ?? "tunnel", "--config", configPath, ...rest], {
         stdio: ["ignore", fd, fd],
         shell: false,
-        env: { ...process.env, ...req.env },
+        env: { ...(opts.closedEnv ? connectorEnv() : process.env), ...req.env },
       })
     } finally {
       closeSync(fd)

@@ -25,7 +25,7 @@
  * token).
  *
  *   PUT    {provisionerUrl}/v1/tunnels/{key}
- *          body  { service: "http://127.0.0.1:<port>" | null, hostnames: string[], root?: string }
+ *          body  { service: "http://127.0.0.1:<port>" | null, hostnames: string[], root?: string, leaseSeconds?: number }
  *          200   { tunnelId, hostnames: string[], token }
  *   DELETE {provisionerUrl}/v1/tunnels/{key}            -> 2xx | 404
  *
@@ -36,6 +36,8 @@
  * - `root` (optional) picks the domain an assigned hostname lives under
  *   (e.g. `agentproto.cloud`) on a service that serves several. Omitted =
  *   the service's choice for this caller. Sent on every PUT of the tunnel.
+ * - `leaseSeconds` (optional) bounds the reservation: the service deletes it
+ *   by itself once the lease passes without a new PUT. Sent on every PUT.
  * - `service: null` = the tunnel isn't running here; keep the current origin.
  * - PUT is idempotent and replayed on every start, like the managed engine.
  * - Errors: JSON `{ error, message, checkoutUrl? }`. 401 -> in OIDC mode the
@@ -329,6 +331,7 @@ export function cloudflareProvisionedTunnelProvider(
       service: svc,
       hostnames,
       ...(tunnel.root ? { root: tunnel.root } : {}),
+      ...(tunnel.leaseSeconds ? { leaseSeconds: tunnel.leaseSeconds } : {}),
     })
     if (!res.ok) throw await failure(res, "provision")
     const body = (await res.json()) as Partial<PutResult>
