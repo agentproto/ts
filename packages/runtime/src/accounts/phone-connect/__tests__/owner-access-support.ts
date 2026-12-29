@@ -23,11 +23,13 @@ export const page = (n: number): string => `page-instance-${String(n).padStart(4
 export function newRig(over: Partial<PhoneConnectAccessDeps> & { setting?: PhoneConnectSetting } = {}) {
   const keys = newTestTelegramKeys()
   const clock = { now: NOW }
+  const mono = { now: 1_000 }
   const state = { setting: over.setting ?? ON }
   const lines: string[] = []
   const access = createPhoneConnectAccess({
     readSetting: async () => state.setting,
     now: () => clock.now,
+    monotonic: () => mono.now,
     telegramPublicKey: keys.publicKey,
     audit: { record: e => { lines.push(JSON.stringify(e)) } },
     ...over,
@@ -36,7 +38,7 @@ export function newRig(over: Partial<PhoneConnectAccessDeps> & { setting?: Phone
   let seq = 0
   const proof = (o: { botId?: string; userId?: number; age?: number; extra?: Record<string, string> } = {}): string =>
     signProof({ ...proofFields({ authDate: secondsAgo(o.age ?? 5, clock.now), userId: o.userId ?? Number(OWNER) }), query_id: `q${++seq}`, ...(o.extra ?? {}) }, o.botId ?? BOT, keys)
-  return { access, keys, clock, state, lines, proof }
+  return { access, keys, clock, mono, state, lines, proof }
 }
 
 /** Every file under `dir`, recursively, as text. */

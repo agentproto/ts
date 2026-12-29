@@ -1,13 +1,13 @@
 /**
  * `agentproto auth phone-connect allow|revoke|status`: the local administration of `accounts.phoneConnect`, the setting that says which Telegram
- * account may open the phone connection page. It is the only way to write the setting from a terminal (`config_set` and the agent tools refuse it).
+ * account may open the phone connection page. `config_set` refuses the key and no dedicated agent tool is wired to it; this command and an authorized host write it.
  * It writes the local configuration file directly and prints ids and counts only, never a proof, a key or a secret. The daemon reads the setting
  * at every request, so a revoke acts on the next call of a page that is already open.
  */
 
 import { parseArgs } from "node:util"
 
-import { allowPhoneConnect, phoneConnectStatus, revokePhoneConnect, type PhoneConnectSetting } from "@agentproto/runtime"
+import { allowPhoneConnect, createPhoneConnectAudit, fileAuditSink, phoneConnectAuditPath, phoneConnectStatus, revokePhoneConnect, type PhoneConnectSetting } from "@agentproto/runtime"
 
 export const PHONE_CONNECT_USAGE = `agentproto auth phone-connect — who may open the phone connection page
 
@@ -18,11 +18,21 @@ Usage:
 
   allow    lets the Telegram account of your private pairing, writing from that bot, open the page
            and start a first connection. The ids are digits: the account's, and the bot's (not its token).
-  revoke   withdraws one account, or all of them. Acts at the next call of a page that is open.
+           It starts from empty lists when the access was closed, then prints what is allowed.
+  revoke   withdraws one account, or all of them (the bots too when no account is left). Acts at the next call
+           of a page that is open.
   status   what is set now. Closed by default.
 
-Only this command (and a host that is itself authorized) can write the setting: config_set and agent tools cannot.
+The setting is read strictly: if config.json exists but cannot be read as a JSON object, allow and revoke refuse
+and write nothing. Each change is read back, and recorded (time, action, account id) in the phone-connect audit log.
+\`config_set\` and no dedicated agent tool write this setting; this command and an authorized host do.
 `
+
+function show(s: PhoneConnectSetting): string {
+  if (s.state === "on") return `allowed Telegram account ids: ${s.telegramIds.join(", ")}; bot ids: ${s.telegramBotIds.join(", ")}`
+  if (s.state === "invalid") return `closed (the setting is not valid: ${s.reason})`
+  return "no account is allowed (closed)"
+}
 
 function describe(s: PhoneConnectSetting): Record<string, unknown> {
   if (s.state === "on") return { state: "on", telegramIds: s.telegramIds, telegramBotIds: s.telegramBotIds }
@@ -51,15 +61,14 @@ export async function runAuthPhoneConnect(args: readonly string[]): Promise<numb
     process.stderr.write(`agentproto auth phone-connect ${sub}: ${(err as Error).message}\n`)
     return 2
   }
+  const audit = createPhoneConnectAudit({ sink: fileAuditSink(phoneConnectAuditPath()) })
   const telegramId = values["telegram-id"]
   const botId = values["bot-id"]
 
   if (sub === "status") {
     const s = await phoneConnectStatus()
     if (values.json) process.stdout.write(`${JSON.stringify(describe(s))}\n`)
-    else if (s.state === "on") process.stdout.write(`phone connection: on\n  accounts: ${s.telegramIds.join(", ")}\n  bots: ${s.telegramBotIds.join(", ")}\n`)
-    else if (s.state === "invalid") process.stdout.write(`phone connection: closed (the setting is not valid: ${s.reason})\n`)
-    else process.stdout.write("phone connection: off\n")
+    else process.stdout.write(`phone connection: ${s.state === "on" ? "on" : s.state === "invalid" ? "invalid" : "off"}\n  ${show(s)}\n`)
     return s.state === "invalid" ? 1 : 0
   }
 
@@ -68,12 +77,12 @@ export async function runAuthPhoneConnect(args: readonly string[]): Promise<numb
       process.stderr.write(`agentproto auth phone-connect allow: both --telegram-id and --bot-id are required.\n`)
       return 2
     }
-    const out = await allowPhoneConnect({ telegramId, botId })
+    const out = await allowPhoneConnect({ telegramId, botId }, { audit })
     if (!out.ok) {
       process.stderr.write(`agentproto auth phone-connect allow: ${out.reason}\n`)
       return 1
     }
-    process.stdout.write(`phone connection: account ${telegramId} allowed from bot ${botId}\n`)
+    process.stdout.write(`phone connection: Telegram account id ${telegramId} is now allowed to open the page from bot id ${botId}\n  ${show(out.setting)}\n`)
     return 0
   }
 
@@ -81,11 +90,11 @@ export async function runAuthPhoneConnect(args: readonly string[]): Promise<numb
     process.stderr.write("agentproto auth phone-connect revoke: give --telegram-id <digits> or --all (not both).\n")
     return 2
   }
-  const out = await revokePhoneConnect(values.all ? { all: true } : { telegramId: telegramId as string })
+  const out = await revokePhoneConnect(values.all ? { all: true } : { telegramId: telegramId as string }, { audit })
   if (!out.ok) {
     process.stderr.write(`agentproto auth phone-connect revoke: ${out.reason}\n`)
     return 1
   }
-  process.stdout.write(values.all ? "phone connection: all accounts withdrawn\n" : `phone connection: account ${telegramId} withdrawn\n`)
+  process.stdout.write(`${values.all ? "phone connection: all accounts withdrawn" : `phone connection: Telegram account id ${telegramId} withdrawn`}\n  ${show(out.setting)}\n`)
   return 0
 }

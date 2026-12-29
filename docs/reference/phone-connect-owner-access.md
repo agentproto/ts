@@ -17,28 +17,38 @@ Who can write it:
 - the local command `agentproto auth phone-connect allow --telegram-id <id> --bot-id <id>`, `revoke (--telegram-id <id> | --all)` and `status [--json]`;
 - a host that is itself authorized, from code (`allowPhoneConnect`, `revokePhoneConnect`).
 
-`config_set` refuses the key (`writable: false`), the parent `accounts`, and any path under it; no agent tool calls the writers. The identity is the
+`config_set` refuses the key (`writable: false`), the parent `accounts`, and any path under it; no dedicated agent tool is wired to the writers (a file write by an agent is outside this, as for every owner-only key). The identity is the
 Telegram account of the private pairing, written by the operator or the host: it is never something typed on the phone.
 
 ## The chain
 
+Reading is tolerant (a file that cannot be read means closed); writing is strict: `allow` and `revoke` refuse, and write nothing, when
+`config.json` exists but cannot be read as a JSON object, read the file back after writing and report a change that was lost, and record
+the change in the phone-connect audit log (`<runtime home>/phone-connect/audit.log`, 0600, at most 1 MiB, one older copy kept). `allow`
+starts from empty lists when the access was closed, and `revoke` of the last account clears the bots.
+
 1. **Proof.** A Telegram Mini App `initData`, checked with Telegram's own Ed25519 key for the accepted bots (`messaging/telegram-init-data-ed25519.ts`,
    shared with owner opening). At most 5 minutes old, at most 60 seconds ahead of the host's clock. A proof made in a group, supergroup, channel or any
    chat context other than private is refused (`chat_type` is signed), as is a proof of another bot or another account.
-2. **Exchange.** One single-use code, valid 60 seconds, bound to bot, account, opening and the logical page. The same proof again, within its 5 minutes,
-   is served only to that same page of that same opening; anywhere else it is refused. A closed opening does not free its proof for another one.
-3. **Redeem.** The code is traded for a page key held in memory, until the opening closes and at most 30 minutes after it opened. A page that reloads
-   holds one key; two pages of the same opening are both authorized and belong to the same opening.
-4. **Check.** At every request the setting is read again: withdrawing the account, the bot, or switching off refuses the next call and drops the key.
-   Nothing is persisted; a restart drops every code, key and opening and the phone is asked for a fresh proof.
+2. **Exchange.** The proof is traded directly for a page key held in memory, bound to bot, account, opening and the logical page, until the
+   opening closes and at most 30 minutes after it opened (on the wall clock and on a monotonic clock). The proof must be dated no earlier than the
+   opening (60 seconds of tolerance). The same proof again, within its 5 minutes, is served only to that same page of that same opening; anywhere else
+   it is refused. A closed opening does not free its proof for another one, and an opening id is never reopened. A page that reloads holds one key;
+   two pages of the same opening are both authorized and belong to the same opening.
+3. **Burning.** `revokeKey`, `revokeAccount` and `revokeAll` burn the proofs involved until they expire. `burnProof(proof)` burns a given proof
+   (the door uses it for the proof it sent to the address service); it answers false when it cannot tell, and that means "still usable".
+4. **Check.** `openingId` is required: the opening the door serves, never one the holder names. At every request the setting is read again: withdrawing the account, the bot, or switching off refuses the next call and drops the key.
+   A withdrawal and a put-back with no call in between cuts nothing (the next call finds the account allowed): to cut a key at once, call
+   `revokeAccount`. Nothing is persisted; a restart drops every key and opening and the phone is asked for a fresh proof.
 
 ## The audit
 
-One line per action: time, action, service, result, Telegram account id and the network address the tunnel entry reported. A refusal carries a fixed
+One line per action (including `allow` and `revoke` of the setting, and the end of an opening at 30 minutes): time, action, service, result, Telegram account id and the network address the tunnel entry reported. A refusal carries a fixed
 word. Never a code, an official link, a secret, a Telegram proof, a page key or a raw output. The tests plant recognizable values and search every
 file and log after a success, refusals and a crash.
 
 ## What the door will have to wire
 
+The phone is told one generic refusal (`publicRefusal`), whatever the reason (another account, a stale proof, a withdrawn access).
 Routes (`state`, `start`, `input`, `cancel` and the exchange), the tunnel-verified client address, limits per address and global before the proof then
 per account, the opening id from the gate, the CSP, and the call to `closeOpening` when the gate closes. See the delivery plan.

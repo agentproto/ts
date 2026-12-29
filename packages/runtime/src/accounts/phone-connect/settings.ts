@@ -8,11 +8,14 @@
  *
  * Who writes it: the local administration command (`agentproto auth phone-connect allow|revoke|status`) and a host that is itself
  * authorized (it calls `allowPhoneConnect` / `revokePhoneConnect` from code). `config_set` refuses the key (it is `writable: false` in
- * `config/accounts-phone-connect-config.ts`) and no agent tool calls the writers below. The identity is never typed on the phone: it is the
+ * `config/accounts-phone-connect-config.ts`) and no dedicated agent tool is wired to the writers below. (A file write by an agent is outside
+ * this: the same as for every other owner-only key.) The identity is never typed on the phone: it is the
  * Telegram account of the private pairing, written here by the operator or the host.
  *
  * This file imports nothing from the gate, the address or the listener.
  */
+
+import type { PhoneConnectAudit } from "./audit.js"
 
 export interface PhoneConnectOn {
   state: "on"
@@ -75,63 +78,124 @@ export const readPhoneConnectFromConfig: PhoneConnectReader = async () => {
 
 type Config = Record<string, unknown>
 
-export type PhoneConnectChange = { ok: true; config: Config } | { ok: false; reason: string }
+export type PhoneConnectChange = { ok: true; config: Config; setting: PhoneConnectSetting } | { ok: false; reason: string }
+export type PhoneConnectWrite = { ok: true; setting: PhoneConnectSetting } | { ok: false; reason: string }
 
 function section(config: Config): Config {
   const accounts = config.accounts
   return accounts !== null && typeof accounts === "object" && !Array.isArray(accounts) ? { ...(accounts as Config) } : {}
 }
 
-/** Pure: the configuration with `telegramId` and `botId` allowed and the switch on. Refuses to rewrite a value that is wrong (the operator fixes it by hand). */
+const asList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+
+function finish(config: Config, accounts: Config, value: { enabled: boolean; telegramIds: string[]; telegramBotIds: string[] }): PhoneConnectChange {
+  const next = { ...config, accounts: { ...accounts, phoneConnect: value } }
+  return { ok: true, config: next, setting: readPhoneConnectSetting(next.accounts) }
+}
+
+/**
+ * Pure: the configuration with `telegramId` and `botId` allowed and the switch on. When the access is closed (`enabled` not true) it starts from
+ * empty lists, so an account or a bot left behind by an earlier withdrawal never comes back with it. Refuses to rewrite a value that is wrong
+ * (the operator fixes it by hand).
+ */
 export function withPhoneConnectAllowed(config: Config, input: { telegramId: string; botId: string }): PhoneConnectChange {
   if (!ID_RE.test(input.telegramId)) return { ok: false, reason: "the Telegram account id must be digits" }
   if (!ID_RE.test(input.botId)) return { ok: false, reason: "the bot id must be digits" }
   const current = readPhoneConnectSetting(config.accounts)
   if (current.state === "invalid") return { ok: false, reason: `the current value is not valid (${current.reason}); fix ~/.agentproto/config.json by hand` }
   const accounts = section(config)
-  const old = (accounts.phoneConnect ?? {}) as { telegramIds?: string[]; telegramBotIds?: string[] }
-  const telegramIds = [...new Set([...(old.telegramIds ?? []), input.telegramId])]
-  const telegramBotIds = [...new Set([...(old.telegramBotIds ?? []), input.botId])]
+  const old = (accounts.phoneConnect !== null && typeof accounts.phoneConnect === "object" ? accounts.phoneConnect : {}) as { enabled?: unknown; telegramIds?: unknown; telegramBotIds?: unknown }
+  const open = old.enabled === true
+  const telegramIds = [...new Set([...(open ? asList(old.telegramIds) : []), input.telegramId])]
+  const telegramBotIds = [...new Set([...(open ? asList(old.telegramBotIds) : []), input.botId])]
   if (telegramIds.length > MAX_PHONE_CONNECT_ENTRIES || telegramBotIds.length > MAX_PHONE_CONNECT_ENTRIES) return { ok: false, reason: `at most ${MAX_PHONE_CONNECT_ENTRIES} accounts and ${MAX_PHONE_CONNECT_ENTRIES} bots` }
-  return { ok: true, config: { ...config, accounts: { ...accounts, phoneConnect: { enabled: true, telegramIds, telegramBotIds } } } }
+  return finish(config, accounts, { enabled: true, telegramIds, telegramBotIds })
 }
 
 /**
  * Pure: the configuration with one account withdrawn (`telegramId`) or all of them (`all`). Closing never refuses: a value that is wrong is replaced by a closed one.
- * With no account left the switch is off.
+ * With no account left the switch is off and the bots are cleared too.
  */
 export function withPhoneConnectRevoked(config: Config, input: { telegramId?: string; all?: boolean }): PhoneConnectChange {
   if (input.telegramId !== undefined && !ID_RE.test(input.telegramId)) return { ok: false, reason: "the Telegram account id must be digits" }
   if (input.telegramId === undefined && input.all !== true) return { ok: false, reason: "name an account or ask for all" }
   const accounts = section(config)
   const current = readPhoneConnectSetting(config.accounts)
-  const old = accounts.phoneConnect !== null && typeof accounts.phoneConnect === "object" && !Array.isArray(accounts.phoneConnect) ? (accounts.phoneConnect as { telegramIds?: unknown; telegramBotIds?: unknown }) : {}
-  if (current.state === "invalid" || input.all === true) {
-    return { ok: true, config: { ...config, accounts: { ...accounts, phoneConnect: { enabled: false, telegramIds: [], telegramBotIds: [] } } } }
+  if (current.state === "invalid" || input.all === true) return finish(config, accounts, { enabled: false, telegramIds: [], telegramBotIds: [] })
+  const old = (accounts.phoneConnect !== null && typeof accounts.phoneConnect === "object" ? accounts.phoneConnect : {}) as { telegramIds?: unknown; telegramBotIds?: unknown }
+  const telegramIds = asList(old.telegramIds).filter(id => id !== input.telegramId)
+  return finish(config, accounts, telegramIds.length > 0 ? { enabled: true, telegramIds, telegramBotIds: asList(old.telegramBotIds) } : { enabled: false, telegramIds: [], telegramBotIds: [] })
+}
+
+/**
+ * The configuration as a JSON object, read STRICTLY: no file is `{}`, but a file that exists and cannot be read, is not JSON or is not an object
+ * throws. The tolerant `loadConfig` answers `{}` for those, and a writer that started from it would erase the whole file.
+ */
+export async function readConfigStrict(path?: string): Promise<Config> {
+  const { readFile } = await import("node:fs/promises")
+  const { CONFIG_FILE_PATH } = await import("../../config/save-config.js")
+  let raw: string
+  try {
+    raw = await readFile(path ?? CONFIG_FILE_PATH(), "utf8")
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {}
+    throw new Error("the configuration file exists but cannot be read")
   }
-  const telegramIds = (Array.isArray(old.telegramIds) ? (old.telegramIds as string[]) : []).filter(id => id !== input.telegramId)
-  const telegramBotIds = Array.isArray(old.telegramBotIds) ? (old.telegramBotIds as string[]) : []
-  return { ok: true, config: { ...config, accounts: { ...accounts, phoneConnect: { enabled: telegramIds.length > 0, telegramIds, telegramBotIds } } } }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error("the configuration file exists but is not valid JSON")
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("the configuration file exists but is not a JSON object")
+  return parsed as Config
 }
 
-async function update(change: (config: Config) => PhoneConnectChange, path?: string): Promise<PhoneConnectChange> {
-  const { loadConfig } = await import("../../config/config.js")
-  const { saveConfig } = await import("../../config/save-config.js")
-  const out = change((await loadConfig(path)) as Config)
-  if (out.ok) await saveConfig(out.config, path)
-  return out
+export interface PhoneConnectWriteOptions {
+  /** A configuration file other than the default one (tests). */
+  path?: string
+  /** Where the change is recorded (time, action, account id); none by default. */
+  audit?: PhoneConnectAudit
+  /** Test seam: runs right after our write, before it is read back (another writer's copy landing on top of ours). Only code sets it. */
+  afterSave?: () => void | Promise<void>
 }
 
-/** The local command's write (and an authorized host's). Not a tool: nothing an agent calls reaches it. */
-export const allowPhoneConnect = (input: { telegramId: string; botId: string }, path?: string): Promise<PhoneConnectChange> => update(c => withPhoneConnectAllowed(c, input), path)
-export const revokePhoneConnect = (input: { telegramId?: string; all?: boolean }, path?: string): Promise<PhoneConnectChange> => update(c => withPhoneConnectRevoked(c, input), path)
+async function update(action: "allow" | "revoke", telegramUserId: string | undefined, change: (config: Config) => PhoneConnectChange, opts: PhoneConnectWriteOptions): Promise<PhoneConnectWrite> {
+  const record = (ok: boolean) => opts.audit?.record({ action, ok, ...(ok ? {} : { reason: "internal_error" as const }), ...(telegramUserId !== undefined && ID_RE.test(telegramUserId) ? { telegramUserId } : {}) })
+  const fail = (reason: string): PhoneConnectWrite => { record(false); return { ok: false, reason } }
+  let before: Config
+  try {
+    before = await readConfigStrict(opts.path)
+  } catch (err) {
+    return fail(`${(err as Error).message}; nothing was written, fix or move the file`)
+  }
+  const out = change(before)
+  if (!out.ok) return fail(out.reason)
+  try {
+    const { saveConfig } = await import("../../config/save-config.js")
+    await saveConfig(out.config, opts.path)
+    await opts.afterSave?.()
+    // Read it back: a writer that read the file just before ours may have put its own copy over it, and a withdrawal that is lost must be said.
+    const after = readPhoneConnectSetting((await readConfigStrict(opts.path)).accounts)
+    if (JSON.stringify(after) !== JSON.stringify(out.setting)) return fail("the write was lost (the file changed while it was written); run `status` and try again")
+  } catch {
+    return fail("the configuration could not be written or read back")
+  }
+  record(true)
+  return { ok: true, setting: out.setting }
+}
 
-/** What `status` prints: counts and ids (an account id is not a secret), never anything else. */
+/** The local command's write (and an authorized host's). Not a tool: no agent tool is wired to it, and `config_set` refuses the key. */
+export const allowPhoneConnect = (input: { telegramId: string; botId: string }, opts: PhoneConnectWriteOptions = {}): Promise<PhoneConnectWrite> =>
+  update("allow", input.telegramId, c => withPhoneConnectAllowed(c, input), opts)
+export const revokePhoneConnect = (input: { telegramId?: string; all?: boolean }, opts: PhoneConnectWriteOptions = {}): Promise<PhoneConnectWrite> =>
+  update("revoke", input.telegramId, c => withPhoneConnectRevoked(c, input), opts)
+
+/** What `status` prints: ids (an account id is not a secret), never anything else. A file that cannot be read is "invalid", never "off". */
 export async function phoneConnectStatus(path?: string): Promise<PhoneConnectSetting> {
   try {
-    const { loadConfig } = await import("../../config/config.js")
-    return readPhoneConnectSetting((await loadConfig(path)).accounts)
-  } catch {
-    return { state: "invalid", reason: "the configuration cannot be read" }
+    return readPhoneConnectSetting((await readConfigStrict(path)).accounts)
+  } catch (err) {
+    return { state: "invalid", reason: (err as Error).message }
   }
 }

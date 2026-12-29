@@ -6,15 +6,18 @@
  * This file imports nothing from the gate, the address or the listener.
  */
 
-import { appendFileSync, closeSync, fstatSync, openSync, constants } from "node:fs"
+import { appendFileSync, closeSync, constants, fchmodSync, fstatSync, mkdirSync, openSync, renameSync } from "node:fs"
+import { dirname, join } from "node:path"
 
-export const AUDIT_ACTIONS = ["exchange", "redeem", "check", "revoke", "close", "allow", "start", "input", "cancel", "state"] as const
+import { agentprotoHome } from "../../agentproto-home.js"
+
+export const AUDIT_ACTIONS = ["exchange", "check", "revoke", "close", "allow", "start", "input", "cancel", "state"] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 
 /** Fixed words for a refusal; the only free-looking field of a line. */
 export const AUDIT_REASONS = [
   "switch_off", "not_owner", "bad_proof", "stale_proof", "future_proof", "group_chat", "proof_bound_elsewhere",
-  "opening_closed", "bad_instance", "code_unknown_or_used_or_expired", "key_unknown_or_expired", "access_withdrawn", "table_full",
+  "opening_closed", "bad_instance", "key_unknown_or_expired", "proof_before_opening", "expired", "access_withdrawn", "table_full",
   "internal_error", "revoked", "rate_limited",
 ] as const
 export type AuditReason = (typeof AUDIT_REASONS)[number]
@@ -71,13 +74,34 @@ export function createPhoneConnectAudit(opts: { sink?: PhoneConnectAuditSink; no
   }
 }
 
-/** A sink that appends lines to a file made for the owner alone (0600, a regular file, no symbolic link). */
-export function fileAuditSink(path: string): PhoneConnectAuditSink {
+/** The default audit file under the runtime home. The CLI and the daemon share it. */
+export const phoneConnectAuditPath = (): string => join(agentprotoHome(), "phone-connect", "audit.log")
+
+/** Largest the audit file grows before it is set aside (one `.1` copy is kept, the older one is dropped). */
+export const AUDIT_MAX_BYTES = 1024 * 1024
+
+/**
+ * A sink that appends lines to a file for the owner alone: a regular file, no symbolic link, opened without blocking (a FIFO planted there
+ * is not waited on), owned by the caller, and tightened to 0600 when an older file was wider. Past `maxBytes` the file is set aside as
+ * `<path>.1` and a new one starts.
+ */
+export function fileAuditSink(path: string, opts: { maxBytes?: number } = {}): PhoneConnectAuditSink {
+  const maxBytes = opts.maxBytes ?? AUDIT_MAX_BYTES
+  const open = (): number => openSync(path, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
   return line => {
-    const fd = openSync(path, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600)
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    let fd = open()
     try {
-      const stat = fstatSync(fd)
-      if (!stat.isFile()) return
+      let stat = fstatSync(fd)
+      if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid())) return
+      if ((stat.mode & 0o077) !== 0) fchmodSync(fd, 0o600)
+      if (stat.size + Buffer.byteLength(line) + 1 > maxBytes && stat.size > 0) {
+        closeSync(fd)
+        renameSync(path, `${path}.1`)
+        fd = open()
+        stat = fstatSync(fd)
+        if (!stat.isFile()) return
+      }
       appendFileSync(fd, `${line}\n`)
     } finally {
       closeSync(fd)

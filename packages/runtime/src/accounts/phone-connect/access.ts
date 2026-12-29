@@ -5,16 +5,18 @@
  * The chain, each link bound to the one before:
  *
  *   private Telegram proof (Ed25519, 5 min, at most 60 s ahead; `messaging/telegram-init-data-ed25519.ts`, the same check owner opening uses)
- *     -> `exchange`: one single-use code, 60 s, bound to bot, owner, opening and the logical page
- *     -> `redeem`:   a page key, in memory only, until the opening closes and at most 30 minutes after it opened
+ *     -> `exchange`: a page key, in memory only, until the opening closes and at most 30 minutes after it opened
  *     -> `check`:    at every request; the setting is read again each time, so withdrawing the account acts on the next call.
  *
  * The identity is the Telegram account of the private pairing (`accounts.phoneConnect.telegramIds`), never something typed. A proof made in a
- * group, channel or inline context, for another bot, by another account, stale or from the future is refused. A proof opens one logical page
- * of one opening: the same proof again, in its 5 minutes, only from that same page; anywhere else it is refused.
+ * group, channel or inline context (a `chat_type` that is not private, or any `chat` or `receiver` field), for another bot, by another account,
+ * stale or from the future is refused. A proof opens one logical page of one opening, and only if it is dated no earlier than that opening (60 s
+ * of tolerance): the same proof again, in its 5 minutes, only from that same page. Anywhere else it is refused, and so it is once it is burnt
+ * (`revokeKey`, `revokeAccount`, `revokeAll`, `burnProof`) or its opening has closed: an opening id is never reopened.
  *
- * Nothing persists: a restart drops every code, key and opening, and the phone is asked for a fresh proof. No secret, proof or key is ever
- * written to the audit (`audit.ts`) or to an error.
+ * Nothing persists: a restart drops every key and opening, and the phone is asked for a fresh proof. Removing an account and putting it back with
+ * no call in between does not cut a key: only a call that happens while it is removed does (call `revokeAccount` to cut it at once). No secret,
+ * proof or key is ever written to the audit (`audit.ts`) or to an error.
  */
 
 import type { KeyObject } from "node:crypto"
@@ -24,13 +26,13 @@ import { verifyTelegramProof, type TelegramProofResult } from "../../messaging/t
 import { createPhoneConnectAudit, type AuditReason, type PhoneConnectAudit } from "./audit.js"
 import { readPhoneConnectFromConfig, type PhoneConnectReader, type PhoneConnectSetting } from "./settings.js"
 
-export const EXCHANGE_CODE_TTL_MS = 60_000
 export const PAGE_KEY_TTL_MS = 30 * 60_000
-const MAX_CODES = 256
+/** A proof may be dated this much before its opening (the clocks of the phone and the host differ), and no more. */
+export const PROOF_BEFORE_OPENING_TOLERANCE_MS = 60_000
 const MAX_KEYS = 256
 const MAX_BINDINGS = 1024
 const MAX_OPENINGS = 16
-const CODE_PREFIX = "pcx_"
+const MAX_CLOSED_IDS = 4096
 const KEY_PREFIX = "pck_"
 const OPENING_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
 /** The logical page: a random id the page makes for itself, kept for the life of the page and lost with it. */
@@ -41,12 +43,8 @@ const PRIVATE_CHAT_TYPES = new Set(["private", "sender"])
 export type Refusal = AuditReason
 
 export type ExchangeResult =
-  | { ok: true; code: string; codeExpiresAtMs: number }
-  /** `reason` is for the host and the audit. The phone is told one generic refusal, whatever it is. */
-  | { ok: false; reason: Refusal }
-
-export type RedeemResult =
   | { ok: true; key: string; expiresAtMs: number; openingId: string; telegramUserId: string }
+  /** `reason` is for the host and the audit. The phone is told one generic refusal (`publicRefusal`), whatever it is. */
   | { ok: false; reason: Refusal }
 
 export interface PageGrant {
@@ -59,10 +57,17 @@ export interface PageGrant {
 
 export type CheckResult = ({ ok: true } & PageGrant) | { ok: false; reason: Refusal }
 
+/** What the phone is told of any refusal: the same body whatever the reason (another account, a stale proof, a withdrawn access…). */
+export const GENERIC_REFUSAL = Object.freeze({ ok: false as const, error: "refused" as const })
+export const publicRefusal = (_result: { ok: false; reason: Refusal }): typeof GENERIC_REFUSAL => GENERIC_REFUSAL
+
 export interface PhoneConnectAccessDeps {
   /** Default: the live configuration. */
   readSetting?: PhoneConnectReader
+  /** The wall clock. */
   now?: () => number
+  /** A clock that only goes forward (default `performance.now`). An opening ends at 30 minutes on this clock as well as on the wall clock, so setting the wall clock back extends nothing. */
+  monotonic?: () => number
   audit?: PhoneConnectAudit
   /** Default: the Ed25519 check against Telegram's production key. */
   verifyProof?: typeof verifyTelegramProof
@@ -71,33 +76,42 @@ export interface PhoneConnectAccessDeps {
 }
 
 export interface PhoneConnectAccess {
-  /** Registers an opening (the gate's operation id, an opaque string) opened now; its keys die with it, or 30 minutes after, whichever is first. */
+  /** Registers an opening (the gate's operation id, an opaque string) opened now; its keys die with it, or 30 minutes after, whichever is first. An id that was ever closed is never opened again. */
   openOpening(openingId: string): { ok: true; expiresAtMs: number } | { ok: false }
-  /** Closes an opening: every code and key of it is dead. A proof bound to it stays bound (to a closed opening) until it expires: it opens nothing else. */
+  /** Closes an opening: every key of it is dead. A proof bound to it stays bound (to a closed opening) until it expires: it opens nothing else. */
   closeOpening(openingId: string): void
   openingLive(openingId: string): boolean
+  /** A fresh private proof of the paired account, for one logical page of one live opening, trades for a page key. */
   exchange(input: { openingId: string; pageInstance: string; proof: string; peer?: string }): Promise<ExchangeResult>
-  redeem(input: { code: string; peer?: string }): Promise<RedeemResult>
-  check(key: string, input?: { openingId?: string; peer?: string }): Promise<CheckResult>
-  /** Kills one page key. */
+  /** At every request. `openingId` is the opening the request belongs to (the one the door serves), never taken from the key's holder. */
+  check(key: string, input: { openingId: string; peer?: string }): Promise<CheckResult>
+  /** Kills one page key and burns the proof that opened it until it expires. */
   revokeKey(key: string): void
-  /** Kills every code and key of one Telegram account (the host calls it when it withdraws the account). */
+  /** Kills every key of one Telegram account and burns every proof it made until they expire (the host calls it when it withdraws the account). */
   revokeAccount(telegramUserId: string): void
-  /** Kills everything. */
+  /** Kills everything and burns every proof seen. */
   revokeAll(): void
+  /**
+   * Burns a given proof until it expires, whether or not it was ever used here (the door calls it for the proof it sent to the address service).
+   * True when the proof can no longer open anything: burnt, or already invalid or expired. False when it could not be told (the setting is off,
+   * so the accepted bots are unknown, or the table is full): the caller must treat that as "still usable".
+   */
+  burnProof(proof: string): Promise<boolean>
 }
 
-interface CodeRecord extends PageGrant { proofHash: string }
-interface Binding { openingId: string; pageInstance: string; telegramUserId: string; botId: string; expiresAtMs: number }
+interface Binding { openingId: string; pageInstance: string; telegramUserId: string; botId: string; expiresAtMs: number; burnt: boolean }
+interface KeyRecord extends PageGrant { proofHash: string }
+interface Opening { openedAtMs: number; expiresAtMs: number; monoDeadline: number }
 
 export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): PhoneConnectAccess {
   const now = deps.now ?? Date.now
+  const mono = deps.monotonic ?? (() => performance.now())
   const audit = deps.audit ?? createPhoneConnectAudit({ now })
   const verify = deps.verifyProof ?? verifyTelegramProof
   const reader = deps.readSetting ?? readPhoneConnectFromConfig
-  const openings = new Map<string, { expiresAtMs: number }>()
-  const codes = new Map<string, CodeRecord>()
-  const keys = new Map<string, PageGrant>()
+  const openings = new Map<string, Opening>()
+  const closedIds = new Set<string>()
+  const keys = new Map<string, KeyRecord>()
   const bindings = new Map<string, Binding>()
 
   /** A reader that fails reads as "invalid", which closes every check. */
@@ -109,31 +123,36 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
     }
   }
 
-  function closeOpeningNow(openingId: string): void {
-    openings.delete(openingId)
-    for (const [h, c] of codes) if (c.openingId === openingId) codes.delete(h)
+  function closeOpeningNow(openingId: string, reason?: Refusal): boolean {
+    const had = openings.delete(openingId)
+    if (had) {
+      closedIds.add(openingId)
+      if (closedIds.size > MAX_CLOSED_IDS) closedIds.delete(closedIds.values().next().value as string)
+    }
     for (const [h, k] of keys) if (k.openingId === openingId) keys.delete(h)
-    // The proofs bound to it stay bound until they expire: a closed opening does not free its proof for another one.
+    if (had && reason !== undefined) audit.record({ action: "close", ok: true, reason })
+    return had
   }
 
+  const ended = (o: Opening, t: number): boolean => o.expiresAtMs <= t || mono() >= o.monoDeadline
+
   const sweep = (t: number): void => {
-    for (const [id, o] of openings) if (o.expiresAtMs <= t) closeOpeningNow(id)
-    for (const [h, c] of codes) if (c.expiresAtMs <= t) codes.delete(h)
+    for (const [id, o] of openings) if (ended(o, t)) closeOpeningNow(id, "expired")
     for (const [h, k] of keys) if (k.expiresAtMs <= t) keys.delete(h)
     for (const [h, b] of bindings) if (b.expiresAtMs <= t) bindings.delete(h)
   }
 
-  const liveOpening = (id: string, t: number): boolean => {
+  const liveOpening = (id: string, t: number): Opening | undefined => {
     const o = openings.get(id)
-    if (o === undefined) return false
-    if (o.expiresAtMs <= t) {
-      closeOpeningNow(id)
-      return false
+    if (o === undefined) return undefined
+    if (ended(o, t)) {
+      closeOpeningNow(id, "expired")
+      return undefined
     }
-    return true
+    return o
   }
 
-  function refuse(action: "exchange" | "redeem" | "check", reason: Refusal, ctx: { telegramUserId?: string; peer?: string }): { ok: false; reason: Refusal } {
+  function refuse(action: "exchange" | "check", reason: Refusal, ctx: { telegramUserId?: string; peer?: string }): { ok: false; reason: Refusal } {
     audit.record({ action, ok: false, reason, ...(ctx.telegramUserId ? { telegramUserId: ctx.telegramUserId } : {}), ...(ctx.peer ? { peer: ctx.peer } : {}) })
     return { ok: false, reason }
   }
@@ -145,13 +164,24 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
     return undefined
   }
 
+  const burn = (hash: string, b: Omit<Binding, "burnt">): boolean => {
+    const have = bindings.get(hash)
+    if (have !== undefined) {
+      have.burnt = true
+      return true
+    }
+    if (bindings.size >= MAX_BINDINGS) return false
+    bindings.set(hash, { ...b, burnt: true })
+    return true
+  }
+
   return {
     openOpening(openingId) {
       const t = now()
       sweep(t)
-      if (typeof openingId !== "string" || !OPENING_ID_RE.test(openingId) || openings.has(openingId) || openings.size >= MAX_OPENINGS) return { ok: false }
+      if (typeof openingId !== "string" || !OPENING_ID_RE.test(openingId) || openings.has(openingId) || closedIds.has(openingId) || openings.size >= MAX_OPENINGS) return { ok: false }
       const expiresAtMs = t + PAGE_KEY_TTL_MS
-      openings.set(openingId, { expiresAtMs })
+      openings.set(openingId, { openedAtMs: t, expiresAtMs, monoDeadline: mono() + PAGE_KEY_TTL_MS })
       return { ok: true, expiresAtMs }
     },
 
@@ -161,7 +191,7 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
     },
 
     openingLive(openingId) {
-      return liveOpening(openingId, now())
+      return liveOpening(openingId, now()) !== undefined
     },
 
     async exchange(input) {
@@ -171,7 +201,8 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
       sweep(t)
       if (s.state !== "on") return refuse("exchange", "switch_off", ctx)
       if (typeof input.pageInstance !== "string" || !PAGE_INSTANCE_RE.test(input.pageInstance)) return refuse("exchange", "bad_instance", ctx)
-      if (typeof input.openingId !== "string" || !liveOpening(input.openingId, t)) return refuse("exchange", "opening_closed", ctx)
+      const opening = typeof input.openingId === "string" ? liveOpening(input.openingId, t) : undefined
+      if (opening === undefined) return refuse("exchange", "opening_closed", ctx)
 
       let proof: TelegramProofResult
       try {
@@ -183,62 +214,35 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
       if (!proof.ok) return refuse("exchange", proof.error === "stale" ? "stale_proof" : proof.error === "future" ? "future_proof" : "bad_proof", ctx)
       ctx.telegramUserId = proof.userId
 
-      // The proof is signed, so its `chat_type` is the one Telegram stated. A group, channel or other context never opens the page: no button there.
-      const chatType = chatTypeOf(input.proof)
-      if (chatType !== undefined && !PRIVATE_CHAT_TYPES.has(chatType)) return refuse("exchange", "group_chat", ctx)
+      // The proof is signed, so its fields are the ones Telegram stated. Only a context that names no chat opens the page: no button in a group.
+      if (!privateContext(input.proof)) return refuse("exchange", "group_chat", ctx)
       if (!s.telegramIds.includes(proof.userId)) return refuse("exchange", "not_owner", ctx)
       if (!s.telegramBotIds.includes(proof.botId)) return refuse("exchange", "bad_proof", ctx)
+      // A proof made before this opening belongs to an earlier gesture, not to this one.
+      if (proof.authDate * 1000 < opening.openedAtMs - PROOF_BEFORE_OPENING_TOLERANCE_MS) return refuse("exchange", "proof_before_opening", ctx)
 
-      // One proof opens one logical page of one opening, and that page again; never another page, opening, bot or account.
+      // One proof opens one logical page of one opening, and that page again; never another page, opening, bot or account. A burnt one opens nothing.
       const bound = bindings.get(proof.proofHash)
       if (bound !== undefined) {
+        if (bound.burnt) return refuse("exchange", "revoked", ctx)
         if (bound.openingId !== input.openingId || bound.pageInstance !== input.pageInstance || bound.telegramUserId !== proof.userId || bound.botId !== proof.botId) {
           return refuse("exchange", "proof_bound_elsewhere", ctx)
         }
       } else {
         if (bindings.size >= MAX_BINDINGS) return refuse("exchange", "table_full", ctx)
-        bindings.set(proof.proofHash, { openingId: input.openingId, pageInstance: input.pageInstance, telegramUserId: proof.userId, botId: proof.botId, expiresAtMs: proof.expiresAtMs })
+        bindings.set(proof.proofHash, { openingId: input.openingId, pageInstance: input.pageInstance, telegramUserId: proof.userId, botId: proof.botId, expiresAtMs: proof.expiresAtMs, burnt: false })
       }
-      if (codes.size >= MAX_CODES) return refuse("exchange", "table_full", ctx)
-      const code = newSecret(CODE_PREFIX)
-      const opening = openings.get(input.openingId)!
-      const codeExpiresAtMs = Math.min(t + EXCHANGE_CODE_TTL_MS, proof.expiresAtMs, opening.expiresAtMs)
-      codes.set(sha256hex(code), {
-        openingId: input.openingId, telegramUserId: proof.userId, botId: proof.botId, pageInstance: input.pageInstance,
-        expiresAtMs: codeExpiresAtMs, proofHash: proof.proofHash,
-      })
-      audit.record({ action: "exchange", ok: true, telegramUserId: proof.userId, ...(input.peer ? { peer: input.peer } : {}) })
-      return { ok: true, code, codeExpiresAtMs }
-    },
-
-    async redeem(input) {
-      const ctx: { telegramUserId?: string; peer?: string } = { ...(input.peer ? { peer: input.peer } : {}) }
-      const s = await readSetting()
-      const t = now()
-      sweep(t)
-      // Single use: taken out whether or not it is then accepted.
-      const hash = typeof input.code === "string" && input.code.startsWith(CODE_PREFIX) ? sha256hex(input.code) : undefined
-      const rec = hash === undefined ? undefined : codes.get(hash)
-      if (hash !== undefined) codes.delete(hash)
-      if (rec === undefined || rec.expiresAtMs <= t) return refuse("redeem", "code_unknown_or_used_or_expired", ctx)
-      ctx.telegramUserId = rec.telegramUserId
-      const why = withdrawn(s, rec.telegramUserId, rec.botId)
-      if (why !== undefined) return refuse("redeem", why, ctx)
-      const opening = openings.get(rec.openingId)
-      if (opening === undefined || !liveOpening(rec.openingId, t)) return refuse("redeem", "opening_closed", ctx)
       // A page that reloads holds one key at a time: its earlier key dies.
-      for (const [h, k] of keys) if (k.openingId === rec.openingId && k.pageInstance === rec.pageInstance) keys.delete(h)
-      if (keys.size >= MAX_KEYS) return refuse("redeem", "table_full", ctx)
+      for (const [h, k] of keys) if (k.openingId === input.openingId && k.pageInstance === input.pageInstance) keys.delete(h)
+      if (keys.size >= MAX_KEYS) return refuse("exchange", "table_full", ctx)
       const key = newSecret(KEY_PREFIX)
-      const { proofHash: _proofHash, ...grant } = rec
-      const expiresAtMs = opening.expiresAtMs
-      keys.set(sha256hex(key), { ...grant, expiresAtMs })
-      audit.record({ action: "redeem", ok: true, telegramUserId: rec.telegramUserId, ...(input.peer ? { peer: input.peer } : {}) })
-      return { ok: true, key, expiresAtMs, openingId: rec.openingId, telegramUserId: rec.telegramUserId }
+      keys.set(sha256hex(key), { openingId: input.openingId, telegramUserId: proof.userId, botId: proof.botId, pageInstance: input.pageInstance, expiresAtMs: opening.expiresAtMs, proofHash: proof.proofHash })
+      audit.record({ action: "exchange", ok: true, telegramUserId: proof.userId, ...(input.peer ? { peer: input.peer } : {}) })
+      return { ok: true, key, expiresAtMs: opening.expiresAtMs, openingId: input.openingId, telegramUserId: proof.userId }
     },
 
-    async check(key, input = {}) {
-      const ctx: { telegramUserId?: string; peer?: string } = { ...(input.peer ? { peer: input.peer } : {}) }
+    async check(key, input) {
+      const ctx: { telegramUserId?: string; peer?: string } = { ...(input?.peer ? { peer: input.peer } : {}) }
       // The setting is read before the lookup and everything after is synchronous: no gap in which a withdrawal could be missed.
       const s = await readSetting()
       const t = now()
@@ -247,7 +251,7 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
       const rec = hash === undefined ? undefined : keys.get(hash)
       if (hash === undefined || rec === undefined || rec.expiresAtMs <= t) return refuse("check", "key_unknown_or_expired", ctx)
       ctx.telegramUserId = rec.telegramUserId
-      if (!liveOpening(rec.openingId, t) || (input.openingId !== undefined && input.openingId !== rec.openingId)) {
+      if (typeof input?.openingId !== "string" || input.openingId !== rec.openingId || liveOpening(rec.openingId, t) === undefined) {
         keys.delete(hash)
         return refuse("check", "opening_closed", ctx)
       }
@@ -256,30 +260,62 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
         keys.delete(hash)
         return refuse("check", why, ctx)
       }
-      return { ok: true, ...rec }
+      const { proofHash: _proofHash, ...grant } = rec
+      return { ok: true, ...grant }
     },
 
     revokeKey(key) {
-      if (typeof key === "string") keys.delete(sha256hex(key))
-      audit.record({ action: "revoke", ok: true })
+      const hash = typeof key === "string" ? sha256hex(key) : undefined
+      const rec = hash === undefined ? undefined : keys.get(hash)
+      if (hash !== undefined) keys.delete(hash)
+      // The binding lives as long as the proof does: burning it keeps that proof dead until it expires.
+      const binding = rec === undefined ? undefined : bindings.get(rec.proofHash)
+      if (binding !== undefined) binding.burnt = true
+      audit.record({ action: "revoke", ok: true, ...(rec ? { telegramUserId: rec.telegramUserId } : {}) })
     },
 
     revokeAccount(telegramUserId) {
-      for (const [h, c] of codes) if (c.telegramUserId === telegramUserId) codes.delete(h)
       for (const [h, k] of keys) if (k.telegramUserId === telegramUserId) keys.delete(h)
+      for (const b of bindings.values()) if (b.telegramUserId === telegramUserId) b.burnt = true
       audit.record({ action: "revoke", ok: true, ...(/^\d{1,20}$/.test(telegramUserId) ? { telegramUserId } : {}) })
     },
 
     revokeAll() {
-      codes.clear()
       keys.clear()
-      openings.clear()
+      for (const b of bindings.values()) b.burnt = true
+      for (const id of [...openings.keys()]) closeOpeningNow(id)
       audit.record({ action: "revoke", ok: true })
+    },
+
+    async burnProof(proof) {
+      const s = await readSetting()
+      if (s.state !== "on") return false
+      const t = now()
+      sweep(t)
+      const check = (nowMs: number): TelegramProofResult | undefined => {
+        try {
+          return verify(proof, { botIds: s.telegramBotIds, nowMs, ...(deps.telegramPublicKey ? { publicKey: deps.telegramPublicKey } : {}) })
+        } catch {
+          return undefined
+        }
+      }
+      let r = check(t)
+      // A proof dated a little ahead of the host's clock is not usable yet but will be: it is burnt too.
+      if (r !== undefined && !r.ok && r.error === "future") r = check(t + 2 * 60_000)
+      if (r === undefined) return false
+      // Invalid, forged or expired: it opens nothing, now or later.
+      if (!r.ok) return r.error !== "future"
+      const done = burn(r.proofHash, { openingId: "", pageInstance: "", telegramUserId: r.userId, botId: r.botId, expiresAtMs: r.expiresAtMs })
+      audit.record({ action: "revoke", ok: done, telegramUserId: r.userId, ...(done ? {} : { reason: "table_full" as const }) })
+      return done
     },
   }
 }
 
-/** The signed `chat_type` of a proof that already verified, or undefined when it carries none. */
-function chatTypeOf(initData: string): string | undefined {
-  return new URLSearchParams(initData).get("chat_type") ?? undefined
+/** True when the signed proof names no chat: no `chat`, no `receiver`, and a `chat_type` (if any) that is private. */
+function privateContext(initData: string): boolean {
+  const params = new URLSearchParams(initData)
+  if (params.has("chat") || params.has("receiver")) return false
+  const chatType = params.get("chat_type")
+  return chatType === null || PRIVATE_CHAT_TYPES.has(chatType)
 }

@@ -218,7 +218,8 @@ Usage:
                           — scan this host for credentials you can import
   agentproto auth phone-connect <allow|revoke|status> …
                           — who may open the phone connection page (local
-                            administration; config_set cannot write it)
+                            administration; neither config_set nor a
+                            dedicated agent tool writes it)
                           allow --telegram-id <digits> --bot-id <digits>
                           revoke (--telegram-id <digits> | --all)
                           status [--json]

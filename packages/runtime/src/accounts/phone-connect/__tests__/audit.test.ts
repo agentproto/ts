@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -45,6 +45,38 @@ describe("phone connection audit lines", () => {
   })
 })
 
+describe("the audit file", () => {
+  it("is kept to a maximum size (set aside once, then a new file), tightened when an older one was wider, and never follows a link or waits on a pipe", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pc-audit-"))
+    dirs.push(dir)
+    const path = join(dir, "audit.log")
+    writeFileSync(path, "old line\n", { mode: 0o666 })
+    chmodSync(path, 0o666)
+    const sink = fileAuditSink(path, { maxBytes: 200 })
+    sink("first")
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+    for (let i = 0; i < 30; i++) sink(`line ${i} ${"x".repeat(20)}`)
+    expect(statSync(path).size).toBeLessThanOrEqual(200)
+    expect(readdirSync(dir).sort()).toEqual(["audit.log", "audit.log.1"])
+    expect(statSync(`${path}.1`).size).toBeLessThanOrEqual(200)
+    // A link in its place is not followed.
+    const target = join(dir, "target")
+    writeFileSync(target, "untouched")
+    const linked = join(dir, "linked.log")
+    symlinkSync(target, linked)
+    expect(() => fileAuditSink(linked)("x")).toThrow()
+    expect(readFileSync(target, "utf8")).toBe("untouched")
+  })
+
+  it("an opening that ends at 30 minutes is recorded as closed", async () => {
+    const rig = newRig()
+    rig.access.openOpening("op-1")
+    rig.clock.now = NOW + 31 * 60_000
+    expect(rig.access.openingLive("op-1")).toBe(false)
+    expect(rig.lines.map(l => JSON.parse(l))).toContainEqual({ action: "close", ok: true, reason: "expired" })
+  })
+})
+
 describe("no content in any file, log or result: planted values are never found", () => {
   it("after a success, a refusal and a crash", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pc-audit-"))
@@ -68,10 +100,7 @@ describe("no content in any file, log or result: planted values are never found"
     const ex = await rig.access.exchange({ openingId: "op-1", pageInstance: page(1), proof: good, peer: "203.0.113.7" })
     record(ex)
     if (!ex.ok) throw new Error("exchange")
-    const rd = await rig.access.redeem({ code: ex.code, peer: "203.0.113.7" })
-    record(rd)
-    if (!rd.ok) throw new Error("redeem")
-    record(await rig.access.check(rd.key, { peer: "203.0.113.7" }))
+    record(await rig.access.check(ex.key, { openingId: "op-1", peer: "203.0.113.7" }))
 
     // Refusals: another person, another bot, a stale proof, a group, a replay, an old key.
     const other = rig.proof({ userId: 43, extra: { start_param: PLANTED_START } })
@@ -81,7 +110,7 @@ describe("no content in any file, log or result: planted values are never found"
     record(await rig.access.exchange({ openingId: "op-1", pageInstance: page(2), proof: rig.proof({ extra: { chat_type: "group" } }) }))
     record(await rig.access.exchange({ openingId: "op-1", pageInstance: page(3), proof: good }))
     rig.access.closeOpening("op-1")
-    record(await rig.access.check(rd.key))
+    record(await rig.access.check(ex.key, { openingId: "op-1" }))
 
     // A crash: the verifier throws an error that names the proof and a link.
     const crashing = createPhoneConnectAccess({
@@ -96,12 +125,12 @@ describe("no content in any file, log or result: planted values are never found"
     record(crash)
 
     const needles = [
-      good, other, new URLSearchParams(good).get("signature")!, new URLSearchParams(good).get("hash")!, ex.code, rd.key,
+      good, other, new URLSearchParams(good).get("signature")!, new URLSearchParams(good).get("hash")!, ex.key,
       PLANTED_START, PLANTED_ERROR, "PLANTEDCHALLENGE", "claude.ai/oauth",
     ]
-    const haystacks = [...readAllFiles(dir), ...errors, ...rig.lines, ...results.map(r => r.replace(ex.code, "").replace(rd.key, ""))]
+    const haystacks = [...readAllFiles(dir), ...errors, ...rig.lines, ...results.map(r => r.replace(ex.key, ""))]
     expect(readdirSync(dir)).toEqual(["audit.log"])
-    // The code and the key are handed to the caller by design: they are searched for in the files and the logs, not in the results that carry them.
+    // The key is handed to the caller by design: 
     expect(plantedValuesIn([...readAllFiles(dir), ...errors, ...rig.lines], needles)).toEqual([])
     expect(plantedValuesIn(haystacks, needles)).toEqual([])
     expect(BOT).toBeTruthy()
