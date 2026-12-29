@@ -148,6 +148,8 @@ describe("scaffoldApp", () => {
     expect(outcome.result.id).toBe("@acme/widgets")
     expect(outcome.result.name).toBe("Widgets Console")
 
+    const mocks = await readFile(join(target, "ui", "src", "standalone-tools.ts"), "utf8")
+    for (const tool of ["app_run", "agent_output", "app_status"]) expect(mocks).toContain(`${tool}:`)
     const appMd = await readFile(join(target, ".agentproto", "APP.md"), "utf8")
     expect(appMd).toContain("id: '@acme/widgets'")
     expect(appMd).toContain("name: Widgets Console")
@@ -413,7 +415,7 @@ describe("the scaffolded app on a machine with only a ChatGPT or Claude login", 
     const target = join(root, "app")
     expect((await scaffoldApp({ targetDir: target, id: "my-app" })).ok).toBe(true)
     const dashboard = await readFile(join(target, "ui", "src", "routes", "dashboard.tsx"), "utf8")
-    expect(dashboard).toContain('useMcpToolMutation<unknown, Record<string, unknown>>("app_run")')
+    expect(dashboard).toContain('useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")')
     expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt })')
     expect(dashboard).toContain('"agent_output"')
     // app_status takes an appRunId (never an appId); the app id goes to app_run only.

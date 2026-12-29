@@ -15,40 +15,29 @@ interface AgentOutput {
   lines?: string[]
 }
 
-/** A tool answer is either the data itself or an MCP result whose first text part holds it as JSON. */
-function unwrap<T>(answer: unknown): T | undefined {
-  const text = (answer as { content?: { text?: unknown }[] } | undefined)?.content?.[0]?.text
-  if (typeof text !== "string") return answer as T | undefined
-  try {
-    return JSON.parse(text) as T
-  } catch {
-    return undefined
-  }
-}
-
 export function DashboardRoute() {
   const connection = useMcpConnection()
   const [prompt, setPrompt] = useState("Say hello in one short sentence.")
 
   // The agent is whichever coding agent is installed and signed in on this
   // machine (see `model: auto` in its AGENT.md): no model or key to set here.
-  const run = useMcpToolMutation<unknown, Record<string, unknown>>("app_run")
-  const started = unwrap<AppRunResult>(run.data)
+  const run = useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")
+  const started = run.data
   const sessionId = started?.sessions?.[0]?.sessionId
   // `app_status` says when the work is over; both polls stop then.
-  const runStatus = useMcpTool<unknown>(
+  const runStatus = useMcpTool<RunStatus>(
     "app_status",
     { appRunId: started?.appRunId },
     { enabled: started?.appRunId !== undefined, refetchInterval: 2000 },
   )
-  const state = unwrap<RunStatus>(runStatus.data)?.sessions?.[0]?.activity?.state
+  const state = runStatus.data?.sessions?.[0]?.activity?.state
   const finished = state === "succeeded" || state === "error"
-  const reply = useMcpTool<unknown>(
+  const reply = useMcpTool<AgentOutput>(
     "agent_output",
     { sessionId, lastN: 200, clean: true },
     { enabled: sessionId !== undefined, refetchInterval: finished ? undefined : 2000 },
   )
-  const lines = unwrap<AgentOutput>(reply.data)?.lines ?? []
+  const lines = reply.data?.lines ?? []
 
   return (
     <section>

@@ -8,9 +8,15 @@
 import type { StandaloneToolHandler } from "@agentproto/sdk/client"
 
 export const standaloneTools: Readonly<Record<string, StandaloneToolHandler>> = {
+  app_run: () => ({
+    appRunId: "standalone-run",
+    sessions: [{ sessionId: "standalone-session" }],
+  }),
+  agent_output: () => ({
+    lines: ["(standalone mock) start the daemon and open this app from it to get a real reply"],
+  }),
   app_status: () => ({
-    running: true,
-    appId: "__APP_ID__",
+    sessions: [{ activity: { state: "succeeded" } }],
   }),
   app_data_list: (args) => ({
     items: [

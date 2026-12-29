@@ -44,7 +44,7 @@ steps use the \`agentproto\` command; if you do not have it yet:
 /** True when `pnpm` is a command on this machine's PATH. */
 function pnpmOnPath(env: NodeJS.ProcessEnv = process.env): boolean {
   const names = process.platform === "win32" ? ["pnpm.cmd", "pnpm.exe", "pnpm"] : ["pnpm"]
-  return (env["PATH"] ?? "").split(delimiter).some((dir) => dir !== "" && names.some((n) => existsSync(join(dir, n))))
+  return (env["PATH"] ?? env["Path"] ?? "").split(delimiter).some((dir) => dir !== "" && names.some((n) => existsSync(join(dir, n))))
 }
 
 /**
