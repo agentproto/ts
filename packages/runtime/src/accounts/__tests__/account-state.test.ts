@@ -189,6 +189,39 @@ describe("account states", () => {
     expect(sent).toHaveLength(1)
   })
 
+  it("a profile that first appears already spent or logged out is announced once, from unknown", async () => {
+    login = { state: "expired", expiresAt: null, parent: { source: "codex", loggedIn: false } }
+    profiles = [profile("a"), profile("b")]
+    await later(10 * MIN)
+    expect(sent).toEqual([
+      expect.objectContaining({ profileRef: "a", previous: "ok", status: "login_required" }),
+      expect.objectContaining({ profileRef: "b", previous: "unknown", status: "login_required", loginProblem: "missing" }),
+    ])
+    await later(60 * MIN)
+    expect(sent).toHaveLength(2)
+  })
+
+  it("a profile that first appears spent is announced once, and its return is announced too", async () => {
+    const until = new Date(T0 + 40 * MIN).toISOString()
+    spent = [{ profileRef: "b", state: "exhausted", until, untilBasis: "observed", reason: "limit", since: until, strikes: 1, remainingMs: 1 }]
+    profiles = [profile("a"), profile("b")]
+    await later(10 * MIN)
+    expect(sent).toEqual([expect.objectContaining({ profileRef: "b", previous: "unknown", status: "exhausted" })])
+    spent = []
+    await later(40 * MIN)
+    expect(sent.map(e => (e as { status?: string }).status)).toEqual(["exhausted", "ok"])
+  })
+
+  it("a restart announces nothing for a profile that is already in a bad state", async () => {
+    states.dispose()
+    sent = []
+    login = { state: "expired", expiresAt: null, parent: { source: "codex", loggedIn: false } }
+    states = start()
+    await later(10 * MIN)
+    await later(60 * MIN)
+    expect(sent).toEqual([])
+  })
+
   it("a proof is worth what it was given for: another login, or one that cannot be read, is unknown again", async () => {
     login = { state: "unknown", expiresAt: null }
     expect(await status()).toMatchObject({ status: "unknown" })

@@ -544,3 +544,89 @@ describe("environment", () => {
     expect(isHeadlessHost({ platform: "win32", env: {} })).toBe(false)
   })
 })
+
+describe("a network failure under a waiting code", () => {
+  const netPlan = () =>
+    plan({ readFailure: o => (o.includes("net down") ? { code: "network", message: "no network" } : undefined) })
+  const withNetPlan = (retryDelayMs = 1, now?: () => number) => {
+    unregisterReauthAdapter("codex")
+    registerReauthAdapter(adapter({ headless: () => netPlan() }))
+    return new LoginOperations({
+      retryDelayMs,
+      ...(now ? { now } : {}),
+      spawn: () => {
+        const c = new FakeChild()
+        children.push(c)
+        return c
+      },
+    })
+  }
+  const code = (c: FakeChild, n: string) => c.print(`go to https://login.example.test code ${n}\n`)
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+  it("starts the program again and shows the new code, instead of failing", async () => {
+    ops = withNetPlan()
+    const { id } = await ops.start("codex")
+    code(children[0]!, "OLD-CODE1")
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await settle()
+    expect(ops.get(id)).toMatchObject({ state: "starting" })
+    expect(ops.get(id).prompt).toBeUndefined()
+    await sleep(20)
+    expect(children).toHaveLength(2)
+    code(children[1]!, "NEW-CODE2")
+    expect(ops.get(id)).toMatchObject({ state: "waiting", prompt: { userCode: "NEW-CODE2" } })
+    parent = { loggedIn: true, id: "acct_1", fingerprint: "digest" }
+    children[1]!.end({ exitCode: 0 })
+    await settle()
+    expect(ops.get(id).state).toBe("succeeded")
+  })
+
+  it("keeps trying through repeated failures while time remains", async () => {
+    ops = withNetPlan()
+    const { id } = await ops.start("codex")
+    for (let i = 0; i < 3; i++) {
+      children[i]!.print("net down")
+      children[i]!.end({ exitCode: 1 })
+      await sleep(20)
+      expect(children).toHaveLength(i + 2)
+    }
+    expect(ops.get(id).state).toBe("starting")
+  })
+
+  it("fails with the network error once its own time is up", async () => {
+    let t = 1_000_000
+    ops = withNetPlan(1, () => t)
+    const { id } = await ops.start("codex")
+    t += LIFETIME + 20_000
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await settle()
+    expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "network" } })
+    expect(children).toHaveLength(1)
+  })
+
+  it("does not retry a real refusal", async () => {
+    ops = withNetPlan()
+    const { id } = await ops.start("codex")
+    children[0]!.print("error 404")
+    children[0]!.end({ exitCode: 1 })
+    await settle()
+    expect(ops.get(id).state).toBe("failed")
+    await sleep(20)
+    expect(children).toHaveLength(1)
+  })
+
+  it("can be cancelled while it waits to try again, and frees its place", async () => {
+    ops = withNetPlan(50)
+    const { id } = await ops.start("codex")
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await settle()
+    expect(ops.cancel(id).state).toBe("cancelled")
+    await sleep(100)
+    expect(children).toHaveLength(1)
+    await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
+  })
+})
