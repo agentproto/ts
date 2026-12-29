@@ -353,9 +353,12 @@ interface PendingRequest {
   path: string
   responseBytes: number
   mcpTool?: string
+  registeredMcpTool?: string
 }
 
 export interface RequestTimingOptions {
+  /** Log every completed request over one second, even with sampling off. */
+  slowRequests?: boolean
   env?: Record<string, string | undefined>
   log?: (line: string) => void
   random?: RandomSource
@@ -374,7 +377,7 @@ export interface RequestTiming {
    * already buffered it) so a `tools/call` can be named `mcp:<tool>`.
    * Never reads the request stream.
    */
-  noteParsedBody(req: IncomingMessage, body: unknown): void
+  noteParsedBody(req: IncomingMessage, body: unknown, isRegistered?: (name: string) => boolean): void
   close(): void
 }
 
@@ -403,33 +406,45 @@ function trackResponseBytes(res: ServerResponse, add: (bytes: number) => void): 
 
 export function createRequestTiming(options: RequestTimingOptions = {}): RequestTiming {
   const config = readRequestTimingConfig(options.env ?? process.env)
-  if (!config.enabled || config.sampleRate <= 0) {
+  const detailed = config.enabled && config.sampleRate > 0
+  if (!detailed && !options.slowRequests) {
     return { start: () => undefined, noteParsedBody: () => {}, close: () => {} }
   }
 
   const log = options.log ?? ((line: string) => console.error(line))
   const nowMs = options.nowMs ?? (() => performance.now())
   const sampler = createRequestTimingSampler(config.sampleRate, options.random ?? Math.random)
-  const delayReader = options.eventLoopDelayReader ?? createEventLoopDelayReader()
+  const delayReader = detailed ? options.eventLoopDelayReader ?? createEventLoopDelayReader() : undefined
   const pending = new WeakMap<IncomingMessage, PendingRequest>()
   let closed = false
 
   return {
     start(req, res) {
-      if (closed || !sampler.sample()) return undefined
+      if (closed) return undefined
+      const sampled = detailed && sampler.sample()
+      if (!sampled && !options.slowRequests) return undefined
       const entry: PendingRequest = {
         startedAt: nowMs(),
         path: req.url ?? "/",
         responseBytes: 0,
       }
       pending.set(req, entry)
-      trackResponseBytes(res, bytes => {
+      if (sampled) trackResponseBytes(res, bytes => {
         entry.responseBytes += bytes
       })
       return () => {
         const current = pending.get(req)
         if (!current) return
         pending.delete(req)
+        const durationMs = nowMs() - current.startedAt
+        if (options.slowRequests && durationMs > 1000) {
+          const route = current.registeredMcpTool
+            ? `mcp:${current.registeredMcpTool}`
+            : routeTemplate(current.path)
+          log(`[slow-request] route=${route} duration_ms=${formatMs(durationMs)}`)
+          return
+        }
+        if (!sampled || !delayReader) return
         const delay = delayReader.read()
         const route = current.mcpTool ? `mcp:${current.mcpTool}` : current.path
         log(
@@ -437,7 +452,7 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
             method: req.method ?? "GET",
             route,
             status: res.statusCode,
-            durationMs: nowMs() - current.startedAt,
+            durationMs,
             responseBytes: current.responseBytes,
             loopP50Ms: delay.p50Ms,
             loopMaxMs: delay.maxMs,
@@ -445,7 +460,7 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
         )
       }
     },
-    noteParsedBody(req, body) {
+    noteParsedBody(req, body, isRegistered) {
       const entry = pending.get(req)
       if (!entry) return
       if (body === null || typeof body !== "object" || Array.isArray(body)) return
@@ -456,13 +471,16 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
       const name = (params as Record<string, unknown>).name
       if (typeof name === "string") {
         const trimmed = name.trim()
-        if (trimmed !== "") entry.mcpTool = sanitizeToken(trimmed, 80)
+        if (trimmed !== "") {
+          entry.mcpTool = sanitizeToken(trimmed, 80)
+          if (isRegistered?.(name)) entry.registeredMcpTool = entry.mcpTool
+        }
       }
     },
     close() {
       if (closed) return
       closed = true
-      delayReader.close()
+      delayReader?.close()
     },
   }
 }

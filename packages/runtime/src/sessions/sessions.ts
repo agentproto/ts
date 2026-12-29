@@ -7421,6 +7421,7 @@ export function createSessionsRegistry(opts?: {
   }
 
   const registry: SessionsRegistry = {
+    coldHistorySize: () => history.size,
     bootId,
     transcriptBaseDir,
     flushSessionIndexes() {

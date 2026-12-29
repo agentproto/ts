@@ -24,7 +24,7 @@ import { agentprotoHome } from "./agentproto-home.js"
 import { mkdirSync, readFileSync } from "node:fs"
 import { freemem } from "node:os"
 import { join } from "node:path"
-import { constants as perfConstants, PerformanceObserver } from "node:perf_hooks"
+import { constants as perfConstants, monitorEventLoopDelay, PerformanceObserver } from "node:perf_hooks"
 import { writeHeapSnapshot } from "node:v8"
 
 /** Default cadence of the `[heap]` log line. */
@@ -53,6 +53,7 @@ export interface HeapReport {
    *  when. Absent until the first major GC of this process. */
   afterMajorGc?: { heapUsed: number; at: string }
   majorGcs: number
+  eventLoopDelayMaxMs?: number
   /** `process.getActiveResourcesInfo()` grouped by type (Timeout, TCPWRAP,
    *  FSReqCallback, ...): a timer or socket that leaks shows up here. */
   handles: Record<string, number>
@@ -116,6 +117,7 @@ export function formatHeapLine(r: HeapReport): string {
     `afterMajorGc=${r.afterMajorGc ? `${mb(r.afterMajorGc.heapUsed)}@${r.afterMajorGc.at}` : "none"}`,
     `majorGcs=${r.majorGcs}`,
   ]
+  if (r.eventLoopDelayMaxMs !== undefined) parts.push(`eventLoopDelayMaxMs=${r.eventLoopDelayMaxMs.toFixed(1)}`)
   const handles = Object.entries(r.handles)
     .sort((a, b) => b[1] - a[1])
     .map(([k, v]) => `${k}:${v}`)
@@ -147,6 +149,10 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
     afterMajorGc = { heapUsed: memoryUsage().heapUsed, at: now().toISOString() }
   })
 
+  const intervalMs = opts.intervalMs ?? DEFAULT_HEAP_LOG_INTERVAL_MS
+  const delay = intervalMs > 0 ? monitorEventLoopDelay({ resolution: 10 }) : undefined
+  delay?.enable()
+
   const report = (): HeapReport => {
     const structures: HeapReport["structures"] = {}
     for (const [name, probe] of Object.entries(probes)) {
@@ -161,17 +167,18 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
       memory: memoryUsage(),
       ...(afterMajorGc ? { afterMajorGc: { ...afterMajorGc } } : {}),
       majorGcs,
+      ...(delay ? { eventLoopDelayMaxMs: delay.max / 1e6 } : {}),
       handles: groupHandles(activeResources()),
       structures,
     }
   }
 
-  const intervalMs = opts.intervalMs ?? DEFAULT_HEAP_LOG_INTERVAL_MS
   let timer: ReturnType<typeof setInterval> | undefined
   if (intervalMs > 0) {
     timer = setInterval(() => {
       try {
         log(formatHeapLine(report()))
+        delay?.reset()
       } catch (err) {
         log(`[heap] report failed: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -184,6 +191,7 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
     stop() {
       if (timer) clearInterval(timer)
       timer = undefined
+      delay?.disable()
       unobserve()
     },
   }

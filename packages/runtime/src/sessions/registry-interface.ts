@@ -75,6 +75,8 @@ import type { WorktreeProvisionProgress } from "../git/isolation.js"
 import type { CompactTerminalRowsResult } from "./registry-compaction/terminal-rows.js"
 
 export interface SessionsRegistry {
+  /** Number of session descriptors retained in the in-memory cold tier. */
+  coldHistorySize?(): number
   spawn(input: SpawnSessionInput): SessionDescriptor
   /** Adopt a ChildProcess that was spawned outside the registry —
    *  e.g. by the tunnel server when the host dispatches a spawn

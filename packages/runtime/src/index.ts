@@ -1312,6 +1312,9 @@ export {
   enrichWithRemainingQuota,
   enrichRollupWithProviderQuota,
 } from "./accounts/usage-rollup-service.js"
+import { coldSessionCacheSize } from "./sessions/cold-list.js"
+import { usageJournalReadCacheStats } from "./accounts/usage-journal-read.js"
+import { usageSnapshotCacheStats } from "./accounts/usage-snapshot-log.js"
 export { readUsageSnapshots } from "./accounts/usage-snapshot-log.js"
 export { readUsageGenerations } from "./accounts/usage-generation-log.js"
 export { importUsageJournal, type UsageImportOptions, type UsageImportResult } from "./accounts/usage-import.js"
@@ -6038,6 +6041,9 @@ export async function createGateway(
       },
       policies: () => ({ total: supervisor.list().length }),
       workflowRuns: () => ({ total: workflowRunner?.list().length ?? 0 }),
+      coldSessions: () => ({ historyRows: sessions.coldHistorySize?.() ?? 0, cachedRows: coldSessionCacheSize() }),
+      usageJournalCache: usageJournalReadCacheStats,
+      usageSnapshotCache: usageSnapshotCacheStats,
       eventsIndexCache: () => ({ entries: eventsIndexCacheSize() }),
       ...(opts.hostRegistry?.memoryStats ? { hosts: () => opts.hostRegistry!.memoryStats!() } : {}),
       ...(opts.pairingRegistry?.memoryStats ? { pairing: () => opts.pairingRegistry!.memoryStats!() } : {}),

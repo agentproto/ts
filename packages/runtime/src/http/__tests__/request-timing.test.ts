@@ -387,3 +387,29 @@ describe("routeTemplate of the owner opening", () => {
     expect(routeTemplate("/apps/@acme/notes/open/telegram/key")).toBe("/apps/:id/:id/open/:id/key")
   })
 })
+
+describe("slow request logging", () => {
+  it.each([
+    { ms: 1000, registered: false, expected: [] },
+    { ms: 1001, registered: false, expected: ["[slow-request] route=/mcp/:id duration_ms=1001.0"] },
+    { ms: 1001, registered: true, expected: ["[slow-request] route=mcp:usage_rollup duration_ms=1001.0"] },
+  ])("logs only the safe route and duration for $ms ms (registered=$registered)", async ({ ms, registered, expected }) => {
+    let now = 0
+    const { lines } = await withTimingServer(
+      { env: {}, nowMs: () => now, slowRequests: true },
+      (req, res, timing) => {
+        timing.noteParsedBody(req, {
+          method: "tools/call",
+          params: { name: registered ? "usage_rollup" : "private-token", arguments: { secret: "private" } },
+        }, name => name === "usage_rollup")
+        now = ms
+        res.end("private response")
+      },
+      async base => {
+        const response = await fetch(`${base}/mcp/private-path?token=private-query`)
+        await response.text()
+      },
+    )
+    expect(lines).toEqual(expected)
+  })
+})

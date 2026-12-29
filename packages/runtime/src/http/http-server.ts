@@ -482,7 +482,7 @@ export async function startHttpServer(
 ): Promise<RuntimeHttpServerHandle> {
   const launcher = await prepareOwnerLauncher(opts, req => isLoopback(req) && validateHost(req))
   const startedAt = opts.meta.startedAt ?? Date.now()
-  const requestTiming = createRequestTiming()
+  const requestTiming = createRequestTiming({ slowRequests: true })
   const instanceId = loadInstanceId()
   const mcpSandbox = createMcpAppSandbox(opts.mcpAppSandbox, {
     port: opts.port,
@@ -1149,6 +1149,11 @@ export async function startHttpServer(
           innerOnMessage?.(message, extra)
         }
       }
+      const observedOnMessage = transport.onmessage
+      transport.onmessage = (message, extra) => {
+        requestTiming.noteParsedBody(req, message, name => isToolRegistered(server, name) === true)
+        observedOnMessage?.(message, extra)
+      }
       await (parsedBody !== undefined
         ? transport.handleRequest(req, res, parsedBody)
         : transport.handleRequest(req, res))
@@ -1601,6 +1606,9 @@ export async function startHttpServer(
             const server = await buildServer()
             await opts.mcpModern?.decorateServer?.(server, callerSessionId !== undefined ? { callerSessionId } : {})
             return server
+          },
+          onMcpRequest: (message, server) => {
+            requestTiming.noteParsedBody(req, message, name => isToolRegistered(server, name) === true)
           },
           protocolVersions: [MODERN_PROTOCOL_VERSION],
           advertisedVersions: GATEWAY_ADVERTISED_VERSIONS,
@@ -8884,6 +8892,7 @@ import { prepareOwnerLauncher } from "./routes/owner-launcher.js"
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
+import { isToolRegistered } from "../tools/guarded-call/in-process-tools.js"
 import { createRequestTiming, emitForwardedRequestDiagnostic } from "./request-timing.js"
 import { isJsonContentType } from "./content-type.js"
 import { handleSudoHttp } from "../sudo/http.js"

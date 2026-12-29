@@ -104,6 +104,13 @@ export interface UsageJournalRead {
   unreadable: number
 }
 
+export function usageJournalReadCacheStats(): { entries: number; records: number } {
+  let records = 0
+  for (const entry of fileCache.values()) records += entry.records.length
+  return { entries: fileCache.size, records }
+}
+
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
