@@ -212,11 +212,18 @@ export async function writeBucketSnapshot(
   slug: string,
   snapshot: BucketSnapshot,
 ): Promise<void> {
+  await writeBucketText(root, slug, serialize(snapshot))
+}
+
+/** {@link writeBucketSnapshot} for text that is already the serialized
+ *  snapshot (`serialize`'s exact bytes): same tmp + rename. */
+export async function writeBucketText(root: string, slug: string, text: string | Buffer): Promise<void> {
   const dir = bucketDir(root, slug)
   await fsp.mkdir(dir, { recursive: true })
   const target = bucketSessionsFile(root, slug)
   const tmp = tmpPathFor(target)
-  await fsp.writeFile(tmp, serialize(snapshot), "utf8")
+  if (typeof text === "string") await fsp.writeFile(tmp, text, "utf8")
+  else await fsp.writeFile(tmp, text)
   await fsp.rename(tmp, target)
 }
 

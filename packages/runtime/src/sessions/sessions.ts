@@ -145,6 +145,7 @@ import {
 import { markSessionTraced } from "./trace-metadata.js"
 import { artifactMarkerLines, formatToolCall, formatToolResult } from "../tools/tool-presenter.js"
 import { createTranscriptWriter, sessionEventsPath } from "../transcripts/transcript-writer.js"
+import { createBucketWriter } from "./bucket-writer.js"
 import { createColdHistory, historyLineageIds, readHistorySnapshot } from "./history-snapshot.js"
 import { stampOperator } from "./operator-stamp.js"; import { inheritedAtSpawn, unionGrants } from "./inherited-refusals.js"
 import { compactTerminalRows, finalOutputTail, persistedDescriptor, TERMINAL_ROW_SWEEP_MS } from "./registry-compaction/terminal-rows.js"
@@ -183,7 +184,6 @@ import {
   readBucketRows,
   readRegisteredSlugs,
   resolveBucketSlug,
-  writeBucketSnapshot,
   writeBucketSnapshotSync,
 } from "../workspace-buckets.js"
 import {
@@ -3063,6 +3063,9 @@ export function createSessionsRegistry(opts?: {
           heldIdsByBucket.get(slug) ?? EMPTY_ID_SET,
         )
 
+  // Unchanged registry files are not rewritten; see `bucket-writer.ts`.
+  const bucketWriter = createBucketWriter()
+  const isHistoryRow = (row: unknown): boolean => history.get((row as SessionDescriptor).id) === row
   const persistOnce = async (): Promise<void> => {
     try {
       // The sync flush in `shutdownImpl` is the FINAL word on disk. Any
@@ -3078,10 +3081,7 @@ export function createSessionsRegistry(opts?: {
       if (partitioned) {
         for (const [slug, rows] of groupRowsByBucket()) {
           if (shutdownDone) return
-          await writeBucketSnapshot(bucketsRoot, slug, {
-            savedAt,
-            sessions: rowsToWrite(slug, rows),
-          })
+          await bucketWriter.write(bucketsRoot, slug, savedAt, rowsToWrite(slug, rows), isHistoryRow)
         }
         return
       }
