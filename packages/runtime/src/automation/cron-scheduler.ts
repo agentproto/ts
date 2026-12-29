@@ -68,6 +68,8 @@ import { createPromptSessionTarget } from "../cron/prompt-session-target.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
 import { isCronCreator, type CronCreator } from "./cron-creator.js"
+import { resolveCronCommandCwd } from "./cron-cwd.js"
+import { ledgerPath, loadRuns, MAX_RUNS_PER_JOB, saveRuns } from "./cron-run-record.js"
 import { createCronRetryRunner, normalizeCronRetry, retryOf, type CronRetry } from "./cron-retry.js"
 import { createCronNotices, normalizeCronNotifyTo } from "./cron-notice.js"
 import { createSessionMessage } from "../messaging/session-message.js"
@@ -96,6 +98,7 @@ import {
   type CronNotify,
   type CronRun,
   type CronRunOutcome,
+  type CronRunTrigger,
   type CronRunsPage,
   type CronTurnObservation,
 } from "./cron-action.js"
@@ -403,43 +406,6 @@ const DEFAULT_PERSIST_PATH = (): string =>
 
 const TICK_INTERVAL_MS = 20_000
 
-const MAX_RUNS_PER_JOB = 50
-
-function ledgerPath(persistPath: string): string {
-  return `${persistPath}.runs.json`
-}
-
-function loadRuns(path: string): Map<string, CronRun[]> {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"))
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return new Map()
-    const runs = new Map<string, CronRun[]>()
-    for (const [jobId, value] of Object.entries(parsed)) {
-      if (Array.isArray(value)) {
-        runs.set(jobId, value.filter((run): run is CronRun =>
-          run && typeof run.runId === "string" && run.jobId === jobId &&
-          typeof run.startedAt === "string" && typeof run.endedAt === "string" &&
-          typeof run.ok === "boolean" && typeof run.result === "string",
-        ).slice(-MAX_RUNS_PER_JOB))
-      }
-    }
-    return runs
-  } catch {
-    return new Map()
-  }
-}
-
-function saveRuns(runs: Map<string, CronRun[]>, path: string): void {
-  try {
-    mkdirSync(dirname(path), { recursive: true })
-    const tmp = `${path}.tmp.${process.pid}`
-    writeFileSync(tmp, JSON.stringify(Object.fromEntries(runs), null, 2) + "\n", "utf8")
-    renameSync(tmp, path)
-  } catch {
-    // Match job persistence: a disk failure must not crash the daemon.
-  }
-}
-
 // ── Persistence helpers ──────────────────────────────────────────────
 
 function loadJobs(persistPath: string): Map<string, JobState> {
@@ -721,7 +687,7 @@ export function createCronScheduler(opts: {
             `Add it to ${workspace}/.agentproto/allowed-commands.json. Currently allowed: ${allowed}.`,
         )
       }
-      const cwd = action.cwd ?? workspace
+      const cwd = resolveCronCommandCwd(workspace, action.cwd)
       // Minted BEFORE the spawn — same rule as command_execute
       // (command-tools.ts) — so it can be injected as AGENTPROTO_SESSION_ID
       // into the command's own env and re-used (not re-minted) below.
@@ -879,8 +845,9 @@ export function createCronScheduler(opts: {
     obs: CronTurnObservation,
     sessionId: string | undefined,
     spawnError: string | undefined,
-    fallbackSummary?: string,
-    runId: string = `run_${randomUUID()}`,
+    fallbackSummary: string | undefined,
+    runId: string,
+    trigger: CronRunTrigger,
   ): void => {
     // The run is over: nothing in flight for `runState()` to report anymore.
     state.runningSessionId = undefined
@@ -897,6 +864,7 @@ export function createCronScheduler(opts: {
     const runError = outcome === "errored" ? (obs.error ?? spawnError ?? summary) : undefined
     appendRun({
       runId,
+      trigger,
       jobId: job.id,
       startedAt,
       endedAt,
@@ -914,11 +882,12 @@ export function createCronScheduler(opts: {
     // increments the counter nor can trip the auto-pause.
     const stopped = obs.reason === "stopped"
     if (productive) {
-      sessionEvents.emit({ type: "cron:succeeded", jobId: job.id, label: job.label, summary, ts: endedAt })
+      sessionEvents.emit({ type: "cron:succeeded", trigger, jobId: job.id, label: job.label, summary, ts: endedAt })
     } else if (!stopped) {
       const emitFailed = (): void =>
         sessionEvents.emit({
           type: "cron:failed",
+          trigger,
           jobId: job.id,
           label: job.label,
           error: runError ?? summary,
@@ -1053,6 +1022,7 @@ export function createCronScheduler(opts: {
     if (shouldPersist) saveRuns(runHistory, ledgerPath(persistPath))
     sessionEvents.emit({
       type: "cron:failed",
+      trigger: run.trigger,
       jobId: state.job.id,
       label: state.job.label,
       error: run.ok === false && run.reason === DECLARED_FAILURE_REASON ? run.result : `declared: session ${sessionId} ${decl.text}`,
@@ -1128,6 +1098,7 @@ export function createCronScheduler(opts: {
    */
   const startRun = async (
     state: JobState,
+    trigger: "schedule" | "manual",
   ): Promise<{ fired: boolean; sessionId?: string; done: Promise<void> }> => {
     // `tick()` intentionally does not await the whole run. Without the spawn
     // lease, a slow agent start leaves nextRunAt in the past and every
@@ -1142,12 +1113,16 @@ export function createCronScheduler(opts: {
     // Names this pass in the ledger, so a late declaration finds its own row.
     const runId = `run_${randomUUID()}`
     job.lastRunAt = startedAt
-    sessionEvents.emit({ type: "cron:fired", jobId: job.id, label: job.label, ts: startedAt })
+    sessionEvents.emit({ type: "cron:fired", trigger, jobId: job.id, label: job.label, ts: startedAt })
 
     let result: { ok: boolean; summary: string; sessionId?: string; observe?: boolean; reused?: boolean }
     let error: string | undefined
+    let finalTrigger: CronRunTrigger = trigger
     try {
-      result = await retries.run(retryOf(job), () => executeAction(job))
+      result = await retries.run(retryOf(job), attempt => {
+        if (attempt > 0) finalTrigger = "retry"
+        return executeAction(job)
+      })
       // Known as soon as the spawn returns; `cron_get` reads it while the
       // observation below is still in flight.
       if (result.sessionId) state.runningSessionId = result.sessionId
@@ -1207,7 +1182,7 @@ export function createCronScheduler(opts: {
         if (declared && obs.reason !== "stopped") {
           obs = { ...obs, outcome: "errored", reason: DECLARED_FAILURE_REASON, error: declared.text }
         }
-        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error, undefined, runId)
+        finalizeRun(state, startedAt, new Date().toISOString(), obs, sessionId, error, undefined, runId, finalTrigger)
       })()
       return { fired: true, sessionId, done }
     }
@@ -1225,13 +1200,14 @@ export function createCronScheduler(opts: {
       error,
       result.summary,
       runId,
+      finalTrigger,
     )
     return { fired: true, ...(sessionId ? { sessionId } : {}), done: Promise.resolve() }
   }
 
   /** One complete run, awaited end to end: the tick's fire path. */
   const fireJob = async (state: JobState): Promise<void> => {
-    await (await startRun(state)).done
+    await (await startRun(state, "schedule")).done
   }
 
   // ── Tick loop ─────────────────────────────────────────────────────
@@ -1291,6 +1267,7 @@ export function createCronScheduler(opts: {
       const action = parseCronAction(normalizeCronAction(rawAction))
       const creatorApp = appOfCreator(createdBy, registry)
       assertAppJob(creatorApp, action)
+      if (action.kind === "command") resolveCronCommandCwd(workspace, action.cwd)
       await assertCreatorMayCall(opts.toolGuard, action, createdBy)
       // Validate schedule — throws SyntaxError if invalid.
       const cronInstance = parseCron(schedule, timezone)
@@ -1394,6 +1371,7 @@ export function createCronScheduler(opts: {
       if (!schedule) throw new Error("cron schedule must not be empty")
       assertCronActionAllowed(action)
       assertAppJob(appOfJob(job, registry), action)
+      if (action.kind === "command") resolveCronCommandCwd(workspace, action.cwd)
       await assertCreatorMayCall(opts.toolGuard, action, job.createdBy)
       const cronInstance = parseCron(schedule, timezone)
       await assertCronAdapterResolvable(action, {
@@ -1462,7 +1440,7 @@ export function createCronScheduler(opts: {
       const state = jobs.get(id)
       if (!state) throw new Error(`cron job not found: ${id}`)
       const wait = runOpts?.wait ?? true
-      const started = await startRun(state)
+      const started = await startRun(state, "manual")
       if (!started.fired) {
         // A spawn or an observation is already in progress: no second run is
         // started. The in-flight session is reported, and the caller keeps

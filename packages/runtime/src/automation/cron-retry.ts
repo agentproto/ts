@@ -41,7 +41,7 @@ export function retryOf(job: { action: { kind: string }; retry?: CronRetry }): C
 
 export interface CronRetryRunner {
   /** `execute`, re-run per `retry` while it throws. The caller's run lease is held across the waits. */
-  run<T>(retry: CronRetry | undefined, execute: () => Promise<T>): Promise<T>
+  run<T>(retry: CronRetry | undefined, execute: (attempt: number) => Promise<T>): Promise<T>
   /** Wake every pending wait and refuse further attempts. */
   close(): void
 }
@@ -53,7 +53,7 @@ export function createCronRetryRunner(): CronRetryRunner {
     async run(retry, execute) {
       for (let attempt = 0; ; attempt++) {
         try {
-          return await execute()
+          return await execute(attempt)
         } catch (err) {
           // Shut down before the wait is even registered: nothing would wake it.
           if (!retry || attempt >= retry.attempts || closed) throw err
