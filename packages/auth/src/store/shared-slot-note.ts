@@ -7,6 +7,9 @@ import type { CredentialStore, StoreRef } from "./types.js"
  * homes had slots of their own. Existence only — the value is never read.
  * Empty when there is nothing to say (default home, or no such entry).
  */
+/** The words every note carries, so a caller can tell one from another error. */
+export const SHARED_SLOT_NOTE_MARKER = "shared key store slot of the default home"
+
 export async function sharedSlotNote(
   ref: StoreRef,
   fix: string,
@@ -18,7 +21,7 @@ export async function sharedSlotNote(
     return ""
   }
   return (
-    ` An entry with this name still exists in the shared key store slot of the default home. ` +
+    ` An entry with this name still exists in the ${SHARED_SLOT_NOTE_MARKER}. ` +
     `This home no longer reads it, so ${fix}`
   )
 }

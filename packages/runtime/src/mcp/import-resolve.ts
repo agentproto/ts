@@ -19,6 +19,7 @@
  *     `stale.reason` names it (key names only, never values).
  */
 
+import { SHARED_SLOT_NOTE_MARKER } from "@agentproto/auth"
 import { homedir } from "node:os"
 import { isAbsolute, resolve as resolvePath } from "node:path"
 import type { McpConnectionConfig } from "./client-pool.js"
@@ -251,13 +252,20 @@ export async function resolveImportConnection(
     stale = { reason: "upstream-changed" }
   } else if (refs) {
     const unresolved: string[] = []
+    const sharedNotes = new Set<string>()
     const resolveOne = async (ref: string, header?: string): Promise<string | undefined> => {
       try {
         if (ref.startsWith(LOCAL_CREDENTIAL_PREFIX)) {
           return header ? await resolveLocalCredentialFile(ref, header, entry) : undefined
         }
         return deps?.resolveMcpSecret ? await deps.resolveMcpSecret(ref) : undefined
-      } catch {
+      } catch (err) {
+        // A secret that only the shared slot of the default home holds: keep the
+        // message, it is what tells the user to store it again.
+        if (err instanceof Error && err.message.includes(SHARED_SLOT_NOTE_MARKER)) {
+          sharedNotes.add(err.message)
+          console.warn(`[mcp-import] ${entry.id}: ${err.message}`)
+        }
         return undefined
       }
     }
@@ -295,7 +303,7 @@ export async function resolveImportConnection(
       config.env = env
     }
     if (unresolved.length > 0) {
-      const why = `secret-unresolved: ${unresolved.join(", ")}`
+      const why = `secret-unresolved: ${unresolved.join(", ")}${sharedNotes.size > 0 ? ` (${[...sharedNotes].join(" ")})` : ""}`
       stale = { reason: stale ? `${stale.reason}; ${why}` : why }
     }
   }

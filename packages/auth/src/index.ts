@@ -83,7 +83,7 @@ export { MemoryStore } from "./store/memory-store.js"
 export { FileStore } from "./store/file-store.js"
 export { resolveStoreRef } from "./store/resolve-ref.js"
 export { profileSlot } from "./store/types.js"
-export { sharedSlotNote } from "./store/shared-slot-note.js"
+export { SHARED_SLOT_NOTE_MARKER, sharedSlotNote } from "./store/shared-slot-note.js"
 export type {
   CredentialStore,
   StoreRef,

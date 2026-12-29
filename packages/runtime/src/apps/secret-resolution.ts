@@ -27,7 +27,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { isReservedHostEnv, RESERVED_HOST_ENV } from "@agentproto/driver"
-import { KeychainStore, type CredentialStore, type StoreRef, sharedSlotNote } from "@agentproto/auth"
+import { KeychainStore, type CredentialStore, type StoreRef, sharedSlotNote, SHARED_SLOT_NOTE_MARKER } from "@agentproto/auth"
 import { agentprotoHome } from "../agentproto-home.js"
 import { APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV } from "../sessions/contract.js"
 import { APP_SERVICE_PUBLIC_URL_ENV } from "./service-expose.js"
@@ -172,10 +172,11 @@ export async function serviceSecretEnvironment(input: {
   serviceName: string
   /** Names the host sets itself for this service (plus the reserved ones): a secret never replaces them. */
   hostEnv?: Readonly<Record<string, string>> | undefined
-}): Promise<{ env: Record<string, string>; containsCredentials: boolean }> {
+}): Promise<{ env: Record<string, string>; containsCredentials: boolean; notes?: string[] }> {
   const declared = [...new Set(await readDeclaredAppSecrets(input.appDir))].filter(slug => input.hostEnv?.[slug] === undefined && !SERVICE_RESERVED_ENV.has(slug))
   const source = input.source ?? defaultAppSecretSource()
   const env: Record<string, string> = {}
+  const notes: string[] = []
   for (const slug of declared) {
     const found = await resolveAppToolSecrets({
       source,
@@ -185,13 +186,21 @@ export async function serviceSecretEnvironment(input: {
       requested: [slug],
     }).catch((err: unknown) => {
       // Only "no value anywhere" (already audited) is skipped; a failing store or audit surfaces.
-      if (err instanceof AppSecretMissingError) return undefined
+      if (err instanceof AppSecretMissingError) {
+        // The service starts without it; if it is only in the shared slot of the
+        // default home, say so where the operator will see it.
+        if (err.message.includes(SHARED_SLOT_NOTE_MARKER)) {
+          notes.push(err.message)
+          console.warn(`[app-secrets] ${err.message}`)
+        }
+        return undefined
+      }
       throw err
     })
     const value = found?.[slug]
     if (value) env[slug] = value
   }
-  return { env, containsCredentials: Object.keys(env).length > 0 }
+  return { env, containsCredentials: Object.keys(env).length > 0, ...(notes.length > 0 ? { notes } : {}) }
 }
 
 /** Names the drivers implementing `toolId` ask for through `auth.state.env`. */
