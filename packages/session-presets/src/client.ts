@@ -69,7 +69,8 @@ export class HarnessClient {
       new URL(url),
       // Auth for a box daemon reached over a PUBLIC edge (InstaBox's bearer,
       // Box's `_port_auth` cookie, …). Omitted ⇒ transport unchanged.
-      opts?.headers ? { requestInit: { headers: opts.headers } } : undefined,
+      // Never follow a redirect with these credentials: a 3xx is surfaced as an error.
+      opts?.headers ? { requestInit: { headers: opts.headers, redirect: "manual" } } : undefined,
     )
     await client.connect(transport)
     return new HarnessClient(url, client)

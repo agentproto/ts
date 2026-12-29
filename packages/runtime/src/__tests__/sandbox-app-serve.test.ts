@@ -15,6 +15,7 @@ import {
   parseJsonRecordText,
   parseToolJson,
   pollServeReady,
+  edgeAccessHeaders,
   buildEntryUrl,
   serveLogPath,
   serveTokenPath,
@@ -529,5 +530,18 @@ describe("buildSpawnSessionHttpArgs — appServe field", () => {
       "mastra-agent",
     )
     expect(badPort.appServe).toBeUndefined()
+  })
+})
+
+describe("edgeAccessHeaders", () => {
+  it("keeps only the edge traffic header, never the daemon credentials", () => {
+    expect(
+      edgeAccessHeaders({
+        Authorization: "Bearer d",
+        Cookie: "c=1",
+        "e2b-traffic-access-token": "t",
+      }),
+    ).toEqual({ "e2b-traffic-access-token": "t" })
+    expect(edgeAccessHeaders(undefined)).toEqual({})
   })
 })

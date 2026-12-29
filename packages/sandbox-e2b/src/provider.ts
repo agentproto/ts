@@ -786,6 +786,17 @@ function trafficHeaders(sandbox: Sandbox): Record<string, string> {
   return typeof t === "string" && t !== "" ? { [TRAFFIC_ACCESS_HEADER]: t } : {}
 }
 
+/** `authHeaders` for a booted handle: the daemon bearer (when a token is
+ *  known) plus the edge header (when the box's public traffic is closed).
+ *  Absent when neither applies. */
+function authHeadersFor(
+  sandbox: Sandbox,
+  token: string | undefined,
+): { authHeaders?: Record<string, string> } {
+  const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...trafficHeaders(sandbox) }
+  return Object.keys(headers).length > 0 ? { authHeaders: headers } : {}
+}
+
 type DaemonTokenRead =
   | { status: "found"; token: string }
   | { status: "missing" }
@@ -842,6 +853,7 @@ async function verifyDaemonAuth(
     const noAuth = await fetch(`https://${host}/sessions`, {
       method: "GET",
       headers: edge,
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     })
     await noAuth.body?.cancel?.().catch(() => undefined)
@@ -851,6 +863,7 @@ async function verifyDaemonAuth(
     const authed = await fetch(`https://${host}/sessions`, {
       method: "GET",
       headers: { ...edge, Authorization: `Bearer ${token}` },
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     })
     await authed.body?.cancel?.().catch(() => undefined)
@@ -982,12 +995,24 @@ async function ensureDaemonHealthy(
   // shell that sources `/etc/profile.d/*.sh`) picks the vars up, with the
   // caller's own value winning. Only the already-running daemon process and
   // its direct children keep the template's env until they are restarted.
-  if (alreadyUp) return token
+  const sharedWithEdge = (t: string | undefined): boolean =>
+    t !== undefined && t !== "" && t === sandbox.trafficAccessToken
+  if (alreadyUp) {
+    if (sharedWithEdge(token)) {
+      // The daemon keeps running (its sessions survive), so its token cannot
+      // change here; it will be replaced the next time the daemon restarts.
+      behavior.log?.(
+        "@agentproto/sandbox-e2b: this box's daemon token equals its traffic-access token (created before the two were separated); it is replaced the next time the daemon is restarted",
+      )
+    }
+    return token
+  }
 
   // Always an independent random secret: the edge traffic token gates the
   // box's public URL, the daemon token gates the daemon, and one must never
-  // unlock the other. A box that already stores a token (read above) keeps it.
-  if (!token) token = randomBytes(32).toString("hex")
+  // unlock the other. A stored token is kept, unless it equals the traffic
+  // token: the daemon is being (re)started anyway, so it is replaced.
+  if (!token || sharedWithEdge(token)) token = randomBytes(32).toString("hex")
   await writeDaemonAuthToken(sandbox, token, env)
 
   // Start the daemon in the background and KEEP THE HANDLE. Its stdout/stderr
@@ -1053,9 +1078,7 @@ function toBootedSandbox(
     sandboxId: sandbox.sandboxId,
     lifetimeMs,
     ...(token ? { token } : {}),
-    ...(token
-      ? { authHeaders: { Authorization: `Bearer ${token}`, ...trafficHeaders(sandbox) } }
-      : {}),
+    ...authHeadersFor(sandbox, token),
     ...(Object.keys(ports).length > 0 ? { ports } : {}),
     expose(port: number): Promise<{ url: string }> {
       return Promise.resolve({ url: `https://${sandbox.getHost(port)}` })
@@ -1816,7 +1839,7 @@ async function probeHealth(
   const deadline = Date.now() + timeoutMs
   for (;;) {
     try {
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(pollIntervalMs) })
+      const res = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(pollIntervalMs) })
       if (res.ok) return true
     } catch {
       // not up yet — fall through to the deadline check
@@ -1874,7 +1897,7 @@ async function probeHealthOrExit(
   }
   for (;;) {
     try {
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(pollIntervalMs) })
+      const res = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(pollIntervalMs) })
       if (res.ok) return { healthy: true, exited: false }
     } catch {
       // not up yet — fall through to the exit/deadline checks

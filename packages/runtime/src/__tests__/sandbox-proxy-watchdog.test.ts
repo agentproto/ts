@@ -461,6 +461,15 @@ describe("probeBoxDaemonHealth", () => {
     expect(await probeBoxDaemonHealth("https://18790-box.e2b.app/mcp")).toBe("dead")
   })
 
+  it("sends the given headers and never follows a redirect with them", async () => {
+    const fetchMock = vi.fn(async () => new Response("ok", { status: 200 }))
+    vi.stubGlobal("fetch", fetchMock)
+    await probeBoxDaemonHealth("https://18790-box.e2b.app/mcp", { "e2b-traffic-access-token": "t" })
+    const init = (fetchMock.mock.calls[0] as unknown as [unknown, RequestInit])[1]
+    expect(init.headers).toEqual({ "e2b-traffic-access-token": "t" })
+    expect(init.redirect).toBe("manual")
+  })
+
   it("a timeout is unresponsive, any other fetch failure is inconclusive", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => {
       throw new DOMException("The operation was aborted due to timeout", "TimeoutError")
