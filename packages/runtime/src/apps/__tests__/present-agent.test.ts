@@ -110,7 +110,7 @@ describe("listPresentAgents", () => {
 
   it("a preset with a profile is left to the spawn to apply", async () => {
     const [first] = await listPresentAgents(machine({ found: [CLAUDE_LOGIN], presets: [preset("claude-code", { profileRef: "team" })] }))
-    expect(first).toEqual({ harness: "claude-code", reason: 'your default preset "claude-code-mine"' })
+    expect(first).toEqual({ harness: "claude-code", preset: { profileRef: "team" }, reason: 'your default preset "claude-code-mine"' })
   })
 
   it("a preset without a profile keeps its model and retry when a profile connects the harness", async () => {

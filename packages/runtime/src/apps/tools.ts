@@ -314,11 +314,28 @@ export async function resolveAgentRefsForWorkflow(
     let chosen: PresentAgent | undefined
     if (declared === undefined && isHostChosenModel(loaded.handle.model) && resolveAgentAdapter !== undefined) {
       const selection = await selectPresentAgent(agent.id, resolveAgentAdapter, opts?.presentAgents)
-      if (!selection.ok) throw new Error(selection.error)
+      if (!selection.ok) {
+        // Not known to be used (a subworkflow hides the graph): fail only the step that uses it.
+        if (referencedAgentIds === undefined) {
+          refs[agent.id] = { adapter: "", unavailable: selection.error }
+          continue
+        }
+        throw new Error(selection.error)
+      }
       chosen = selection.agent
     }
     const adapter = declared ?? chosen?.harness
-    if (adapter === undefined) throw new Error(noAdapterError(agent.id))
+    if (adapter === undefined) {
+      if (referencedAgentIds === undefined) {
+        refs[agent.id] = { adapter: "", unavailable: noAdapterError(agent.id) }
+        continue
+      }
+      throw new Error(noAdapterError(agent.id))
+    }
+    // A preset's profile is applied by `app_run`'s spawn; a step has no such spawn, so the profile rides the step explicitly (the host refuses the step when it cannot be applied).
+    const access = chosen?.access ?? (chosen?.preset?.profileRef !== undefined ? { profileRef: chosen.preset.profileRef } : undefined)
+    const chosenModel = chosen?.model ?? chosen?.preset?.model
+    const chosenRetry = chosen?.turnRetry ?? chosen?.preset?.turnRetry
     let adapterCaps = caps.get(adapter)
     if (adapterCaps === undefined) {
       adapterCaps = projectionCapsFor(resolveAgentAdapter, adapter)
@@ -328,9 +345,9 @@ export async function resolveAgentRefsForWorkflow(
     refs[agent.id] = {
       adapter,
       ...(projected.options !== undefined ? { options: projected.options } : {}),
-      ...(projected.model !== undefined ? { model: projected.model } : chosen?.model !== undefined ? { model: chosen.model } : {}),
-      ...(chosen?.access !== undefined ? { access: chosen.access } : {}),
-      ...(chosen?.turnRetry !== undefined ? { turnRetry: chosen.turnRetry } : {}),
+      ...(projected.model !== undefined ? { model: projected.model } : chosenModel !== undefined ? { model: chosenModel } : {}),
+      ...(access !== undefined ? { access } : {}),
+      ...(chosenRetry !== undefined ? { turnRetry: chosenRetry } : {}),
       ...(projected.tools !== undefined ? { tools: projected.tools } : {}),
       ...(projected.nativeTools !== undefined ? { nativeTools: projected.nativeTools } : {}),
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),

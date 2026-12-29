@@ -466,4 +466,59 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     })
     expect(Object.keys(refs ?? {}).sort()).toEqual(["one", "two"])
   })
+
+  it("an unusable `model: auto` agent no step is known to use does not fail the launch; the step that uses it does", async () => {
+    const auto = (id: string) => ({
+      agent: defineAgent({ schema: "agent/v1", id, description: `${id} agent.`, model: "auto", workflows: [{ ref: "with-sub" }] }),
+      body: `You are ${id}.`,
+    })
+    const app = defineApp({
+      id: "@test/subworkflow-auto",
+      name: "Subworkflow auto",
+      agents: [routableAgent("one", ["with-sub"]), auto("idle")],
+      workflows: [
+        defineWorkflow({
+          id: "with-sub", name: "With sub", description: "A subworkflow step plus an agent step.", version: "0.1.0", inputs: {}, outputs: {},
+          steps: [{ id: "sub", kind: "subworkflow", workflow: "other" }, agentStep("s1", "one")],
+        }),
+      ],
+    })
+    await app.emit(dirA)
+    const installed = await install(client, dirA)
+    const workflowPath = installed.workflows[0].path as string
+    const handle = await loadWorkflowHandle(workflowPath)
+    const nothing: PresentAgentDeps = {
+      listPresets: async () => [], listProfiles: async () => [], configuredHarnesses: async () => [], hasProviderKey: async () => false, discover: () => [],
+    }
+    const refs = await resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, (async () => null) as never, { workflowPath, steps: handle.steps, presentAgents: nothing })
+    expect(refs?.one?.adapter).toBe("claude-code")
+    expect(refs?.idle?.unavailable).toMatch(/no coding agent here is installed/)
+  })
+
+  it("a default preset that names an access profile sends that profile (and its model and retry) with the step", async () => {
+    const auto = {
+      agent: defineAgent({ schema: "agent/v1", id: "helper", description: "helper agent.", model: "auto", workflows: [{ ref: "auto-flow" }] }),
+      body: "You are helper.",
+    }
+    const app = defineApp({
+      id: "@test/auto-preset-profile",
+      name: "Auto preset profile",
+      agents: [auto],
+      workflows: [
+        defineWorkflow({ id: "auto-flow", name: "Auto flow", description: "One auto agent.", version: "0.1.0", inputs: {}, outputs: {}, steps: [agentStep("s1", "helper")] }),
+      ],
+    })
+    await app.emit(dirA)
+    const installed = await install(client, dirA)
+    const workflowPath = installed.workflows[0].path as string
+    const handle = await loadWorkflowHandle(workflowPath)
+    const retry = { on: ["rate-limit"] }
+    const deps: PresentAgentDeps = {
+      listPresets: async () => [{ id: "team", harnessSlug: "claude-code", isDefault: true, profileRef: "team-claude", defaultModel: "claude-sonnet-5-5", turnRetry: retry } as never],
+      listProfiles: async () => [], configuredHarnesses: async () => [], hasProviderKey: async () => false, discover: () => [],
+    }
+    const claude = async (slug: string) => (slug === "claude-code" ? { startSession: fakeStartSession(), commandPreview: "claude" } : null)
+    const refs = await resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, claude as never, { workflowPath, steps: handle.steps, presentAgents: deps })
+    expect(refs?.helper).toMatchObject({ adapter: "claude-code", access: { profileRef: "team-claude" }, model: "claude-sonnet-5-5", turnRetry: retry })
+  })
 })

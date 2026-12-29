@@ -45,6 +45,8 @@ export interface PresentAgent {
   /** From the user's preset, when `access` makes the spawn skip that preset. */
   model?: string
   turnRetry?: HarnessPreset["turnRetry"]
+  /** The default preset behind this choice. A spawn through `spawnAgentSession` applies it by itself; a workflow step has no such step, so it carries these settings explicitly. */
+  preset?: { profileRef?: string; model?: string; turnRetry?: HarnessPreset["turnRetry"] }
 }
 
 export type PresentAgentStart = { ok: true; sessionId: string } | { ok: false; code: string; message: string }
@@ -142,6 +144,15 @@ export async function listPresentAgents(deps: PresentAgentDeps = {}): Promise<Pr
         ...(own?.access && preset.defaultModel !== undefined ? { model: preset.defaultModel } : {}),
         ...(own?.access && preset.turnRetry !== undefined ? { turnRetry: preset.turnRetry } : {}),
         harness: preset.harnessSlug,
+        ...(preset.profileRef !== undefined || preset.defaultModel !== undefined || preset.turnRetry !== undefined
+          ? {
+              preset: {
+                ...(preset.profileRef !== undefined ? { profileRef: preset.profileRef } : {}),
+                ...(preset.defaultModel !== undefined ? { model: preset.defaultModel } : {}),
+                ...(preset.turnRetry !== undefined ? { turnRetry: preset.turnRetry } : {}),
+              },
+            }
+          : {}),
         reason: `your default preset "${preset.id}"${own ? ` (${own.reason})` : ""}`,
       }
     })

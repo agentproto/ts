@@ -1066,6 +1066,7 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
             : " — no agent refs are configured for this compile (not running in an app context?)"),
       )
     }
+    if (resolved.unavailable !== undefined) throw new WorkflowCompileError(`agent step '${id}': ${resolved.unavailable}`)
     // An explicit step-level declaration is the author's override; the
     // agent-ref resolution only supplies the DEFAULT.
     if (adapter === undefined) adapter = resolved.adapter

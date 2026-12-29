@@ -729,6 +729,8 @@ export interface AgentRefResolution {
    *  sets none of its own and still spawns this adapter. */
   access?: AgentStepAccess
   turnRetry?: AgentTurnRetryRef
+  /** Set when the agent cannot be resolved on this machine but no step is known to use it (a subworkflow hides the graph): compiling a step that references it fails with this message; any other step is unaffected. */
+  unavailable?: string
   /** AGENT.md's declared `tools` (string ids only) — becomes the compiled
    *  step's {@link AgentStep.agentTools}. */
   tools?: readonly string[]

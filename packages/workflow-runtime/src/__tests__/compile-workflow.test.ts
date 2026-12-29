@@ -706,6 +706,17 @@ describe("compileWorkflow — declarative agent step", () => {
     expect(other.turnRetry).toBeUndefined()
   })
 
+  it("an agent ref marked unavailable fails only the step that uses it", () => {
+    const refs = { "@my-app/idle": { adapter: "", unavailable: "no coding agent here is installed" } }
+    const wf = (ref: string) =>
+      defineWorkflow({
+        name: "Unavailable", id: "unavail", description: "Agent ref that cannot run here.", version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "s1", kind: "agent", agent: { ref }, prompt: "Go." } as never],
+      })
+    expect(() => compileWorkflow(wf("@my-app/idle"), { tools, candidates, agentRefs: refs })).toThrow(/no coding agent here is installed/)
+    expect(() => compileWorkflow(wf("@my-app/ok"), { tools, candidates, agentRefs: { ...refs, "@my-app/ok": { adapter: "codex" } } })).not.toThrow()
+  })
+
   it("a projected agent ref leads the prompt with its instructions, fills harness.skills and carries its warnings", () => {
     const wf = defineWorkflow({
       name: "Projected ref",
