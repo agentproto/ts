@@ -1,7 +1,7 @@
 # `agentproto app`
 
 ```text
-agentproto app install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--data-dir <path>] [--repoint] [--yes] [--no-dependencies]
+agentproto app install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--data-dir <path>] [--repoint] [--json] [--yes] [--no-dependencies]
 agentproto app install <appId> --license <file|https url|-> [--catalog <url>] [--trust-publisher <fingerprint>] [--data-dir <path>]
 agentproto app license add <appId> [<file|https url|->] [--catalog <url>] [--trust-publisher <fingerprint>]
 agentproto app resync <appId>
@@ -59,7 +59,7 @@ survive the round-trip. The APP.md `package` block narrows what ships, and
 
 ## Subverbs
 
-### `install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--data-dir <path>] [--repoint]`
+### `install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--data-dir <path>] [--repoint] [--json]`
 
 Register the app (its `id` from `.agentproto/APP.md`) → `<appDir>` mapping in
 `~/.agentproto/apps.json`, the same file the daemon's `app_install` writes, so
@@ -80,6 +80,7 @@ error naming the path, same as before this existed.
 | `--yes` | off | For a catalog `<appId>` whose app requires other apps: accept the install plan (the apps it requires, in install order, where each comes from, what is already installed, what is optional) without asking. Without it the CLI shows the plan and asks. The install is all or nothing: if a step fails, the apps it added are removed again. Not used with `--license`. |
 | `--no-dependencies` | off | Install the app alone, without the apps it requires. Not used with `--license`. |
 | `--data-dir <path>` | see below | Where the app's durable data — everything `app_data_read` / `app_data_write` / `app_data_list` touch — lives. Absolute, `~`-relative, or relative to `<appDir>` (a path that lands inside the app's code dir is a forbidden location — see below). This is what keeps multi-GB generated output out of the app's source tree. |
+| `--json` | off | Print the full install record as JSON instead of the short human summary (`installed <id> <version>`, data dir, `open: <address>`). |
 
 The registered **data dir** is resolved by the AIP-53 data plan, in order:
 `--data-dir` → the operator's `apps.dataDirs.<appId>` config key → the

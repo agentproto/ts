@@ -192,9 +192,20 @@ async function commandFileExists(dir: string, bin: string): Promise<boolean> {
   return false
 }
 
-async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boolean, offerLogin: boolean): Promise<number> {
+async function finishHarnessInstall(
+  slug: string,
+  dryRun: boolean,
+  showNext: boolean,
+  offerLogin: boolean,
+  companionMissing?: boolean,
+): Promise<number> {
   const companion = COMPANION_CLIS[slug]
-  let missing = companion && !await binOnPath(companion.bin) ? companion : undefined
+  let missing =
+    companion === undefined
+      ? undefined
+      : (companionMissing ?? !(await binOnPath(companion.bin)))
+        ? companion
+        : undefined
   let installedIn: string | undefined
   if (missing) {
     process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${missing.npmArgs.join(" ")}\n`)
@@ -315,6 +326,12 @@ export async function runInstall(
     return 2
   }
 
+  // Probe the harness CLI once, before a misleading "misplaced package"
+  // warning can fire: when it is missing, `finishHarnessInstall` installs it
+  // right after, and the check failing is expected until then.
+  const companion = COMPANION_CLIS[slug]
+  const companionMissing = companion !== undefined && !(await binOnPath(companion.bin))
+
   // Bootstrap the adapter package itself. `resolveAdapter` requires the
   // `@agentproto/adapter-<slug>` package to be importable from this
   // process's module graph; on a fresh machine it isn't, so the verb used
@@ -344,7 +361,7 @@ export async function runInstall(
         `agentproto install: [bootstrap] would run: npm i -g ${catalogEntry.packageName}\n` +
           `  (then read ${catalogEntry.packageName}'s manifest and run its install[] steps)\n`
       )
-      return finishHarnessInstall(slug, true, false, false)
+      return finishHarnessInstall(slug, true, false, false, companionMissing)
     }
     const code = await bootstrapAdapterPackage(slug)
     if (code !== 0) return code
@@ -371,7 +388,7 @@ export async function runInstall(
     process.stderr.write(
       `agentproto install: adapter '${slug}' declares no install steps.\n`
     )
-    return finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
+    return finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"], companionMissing)
   }
 
   // "Installed" means what an app's session looks for: the exact npm package the
@@ -381,8 +398,10 @@ export async function runInstall(
     process.platform === "win32" ? undefined : findPinnedPackage(adapter.handle.bin ?? "", adapter.handle.bin_args ?? [])
   // The exact package answers, but the adapter's own check does not see it: it looks
   // in another npm prefix, or on a PATH without this one. Installing again changes nothing.
+  // When the harness CLI is still missing, skip this until it is installed: the
+  // failure is expected, and `finishHarnessInstall` is about to install it.
   const warnMisplaced = (checked: { ok: boolean; message: string }, pin: { name: string; version: string }) => {
-    if (checked.ok || !adapter.handle.version_check) return
+    if (checked.ok || companionMissing || !adapter.handle.version_check) return
     process.stderr.write(
       `agentproto: ${pin.name}@${pin.version} is installed and starts, but the version check of '${slug}' does not find it (${checked.message}). ` +
         `Its directory is probably not on your PATH, or npm uses another prefix.\n`
@@ -496,7 +515,7 @@ export async function runInstall(
     if (setupCode !== 0) return setupCode
   }
 
-  const finished = await finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
+  const finished = await finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"], companionMissing)
   return finished === 0 && incomplete ? 1 : finished
 }
 

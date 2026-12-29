@@ -620,6 +620,49 @@ describe("agentproto install — version_check presence gating", () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it("does not warn about a version check failing for a missing companion CLI it is about to install", async () => {
+    const root = mkdtempSync(join(tmpdir(), "install-codex-companion-"))
+    const prefix = join(root, ".agentproto/npm")
+    const pkg = join(prefix, "lib/node_modules/@agentclientprotocol/codex-acp")
+    mkdirSync(pkg, { recursive: true })
+    mkdirSync(join(prefix, "bin"))
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@agentclientprotocol/codex-acp", version: "2.17.0", bin: { "codex-acp": "cli.js" } }))
+    writeFileSync(join(pkg, "cli.js"), "")
+    symlinkSync("../lib/node_modules/@agentclientprotocol/codex-acp/cli.js", join(prefix, "bin/codex-acp"))
+    vi.stubEnv("PATH", "/usr/bin")
+    vi.stubEnv("HOME", root)
+    try {
+      resolveAdapterMock.mockResolvedValue({
+        ...fakeHandle("codex"),
+        handle: {
+          name: "codex",
+          bin: "npx",
+          bin_args: ["-y", "@agentclientprotocol/codex-acp@2.17.0"],
+          install: [{ method: "npm", package: "@agentclientprotocol/codex-acp@2.17.0", global: true }],
+          version_check: { cmd: "npm ls -g @agentclientprotocol/codex-acp --depth=0", parse: "(\\d+\\.\\d+\\.\\d+)", range: "=2.17.0" },
+        },
+      })
+      // @openai/codex is not installed yet; it appears after the companion install.
+      binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      spawnDispatch({ code: 1 })
+      const io = captureStdio()
+
+      const code = await runInstall(["codex"])
+      io.restore()
+
+      expect(code).toBe(0)
+      expect(io.out.join("")).toMatch(/already installed \(version 2\.17\.0\)/)
+      expect(io.out.join("")).toContain("running npm install -g @openai/codex")
+      expect(io.err.join("")).not.toContain("does not find it")
+      expect(io.err.join("")).not.toContain("not on your PATH")
+      const npmCall = spawnMock.mock.calls.find(([c, argv]) => c === "npm" && String(argv).includes("@openai/codex"))
+      expect(npmCall).toBeDefined()
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("agentproto install — enables the adapter (install == adapters install)", () => {

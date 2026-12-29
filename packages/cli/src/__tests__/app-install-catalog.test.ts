@@ -107,7 +107,7 @@ async function of(fn: () => Promise<number>): Promise<{ code: number; out: strin
 function catalogResponse(entry: Record<string, unknown> | null) {
   const entryBlocks: unknown[] = [entry ? [entry] : []]
   h.responses.app_catalog = result(entryBlocks)
-  h.responses.app_install = result([{ appId: "@scope/name", dir: "/state/apps/name" }])
+  h.responses.app_install = result([{ appId: "@scope/name", version: "1.2.0", dir: "/state/apps/name", dataDir: "/data/name" }])
   // A daemon older than the plan tools: the SDK answers that it does not know the tool.
   h.responses.app_install_plan = new Error("MCP error -32602: Tool app_install_plan not found")
 }
@@ -132,7 +132,25 @@ describe("app install @scope/name catalog resolution", () => {
       sha256: "ff",
       catalogUrl: "https://catalog.example/apps.json",
     })
-    expect(out).toContain("appId")
+    expect(out).toContain("installed @scope/name 1.2.0")
+    expect(out).toContain("data dir: /data/name")
+    expect(out).toContain("open: http://127.0.0.1:18790/apps/%40scope%2Fname/ui/")
+    expect(out).not.toContain('"appId"')
+  })
+
+  it("--json prints the full install manifest instead of the human summary", async () => {
+    catalogResponse({
+      appId: "@scope/name",
+      version: "1.2.0",
+      tier: "bundle",
+      origin: "default",
+      installed: false,
+      source: { kind: "agentapp", url: "https://releases.example/name-1.2.0.agentapp", sha256: "ff" },
+    })
+    const { code, out, err } = await of(async () => appModule!.runAppInstall(["@scope/name", "--json"]))
+    expect(code).toBe(0)
+    expect(err).toBe("")
+    expect(out).toBe(JSON.stringify({ appId: "@scope/name", version: "1.2.0", dir: "/state/apps/name", dataDir: "/data/name" }) + "\n")
   })
 
   it("a git entry installs {url, ref, subdir, sha}, no allowBuild without the flag", async () => {
