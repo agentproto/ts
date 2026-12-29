@@ -1267,7 +1267,16 @@ export const e2bSandboxProvider: SandboxProvider = {
 
   async protectFromExpiry(sandboxId: string): Promise<string | undefined> {
     const opts = { apiKey: process.env.E2B_API_KEY }
+    // E2B's paused-retention update also resets the active run deadline
+    // (~1h from the call). Save it and restore the original endAt so
+    // protecting a running box never shortens its lifetime.
+    const before = await Sandbox.getInfo(sandboxId, opts).catch(() => undefined)
+    const originalEndAt = before?.endAt ? Date.parse(String(before.endAt)) : Number.NaN
     await Sandbox.setPausedRetention(sandboxId, null, opts)
+    if (before?.state !== "paused" && Number.isFinite(originalEndAt)) {
+      const remainingMs = originalEndAt - Date.now()
+      if (remainingMs > 0) await Sandbox.setTimeout(sandboxId, remainingMs, opts).catch(() => undefined)
+    }
     const info = await Sandbox.getInfo(sandboxId, opts)
     if (info.lifecycle?.onTimeout !== "pause") {
       return "Paused expiry was removed. E2B cannot change the run-timeout action here. Verify that it is set to pause. A kill action can still delete this box at its run deadline."

@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import type { SandboxSpec } from "@agentproto/sandbox"
 
-const { sandboxCreateMock, sandboxGetInfoMock, sandboxSetPausedRetentionMock, commandExitErrorMock } = vi.hoisted(() => ({
+const { sandboxCreateMock, sandboxGetInfoMock, sandboxSetPausedRetentionMock, sandboxSetTimeoutMock, commandExitErrorMock } = vi.hoisted(() => ({
   sandboxCreateMock: vi.fn(),
   sandboxGetInfoMock: vi.fn(),
   sandboxSetPausedRetentionMock: vi.fn(),
+  sandboxSetTimeoutMock: vi.fn(),
   commandExitErrorMock: class CommandExitError extends Error {
     exitCode: number
     stdout: string
@@ -20,7 +21,7 @@ const { sandboxCreateMock, sandboxGetInfoMock, sandboxSetPausedRetentionMock, co
 }))
 
 vi.mock("e2b", () => ({
-  Sandbox: { create: sandboxCreateMock, getInfo: sandboxGetInfoMock, setPausedRetention: sandboxSetPausedRetentionMock },
+  Sandbox: { create: sandboxCreateMock, getInfo: sandboxGetInfoMock, setPausedRetention: sandboxSetPausedRetentionMock, setTimeout: sandboxSetTimeoutMock },
   CommandExitError: commandExitErrorMock,
   SandboxNotFoundError: class SandboxNotFoundError extends Error {
     constructor(message?: string) {
@@ -1019,12 +1020,35 @@ describe("e2bSandboxProvider.boot", () => {
 describe("protectFromExpiry", () => {
   it.each(["pause", "kill"])("removes existing paused expiry and checks %s on timeout", async onTimeout => {
     sandboxSetPausedRetentionMock.mockReset().mockResolvedValue(undefined)
+    sandboxSetTimeoutMock.mockReset().mockResolvedValue(undefined)
     sandboxGetInfoMock.mockReset().mockResolvedValue({ lifecycle: { onTimeout } })
     const { e2bSandboxProvider } = await import("../provider.js")
     const warning = await e2bSandboxProvider.protectFromExpiry!("sbx_existing")
     expect(sandboxSetPausedRetentionMock).toHaveBeenCalledWith("sbx_existing", null, expect.any(Object))
+    expect(sandboxSetTimeoutMock).not.toHaveBeenCalled()
     if (onTimeout === "pause") expect(warning).toBeUndefined()
     else expect(warning).toContain("can still delete this box")
+  })
+
+  it("restores a running box's original endAt after setPausedRetention resets it", async () => {
+    const endAt = new Date(Date.now() + 2 * 60 * 60_000).toISOString()
+    sandboxSetPausedRetentionMock.mockReset().mockResolvedValue(undefined)
+    sandboxSetTimeoutMock.mockReset().mockResolvedValue(undefined)
+    sandboxGetInfoMock.mockReset()
+      .mockResolvedValueOnce({ state: "running", endAt, lifecycle: { onTimeout: "pause" } })
+      .mockResolvedValue({ state: "running", endAt, lifecycle: { onTimeout: "pause" } })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    expect(await e2bSandboxProvider.protectFromExpiry!("sbx_running")).toBeUndefined()
+    expect(sandboxSetPausedRetentionMock).toHaveBeenCalledWith("sbx_running", null, expect.any(Object))
+    expect(sandboxSetTimeoutMock).toHaveBeenCalledWith(
+      "sbx_running",
+      expect.any(Number),
+      expect.any(Object),
+    )
+    const [id, ms] = sandboxSetTimeoutMock.mock.calls[0]!
+    expect(id).toBe("sbx_running")
+    expect(ms).toBeGreaterThan(60 * 60_000)
+    expect(ms).toBeLessThanOrEqual(2 * 60 * 60_000)
   })
 })
 
