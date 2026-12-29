@@ -571,28 +571,48 @@ describe("a network failure under a waiting code", () => {
     children[0]!.print("net down")
     children[0]!.end({ exitCode: 1 })
     await settle()
-    expect(ops.get(id)).toMatchObject({ state: "starting" })
+    expect(ops.get(id)).toMatchObject({ state: "starting", notice: expect.stringContaining("no longer works") })
     expect(ops.get(id).prompt).toBeUndefined()
     await sleep(20)
     expect(children).toHaveLength(2)
     code(children[1]!, "NEW-CODE2")
-    expect(ops.get(id)).toMatchObject({ state: "waiting", prompt: { userCode: "NEW-CODE2" } })
+    expect(ops.get(id)).toMatchObject({ state: "waiting", prompt: { userCode: "NEW-CODE2" }, notice: expect.any(String) })
     parent = { loggedIn: true, id: "acct_1", fingerprint: "digest" }
     children[1]!.end({ exitCode: 0 })
     await settle()
     expect(ops.get(id).state).toBe("succeeded")
   })
 
-  it("keeps trying through repeated failures while time remains", async () => {
-    ops = withNetPlan()
+  it("keeps trying through repeated failures while time remains, waiting longer each time", async () => {
+    vi.useFakeTimers()
+    ops = withNetPlan(1_000)
     const { id } = await ops.start("codex")
-    for (let i = 0; i < 3; i++) {
+    const waits = [1_000, 2_000, 4_000, 8_000]
+    for (let i = 0; i < waits.length; i++) {
       children[i]!.print("net down")
       children[i]!.end({ exitCode: 1 })
-      await sleep(20)
+      await vi.advanceTimersByTimeAsync(waits[i]! - 1)
+      expect(children).toHaveLength(i + 1)
+      await vi.advanceTimersByTimeAsync(1)
       expect(children).toHaveLength(i + 2)
     }
     expect(ops.get(id).state).toBe("starting")
+  })
+
+  it("starts again from the short wait once a code was obtained", async () => {
+    vi.useFakeTimers()
+    ops = withNetPlan(1_000)
+    await ops.start("codex")
+    for (let i = 0; i < 2; i++) {
+      children[i]!.print("net down")
+      children[i]!.end({ exitCode: 1 })
+      await vi.advanceTimersByTimeAsync(1_000 * 2 ** i)
+    }
+    code(children[2]!, "GOT-CODE3")
+    children[2]!.print("net down")
+    children[2]!.end({ exitCode: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(children).toHaveLength(4)
   })
 
   it("fails with the network error once its own time is up", async () => {

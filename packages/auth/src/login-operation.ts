@@ -78,6 +78,8 @@ export interface LoginOperationView {
   updatedAt: string
   /** When the prompt stops being valid. */
   expiresAt?: string
+  /** Set after the program was started again: any code shown before no longer works. */
+  notice?: string
   error?: LoginFailure
   result?: LoginOperationResult
 }
@@ -130,6 +132,10 @@ const MAX_OUTPUT_CHARS = 64 * 1024
 const LIFETIME_GRACE_MS = 15_000
 const KILL_AFTER_MS = 5_000
 const NETWORK_RETRY_MS = 5_000
+/** The wait doubles after each failure in a row, up to this many times the first. */
+const NETWORK_RETRY_MAX_FACTOR = 12
+const RESTART_NOTICE =
+  "The connection dropped, so the earlier code no longer works. A new code replaces it here as soon as the network is back."
 const MAX_INPUT_CHARS = 4096
 
 const FINAL: ReadonlySet<LoginOperationState> = new Set(["succeeded", "expired", "cancelled", "failed"])
@@ -155,6 +161,8 @@ interface Operation {
   key: string
   /** Pending restart of the program after a network failure. */
   retry?: NodeJS.Timeout
+  /** Network failures in a row since a code was last obtained. */
+  failures: number
 }
 
 /** Two operations on the same key would write the same stored login, however its directory is spelled. */
@@ -301,6 +309,7 @@ export class LoginOperations {
         output: "",
         deadlineMs: this.now() + plan.lifetimeMs + LIFETIME_GRACE_MS,
         key,
+        failures: 0,
       }
       op.child = this.spawn(plan)
     } catch (err) {
@@ -342,11 +351,14 @@ export class LoginOperations {
    */
   private retryAfterNetworkFailure(op: Operation, plan: HeadlessLoginPlan, error: LoginFailure): boolean {
     if (error.code !== "network" || op.beforeCode || op.stopped) return false
-    if (this.now() + this.retryDelayMs >= op.deadlineMs) return false
+    // Waits longer after each failure in a row: a provider is not asked for a code every few seconds.
+    const delay = Math.min(this.retryDelayMs * 2 ** op.failures, this.retryDelayMs * NETWORK_RETRY_MAX_FACTOR)
+    if (this.now() + delay >= op.deadlineMs) return false
+    op.failures++
     const { prompt: _prompt, expiresAt: _expiresAt, ...rest } = op.view
     op.view = rest
     op.output = ""
-    this.update(op, { state: "starting" })
+    this.update(op, { state: "starting", notice: RESTART_NOTICE })
     op.retry = setTimeout(() => {
       op.retry = undefined
       if (FINAL.has(op.view.state) || op.stopped) return
@@ -357,7 +369,7 @@ export class LoginOperations {
         return
       }
       this.attach(op, plan)
-    }, this.retryDelayMs)
+    }, delay)
     op.retry.unref()
     return true
   }
@@ -466,6 +478,7 @@ export class LoginOperations {
     if (op.view.state !== "starting") return
     const prompt = plan.readPrompt(stripVTControlCharacters(op.output))
     if (prompt) {
+      op.failures = 0
       this.update(op, { state: "waiting", prompt, expiresAt: new Date(this.now() + plan.lifetimeMs).toISOString() })
     }
   }
@@ -579,7 +592,7 @@ export class LoginOperations {
       op.retry = undefined
       void this.release(op)
     }
-    const { prompt: _prompt, expiresAt: _expiresAt, ...rest } = op.view
+    const { prompt: _prompt, expiresAt: _expiresAt, notice: _notice, ...rest } = op.view
     op.view = rest
     op.output = ""
     this.update(op, { state, ...patch })

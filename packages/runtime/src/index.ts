@@ -104,7 +104,7 @@ export { DEFAULT_MAINTAIN_CONCURRENCY } from "./config/config-schema.js"
 import { registerHarnessPresetTools } from "./harness-preset-tools.js"
 import { registerAccountSlotTools } from "./accounts/slot-tools.js"
 import { registerAccountHealthTools, summarizeAccountHealth } from "./accounts/health-tools.js"
-import { sessionAccount, startAccountStates } from "./accounts/account-state.js"
+import { createAccountStateStore, sessionAccount, startAccountStates } from "./accounts/account-state.js"
 import { registerUserPresetTools } from "./user-preset-tools.js"
 import { registerModelListTools } from "./model-list-tools.js"
 import { loadModelListSource } from "./model-list-store.js"
@@ -3623,7 +3623,7 @@ export async function createGateway(
         return result.descriptor
       }
     : undefined
-  const accountStates = startAccountStates({ events, sessionEvents, accountOf: id => sessionAccount(sessions.get(id)) })
+  const accountStates = startAccountStates({ events, sessionEvents, accountOf: id => sessionAccount(sessions.get(id)), store: createAccountStateStore() })
   const turnRetryController = createTurnRetryController({
     registry: sessions,
     sessionEvents,

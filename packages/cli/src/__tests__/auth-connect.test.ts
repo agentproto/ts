@@ -130,3 +130,21 @@ describe("auth reauth codex picks the login the machine can do", () => {
     expect(await argsRun("--browser", "--headless")).toBeUndefined()
   })
 })
+
+describe("describeLogin", () => {
+  it("says when an earlier code no longer works", async () => {
+    const { describeLogin } = await import("../reauth/connect.js")
+    const text = describeLogin({
+      id: "login_x",
+      source: "codex",
+      displayName: "Codex",
+      state: "waiting",
+      startedAt: "2026-12-29T10:00:00.000Z",
+      updatedAt: "2026-12-29T10:01:00.000Z",
+      prompt: { url: "https://login.example.test", userCode: "NEW-CODE2", instructions: "enter it" },
+      notice: "The connection dropped, so the earlier code no longer works.",
+    })
+    expect(text).toContain("code: NEW-CODE2")
+    expect(text).toContain("note: The connection dropped, so the earlier code no longer works.")
+  })
+})

@@ -222,6 +222,63 @@ describe("account states", () => {
     expect(sent).toEqual([])
   })
 
+  describe("across a restart", () => {
+    const memoryStore = (initial?: Record<string, { status: string; loginProblem?: string }>) => {
+      let saved = initial
+      return {
+        load: async () => saved,
+        save: async (v: Record<string, { status: string; loginProblem?: string }>) => void (saved = v),
+        get saved() {
+          return saved
+        },
+      }
+    }
+    const restart = async (store: ReturnType<typeof memoryStore>) => {
+      states.dispose()
+      sent = []
+      states = start({ store })
+      await later(MIN)
+    }
+    const lost = () => {
+      login = { state: "expired", expiresAt: null, parent: { source: "codex", loggedIn: false } }
+    }
+
+    it("announces an account that went bad while the daemon was stopped, once", async () => {
+      lost()
+      await restart(memoryStore({ a: { status: "ok" } }))
+      expect(sent).toEqual([expect.objectContaining({ profileRef: "a", previous: "ok", status: "login_required", loginProblem: "missing" })])
+      await later(60 * MIN)
+      expect(sent).toHaveLength(1)
+    })
+
+    it("says nothing when the stored state is the one found, or when nothing was stored", async () => {
+      await restart(memoryStore({ a: { status: "ok" } }))
+      expect(sent).toEqual([])
+      lost()
+      await restart(memoryStore({ a: { status: "login_required", loginProblem: "missing" } }))
+      expect(sent).toEqual([])
+      await restart(memoryStore())
+      expect(sent).toEqual([])
+    })
+
+    it("keeps what it announced, so the next run repeats nothing", async () => {
+      const store = memoryStore({ a: { status: "ok" } })
+      lost()
+      await restart(store)
+      expect(sent).toHaveLength(1)
+      expect(store.saved).toEqual({ a: { status: "login_required", loginProblem: "missing" } })
+      await restart(store)
+      expect(sent).toEqual([])
+    })
+
+    it("a store that cannot be read or written never stops the checks", async () => {
+      lost()
+      await restart({ load: async () => Promise.reject(new Error("disk")), save: async () => Promise.reject(new Error("disk")) } as never)
+      expect(sent).toEqual([])
+      expect((await status())?.status).toBe("login_required")
+    })
+  })
+
   it("a proof is worth what it was given for: another login, or one that cannot be read, is unknown again", async () => {
     login = { state: "unknown", expiresAt: null }
     expect(await status()).toMatchObject({ status: "unknown" })
