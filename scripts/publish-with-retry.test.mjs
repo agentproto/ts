@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { alreadyPublishedOnly, classifyFailure, runPublish } from './publish-with-retry.mjs'
+import { alreadyPublishedOnly, classifyFailure, runPublish, runStagedPublish } from './publish-with-retry.mjs'
 
 test('classifyFailure: HTTP 429 is transient', () => {
   assert.equal(classifyFailure('npm WARN publish ... \ngit push failed: HTTP 429 Too Many Requests'), 'transient')
@@ -60,4 +63,91 @@ test('runPublish: an already-published-only failure succeeds without retrying', 
   assert.equal(code, 0)
   assert.equal(logs.filter((l) => l.includes('attempt')).length, 1)
   assert.ok(logs.some((l) => l.includes('treating as success')))
+})
+
+/** Workspace fixture with the SDK, the scaffolder template that depends on it,
+ *  and the CLI that depends on the scaffolder. */
+function makePublishFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'publish-with-retry-'))
+  const put = (rel, value) => {
+    mkdirSync(join(root, rel, '..'), { recursive: true })
+    writeFileSync(join(root, rel), typeof value === 'string' ? value : JSON.stringify(value, null, 2))
+  }
+  put('packages/sdk/package.json', { name: '@agentproto/sdk', version: '0.1.4' })
+  put('packages/create-agentproto-app/package.json', { name: 'create-agentproto-app', version: '0.6.0', dependencies: { 'gray-matter': '^4.0.3' } })
+  put('packages/create-agentproto-app/templates/react-ts/ui/package.json', {
+    name: '__APP_SLUG__-ui',
+    dependencies: { '@agentproto/sdk': '^__SDK_VERSION__' },
+  })
+  put('packages/cli/package.json', { name: '@agentproto/cli', version: '1.0.0', dependencies: { 'create-agentproto-app': 'workspace:*' } })
+  const packagesFile = join(root, 'pending.txt')
+  writeFileSync(packagesFile, '@agentproto/sdk@0.1.4\ncreate-agentproto-app@0.6.0\n@agentproto/cli@1.0.0\n')
+  return { root, packagesFile }
+}
+
+function privateState(root) {
+  return Object.fromEntries(
+    ['sdk', 'create-agentproto-app', 'cli'].map((dir) => [
+      dir,
+      JSON.parse(readFileSync(join(root, 'packages', dir, 'package.json'), 'utf8')).private === true,
+    ]),
+  )
+}
+
+test('runStagedPublish: follows generated template dependencies and publishes dependencies first', async () => {
+  const { root, packagesFile } = makePublishFixture()
+  const calls = []
+  const visibleByCall = []
+  const run = ({ command }) => {
+    calls.push(command)
+    if (command === 'pnpm build') return { status: 0, stdout: '', stderr: '' }
+    const state = privateState(root)
+    visibleByCall.push(Object.keys(state).filter((dir) => !state[dir]).sort())
+    return { status: 0, stdout: '', stderr: '' }
+  }
+  const code = await runStagedPublish({
+    root,
+    packagesFile,
+    buildCommand: 'pnpm build',
+    publishCommand: 'pnpm changeset publish',
+    log: () => {},
+    run,
+    sleep: async () => {},
+  })
+  assert.equal(code, 0)
+  assert.deepEqual(calls, ['pnpm build', 'pnpm changeset publish', 'pnpm changeset publish', 'pnpm changeset publish'])
+  // create-agentproto-app's own package.json never names @agentproto/sdk; only
+  // its generated template does, so it must still wait for the SDK layer.
+  assert.deepEqual(visibleByCall, [
+    ['sdk'],
+    ['create-agentproto-app', 'sdk'],
+    ['cli', 'create-agentproto-app', 'sdk'],
+  ])
+  assert.deepEqual(privateState(root), { sdk: false, 'create-agentproto-app': false, cli: false })
+})
+
+test('runStagedPublish: a failed dependency layer stops before its dependents publish', async () => {
+  const { root, packagesFile } = makePublishFixture()
+  const publishCalls = []
+  const run = ({ command }) => {
+    if (command === 'pnpm build') return { status: 0, stdout: '', stderr: '' }
+    const state = privateState(root)
+    const visible = Object.keys(state).filter((dir) => !state[dir]).sort()
+    publishCalls.push(visible)
+    // @agentproto/sdk@0.1.4 is refused (ENEEDAUTH); changeset publish would
+    // otherwise carry on to create-agentproto-app and @agentproto/cli.
+    return { status: 1, stdout: '', stderr: 'an error occurred while publishing @agentproto/sdk: ENEEDAUTH' }
+  }
+  const code = await runStagedPublish({
+    root,
+    packagesFile,
+    buildCommand: 'pnpm build',
+    publishCommand: 'pnpm changeset publish',
+    log: () => {},
+    run,
+    sleep: async () => {},
+  })
+  assert.equal(code, 1)
+  assert.deepEqual(publishCalls, [['sdk']])
+  assert.deepEqual(privateState(root), { sdk: false, 'create-agentproto-app': false, cli: false })
 })

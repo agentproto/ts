@@ -281,14 +281,16 @@ jobs:
       # runner, id-token permission, npm version, no stored token, matching
       # repository fields, and an OIDC token exchange per package about to be
       # published (the call npm makes at publish time, without publishing).
-      # Fails before any publish when the setup is wrong for every package;
-      # a refusal for some packages is reported on each and the post-publish
-      # check below turns the job red.
+      # Fails before any publish when the setup is wrong, when any pending
+      # package fails its repository check, or when npm refuses the OIDC token
+      # for ANY package left in the publish set; the publish never starts
+      # half-authorized.
       #
       # A name npm has never seen cannot be created by trusted publishing. It
       # is left out of this run (with every pending package that depends on
-      # it), listed in the job summary, and the rest still publishes; this
-      # step's `pending` is false when nothing is left.
+      # it, including generated template dependencies), listed in the job
+      # summary, and the rest still publishes; this step's `pending` is false
+      # when nothing is left.
       - name: Check npm trusted publishing (oidc)
         id: oidc
         if: ${{ steps.unpublished.outputs.pending == 'true' && env.NPM_PUBLISH_MODE == 'oidc' }}
@@ -344,9 +346,13 @@ jobs:
       # (scripts/publish-with-retry.mjs, up to 3 attempts with backoff on
       # transient signatures: HTTP 429, "fatal error in commit_refs", "remote
       # rejected", sideband disconnect). A retry is safe because `changeset
-      # publish` is idempotent: it skips versions already on npm. It only tags
-      # locally; the reconcile step below pushes the tags and creates the
-      # per-package GitHub releases. Non-transient failures exit immediately.
+      # publish` is idempotent: it skips versions already on npm. Before each
+      # dependency layer, packages in later layers are hidden (private), so a
+      # dependency failure stops dependents instead of publishing them; the
+      # generated-template edge (create-agentproto-app -> @agentproto/sdk) is
+      # part of that graph. It only tags locally; the reconcile step below
+      # pushes the tags and creates the per-package GitHub releases.
+      # Non-transient failures exit immediately.
       - name: Publish
         id: publish
         if: ${{ steps.unpublished.outputs.pending == 'true' && steps.oidc.outputs.pending != 'false' }}
