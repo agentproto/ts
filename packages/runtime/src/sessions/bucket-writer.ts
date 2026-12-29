@@ -1,0 +1,156 @@
+import { createHash } from "node:crypto"
+import { stat } from "node:fs/promises"
+
+import { bucketSessionsFile, writeBucketText } from "../workspace-buckets.js"
+
+/** Idle time after a bucket's last write before its cold text is released. */
+export const BUCKET_COLD_TEXT_IDLE_MS = 30_000
+/** Byte ceiling of all cold text kept off-heap at once; older buckets go first. */
+export const BUCKET_COLD_TEXT_MAX_BYTES = 32 * 1024 * 1024
+
+/** What the last successful write of a bucket left on disk. */
+interface Written {
+  /** The cold rows (same objects) that write contained, in order. */
+  cold: readonly object[]
+  /** SHA-1 of the serialized hot rows. `savedAt` is excluded. */
+  hotDigest: string
+  size: number
+  mtimeMs: number
+  ino: number
+}
+
+interface ColdText {
+  cold: readonly object[]
+  text: Buffer
+}
+
+export interface BucketWriteStats {
+  skipped: number
+  written: number
+}
+
+/** `JSON.stringify(row, null, 2)` as it appears inside `sessions` of a bucket file. */
+const rowText = (row: unknown): string => "    " + JSON.stringify(row, null, 2).replaceAll("\n", "\n    ")
+
+/**
+ * Writes the per-workspace registry files, byte for byte what
+ * `writeBucketSnapshot` writes, without redoing work that did not change.
+ *
+ * - A bucket is skipped only when its hot rows serialize to the same digest, its
+ *   cold rows are the same objects in the same order, AND the file on disk still
+ *   has the size, mtime and inode of our last write. A missing or touched file
+ *   takes the full write.
+ * - The cold rows of a bucket are serialized once into a Buffer (off the heap),
+ *   reused while they are unchanged, evicted oldest first past a byte ceiling and
+ *   released after an idle delay. Only the digest and the row references stay.
+ *
+ * `savedAt` of a skipped bucket keeps its old value; nothing reads it back.
+ */
+export function createBucketWriter(opts: { idleMs?: number; maxColdBytes?: number } = {}) {
+  const written = new Map<string, Written>()
+  const coldText = new Map<string, ColdText>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stats: BucketWriteStats = { skipped: 0, written: 0 }
+
+  const coldBytes = (): number => {
+    let n = 0
+    for (const c of coldText.values()) n += c.text.length
+    return n
+  }
+  const scheduleRelease = (): void => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    if (coldText.size === 0) return
+    timer = setTimeout(() => {
+      timer = undefined
+      coldText.clear()
+    }, opts.idleMs ?? BUCKET_COLD_TEXT_IDLE_MS)
+    timer.unref?.()
+  }
+  const same = (a: readonly object[], b: readonly object[]): boolean =>
+    a.length === b.length && a.every((row, i) => row === b[i])
+
+  return {
+    stats,
+    /** Cold text currently held, in bytes (diagnostics, tests). */
+    coldTextBytes: coldBytes,
+    /** Drop everything remembered, so the next write of every bucket is a full one. */
+    reset(): void {
+      written.clear()
+      coldText.clear()
+      if (timer) clearTimeout(timer)
+      timer = undefined
+    },
+    /**
+     * Write one bucket. `isCold(row)` says whether a row is an unchanging object
+     * of the history tier; cold rows must come after every other row, otherwise
+     * the bucket is written whole without any cache.
+     */
+    async write(
+      root: string,
+      slug: string,
+      savedAt: string,
+      rows: readonly unknown[],
+      isCold: (row: unknown) => boolean,
+    ): Promise<"skipped" | "written"> {
+      let firstCold = rows.length
+      while (firstCold > 0 && isCold(rows[firstCold - 1])) firstCold--
+      const contiguous = !rows.slice(0, firstCold).some(isCold)
+      const hotRows = contiguous ? rows.slice(0, firstCold) : rows
+      const cold = (contiguous ? rows.slice(firstCold) : []) as object[]
+      const hot = hotRows.map(rowText)
+      const hotDigest = createHash("sha1").update(hot.join(",\n")).digest("hex")
+
+      const target = bucketSessionsFile(root, slug)
+      const last = written.get(slug)
+      if (last && last.hotDigest === hotDigest && same(last.cold, cold)) {
+        const now = await stat(target).catch(() => undefined)
+        if (now && now.size === last.size && now.mtimeMs === last.mtimeMs && now.ino === last.ino) {
+          stats.skipped++
+          return "skipped"
+        }
+      }
+
+      let coldPart: Buffer | undefined
+      if (cold.length > 0) {
+        const cached = coldText.get(slug)
+        if (cached && same(cached.cold, cold)) {
+          coldPart = cached.text
+        } else {
+          coldPart = Buffer.from(cold.map(rowText).join(",\n"), "utf8")
+          coldText.delete(slug)
+          // Only a bucket that is being rewritten is worth keeping text for:
+          // the first write of every bucket after boot would otherwise fill it.
+          if (last) {
+            coldText.set(slug, { cold, text: coldPart })
+            const max = opts.maxColdBytes ?? BUCKET_COLD_TEXT_MAX_BYTES
+            for (const key of [...coldText.keys()]) {
+              if (coldBytes() <= max) break
+              coldText.delete(key)
+            }
+          }
+        }
+      } else {
+        coldText.delete(slug)
+      }
+
+      const body = [hot.join(",\n"), coldPart && hot.length > 0 ? ",\n" : ""]
+      const head = `{\n  "savedAt": ${JSON.stringify(savedAt)},\n  "sessions": `
+      const buf =
+        hot.length === 0 && !coldPart
+          ? Buffer.from(`${head}[]\n}\n`, "utf8")
+          : Buffer.concat([
+              Buffer.from(`${head}[\n${body.join("")}`, "utf8"),
+              coldPart ?? Buffer.alloc(0),
+              Buffer.from("\n  ]\n}\n", "utf8"),
+            ])
+      await writeBucketText(root, slug, buf)
+      const after = await stat(target).catch(() => undefined)
+      if (after) written.set(slug, { cold, hotDigest, size: after.size, mtimeMs: after.mtimeMs, ino: after.ino })
+      else written.delete(slug)
+      stats.written++
+      scheduleRelease()
+      return "written"
+    },
+  }
+}
