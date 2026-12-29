@@ -721,7 +721,7 @@ describe("compileWorkflow — declarative agent step", () => {
     expect(plain.model).toBe("from-agent-md")
     // Host model is the fallback when AGENT.md names none.
     expect(compileWorkflow(
-      defineWorkflow({ name: "H", id: "h", description: "Host model only.", version: "0.1.0", inputs: {}, outputs: {},
+      defineWorkflow({ name: "Host model", id: "host-model", description: "Host model only.", version: "0.1.0", inputs: {}, outputs: {},
         steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go." } as never] }),
       { tools, candidates, agentRefs: { "@my-app/helper": { adapter: "codex", hostModel: "gpt-5" } } as never },
     ).steps[0]).toMatchObject({ model: "gpt-5" })
@@ -731,7 +731,7 @@ describe("compileWorkflow — declarative agent step", () => {
     expect(other.model).toBe("from-agent-md")
     expect(compile({ access: { profileRef: "mine" } }).auth).toBeUndefined()
     const otherHost = compileWorkflow(
-      defineWorkflow({ name: "O", id: "o", description: "Other adapter.", version: "0.1.0", inputs: {}, outputs: {},
+      defineWorkflow({ name: "Other adapter", id: "other-adapter", description: "Other adapter.", version: "0.1.0", inputs: {}, outputs: {},
         steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, adapter: "claude-code", prompt: "Go." } as never] }),
       { tools, candidates, agentRefs: { "@my-app/helper": { adapter: "codex", hostModel: "gpt-5" } } as never },
     ).steps[0] as AgentStep

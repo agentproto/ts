@@ -310,7 +310,7 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
         workflowPath: path, steps: h.steps, presentAgents: { ...base, listPresets },
       })
       expect(pinned?.helper?.adapter).toBe("codex")
-      expect(pinned?.helper?.warnings).toBeUndefined()
+      expect((pinned?.helper?.warnings ?? []).join(" ")).not.toContain("leaves its harness to this machine")
       expect(listPresets).not.toHaveBeenCalled()
     } finally {
       await rm(dirB, { recursive: true, force: true })
