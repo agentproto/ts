@@ -597,6 +597,24 @@ describe("dataDir resolution — explicit dataDir outside the app dir", () => {
     expect(existsSync(join(outside, "deeper"))).toBe(false)
   })
 
+  it("never follows a link left at the old, guessable temp file name", async () => {
+    const dataDir = join(store, "d")
+    const outside = join(store, "outside")
+    await mkdir(outside, { recursive: true })
+    await writeFile(join(outside, "keep.txt"), "keep", "utf8")
+    const { client } = await setup(dir, dataDir)
+    await client.callTool({ name: "app_data_write", arguments: { appId: APP_ID, path: "seed.json", content: 1 } })
+    await symlink(join(outside, "keep.txt"), join(dataDir, `target.json.tmp.${process.pid}`))
+
+    const res = await client.callTool({
+      name: "app_data_write",
+      arguments: { appId: APP_ID, path: "target.json", content: { x: 1 } },
+    })
+    expect(isError(res)).toBe(false)
+    expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("keep")
+    expect(JSON.parse(await readFile(join(dataDir, "target.json"), "utf8"))).toEqual({ x: 1 })
+  })
+
   it("refuses to write through a dangling link that points outside the data dir", async () => {
     const dataDir = join(store, "d")
     const outside = join(store, "outside")

@@ -64,6 +64,7 @@
  * will live, which is one reason it must be separable from the source tree.
  */
 
+import { randomBytes } from "node:crypto"
 import { statSync } from "node:fs"
 import { lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
@@ -730,8 +731,9 @@ function errorResult(text: string): {
 
 async function atomicWrite(filePath: string, data: string): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.tmp.${process.pid}`
-  await writeFile(tmp, data, "utf8")
+  // An unpredictable name, created exclusively: a link left at a guessable name is never followed.
+  const tmp = `${filePath}.tmp.${randomBytes(8).toString("hex")}`
+  await writeFile(tmp, data, { encoding: "utf8", flag: "wx" })
   await rename(tmp, filePath)
 }
 
