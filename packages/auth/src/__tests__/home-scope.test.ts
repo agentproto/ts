@@ -379,6 +379,23 @@ describe("profiles whose key stayed in the shared slot", () => {
     expect(ownMap.size).toBe(0)
   })
 
+  it("a failing shared-slot check cannot strand a profile whose key is already deleted", async () => {
+    const { store, ownMap } = twoSlotStore({ "agentproto.auth.openrouter": "OWN" }, {})
+    store.heldOnlyInSharedSlot = async () => { throw new Error("keychain locked") }
+    const { deps, profiles } = depsFor(store, profile)
+    await expect(deleteAuthProfile("or", deps)).resolves.toMatchObject({ deleted: true })
+    expect(ownMap.size).toBe(0)
+    expect(profiles.has("or")).toBe(false)
+  })
+
+  it("linking over a copy that only the shared slot holds says the copy stays", async () => {
+    const { store } = twoSlotStore({}, { "agentproto.auth.openrouter": "SAME" })
+    const { deps } = depsFor(store, profile)
+    const linked = await linkAuthProfile("or", hermesConfigRef("OPENROUTER_API_KEY"), "SAME", deps)
+    expect(linked.credentialRef).toBe(hermesConfigRef("OPENROUTER_API_KEY"))
+    expect(linked.sharedSlotsKept).toEqual(["agentproto.auth.openrouter"])
+  })
+
   it("deleting one that has its own slot reports nothing extra", async () => {
     const { store } = twoSlotStore({ "agentproto.auth.openrouter": "OWN" }, {})
     const { deps } = depsFor(store, profile)

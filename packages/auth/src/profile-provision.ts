@@ -536,7 +536,8 @@ export async function deleteAuthProfile(
     await deps.store.delete?.({ path: ref })
     // A secret this home never stored itself (it predates per-home slots) stays
     // where it is: the slot may belong to the default home.
-    if (await deps.store.heldOnlyInSharedSlot?.({ path: ref })) sharedSlotsKept.push(ref)
+    // A failing probe must not strand the profile after its secret is gone.
+    if (await deps.store.heldOnlyInSharedSlot?.({ path: ref }).catch(() => false)) sharedSlotsKept.push(ref)
   }
   await deps.removeProfile(trimmed)
 
@@ -564,7 +565,7 @@ export async function linkAuthProfile(
   linkedRef: string,
   linkedValue: string | undefined,
   deps: ProfileProvisionDeps,
-): Promise<AuthProfile> {
+): Promise<LinkedAuthProfile> {
   const profile = await deps.getProfile(id)
   if (!profile) throw new AuthProfileValidationError(`no profile with id "${id}"`)
   if (!linkedRefServes(linkedRef, profile.endpoint)) {
@@ -594,8 +595,11 @@ export async function linkAuthProfile(
   return removeReplacedCopy(saved, deps)
 }
 
+/** A linked profile, plus the slots whose copy stays in the shared slot of the default home. */
+export type LinkedAuthProfile = AuthProfile & { sharedSlotsKept?: string[] }
+
 /** Remove the copy a linked profile no longer uses, then forget its slot. */
-async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDeps): Promise<AuthProfile> {
+async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDeps): Promise<LinkedAuthProfile> {
   const { replacedCopyRef: copyRef, ...linked } = profile
   if (copyRef === undefined) return profile
   if (!(await deps.listProfiles()).some(p => p.credentialRef === copyRef)) {
@@ -610,7 +614,9 @@ async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDe
     }
   }
   await deps.addProfile(linked)
-  return linked
+  // A copy only the shared slot holds is not this home's to remove: say it stays.
+  const shared = await deps.store.heldOnlyInSharedSlot?.({ path: copyRef }).catch(() => false)
+  return shared ? { ...linked, sharedSlotsKept: [copyRef] } : linked
 }
 
 /**

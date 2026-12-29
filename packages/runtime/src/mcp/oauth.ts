@@ -31,7 +31,7 @@ import type {
   OAuthClientMetadata,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js"
-import { renderAuthReturnPage, type AuthReturnOutcome } from "@agentproto/auth"
+import { renderAuthReturnPage, type AuthReturnOutcome, SHARED_SLOT_NOTE_MARKER } from "@agentproto/auth"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 
 export const MCP_OAUTH_CLIENT_NAME = "agentproto"
@@ -185,7 +185,12 @@ export class McpOAuthProvider implements OAuthClientProvider {
     if (!this.loaded) {
       this.loaded = true
       this.cache = undefined
-      const raw = await this.opts.io.read(this.ref).catch(() => undefined)
+      const raw = await this.opts.io.read(this.ref).catch((err: unknown) => {
+        // Absent as far as the flow goes (it will ask to sign in), but say why when
+        // the connection only exists in the shared slot of the default home.
+        if (err instanceof Error && err.message.includes(SHARED_SLOT_NOTE_MARKER)) console.warn(`[mcp-oauth] ${err.message}`)
+        return undefined
+      })
       if (raw) {
         try {
           const parsed = JSON.parse(raw) as McpOAuthState

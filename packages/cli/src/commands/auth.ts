@@ -1496,6 +1496,7 @@ async function runProfileRm(args: readonly string[]): Promise<number> {
         ? `agentproto auth: ✓ removed auth profile "${result.id}"${
             result.credentialRef && isLinkedCredentialRef(result.credentialRef)
               ? " (the key itself stays in the Hermes config.yaml)"
+              : result.credentialRef && result.sharedSlotsKept?.includes(result.credentialRef) ? ` (keychain slot ${result.credentialRef} had nothing of this home's to clear)`
               : result.credentialRef ? ` (keychain slot ${result.credentialRef} cleared when no other profile references it)` : " (source-backed — no stored secret to clear)"
           }\n` +
           (result.sharedSlotsKept?.length
