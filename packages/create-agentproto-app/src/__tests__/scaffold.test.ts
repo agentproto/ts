@@ -415,7 +415,10 @@ describe("the scaffolded app on a machine with only a ChatGPT or Claude login", 
     const target = join(root, "app")
     expect((await scaffoldApp({ targetDir: target, id: "my-app" })).ok).toBe(true)
     const dashboard = await readFile(join(target, "ui", "src", "routes", "dashboard.tsx"), "utf8")
-    expect(dashboard).toContain('useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")')
+    expect(dashboard).toContain('useMcpToolMutation<unknown, Record<string, unknown>>("app_run")')
+    // The daemon-served page gets each answer wrapped twice: the dashboard opens the inner layer itself.
+    expect(dashboard).toContain("function unwrap<T>(answer: unknown)")
+    expect(dashboard).toContain("unwrap<AppRunResult>(run.data)")
     expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt })')
     expect(dashboard).toContain('"agent_output"')
     // Polling stops once the run is over, after one last read of the reply.

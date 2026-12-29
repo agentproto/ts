@@ -15,25 +15,45 @@ interface AgentOutput {
   lines?: string[]
 }
 
+/**
+ * What a tool answers. When the page is served by the daemon, the answer of an
+ * app tool arrives as an MCP result inside another one (the text of the first
+ * holds the second as JSON), and the client unwraps only the outer layer: open
+ * the inner ones until the data itself is left.
+ */
+function unwrap<T>(answer: unknown): T | undefined {
+  let value = answer
+  for (let depth = 0; depth < 4; depth++) {
+    const text = (value as { content?: { text?: unknown }[] } | undefined)?.content?.[0]?.text
+    if (typeof text !== "string") break
+    try {
+      value = JSON.parse(text)
+    } catch {
+      return undefined
+    }
+  }
+  return value as T | undefined
+}
+
 export function DashboardRoute() {
   const connection = useMcpConnection()
   const [prompt, setPrompt] = useState("Say hello in one short sentence.")
 
   // The agent is whichever coding agent is installed and signed in on this
   // machine (see `model: auto` in its AGENT.md): no model or key to set here.
-  const run = useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")
-  const started = run.data
+  const run = useMcpToolMutation<unknown, Record<string, unknown>>("app_run")
+  const started = unwrap<AppRunResult>(run.data)
   const sessionId = started?.sessions?.[0]?.sessionId
   // `app_status` says when the work is over; both polls stop then, after one
   // last read of the reply (the two polls are not in step).
   const [finished, setFinished] = useState(false)
-  const runStatus = useMcpTool<RunStatus>(
+  const runStatus = useMcpTool<unknown>(
     "app_status",
     { appRunId: started?.appRunId },
     { enabled: started?.appRunId !== undefined && !finished, refetchInterval: finished ? undefined : 2000 },
   )
-  const state = runStatus.data?.sessions?.[0]?.activity?.state
-  const reply = useMcpTool<AgentOutput>(
+  const state = unwrap<RunStatus>(runStatus.data)?.sessions?.[0]?.activity?.state
+  const reply = useMcpTool<unknown>(
     "agent_output",
     { sessionId, lastN: 200, clean: true },
     { enabled: sessionId !== undefined, refetchInterval: finished ? undefined : 2000 },
@@ -49,7 +69,7 @@ export function DashboardRoute() {
   useEffect(() => {
     if (started?.appRunId !== undefined) setFinished(false)
   }, [started?.appRunId])
-  const lines = reply.data?.lines ?? []
+  const lines = unwrap<AgentOutput>(reply.data)?.lines ?? []
 
   return (
     <section>
