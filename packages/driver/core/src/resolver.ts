@@ -144,11 +144,15 @@ export function resolveDriver(args: {
     if (pinned) {
       return { ok: true, provider: pinned.provider, implementsEntry: pinned.entry }
     }
+    const pinnedRejection = rejected.find(r => r.providerId === context.pinnedProvider)
+    const pinnedReason = pinnedRejection
+      ? `rejected at phase ${pinnedRejection.phase} (${pinnedRejection.reason})`
+      : "not among the candidate drivers"
     return {
       ok: false,
       error: {
         code: "pinned_provider_unavailable",
-        message: `Pinned provider '${context.pinnedProvider}' was filtered by an earlier resolver phase.`,
+        message: `Pinned driver '${context.pinnedProvider}' is unavailable for tool '${tool.id}': ${pinnedReason}.`,
         rejected,
       },
     }
@@ -161,7 +165,7 @@ export function resolveDriver(args: {
       ok: false,
       error: {
         code,
-        message: `No provider survived resolver filters for tool '${tool.id}'.`,
+        message: noRouteMessage(code, tool.id, rejected, context),
         rejected,
       },
     }
@@ -206,6 +210,28 @@ function findImplementsEntry(
   tool: ToolHandle
 ): ImplementsEntry | undefined {
   return provider.implements.find(e => normalizeToolId(e.tool) === tool.id)
+}
+
+function noRouteMessage(
+  code: "no_route" | "policy_violation" | "region_mismatch",
+  toolId: string,
+  rejected: ReadonlyArray<{ providerId: string; phase: number; reason: string }>,
+  context: ResolverContext
+): string {
+  const trail =
+    rejected.length === 0
+      ? "no candidate drivers were offered"
+      : rejected
+          .map(r => `${r.providerId} (phase ${r.phase}: ${r.reason})`)
+          .join(", ")
+  switch (code) {
+    case "policy_violation":
+      return `No driver is allowed to run tool '${toolId}' under the active policy: ${trail}.`
+    case "region_mismatch":
+      return `No driver can run tool '${toolId}' in region '${context.regionConstraint}': ${trail}.`
+    case "no_route":
+      return `No driver can run tool '${toolId}': ${trail}.`
+  }
 }
 
 function inferNoRouteCode(
