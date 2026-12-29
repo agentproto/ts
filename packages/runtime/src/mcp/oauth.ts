@@ -27,6 +27,7 @@ import type {
   OAuthClientMetadata,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js"
+import { renderAuthReturnPage, type AuthReturnOutcome } from "@agentproto/auth"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 
 export const MCP_OAUTH_CLIENT_NAME = "agentproto"
@@ -572,11 +573,10 @@ interface CallbackListener {
   close(): void
 }
 
-function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/g,
-    ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!
-  )
+/** Answer the browser with the shared return page (escaped, no-store, locked-down CSP). */
+function respondWithPage(res: ServerResponse, outcome: AuthReturnOutcome): void {
+  const page = renderAuthReturnPage(outcome)
+  res.writeHead(page.status, page.headers).end(page.body)
 }
 
 /** The listener (and its result promise) exist before the consent URL is
@@ -619,17 +619,16 @@ async function listenForCallback(
         settle.reject(
           new McpOAuthAuthorizationDeniedError(error, q.get("error_description") ?? undefined)
         )
-        res
-          .writeHead(400, { "content-type": "text/plain; charset=utf-8" })
-          .end("authorization denied")
+        respondWithPage(res, {
+          ok: false,
+          message: `authorization denied (${error}${q.get("error_description") ? `: ${q.get("error_description")}` : ""})`,
+        })
         return
       }
       const code = q.get("code")
       const state = q.get("state")
       if (!code || !state || !(await stateOk(state))) {
-        res
-          .writeHead(400, { "content-type": "text/plain; charset=utf-8" })
-          .end("invalid authorization response")
+        respondWithPage(res, { ok: false, message: "invalid authorization response" })
         return
       }
       // Re-check after the async state validation: two concurrent callbacks
@@ -670,10 +669,10 @@ async function listenForCallback(
       const res = pendingResponse
       pendingResponse = undefined
       if (!res || res.destroyed) return
-      const body = outcome.ok
-        ? "<p>agentproto: authorization received. You can close this tab.</p>"
-        : `<p>agentproto: authorization failed — ${escapeHtml(outcome.message)}</p>`
-      res.writeHead(outcome.ok ? 200 : 400, { "content-type": "text/html; charset=utf-8" })
+      const page = renderAuthReturnPage(
+        outcome.ok ? { ok: true } : { ok: false, message: outcome.message }
+      )
+      res.writeHead(page.status, page.headers)
       await new Promise<void>(resolve => {
         let done = false
         const finish = (): void => {
@@ -682,7 +681,7 @@ async function listenForCallback(
           resolve()
         }
         res.once("close", finish)
-        res.end(body, finish)
+        res.end(page.body, finish)
       })
     },
     close() {

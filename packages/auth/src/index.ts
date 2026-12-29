@@ -228,3 +228,11 @@ export {
   type CodexLoginInfo,
   type CodexWorkspaceInfo,
 } from "./codex-login.js"
+
+export {
+  AUTH_RETURN_PAGE_HEADERS,
+  escapeHtml,
+  renderAuthReturnPage,
+  type AuthReturnOutcome,
+  type AuthReturnPage,
+} from "./return-page.js"
