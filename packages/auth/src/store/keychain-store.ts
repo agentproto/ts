@@ -18,6 +18,7 @@
 import { z } from "zod"
 import {
   deleteKeychainToken,
+  hasSharedSlotOnly,
   hasKeychainToken,
   readKeychainToken,
   writeKeychainToken,
@@ -81,6 +82,13 @@ export class KeychainStore implements CredentialStore {
     if (isLinkedCredentialRef(ref.path)) return (await this.read(ref)) !== undefined
     const account = ref.account ?? ref.path
     return ref.sharedFallback ? hasKeychainToken(ref.path, account, { sharedFallback: true }) : hasKeychainToken(ref.path, account)
+  }
+
+  /** Whether this home has no entry at `ref` but the shared (default-home) slot
+   *  does: a secret stored before homes had slots of their own. Existence only. */
+  async heldOnlyInSharedSlot(ref: StoreRef): Promise<boolean> {
+    if (isLinkedCredentialRef(ref.path)) return false
+    return hasSharedSlotOnly(ref.path, ref.account ?? ref.path)
   }
 
   async write(ref: StoreRef, cred: StoredCredential): Promise<void> {

@@ -47,6 +47,7 @@
  * `restartAgentSession`.
  */
 
+import { readWorkspaceGitToken } from "../spawn/session-spawn/workspace-git-token.js"
 import type { MemoryStore } from "@agentproto/memory"
 import { adapterProviderField, effectiveAdapterProvider } from "../model-wire.js"
 import { resolveContextContinuityPolicy, type ContextContinuityPolicy } from "./context-continuity.js"
@@ -250,7 +251,7 @@ export async function cloudRelayEnv(input: {
       ? await cloudRepoSpawnEnv(
           findWorkspace(await loadWorkspacesConfig(), input.workspaceSlug)?.remote,
           input.configDir,
-          async ref => (await new KeychainStore().read({ path: ref }))?.value,
+          readWorkspaceGitToken,
           workspaceRemotePort,
         )
       : {}),

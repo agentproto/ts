@@ -35,7 +35,7 @@ import {
   SUBACCOUNT_KIND_RE,
 } from "./subaccounts.js"
 import { isLinkedCredentialRef, linkedRefServes } from "./store/linked-ref.js"
-import type { CredentialStore } from "./store/types.js"
+import { profileSlot, type CredentialStore } from "./store/types.js"
 
 /** Input to {@link createAuthProfile}. `credential` is the raw secret — it is
  *  written to the store and NEVER returned. Exactly one of `credential` /
@@ -118,6 +118,9 @@ export interface DeletedAuthProfile {
   id: string
   /** The slot the credential lived at, when a profile was actually removed. */
   credentialRef?: string
+  /** Slots the profile used that still hold a secret in the shared
+   *  (default-home) slot, which was left alone. */
+  sharedSlotsKept?: string[]
 }
 
 /** Injectable persistence surface — production wires these to
@@ -465,7 +468,8 @@ export async function createAuthProfile(
   // Never replace a stored secret by accident: the slot may belong to a
   // profile this profile list does not know about.
   const slot = { path: credentialRef }
-  if ((await deps.store.has?.(slot)) && input.overwriteExisting !== true) {
+  const occupied = (await deps.store.has?.(slot)) === true
+  if (occupied && input.overwriteExisting !== true) {
     throw new AuthProfileValidationError(
       `the credential slot "${credentialRef}" already holds a credential and was not changed — ` +
         `pick another slot with credentialRef (--credential-ref <slot>), or replace it on purpose ` +
@@ -484,7 +488,14 @@ export async function createAuthProfile(
     ...(v.origin ? { origin: v.origin } : {}),
     ...(v.routes ? { routes: v.routes } : {}),
   }
-  await deps.addProfile(profile)
+  try {
+    await deps.addProfile(profile)
+  } catch (err) {
+    // Do not leave the key behind: a retry would find the slot occupied. A slot
+    // that was replaced on purpose is not ours to remove.
+    if (!occupied) await deps.store.delete?.(slot).catch(() => {})
+    throw err
+  }
 
   return {
     id: profile.id,
@@ -519,15 +530,20 @@ export async function deleteAuthProfile(
   // The secret goes first: if that fails, the profile is still there to retry
   // with. Source-backed and linked profiles store none.
   const others = (await deps.listProfiles()).filter(p => p.id !== trimmed)
+  const sharedSlotsKept: string[] = []
   for (const ref of [profile.credentialRef, profile.replacedCopyRef]) {
     if (ref === undefined || isLinkedCredentialRef(ref) || others.some(p => p.credentialRef === ref)) continue
     await deps.store.delete?.({ path: ref })
+    // A secret this home never stored itself (it predates per-home slots) stays
+    // where it is: the slot may belong to the default home.
+    if (await deps.store.heldOnlyInSharedSlot?.({ path: ref })) sharedSlotsKept.push(ref)
   }
   await deps.removeProfile(trimmed)
 
   return {
     deleted: true,
     id: trimmed,
+    ...(sharedSlotsKept.length > 0 ? { sharedSlotsKept } : {}),
     ...(profile.credentialRef !== undefined ? { credentialRef: profile.credentialRef } : {}),
   }
 }
@@ -562,7 +578,7 @@ export async function linkAuthProfile(
   if (!linkedValue) {
     throw new AuthProfileValidationError(`the key "${id}" would link to is absent; nothing was changed`)
   }
-  const copy = await deps.store.read({ path: copyRef })
+  const copy = await deps.store.read(profileSlot(copyRef))
   if (copy && copy.value !== linkedValue) {
     throw new AuthProfileValidationError(
       `the key stored for "${id}" differs from the one it would link to; nothing was changed. ` +

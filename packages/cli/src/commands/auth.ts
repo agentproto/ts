@@ -1497,7 +1497,10 @@ async function runProfileRm(args: readonly string[]): Promise<number> {
             result.credentialRef && isLinkedCredentialRef(result.credentialRef)
               ? " (the key itself stays in the Hermes config.yaml)"
               : result.credentialRef ? ` (keychain slot ${result.credentialRef} cleared when no other profile references it)` : " (source-backed — no stored secret to clear)"
-          }\n`
+          }\n` +
+          (result.sharedSlotsKept?.length
+            ? `  note: ${result.sharedSlotsKept.join(", ")} still holds a secret in the shared (default home) key store slot. It was left alone because it may belong to another home; remove it from that home if it is not needed.\n`
+            : "")
         : `agentproto auth: no auth profile with id "${id}"\n`,
     )
     return 0

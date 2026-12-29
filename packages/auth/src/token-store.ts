@@ -18,6 +18,7 @@ import { scopedService } from "./home-scope.js"
 
 import {
   deleteLinuxToken,
+  hasLinuxSharedOnly,
   hasLinuxToken,
   readLinuxToken,
   writeLinuxToken,
@@ -90,14 +91,16 @@ export async function readKeychainToken(
   }
   assertKeychainSupported()
   const own = scopedService(service)
-  const found = await readMacToken(own, account, opts)
   // With `sharedFallback` (profile resolution), a non-default home also reads
   // the shared slot, so a profile that records one keeps resolving. Every write
-  // and delete stays in `own`.
-  return found !== undefined || own === service || !opts?.sharedFallback ? found : readMacToken(service, account, opts)
+  // and delete stays in `own`. Only a confirmed absence leads there: a home's
+  // own slot that cannot be read must never hand back another home's key.
+  const falls = own !== service && opts?.sharedFallback === true
+  const found = await readMacToken(own, account, opts, falls)
+  return found !== undefined || !falls ? found : readMacToken(service, account, opts)
 }
 
-async function readMacToken(service: string, account: string, opts?: KeychainCallOptions): Promise<string | undefined> {
+async function readMacToken(service: string, account: string, opts?: KeychainCallOptions, strict = false): Promise<string | undefined> {
   try {
     const { stdout } = await exec(
       "security",
@@ -106,9 +109,27 @@ async function readMacToken(service: string, account: string, opts?: KeychainCal
     )
     const t = stdout.replace(/\n$/, "")
     return t || undefined
-  } catch {
+  } catch (err) {
+    const { code, stderr } = err as { code?: number | string; stderr?: string }
+    // 44 is errSecItemNotFound: a confirmed absence. Anything else (timeout,
+    // access refused, locked keychain) says nothing about the slot.
+    if (strict && code !== 44) {
+      throw new Error(`agentproto auth: cannot read this home's own entry in the macOS Keychain, so the shared one was not used: ${String(stderr ?? "").trim() || `exit ${code ?? "unknown"}`}`)
+    }
     return undefined
   }
+}
+
+/** Whether the shared (default-home) slot holds an entry this home's own slot
+ *  does not: the state of a non-default home that used to read it. Existence
+ *  only; the value is never read. Always false in the default home and on
+ *  backends that are already per-directory. */
+export async function hasSharedSlotOnly(service: string, account: string, opts?: KeychainCallOptions): Promise<boolean> {
+  if (scopedService(service) === service) return false
+  if (process.platform === "win32") return false
+  if (process.platform === "linux") return hasLinuxSharedOnly(service, account, opts)
+  assertKeychainSupported()
+  return !(await hasMacToken(scopedService(service), account, opts)) && (await hasMacToken(service, account, opts))
 }
 
 /** Longest line `security -i` reads: its buffer is 4096 bytes, and the rest of a

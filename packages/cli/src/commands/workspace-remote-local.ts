@@ -18,7 +18,7 @@
 import { execFile } from "node:child_process"
 import { realpathSync } from "node:fs"
 import { parseArgs } from "node:util"
-import { KeychainStore } from "@agentproto/auth"
+import { KeychainStore, sharedSlotNote } from "@agentproto/auth"
 import { normalizeOriginUrl, sshHostNameOf } from "@agentproto/runtime/maintain-repos"
 import {
   findWorkspace,
@@ -72,8 +72,11 @@ async function readToken(remote: WorkspaceRemote): Promise<string | undefined> {
 async function requireToken(slug: string, remote: WorkspaceRemote): Promise<string> {
   const token = await readToken(remote)
   if (!token) {
+    const note = remote.credentialRef
+      ? await sharedSlotNote({ path: remote.credentialRef }, "store the token again with the command below.")
+      : ""
     throw new Error(
-      `no stored token for workspace "${slug}". ` +
+      `no stored token for workspace "${slug}".${note} ` +
         `Fix: agentproto workspace remote set ${slug} --url ${remote.url} --token-stdin`,
     )
   }

@@ -23,9 +23,14 @@ import {
 import {
   AuthProfileValidationError,
   createAuthProfile,
+  deleteAuthProfile,
+  linkAuthProfile,
   type ProfileProvisionDeps,
 } from "../profile-provision.js"
 import type { AuthProfile } from "../profile-types.js"
+import { hermesConfigRef } from "../store/linked-ref.js"
+import { KeychainStore } from "../store/keychain-store.js"
+import { sharedSlotNote } from "../store/shared-slot-note.js"
 import { MemoryStore } from "../store/memory-store.js"
 import type { CredentialStore } from "../store/types.js"
 import { deleteKeychainToken, hasKeychainToken, readKeychainToken, writeKeychainToken } from "../token-store.js"
@@ -79,7 +84,7 @@ describe("homeScopeSuffix", () => {
 
 describe("macOS key store", () => {
   /** A fake `security`: items keyed by service+account; records every call. */
-  function fakeSecurity(seed: Record<string, string> = {}) {
+  function fakeSecurity(seed: Record<string, string> = {}, unreadable?: string) {
     const items = new Map(Object.entries(seed))
     const calls: string[][] = []
     execFileMock.mockImplementation((_cmd: string, args: string[], ...rest: unknown[]) => {
@@ -89,6 +94,7 @@ describe("macOS key store", () => {
       const run = (verb: string, svc: string | undefined, acct: string | undefined, token?: string) => {
         calls.push([verb, svc ?? ""])
         const k = `${svc}\u0000${acct}`
+        if (svc === unreadable) return cb(Object.assign(new Error("locked"), { code: 36, stderr: "keychain locked" }), "", "")
         if (verb === "add-generic-password") {
           items.set(k, token ?? "")
           return cb(null, { stdout: "" }, "")
@@ -249,5 +255,146 @@ describe("createAuthProfile never replaces a stored credential by accident", () 
     expect(created.credentialRef).toBe("agentproto.auth.openrouter")
     await store.write({ path: created.credentialRef! }, { value: "rotated", kind: "pat" })
     expect((await store.read({ path: created.credentialRef! }))?.value).toBe("rotated")
+  })
+})
+
+describe("a read that fails never falls through to the shared slot", () => {
+  it("macOS: an unreadable own slot is an error, an absent one falls back", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true })
+    useHome(tempDir())
+    const shared = "agentproto.auth.openrouter\u0000acct"
+    fakeSecurityFor({ [shared]: "MAIN" }, scopedService("agentproto.auth.openrouter"))
+    await expect(readKeychainToken("agentproto.auth.openrouter", "acct", { sharedFallback: true })).rejects.toThrow(/own entry.*shared one was not used/)
+    // Without the fallback the old swallow-everything behaviour is unchanged.
+    await expect(readKeychainToken("agentproto.auth.openrouter", "acct")).resolves.toBeUndefined()
+  })
+
+  it("Linux: only a confirmed miss (exit 1, no message) falls back", async () => {
+    useHome(tempDir())
+    const shared = "agentproto.auth.openrouter"
+    const mk = (own: { code: number; stderr: string }): LinuxTokenDeps => ({
+      notice: () => {},
+      sharedFallback: true,
+      runSecretTool: async args => {
+        const svc = args[args.indexOf("service") + 1]
+        if (args[0] !== "lookup") return { stdout: "" }
+        if (svc === "agentproto-probe") throw Object.assign(new Error("no match"), { code: 1, stderr: "" })
+        if (svc === shared) return { stdout: "MAIN\n" }
+        throw Object.assign(new Error("x"), own)
+      },
+    })
+    await expect(readLinuxToken(shared, "acct", mk({ code: 1, stderr: "" }))).resolves.toBe("MAIN")
+    await expect(readLinuxToken(shared, "acct", mk({ code: 1, stderr: "locked" }))).rejects.toThrow(/shared one was not used/)
+    await expect(readLinuxToken(shared, "acct", mk({ code: 124, stderr: "" }))).rejects.toThrow(/shared one was not used/)
+  })
+})
+
+/** Same fake as the macOS block above, reachable from other describes. */
+function fakeSecurityFor(seed: Record<string, string>, unreadable?: string) {
+  const items = new Map(Object.entries(seed))
+  const calls: string[][] = []
+  execFileMock.mockImplementation((_cmd: string, args: string[], ...rest: unknown[]) => {
+    const cb = rest[rest.length - 1] as (e: unknown, o?: unknown, s?: string) => void
+    calls.push(args)
+    const svc = args[args.indexOf("-s") + 1]
+    const acct = args[args.indexOf("-a") + 1]
+    queueMicrotask(() => {
+      if (svc === unreadable) return cb(Object.assign(new Error("locked"), { code: 36, stderr: "keychain locked" }), "", "")
+      const v = items.get(`${svc}\u0000${acct}`)
+      return v === undefined ? cb(Object.assign(new Error("nf"), { code: 44, stderr: "" }), "", "") : cb(null, { stdout: `${v}\n` }, "")
+    })
+    return undefined
+  })
+  return { calls }
+}
+
+describe("a secret that only the shared slot holds", () => {
+  it("is reported by existence alone, never read", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true })
+    useHome(tempDir())
+    const { calls } = fakeSecurityFor({ "agentproto.app-secret\u0000app/KEY": "MAIN-VALUE" })
+    const store = new KeychainStore()
+    expect(await store.heldOnlyInSharedSlot({ path: "agentproto.app-secret", account: "app/KEY" })).toBe(true)
+    expect(await store.heldOnlyInSharedSlot({ path: "agentproto.app-secret", account: "app/OTHER" })).toBe(false)
+    expect(calls.every(a => !a.includes("-w"))).toBe(true)
+    const note = await sharedSlotNote({ path: "agentproto.app-secret", account: "app/KEY" }, "store it again.", store)
+    expect(note).toContain("shared key store slot")
+    expect(note).toContain("store it again.")
+    expect(note).not.toContain("MAIN-VALUE")
+    expect(await sharedSlotNote({ path: "agentproto.app-secret", account: "app/OTHER" }, "x", store)).toBe("")
+  })
+
+  it("says nothing in the default home", async () => {
+    Object.defineProperty(process, "platform", { value: "darwin", configurable: true })
+    useHome(undefined)
+    fakeSecurityFor({ "agentproto.app-secret\u0000app/KEY": "v" })
+    expect(await new KeychainStore().heldOnlyInSharedSlot({ path: "agentproto.app-secret", account: "app/KEY" })).toBe(false)
+  })
+})
+
+/** A store whose own slots and shared slot are separate, like a non-default home. */
+function twoSlotStore(own: Record<string, string>, shared: Record<string, string>) {
+  const ownMap = new Map(Object.entries(own))
+  const store: CredentialStore = {
+    read: async ref => {
+      const v = ownMap.get(ref.path) ?? (ref.sharedFallback ? shared[ref.path] : undefined)
+      return v === undefined ? undefined : { value: v, kind: "pat" }
+    },
+    has: async ref => ownMap.has(ref.path),
+    heldOnlyInSharedSlot: async ref => !ownMap.has(ref.path) && shared[ref.path] !== undefined,
+    write: async (ref, c) => void ownMap.set(ref.path, c.value),
+    delete: async ref => void ownMap.delete(ref.path),
+  }
+  return { store, ownMap }
+}
+function depsFor(store: CredentialStore, profile: AuthProfile): { deps: ProfileProvisionDeps; profiles: Map<string, AuthProfile> } {
+  const profiles = new Map([[profile.id, profile]])
+  return {
+    profiles,
+    deps: {
+      store,
+      getProfile: async id => profiles.get(id),
+      listProfiles: async () => [...profiles.values()],
+      addProfile: async p => void profiles.set(p.id, p),
+      removeProfile: async id => profiles.delete(id),
+    },
+  }
+}
+
+describe("profiles whose key stayed in the shared slot", () => {
+  const profile: AuthProfile = { id: "or", endpoint: "openrouter", method: "api-key", credentialRef: "agentproto.auth.openrouter" }
+
+  it("--replace-copy still compares the copy and refuses a different key", async () => {
+    const { store } = twoSlotStore({}, { "agentproto.auth.openrouter": "COPY" })
+    const { deps, profiles } = depsFor(store, profile)
+    await expect(linkAuthProfile("or", hermesConfigRef("OPENROUTER_API_KEY"), "OTHER", deps)).rejects.toThrow(/differs from the one it would link to/)
+    expect(profiles.get("or")?.credentialRef).toBe("agentproto.auth.openrouter")
+  })
+
+  it("deleting one leaves the shared entry alone and says it is still there", async () => {
+    const { store, ownMap } = twoSlotStore({}, { "agentproto.auth.openrouter": "MAIN" })
+    const { deps } = depsFor(store, profile)
+    const result = await deleteAuthProfile("or", deps)
+    expect(result).toMatchObject({ deleted: true, sharedSlotsKept: ["agentproto.auth.openrouter"] })
+    expect(ownMap.size).toBe(0)
+  })
+
+  it("deleting one that has its own slot reports nothing extra", async () => {
+    const { store } = twoSlotStore({ "agentproto.auth.openrouter": "OWN" }, {})
+    const { deps } = depsFor(store, profile)
+    expect((await deleteAuthProfile("or", deps)).sharedSlotsKept).toBeUndefined()
+  })
+
+  it("a create whose profile cannot be saved leaves no key behind", async () => {
+    const memory = new MemoryStore()
+    const deps: ProfileProvisionDeps = {
+      store: memory,
+      getProfile: async () => undefined,
+      listProfiles: async () => [],
+      addProfile: async () => { throw new Error("disk full") },
+      removeProfile: async () => false,
+    }
+    await expect(createAuthProfile({ id: "or", endpoint: "openrouter", method: "api-key", credential: "k" }, deps)).rejects.toThrow("disk full")
+    expect(await memory.has({ path: "agentproto.auth.openrouter" })).toBe(false)
   })
 })

@@ -1,4 +1,5 @@
 /** Ordered steps of `spawnAgentSessionOnce`; each runs once, in the order the caller invokes them. */
+import { readWorkspaceGitToken } from "./workspace-git-token.js"
 import { sessionRestrictionsFor } from "../../tools/session-restrictions/record.js"
 import { nativeToolsForLaunch } from "../../tools/native-tools/enforce.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, mountImports, importFiltersSkipReason, importMountsForToolFilters } from "../session-spawn/mcp-mounts.js"
@@ -20,7 +21,6 @@ import {
 } from "../../bundles.js"
 import { loadImportedMcps, type ImportedMcpsConfig } from "../../mcp/imports.js"
 import { serviceableModelRoutes, suggestModelSlugs } from "../../catalog-models.js"
-import { KeychainStore } from "@agentproto/auth"
 import { DEFAULT_ROLE_DEPTH_CUTOFF, resolveRole, canSpawn, unknownDefaultAgents, RoleProfile } from "../../orchestration/role.js"
 import { DEFAULT_DELEGATION_GATE_MODE, decideDelegation, recordDelegation, type DelegationVerdict } from "../../permissions/delegation-gate.js"
 import { DEFAULT_PROFILE_GATE_MODE, callerProfileSet, decideProfileUse, recordProfileUse, type ProfileVerdict } from "../../accounts/profile-gate.js"
@@ -707,7 +707,7 @@ export async function resolveSpawnMcpMounts(ctx: SpawnContext): Promise<SpawnAge
       cloudRepoEnv = await cloudRepoSpawnEnv(
         cloudWorkspaceRemote,
         resumeTarget?.configDir ?? adapterConfigDirFor(mintedSessionId),
-        async ref => (await new KeychainStore().read({ path: ref }))?.value,
+        readWorkspaceGitToken,
         workspaceRemotePort,
       )
     } catch (err) {

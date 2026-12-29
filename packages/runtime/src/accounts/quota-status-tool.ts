@@ -26,8 +26,7 @@ import {
   readCodexLogin,
   resolveCodexHome,
   type AuthProfile,
-  type CodexLoginInfo,
-} from "@agentproto/auth"
+  type CodexLoginInfo, profileSlot } from "@agentproto/auth"
 import { createAccountHealthStore, reconcileHealthFromQuota, type AccountHealthStore } from "./health.js"
 import {
   AntigravityUsageError,
@@ -174,7 +173,7 @@ function sharedRegistry(): QuotaReaderRegistry {
  *  fabricated by the credential path). */
 async function keychainSecret(ref: string): Promise<string | undefined> {
   try {
-    const stored = await new KeychainStore().read({ path: ref })
+    const stored = await new KeychainStore().read(profileSlot(ref))
     return stored && stored.value !== "" ? stored.value : undefined
   } catch {
     return undefined

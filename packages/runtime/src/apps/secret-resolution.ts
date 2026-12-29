@@ -27,7 +27,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { isReservedHostEnv, RESERVED_HOST_ENV } from "@agentproto/driver"
-import { KeychainStore, type CredentialStore, type StoreRef } from "@agentproto/auth"
+import { KeychainStore, type CredentialStore, type StoreRef, sharedSlotNote } from "@agentproto/auth"
 import { agentprotoHome } from "../agentproto-home.js"
 import { APP_DATA_DIR_ENV, APP_ID_ENV, SESSION_ID_ENV } from "../sessions/contract.js"
 import { APP_SERVICE_PUBLIC_URL_ENV } from "./service-expose.js"
@@ -77,6 +77,9 @@ export interface AppSecretSource {
   audit(line: AppSecretAuditLine): void | Promise<void>
   /** Whether a declared secret with no stored value may come from `process.env`. */
   envFallback(): boolean
+  /** A sentence for the missing-value error when the secret exists only in the
+   *  shared slot of the default home (existence only). */
+  sharedSlotNote?(appId: string, slug: string): Promise<string>
 }
 
 export function appSecretRef(appId: string, slug: string): StoreRef {
@@ -109,6 +112,10 @@ export function createStoreAppSecretSource(opts: {
         }
         return undefined
       }
+    },
+    async sharedSlotNote(appId, slug) {
+      store ??= new KeychainStore()
+      return sharedSlotNote(appSecretRef(appId, slug), `store it again with \`agentproto app secret set ${appId} ${slug}\`.`, store)
     },
     async audit(line) {
       const path = opts.auditPath ?? join(agentprotoHome(), "logs", "app-secrets-audit.jsonl")
@@ -319,7 +326,8 @@ export async function resolveAppToolSecrets(input: {
       throw new AppSecretMissingError(
         `app '${input.appId}': required secret '${slug}' has no stored value ` +
           `(store it with \`agentproto app secret set ${input.appId} ${slug}\`, ` +
-          `or define it in the daemon environment while ${APP_SECRETS_ENV_FALLBACK_ENV} is not 0).`,
+          `or define it in the daemon environment while ${APP_SECRETS_ENV_FALLBACK_ENV} is not 0).` +
+          ((await input.source.sharedSlotNote?.(input.appId, slug)) ?? ""),
       )
     }
     await input.source.audit({

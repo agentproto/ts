@@ -21,7 +21,7 @@
  * declared slug into the loud "missing secret" boot failure).
  */
 
-import { KeychainStore, type AuthProfile, type CredentialStore } from "@agentproto/auth"
+import { KeychainStore, type AuthProfile, type CredentialStore, profileSlot } from "@agentproto/auth"
 
 export type SandboxSecretResolver = (slug: string) => Promise<string | null>
 
@@ -47,7 +47,7 @@ export function buildSandboxSecretResolver(
     const ref = opts.refs.get(slug)
     if (ref === undefined) return null
     try {
-      const stored = await (opts.store ?? new KeychainStore()).read({ path: ref })
+      const stored = await (opts.store ?? new KeychainStore()).read(profileSlot(ref))
       return stored?.value ?? null
     } catch (err) {
       console.warn(

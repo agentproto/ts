@@ -24,7 +24,7 @@ function stablePath(p: string): string {
   let cur = absolute
   for (;;) {
     try {
-      return join(realpathSync(cur), ...tail)
+      return join(realpathSync.native(cur), ...tail)
     } catch {
       const parent = dirname(cur)
       if (parent === cur) return absolute
@@ -37,7 +37,7 @@ function stablePath(p: string): string {
 /** The scope suffix of the current home, or `undefined` for the default home. */
 export function homeScopeSuffix(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const configured = env.AGENTPROTO_HOME
-  if (!configured) return undefined
+  if (!configured?.trim()) return undefined
   const home = stablePath(configured)
   if (home === stablePath(join(homedir(), ".agentproto"))) return undefined
   return `home-${createHash("sha256").update(home, "utf8").digest("hex").slice(0, 12)}`
