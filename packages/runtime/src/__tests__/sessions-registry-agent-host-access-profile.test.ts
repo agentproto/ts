@@ -34,7 +34,7 @@ const DESCRIPTOR: AdapterAuthDescriptor = {
   authSubscription: { setEnv: "CLAUDE_CODE_OAUTH_TOKEN", conflictEnv: ["ANTHROPIC_AUTH_TOKEN"] },
 }
 
-function fixture() {
+function fixture(descriptor: AdapterAuthDescriptor = DESCRIPTOR) {
   const sessionEvents = createSessionEventBus()
   const registry = createSessionsRegistry({ sessionEvents, persist: false })
   const session: AgentSessionLike = {
@@ -47,8 +47,8 @@ function fixture() {
   }
   const startSession = vi.fn(async (_opts: Record<string, unknown>) => session)
   const resolveAgentAdapter: AgentAdapterResolver = async () =>
-    ({ startSession, commandPreview: "mock-adapter", authDescriptor: DESCRIPTOR }) as never
-  return { host: new SessionsRegistryAgentHost(registry, sessionEvents, resolveAgentAdapter), startSession }
+    ({ startSession, commandPreview: "mock-adapter", authDescriptor: descriptor }) as never
+  return { host: new SessionsRegistryAgentHost(registry, sessionEvents, resolveAgentAdapter), startSession, registry }
 }
 
 describe("SessionsRegistryAgentHost.spawn — access.profileRef", () => {
@@ -134,5 +134,13 @@ describe("SessionsRegistryAgentHost.spawn — access.profileRef", () => {
     const step = await via("step")
     expect(step).toContain("sk-ant-oat01-of-the-work-profile")
     expect(step).toBe(await via("app_run"))
+  })
+
+  it("keeps the gateway a preset model routes through on the step's session, and on its credential", async () => {
+    state.defaults = { harnesses: { "claude-code": { auth: { mode: "api-key", apiKey: "sk-gateway-key" } } } }
+    const { host, startSession, registry } = fixture({ ...DESCRIPTOR, modelProviders: { "kimi-k2.7-code": "moonshot" } })
+    const id = await host.spawn("claude-code", { cwd: "/tmp", stepId: "s1", auth: {}, harness: { model: "kimi-k2.7-code" } })
+    expect(registry.get(id)?.route).toEqual({ gateway: "moonshot" })
+    expect(JSON.stringify(startSession.mock.calls[0]?.[0]?.auth)).toContain("sk-gateway-key")
   })
 })
