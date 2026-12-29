@@ -1,7 +1,11 @@
 /**
  * Windows branch of `agentproto daemon`: a per-user Task Scheduler task,
  * with a Startup-folder fallback when `schtasks /Create` is refused.
- * Moved verbatim out of `../daemon.ts`, which re-exports the public names.
+ * Both paths run the same hidden WScript supervisor: it launches the
+ * generated `.cmd` launcher without a console window, restarts a crashed
+ * daemon with exponential backoff, and stays stopped after an explicit
+ * `daemon stop` until `start`/`restart`/`install` clears the stop marker.
+ * Moved out of `../daemon.ts`, which re-exports the public names.
  */
 
 import { spawn } from "node:child_process"
@@ -16,6 +20,7 @@ import { renderServiceTarget } from "../../registry/install-source.js"
 import {
   buildServeArgv,
   computeFreshDaemonPath,
+  daemonServiceEnv,
   fetchHealth,
   humaniseUptime,
   indent,
@@ -24,7 +29,6 @@ import {
   printLifecycleInfo,
   renderBuild,
   renderReleaseStatus,
-  spawnDetachedServe,
   waitForHealth,
   type DaemonHealthInfo,
   type HealthFetchFn,
@@ -33,23 +37,32 @@ import {
 } from "../daemon.js"
 
 // ---------------------------------------------------------------------------
-// Windows (schtasks)
+// Windows (schtasks + hidden supervisor)
 //
 // No plist on Windows — the equivalent generated file is
 // `~/.agentproto/agentproto-daemon.cmd`, a one-line cmd launcher whose args
 // come out of the same `buildServeArgv(cfg)` snapshot launchd's
-// `ProgramArguments` uses. `schtasks /TR` is a single stored command string
-// whose quoting rules (re-parsed by Task Scheduler AND by cmd routinely) are
-// hostile to multi-argv payloads and to output redirection, so the task's
-// /TR is just the quoted launcher path; the .cmd file is where redirection
-// (`>> daemon.log 2>&1`) and argv quoting live. A per-user ONLOGON task
-// under HKCU normally needs no elevation, BUT a managed enterprise account
-// can still be refused by group policy ("Access is denied"). When
-// `schtasks /Create` fails for any reason, `install` falls back to a
-// launcher in the user's Startup folder (no admin, no scheduled task) and
-// starts the daemon immediately; `start`/`stop`/`restart`/`status`/
-// `uninstall` all recognise that mode. Same three-part `status` shape as the
-// launchd branch.
+// `ProgramArguments` uses. It carries the captured PATH and daemon.env like
+// the plist, `cd /d`s to a writable directory, and merges stdout+stderr into
+// `~/.agentproto/daemon.log` (serve rotates that file in place).
+//
+// Task Scheduler and the Startup folder both launch a hidden `.vbs`
+// supervisor through `wscript.exe` (never the `.cmd` directly, which would
+// open a visible console window). The supervisor runs the `.cmd` with window
+// style 0 (hidden) and waits for it. A crash (non-zero exit) is retried with
+// exponential backoff (2 s doubling to 60 s, reset after a stable 60 s run);
+// a clean exit-0 stays settled like launchd's SuccessfulExit=false. An
+// explicit `daemon stop` writes `~/.agentproto/agentproto-daemon.stopped` so
+// the supervisor exits and never resurrects the daemon until `start`,
+// `restart` or `install` removes the marker.
+//
+// A per-user ONLOGON task under HKCU normally needs no elevation, BUT a
+// managed enterprise account can still be refused by group policy ("Access
+// is denied"). When `schtasks /Create` fails for any reason, `install` falls
+// back to a hidden supervisor in the user's Startup folder (no admin, no
+// scheduled task) and starts the daemon immediately. `start`/`stop`/
+// `restart`/`status`/`uninstall` all recognise that mode. Same three-part
+// `status` shape as the launchd branch.
 // ---------------------------------------------------------------------------
 
 /** The Task Scheduler task name. Exported for read-only probes (doctor,
@@ -60,6 +73,23 @@ export const SCHTASKS_TASK_NAME = "agentproto-daemon"
 export function schtasksTaskScriptPath(home: string = homedir()): string {
   return join(home, ".agentproto", `${SCHTASKS_TASK_NAME}.cmd`)
 }
+
+/** Where the Task Scheduler mode keeps the hidden supervisor script. */
+export function winSupervisorScriptPath(home: string = homedir()): string {
+  return join(home, ".agentproto", `${SCHTASKS_TASK_NAME}.vbs`)
+}
+
+/** The explicit-stop marker: its presence tells the supervisor to exit (and
+ *  not restart) until `start`/`restart`/`install` clears it. */
+export function winStopMarkerPath(home: string = homedir()): string {
+  return join(home, ".agentproto", `${SCHTASKS_TASK_NAME}.stopped`)
+}
+
+/** Supervisor restart backoff: first retry after 2 s, doubling to 60 s. */
+export const WIN_SUPERVISOR_INITIAL_DELAY_MS = 2_000
+export const WIN_SUPERVISOR_MAX_DELAY_MS = 60_000
+/** A run at least this long resets the backoff to its initial delay. */
+export const WIN_SUPERVISOR_STABLE_MS = 60_000
 
 /** Which Windows backend the verbs use: a per-user Task Scheduler task, or
  *  the Startup-folder fallback used when `schtasks /Create` is refused (a
@@ -77,7 +107,8 @@ export function winStartupDir(
   return join(roaming, "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
 }
 
-/** The hidden launcher the fallback drops in the user's Startup folder. */
+/** The hidden supervisor launcher the fallback drops in the user's Startup
+ *  folder. */
 export function winStartupScriptPath(
   home: string = homedir(),
   appData: string | undefined = process.env.APPDATA,
@@ -85,14 +116,239 @@ export function winStartupScriptPath(
   return join(winStartupDir(home, appData), `${SCHTASKS_TASK_NAME}.vbs`)
 }
 
+/** The legacy visible-console Startup launcher, removed on migration. */
 export function winLegacyStartupScriptPath(home?: string, appData?: string): string {
   return join(winStartupDir(home, appData), `${SCHTASKS_TASK_NAME}.cmd`)
 }
 
-/** Run the existing daemon launcher with its window hidden. */
+/** VBScript string literal escaping (`"` → `""`). Pure. */
+function vbsString(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`
+}
+
+export interface WinSupervisorScriptOptions {
+  /** The generated `.cmd` launcher (argv, PATH, env, redirection). */
+  launcherPath: string
+  /** Presence of this file stops the supervisor before the next launch. */
+  stopMarkerPath: string
+  /** Appended to only on crash-restart lines; daemon output stays in the
+   *  redirected `.cmd` stream where serve rotates it. */
+  logPath: string
+  initialDelayMs?: number
+  maxDelayMs?: number
+  stableMs?: number
+}
+
+/**
+ * The hidden WScript supervisor body. Pure — unit-tested without WSH.
+ *
+ * It runs the launcher through `%ComSpec% /d /c` with window style 0 (so
+ * neither cmd nor node nor console children inherit a visible window), waits
+ * for the process, and on a non-zero exit sleeps with exponential backoff
+ * before retrying. Exit code 0 is settled (a redundant `serve` exits 0 when a
+ * healthy daemon already owns the port). The stop marker is checked before
+ * launch, after exit and during the backoff sleep (250 ms slices) so an
+ * explicit stop wins over a crash loop.
+ */
+export function renderWinSupervisorScript(opts: WinSupervisorScriptOptions): string {
+  const initialDelayMs = Math.max(250, Math.floor(opts.initialDelayMs ?? WIN_SUPERVISOR_INITIAL_DELAY_MS))
+  const maxDelayMs = Math.max(initialDelayMs, Math.floor(opts.maxDelayMs ?? WIN_SUPERVISOR_MAX_DELAY_MS))
+  const stableSeconds = Math.max(1, Math.ceil((opts.stableMs ?? WIN_SUPERVISOR_STABLE_MS) / 1000))
+  return [
+    WIN_SUPERVISOR_VERSION_MARKER,
+    "Option Explicit",
+    "Dim shell, fso, launcher, stopMarker, logFile, launchCommand, exitCode, startedAt, restartDelayMs",
+    'Set shell = CreateObject("WScript.Shell")',
+    'Set fso = CreateObject("Scripting.FileSystemObject")',
+    `launcher = ${vbsString(opts.launcherPath)}`,
+    `stopMarker = ${vbsString(opts.stopMarkerPath)}`,
+    `logFile = ${vbsString(opts.logPath)}`,
+    `restartDelayMs = ${initialDelayMs}`,
+    'launchCommand = Chr(34) & shell.ExpandEnvironmentStrings("%ComSpec%") & Chr(34) & " /d /c " & Chr(34) & Chr(34) & launcher & Chr(34) & Chr(34)',
+    "Do",
+    "  If fso.FileExists(stopMarker) Then WScript.Quit 0",
+    "  startedAt = Now",
+    "  exitCode = shell.Run(launchCommand, 0, True)",
+    "  If fso.FileExists(stopMarker) Then WScript.Quit 0",
+    "  If exitCode = 0 Then WScript.Quit 0",
+    `  If DateDiff("s", startedAt, Now) >= ${stableSeconds} Then restartDelayMs = ${initialDelayMs}`,
+    '  WriteLog "supervisor: daemon exited with code " & exitCode & "; restarting in " & (restartDelayMs \\ 1000) & "s"',
+    "  SleepChecked restartDelayMs",
+    "  restartDelayMs = restartDelayMs * 2",
+    `  If restartDelayMs > ${maxDelayMs} Then restartDelayMs = ${maxDelayMs}`,
+    "Loop",
+    "Sub SleepChecked(ms)",
+    "  Dim remaining, slice",
+    "  remaining = ms",
+    "  Do While remaining > 0",
+    "    If fso.FileExists(stopMarker) Then WScript.Quit 0",
+    "    slice = 250",
+    "    If remaining < slice Then slice = remaining",
+    "    WScript.Sleep slice",
+    "    remaining = remaining - slice",
+    "  Loop",
+    "End Sub",
+    "Sub WriteLog(message)",
+    "  On Error Resume Next",
+    "  Dim stream",
+    "  Err.Clear",
+    "  Set stream = fso.OpenTextFile(logFile, 8, True)",
+    "  If Err.Number = 0 Then",
+    "    stream.WriteLine Now & \" \" & message",
+    "    stream.Close",
+    "  End If",
+    "End Sub",
+    "",
+  ].join("\r\n")
+}
+
+/** Identifies the current hidden supervisor body (as opposed to the legacy
+ *  simple Startup `.vbs` shim, which waited False and had no restart loop).
+ *  Used to migrate an existing install in place. */
+export const WIN_SUPERVISOR_VERSION_MARKER = "' agentproto-daemon supervisor v2"
+
+/** True when `text` is the current supervised hidden launcher. */
+export function isCurrentWinSupervisorScript(text: string): boolean {
+  return text.replace(/^\uFEFF/, "").includes(WIN_SUPERVISOR_VERSION_MARKER)
+}
+
+/** Render the hidden supervisor for the daemon launcher under `home`. */
+export function renderWinSupervisorForHome(home: string, launcherPath: string): string {
+  return renderWinSupervisorScript({
+    launcherPath,
+    stopMarkerPath: winStopMarkerPath(home),
+    logPath: paths(home).log,
+  })
+}
+
+/** Run the existing daemon launcher with its window hidden (supervised,
+ *  with crash-restart backoff and the explicit-stop marker). Kept as the
+ *  public name older callers/tests used; the paths default alongside the
+ *  launcher (`<dir>/agentproto-daemon.stopped` and `<dir>/daemon.log`). */
 export function renderWinStartupShim(launcherPath: string): string {
-  const script = launcherPath.replace(/"/g, '""')
-  return `Set shell = CreateObject("WScript.Shell")\r\nshell.Run Chr(34) & "${script}" & Chr(34), 0, False\r\n`
+  const sep = launcherPath.includes("\\") ? "\\" : "/"
+  const dir = launcherPath.replace(/[\\/][^\\/]*$/, "")
+  return renderWinSupervisorScript({
+    launcherPath,
+    stopMarkerPath: `${dir}${sep}${SCHTASKS_TASK_NAME}.stopped`,
+    logPath: `${dir}${sep}daemon.log`,
+  })
+}
+
+/** Decode a file that may be UTF-16LE with BOM (VBScript written for WSH) or
+ *  UTF-8 (batch launchers). */
+function decodeWinScript(buf: Buffer): string {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString("utf16le")
+  }
+  return buf.toString("utf8").replace(/^\uFEFF/, "")
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  return await fs.access(path).then(() => true, () => false)
+}
+
+/** Write a VBScript as UTF-16LE with BOM so WSH reads non-ASCII user paths
+ *  (accents in the Windows profile) correctly. */
+async function writeWinVbs(path: string, body: string): Promise<void> {
+  await fs.mkdir(dirname(path), { recursive: true })
+  await fs.writeFile(path, "\uFEFF" + body, "utf16le")
+}
+
+/** Ensure `path` holds the current supervisor body; rewrites a missing or
+ *  legacy shim. Returns whether the file was written. */
+async function ensureWinSupervisorAt(path: string, body: string): Promise<boolean> {
+  try {
+    const current = decodeWinScript(await fs.readFile(path))
+    if (isCurrentWinSupervisorScript(current)) return false
+  } catch {
+    /* missing or unreadable — rewrite below */
+  }
+  await writeWinVbs(path, body)
+  return true
+}
+
+/** Write the supervisor for `launcherPath` under `home` and, when
+ *  `startup` is set, the Startup-folder copy; the legacy visible Startup
+ *  `.cmd` is removed so only one autostart launcher remains. */
+async function ensureWinSupervisorFiles(
+  home: string,
+  launcherPath: string,
+  opts: { appData?: string; startup?: boolean } = {},
+): Promise<{ supervisorPath: string; startupPath?: string }> {
+  const supervisorPath = winSupervisorScriptPath(home)
+  const body = renderWinSupervisorForHome(home, launcherPath)
+  await ensureWinSupervisorAt(supervisorPath, body)
+  if (!opts.startup) return { supervisorPath }
+  const startupPath = winStartupScriptPath(home, opts.appData)
+  // Always rewrite the Startup copy: an older simple shim (Wait=False, no
+  // restart loop) must be replaced in place, not left beside the supervisor.
+  await writeWinVbs(startupPath, body)
+  try {
+    await unlinkStartupScript(winLegacyStartupScriptPath(home, opts.appData))
+  } catch (error) {
+    await unlinkStartupScript(startupPath).catch(() => undefined)
+    throw error
+  }
+  return { supervisorPath, startupPath }
+}
+
+/** Best-effort copy of a legacy Startup `.cmd` launcher into the central
+ *  `~/.agentproto/agentproto-daemon.cmd` path so a fallback install made
+ *  before that path existed can migrate without re-running `install`. */
+async function ensureWinLauncherForMigration(home: string, appData?: string): Promise<boolean> {
+  const launcherPath = schtasksTaskScriptPath(home)
+  if (await pathExists(launcherPath)) return true
+  const legacy = winLegacyStartupScriptPath(home, appData)
+  let buf: Buffer
+  try {
+    buf = await fs.readFile(legacy)
+  } catch {
+    return false
+  }
+  const text = decodeWinScript(buf)
+  await fs.mkdir(dirname(launcherPath), { recursive: true })
+  await fs.writeFile(launcherPath, text, "utf8")
+  await unlinkStartupScript(legacy)
+  return true
+}
+
+/** Prepare the hidden Startup-folder supervisor for `home`, migrating a
+ *  legacy `.cmd` / simple `.vbs` in place. Returns `ok: false` when there is
+ *  no launcher to supervise (the caller tells the user to run `install`). */
+async function ensureWinStartupFallbackFiles(
+  home: string,
+  appData?: string,
+): Promise<{ ok: boolean; startupPath: string }> {
+  const startupPath = winStartupScriptPath(home, appData)
+  if (!(await ensureWinLauncherForMigration(home, appData))) {
+    return { ok: false, startupPath }
+  }
+  await ensureWinSupervisorFiles(home, schtasksTaskScriptPath(home), { appData, startup: true })
+  return { ok: true, startupPath }
+}
+
+async function writeWinStopMarker(home: string): Promise<void> {
+  const marker = winStopMarkerPath(home)
+  await fs.mkdir(dirname(marker), { recursive: true })
+  await fs.writeFile(marker, "explicitly stopped by agentproto daemon\n", "utf8")
+}
+
+async function clearWinStopMarker(home: string): Promise<void> {
+  try {
+    await fs.unlink(winStopMarkerPath(home))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
+}
+
+/** True when a Task Scheduler XML definition runs the hidden WScript
+ *  supervisor rather than a visible `.cmd` / old launcher. Match `wscript.exe`
+ *  (not a bare `wscript` substring, which a user profile path can contain)
+ *  or the generated supervisor filename. */
+export function winTaskDefinitionUsesSupervisor(xml: string): boolean {
+  const text = xml.replace(/\u0000/g, "").toLowerCase()
+  return text.includes("wscript.exe") || text.includes("agentproto-daemon.vbs")
 }
 
 async function findWinStartupScript(home: string, appData?: string): Promise<string | undefined> {
@@ -170,12 +426,13 @@ async function defaultWinPathSync(home: string): Promise<boolean> {
   return refreshWinLauncherPathIfNeeded({ home, freshPath })
 }
 
-/** The /TR payload for a task whose payload is a single launcher path —
- *  double-quoted (Task Scheduler stores it verbatim; the outer quoting is
- *  what keeps paths with spaces intact). Pure — unit-tested without real
- *  schtasks. */
-export function renderSchtasksTr(commandPath: string): string {
-  return `"${commandPath.replace(/"/g, '\\"')}"`
+/** The /TR payload for the hidden WScript supervisor. Task Scheduler stores
+ *  a single command string; `wscript.exe` has no console of its own and
+ *  `//B` suppresses WSH dialogs, while the supervisor's `Shell.Run(..., 0)`
+ *  hides the launcher `.cmd` and every console child. The vbs path is quoted
+ *  so paths with spaces work. Pure — unit-tested without real schtasks. */
+export function renderSchtasksTr(supervisorPath: string): string {
+  return `wscript.exe //B //Nologo "${supervisorPath.replace(/"/g, '\\"')}"`
 }
 
 /** The launcher .cmd's body: quoted argv + merged stdout/stderr redirection
@@ -206,6 +463,12 @@ export function renderWinDaemonScript(
    *  ⇒ the task inherits the logon session's PATH, so a tool installed after
    *  logon is invisible until the next logon. */
   path?: string,
+  /** Extra `daemon.env` variables (same filtering as the plist/unit: PATH and
+   *  HOME are always inherited, keys must be valid env names, values are
+   *  single-line). Windows-only: values containing `"` or `%` are also dropped
+   *  because cmd `set "K=V"` cannot preserve them literally (embedded quotes
+   *  are not un-doubled, and `%VAR%` is expanded at runtime). */
+  env?: Record<string, string>,
 ): string {
   const q = (a: string): string =>
     a.includes(" ") || a.includes('"') ? `"${a.replace(/"/g, '""')}"` : a
@@ -213,7 +476,14 @@ export function renderWinDaemonScript(
     ? `cd /d "${cwd.replace(/"/g, '""')}"`
     : `cd /d "%USERPROFILE%"`
   const pathLine = path ? `set "PATH=${path.replace(/"/g, '""')}"\n` : ""
-  return `@echo off\nchcp 65001 > nul\n${cdLine}\n${pathLine}${argv.map(q).join(" ")} >> "${logPath}" 2>&1\n`
+  const envLines = Object.entries(env ?? {})
+    .filter(([key, value]) =>
+      key !== "PATH" && key !== "HOME" &&
+      /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) &&
+      typeof value === "string" && !/[\r\n"%]/.test(value))
+    .map(([key, value]) => `set "${key}=${value}"\n`)
+    .join("")
+  return `@echo off\nchcp 65001 > nul\n${cdLine}\n${pathLine}${envLines}${argv.map(q).join(" ")} >> "${logPath}" 2>&1\n`
 }
 
 /** True when an effective PowerShell execution policy refuses script shims.
@@ -311,9 +581,14 @@ export interface WinHealthSummary {
  *  status tests never hit the network. */
 export type WinHealthProbeFn = () => Promise<WinHealthSummary>
 
-/** Injectable deps for the Windows verbs, mirroring {@link LinuxDeps} so
- *  tests never touch a real schtasks, Startup folder or network.
- *  The Startup fallback reuses {@link ServeSpawnFn} from the Linux branch. */
+/** Launch a hidden WScript supervisor detached (`wscript.exe //B //Nologo
+ *  "<script>"`), the same action the scheduled task runs. Injectible so
+ *  tests never spawn a real wscript. */
+export type WinSupervisorSpawnFn = (scriptPath: string) => Promise<number | null>
+
+/** Inject a helper that starts the visible daemon directly. Kept for
+ *  append-only compatibility with older injections; production always
+ *  runs the hidden supervisor (which hides the launcher `.cmd` too). */
 export interface WinDeps {
   /** Home override (launcher + runtime.json live under it). */
   home?: string
@@ -321,7 +596,10 @@ export interface WinDeps {
   appData?: string
   health?: HealthFetchFn
   probeAttempts?: number
-  /** Spawn the detached fallback serve; resolves its pid or `null`. */
+  /** Start the hidden fallback supervisor; resolves its pid or `null`. */
+  spawnSupervisor?: WinSupervisorSpawnFn
+  /** Legacy injectable fallback used by older tests; production launches
+   *  the hidden supervisor instead. */
   spawnServe?: ServeSpawnFn
   /** Kill a process tree by pid (`taskkill /T /F` by default). */
   killTree?: (pid: number) => Promise<number>
@@ -333,22 +611,38 @@ export interface WinDeps {
   probeHealth?: WinHealthProbeFn
 }
 
-/** Write the hidden Startup-folder shim that calls the existing `.cmd` launcher.
- *  Returns its path. */
+function defaultSpawnWinSupervisor(scriptPath: string): Promise<number | null> {
+  return new Promise(resolve => {
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn("wscript.exe", ["//B", "//Nologo", scriptPath], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      })
+    } catch {
+      resolve(null)
+      return
+    }
+    child.on("error", () => resolve(null))
+    child.unref()
+    resolve(typeof child.pid === "number" ? child.pid : null)
+  })
+}
+
+/** Write the hidden Startup-folder supervisor that runs the existing `.cmd`
+ *  launcher. Returns its path. Also refreshes the central supervisor copy
+ *  and removes the legacy visible Startup `.cmd` if present. */
 async function writeWinStartupFallback(opts: {
   home: string
   appData?: string
   launcherPath: string
 }): Promise<string> {
-  const startupPath = winStartupScriptPath(opts.home, opts.appData)
-  await fs.mkdir(dirname(startupPath), { recursive: true })
-  await fs.writeFile(startupPath, "\ufeff" + renderWinStartupShim(opts.launcherPath), "utf16le")
-  try {
-    await unlinkStartupScript(winLegacyStartupScriptPath(opts.home, opts.appData))
-  } catch (error) {
-    await unlinkStartupScript(startupPath).catch(() => undefined)
-    throw error
-  }
+  const { startupPath } = await ensureWinSupervisorFiles(opts.home, opts.launcherPath, {
+    appData: opts.appData,
+    startup: true,
+  })
+  if (!startupPath) throw new Error("failed to write Startup supervisor")
   return startupPath
 }
 
@@ -364,20 +658,30 @@ async function removeWinStartupFallback(home: string, appData?: string): Promise
     .map(path => unlinkStartupScript(path).catch(() => undefined)))
 }
 
-/** Fallback `start`/`restart`: spawn a detached `serve` through the same
- *  launcher argv the `.cmd` uses (double-fork semantics via
- *  `detached: true` + `unref()` in {@link spawnDetachedServe}). A healthy
- *  daemon already answering `/health` is left alone. */
-async function startDetachedWinDaemon(
+/** Best-effort removal of every generated Windows launcher/supervisor file.
+ *  The stop marker is intentionally left behind so a still-exiting supervisor
+ *  can never resurrect a daemon after uninstall; install/start clear it. */
+async function removeWinGeneratedFiles(home: string, appData?: string): Promise<void> {
+  await Promise.all([
+    winStartupScriptPath(home, appData),
+    winLegacyStartupScriptPath(home, appData),
+    winSupervisorScriptPath(home),
+    schtasksTaskScriptPath(home),
+  ].map(path => unlinkStartupScript(path).catch(() => undefined)))
+}
+
+/** Fallback `start`/`restart`: launch the same hidden supervisor the
+ *  Startup folder runs. A healthy daemon already answering `/health` is left
+ *  alone so `start` stays idempotent. */
+async function startSupervisedWinDaemon(
   deps: WinDeps,
   probeAttempts: number,
   verb: "started" | "restarted",
   fallbackHealth: HealthFetchFn,
+  startupPath: string,
 ): Promise<number> {
   const home = deps.home ?? homedir()
   const health = deps.health ?? fallbackHealth
-  const spawnServe = deps.spawnServe ?? spawnDetachedServe
-  const cfg = await loadConfig()
   const p = paths(home)
 
   const existing = await health().catch(() => null)
@@ -388,24 +692,40 @@ async function startDetachedWinDaemon(
   }
 
   await fs.mkdir(dirname(p.log), { recursive: true })
-  // The startup-fallback launcher can't be re-rendered through schtasks, so
-  // the self-heal for this mode is the spawn env itself: the detached serve
-  // gets the login session's PATH, not this CLI's ambient one.
-  const freshPath = await computeFreshDaemonPath(undefined, "win32").catch(() => null)
-  const pid = await spawnServe({
-    fullArgv: [...p.argv, ...buildServeArgv(cfg)],
-    cwd: cfg.daemon?.workspace ?? home,
-    logPath: p.log,
-    ...(freshPath ? { path: freshPath } : {}),
-  })
+  let pid: number | null
+  let legacyServe = false
+  if (deps.spawnSupervisor) {
+    pid = await deps.spawnSupervisor(startupPath)
+  } else if (deps.spawnServe) {
+    // Backward-compatible test/embedding injection: still refreshes the
+    // supervisor files above, but starts serve through the injected spawner.
+    legacyServe = true
+    const cfg = await loadConfig()
+    const freshPath = await computeFreshDaemonPath(undefined, "win32").catch(() => null)
+    pid = await deps.spawnServe({
+      fullArgv: [...p.argv, ...buildServeArgv(cfg)],
+      cwd: cfg.daemon?.workspace ?? home,
+      logPath: p.log,
+      ...(freshPath ? { path: freshPath } : {}),
+    })
+  } else {
+    pid = await defaultSpawnWinSupervisor(startupPath)
+  }
   if (pid === null) {
     process.stderr.write(
-      `agentproto daemon ${verb}: failed to spawn a detached serve (startup fallback)\n` +
-        `  Run \`agentproto serve\` in a terminal to see why.\n`,
+      (legacyServe
+        ? `agentproto daemon ${verb}: failed to spawn a detached serve (startup fallback)\n` +
+          `  Run \`agentproto serve\` in a terminal to see why.\n`
+        : `agentproto daemon ${verb}: failed to start the hidden supervisor (startup fallback)\n` +
+          `  Run \`agentproto daemon install\` to rewrite the launcher.\n`),
     )
     return 1
   }
-  process.stdout.write(`agentproto daemon: startup fallback: spawned detached serve (pid ${pid})\n`)
+  process.stdout.write(
+    legacyServe
+      ? `agentproto daemon: startup fallback: spawned detached serve (pid ${pid})\n`
+      : `agentproto daemon: startup fallback: started hidden supervisor (pid ${pid})\n`,
+  )
   printLifecycleInfo(verb, await waitForHealth(health, probeAttempts, 300))
   return 0
 }
@@ -457,6 +777,46 @@ async function stopDetachedWinDaemon(deps: WinDeps): Promise<number> {
   return 1
 }
 
+/** Ensure a scheduled task install uses the hidden supervisor (migrating an
+ *  old task whose action was the `.cmd` launcher, and old Startup files). */
+async function migrateWinTaskIfNeeded(opts: {
+  home: string
+  appData?: string
+  schtasksFn: SchtasksFn
+}): Promise<{ ok: boolean; migrated: boolean; code?: number; stderr?: string }> {
+  const launcherPath = schtasksTaskScriptPath(opts.home)
+  if (!(await pathExists(launcherPath))) return { ok: true, migrated: false }
+  const supervisorPath = winSupervisorScriptPath(opts.home)
+  try {
+    await ensureWinSupervisorAt(
+      supervisorPath,
+      renderWinSupervisorForHome(opts.home, launcherPath),
+    )
+  } catch (err) {
+    return {
+      ok: false,
+      migrated: false,
+      stderr: `failed to write ${supervisorPath}: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+  const query = await opts.schtasksFn(["/Query", "/TN", SCHTASKS_TASK_NAME, "/XML"])
+  // No registered task: leave registration to `install`, and let `/Run`
+  // surface the normal "not registered" hint.
+  if (query.code !== 0) return { ok: true, migrated: false }
+  const usesSupervisor = winTaskDefinitionUsesSupervisor(query.stdout)
+  if (usesSupervisor) return { ok: true, migrated: false }
+  const created = await opts.schtasksFn([
+    "/Create", "/TN", SCHTASKS_TASK_NAME,
+    "/SC", "ONLOGON", "/F",
+    "/TR", renderSchtasksTr(supervisorPath),
+  ])
+  if (created.code !== 0) {
+    return { ok: false, migrated: false, code: created.code, stderr: created.stderr }
+  }
+  await removeWinStartupFallback(opts.home, opts.appData)
+  return { ok: true, migrated: true }
+}
+
 export async function runWinInstall(
   args: readonly string[] = [],
   schtasksFn: SchtasksFn = schtasks,
@@ -474,6 +834,7 @@ export async function runWinInstall(
   const cfg = await loadConfig()
   const p = paths(home)
   const scriptPath = schtasksTaskScriptPath(home)
+  const supervisorPath = winSupervisorScriptPath(home)
   // Bake the login session's PATH in at install time (best-effort, `null`
   // when it can't be probed ⇒ no set line, the task inherits the logon PATH).
   // start/restart refresh it later via refreshWinLauncherPathIfNeeded. Skipped
@@ -489,22 +850,22 @@ export async function runWinInstall(
     // otherwise %USERPROFILE% expanded at run time by cmd.
     cfg.daemon?.workspace,
     installPath ?? undefined,
+    daemonServiceEnv(cfg),
   )
   const create = [
     "/Create", "/TN", SCHTASKS_TASK_NAME,
     // Per-user task under HKCU, runs at logon, overwrite any previous one.
-    // Normally no elevation is required, but group policy on a managed
-    // enterprise account can still refuse /Create, which the Startup-folder
-    // fallback below handles.
+    // The action is the hidden wscript supervisor (never the .cmd directly):
+    // wscript has no console and the supervisor runs cmd/node with style 0.
     "/SC", "ONLOGON", "/F",
-    "/TR", renderSchtasksTr(scriptPath),
+    "/TR", renderSchtasksTr(supervisorPath),
   ]
 
   if (values["dry-run"]) {
     process.stdout.write(
       `# Would install a service running:\n${renderServiceTarget(p.argv[0], process.argv[1] ?? null, "win32")}\n` +
-        `# Would write ${scriptPath}:\n\n${script}\n# schtasks ${create.join(" ")}\n# schtasks /Run /TN ${SCHTASKS_TASK_NAME}\n` +
-        `# If schtasks /Create is refused (group policy), would fall back to a Startup-folder launcher at ${winStartupScriptPath(home, deps.appData)} and start a detached serve\n`,
+        `# Would write ${scriptPath} and ${supervisorPath}:\n\n${script}\n# schtasks ${create.join(" ")}\n# schtasks /Run /TN ${SCHTASKS_TASK_NAME}\n` +
+        `# If schtasks /Create is refused (group policy), would fall back to a Startup-folder supervisor at ${winStartupScriptPath(home, deps.appData)}\n`,
     )
     return 0
   }
@@ -520,7 +881,17 @@ export async function runWinInstall(
     )
     return 1
   }
+  try {
+    await ensureWinSupervisorAt(supervisorPath, renderWinSupervisorForHome(home, scriptPath))
+  } catch (err) {
+    process.stderr.write(
+      `agentproto daemon install: failed to write supervisor: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return 1
+  }
+  if (!(await clearWinStopMarkerOrReport("install", home))) return 1
   process.stdout.write(`agentproto daemon: wrote ${scriptPath}\n`)
+  process.stdout.write(`agentproto daemon: wrote ${supervisorPath}\n`)
   process.stdout.write(
     `agentproto daemon: service will run:\n${renderServiceTarget(p.argv[0], process.argv[1] ?? null, "win32")}`,
   )
@@ -530,7 +901,7 @@ export async function runWinInstall(
     // A per-user ONLOGON task normally needs no elevation, but a managed
     // enterprise account can still be denied `schtasks /Create` by group
     // policy ("Access is denied", localized FR/EN or OEM mojibake; the
-    // exit code is the only reliable signal). Fall back to a launcher in
+    // exit code is the only reliable signal). Fall back to a supervisor in
     // the user's Startup folder: no admin, no scheduled task. Then start
     // the daemon now so install leaves a running daemon, not only a
     // next-logon promise.
@@ -554,14 +925,15 @@ export async function runWinInstall(
       return 1
     }
     process.stdout.write(
-      `agentproto daemon: registered a Startup-folder launcher at ${startupPath} ` +
+      `agentproto daemon: registered a Startup-folder supervisor at ${startupPath} ` +
         `(auto-start at logon, no admin required)\n`,
     )
-    return startDetachedWinDaemon(
+    return startSupervisedWinDaemon(
       { ...deps, home },
       deps.probeAttempts ?? 20,
       "started",
       deps.health ?? fetchHealth,
+      startupPath,
     )
   }
   // A task won this time: drop any stale fallback shim from an earlier
@@ -616,11 +988,18 @@ export async function runWinUninstall(
   deps: WinDeps = {},
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  try {
+    await writeWinStopMarker(home)
+  } catch (err) {
+    process.stderr.write(
+      `agentproto daemon uninstall: failed to write the stop marker: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return 1
+  }
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
-    const stopCode = await stopDetachedWinDaemon(deps)
+    const stopCode = await stopDetachedWinDaemon({ ...deps, home })
     try {
-      await unlinkStartupScript(winStartupScriptPath(home, deps.appData))
-      await unlinkStartupScript(winLegacyStartupScriptPath(home, deps.appData))
+      await removeWinGeneratedFiles(home, deps.appData)
       process.stdout.write("agentproto daemon: removed the Startup launcher\n")
     } catch (err) {
       process.stderr.write(
@@ -640,7 +1019,7 @@ export async function runWinUninstall(
   const query = await schtasksFn(["/Query", "/TN", SCHTASKS_TASK_NAME])
   if (query.code !== 0) {
     if (winSchtasksTaskAbsent(query)) {
-      await removeWinStartupFallback(home, deps.appData)
+      await removeWinGeneratedFiles(home, deps.appData)
       process.stdout.write(
         `agentproto daemon: scheduled task ${SCHTASKS_TASK_NAME} already absent\n`,
       )
@@ -660,9 +1039,35 @@ export async function runWinUninstall(
     )
     return 1
   }
-  await removeWinStartupFallback(home, deps.appData)
+  await removeWinGeneratedFiles(home, deps.appData)
   process.stdout.write(`agentproto daemon: removed scheduled task ${SCHTASKS_TASK_NAME}\n`)
   return 0
+}
+
+async function clearWinStopMarkerOrReport(verb: string, home: string): Promise<boolean> {
+  try {
+    await clearWinStopMarker(home)
+    return true
+  } catch (err) {
+    process.stderr.write(
+      `agentproto daemon ${verb}: failed to clear the stop marker: ` +
+        `${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return false
+  }
+}
+
+async function writeWinStopMarkerOrReport(verb: string, home: string): Promise<boolean> {
+  try {
+    await writeWinStopMarker(home)
+    return true
+  } catch (err) {
+    process.stderr.write(
+      `agentproto daemon ${verb}: failed to write the stop marker: ` +
+        `${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return false
+  }
 }
 
 export async function runWinStart(
@@ -674,17 +1079,49 @@ export async function runWinStart(
   syncPath: WinPathSyncFn = defaultWinPathSync,
 ): Promise<number> {
   const home = deps.home ?? homedir()
-  // Sync first in BOTH modes: the launcher the logon task/shim runs is what
-  // carries the PATH, so refresh it before the daemon is (re)started.
-  await syncPath(home).catch(() => false)
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
-    return startDetachedWinDaemon(
+    let files: { ok: boolean; startupPath: string }
+    try {
+      files = await ensureWinStartupFallbackFiles(home, deps.appData)
+    } catch (err) {
+      process.stderr.write(
+        `agentproto daemon start: failed to update the Startup supervisor: ` +
+          `${err instanceof Error ? err.message : String(err)}\n`,
+      )
+      return 1
+    }
+    if (!files.ok) {
+      const install = winDaemonInstallCommand(await readPolicy())
+      process.stderr.write(
+        `agentproto daemon start: startup fallback launcher is missing\n` +
+          `  Run \`${install}\` first.\n`,
+      )
+      return 1
+    }
+    // Sync after migration so a launcher copied from a legacy Startup `.cmd`
+    // also gets the fresh login PATH before the supervisor starts it.
+    await syncPath(home).catch(() => false)
+    if (!(await clearWinStopMarkerOrReport("start", home))) return 1
+    return startSupervisedWinDaemon(
       { ...deps, home },
       deps.probeAttempts ?? probeAttempts,
       "started",
       deps.health ?? health,
+      files.startupPath,
     )
   }
+  // Sync first in task mode: the launcher the logon task runs is what carries
+  // the PATH, so refresh it before the daemon is (re)started.
+  await syncPath(home).catch(() => false)
+  const migration = await migrateWinTaskIfNeeded({ home, appData: deps.appData, schtasksFn })
+  if (!migration.ok) {
+    process.stderr.write(
+      `agentproto daemon start: failed to migrate scheduled task to the hidden supervisor (exit ${migration.code ?? 1})\n` +
+        (migration.stderr ? `${migration.stderr}\n` : ""),
+    )
+    return migration.code ?? 1
+  }
+  if (!(await clearWinStopMarkerOrReport("start", home))) return 1
   const out = await schtasksFn(["/Run", "/TN", SCHTASKS_TASK_NAME])
   if (out.code !== 0) {
     // The exit code is the signal — schtasks' message is localized and in the
@@ -701,6 +1138,51 @@ export async function runWinStart(
   return 0
 }
 
+/** After `/End`, make sure the node child really released the port (the
+ *  WIN11 field test showed `/End` alone leaves it listening). Returns true
+ *  when nothing answers `/health` (or the old daemon was killed). */
+async function releaseWinProcessTree(opts: {
+  home: string
+  health: HealthFetchFn
+  killTree: (pid: number) => Promise<number>
+  readPid: () => Promise<number | null>
+  delayMs: number
+  verb: string
+}): Promise<boolean> {
+  const wait = (): Promise<void> =>
+    opts.delayMs > 0 ? new Promise(r => setTimeout(r, opts.delayMs)) : Promise.resolve()
+  const leftover = await opts.health().catch(() => null)
+  if (!leftover) return true
+  const pid = leftover.pid ?? (await opts.readPid())
+  if (pid === null || pid === undefined) {
+    process.stderr.write(
+      `agentproto daemon ${opts.verb}: task ended but port still answering and no pid found\n` +
+        `  (already-listening daemon on the port? — kill it manually)\n`,
+    )
+    return false
+  }
+  const killCode = await opts.killTree(pid)
+  if (killCode !== 0) {
+    process.stderr.write(
+      `agentproto daemon ${opts.verb}: taskkill /PID ${pid} exited ${killCode}\n`,
+    )
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await wait()
+    if (!(await opts.health().catch(() => null))) {
+      process.stdout.write(
+        `agentproto daemon ${opts.verb}: killed pid ${pid} tree (port released)\n`,
+      )
+      return true
+    }
+  }
+  process.stderr.write(
+    `agentproto daemon ${opts.verb}: killed pid ${pid} but port still answering\n` +
+      `  check what owns the port and kill it manually\n`,
+  )
+  return false
+}
+
 export async function runWinRestart(
   schtasksFn: SchtasksFn = schtasks,
   health: HealthFetchFn = fetchHealth,
@@ -710,19 +1192,65 @@ export async function runWinRestart(
   syncPath: WinPathSyncFn = defaultWinPathSync,
 ): Promise<number> {
   const home = deps.home ?? homedir()
-  await syncPath(home).catch(() => false)
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
+    // Stop marker first: the old supervisor must not restart the daemon we
+    // are about to kill, while restart itself clears the marker below.
+    if (!(await writeWinStopMarkerOrReport("restart", home))) return 1
     const stopCode = await stopDetachedWinDaemon({ ...deps, home, health: deps.health ?? health })
     if (stopCode !== 0) return stopCode
-    return startDetachedWinDaemon(
+    let files: { ok: boolean; startupPath: string }
+    try {
+      files = await ensureWinStartupFallbackFiles(home, deps.appData)
+    } catch (err) {
+      process.stderr.write(
+        `agentproto daemon restart: failed to update the Startup supervisor: ` +
+          `${err instanceof Error ? err.message : String(err)}\n`,
+      )
+      return 1
+    }
+    if (!files.ok) {
+      const install = winDaemonInstallCommand(await readPolicy())
+      process.stderr.write(
+        `agentproto daemon restart: startup fallback launcher is missing\n` +
+          `  Run \`${install}\` first.\n`,
+      )
+      return 1
+    }
+    await syncPath(home).catch(() => false)
+    if (!(await clearWinStopMarkerOrReport("restart", home))) return 1
+    return startSupervisedWinDaemon(
       { ...deps, home },
       deps.probeAttempts ?? probeAttempts,
       "restarted",
       deps.health ?? health,
+      files.startupPath,
     )
   }
+  await syncPath(home).catch(() => false)
+  if (!(await writeWinStopMarkerOrReport("restart", home))) return 1
   // /End fails harmlessly when the task isn't mid-run; /Run always relaunches.
   await schtasksFn(["/End", "/TN", SCHTASKS_TASK_NAME])
+  const healthFn = deps.health ?? health
+  const killTree = deps.killTree ?? taskkillTree
+  const readPid = deps.readDaemonPid ?? (() => readHomeRuntimePid(home))
+  const released = await releaseWinProcessTree({
+    home,
+    health: healthFn,
+    killTree,
+    readPid,
+    delayMs: deps.releaseDelayMs ?? 500,
+    verb: "restart",
+  })
+  if (!released) return 1
+  const migration = await migrateWinTaskIfNeeded({ home, appData: deps.appData, schtasksFn })
+  if (!migration.ok) {
+    process.stderr.write(
+      `agentproto daemon restart: failed to migrate scheduled task to the hidden supervisor (exit ${migration.code ?? 1})\n` +
+        (migration.stderr ? `${migration.stderr}\n` : ""),
+    )
+    return migration.code ?? 1
+  }
+  if (!(await clearWinStopMarkerOrReport("restart", home))) return 1
   const out = await schtasksFn(["/Run", "/TN", SCHTASKS_TASK_NAME])
   if (out.code !== 0) {
     const install = winDaemonInstallCommand(await readPolicy())
@@ -780,6 +1308,10 @@ export async function runWinStop(
   deps: WinStopDeps = {},
 ): Promise<number> {
   const home = deps.home ?? homedir()
+  // Write the stop marker BEFORE ending anything: it is what keeps the
+  // supervisor from restarting the daemon after an explicit stop (even when
+  // `/health` is unreachable or `/End` reports the task already gone).
+  if (!(await writeWinStopMarkerOrReport("stop", home))) return 1
   if ((await detectWinDaemonMode(home, deps.appData)) === "startup-fallback") {
     return stopDetachedWinDaemon({ ...deps, home })
   }
