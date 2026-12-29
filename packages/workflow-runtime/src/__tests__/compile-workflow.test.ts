@@ -706,6 +706,19 @@ describe("compileWorkflow — declarative agent step", () => {
     expect(other.turnRetry).toBeUndefined()
   })
 
+  it("a step's `turnRetry: null` (the opt-out) wins over the agent ref's policy, and is kept when the ref has none", () => {
+    const compile = (refs: Record<string, unknown>) =>
+      compileWorkflow(
+        defineWorkflow({
+          name: "Opt out", id: "optout", description: "Step opts out of retries.", version: "0.1.0", inputs: {}, outputs: {},
+          steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go.", turnRetry: null } as never],
+        }),
+        { tools, candidates, agentRefs: refs as never },
+      ).steps[0] as AgentStep
+    expect(compile({ "@my-app/helper": { adapter: "codex", turnRetry: { on: ["rate-limit"] } } }).turnRetry).toBeNull()
+    expect(compile({ "@my-app/helper": { adapter: "codex" } }).turnRetry).toBeNull()
+  })
+
   it("an agent ref marked unavailable fails only the step that uses it", () => {
     const refs = { "@my-app/idle": { adapter: "", unavailable: "no coding agent here is installed" } }
     const wf = (ref: string) =>

@@ -1165,8 +1165,11 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
 
   // What the host chose for the agent applies only while the step spawns the adapter it chose.
   const spawnsResolved = resolvedAdapter !== undefined && adapter === resolvedAdapter
-  const access = f<AgentStepFields["access"]>(step, "access") ?? (spawnsResolved ? resolvedAccess : undefined)
-  const turnRetry = f<AgentStepFields["turnRetry"]>(step, "turnRetry") ?? (spawnsResolved ? resolvedTurnRetry : undefined)
+  const stepAccess = f<AgentStepFields["access"]>(step, "access")
+  const access = stepAccess !== undefined ? stepAccess : spawnsResolved ? resolvedAccess : undefined
+  // `null` is the explicit opt-out of retries: it is the step's own value, not an absent one.
+  const stepTurnRetry = f<AgentStepFields["turnRetry"]>(step, "turnRetry")
+  const turnRetry = stepTurnRetry !== undefined ? stepTurnRetry : spawnsResolved ? resolvedTurnRetry : undefined
   const route = f<AgentStepFields["route"]>(step, "route")
   const sandbox = f<AgentStepFields["sandbox"]>(step, "sandbox")
   const retry = compileAgentRetry(step.retry, id)

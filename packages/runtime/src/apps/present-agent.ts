@@ -243,6 +243,45 @@ export async function selectPresentAgent(
   return { ok: false, error: noPresentAgentError(agentId, skipped) }
 }
 
+/** What a workflow step takes from the choice: the harness plus the settings `app_run`'s spawn would apply by itself. */
+export type StepHarnessChoice =
+  | { ok: true; harness: string; access?: { profileRef: string }; model?: string; turnRetry?: HarnessPreset["turnRetry"]; warnings: string[] }
+  | { ok: false; error: string }
+
+/**
+ * The choice for an agent step, by the same rule as `app_run` ({@link appRunChoosesHarness}),
+ * or undefined when the AGENT.md names a harness, a model or an adapter. A preset's profile,
+ * model and retry are applied by `app_run`'s spawn; a step has no such spawn, so they ride
+ * the step explicitly (the host refuses the step when the profile cannot be applied).
+ */
+export async function chooseHarnessForStep(
+  agentId: string,
+  agent: { handle: { model?: unknown }; metadata?: { [k: string]: unknown } },
+  resolveAgentAdapter: AgentAdapterResolver,
+  deps?: PresentAgentDeps,
+): Promise<StepHarnessChoice | undefined> {
+  if (!appRunChoosesHarness({}, agent)) return undefined
+  const selection = await selectPresentAgent(agentId, resolveAgentAdapter, deps)
+  if (!selection.ok) return selection
+  const { agent: pick } = selection
+  const profileRef = pick.access?.profileRef ?? pick.preset?.profileRef
+  const model = pick.model ?? pick.preset?.model
+  const turnRetry = pick.turnRetry ?? pick.preset?.turnRetry
+  return {
+    ok: true,
+    harness: pick.harness,
+    ...(profileRef !== undefined ? { access: { profileRef } } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(turnRetry !== undefined ? { turnRetry } : {}),
+    warnings: [
+      `agent "${agentId}" leaves its harness to this machine: running on ${pick.harness} (${pick.reason})`,
+      ...(pick.auth !== undefined && profileRef === undefined
+        ? [`agent "${agentId}": ${pick.harness} runs on its own login or key, which a workflow step does not pin; set an access profile in your default preset to pin the account`]
+        : []),
+    ],
+  }
+}
+
 /** Start `agentId` on the first candidate that is installed and starts. */
 export async function runOnPresentAgent(
   agentId: string,

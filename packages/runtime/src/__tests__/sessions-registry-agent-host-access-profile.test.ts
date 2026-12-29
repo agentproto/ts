@@ -40,7 +40,7 @@ function fixture() {
     async cancel() {},
     async close() {},
   }
-  const startSession = vi.fn(async (_opts: { env?: Record<string, string> }) => session)
+  const startSession = vi.fn(async (_opts: Record<string, unknown>) => session)
   const resolveAgentAdapter: AgentAdapterResolver = async () =>
     ({ startSession, commandPreview: "mock-adapter", authDescriptor: DESCRIPTOR }) as never
   return { host: new SessionsRegistryAgentHost(registry, sessionEvents, resolveAgentAdapter), startSession }
@@ -58,7 +58,8 @@ describe("SessionsRegistryAgentHost.spawn — access.profileRef", () => {
     const { host, startSession } = fixture()
     await host.spawn("claude-code", { cwd: "/tmp", stepId: "s1", access: { profileRef: "work-claude" } })
     expect(startSession).toHaveBeenCalledTimes(1)
-    expect(startSession.mock.calls[0]?.[0]?.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-of-the-work-profile")
+    // The resolved auth spec is what the adapter starts with; it carries the named profile's credential.
+    expect(JSON.stringify(startSession.mock.calls[0]?.[0]?.auth)).toContain("sk-ant-oat01-of-the-work-profile")
   })
 
   it("fails loudly, starting nothing, when the profile cannot be applied", async () => {

@@ -257,9 +257,33 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     expect(refs?.helper?.adapter).toBe("claude-code")
     expect(refs?.helper?.access).toBeUndefined()
     expect(refs?.helper?.warnings?.[0]).toMatch(/running on claude-code \(signed in to Claude Code\)/)
+    // The login is not pinned for a step (a profile is): said, not silent.
+    expect(refs?.helper?.warnings?.join(" ")).toMatch(/runs on its own login or key, which a workflow step does not pin/)
 
     // Nothing configured: the error names what to set up.
     await expect(resolve(claudeOnly, { ...base, discover: () => [] })).rejects.toThrow(/sign in to Claude Code.*codex login.*agentproto auth provider set/s)
+
+    // A malformed harness is refused as `app_run` refuses it, never replaced by the machine's choice.
+    const blankApp = defineApp({
+      id: "@test/auto-blank",
+      name: "Auto blank",
+      agents: [agentOf("helper", { harness: "" })],
+      workflows: [
+        defineWorkflow({ id: "auto-flow", name: "Blank", description: "One agent with a blank harness.", version: "0.1.0", inputs: {}, outputs: {}, steps: [agentStep("s1", "helper")] }),
+      ],
+    })
+    const dirC = await mkdtemp(join(tmpdir(), "workflow-agent-refs-blank-"))
+    try {
+      await blankApp.emit(dirC)
+      const instC = await install(client, dirC)
+      const pathC = instC.workflows[0].path as string
+      const hC = await loadWorkflowHandle(pathC)
+      await expect(
+        resolveAgentRefsForWorkflow(appRegistry, hC.id, undefined, claudeOnly as never, { workflowPath: pathC, steps: hC.steps, presentAgents: base }),
+      ).rejects.toThrow(/has no harness/)
+    } finally {
+      await rm(dirC, { recursive: true, force: true })
+    }
 
     // An explicit harness keeps its behavior: no choice, no warning, the machine is not asked.
     const explicitApp = defineApp({
