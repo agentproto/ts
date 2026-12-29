@@ -2,6 +2,12 @@
  * Real Windows node-pty checks, run by the `cli-windows` workflow (skipped
  * elsewhere). They guard the installed native module's lifecycle, not just the
  * fake used by the platform-simulated unit tests in pty-factory.test.ts.
+ *
+ * Assertion limit: these exercise the public node-pty/wrapper API and assert
+ * that signal-less stop and post-exit cleanup complete without error or logged
+ * cleanup failure. They do not count OS console handles or enumerate conhost
+ * processes, so they would not by themselves catch every console leak; the
+ * unit tests pin the wrapper contract (one signal-less stop per lifecycle).
  */
 import { describe, expect, it } from "vitest"
 import { loadNodePtyFactory } from "../util/pty-factory.js"

@@ -10099,12 +10099,7 @@ export function createSessionsRegistry(opts?: {
         try {
           rt.pty.kill(signal)
         } catch (err) {
-          // Do not swallow a stop failure: an unclosed ConPTY/console stays
-          // alive even though the row is gone. Keep tearing down regardless.
-          console.warn(
-            `[sessions] ${rt.desc.id}: pty.kill(${signal}) failed: ` +
-              `${err instanceof Error ? err.message : String(err)}`,
-          )
+          console.warn(`[sessions] ${rt.desc.id}: pty.kill(${signal}) failed: ${err instanceof Error ? err.message : String(err)}`)
         }
         void terminalTranscriptWriter.close(rt.desc.id)
       }
@@ -11603,10 +11598,7 @@ export function createSessionsRegistry(opts?: {
           try {
             rt.pty.kill("SIGTERM")
           } catch (err) {
-            console.warn(
-              `[sessions] ${rt.desc.id}: pty.kill(SIGTERM) during shutdown failed: ` +
-                `${err instanceof Error ? err.message : String(err)}`,
-            )
+            console.warn(`[sessions] ${rt.desc.id}: pty.kill(SIGTERM) during shutdown failed: ${err instanceof Error ? err.message : String(err)}`)
           }
         }
         sweeper.killChildAndCollect(rt, "SIGTERM")
