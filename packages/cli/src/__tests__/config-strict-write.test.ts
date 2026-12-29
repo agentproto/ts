@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, chmodSync, readdirSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -13,6 +13,10 @@ vi.mock("node:os", async importOriginal => ({ ...(await importOriginal<typeof im
 
 import { runConfig } from "../commands/config.js"
 import { runToolModes } from "../commands/tool-modes.js"
+import { runAcp } from "../commands/acp.js"
+import { runMcp } from "../commands/mcp.js"
+import { addAdapterToConfig, removeAdapterFromConfig, setAdapterAuthMode } from "../util/agentproto-config.js"
+import { saveImportedMcps } from "@agentproto/runtime/mcp-imports"
 
 const path = () => join(FAKE_HOME.value, ".agentproto", "config.json")
 let err: string[]
@@ -48,5 +52,59 @@ describe("writers refuse to rewrite a config.json they cannot read", () => {
     expect(JSON.parse(readFileSync(path(), "utf8")).titler.model).toBe("foo")
     expect(await runConfig(["set", "titler.model", "bar"])).toBe(0)
     expect(JSON.parse(readFileSync(path(), "utf8")).titler.model).toBe("bar")
+  })
+})
+
+describe("the writers that were missed", () => {
+  for (const content of BROKEN) {
+    const label = JSON.stringify(content.slice(0, 20))
+    it(`acp add leaves ${label} untouched`, async () => {
+      writeFileSync(path(), content)
+      expect(await runAcp(["add", "myagent", "--bin", "/usr/bin/true"])).not.toBe(0)
+      expect(readFileSync(path(), "utf8")).toBe(content)
+    })
+    it(`acp rm leaves ${label} untouched`, async () => {
+      writeFileSync(path(), content)
+      expect(await runAcp(["rm", "myagent"])).not.toBe(0)
+      expect(readFileSync(path(), "utf8")).toBe(content)
+    })
+    it(`the adapter helpers (adapters/install/auth provider set) leave ${label} untouched and say nothing of its content`, async () => {
+      writeFileSync(path(), content)
+      await expect(addAdapterToConfig("@agentproto/adapter-x")).rejects.toThrow()
+      await expect(removeAdapterFromConfig("@agentproto/adapter-x")).rejects.toThrow()
+      await expect(setAdapterAuthMode("claude-code", "api-key")).rejects.toThrow()
+      expect(readFileSync(path(), "utf8")).toBe(content)
+      const thrown = await addAdapterToConfig("x").catch((e: Error) => e.message)
+      expect(String(thrown)).not.toContain("port")
+    })
+  }
+
+  it("mcp mount-default reads the file strictly BEFORE it creates the bundle, and leaves both alone", async () => {
+    await saveImportedMcps({
+      version: 1,
+      imports: [{ id: "a", alias: "a", addedAt: "2026-01-01T00:00:00.000Z", snapshot: { id: "a", source: "claude-code", scope: "global", name: "a", type: "http", url: "https://x.example" } }],
+    })
+    writeFileSync(path(), '{ "daemon": { "port": 1 ')
+    const before = readdirSync(join(FAKE_HOME.value, ".agentproto")).sort()
+    expect(await runMcp(["mount-default", "claude-code", "a"])).toBe(1)
+    expect(readFileSync(path(), "utf8")).toBe('{ "daemon": { "port": 1 ')
+    expect(readdirSync(join(FAKE_HOME.value, ".agentproto")).sort()).toEqual(before)
+    expect(err.join("")).toMatch(/not valid JSON/)
+    expect(err.join("")).not.toContain("port")
+  })
+
+  it("the adapter helpers refuse a file that is a JSON array, and a good file keeps its 0600 mode and gets no temporary leftovers", async () => {
+    writeFileSync(path(), "[]")
+    await expect(addAdapterToConfig("x")).rejects.toThrow(/not a JSON object/)
+    expect(readFileSync(path(), "utf8")).toBe("[]")
+
+    writeFileSync(path(), JSON.stringify({ keep: 1 }))
+    chmodSync(path(), 0o600)
+    await addAdapterToConfig("@agentproto/adapter-x")
+    await setAdapterAuthMode("claude-code", "api-key")
+    expect(statSync(path()).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(readFileSync(path(), "utf8"))).toMatchObject({ keep: 1, adapters: ["@agentproto/adapter-x"] })
+    expect(readdirSync(join(FAKE_HOME.value, ".agentproto")).filter(n => n.endsWith(".tmp"))).toEqual([])
+    expect(existsSync(`${path()}.tmp`)).toBe(false)
   })
 })

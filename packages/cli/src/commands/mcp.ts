@@ -40,7 +40,7 @@ import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { KeychainStore } from "@agentproto/auth"
 import { createBundle, getBundle, updateBundle, type Bundle } from "@agentproto/runtime/bundles"
-import { loadConfig, saveConfig, type AgentprotoConfig } from "@agentproto/runtime/config"
+import { loadConfig, loadConfigStrict, saveConfig, type AgentprotoConfig } from "@agentproto/runtime/config"
 import { harnessDefaultsFor } from "@agentproto/runtime"
 import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
 import {
@@ -194,6 +194,8 @@ export async function mountDefault(
       `unknown import id(s): ${unknown.join(", ")}. Valid ids: ${[...valid].join(", ") || "(none imported — run mcp_import first)"}`
     )
   }
+  // The configuration is read first, strictly: one that cannot be read stops the command before any bundle is created.
+  const config = await deps.loadConfig()
   const bundleId = `harness-${adapter}`
   const existing = await deps.getBundle(bundleId)
   let bundle: MountDefaultReport["bundle"]
@@ -221,7 +223,6 @@ export async function mountDefault(
     if (added.length > 0) await deps.updateBundle(bundleId, { mcpImports })
     bundle = added.length > 0 ? "updated" : "unchanged"
   }
-  const config = await deps.loadConfig()
   // Written under the canonical `defaults.harnesses`; the current list is
   // read through the deprecated `defaults.adapters` fallback too.
   const harnesses = config.defaults?.harnesses ?? {}
@@ -600,7 +601,7 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
         getBundle,
         createBundle,
         updateBundle,
-        loadConfig: () => loadConfig(),
+        loadConfig: () => loadConfigStrict(),
         saveConfig: c => saveConfig(c),
       })
       process.stdout.write(
