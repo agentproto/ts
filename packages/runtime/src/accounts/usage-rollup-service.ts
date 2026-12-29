@@ -10,7 +10,7 @@
  * `SessionSnapshots[]` and hand that straight to `rollupUsage`.
  */
 import { readdir, stat } from "node:fs/promises"
-import { KeychainStore, listAuthProfiles, type AuthProfile } from "@agentproto/auth"
+import { KeychainStore, listAuthProfiles, type AuthProfile, profileSlot } from "@agentproto/auth"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import {
   COLD_TTL_MS,
@@ -844,7 +844,7 @@ export async function enrichRollupWithAccountCredits(
     const ctx: CreditReadCtx =
       deps?.ctx ?? {
         resolveCredential: async ref => {
-          const stored = await new KeychainStore().read({ path: ref }).catch(() => undefined)
+          const stored = await new KeychainStore().read(profileSlot(ref)).catch(() => undefined)
           return stored?.value
         },
         fetchImpl: fetch,

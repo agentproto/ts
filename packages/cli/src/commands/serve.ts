@@ -145,8 +145,7 @@ import {
   CredentialBroker,
   KeychainStore,
   getAuthProvider,
-  registerAuthProvider,
-} from "@agentproto/auth"
+  registerAuthProvider, sharedSlotNote } from "@agentproto/auth"
 import {
   buildBrokerProvider,
   loadAuthProviders,
@@ -840,8 +839,18 @@ export async function runServe(args: readonly string[]): Promise<number> {
     return i < 0 ? { path: ref, account: ref } : { path: ref.slice(0, i), account: ref.slice(i + 1) }
   }
   setMcpCredentialDeps({
-    resolveMcpSecret: async (ref) =>
-      (await mcpSecretStore.read(splitMcpSecretRef(ref)))?.value,
+    resolveMcpSecret: async (ref) => {
+      const slot = splitMcpSecretRef(ref)
+      const value = (await mcpSecretStore.read(slot))?.value
+      if (value !== undefined) return value
+      const note = await sharedSlotNote(
+        slot,
+        "enter the secret again (agentproto mcp import) or, for a connection, sign in again (agentproto mcp login).",
+        mcpSecretStore,
+      )
+      if (note) throw new Error(`the stored secret for ${ref.split("#")[0]} is missing in this home.${note}`)
+      return undefined
+    },
     storeMcpSecret: async (ref, value) => {
       await mcpSecretStore.write(splitMcpSecretRef(ref), { value, kind: "pat" })
     },

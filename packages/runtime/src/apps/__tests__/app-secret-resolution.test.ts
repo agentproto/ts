@@ -356,3 +356,21 @@ describe("app tool secret resolution from a stored source", () => {
     expect(seenAuth).toEqual([])
   })
 })
+
+describe("a secret that only the shared slot of the default home holds", () => {
+  it("is named in the missing-value note, by existence only", async () => {
+    const store = Object.assign(new MemoryStore(), {
+      heldOnlyInSharedSlot: async () => true,
+    })
+    const source = createStoreAppSecretSource({ store })
+    expect(await source.read(APP_ID, SLUG)).toBeUndefined()
+    const note = (await source.sharedSlotNote?.(APP_ID, SLUG)) ?? ""
+    expect(note).toContain("shared key store slot")
+    expect(note).toContain(`agentproto app secret set ${APP_ID} ${SLUG}`)
+  })
+
+  it("adds nothing when the shared slot holds no such entry", async () => {
+    const source = createStoreAppSecretSource({ store: new MemoryStore() })
+    expect(await source.sharedSlotNote?.(APP_ID, SLUG)).toBe("")
+  })
+})

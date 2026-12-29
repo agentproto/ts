@@ -21,7 +21,7 @@
  * declared slug into the loud "missing secret" boot failure).
  */
 
-import { KeychainStore, type AuthProfile, type CredentialStore } from "@agentproto/auth"
+import { KeychainStore, type AuthProfile, type CredentialStore, profileSlot, sharedSlotNote } from "@agentproto/auth"
 
 export type SandboxSecretResolver = (slug: string) => Promise<string | null>
 
@@ -47,7 +47,14 @@ export function buildSandboxSecretResolver(
     const ref = opts.refs.get(slug)
     if (ref === undefined) return null
     try {
-      const stored = await (opts.store ?? new KeychainStore()).read({ path: ref })
+      // A profile's recorded slot may sit in the shared slot of the default home;
+      // the workspace git token (`keychainFirst`) is not a profile and never does.
+      const store = opts.store ?? new KeychainStore()
+      const stored = await store.read(opts.keychainFirst?.has(slug) ? { path: ref } : profileSlot(ref))
+      if (stored === undefined && opts.keychainFirst?.has(slug)) {
+        const note = await sharedSlotNote({ path: ref }, "store the token again with `agentproto workspace remote set <slug> --token-stdin`.", store as Pick<CredentialStore, "heldOnlyInSharedSlot">)
+        if (note) console.warn(`[agent_start] sandbox secret "${slug}": no stored token for credentialRef "${ref}" in this home.${note}`)
+      }
       return stored?.value ?? null
     } catch (err) {
       console.warn(

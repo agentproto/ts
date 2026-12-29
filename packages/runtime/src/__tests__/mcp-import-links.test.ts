@@ -311,6 +311,19 @@ describe("resolveImportConnection (live)", () => {
     expect(JSON.stringify(r)).not.toContain(SECRET_REF_MARKER)
   })
 
+  it("a secret that only the shared slot holds is named in stale, not lost", async () => {
+    const entry = await linked()
+    const live = httpSnap({ headers: undefined })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const note = "An entry with this name still exists in the shared key store slot of the default home. This home no longer reads it, so sign in again."
+    const hooks = { resolveMcpSecret: async () => { throw new Error(`the stored secret is missing in this home. ${note}`) } }
+    const r = await resolveImportConnection(entry, hooks, { discover: async () => [live] })
+    expect(r.stale?.reason).toContain("secret-unresolved: headers.Authorization")
+    expect(r.stale?.reason).toContain("shared key store slot of the default home")
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
   it("resolve: snapshot never runs discovery", async () => {
     const discover = vi.fn(async () => [] as DiscoveredMcp[])
     const entry = { ...(await linked()), resolve: "snapshot" as const }

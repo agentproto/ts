@@ -10,6 +10,8 @@ const authMock = vi.hoisted(() => ({
 }));
 
 vi.mock('@agentproto/auth', () => ({
+  // Same shape as the real helper: a profile's recorded slot, read with the shared-slot fallback.
+  profileSlot: (ref: string) => ({ path: ref, sharedFallback: true }),
   getAuthProfile: authMock.getAuthProfile,
   KeychainStore: class {
     read = authMock.read;

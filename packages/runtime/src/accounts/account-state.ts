@@ -19,8 +19,7 @@ import {
   loginOperations,
   profileAuthStatus,
   type AuthProfile,
-  type ProfileAuthStatus,
-} from "@agentproto/auth"
+  type ProfileAuthStatus, profileSlot } from "@agentproto/auth"
 import { accountState, accountStateChanged, type AccountLogin, type AccountState } from "@agentproto/accounts"
 import type { RuntimeEvents } from "../events.js"
 import { classifyTurnError, NON_CLEAN_REASONS } from "../lifecycle/turn-retry.js"
@@ -110,7 +109,7 @@ async function readStoredLogin(profile: AuthProfile): Promise<StoredLogin> {
     return { account: scope + (info.id ?? info.fingerprint ?? ""), ...login, renews: true }
   }
   if (profile.credentialRef === undefined) return { account: scope, renews: false }
-  const key = (await new KeychainStore().read({ path: profile.credentialRef }))?.value
+  const key = (await new KeychainStore().read(profileSlot(profile.credentialRef)))?.value
   // The store answers the same for a missing key and one it could not read.
   if (key === undefined) throw new Error("stored key unreadable")
   return { account: scope + digest(key), login: scope + digest(key), renews: false }

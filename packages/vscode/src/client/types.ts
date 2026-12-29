@@ -1210,6 +1210,8 @@ export interface CreateAuthProfileRequest {
   source?: string
   label?: string
   credentialRef?: string
+  /** Replace a credential already stored at the slot (default: refuse). */
+  overwriteExisting?: boolean
 }
 
 /** Non-secret result of `auth_profile_create` — metadata + a one-way

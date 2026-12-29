@@ -41,7 +41,7 @@ list:
 
 /** What the command touches outside itself; tests replace all of it. */
 export interface AppSecretDeps {
-  store: Required<CredentialStore>
+  store: Required<Omit<CredentialStore, "heldOnlyInSharedSlot">>
   appDir: (appId: string) => string | undefined
   /** Whether a person can be prompted; otherwise the value is piped. */
   isTTY: boolean

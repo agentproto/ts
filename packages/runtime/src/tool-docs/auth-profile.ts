@@ -89,6 +89,7 @@ export const authProfileToolDoc = defineToolFamilyDoc({
         "Give exactly one of `credential` or `source`; `source` is for `oauth-bearer` only.",
         "A duplicate `id` is rejected, and `subaccount` needs a credential or source as its parent account.",
         "`credential` is input-only: do not repeat it in logs or messages.",
+        "A slot that already holds a credential is never replaced silently: the call fails. Pick another `credentialRef`, or pass `overwriteExisting: true` only to replace that credential on purpose.",
       ],
     },
     auth_profile_import: {

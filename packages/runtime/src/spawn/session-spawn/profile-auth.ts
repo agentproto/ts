@@ -14,7 +14,7 @@ import { formatModelRef, tryParseModelRef } from "@agentproto/model-catalog/rout
 import { normalizeRouterPrefixedId } from "../../router-routes.js"
 import { authProfileAsHarnessHint, gatewayAsHarnessHint, removedHarnessMessage } from "../../harness-slug-hint.js"
 import type { CatalogProvider } from "@agentproto/model-catalog"
-import { getAuthProfile, listAuthProfiles, KeychainStore, type AuthMethod, type AdapterAuthManifest, type AuthProfile, type SubaccountPin } from "@agentproto/auth"
+import { getAuthProfile, listAuthProfiles, KeychainStore, type AuthMethod, type AdapterAuthManifest, type AuthProfile, type SubaccountPin, profileSlot } from "@agentproto/auth"
 import type { RouteSpec } from "../../config/session-config.js"
 import { AccountSlotError, isSlotRef, AccountSlotExhaustedError, resolveProfileRef } from "../../accounts/slots.js"
 import { join } from "node:path"
@@ -656,7 +656,7 @@ export async function resolveAccessProfileAuth(
     try {
       const stored =
         profile.credentialRef !== undefined
-          ? (await new KeychainStore().read({ path: profile.credentialRef }))?.value
+          ? (await new KeychainStore().read(profileSlot(profile.credentialRef)))?.value
           : undefined
       subaccount = await resolveProfileSubaccount(profile, stored !== undefined ? { credential: stored } : {})
       apiKeyCredential = subaccount?.credential
@@ -741,7 +741,7 @@ export async function resolveAccessProfileAuth(
       details: { adapter },
     }
   } else {
-    const stored = await new KeychainStore().read({ path: profile.credentialRef })
+    const stored = await new KeychainStore().read(profileSlot(profile.credentialRef))
     if (authMode === "subscription") subscriptionCredential = stored?.value
     else apiKeyCredential = stored?.value
   }

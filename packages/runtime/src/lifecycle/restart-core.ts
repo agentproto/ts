@@ -47,6 +47,7 @@
  * `restartAgentSession`.
  */
 
+import { readWorkspaceGitToken } from "../spawn/session-spawn/workspace-git-token.js"
 import type { MemoryStore } from "@agentproto/memory"
 import { adapterProviderField, effectiveAdapterProvider } from "../model-wire.js"
 import { resolveContextContinuityPolicy, type ContextContinuityPolicy } from "./context-continuity.js"
@@ -164,8 +165,7 @@ import {
   getAuthProfile,
   KeychainStore,
   type AuthProfile,
-  type AuthMethod,
-} from "@agentproto/auth"
+  type AuthMethod, profileSlot } from "@agentproto/auth"
 import {
   createSandboxAgentSessionHost,
   isSandboxBoxGoneError,
@@ -251,7 +251,7 @@ export async function cloudRelayEnv(input: {
       ? await cloudRepoSpawnEnv(
           findWorkspace(await loadWorkspacesConfig(), input.workspaceSlug)?.remote,
           input.configDir,
-          async ref => (await new KeychainStore().read({ path: ref }))?.value,
+          readWorkspaceGitToken,
           workspaceRemotePort,
         )
       : {}),
@@ -276,7 +276,7 @@ export async function resolveAccessProfileFromStore(
     try {
       const stored =
         profile.credentialRef !== undefined
-          ? (await new KeychainStore().read({ path: profile.credentialRef }))?.value
+          ? (await new KeychainStore().read(profileSlot(profile.credentialRef)))?.value
           : undefined
       const subaccount = await resolveProfileSubaccount(
         profile,
@@ -303,7 +303,7 @@ export async function resolveAccessProfileFromStore(
         `profiles, only spawn does. Use a credential-backed profile instead.`,
     )
   }
-  const stored = await new KeychainStore().read({ path: profile.credentialRef })
+  const stored = await new KeychainStore().read(profileSlot(profile.credentialRef))
   return { profile, ...(stored?.value !== undefined ? { credential: stored.value } : {}) }
 }
 

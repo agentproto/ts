@@ -27,6 +27,10 @@ export interface StoreRef {
   /** Sub-slot within `path` (a Keychain account, …). Defaults to `path`
    *  itself when a backend needs *some* account and none was resolved. */
   account?: string
+  /** A profile's recorded slot: in a home other than the default one, a read
+   *  also tries the shared slot when the home's own is empty. Writes and
+   *  deletes ignore it. See `profileSlot`. */
+  sharedFallback?: boolean
 }
 
 /** A pluggable credential backend. Flow engines depend on this interface,
@@ -37,8 +41,19 @@ export interface CredentialStore {
   /** Whether a credential is stored at `ref`, without reading it. Throws when
    *  the backend cannot tell, where `read` may answer `undefined`. */
   has?(ref: StoreRef): Promise<boolean>
+  /** Whether this home has no entry at `ref` but the shared (default-home) slot
+   *  holds one. Existence only, never the value. Absent ⇒ the backend has no
+   *  shared slot. */
+  heldOnlyInSharedSlot?(ref: StoreRef): Promise<boolean>
   /** Write (or overwrite) the credential at `ref`. */
   write(ref: StoreRef, cred: StoredCredential): Promise<void>
   /** Remove the credential at `ref`, if the backend supports deletion. */
   delete?(ref: StoreRef): Promise<void>
+}
+
+/** The ref to read a profile's recorded `credentialRef` with. In a home other
+ *  than the default one, a profile may record a slot the shared store holds
+ *  under its bare name; this lets the read find it. */
+export function profileSlot(credentialRef: string): StoreRef {
+  return { path: credentialRef, sharedFallback: true }
 }

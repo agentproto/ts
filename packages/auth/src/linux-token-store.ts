@@ -19,6 +19,7 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { promises as fs } from "node:fs"
+import { scopedService } from "./home-scope.js"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
@@ -46,6 +47,8 @@ export interface LinuxTokenDeps {
   backend?: LinuxSecretBackend
   signal?: AbortSignal
   timeoutMs?: number
+  /** Read and existence checks: also look in the shared slot (see `KeychainCallOptions`). */
+  sharedFallback?: boolean
 }
 
 /** Which backend a Linux host resolves to. */
@@ -134,6 +137,15 @@ export async function detectLinuxSecretBackend(
 /** Read a token through libsecret; `undefined` on a miss or any failure
  *  (the same swallow shape the macOS backend has). */
 async function readLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<string | undefined> {
+  const own = scopedService(service)
+  // Only with `sharedFallback`, a non-default home also reads the shared slot,
+  // and only once its own slot is confirmed empty.
+  const falls = own !== service && deps?.sharedFallback === true
+  const found = await lookupLibsecret(own, account, deps, falls)
+  return found !== undefined || !falls ? found : lookupLibsecret(service, account, deps)
+}
+
+async function lookupLibsecret(service: string, account: string, deps?: LinuxTokenDeps, strict = false): Promise<string | undefined> {
   try {
     const { stdout } = await runSecretTool(
       ["lookup", "service", service, "account", account],
@@ -142,12 +154,18 @@ async function readLibsecret(service: string, account: string, deps?: LinuxToken
     )
     const t = stdout.replace(/\n$/, "")
     return t || undefined
-  } catch {
+  } catch (err) {
+    const { code, stderr } = err as { code?: number | string; stderr?: string }
+    // Exit 1 without a message is the service answering "no match".
+    if (strict && !(code === 1 && !String(stderr ?? "").trim())) {
+      throw new Error(`agentproto auth: cannot read this home's own entry in the Secret Service, so the shared one was not used: ${String(stderr ?? "").trim() || `exit ${code ?? "unknown"}`}`)
+    }
     return undefined
   }
 }
 
 async function writeLibsecret(service: string, account: string, token: string, deps?: LinuxTokenDeps): Promise<void> {
+  service = scopedService(service)
   await runSecretTool(
     ["store", "--label", `agentproto ${service}`, "service", service, "account", account],
     token,
@@ -159,7 +177,8 @@ async function deleteLibsecret(service: string, account: string, deps?: LinuxTok
   // `secret-tool clear` exits 0 even when nothing matched, but the contract
   // here (like the macOS/Windows backends) is "true only when an entry
   // existed" — so look it up first.
-  const existed = (await readLibsecret(service, account, deps)) !== undefined
+  service = scopedService(service)
+  const existed = (await lookupLibsecret(service, account, deps)) !== undefined
   try {
     await runSecretTool(["clear", "service", service, "account", account], undefined, deps)
   } catch (err) {
@@ -231,6 +250,12 @@ export async function hasLinuxToken(service: string, account: string, deps?: Lin
       throw err
     }
   }
+  const own = scopedService(service)
+  if (await hasLibsecret(own, account, deps)) return true
+  return own === service || !deps?.sharedFallback ? false : hasLibsecret(service, account, deps)
+}
+
+async function hasLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<boolean> {
   try {
     await runSecretTool(["lookup", "service", service, "account", account], undefined, deps)
     return true
@@ -256,4 +281,13 @@ export async function deleteLinuxToken(service: string, account: string, deps?: 
   const backend = await detectLinuxSecretBackend(deps)
   if (backend === "libsecret") return deleteLibsecret(service, account, deps)
   return deleteFile(service, account, deps)
+}
+
+/** Whether the shared slot holds an entry this home's own slot does not
+ *  (existence only). False in the default home and on the file fallback, which
+ *  is per-directory already. */
+export async function hasLinuxSharedOnly(service: string, account: string, deps?: LinuxTokenDeps): Promise<boolean> {
+  if (scopedService(service) === service) return false
+  if ((await detectLinuxSecretBackend(deps)) === "file") return false
+  return !(await hasLibsecret(scopedService(service), account, deps)) && (await hasLibsecret(service, account, deps))
 }

@@ -53,6 +53,23 @@ describe("secrets declared by an app reach its service", () => {
     expect(out.containsCredentials).toBe(true)
   })
 
+  it("reports a name that only the shared slot of the default home holds", async () => {
+    await writeApp(["SVC_KEY_A"])
+    const held = Object.assign(new MemoryStore(), { heldOnlyInSharedSlot: async () => true })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const out = await serviceSecretEnvironment({
+      source: createStoreAppSecretSource({ store: held, auditPath }),
+      appId: APP_ID,
+      appDir,
+      serviceName: "api",
+    })
+    expect(out.env).toEqual({})
+    expect(out.notes?.[0]).toContain("shared key store slot of the default home")
+    expect(out.notes?.[0]).toContain(`agentproto app secret set ${APP_ID} SVC_KEY_A`)
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
   it("skips a declared name with no stored value, without throwing", async () => {
     await writeApp(["SVC_KEY_A"])
     const out = await serviceSecretEnvironment({ source: source(), appId: APP_ID, appDir, serviceName: "api" })

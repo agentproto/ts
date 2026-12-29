@@ -210,3 +210,36 @@ describe("sandboxSpecWithReuseSchema — no caller-supplied keychain refs", () =
     expect(parsed.success).toBe(false)
   })
 })
+
+describe("the shared slot of the default home", () => {
+  /** A store whose shared slot only answers a read made with `sharedFallback`. */
+  function sharedOnly(value: string) {
+    const refs: Array<{ path: string; sharedFallback?: boolean }> = []
+    const store = {
+      async read(ref: { path: string; sharedFallback?: boolean }) {
+        refs.push(ref)
+        return ref.sharedFallback ? { value, kind: "pat" as const } : undefined
+      },
+      async heldOnlyInSharedSlot() {
+        return true
+      },
+    }
+    return { store, refs }
+  }
+
+  it("is read for a profile's recorded ref, never for the workspace git token", async () => {
+    const { store, refs } = sharedOnly("shared-value")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const resolve = buildSandboxSecretResolver({
+      base: async () => null,
+      refs: new Map([["PROFILE_KEY", "agentproto.auth.vendor"], ["GIT_TOKEN", "agentproto.workspace.git"]]),
+      keychainFirst: new Set(["GIT_TOKEN"]),
+      store,
+    })
+    expect(await resolve("PROFILE_KEY")).toBe("shared-value")
+    expect(await resolve("GIT_TOKEN")).toBeNull()
+    expect(refs.find(r => r.path === "agentproto.workspace.git")?.sharedFallback).toBeUndefined()
+    expect(warn.mock.calls.flat().join(" ")).toContain("shared key store slot of the default home")
+    warn.mockRestore()
+  })
+})

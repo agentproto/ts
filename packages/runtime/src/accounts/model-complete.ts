@@ -16,7 +16,7 @@
  */
 
 import { z } from "zod"
-import { KeychainStore, getAuthProfile, type AuthProfile } from "@agentproto/auth"
+import { KeychainStore, getAuthProfile, type AuthProfile, profileSlot } from "@agentproto/auth"
 import { createAccountHealthStore, isPerAddressCapMessage, type AccountHealthStore } from "./health.js"
 import { profileAllowsModelId } from "./profile-model-allowlist.js"
 import { SLOT_REF_PREFIX } from "./slot-ref.js"
@@ -97,7 +97,7 @@ export interface ModelCompleteDeps {
 
 async function keychainSecret(ref: string): Promise<string | undefined> {
   try {
-    const stored = await new KeychainStore().read({ path: ref })
+    const stored = await new KeychainStore().read(profileSlot(ref))
     return stored && stored.value !== "" ? stored.value : undefined
   } catch {
     return undefined

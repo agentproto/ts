@@ -35,7 +35,7 @@ import {
   SUBACCOUNT_KIND_RE,
 } from "./subaccounts.js"
 import { isLinkedCredentialRef, linkedRefServes } from "./store/linked-ref.js"
-import type { CredentialStore } from "./store/types.js"
+import { profileSlot, type CredentialStore } from "./store/types.js"
 
 /** Input to {@link createAuthProfile}. `credential` is the raw secret — it is
  *  written to the store and NEVER returned. Exactly one of `credential` /
@@ -69,6 +69,9 @@ export interface CreateAuthProfileInput {
    *  `endpoint` + `method` (see {@link deriveCredentialRef}). Ignored for a
    *  source-backed profile (nothing is written to the credential store). */
   credentialRef?: string
+  /** Replace a credential already stored at the slot. Off by default: a create
+   *  that finds the slot occupied fails instead of overwriting it. */
+  overwriteExisting?: boolean
   /** `api-key` only: a linked ref (`hermesConfigRef(…)`) to a key another tool
    *  owns. Nothing is written to the credential store. Mutually exclusive with
    *  `credential` / `source` / `credentialRef`. Set by the import flow only. */
@@ -115,6 +118,9 @@ export interface DeletedAuthProfile {
   id: string
   /** The slot the credential lived at, when a profile was actually removed. */
   credentialRef?: string
+  /** Slots the profile used that still hold a secret in the shared
+   *  (default-home) slot, which was left alone. */
+  sharedSlotsKept?: string[]
 }
 
 /** Injectable persistence surface — production wires these to
@@ -459,10 +465,18 @@ export async function createAuthProfile(
     credentialRef = deriveCredentialRef({ ...v, qualifier: v.id })
   }
 
-  await deps.store.write(
-    { path: credentialRef },
-    { value: credential, kind: credentialKind(v.method) },
-  )
+  // Never replace a stored secret by accident: the slot may belong to a
+  // profile this profile list does not know about.
+  const slot = { path: credentialRef }
+  const occupied = (await deps.store.has?.(slot)) === true
+  if (occupied && input.overwriteExisting !== true) {
+    throw new AuthProfileValidationError(
+      `the credential slot "${credentialRef}" already holds a credential and was not changed — ` +
+        `pick another slot with credentialRef (--credential-ref <slot>), or replace it on purpose ` +
+        `with overwriteExisting (--overwrite-credential)`,
+    )
+  }
+  await deps.store.write(slot, { value: credential, kind: credentialKind(v.method) })
 
   const profile: AuthProfile = {
     id: v.id,
@@ -474,7 +488,14 @@ export async function createAuthProfile(
     ...(v.origin ? { origin: v.origin } : {}),
     ...(v.routes ? { routes: v.routes } : {}),
   }
-  await deps.addProfile(profile)
+  try {
+    await deps.addProfile(profile)
+  } catch (err) {
+    // Do not leave the key behind: a retry would find the slot occupied. A slot
+    // that was replaced on purpose is not ours to remove.
+    if (!occupied) await deps.store.delete?.(slot).catch(() => {})
+    throw err
+  }
 
   return {
     id: profile.id,
@@ -509,15 +530,21 @@ export async function deleteAuthProfile(
   // The secret goes first: if that fails, the profile is still there to retry
   // with. Source-backed and linked profiles store none.
   const others = (await deps.listProfiles()).filter(p => p.id !== trimmed)
+  const sharedSlotsKept: string[] = []
   for (const ref of [profile.credentialRef, profile.replacedCopyRef]) {
     if (ref === undefined || isLinkedCredentialRef(ref) || others.some(p => p.credentialRef === ref)) continue
     await deps.store.delete?.({ path: ref })
+    // A secret this home never stored itself (it predates per-home slots) stays
+    // where it is: the slot may belong to the default home.
+    // A failing probe must not strand the profile after its secret is gone.
+    if (await deps.store.heldOnlyInSharedSlot?.({ path: ref }).catch(() => false)) sharedSlotsKept.push(ref)
   }
   await deps.removeProfile(trimmed)
 
   return {
     deleted: true,
     id: trimmed,
+    ...(sharedSlotsKept.length > 0 ? { sharedSlotsKept } : {}),
     ...(profile.credentialRef !== undefined ? { credentialRef: profile.credentialRef } : {}),
   }
 }
@@ -538,7 +565,7 @@ export async function linkAuthProfile(
   linkedRef: string,
   linkedValue: string | undefined,
   deps: ProfileProvisionDeps,
-): Promise<AuthProfile> {
+): Promise<LinkedAuthProfile> {
   const profile = await deps.getProfile(id)
   if (!profile) throw new AuthProfileValidationError(`no profile with id "${id}"`)
   if (!linkedRefServes(linkedRef, profile.endpoint)) {
@@ -552,7 +579,7 @@ export async function linkAuthProfile(
   if (!linkedValue) {
     throw new AuthProfileValidationError(`the key "${id}" would link to is absent; nothing was changed`)
   }
-  const copy = await deps.store.read({ path: copyRef })
+  const copy = await deps.store.read(profileSlot(copyRef))
   if (copy && copy.value !== linkedValue) {
     throw new AuthProfileValidationError(
       `the key stored for "${id}" differs from the one it would link to; nothing was changed. ` +
@@ -568,8 +595,11 @@ export async function linkAuthProfile(
   return removeReplacedCopy(saved, deps)
 }
 
+/** A linked profile, plus the slots whose copy stays in the shared slot of the default home. */
+export type LinkedAuthProfile = AuthProfile & { sharedSlotsKept?: string[] }
+
 /** Remove the copy a linked profile no longer uses, then forget its slot. */
-async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDeps): Promise<AuthProfile> {
+async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDeps): Promise<LinkedAuthProfile> {
   const { replacedCopyRef: copyRef, ...linked } = profile
   if (copyRef === undefined) return profile
   if (!(await deps.listProfiles()).some(p => p.credentialRef === copyRef)) {
@@ -584,7 +614,9 @@ async function removeReplacedCopy(profile: AuthProfile, deps: ProfileProvisionDe
     }
   }
   await deps.addProfile(linked)
-  return linked
+  // A copy only the shared slot holds is not this home's to remove: say it stays.
+  const shared = await deps.store.heldOnlyInSharedSlot?.({ path: copyRef }).catch(() => false)
+  return shared ? { ...linked, sharedSlotsKept: [copyRef] } : linked
 }
 
 /**

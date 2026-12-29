@@ -43,8 +43,7 @@ import {
   type AuthProfile,
   type CodexLoginDescription,
   type CredentialStore,
-  type ProfileProvisionDeps,
-} from "@agentproto/auth"
+  type ProfileProvisionDeps, profileSlot } from "@agentproto/auth"
 import {
   importDiscoveredCredential,
   CredentialImportError,
@@ -150,7 +149,7 @@ async function describeStoredKey(
     return { ...profile, keyStatus: "self-refreshing" }
   }
   try {
-    const stored = await store.read({ path: profile.credentialRef })
+    const stored = await store.read(profileSlot(profile.credentialRef))
     if (!stored || stored.value === "") {
       return { ...profile, keyStatus: "unavailable" }
     }
@@ -299,6 +298,13 @@ export function registerAuthProfileTools(server: McpServer): void {
           "Optional explicit keychain slot; omit to derive from endpoint+method. " +
             "Ignored for a source-backed profile.",
         ),
+      overwriteExisting: z
+        .boolean()
+        .optional()
+        .describe(
+          "Replace a credential already stored at the slot. Default false: a create that finds " +
+            "the slot occupied fails without changing it.",
+        ),
       routes: z
         .array(z.string())
         .optional()
@@ -307,7 +313,7 @@ export function registerAuthProfileTools(server: McpServer): void {
             "(e.g. [\"opencode-go\"] for a key billed on both the opencode-go and opencode routes).",
         ),
     },
-    async ({ id, endpoint, method, credential, source, subaccount, codexHome, label, credentialRef, routes }) => {
+    async ({ id, endpoint, method, credential, source, subaccount, codexHome, label, credentialRef, overwriteExisting, routes }) => {
       try {
         const created = await createAuthProfile(
           {
@@ -320,6 +326,7 @@ export function registerAuthProfileTools(server: McpServer): void {
             ...(codexHome !== undefined ? { codexHome } : {}),
             ...(label ? { label } : {}),
             ...(credentialRef ? { credentialRef } : {}),
+            ...(overwriteExisting ? { overwriteExisting: true } : {}),
             ...(routes && routes.length ? { routes } : {}),
           },
           defaultProfileProvisionDeps(),

@@ -26,8 +26,10 @@ export const PACKAGES = ['runtime', 'cli', 'auth', 'providers-store', 'inference
 /**
  * Files that keep `~/.agentproto` on purpose (paths relative to `packages/`): the OS service definitions (launchd, systemd,
  * Task Scheduler) and the interactive onboarding wizard describe the machine's own install, not a daemon's state.
+ * `auth/src/home-scope.ts` compares the configured home with the default one, to keep the default home's credential slot names
+ * unchanged: it needs the default path itself, never a state path to read or write.
  */
-export const ON_PURPOSE = [/^cli\/src\/commands\/daemon(\/|\.ts$)/, /^cli\/src\/onboarding\//, /^runtime\/src\/agentproto-home\.ts$/]
+export const ON_PURPOSE = [/^cli\/src\/commands\/daemon(\/|\.ts$)/, /^cli\/src\/onboarding\//, /^runtime\/src\/agentproto-home\.ts$/, /^auth\/src\/home-scope\.ts$/]
 
 const SKIPPED_FILES = /__tests__|__fixtures__|\.test\.ts$|\.d\.ts$/
 

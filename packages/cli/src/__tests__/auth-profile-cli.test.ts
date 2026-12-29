@@ -76,6 +76,7 @@ function spyOnKeychain(): {
     writes.push({ path: ref.path, value: cred.value })
   })
   vi.spyOn(KeychainStore.prototype, "read").mockResolvedValue(undefined)
+  vi.spyOn(KeychainStore.prototype, "has").mockResolvedValue(false)
   vi.spyOn(KeychainStore.prototype, "delete").mockImplementation(async ref => {
     deletes.push({ path: ref.path })
   })

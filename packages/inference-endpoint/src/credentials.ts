@@ -1,4 +1,4 @@
-import { getAuthProfile, KeychainStore } from '@agentproto/auth';
+import { getAuthProfile, KeychainStore, profileSlot } from '@agentproto/auth';
 import {
   ProviderKeys,
   getConfigurableProviderSpec,
@@ -100,7 +100,7 @@ export async function resolveUpstreamCredential(
       return undefined;
     }
     try {
-      const stored = await new KeychainStore().read({ path: profile.credentialRef });
+      const stored = await new KeychainStore().read(profileSlot(profile.credentialRef));
       if (!stored) {
         // Read succeeded but the credential is absent / unreadable (e.g. a
         // locked or emptied Keychain entry on a supported host). Fail closed —
