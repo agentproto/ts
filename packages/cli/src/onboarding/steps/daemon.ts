@@ -34,9 +34,8 @@ import { catalogByType } from "../../registry/catalog.js"
 import { constants as fsConstants } from "node:fs"
 import { join } from "node:path"
 import type { OnboardingStep, SetupAction, StepCheck, StepContext } from "../types.js"
+import { resolveDaemonPort } from "../../daemon-target.js"
 import { readText, tildify } from "./_util.js"
-
-const DEFAULT_PORT = 18790
 
 interface HealthResult {
   check: StepCheck
@@ -71,7 +70,12 @@ async function applyWinScriptPolicyHints(
 
 async function checkHealth(ctx: StepContext, serviceInstalled: boolean): Promise<HealthResult> {
   const config = await ctx.sources.loadConfig()
-  const port = config.daemon?.port ?? DEFAULT_PORT
+  let port = 18790
+  try {
+    port = resolveDaemonPort({ env: process.env, ...(typeof config.daemon?.port === "number" ? { configPort: config.daemon.port } : {}) }).port
+  } catch {
+    port = config.daemon?.port ?? 18790
+  }
   const info = await fetchHealth({ config, fetchImpl: ctx.fetch })
   const managedFix =
     ctx.platform === "win32" || ctx.platform === "linux"

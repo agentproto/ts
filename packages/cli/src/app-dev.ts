@@ -193,7 +193,7 @@ export async function runAppDev(args: readonly string[]): Promise<number> {
 
   // 2. The bridge server — its own daemon MCP client, same pattern as `app serve`.
   const daemonMcpUrl = await resolveDaemonMcpUrl()
-  const getClient = createDaemonMcpClientGetter(daemonMcpUrl, "agentproto-app-dev")
+  const getClient = createDaemonMcpClientGetter(daemonMcpUrl, "agentproto-app-dev", { guardForeignHome: true })
   const policy = resolveBridgePolicy("127.0.0.1", values["allow-origin"] as string[] | undefined)
   if ("error" in policy) {
     process.stderr.write(`agentproto app dev: ${policy.error}\n`)

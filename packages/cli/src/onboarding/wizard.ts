@@ -8,7 +8,7 @@
  * writes the resume ledger (via `WizardDeps.ledger`).
  */
 
-import { DEFAULT_PORT } from "../commands/install-mcp.js"
+import { resolveDaemonPort } from "../daemon-target.js"
 import { onboardingLedgerPath, parseOnboardingLedger, type OnboardingLedger, type OnboardingLedgerAction } from "./ledger.js"
 import { hasRequiredFailure, runChecks, selectSteps, summarize, type ReportSummary } from "./run.js"
 import { controlCenterAppId } from "./steps/first-run.js"
@@ -239,7 +239,13 @@ export async function runSetupWizard(opts: WizardOptions, deps: WizardDeps): Pro
   }
 
   if (notes.length > 0) ui.note(notes.join("\n\n"), "Finish by hand")
-  const port = (await ctx.sources.loadConfig()).daemon?.port ?? DEFAULT_PORT
+  const config = await ctx.sources.loadConfig()
+  let port = 18790
+  try {
+    port = resolveDaemonPort({ env: process.env, ...(typeof config.daemon?.port === "number" ? { configPort: config.daemon.port } : {}) }).port
+  } catch {
+    port = config.daemon?.port ?? 18790
+  }
   const app = controlCenterAppId(id => io.verbs.appInstalled(id))
   const agentNone = final.flatMap((r) => r.checks).find((c) => c.id === "agents.none" && c.fix)
   ui.note(

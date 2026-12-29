@@ -41,6 +41,12 @@ afterEach(async () => {
 const bodies: string[] = []
 async function listen(seen: Array<string | undefined>): Promise<string> {
   server = createServer((req, res) => {
+    // The daemon-home probe (GET /health) before a write is not a call under test.
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ status: "ok" }))
+      return
+    }
     seen.push(req.headers[OPERATOR_CREDENTIAL_HEADER] as string | undefined)
     let raw = ""
     req.on("data", c => (raw += c))

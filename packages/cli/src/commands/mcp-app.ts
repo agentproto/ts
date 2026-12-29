@@ -51,11 +51,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod"
 import type { ZodRawShape } from "zod"
 import { EXPOSED_TOOL_ACCESS, type AppExposedToolAccess } from "@agentproto/app"
-import { loadConfig } from "@agentproto/runtime/config"
 import { findInstalledAppDir, readDeclaredExposedTools, readDeclaredUITools } from "../app-serve.js"
 import { runMcpAppHttp } from "./mcp-app-http.js"
 import { ensureDaemon } from "./ensure-daemon.js"
 import { sessionTokenHeaders } from "@agentproto/runtime/operator-credential"
+import { createForwardGuard, resolveDaemonTarget } from "../daemon-target.js"
 
 const USAGE = `agentproto mcp-app <appId> — stdio MCP server scoped to one installed app
 
@@ -226,7 +226,7 @@ export async function runMcpApp(args: readonly string[]): Promise<number> {
         shape ?? GENERIC_ARGS_SHAPE,
         entry.access === "read" ? { readOnlyHint: true } : { destructiveHint: true },
         async (input: Record<string, unknown>) =>
-          callScopedTool(toolCallUrl, entry.id, shape ? input : ((input.args as Record<string, unknown> | undefined) ?? {}), process.env, ensure),
+          callScopedTool(toolCallUrl, entry.id, shape ? input : ((input.args as Record<string, unknown> | undefined) ?? {}), process.env, ensure, entry.access === "read"),
       )
       served++
     }
@@ -269,11 +269,7 @@ export async function runMcpApp(args: readonly string[]): Promise<number> {
 }
 
 async function resolveDaemonBaseUrl(): Promise<string> {
-  const override = process.env.AGENTPROTO_DAEMON_URL
-  if (override) return override.replace(/\/+$/, "")
-  const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
-  return `http://127.0.0.1:${port}`
+  return (await resolveDaemonTarget()).baseUrl
 }
 
 interface CallToolResult {
@@ -294,6 +290,17 @@ function errorResult(text: string): CallToolResult {
  * not HTTP error statuses — so the only HTTP-level failure this needs to
  * handle itself is the daemon being unreachable.
  */
+const scopedGuards = new Map<string, ReturnType<typeof createForwardGuard>>()
+
+async function foreignHomeRefusal(url: string, env: NodeJS.ProcessEnv, readOnly: boolean): Promise<string | undefined> {
+  let guard = scopedGuards.get(url)
+  if (guard === undefined) {
+    guard = createForwardGuard(url, { env, verb: "mcp-app" })
+    scopedGuards.set(url, guard)
+  }
+  return guard(readOnly)
+}
+
 export async function callScopedTool(
   url: string,
   tool: string,
@@ -301,7 +308,11 @@ export async function callScopedTool(
   env: NodeJS.ProcessEnv = process.env,
   /** `--ensure-daemon`: launch the daemon when unreachable; resolves once healthy. */
   ensure?: () => Promise<{ ok: true } | { ok: false; message: string }>,
+  /** The tool only reads: it is not held back when the daemon serves another home. */
+  readOnly = false,
 ): Promise<CallToolResult> {
+  const refusal = await foreignHomeRefusal(url, env, readOnly)
+  if (refusal !== undefined) return errorResult(refusal)
   // The calling session, when this server runs inside one: the route needs it
   // for a write/approve tool and forwards it to an imported tool.
   const headers: Record<string, string> = { "content-type": "application/json" }

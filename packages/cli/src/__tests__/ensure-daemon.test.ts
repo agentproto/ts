@@ -75,7 +75,11 @@ describe("mcp-app --ensure-daemon", () => {
       .fn()
       .mockRejectedValueOnce(new Error("ECONNREFUSED"))
       .mockResolvedValueOnce(new Response(JSON.stringify(ok), { status: 200 }))
-    vi.stubGlobal("fetch", fetchMock)
+    // The daemon-home probe on /health is not one of the calls under test: it answers without a home.
+    vi.stubGlobal("fetch", (input: unknown, init?: unknown) =>
+      String(input).endsWith("/health")
+        ? Promise.resolve(new Response(JSON.stringify({ status: "ok" }), { status: 200 }))
+        : fetchMock(input, init))
     try {
       const ensure = vi.fn(async () => ({ ok: true as const }))
       expect(await callScopedTool("http://x/apps/a/tool-call", "t", {}, {}, ensure)).toEqual(ok)

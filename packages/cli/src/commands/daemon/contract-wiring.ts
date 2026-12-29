@@ -35,6 +35,7 @@ import {
   type AutostartBackend,
 } from "./autostart.js"
 import { collectDaemonStatus, type DaemonStatusDocument, hasStopMarker } from "./contract.js"
+import { resolveDaemonPort } from "../../daemon-target.js"
 
 export function realBackend(platform: NodeJS.Platform = osPlatform()): AutostartBackend | null {
   if (platform === "darwin") {
@@ -79,7 +80,13 @@ export async function runDaemonAutostart(args: readonly string[]): Promise<numbe
 
 async function daemonEndpoint(): Promise<{ port: number; bind: string }> {
   const cfg = await loadConfig()
-  return { port: cfg.daemon?.port ?? 18790, bind: cfg.daemon?.bind ?? "127.0.0.1" }
+  let port = cfg.daemon?.port ?? 18790
+  try {
+    port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
+  } catch {
+    /* invalid env override: fall back to config/default for the probe */
+  }
+  return { port, bind: cfg.daemon?.bind ?? "127.0.0.1" }
 }
 
 /** `daemon status --json`: always exit 0 once the document is printed; the state is in the document. */

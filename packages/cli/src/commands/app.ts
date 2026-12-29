@@ -30,7 +30,6 @@
 import { createHash } from "node:crypto"
 import { describeApplied, describeApplyFailure, describeInstallPlan, isUnknownPlanTool, needsAgreement, parseInstallPlan } from "../app-install-plan.js"
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { userInfo } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
@@ -70,6 +69,7 @@ import { plain } from "../util/plain-text.js"
 import { findDaemonProcessForPort } from "../util/daemon-process.js"
 import type { LicenseRequest } from "./app-license.js"
 import { openInBrowser } from "../lib/open-browser.js"
+import { checkDaemonWriteHome } from "../daemon-target.js"
 
 const USAGE = `agentproto app — package, unpack, install, serve, build, or dev an agentproto app
 
@@ -369,22 +369,6 @@ export async function runApp(args: readonly string[]): Promise<number> {
   return 2
 }
 
-/** True when this process runs with a home of its own (an explicit `AGENTPROTO_HOME`, or a `HOME` that is not the account's). */
-export function homeLooksIsolated(env: NodeJS.ProcessEnv = process.env, accountHome: string = userInfo().homedir): boolean {
-  const own = env.AGENTPROTO_HOME
-  if (own !== undefined && own.trim() !== "") return true
-  return env.HOME !== undefined && env.HOME !== "" && resolve(env.HOME) !== resolve(accountHome)
-}
-
-/** What `app install` says before it hands a local dir to a running daemon from a home of its own. Exported for tests. */
-export function daemonInstallNotice(mcpUrl: string): string {
-  return (
-    `agentproto app install: the daemon at ${mcpUrl} answers, and it installs the app into its own registry (its own home), not this one. ` +
-    `The port decides which daemon answers (\`daemon.port\` in this home's config, else 18790). ` +
-    `For a separate install, start a daemon with its own AGENTPROTO_HOME and port, and use that same home and port here.\n`
-  )
-}
-
 /** Where an installed app's page is served: the origin of the daemon's MCP address, then `/apps/<id>/ui/`. Exported for tests. */
 export function appAddress(mcpUrl: string, appId: string): string {
   return `${new URL(mcpUrl).origin}/apps/${encodeURIComponent(appId)}/ui/`
@@ -613,10 +597,9 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     () => false,
   )
   if (daemonUp) {
-    // The CLI finds the daemon by port (`daemon.port` of this home's config, else
-    // 18790), never by HOME: a second home that sets no port reaches the default
-    // daemon, which writes to ITS own registry. Say which one is answering.
-    if (homeLooksIsolated()) process.stderr.write(daemonInstallNotice(daemonMcpUrl))
+    // callDaemonAppTool checks /health's home identity before writing, so a
+    // second home that reaches the default daemon is refused rather than
+    // landing in that daemon's registry unless the target was explicit.
     return callDaemonAppTool("install", "app_install", {
       dir: appDir,
       ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
@@ -870,6 +853,11 @@ async function callDaemonAppTool(
   let text: string | undefined
   let isError = false
   const mcpUrl = await resolveDaemonMcpUrl()
+  const homeCheck = await checkDaemonWriteHome(mcpUrl, {}, `app ${verb}`)
+  if (!homeCheck.ok) {
+    process.stderr.write(homeCheck.message)
+    return 1
+  }
   try {
     const client = await createDaemonMcpClientGetter(mcpUrl, "agentproto-app")()
     let res: { isError?: boolean; content?: { type: string; text?: string }[] }
@@ -1032,6 +1020,26 @@ function showcaseAddresses(entry: CatalogRow): string[] {
  *  `app_catalog` appends its source warnings in a second block. Errors print
  *  the same way {@link callDaemonAppTool} does and come back as a non-zero
  *  code, so callers can just propagate. */
+const MUTATING_APP_TOOLS = new Set([
+  "app_install",
+  "app_install_plan_apply",
+  "app_uninstall",
+  "app_resync",
+  "app_setup_run",
+  "app_data_relocate",
+  "app_data_purge",
+  "app_data_init_root",
+  "app_data_migrate",
+  "app_data_write",
+  "app_tunnel",
+  "app_apply",
+  "app_unapply",
+  "app_stop",
+  "app_provision",
+  "app_link_mint",
+  "app_device_grant",
+])
+
 async function callDaemonAppToolRaw(
   verb: string,
   tool: string,
@@ -1041,8 +1049,16 @@ async function callDaemonAppToolRaw(
 ): Promise<{ code: number; texts: string[] }> {
   let content: { type: string; text?: string }[] = []
   let isError = false
+  const mcpUrl = await resolveDaemonMcpUrl()
+  if (MUTATING_APP_TOOLS.has(tool)) {
+    const homeCheck = await checkDaemonWriteHome(mcpUrl, {}, `app ${verb}`)
+    if (!homeCheck.ok) {
+      if (printErrors) process.stderr.write(homeCheck.message)
+      return { code: 1, texts: printErrors ? [] : [homeCheck.message] }
+    }
+  }
   try {
-    const client = await createDaemonMcpClientGetter(await resolveDaemonMcpUrl(), "agentproto-app")()
+    const client = await createDaemonMcpClientGetter(mcpUrl, "agentproto-app")()
     let res: { isError?: boolean; content?: { type: string; text?: string }[] }
     try {
       res = (await client.callTool({ name: tool, arguments: args })) as typeof res

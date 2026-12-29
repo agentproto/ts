@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { daemonRegistryHealth } from "../../agentproto-dir.js"
+import { agentprotoHome } from "../../agentproto-home.js"
 import type { RuntimeHttpServerOptions } from "../http-server-options.js"
 
 /** Stable fields a handler is built with; the writer never mutates them. */
@@ -16,6 +17,9 @@ export function buildHealthBody(
   return {
     status: "ok",
     instanceId: ctx.instanceId,
+    // The agentproto home this daemon serves; a CLI from another home uses it
+    // to refuse writes into the wrong registry.
+    home: agentprotoHome(),
     workspace: meta.workspace,
     registered: meta.registered,
     uptimeMs: Date.now() - ctx.startedAt,

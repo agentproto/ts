@@ -37,6 +37,7 @@ import {
   type NodeGuardFn,
   type StopStatsFn,
 } from "../daemon.js"
+import { resolveDaemonPort } from "../../daemon-target.js"
 
 // ---------------------------------------------------------------------------
 // Linux (systemd --user, with a detached-serve pidfile fallback)
@@ -283,7 +284,12 @@ export type LinuxHealthProbeFn = () => Promise<LinuxHealthSummary>
 
 async function probeLinuxHealth(): Promise<LinuxHealthSummary> {
   const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
+  let port = cfg.daemon?.port ?? 18790
+  try {
+    port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
+  } catch {
+    /* invalid env override: fall back to config/default for the probe */
+  }
   const bind = cfg.daemon?.bind ?? "127.0.0.1"
   try {
     const res = await fetch(`http://${bind}:${port}/health`, {
@@ -806,7 +812,12 @@ export async function runLinuxStatus(deps: LinuxDeps = {}): Promise<number> {
   const isAlive = deps.isAlive ?? defaultIsAlive
   const mode = await detectLinuxDaemonMode(exec)
   const cfg = await loadConfig()
-  const port = cfg.daemon?.port ?? 18790
+  let port = cfg.daemon?.port ?? 18790
+  try {
+    port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
+  } catch {
+    /* invalid env override: fall back to config/default for the probe */
+  }
   const bind = cfg.daemon?.bind ?? "127.0.0.1"
   const p = paths(home)
   const summary = await probe()
