@@ -61,6 +61,10 @@ export interface BrowserTabHistoryRecord {
   openedAt: number
   closedAt: number | null
   lastSeenAt: number
+  /** When the session last drove this tab with a Bureau action tool (click,
+   *  fill, navigate, ...), or null when it never did. Listing and viewing a
+   *  tab do not count. */
+  lastActionAt: number | null
   host: string | null
   title: string | null
   thumbnail: string | null
@@ -106,6 +110,14 @@ export interface BrowserTabHistory {
     targetId: string,
     instance: string | null | undefined,
     recording: BrowserTabHistoryRecording | null,
+    at?: number,
+  ): void
+  /** The session just drove this open tab. A tab the history does not know
+   *  is ignored. */
+  noteAction(
+    sessionId: string,
+    targetId: string,
+    instance: string | null | undefined,
     at?: number,
   ): void
   /** Close every open tab of a session (the session exited and its Bureau
@@ -228,6 +240,7 @@ function acceptRecord(value: unknown): BrowserTabHistoryRecord | null {
     openedAt,
     closedAt,
     lastSeenAt,
+    lastActionAt: finiteNonNegative(raw.lastActionAt),
     host: stringOrNull(raw.host, MAX_HOST),
     title: stringOrNull(raw.title, MAX_TITLE),
     thumbnail: stringOrNull(raw.thumbnail, MAX_PATH),
@@ -411,6 +424,7 @@ export function createBrowserTabHistory(opts: BrowserTabHistoryOptions = {}): Br
           openedAt: obs.openedAt !== undefined && obs.openedAt > 0 ? obs.openedAt : at,
           closedAt: null,
           lastSeenAt: at,
+          lastActionAt: null,
           host: obs.host === undefined ? null : obs.host,
           title: obs.title === undefined ? null : obs.title,
           thumbnail: obs.thumbnail === undefined ? null : obs.thumbnail,
@@ -503,6 +517,17 @@ export function createBrowserTabHistory(opts: BrowserTabHistoryOptions = {}): Br
       record.recording = next
       record.lastSeenAt = at
       persistNow()
+    },
+
+    noteAction(sessionId, targetId, instance, at = now()) {
+      const map = sessions.get(sessionId)
+      if (!map) return
+      const record = findTargetRecord(map, targetId, instance)?.record
+      if (!record || record.closedAt !== null) return
+      if (record.lastActionAt !== null && record.lastActionAt >= at) return
+      // In memory until the next listing persists the file: an agent can act
+      // many times a second and each write is an fsync.
+      record.lastActionAt = at
     },
 
     closeSession(sessionId, at = now()) {

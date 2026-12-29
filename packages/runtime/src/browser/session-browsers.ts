@@ -134,6 +134,11 @@ export interface SessionBrowserEntry {
   host: string | null
   title: string | null
   live: { available: boolean }
+  /** When the session last drove this tab with an action tool (click, fill,
+   *  navigate, ...), ISO time, or null when the daemon never saw it act. Always
+   *  null on closed entries. An action that names no tab counts for the
+   *  target Bureau reports, else the session's only open tab. */
+  lastActionAt: string | null
   /** Daemon-relative thumbnail path, or null when there can be none. */
   thumbnail: string | null
   recording: SessionBrowserRecording | null
@@ -178,6 +183,12 @@ export interface SessionBrowsersReader {
     opts?: { limit?: number; offset?: number },
   ): Promise<SessionBrowsersPage>
   readThumbnail(sessionId: string, browserId: string): Promise<SessionBrowserThumbnailOutcome>
+  /** The open tab behind a browser id of `list`, or undefined for an unknown,
+   *  closed or malformed id. Used by `live.mjpeg?browser=`. */
+  resolveOpenTab(
+    sessionId: string,
+    browserId: string,
+  ): Promise<{ targetId: string; instance?: string } | undefined>
   /** Answer `GET|HEAD /sessions/:id/browsers/:browserId/recording.mp4`. */
   serveRecording(
     req: IncomingMessage,
@@ -370,6 +381,27 @@ function historyObservationOf(tab: OpenTab): BrowserTabObservation {
 
 export type BrowserTabResultHook = ProxyResultHook
 
+/** Bureau tools that read or watch a tab without driving it. The daemon's own
+ *  screencast reader and live relay call these as the session, so counting
+ *  them would make every viewed tab look like the one the agent acted on. */
+const PASSIVE_BROWSER_TOOLS: ReadonlySet<string> = new Set([
+  "browser_list_owned_tabs",
+  "browser_list_instances",
+  "browser_live_view",
+  "browser_live_stop",
+  "browser_screenshot",
+  "browser_screencast_frame",
+  "browser_screencast_start",
+  "browser_screencast_stop",
+  // The names the result hook sees are Bureau's own (see proxy.ts MAPPINGS):
+  // the daemon's screencast tools are `browser_record_*` there.
+  "browser_record_start",
+  "browser_record_frame",
+  "browser_record_stop",
+  // Reading a tab's DOM or text does not drive it.
+  "browser_get_dom",
+])
+
 export interface BrowserTabHistoryHookOptions {
   /** Imported MCP alias of Bureau. Default: `defaultResolveAlias`. */
   resolveAlias?: () => Promise<string>
@@ -405,8 +437,46 @@ export function withBrowserTabHistoryResultHook(
         // Tab history must never disturb the imported tool result.
       }
     }
+    else if (
+      call.context?.callerSessionId &&
+      call.toolName.startsWith("browser_") &&
+      !PASSIVE_BROWSER_TOOLS.has(call.toolName)
+    ) {
+      try {
+        if (call.alias === (await resolveAlias()) && !isToolError(call.result)) {
+          const sessionId = call.context.callerSessionId
+          const target = actedTabOf(history, sessionId, call.args, call.result)
+          if (target) history.noteAction(
+            sessionId,
+            target,
+            typeof call.args.instance === "string" && call.args.instance !== "" ? call.args.instance : undefined,
+            now(),
+          )
+        }
+      } catch {
+        // Same rule: never disturb the tool result.
+      }
+    }
     return next(call)
   }
+}
+
+/** The tab an action drove: its explicit `tabId`, else the target Bureau
+ *  reports in its answer, else the session's only open tab. With several open
+ *  tabs and neither hint the tab is unknown and nothing is stamped. */
+function actedTabOf(
+  history: BrowserTabHistory,
+  sessionId: string,
+  args: Record<string, unknown>,
+  result: unknown,
+): string | undefined {
+  if (typeof args.tabId === "string" && args.tabId !== "") return args.tabId
+  const reported = payloadOf(result) as { targetId?: unknown; tabId?: unknown } | null | undefined
+  for (const id of [reported?.targetId, reported?.tabId]) {
+    if (typeof id === "string" && id !== "") return id
+  }
+  const open = history.list(sessionId).filter(record => record.closedAt === null)
+  return open.length === 1 ? open[0]!.targetId : undefined
 }
 
 function storedRecordingOf(recording: SessionBrowserRecording): BrowserTabHistoryRecording {
@@ -850,6 +920,7 @@ export function createSessionBrowsersReader(
           host: tab.host,
           title: tab.title,
           live: { available: true },
+          lastActionAt: null,
           thumbnail: thumbnailPath(sessionId, id),
           recording,
         },
@@ -921,6 +992,7 @@ export function createSessionBrowsersReader(
           host: null,
           title: null,
           live: { available: false },
+          lastActionAt: null,
           // The frames of a kept live stream are deleted once encoded.
           thumbnail: null,
           recording: {
@@ -988,6 +1060,7 @@ export function createSessionBrowsersReader(
         host: record.host,
         title: record.title ?? fresh?.title ?? null,
         live: { available: false },
+        lastActionAt: null,
         thumbnail: thumbnailPath(sessionId, id),
         recording,
       },
@@ -1016,6 +1089,7 @@ export function createSessionBrowsersReader(
         host: null,
         title: rec.title,
         live: { available: false },
+        lastActionAt: null,
         thumbnail: thumbnailPath(sessionId, id),
         recording: recordingOf(rec, sessionId, id),
       },
@@ -1077,7 +1151,21 @@ export function createSessionBrowsersReader(
         SESSION_BROWSERS_MAX_LIMIT,
       )
       const offset = Math.max(0, Math.floor(options.offset ?? 0))
-      const browsers = value.entries.slice(offset, offset + limit).map(item => item.entry)
+      // The action times move faster than the 5 s merged cache: read them
+      // from the history at answer time.
+      const acted = new Map<string, number>()
+      for (const record of history.list(sessionId)) {
+        if (record.lastActionAt === null || record.closedAt !== null) continue
+        const key = tabKey(record.instance ?? undefined, record.targetId)
+        acted.set(key, Math.max(acted.get(key) ?? 0, record.lastActionAt))
+      }
+      const browsers = value.entries.slice(offset, offset + limit).map(item => {
+        const at =
+          item.entry.state === "open" && item.entry.targetId !== null
+            ? acted.get(tabKey(item.entry.instance ?? undefined, item.entry.targetId))
+            : undefined
+        return at === undefined ? item.entry : { ...item.entry, lastActionAt: iso(at) }
+      })
       const nextOffset = offset + browsers.length
       return {
         sessionId,
@@ -1086,6 +1174,15 @@ export function createSessionBrowsersReader(
         nextCursor:
           browsers.length > 0 && nextOffset < value.entries.length ? encodeCursor(nextOffset) : null,
         partial: value.partial,
+      }
+    },
+
+    async resolveOpenTab(sessionId, browserId) {
+      const found = await findEntry(sessionId, browserId)
+      if (!found || found.entry.state !== "open" || found.entry.targetId === null) return undefined
+      return {
+        targetId: found.entry.targetId,
+        ...(found.entry.instance ? { instance: found.entry.instance } : {}),
       }
     },
 
@@ -1308,4 +1405,19 @@ export async function handleSessionBrowsersRoute(
     return true
   }
   return false
+}
+
+/**
+ * The tab `live.mjpeg?browser=<id of /browsers>` asks to start on, or
+ * undefined. An absent, unknown, closed or malformed id is not an error: the
+ * live relay then makes its usual pick.
+ */
+export async function preferredLiveTab(
+  req: IncomingMessage,
+  reader: Pick<SessionBrowsersReader, "resolveOpenTab">,
+  sessionId: string,
+): Promise<{ targetId: string; instance?: string } | undefined> {
+  const browserParam = new URL(req.url ?? "/", "http://localhost").searchParams.get("browser")
+  if (!browserParam) return undefined
+  return reader.resolveOpenTab(sessionId, browserParam).catch(() => undefined)
 }

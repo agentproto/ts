@@ -15,6 +15,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createMcpServer } from "@agentproto/mcp-server"
 
+import { createBrowserTabHistory } from "../browser/browser-tab-history.js"
 import { createSessionLiveRelay, type SessionLiveRelay } from "../sessions/live-relay.js"
 import { startHttpServer, type RuntimeHttpServerOptions } from "../http/http-server.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
@@ -244,6 +245,8 @@ describe("daemon live relay", () => {
     base: string
     calls: Call[]
     relay: SessionLiveRelay
+    /** A session the registry knows, so `/browsers` answers for it. */
+    knownSessionId: string
     linkToken: (claims: Record<string, string>) => string
   }
 
@@ -258,6 +261,14 @@ describe("daemon live relay", () => {
     }
     // Default `log` (console.warn) on purpose: the spies capture it.
     const relay = createSessionLiveRelay({ callImportedTool, resolveAlias: async () => "bureau" })
+    const sessions = createSessionsRegistry({ persist: false })
+    const known = sessions.registerBrowser({
+      adapterId: "bureau",
+      port: 1234,
+      baseUrl: "http://127.0.0.1:1234",
+      wasAlreadyRunning: true,
+      stop: async () => {},
+    })
     const port = await freePort()
     const opts: RuntimeHttpServerOptions = {
       port,
@@ -268,7 +279,8 @@ describe("daemon live relay", () => {
       events: createRuntimeEvents(),
       heartbeat: noopHeartbeat(),
       meta: { workspace: process.cwd(), registered: [] },
-      sessions: createSessionsRegistry({ persist: false }),
+      sessions,
+      browserTabHistory: createBrowserTabHistory({ persist: false }),
       appLinkKeyPath: keyPath,
       appToolCallDeps: { callImportedTool },
       sessionLiveRelay: relay,
@@ -279,6 +291,7 @@ describe("daemon live relay", () => {
         base: `http://127.0.0.1:${port}`,
         calls,
         relay,
+        knownSessionId: known.id,
         linkToken: claims =>
           mintAppLinkSessionToken({
             appId: APP_ID,
@@ -325,9 +338,14 @@ describe("daemon live relay", () => {
   }
 
   /** Open the relay and keep it open; returns the response and its aborter. */
-  async function openLive(base: string, sessionId = "sess_a", headers: Record<string, string> = bearer) {
+  async function openLive(
+    base: string,
+    sessionId = "sess_a",
+    headers: Record<string, string> = bearer,
+    query = "",
+  ) {
     const ac = new AbortController()
-    const res = await fetch(`${base}/sessions/${sessionId}/live.mjpeg`, { headers, signal: ac.signal })
+    const res = await fetch(`${base}/sessions/${sessionId}/live.mjpeg${query}`, { headers, signal: ac.signal })
     return { res, abort: () => ac.abort() }
   }
 
@@ -379,6 +397,37 @@ describe("daemon live relay", () => {
       await until(() => bureau.openStreams === 0)
       await until(() => relay.activeCount() === 0)
       expect(calls.some(c => c.tool === "browser_live_stop")).toBe(false)
+    })
+  })
+
+  it("starts on the tab named by ?browser=, and falls back to the newest for an unknown id", async () => {
+    const twoTabs: Handler = call => {
+      if (call.tool === "browser_list_owned_tabs") {
+        return tabList([
+          { targetId: "tab_old", instance: "chrome-a", openedAt: "2026-11-16T09:00:00Z" },
+          { targetId: "tab_new", instance: "chrome-a", openedAt: "2026-11-16T10:00:00Z" },
+        ])
+      }
+      if (call.tool === "browser_live_view") return liveView(bureau)
+      throw new Error(`unexpected tool ${call.tool}`)
+    }
+    await withServer(twoTabs, async ({ base, calls, knownSessionId }) => {
+      const list = (await (await fetch(`${base}/sessions/${knownSessionId}/browsers`, { headers: bearer })).json()) as {
+        browsers: { id: string; targetId: string }[]
+      }
+      const old = list.browsers.find(b => b.targetId === "tab_old")
+      expect(old).toBeDefined()
+      const viewed = () => calls.filter(c => c.tool === "browser_live_view").map(c => c.args.tabId)
+
+      const first = await openLive(base, knownSessionId, bearer, `?browser=${old!.id}`)
+      expect(first.res.status).toBe(200)
+      first.abort()
+      expect(viewed()).toEqual(["tab_old"])
+
+      const second = await openLive(base, knownSessionId, bearer, "?browser=notABrowserId1")
+      expect(second.res.status).toBe(200)
+      second.abort()
+      expect(viewed()).toEqual(["tab_old", "tab_new"])
     })
   })
 

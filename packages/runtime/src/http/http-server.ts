@@ -80,7 +80,7 @@ import { SessionNotAliveError, SessionRetiredError, applyBracketedPasteWrap, ret
 import { callerSessionIdFromMcpPath } from "../spawn/session-spawn/mcp-mounts.js"
 import { createSessionScreencastReader, serveSessionScreencast } from "../browser/session-screencast.js"
 import { createSessionLiveRelay } from "../sessions/live-relay.js"
-import { createSessionBrowsersReader, handleSessionBrowsersRoute } from "../browser/session-browsers.js"
+import { createSessionBrowsersReader, handleSessionBrowsersRoute, preferredLiveTab } from "../browser/session-browsers.js"
 import { createSessionPrsReader, handleSessionPrsRoute } from "../review/session-prs.js"
 import { classifyAttestation, createAttestationLogGate } from "../claude-session-attest-log.js"
 import { retireSession } from "../automation/session-retirement.js"
@@ -3077,7 +3077,7 @@ export async function startHttpServer(
           }
           const liveMjpeg = req.method === "GET" ? /^\/sessions\/([^/]+)\/live\.mjpeg$/.exec(path) : null
           if (liveMjpeg) {
-            await sessionLiveRelay.serveLive(req, res, liveMjpeg[1] as string)
+            await sessionLiveRelay.serveLive(req, res, liveMjpeg[1] as string, await preferredLiveTab(req, sessionBrowsers, liveMjpeg[1] as string))
             return
           }
           const liveReplay =
