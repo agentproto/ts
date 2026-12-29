@@ -513,7 +513,9 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       fetchFn,
       ...(opts.scope ? { scope: opts.scope } : {}),
     }
-    expectation = discoverOAuthServerInfo(opts.serverUrl, { fetchFn }).then(info => {
+    expectation = discoverOAuthServerInfo(opts.serverUrl, {
+      fetchFn: boundedFetch(fetchFn, METADATA_TIMEOUT_MS),
+    }).then(info => {
       const meta = info.authorizationServerMetadata as
         | { issuer?: unknown; authorization_response_iss_parameter_supported?: unknown }
         | undefined
@@ -681,8 +683,13 @@ async function listenForCallback(
       const error = q.get("error")
       if (error) {
         used = true
+        // RFC 9207 covers error responses too: an error from another issuer
+        // is reported as the mix-up it is, not as this server's denial.
+        const mixUp = await issuerCheck(q.get("iss"))
         settle.reject(
-          new McpOAuthAuthorizationDeniedError(error, q.get("error_description") ?? undefined)
+          mixUp
+            ? new Error(mixUp)
+            : new McpOAuthAuthorizationDeniedError(error, q.get("error_description") ?? undefined)
         )
         respondWithPage(res, {
           ok: false,
@@ -768,6 +775,29 @@ async function listenForCallback(
   }
 }
 
+/** Discovery and revocation requests never wait longer than this. */
+const METADATA_TIMEOUT_MS = 15_000
+
+/** A fetch whose every request is aborted after `timeoutMs`. */
+function boundedFetch(base: typeof fetch, timeoutMs: number): typeof fetch {
+  return (input, init) => {
+    const signal = init?.signal
+      ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs)
+    return base(input, { ...init, signal })
+  }
+}
+
+/** Credentials go only to an https endpoint (or a loopback one, for local servers). */
+function isSafeEndpoint(value: string): boolean {
+  try {
+    const u = new URL(value)
+    return u.protocol === "https:" || (u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname))
+  } catch {
+    return false
+  }
+}
+
 export type McpRevocationReport =
   | { status: "revoked" }
   /** Nothing to revoke remotely: no stored token, or the server publishes no
@@ -791,8 +821,8 @@ export async function revokeMcpOAuthTokens(opts: {
   fetchFn?: typeof fetch
   timeoutMs?: number
 }): Promise<McpRevocationReport> {
-  const fetchFn = opts.fetchFn ?? fetch
   const timeoutMs = opts.timeoutMs ?? REVOCATION_TIMEOUT_MS
+  const fetchFn = boundedFetch(opts.fetchFn ?? fetch, timeoutMs)
   try {
     const raw = await opts.io.read(mcpOAuthRef(opts.importId))
     if (!raw) return { status: "skipped", reason: "no stored login" }
@@ -809,15 +839,30 @@ export async function revokeMcpOAuthTokens(opts: {
     const refresh = state.tokens?.refresh_token
     if (!access && !refresh) return { status: "skipped", reason: "no stored token" }
     const info = await discoverOAuthServerInfo(opts.serverUrl, { fetchFn })
-    const endpoint = (
-      info.authorizationServerMetadata as { revocation_endpoint?: unknown } | undefined
-    )?.revocation_endpoint
+    const meta = info.authorizationServerMetadata as
+      | { revocation_endpoint?: unknown; token_endpoint_auth_methods_supported?: unknown }
+      | undefined
+    if (!meta) {
+      return { status: "failed", reason: "could not read the server's metadata (unreachable or invalid)" }
+    }
+    const endpoint = meta.revocation_endpoint
     if (typeof endpoint !== "string") {
       return { status: "skipped", reason: "the server publishes no revocation endpoint" }
+    }
+    if (!isSafeEndpoint(endpoint)) {
+      return { status: "failed", reason: "the revocation endpoint is not an https URL" }
     }
     const clientId = state.clientInformation?.client_id
     const clientSecret = (state.clientInformation as { client_secret?: string } | undefined)
       ?.client_secret
+    const registered = (state.clientInformation as { token_endpoint_auth_method?: string } | undefined)
+      ?.token_endpoint_auth_method
+    const supported = Array.isArray(meta.token_endpoint_auth_methods_supported)
+      ? (meta.token_endpoint_auth_methods_supported as string[])
+      : undefined
+    const basic =
+      registered === "client_secret_basic" ||
+      (registered === undefined && (supported === undefined || supported.includes("client_secret_basic")))
     // The refresh token first: revoking it ends the grant; the access token
     // is then revoked on its own for servers that treat them separately.
     const targets: Array<[string, "refresh_token" | "access_token"]> = []
@@ -826,14 +871,23 @@ export async function revokeMcpOAuthTokens(opts: {
     const failures: string[] = []
     for (const [token, hint] of targets) {
       const form = new URLSearchParams({ token, token_type_hint: hint })
-      if (clientId) form.set("client_id", clientId)
-      if (clientSecret) form.set("client_secret", clientSecret)
+      const headers: Record<string, string> = {
+        "content-type": "application/x-www-form-urlencoded",
+      }
+      if (clientId && clientSecret && basic) {
+        // RFC 6749 §2.3.1: HTTP Basic is the default confidential-client method.
+        headers.authorization = `Basic ${Buffer.from(
+          `${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`
+        ).toString("base64")}`
+      } else {
+        if (clientId) form.set("client_id", clientId)
+        if (clientSecret) form.set("client_secret", clientSecret)
+      }
       try {
         const res = await fetchFn(endpoint, {
           method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
+          headers,
           body: form,
-          signal: AbortSignal.timeout(timeoutMs),
         })
         // RFC 7009 §2.2: 200 also covers an already-invalid token.
         if (!res.ok) failures.push(`${hint}: the server answered ${res.status}`)

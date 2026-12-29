@@ -984,6 +984,21 @@ describe("revokeMcpOAuthTokens", () => {
     }
   })
 
+  it("gives up on a metadata endpoint that never answers instead of hanging", async () => {
+    const hang = createServer(() => {})
+    await new Promise<void>(r => hang.listen(0, "127.0.0.1", () => r()))
+    const origin = `http://127.0.0.1:${(hang.address() as AddressInfo).port}`
+    const io = memoryIO()
+    io.data.set(mcpOAuthRef("imp"), stored(origin))
+    try {
+      const r = await revokeMcpOAuthTokens({ importId: "imp", serverUrl: `${origin}/mcp`, io, timeoutMs: 300 })
+      expect(r.status).toBe("failed")
+    } finally {
+      hang.closeAllConnections()
+      hang.close()
+    }
+  })
+
   it("never sends tokens bound to another origin, and reports an unreachable server as failed", async () => {
     const { server, io } = await setup({ revocationStatus: 200 })
     try {
