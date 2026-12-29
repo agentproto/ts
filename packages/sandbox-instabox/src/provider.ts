@@ -3,7 +3,7 @@
  * https://api.instabox.sh) for @agentproto/sandbox — boots an InstaBox VM,
  * publishes the agentproto daemon behind the account's public edge, and hands
  * its `/mcp` endpoint to `createSandboxAgentSessionHost` the same way
- * `@agentproto/sandbox-box` (boat.dev Box, formerly ascii.dev) does.
+ * `@agentproto/sandbox-box` (ascii.dev Box) does.
  *
  * Shape notes measured live on 2026-10-18 (see `api.ts` for the API itself):
  *
