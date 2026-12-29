@@ -30,6 +30,7 @@
 import { createHash } from "node:crypto"
 import { describeApplied, describeApplyFailure, describeInstallPlan, isUnknownPlanTool, needsAgreement, parseInstallPlan } from "../app-install-plan.js"
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { userInfo } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
@@ -366,11 +367,19 @@ export async function runApp(args: readonly string[]): Promise<number> {
   return 2
 }
 
-/** What `app install` says before it hands a local dir to a running daemon. Exported for tests. */
+/** True when this process runs with a home of its own (an explicit `AGENTPROTO_HOME`, or a `HOME` that is not the account's). */
+export function homeLooksIsolated(env: NodeJS.ProcessEnv = process.env, accountHome: string = userInfo().homedir): boolean {
+  const own = env.AGENTPROTO_HOME
+  if (own !== undefined && own.trim() !== "") return true
+  return env.HOME !== undefined && env.HOME !== "" && resolve(env.HOME) !== resolve(accountHome)
+}
+
+/** What `app install` says before it hands a local dir to a running daemon from a home of its own. Exported for tests. */
 export function daemonInstallNotice(mcpUrl: string): string {
   return (
-    `agentproto app install: a daemon is running at ${mcpUrl}; it installs the app into its own registry, ` +
-    `whatever HOME is set here. To address another daemon, set \`daemon.port\` in this home's config (AGENTPROTO_HOME).\n`
+    `agentproto app install: the daemon at ${mcpUrl} answers, and it installs the app into its own registry (its own home), not this one. ` +
+    `The port decides which daemon answers (\`daemon.port\` in this home's config, else 18790). ` +
+    `For a separate install, start a daemon with its own AGENTPROTO_HOME and port, and use that same home and port here.\n`
   )
 }
 
@@ -545,7 +554,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     // The CLI finds the daemon by port (`daemon.port` of this home's config, else
     // 18790), never by HOME: a second home that sets no port reaches the default
     // daemon, which writes to ITS own registry. Say which one is answering.
-    process.stderr.write(daemonInstallNotice(await resolveDaemonMcpUrl()))
+    if (homeLooksIsolated()) process.stderr.write(daemonInstallNotice(await resolveDaemonMcpUrl()))
     return callDaemonAppTool("install", "app_install", {
       dir: appDir,
       ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
