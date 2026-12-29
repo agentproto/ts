@@ -6,7 +6,8 @@ agentproto daemon uninstall             stop + deregister service (from another 
 agentproto daemon start                 start the service (idempotent; never kills healthy)
 agentproto daemon restart               kill + relaunch the service (from another HOME: only stop this HOME's daemon)
 agentproto daemon stop                  stop the daemon (registered service when this HOME owns it, else this HOME's daemon by pid)
-agentproto daemon status                installed? running? /health reachable?
+agentproto daemon status [--json]       installed? running? /health reachable?
+agentproto daemon autostart on|off      launch at logon or not (never starts or stops the daemon)
 agentproto daemon logs [--lines <N>]    tail daemon.log
 ```
 
@@ -279,6 +280,57 @@ red briefly during a restart without changing the exit code. On Linux
 the same rule applies to the active backend: unit installed AND
 active (systemd mode), or a live recorded pid (pidfile-fallback
 mode); the `mode:` line always names which one you are in.
+
+### `status --json`
+
+One JSON document on stdout, for programs (a tray icon, a launcher) that drive
+the daemon through the CLI. The exit code is 0 whenever the document was
+printed; read `state`.
+
+```json
+{
+  "schema": 1, "contract": 1, "platform": "darwin",
+  "state": "running",
+  "version": "2.3.0", "pid": 4242, "port": 18790, "bind": "127.0.0.1",
+  "url": "http://127.0.0.1:18790",
+  "serviceInstalled": true, "serviceManager": "launchd",
+  "autostart": true, "stoppedByUser": false,
+  "uiUrl": "http://127.0.0.1:18790/apps/@agentproto/session-chat/ui/",
+  "cli": { "node": "/usr/local/bin/node", "entry": "/usr/local/lib/node_modules/@agentproto/cli/dist/cli.mjs", "version": "2.3.0" }
+}
+```
+
+`state` is `running` (`/health` answers), `unresponsive` (a live process,
+`/health` silent: not the same as stopped), `stopped` (installed, nothing
+running) or `not-installed`. `autostart` is `null` when the backend has no
+switch (Linux without a systemd user session, the Windows Startup-folder
+fallback). `uiUrl` is `null` unless the daemon is running; the CLI picks it
+(Session Chat when installed, else the built-in sessions panel).
+
+### `autostart on|off`
+
+Changes only whether the service loads at logon. The running daemon is not
+touched: `autostart off` then `autostart on` leaves the same pid.
+
+- macOS: `launchctl disable|enable gui/<uid>/sh.agentproto`. A disabled job
+  cannot be bootstrapped, so `start` and `restart` lift the setting for the
+  call and put it back.
+- Linux: `systemctl --user disable|enable agentproto.service` (no `--now`).
+- Windows: `schtasks /Change /DISABLE|/ENABLE`, lifted around `start` and
+  `restart` the same way.
+
+### Stopped on purpose, `cli.json`
+
+`daemon stop` writes `~/.agentproto/agentproto-daemon.stopped`. `start`,
+`restart`, `install` and a daemon that boots remove it. While it exists,
+`mcp-bridge --ensure-daemon` and `mcp-app --ensure-daemon` do not launch the
+daemon and say why. On Windows the logon supervisor clears the marker when it
+starts (logon, `start`, `restart`), so a stop does not survive a new session; a
+stop that arrives while the supervisor runs still ends it.
+
+`serve` and `install` write `~/.agentproto/cli.json` (`node`, `cli`,
+`version`, `contract`): a graphical process has no terminal PATH, so it reads
+this file instead of guessing where the CLI is.
 
 ### `logs`
 
