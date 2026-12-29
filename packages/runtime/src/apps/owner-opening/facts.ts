@@ -2,6 +2,7 @@
 
 import { loadAppBundledTools } from "@agentproto/app"
 
+import type { ImportedMcpsConfig } from "../../mcp/imports.js"
 import type { InstalledApp } from "../registry.js"
 import type { OwnerAppFacts, OwnerToolCard } from "./decide.js"
 
@@ -32,4 +33,14 @@ export async function ownerAppFacts(app: InstalledApp): Promise<OwnerAppFacts> {
     remoteOpen: app.ui?.remote?.open ?? [],
     remoteClose: app.ui?.remote?.close ?? [],
   }
+}
+
+/**
+ * The app an import alias is bound to, in the host's imports file. Undefined when no import has that alias, when it is bound to no app, or when
+ * the name is ambiguous (another import has it as its id: the proxy takes the first match of alias or id, so the answer could be the other one).
+ */
+export function importAliasOwner(config: ImportedMcpsConfig, alias: string): string | undefined {
+  const matches = config.imports.filter(e => e.alias === alias || e.id === alias)
+  const only = matches.length === 1 ? matches[0]! : undefined
+  return only !== undefined && only.alias === alias ? only.appId : undefined
 }

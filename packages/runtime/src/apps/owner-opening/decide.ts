@@ -10,7 +10,7 @@
  *   2. the closed set (`closed-set.ts`) wins over everything, `ui.remote.open` included;
  *   3. the tool is in THIS app's `ui.tools` (the tools a page gets for free are judged like any other: they have no exemption here);
  *   4. the app has not closed it (`ui.remote.close` wins over `ui.remote.open`);
- *   5. who runs it is resolved: an imported tool is closed, a tool the app bundles (a TOOL.md) runs as the app's own, anything else is a host tool;
+ *   5. who runs it is resolved: an imported tool is closed unless the owner agreed to that exact `imported:<alias>/<tool>` in the daemon's configuration and the alias is bound to this app, a tool the app bundles (a TOOL.md) runs as the app's own, anything else is a host tool;
  *   6. the class is decided AFTER that: a host tool is open only if the host's own read list says so and rule 8 does not close it (a few reads, only for certain arguments), an app tool only by its card (the stricter of
  *      `exposes` and TOOL.md wins), or because `ui.remote.open` lists it and its card allows a small write.
  */
@@ -44,6 +44,12 @@ export interface OwnerAppFacts {
   /** `ui.remote.open` and `ui.remote.close`. */
   readonly remoteOpen: readonly string[]
   readonly remoteClose: readonly string[]
+  /**
+   * The owner's agreement for this app's imported tools (`apps.ownerOpening.importedOpen`), read live by the host, plus the app the import of that
+   * alias is bound to in the host's imports file (`undefined` when it is unbound, unknown or ambiguous). Absent = every imported tool is closed.
+   * The app's manifest has no say here: it can only remove (`remoteClose`).
+   */
+  readonly imported?: { readonly alias: string; readonly tools: readonly string[]; readonly aliasBoundTo: string | undefined }
 }
 
 export type OwnerClosedReason =
@@ -62,7 +68,7 @@ export type OwnerClosedReason =
   | "host_read_args"
 
 export type OwnerDecision =
-  | { readonly open: true; readonly runner: "host" | "app"; /** The tool that runs, after any envelope. */ readonly tool: string; readonly args: Record<string, unknown> }
+  | { readonly open: true; readonly runner: "host" | "app" | "imported"; /** The tool that runs, after any envelope. */ readonly tool: string; readonly args: Record<string, unknown> }
   | { readonly open: false; readonly reason: OwnerClosedReason }
 
 /** How many envelopes are looked through. Deeper is closed. */
@@ -74,6 +80,13 @@ const OPEN_HOSTS: ReadonlySet<string> = new Set(OPEN_HOST_READS)
 const DATA_PLANE: ReadonlySet<string> = new Set(OWNER_DATA_PLANE_TOOLS)
 
 const closed = (reason: OwnerClosedReason): OwnerDecision => ({ open: false, reason })
+
+/** The exact id `imported:<alias>/<tool>` the owner agreed to, for an app whose import of that alias is bound to it. Names are compared whole: no prefix, no pattern, no case folding. */
+function importedAgreed(facts: OwnerAppFacts, tool: string): boolean {
+  const g = facts.imported
+  if (g === undefined || g.aliasBoundTo === undefined || !isSameApp(g.aliasBoundTo, facts.appId)) return false
+  return g.tools.some(name => tool === `imported:${g.alias}/${name}`)
+}
 
 /** No approval: `auto`, or `on-mutate` on a tool that mutates nothing (which never asks). */
 const asksNoApproval = (card: OwnerToolCard): boolean => card.approval === "auto" || (card.approval === "on-mutate" && card.mutates.length === 0)
@@ -142,7 +155,10 @@ export function decideOwnerTool(facts: OwnerAppFacts, toolIn: string, argsIn: Re
   if (!facts.cardsReadable) return closed("no_card")
   if (!facts.uiTools.includes(tool)) return closed("not_in_ui_tools")
   if (facts.remoteClose.includes(tool)) return closed("closed_by_app")
-  if (tool.startsWith("imported:")) return closed("imported")
+  if (tool.startsWith("imported:")) {
+    if (facts.pageTools.includes(tool)) return closed("page_only")
+    return importedAgreed(facts, tool) ? { open: true, runner: "imported", tool, args } : closed("imported")
+  }
   if (facts.pageTools.includes(tool)) return closed("page_only")
   const card = facts.cards.get(tool)
   if (card !== undefined) {

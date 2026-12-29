@@ -408,7 +408,7 @@ export interface AppToolCallDeps {
     alias: string,
     tool: string,
     args: Record<string, unknown>,
-    callerSessionId?: string,
+    callerSessionId?: string, ownerOpening?: string,
   ) => Promise<unknown>
   /** Who is calling: the session (forwarded to an imported tool), its AGENT.md
    *  opt-in and its app's `requires.apps` grants. A `write`/`approve` exposed
@@ -606,7 +606,7 @@ async function dispatchAllowlistedAppTool(
       const result = await deps.callImportedTool(
         rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
-        deps.caller?.sessionId,
+        deps.caller?.sessionId, ...((deps.unidentifiedCaller === undefined ? [] : [deps.unidentifiedCaller]) as [string?]), // the 5th argument only for an owner opening, so every other call keeps its four
       )
       return textResult(result)
     }

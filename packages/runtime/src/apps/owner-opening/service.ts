@@ -17,7 +17,7 @@ import type { KeyObject } from "node:crypto"
 import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
 import { verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
 import { DurableProofBindings } from "./proof-bindings.js"
-import { readOwnerOpeningFromConfig, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
+import { readOwnerOpeningFromConfig, type ImportedOpenGrant, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
 import { mintAppLinkSessionToken } from "../link-token.js"
 import { newSecret, sha256hex, ProofBindings, RateLimiter, SecretTable, WindowCounter, type Grant } from "./stores.js"
 
@@ -132,6 +132,8 @@ export interface OwnerOpening {
   linkRefSettle(ref: string): Promise<void>
   /** The same withdrawal checks for ANOTHER app the key's holder reaches through `ui.crossApp`: switch, listed id, installed, not closed by the owner, `access.remote`, not isolated. */
   checkTargetApp(telegramUserId: string, appId: string): Promise<{ ok: true; appId: string } | { ok: false }>
+  /** The owner's agreement for this app's imported tools (`apps.ownerOpening.importedOpen`), read afresh. Undefined when there is none, the opening is off or the setting is invalid. */
+  importedOpenGrant(appId: string): Promise<ImportedOpenGrant | undefined>
   audit: OwnerAuditLogger
   auditLauncherIngressRefusal(route: "launcher_exchange" | "launch", reason: LauncherIngressRefusal): void
   /** The cheap form of the key check, before the body is read: `expired` (unknown or expired), `wrong_app`, or `ok`. Synchronous: nothing is read from the setting. */
@@ -446,6 +448,12 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     async checkTargetApp(telegramUserId, appId) {
       const verdict = evaluate(await readSetting(), telegramUserId, appId)
       return verdict.ok ? { ok: true, appId: verdict.appId } : { ok: false }
+    },
+    async importedOpenGrant(appId) {
+      const setting = await readSetting()
+      if (setting.state !== "on") return undefined
+      for (const [id, grant] of setting.importedOpen ?? []) if (sameAppAs(id, appId)) return grant
+      return undefined
     },
     audit,
     chargeRefusal: () => refusals.charge(now()),

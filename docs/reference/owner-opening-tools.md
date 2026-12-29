@@ -14,7 +14,7 @@ One pure function (`apps/owner-opening/decide.ts`) answers open or closed, in th
 2. The closed set wins over everything, `ui.remote.open` included.
 3. The tool must be in this app's own `ui.tools`. The tools a page gets for free (the runner pickers' listings) have no exemption: list them in `ui.tools` like any other.
 4. A tool in `ui.remote.close` is closed.
-5. Who runs the tool is resolved before the class is decided. An imported tool is closed. A tool the app bundles (a TOOL.md) is the app's, even when it bears the name of a host tool, unless the name is in the closed set (see below). Anything else is a host tool. The decided runner is passed to the dispatch: an "app" tool never falls through to a daemon tool if its card is gone, and a "host" tool never runs a bundled one; either way the answer is `host_only`.
+5. Who runs the tool is resolved before the class is decided. An imported tool is closed, unless the operator agreed to that exact tool in the daemon's configuration (see "Imported tools the operator agreed to"). A tool the app bundles (a TOOL.md) is the app's, even when it bears the name of a host tool, unless the name is in the closed set (see below). Anything else is a host tool. The decided runner is passed to the dispatch: an "app" tool never falls through to a daemon tool if its card is gone, and a "host" tool never runs a bundled one; either way the answer is `host_only`.
 6. A host tool is open only if it is in the host's open list (below), with only the arguments that list allows for it. An app tool is a read when its `exposes` entry says `access: read` or its TOOL.md says `risk_level: 0`, `cost_class: trivial` and no approval. Where the two disagree the stricter wins: a TOOL.md with an approval, a cost other than trivial, a non-empty `mutates` or a risk above 0 is not a read, whatever `exposes` says. A tool with no TOOL.md is closed.
 7. `ui.remote.open` may open a small write: the tool must be in `ui.tools`, outside the closed set, have a TOOL.md with `approval: auto`, a trivial cost and a risk of at most 1, and not be exposed as `access: approve`.
 
@@ -80,3 +80,38 @@ An app tool that bears the name of a host tool in the closed set stays closed by
 ## The install and update plans
 
 `app_install_plan` lists, on a step read from a local directory, `ownerOpens`: the tools of `ui.remote.open`. `app_resync` answers `ownerOpens` and, when the update adds one, `ownerOpensAdded`. Install also warns about an `ui.remote.open` entry the host will never open.
+
+## Imported tools the operator agreed to
+
+An imported tool (`imported:<alias>/<tool>`) is closed to the owner's key by default, with the audit reason `imported`. The operator can open some of them, app by app, in the daemon's configuration file (hand-edited, like the rest of `apps.ownerOpening`; `config_set` never writes it):
+
+```json
+{
+  "apps": {
+    "ownerOpening": {
+      "enabled": true,
+      "telegramIds": ["42"],
+      "telegramBotIds": ["7000000001"],
+      "importedOpen": {
+        "@acme/viewer": { "alias": "media", "tools": ["list", "read"] }
+      }
+    }
+  }
+}
+```
+
+Each key is an app id; `alias` is the import's alias and `tools` the exact tool names. A call is open only when all of these hold, and each is read again at every call, so removing an entry (or a name) acts on the very next call of a key that is still alive:
+
+- the entry lists that exact tool name: no wildcard, no prefix, no case folding (`list2` or `List` is not `list`);
+- the alias is bound to this app in the imports file (`appId` of the import, set by the app's install), and only one import answers to that name; an unbound alias, an alias of another app or an ambiguous one stays closed;
+- the app lists `imported:<alias>/<tool>` in its own `ui.tools`, and has not closed it: `ui.remote.close` wins, and `ui.remote.open` cannot open an imported tool or add one to the list;
+- the tool is not in the host's closed set, which keeps its priority (the host tools that call imports by name, such as `mcp_imported_call`, stay closed);
+- the call is judged by the imported-call guard on its real target `<alias>/<tool>`, for the subject `owner-opening:<account>`: a deny rule, a `hooks.json` deny, the action gate's deny refuse it; anything that would ask a person for a yes (an `ask` rule, a `hold` or `approve` hooks rule, a `tools.modes` line set to `approve`, an approval held) is refused instead, never opened, and a `bypass` line (reserved to the operator) never applies. A `tools.modes` line set to `auto` is the operator's own choice and runs the call;
+- a tool that announces `x-client-resolve` (the daemon would read a local file named by an argument) is refused to the key, whatever the agreement says;
+- the import's own `allowTools` still applies. The daemon does not check the arguments against the tool's schema: the imported server does. The usual bounds hold (60 seconds, 2 MiB, credentials in URLs removed from the answer, 8 calls at once per key). The server's own answer, an error text included, is handed over as it is. A refused call is audited with its reason, like every other call.
+
+No entry, or an entry of another app, changes nothing: every imported tool stays closed, with the same reason. A wrong form (a wildcard, a prefix, a slash, an unknown field, an empty list, an alias that is not an alias) makes the whole `apps.ownerOpening` setting invalid, which closes the opening and says which entry is wrong; it is checked even when `enabled` is false. Calls through `ui.crossApp` never use an agreement: an imported tool of another app stays closed there.
+
+**Warning.** Do not list a tool that takes a path or a URL chosen by the caller (a tool that reads, writes or fetches wherever the caller points it, or publishes to a folder it names). The owner's key is a credential held by a phone page: whatever the tool accepts, the page can ask for, and the host cannot inspect an imported tool's arguments. List only tools whose arguments are identifiers, filters or page parameters.
+
+**The agreement follows the name.** It is tied to the alias and to the app the alias is bound to, not to one server. If another server is imported under the same alias and ends up bound to the same app (an app reinstalled or resynced, or a second import of that app taking the alias), it inherits the agreement for the same exact tool names. Managing imports already needs the operator's rights on the daemon; review the listed names when an import changes.

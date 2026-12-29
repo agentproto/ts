@@ -11,8 +11,8 @@ import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 
 import { decideCrossAppCall } from "../../apps/cross-app/decide.js"
 import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
-import { decideOwnerCrossAppTool, decideOwnerTool, type OwnerDecision } from "../../apps/owner-opening/decide.js"
-import { ownerAppFacts } from "../../apps/owner-opening/facts.js"
+import { decideOwnerCrossAppTool, decideOwnerTool, type OwnerAppFacts, type OwnerDecision } from "../../apps/owner-opening/decide.js"
+import { importAliasOwner, ownerAppFacts } from "../../apps/owner-opening/facts.js"
 import { projectOwnerResult, scrubUrlsIn } from "../../apps/owner-opening/project.js"
 import { OWNER_DATA_PLANE_TOOLS } from "../../apps/owner-opening/closed-set.js"
 import { ownAppProblem } from "../../apps/owner-opening/own-app.js"
@@ -20,6 +20,7 @@ import { ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import type { OwnerOpening } from "../../apps/owner-opening/service.js"
 import type { AppRegistry } from "../../apps/registry.js"
 import { performAppToolCall, type AppToolCallDeps } from "../../apps/tools.js"
+import { loadImportedMcps, type ImportedMcpsConfig } from "../../mcp/imports.js"
 import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 
 /** The longest a call made with a key may run, and the largest answer it may return. */
@@ -45,6 +46,8 @@ export interface OwnerCall {
   /** `?crossApp=<target>` of the request, when the page named another app. */
   crossApp: string | null
   timeoutMs?: number
+  /** Test seam: the host's imports file. Default: the real one. */
+  loadImports?: () => Promise<ImportedMcpsConfig>
 }
 
 /** The deps of the call: the host's, with every way of naming a caller, a session or a human removed. */
@@ -83,11 +86,31 @@ function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { k
   return { kind: "failed", body: code === "approval_required" ? NEEDS_APPROVAL_BODY : FAILED_BODY }
 }
 
+/** The audit word for an imported call that did not run or failed: a fixed word, never the server's text. */
+function importedFailureReason(result: unknown): string {
+  const text = String((result as { content?: Array<{ text?: unknown }> }).content?.[0]?.text ?? "")
+  if (text.includes("nothing was sent") || text.includes("nothing was run")) return text.includes("cannot ask") ? "imported_guard_needs_approval" : "imported_guard_refused"
+  return text.includes("x-client-resolve") ? "imported_client_resolve_refused" : "imported_call_failed"
+}
+
 async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targetId: string } | { closed: string }> {
   const origin = call.appRegistry.getApp(call.appId)
   if (origin === undefined) return { closed: "app_unknown" }
   if (call.crossApp === null || call.crossApp === "") {
-    return { decision: decideOwnerTool(await ownerAppFacts(origin), call.tool, call.args), targetId: call.appId }
+    const facts = await ownerAppFacts(origin)
+    // The owner's agreement is read afresh at every call; the manifest takes no part in it. Without it the imports file is not even read.
+    const grant = await call.svc.importedOpenGrant(call.appId)
+    let imported: OwnerAppFacts["imported"]
+    if (grant !== undefined) {
+      let aliasBoundTo: string | undefined
+      try {
+        aliasBoundTo = importAliasOwner(await (call.loadImports ?? loadImportedMcps)(), grant.alias)
+      } catch {
+        aliasBoundTo = undefined
+      }
+      imported = { alias: grant.alias, tools: grant.tools, aliasBoundTo }
+    }
+    return { decision: decideOwnerTool(imported === undefined ? facts : { ...facts, imported }, call.tool, call.args), targetId: call.appId }
   }
   // Another app, through `ui.crossApp` (rule 10): the target is judged on its own, by the same withdrawal checks as the key's app.
   const named = resolveInstalledAppId(call.appRegistry, call.crossApp) ?? call.crossApp
@@ -113,6 +136,8 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
   if (!decision.open) return { kind: "closed", reason: `closed_${decision.reason}`, tool: call.tool }
   const cross = targetId !== call.appId
   // A host tool is judged for this caller before it runs: deny rules and the action gate apply, and a call that would ask for a yes is refused.
+  // An imported tool the owner agreed to is judged by the imported call guard (deny rules, hooks, `tools.modes`) for `owner-opening:<account>`: it is told who
+  // calls (`ownerOpening` rides on the call) and refuses what would ask a human.
   if (decision.runner === "host") {
     // A read of one run or one session is open only when the host's own record ties it to the route's app.
     const notOwn = ownAppProblem(decision.tool, decision.args, call.appId)
@@ -129,7 +154,7 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
   let started = false
   try {
     const mode = cross ? await resolveExposedToolsMode() : undefined
-    const run = performAppToolCall(call.appRegistry, { appId: targetId, tool: decision.tool, args: decision.args }, callDepsFor(call, abort.signal, mode, decision.runner))
+    const run = performAppToolCall(call.appRegistry, { appId: targetId, tool: decision.tool, args: decision.args }, callDepsFor(call, abort.signal, mode, decision.runner === "app" ? "app" : "host"))
     started = true
     void Promise.resolve(run).then(release, release)
     const timedOut = new Promise<"timeout">(resolve => abort.signal.addEventListener("abort", () => resolve("timeout"), { once: true }))
@@ -140,11 +165,12 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
       return { kind: "answer", status: 504, body: { ok: false, error: "call_timeout" } }
     }
     const failure = stableFailure(result)
+    if (failure !== undefined && decision.runner === "imported") call.svc.audit({ ok: false, route: "call", appId: call.appId, telegramUserId: call.telegramUserId, tool: call.tool, reason: importedFailureReason(result) })
     if (cross) journalCrossAppCall({ originRouteApp: call.appId, targetApp: targetId, tool: decision.tool, result: failure !== undefined ? "error" : "ok" })
     if (failure?.kind === "changed") return { kind: "closed", reason: "runner_changed", tool: call.tool }
     if (failure !== undefined) return { kind: "answer", status: 200, body: failure.body }
     // An app's own answer, and the data plane of the app (run by the host, but the app's own data), are handed over as they are; any other host read is projected and scrubbed.
-    const clean = decision.runner === "host" && !OWNER_DATA_PLANE_TOOLS.includes(decision.tool) ? scrubOwnerResult(projectOwnerResult(decision.tool, result)) : result
+    const clean = decision.runner === "imported" ? scrubOwnerResult(result) : decision.runner === "host" && !OWNER_DATA_PLANE_TOOLS.includes(decision.tool) ? scrubOwnerResult(projectOwnerResult(decision.tool, result)) : result
     if (Buffer.byteLength(JSON.stringify(clean), "utf8") > OWNER_CALL_MAX_RESULT_BYTES) return { kind: "answer", status: 502, body: { ok: false, error: "result_too_large" } }
     return { kind: "answer", status: 200, body: clean }
   } catch {
