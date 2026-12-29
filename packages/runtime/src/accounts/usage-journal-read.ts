@@ -9,8 +9,9 @@
  * source unchanged.
  *
  * A parsed day file is cached by its live stat identity: an unchanged file is
- * not re-read, a replaced or rewritten file is re-parsed from zero. A missing
- * or unreadable journal simply yields no sessions, which lets the collector
+ * not re-read. Growth on the same inode can resume after the cached prefix
+ * when its boundaries still match. A missing or unreadable journal simply
+ * yields no sessions, which lets the collector
  * fall back to the transcripts.
  *
  * Two record versions are read: the current one (`USAGE_JOURNAL_SCHEMA`), whose
@@ -27,7 +28,7 @@
  * `profileRef`, matching the transcript path.
  */
 
-import { open, readdir } from "node:fs/promises"
+import { open, readdir, type FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 
 import { usageJournalDir, USAGE_JOURNAL_SCHEMA, USAGE_JOURNAL_SCHEMA_V1 } from "./usage-journal.js"
@@ -52,6 +53,8 @@ interface CachedJournalFile {
   identity: string
   size: number
   terminated: boolean
+  prefixStart: Buffer
+  prefixEnd: Buffer
   records: ParsedJournalRecord[]
   /** Non-empty lines that did not parse into a record. */
   skipped: number
@@ -227,6 +230,27 @@ function parseJournalLine(line: string): ParsedJournalRecord | undefined {
   }
 }
 
+const PREFIX_SAMPLE_BYTES = 256
+
+async function readPrefixSample(file: FileHandle, position: number, length: number): Promise<Buffer> {
+  const sample = Buffer.alloc(length)
+  let offset = 0
+  while (offset < length) {
+    const { bytesRead } = await file.read(sample, offset, length - offset, position + offset)
+    if (bytesRead === 0) throw new Error("Journal changed while sampling its prefix")
+    offset += bytesRead
+  }
+  return sample
+}
+
+async function canResume(file: FileHandle, cached: CachedJournalFile): Promise<boolean> {
+  const start = await readPrefixSample(file, 0, cached.prefixStart.length)
+  if (!start.equals(cached.prefixStart)) return false
+  if (cached.prefixEnd.length === 0) return true
+  const end = await readPrefixSample(file, cached.size - cached.prefixEnd.length, cached.prefixEnd.length)
+  return end.equals(cached.prefixEnd)
+}
+
 async function readDayFile(path: string, generation: number): Promise<DayFileRead> {
   const cached = fileCache.get(path)
   try {
@@ -236,9 +260,11 @@ async function readDayFile(path: string, generation: number): Promise<DayFileRea
     const key = `${identity}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
     if (cached?.key === key) return { records: cached.records, skipped: cached.skipped, unreadable: false }
 
-    // The writer uses O_APPEND. Resume only on the same inode, after a known
-    // newline. A shorter file or an unfinished line needs a fresh parse.
+    // The writer uses O_APPEND. Check both ends of the cached prefix for
+    // in-place rewrites before reusing it. Bounded samples cannot distinguish
+    // edits entirely between those samples from an ordinary append.
     const previous = cached?.identity === identity && cached.terminated && info.size > cached.size
+      && await canResume(file, cached)
       ? cached
       : undefined
     const start = previous?.size ?? 0
@@ -266,7 +292,16 @@ async function readDayFile(path: string, generation: number): Promise<DayFileRea
     parse(pending)
     const records = previous ? previous.records.concat(appended) : appended
     if (generation === cacheGeneration && fileCache.get(path) === cached) {
-      fileCache.set(path, { key, identity, size: info.size, terminated: pending === "", records, skipped })
+      const sampleSize = Math.min(info.size, PREFIX_SAMPLE_BYTES)
+      const prefixStart = previous?.prefixStart.length === sampleSize
+        ? previous.prefixStart
+        : await readPrefixSample(file, 0, sampleSize)
+      const endSize = Math.min(info.size - sampleSize, PREFIX_SAMPLE_BYTES)
+      const prefixEnd = await readPrefixSample(file, info.size - endSize, endSize)
+      // Reading the samples yields to other readers and cache resets.
+      if (generation === cacheGeneration && fileCache.get(path) === cached) {
+        fileCache.set(path, { key, identity, size: info.size, terminated: pending === "", records, skipped, prefixStart, prefixEnd })
+      }
     }
     return { records, skipped, unreadable: false }
   } catch (error) {

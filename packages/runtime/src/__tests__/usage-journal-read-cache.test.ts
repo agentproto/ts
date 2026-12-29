@@ -81,3 +81,17 @@ it("reads from zero when a larger file replaces the cached inode", async () => {
   expect(read.sessions.get("session")?.snapshots.map(s => s.tokensIn)).toEqual([2, 3])
   expect(starts).toEqual([0, 0])
 })
+
+it("reads from zero when the same inode is rewritten to a larger size", async () => {
+  const prefix = Array.from({ length: 10 }, (_, n) => line(n + 10)).join("")
+  await writeFile(path, prefix + line(20))
+  await reader.readUsageJournalSessions(dir)
+
+  // Keep the first records and put the old byte offset on a valid line
+  // boundary so parsing from that offset alone would report no skipped lines.
+  await writeFile(path, prefix + line(21) + line(22))
+  const read = await reader.readUsageJournalSessions(dir)
+  expect(read.skipped).toBe(0)
+  expect(read.sessions.get("session")?.snapshots.slice(-2).map(s => s.tokensIn)).toEqual([21, 22])
+  expect(starts).toEqual([0, 0])
+})
