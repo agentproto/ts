@@ -111,15 +111,22 @@ Each account has one state, login and quota together (`account.status` in
 (`expired`, `missing`, or `rejected` when the provider refused it on a real
 turn); `unknown` when nothing says that it works, for example an API key not
 used since the daemon started, or a login that cannot be read right now (a
-locked keychain). A refusal counts against the login the session was started
-with: an older session, or one that holds a copy of a login that renews itself (a
-sandbox, a confined session), does not make the stored login `rejected`. Every enabled auth profile is listed.
+locked keychain). Every enabled auth profile is listed.
 
 When a state changes the daemon sends one `account.state` event on `/events`:
 `{ profileRef, previous, status, loginProblem?, loginExpiresAt?, until?,
 untilBasis? }`. It checks after a failed turn, after a login, when a spent
 account is due back, and every 10 minutes. The states found at boot are not
 announced, except on an account whose turn has just failed.
+
+**Known limits.** If an account is only used in sandboxed or confined sessions
+with a copied or injected token from a login that renews itself, a provider
+refusal never triggers `account.state` with `login_required` and `rejected`,
+even if the next session encounters the same refusal. Bots must handle the
+turn error directly. If the host login is renewed during a long-running
+session, that session cannot report a refusal for the renewed login. The next
+session using the current host login reports it if the provider still refuses
+a turn.
 
 The quota side is a circuit breaker per REAL account in
 `~/.agentproto/account-health.json` (never a slot): which accounts are empty,
