@@ -132,33 +132,10 @@ export function withPhoneConnectRevoked(config: Config, input: { telegramId?: st
   return finish(config, accounts, telegramIds.length > 0 ? { enabled: true, telegramIds, telegramBotIds: asList(old.telegramBotIds) } : { enabled: false, telegramIds: [], telegramBotIds: [] })
 }
 
-/**
- * The configuration as a JSON object, read STRICTLY, with the exact bytes it came from: no file is `{}` (raw `null`), but a file that exists and
- * cannot be read, is not JSON or is not an object throws. The tolerant `loadConfig` answers `{}` for those, and a writer that started from it
- * would erase the whole file.
- */
+/** The configuration, read strictly (`loadConfigStrict`: absent is `{}`, an unreadable file throws) with the exact text it came from. */
 async function readConfigRaw(path?: string): Promise<{ config: Config; raw: string | null }> {
-  const { readFile } = await import("node:fs/promises")
-  const { CONFIG_FILE_PATH } = await import("../../config/save-config.js")
-  let raw: string
-  try {
-    raw = await readFile(path ?? CONFIG_FILE_PATH(), "utf8")
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { config: {}, raw: null }
-    throw new Error("the configuration file exists but cannot be read")
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new Error("the configuration file exists but is not valid JSON")
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("the configuration file exists but is not a JSON object")
-  return { config: parsed as Config, raw }
-}
-
-export async function readConfigStrict(path?: string): Promise<Config> {
-  return (await readConfigRaw(path)).config
+  const { loadConfigStrictWithRaw } = await import("../../config/config-strict.js")
+  return (await loadConfigStrictWithRaw(path)) as { config: Config; raw: string | null }
 }
 
 export interface PhoneConnectWriteOptions {
@@ -202,7 +179,7 @@ async function update(action: "allow" | "revoke", telegramUserId: string | undef
     try {
       before = await readConfigRaw(opts.path)
     } catch (err) {
-      return fail(`${(err as Error).message}; nothing was written, fix or move the file`, "invalid_setting")
+      return fail(`${(err as Error).message.replace(/; nothing was written.*$/, "")}; nothing was written, fix or move the file`, "invalid_setting")
     }
     const out = change(before.config)
     if (!out.ok) return fail(out.reason, out.code)
@@ -248,7 +225,7 @@ export const revokePhoneConnect = (input: { telegramId?: string; all?: boolean }
 /** What `status` prints: ids (an account id is not a secret), never anything else. A file that cannot be read is "invalid", never "off". */
 export async function phoneConnectStatus(path?: string): Promise<PhoneConnectSetting> {
   try {
-    return readPhoneConnectSetting((await readConfigStrict(path)).accounts)
+    return readPhoneConnectSetting((await readConfigRaw(path)).config.accounts)
   } catch (err) {
     return { state: "invalid", reason: (err as Error).message }
   }

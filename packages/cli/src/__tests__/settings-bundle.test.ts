@@ -337,6 +337,18 @@ describe("applySettingsBundle", () => {
     expect(await applyDeps.getAuthProfile("work-openrouter")).toBeUndefined()
   })
 
+  it("reads config.json again right before writing it: a key another writer set meanwhile is kept", async () => {
+    const { bundle } = await gatherSettingsBundle({}, fakeGatherDeps())
+    let reads = 0
+    let saved: Record<string, unknown> | undefined
+    const applyDeps = fakeApplyDeps({
+      loadConfig: async () => (++reads === 1 ? {} : { added: { meanwhile: true } }) as never,
+      saveConfig: async next => { saved = structuredClone(next) as Record<string, unknown> },
+    })
+    await applySettingsBundle(bundle, {}, applyDeps)
+    expect(saved).toMatchObject({ added: { meanwhile: true }, remote: { host: "wss://example.com/api/v1/agentproto/tunnel" } })
+  })
+
   it("creates a disabled, secret-less profile stub when no secret is restored", async () => {
     const { bundle } = await gatherSettingsBundle({}, fakeGatherDeps())
     const applyDeps = fakeApplyDeps()

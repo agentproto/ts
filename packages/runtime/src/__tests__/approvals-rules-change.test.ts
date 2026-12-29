@@ -298,6 +298,14 @@ describe("the unsealed rules the yes replaces", () => {
     writeFileSync(configPath, "{ not json")
     expect((await propose(e, DENY)).error).toBe("config_unreadable")
   })
+
+  it("the refusal for an unreadable configuration never repeats what the parser said about the file", async () => {
+    const e = boot()
+    writeFileSync(configPath, '{ "secret-looking-token": abc123 }')
+    const out = await propose(e, DENY)
+    expect(out.error).toBe("config_unreadable")
+    expect(JSON.stringify(out)).not.toMatch(/abc123|secret-looking|position|JSON|token/i)
+  })
 })
 
 describe("a stop after the yes and before the application", () => {

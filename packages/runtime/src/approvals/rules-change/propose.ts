@@ -66,7 +66,7 @@ export function registerRulesProposeTool(server: McpServer, opts: RulesProposeOp
         }
       }
       const copy = readConfigCopy(configPathOf(opts))
-      if (copy.state === "unreadable") return text({ error: "config_unreadable", message: `the configuration cannot be read (${copy.reason}): nothing can be proposed until it can` })
+      if (copy.state === "unreadable") return text({ error: "config_unreadable", message: "the configuration cannot be read: nothing can be proposed until it can" })
       const seal = readRulesSeal(dir)
       const built = rulesChangeRequest({
         block: input.rules, sealedBlock: seal.kind === "ok" ? seal.seal.block : undefined, baseHash, copy, copyHash: copyHashOf(copy), proposedBy: operator,
