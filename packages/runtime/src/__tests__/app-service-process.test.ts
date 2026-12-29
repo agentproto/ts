@@ -355,6 +355,36 @@ describe("durable log file", () => {
     expect(text).toContain("err-log")
     await res.handle.stop()
   }, 15_000)
+
+  it("keeps stderr written after stdout has already closed", async () => {
+    const logFile = appServiceLogPath(dir, "web")
+    const registry = createSessionsRegistry({ persist: false })
+    const res = startAppServiceProcess({
+      registry,
+      appId: APP_ID,
+      dir,
+      service: {
+        name: "web",
+        command: "node",
+        // stdout reaches EOF first; stderr is written 200 ms later.
+        args: [
+          "-e",
+          "console.log('hello-log'); require('node:fs').closeSync(1); setTimeout(() => console.error('err-log'), 200)",
+        ],
+      },
+      logFile,
+      restart: { maxAttempts: 0 },
+    })
+    if (!res.ok) throw new Error(res.error)
+    let text = ""
+    for (let i = 0; i < 500 && !text.includes("err-log"); i++) {
+      await new Promise(r => setTimeout(r, 20))
+      if (existsSync(logFile)) text = await readFile(logFile, "utf8")
+    }
+    expect(text).toContain("hello-log")
+    expect(text).toContain("err-log")
+    await res.handle.stop()
+  }, 15_000)
 })
 
 describe("cleanup kills the process group", () => {
