@@ -1,0 +1,357 @@
+/**
+ * The address of the phone-connect door: one public HTTPS address, for one
+ * opening, carried by a `cloudflare-provisioned` tunnel dedicated to this door.
+ *
+ * What this module guarantees:
+ *
+ * - **Only the provisioned tunnel.** The provider is built here, from the
+ *   provisioner the host configured, and its slug is checked. A quick
+ *   (`trycloudflare.com`) tunnel is never built, at any stage, as a fallback
+ *   either; an address under `trycloudflare.com` is refused whoever returned it.
+ * - **Opened by a gesture.** Nothing opens by itself: no autostart, no restore.
+ *   A new instance starts closed, whatever happened before (restart, pause).
+ * - **One tunnel, one lease.** The tunnel key is fixed ({@link GATE_TUNNEL_KEY});
+ *   the service binds it to the installation of the authorization, so an
+ *   installation can hold one. The lease is at most {@link GATE_LEASE_MS} and
+ *   is sent to the service, which deletes the reservation itself when this
+ *   machine can no longer reach it.
+ * - **Closed on every exit.** Success, cancel, removal (`close(reason)`), the
+ *   end of the lease, a connector that stays down ({@link networkLossMs}), a
+ *   pause of the machine (a gap in the heartbeat). Closing stops the connector,
+ *   cancels any start in progress, then deletes the reservation; when the
+ *   service cannot be reached the deletion is retried until the lease would have
+ *   ended anyway, and the service's own expiry does the rest.
+ * - **A bounded target.** The connector may only be pointed at the loopback
+ *   address and a port that is not a port of the daemon.
+ *
+ * The authorization is held in memory and passed to the provider as its bearer;
+ * it is revoked when the door closes.
+ */
+
+import { randomBytes } from "node:crypto"
+
+import { CLOUDFLARE_PROVISIONED_SLUG, cloudflareProvisionedTunnelProvider } from "../../remote-providers/cloudflare-provisioned.js"
+import type { CloudflareProvisionedDeps } from "../../remote-providers/cloudflare-provisioned.js"
+import type { TunnelHealth, TunnelIdentity } from "../../remote-providers/types.js"
+import { TunnelStartAbortedError } from "../../remote-providers/types.js"
+import type { TunnelProvider } from "../../remote-providers/registry.js"
+import type { ProvisioningAuthorization } from "./provisioning.js"
+
+/** The key of the dedicated tunnel. The service namespaces it by installation. */
+export const GATE_TUNNEL_KEY = "phone-connect"
+/** The longest an opening lasts. */
+export const GATE_LEASE_MS = 30 * 60_000
+
+export type CloseReason = "success" | "cancelled" | "withdrawn" | "lease_expired" | "network_lost" | "wake" | "start_failed" | "shutdown"
+
+export interface Clock {
+  now(): number
+  /** Runs `fn` once after `ms`. Returns a cancel function. */
+  after(ms: number, fn: () => void): () => void
+  /** Runs `fn` every `ms`. Returns a cancel function. */
+  every(ms: number, fn: () => void): () => void
+}
+
+export const realClock: Clock = {
+  now: () => Date.now(),
+  after(ms, fn) {
+    const t = setTimeout(fn, ms)
+    t.unref()
+    return () => clearTimeout(t)
+  },
+  every(ms, fn) {
+    const t = setInterval(fn, ms)
+    t.unref()
+    return () => clearInterval(t)
+  },
+}
+
+export interface GateAddressOptions {
+  /** Base URL of the provisioning service. Set by the host, never by a phone. */
+  readonly provisionerUrl: string
+  /** The domain the service puts the address under. The returned host must be inside it. */
+  readonly root: string
+  /** Ports of the daemon: never a valid target. */
+  readonly daemonPorts: readonly number[]
+  /** Gets a fresh provisioning authorization (the exchange of {@link ./provisioning.ts}). */
+  readonly authorize: () => Promise<ProvisioningAuthorization>
+  /** Revokes it. Best effort. */
+  readonly revoke?: (auth: ProvisioningAuthorization) => Promise<unknown>
+  /** Where the connector keeps its files. */
+  readonly workspace: string
+  readonly clock?: Clock
+  /** Lease. Default and maximum {@link GATE_LEASE_MS}. */
+  readonly leaseMs?: number
+  /** A connector in error this long closes the door. Default 60 s. */
+  readonly networkLossMs?: number
+  /** Heartbeat period. Default 5 s. */
+  readonly heartbeatMs?: number
+  /** A heartbeat later than this after the previous one means the machine was paused. Default 30 s. */
+  readonly wakeGapMs?: number
+  /** Delay between attempts to delete the reservation when the service is unreachable. Default 15 s. */
+  readonly releaseRetryMs?: number
+  /** Called first thing when the door closes (the listener closes with it). */
+  readonly onClosing?: (reason: CloseReason) => void
+  /** Called with a reason code only: no URL, no token, no host. */
+  readonly onEvent?: (event: { type: "opened" | "closed" | "released" | "release_pending" | "release_abandoned"; reason?: CloseReason }) => void
+  /** Provider dependencies (connector spawn, fetch, DNS). Tests only. */
+  readonly providerDeps?: CloudflareProvisionedDeps
+  /** Replaces how the provisioned provider is built from its credentials. Its slug is still checked. Tests only. */
+  readonly buildProvider?: (creds: Record<string, string>) => TunnelProvider
+}
+
+export type GatePhase = "closed" | "opening" | "open" | "closing"
+
+export interface GateAddressState {
+  readonly phase: GatePhase
+  /** Changes at every opening. A page or a request tied to an older one is no longer valid. */
+  readonly operationId?: string
+  readonly publicUrl?: string
+  readonly expiresAt?: number
+  /** After a close: whether the service confirmed the reservation is gone. */
+  readonly remote?: "released" | "pending" | "abandoned"
+}
+
+export interface OpenedAddress {
+  readonly operationId: string
+  readonly publicUrl: string
+  readonly host: string
+  readonly expiresAt: number
+}
+
+export class GateOpenAbortedError extends Error {
+  constructor() {
+    super("phone-connect: the opening was cancelled")
+    this.name = "GateOpenAbortedError"
+  }
+}
+
+/** Refuses a target that is not the loopback address, or that is a port of the daemon. */
+export function assertGateTarget(target: { host: string; port: number }, daemonPorts: readonly number[]): void {
+  if (target.host !== "127.0.0.1" && target.host !== "::1") throw new Error("phone-connect: the door's target must be the loopback address")
+  if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65_535) throw new Error("phone-connect: invalid door port")
+  if (daemonPorts.includes(target.port)) throw new Error("phone-connect: the door cannot point at a port of the daemon")
+}
+
+function hostOk(host: string, root: string): boolean {
+  const h = host.toLowerCase()
+  const r = root.toLowerCase().replace(/^\./, "")
+  if (h === "trycloudflare.com" || h.endsWith(".trycloudflare.com")) return false
+  return h.endsWith(`.${r}`)
+}
+
+export interface GateAddress {
+  open(target: { host: string; port: number }): Promise<OpenedAddress>
+  close(reason: CloseReason): Promise<void>
+  state(): GateAddressState
+  /** True while `operationId` is the operation of the open door. */
+  isCurrent(operationId: string): boolean
+}
+
+export function createGateAddress(opts: GateAddressOptions): GateAddress {
+  const clock = opts.clock ?? realClock
+  const leaseMs = Math.min(opts.leaseMs ?? GATE_LEASE_MS, GATE_LEASE_MS)
+  const lossMs = opts.networkLossMs ?? 60_000
+  const heartbeatMs = opts.heartbeatMs ?? 5_000
+  const wakeGapMs = opts.wakeGapMs ?? 30_000
+  const retryMs = opts.releaseRetryMs ?? 15_000
+  const emit = (e: Parameters<NonNullable<GateAddressOptions["onEvent"]>>[0]): void => {
+    try {
+      opts.onEvent?.(e)
+    } catch {
+      /* an observer never changes the door */
+    }
+  }
+
+  let phase: GatePhase = "closed"
+  let operationId: string | undefined
+  let opening: Promise<OpenedAddress> | undefined
+  let closing: Promise<void> | undefined
+  let provider: TunnelProvider | undefined
+  let auth: ProvisioningAuthorization | undefined
+  let identity: TunnelIdentity | undefined
+  let opened: OpenedAddress | undefined
+  let remote: GateAddressState["remote"]
+  let cancels: Array<() => void> = []
+  let lossCancel: (() => void) | undefined
+
+  const clearTimers = (): void => {
+    for (const c of cancels) c()
+    cancels = []
+    lossCancel?.()
+    lossCancel = undefined
+  }
+
+  const buildProvider = (token: string): TunnelProvider => {
+    const creds = { provisionerUrl: opts.provisionerUrl, apiKey: token }
+    const p = opts.buildProvider ? opts.buildProvider(creds) : cloudflareProvisionedTunnelProvider(creds, opts.providerDeps ?? {})
+    // Never anything but the provisioned tunnel: not quick, not a fallback.
+    if (p.slug !== CLOUDFLARE_PROVISIONED_SLUG) throw new Error("phone-connect: the door only uses the cloudflare-provisioned tunnel")
+    return p
+  }
+
+  /** Deletes the reservation, retrying while the lease could still be running. Resolves with where it ended. */
+  const release = async (p: TunnelProvider, id: TunnelIdentity, a: ProvisioningAuthorization, deadline: number): Promise<"released" | "pending" | "abandoned"> => {
+    const attempt = async (): Promise<boolean> => {
+      try {
+        await p.destroy?.(id)
+        return true
+      } catch {
+        return false
+      }
+    }
+    const finish = async (r: "released" | "abandoned"): Promise<typeof r> => {
+      await Promise.resolve(opts.revoke?.(a)).catch(() => {})
+      emit({ type: r === "released" ? "released" : "release_abandoned" })
+      return r
+    }
+    if (await attempt()) return finish("released")
+    emit({ type: "release_pending" })
+    // Keep trying in the background; the service expires the lease by itself at `deadline` anyway.
+    const again = (): void => {
+      if (clock.now() >= deadline) {
+        remote = "abandoned"
+        void finish("abandoned")
+        return
+      }
+      clock.after(retryMs, () => {
+        void attempt().then(ok => {
+          if (ok) {
+            remote = "released"
+            void finish("released")
+          } else again()
+        })
+      })
+    }
+    again()
+    return "pending"
+  }
+
+  const doClose = async (reason: CloseReason): Promise<void> => {
+    clearTimers()
+    const p = provider
+    const id = identity
+    const a = auth
+    const deadline = opened?.expiresAt ?? clock.now() + leaseMs
+    // The operation ends here; anything tied to it stops being valid.
+    operationId = undefined
+    opened = undefined
+    try {
+      opts.onClosing?.(reason)
+    } catch {
+      /* the listener closing must not keep the tunnel open */
+    }
+    if (p) await p.stop().catch(() => {})
+    provider = undefined
+    identity = undefined
+    auth = undefined
+    if (p && id && a) remote = await release(p, id, a, Math.max(deadline, clock.now()))
+    else if (a) await Promise.resolve(opts.revoke?.(a)).catch(() => {})
+    phase = "closed"
+    emit({ type: "closed", reason })
+  }
+
+  const close = (reason: CloseReason): Promise<void> => {
+    if (closing) return closing
+    if (phase === "closed") return Promise.resolve()
+    phase = "closing"
+    closing = doClose(reason).finally(() => {
+      closing = undefined
+    })
+    return closing
+  }
+
+  const start = async (target: { host: string; port: number }, myOp: string): Promise<OpenedAddress> => {
+    const current = (): boolean => operationId === myOp
+    const a = await opts.authorize()
+    if (!current()) {
+      await Promise.resolve(opts.revoke?.(a)).catch(() => {})
+      throw new GateOpenAbortedError()
+    }
+    const lease = Math.min(leaseMs, a.expiresAt - clock.now())
+    if (lease < 60_000) {
+      await Promise.resolve(opts.revoke?.(a)).catch(() => {})
+      throw new Error("phone-connect: the provisioning authorization is too short")
+    }
+    auth = a
+    identity = { key: GATE_TUNNEL_KEY, hostnames: [], root: opts.root, leaseSeconds: Math.floor(lease / 1000) }
+    provider = buildProvider(a.token)
+    const p = provider
+    const result = await p
+      .start({
+        target,
+        workspace: opts.workspace,
+        tunnel: identity,
+        onHealth: (h: TunnelHealth) => {
+          if (!current()) return
+          if (h.state === "error") {
+            lossCancel ??= clock.after(lossMs, () => void close("network_lost"))
+          } else if (h.state === "active") {
+            lossCancel?.()
+            lossCancel = undefined
+          }
+        },
+      })
+      .catch((err: unknown) => {
+        throw err instanceof TunnelStartAbortedError ? new GateOpenAbortedError() : err
+      })
+    if (!current()) throw new GateOpenAbortedError()
+    const hosts = result.hostnames ?? [new URL(result.publicUrl).hostname]
+    const url = new URL(result.publicUrl)
+    if (url.protocol !== "https:" || !hosts.every(h => hostOk(h, opts.root)) || !hostOk(url.hostname, opts.root)) {
+      throw new Error("phone-connect: the service returned an address outside the door's domain")
+    }
+    const expiresAt = clock.now() + lease
+    opened = { operationId: myOp, publicUrl: `https://${url.hostname}`, host: url.hostname.toLowerCase(), expiresAt }
+    phase = "open"
+    let last = clock.now()
+    cancels.push(
+      clock.after(lease, () => void close("lease_expired")),
+      clock.every(heartbeatMs, () => {
+        const t = clock.now()
+        const gap = t - last
+        last = t
+        if (gap > wakeGapMs) void close("wake")
+      }),
+    )
+    emit({ type: "opened" })
+    return opened
+  }
+
+  return {
+    async open(target) {
+      assertGateTarget(target, opts.daemonPorts)
+      for (;;) {
+        if (closing) await closing
+        if (opening) return opening
+        if (phase === "open" && opened) return opened
+        if (phase !== "closed") continue
+        break
+      }
+      phase = "opening"
+      remote = undefined
+      const myOp = randomBytes(12).toString("base64url")
+      operationId = myOp
+      const run = start(target, myOp)
+        .catch(async (err: unknown) => {
+          if (operationId === myOp) await close("start_failed")
+          throw err
+        })
+        .finally(() => {
+          opening = undefined
+        })
+      opening = run
+      return run
+    },
+    close,
+    state() {
+      return {
+        phase,
+        ...(operationId ? { operationId } : {}),
+        ...(opened ? { publicUrl: opened.publicUrl, expiresAt: opened.expiresAt } : {}),
+        ...(remote ? { remote } : {}),
+      }
+    },
+    isCurrent: id => phase === "open" && operationId === id,
+  }
+}

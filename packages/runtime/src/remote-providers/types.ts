@@ -46,6 +46,14 @@ export interface TunnelIdentity {
    * e.g. `agentproto.cloud`. Unset = the service's default for the caller.
    */
   root?: string
+  /**
+   * Upper bound, in seconds, of how long the provisioning service may keep
+   * this tunnel's reservation without a new PUT (`cloudflare-provisioned`).
+   * Sent on every PUT of the tunnel. A service that honours it expires the
+   * reservation by itself when the daemon can no longer reach it to DELETE.
+   * Unset = the service's own default.
+   */
+  leaseSeconds?: number
 }
 
 export type TunnelHealthState = "active" | "degraded" | "error"
