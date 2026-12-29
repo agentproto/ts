@@ -114,19 +114,12 @@ export type BoxLiveness = "alive" | "dead" | "unresponsive" | "inconclusive"
 /** Probe the box daemon's `/health` over the same origin as `mcpUrl`. Any
  *  HTTP answer that is not 2xx is definitive: the provider's edge answering
  *  502/404 is exactly "VM up (or gone), daemon not listening". */
-export async function probeBoxDaemonHealth(
-  mcpUrl: string,
-  headers?: Record<string, string>,
-): Promise<BoxLiveness> {
+export async function probeBoxDaemonHealth(mcpUrl: string, headers?: Record<string, string>): Promise<BoxLiveness> {
   const url = new URL(mcpUrl)
   url.pathname = "/health"
   url.search = ""
   try {
-    const res = await fetch(url, {
-      ...(headers ? { headers } : {}),
-      redirect: "manual",
-      signal: AbortSignal.timeout(WATCHDOG_PROBE_TIMEOUT_MS),
-    })
+    const res = await fetch(url, { ...(headers ? { headers } : {}), redirect: "manual", signal: AbortSignal.timeout(WATCHDOG_PROBE_TIMEOUT_MS) })
     await res.body?.cancel().catch(() => undefined)
     return res.ok ? "alive" : "dead"
   } catch (err) {
