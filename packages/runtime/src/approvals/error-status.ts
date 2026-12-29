@@ -1,4 +1,26 @@
-import type { ApprovalError } from "./types.js"
+import { ApprovalError, type ApprovalErrorCode, type ApprovalRecord, type ApprovalStatus } from "./types.js"
+
+const CONSUME_STATE_ERRORS: Partial<Record<ApprovalStatus, ApprovalErrorCode>> = {
+  pending: "approval_pending",
+  denied: "approval_denied",
+  cancelled: "approval_cancelled",
+}
+
+export function assertConsumableStatus({ id, status, applied }: ApprovalRecord): void {
+  if (status === "consumed") {
+    throw new ApprovalError("approval_already_consumed", `approval ${id} was already consumed`)
+  }
+  if (status === "expired") {
+    throw new ApprovalError("approval_expired", `approval ${id} expired before it was consumed`)
+  }
+  const stateError = CONSUME_STATE_ERRORS[status]
+  if (stateError !== undefined) {
+    throw new ApprovalError(stateError, `approval ${id} is ${status}`)
+  }
+  if (status !== "approved" || applied === "not_applied") {
+    throw new ApprovalError("approval_not_approved", `approval ${id} is not approved`)
+  }
+}
 
 export function errorStatus(code: ApprovalError["code"]): number {
   switch (code) {
