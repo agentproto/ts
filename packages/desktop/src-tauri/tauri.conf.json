@@ -14,7 +14,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "deb",
+      "appimage",
+      "app",
+      "dmg",
+      "nsis"
+    ],
     "macOS": {
       "signingIdentity": "-"
     },
@@ -24,6 +30,17 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer/windows.nsh"
+      }
+    },
+    "linux": {
+      "deb": {
+        "postRemoveScript": "installer/deb-postrm"
+      }
+    }
   }
 }

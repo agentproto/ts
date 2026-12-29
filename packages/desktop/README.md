@@ -84,3 +84,17 @@ macOS, Linux and Windows for every pull request that touches this package.
 The earlier React window (sessions, transcript, diffs, files) was removed: Session
 Chat, served by the daemon, does that. Its code stays in git history and the
 `desktop-v0.2.0` release stays downloadable.
+
+## Installers
+
+Windows uses the per-user NSIS setup. Run it under the same Windows account
+to upgrade an existing per-user install. For an older MSI install, use the
+interactive setup and accept Tauri's prompt to remove the previous MSI.
+On macOS, drag `agentproto.app` from the disk image to Applications and
+choose Replace when prompted. The app keeps the name and bundle identifier
+used in 0.2.0.
+
+Linux provides a Debian package and an AppImage. Removing the Debian package
+cleans up tray login entries that launch its installed executable. The Windows
+uninstaller removes the current user's tray login entry. Daemon autostart
+continues to be managed by the CLI.
