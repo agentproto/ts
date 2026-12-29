@@ -247,26 +247,24 @@ describe("createApprovalTelegramBridge", () => {
     bridge.stop()
   })
 
-  it("falls back the same way for files the chat does not receive and for a webview presentation", async () => {
+  it("a request that must be reviewed on the page, with no page configured: a notice only, no decision button", async () => {
     const bridge = makeBridge({ announceOnRequested: false, pageUrl: undefined })
     bridge.start()
     const files = request({ summary: "Review this file", attachments: ["report.pdf"] })
-    expect(await bridge.announce(files.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
-    let sends = tg.calls.filter(c => c.method === "sendMessage")
-    expect(plain(String(sends.map(c => String(c.body.text)).join("\n")))).toContain("Files: report.pdf (not sent here)")
-    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
-
-    tg.calls.length = 0
     const webview = request({ summary: "Dossier", presentation: "webview" })
-    expect(await bridge.announce(webview.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
-    sends = tg.calls.filter(c => c.method === "sendMessage")
-    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
-    for (const send of sends) {
-      for (const row of (send.body.reply_markup as { inline_keyboard: Keyboard } | undefined)?.inline_keyboard ?? []) {
+    for (const record of [files, webview]) {
+      tg.calls.length = 0
+      expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-required" })
+      const sends = tg.calls.filter(c => c.method === "sendMessage")
+      expect(sends).toHaveLength(1)
+      expect(plain(String(sends[0]!.body.text))).toContain("Cannot be decided from Telegram")
+      expect(plain(String(sends[0]!.body.text))).toContain("approvals.uiBaseUrl")
+      // No Approve, no Refuse, no link to a page that does not exist.
+      expect(buttons(sends[0]!).map(b => b.text)).toEqual([])
+      for (const row of (sends[0]!.body.reply_markup as { inline_keyboard: Keyboard } | undefined)?.inline_keyboard ?? []) {
         for (const button of row) expect(button.url).toBeUndefined()
       }
-    }
-    for (const record of [files, webview]) {
+      // Nothing was decided: it stays pending for another channel.
       expect(engine.get(record.id)?.status).toBe("pending")
     }
     bridge.stop()
@@ -289,7 +287,9 @@ describe("createApprovalTelegramBridge", () => {
     expect(last).not.toContain("Session: sess_abc")
     expect(last).not.toContain(record.expiresAt!)
     expect(last).toMatch(/Expires: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z]{2,5}[+-]?\d{0,2}/)
-    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
+    // Text was left out: nothing is offered for decision in the chat.
+    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual([])
+    expect(last).toContain("Cannot be decided from Telegram")
     expect(engine.get(record.id)?.status).toBe("pending")
     bridge.stop()
   })
@@ -321,7 +321,7 @@ describe("createApprovalTelegramBridge", () => {
     bridge.stop()
   })
 
-  it("still posts the decision card when one full-text message fails to send", async () => {
+  it("still posts the last message, without a decision, when one full-text message fails to send", async () => {
     let refused = false
     const flaky = fakeTelegram(call => {
       if (!refused && call.method === "sendMessage") {
@@ -342,7 +342,9 @@ describe("createApprovalTelegramBridge", () => {
     expect(await bridge.announce(record.id)).toEqual({ posted: true, fallback: "approval-page-unavailable" })
     const sends = flaky.calls.filter(c => c.method === "sendMessage")
     expect(sends.length).toBeGreaterThan(1)
-    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual(["Approve", "Refuse"])
+    // A fragment was lost: the last message offers no decision.
+    expect(buttons(sends[sends.length - 1]!).map(b => b.text)).toEqual([])
+    expect(plain(String(sends[sends.length - 1]!.body.text))).toContain("Cannot be decided from Telegram")
     expect(errors).toHaveLength(1)
     expect(String((errors[0] as Error).message)).toContain("sendMessage")
     expect(engine.get(record.id)?.status).toBe("pending")
