@@ -72,12 +72,6 @@ let idleTimer: ReturnType<typeof setTimeout> | undefined
 let activeReads = 0
 let cacheGeneration = 0
 
-export function usageJournalReadCacheStats(): { entries: number; records: number } {
-  let records = 0
-  for (const entry of fileCache.values()) records += entry.records.length
-  return { entries: fileCache.size, records }
-}
-
 /** Drop the parsed-file cache. Tests, and a caller that just rewrote the store. */
 export function resetUsageJournalReadCache(): void {
   clearTimeout(idleTimer)
@@ -119,6 +113,13 @@ export interface UsageJournalRead {
   /** Day files that exist but could not be read. */
   unreadable: number
 }
+
+export function usageJournalReadCacheStats(): { entries: number; records: number } {
+  let records = 0
+  for (const entry of fileCache.values()) records += entry.records.length
+  return { entries: fileCache.size, records }
+}
+
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
