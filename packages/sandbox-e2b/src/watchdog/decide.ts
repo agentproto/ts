@@ -5,6 +5,9 @@ import type { Action, Decision, Probe, WatchConfig, WatchState } from "./types.j
  *  - a hold (deliberate pause, restore, activation) never triggers anything and clears the streak;
  *  - a long gap since the previous tick means this host slept: the streak is discarded;
  *  - an unreachable control plane is inconclusive: neither counted nor reset;
+ *  - a box that was healthy and is now paused is idle (the provider pauses idle boxes by design): no streak, no
+ *    alert, no restart, and its wake-up is measured like any other. A box that was already failing and then
+ *    got paused is still failing;
  *  - "down" needs `badLimit` consecutive bad measurements; one restart per cooldown window;
  *  - a missing box is announced, never "restarted".
  */
@@ -47,9 +50,13 @@ export function decide(input: {
     state.wasMissing = true
   }
 
+  if (probe.state === "paused" && state.status === "up" && state.badStreak === 0) return { state, actions: [], reason: "idle" }
+
   const good = probe.state === "running" && probe.health === true
   if (good) {
     state.badStreak = 0
+    state.lastGoodAt = now
+    if (probe.lastWriteAt !== undefined) state.lastWriteAt = probe.lastWriteAt
     if (state.status === "down" || state.wasMissing) actions.push({ type: "confirm-back" })
     return { state, actions, reason: slept ? "host-slept" : "good" }
   }

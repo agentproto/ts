@@ -49,9 +49,43 @@ describe("decide", () => {
     expect(last.state.badStreak).toBe(2)
   })
 
-  it("a paused box counts as bad", () => {
-    const paused: Probe = { at: 0, control: "ok", state: "paused" }
-    expect(run([paused, paused, paused]).last.actions).toContainEqual({ type: "restart" })
+  const paused: Probe = { at: 0, control: "ok", state: "paused", reason: "paused" }
+
+  it("a healthy box that is then paused is idle: no streak, no alert, no restart, however long it sleeps", () => {
+    const { all, last } = run([good, ...Array.from({ length: 40 }, () => paused)])
+    expect(all.slice(1).every(d => d.reason === "idle" && d.actions.length === 0)).toBe(true)
+    expect(last.state.status).toBe("up")
+    expect(last.state.badStreak).toBe(0)
+  })
+
+  it("the wake-up of an idle box is measured like any other: healthy again = nothing to say", () => {
+    const { last } = run([good, paused, paused, paused, paused, good])
+    expect(last.reason).toBe("good")
+    expect(last.actions).toEqual([])
+  })
+
+  it("a REAL failure after the wake-up is still seen: three bad measurements declare it down and restart it", () => {
+    const { all } = run([good, paused, paused, paused, bad, bad, bad])
+    expect(all[3]!.actions).toEqual([])
+    expect(all[6]!.actions).toEqual([{ type: "notice", kind: "down" }, { type: "restart" }])
+  })
+
+  it("a box that was already failing and then got paused is still failing (a frozen box the provider paused)", () => {
+    const { all } = run([bad, bad, paused])
+    expect(all[2]!.reason).toBe("bad")
+    expect(all[2]!.actions).toEqual([{ type: "notice", kind: "down" }, { type: "restart" }])
+  })
+
+  it("a box declared down and now paused is restarted by a cold resume (no pause needed)", () => {
+    const { last } = run([bad, bad, bad, paused], run([bad, bad, bad]).last.state)
+    expect(last.state.status).toBe("down")
+    expect(last.reason).toBe("bad")
+  })
+
+  it("healthy measurements remember when the box was last good and its newest write", () => {
+    const { last } = run([{ ...good, lastWriteAt: 1_234_000 }])
+    expect(last.state.lastGoodAt).toBe(last.state.lastTickAt)
+    expect(last.state.lastWriteAt).toBe(1_234_000)
   })
 
   it("a hold (deliberate pause, restore, activation) triggers nothing and clears the streak", () => {

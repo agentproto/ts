@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { DEFAULT_MESSAGES, MESSAGE_KEYS } from "../messages.js"
 import { WatchStore } from "../store.js"
 import { runWatch, watchTick } from "../watch.js"
 import type { BackCheck, BoxDriver, Notice, Notifier, Probe, RecoveryReport } from "../types.js"
@@ -25,7 +26,7 @@ function setup(over: { probes: Probe[]; recover?: () => Promise<RecoveryReport>;
     },
     async recover() {
       events.push("recover")
-      return over.recover ? over.recover() : { ok: true, steps: [{ name: "pause", ok: true }, { name: "cold resume", ok: true }, { name: "startup script", ok: true }] }
+      return over.recover ? over.recover() : { ok: true, steps: [{ name: "pause", ok: true }, { name: "cold resume", ok: true }, { name: "startup script", ok: true }], pausedByUs: true }
     },
     async verifyBack() {
       events.push("verify")
@@ -40,13 +41,14 @@ function setup(over: { probes: Probe[]; recover?: () => Promise<RecoveryReport>;
     },
   }
   let now = 10_000_000
+  let messages: Parameters<typeof watchTick>[0]["messages"]
   const tick = () => {
     now += 60_000
-    return watchTick({ sandboxId: "sbx1", driver, store, notifier, now: () => now })
+    return watchTick({ sandboxId: "sbx1", driver, store, notifier, now: () => now, ...(messages ? { messages } : {}) })
   }
-  return { tick, events, sent, store, advance: (ms: number) => (now += ms) }
+  return { tick, events, sent, store, advance: (ms: number) => (now += ms), useMessages: (m: NonNullable<typeof messages>) => void (messages = m) }
 }
-const bad: Probe = { at: 0, control: "ok", state: "running", health: false, detail: "health command failing" }
+const bad: Probe = { at: 0, control: "ok", state: "running", health: false, reason: "health-failing", detail: "health command failing" }
 const good: Probe = { at: 0, control: "ok", state: "running", health: true }
 
 describe("watchTick", () => {
@@ -131,7 +133,7 @@ describe("watchTick", () => {
   })
 
   it("an expired hold stops protecting the box", async () => {
-    const t = setup({ probes: [{ at: 0, control: "ok", state: "paused" }] })
+    const t = setup({ probes: [bad] })
     t.store.setHold("sbx1", "restore", 10_000_000 + 30_000) // expires before the first tick
     for (let i = 0; i < 3; i++) await t.tick()
     expect(t.sent.map(n => n.kind)).toEqual(["down", "back"])
@@ -186,5 +188,139 @@ describe("watchTick", () => {
     const started = Date.now()
     await loop.done
     expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  // --- idle pause -----------------------------------------------------------------------------------------------
+  const pausedProbe: Probe = { at: 0, control: "ok", state: "paused", reason: "paused", detail: "paused at the provider" }
+
+  it("a long pause of a healthy box says nothing and never restarts it; its wake-up is just measured", async () => {
+    const t = setup({ probes: [good, ...Array.from({ length: 30 }, () => pausedProbe), good, good] })
+    for (let i = 0; i < 33; i++) await t.tick()
+    expect(t.sent).toHaveLength(0)
+    expect(t.events).not.toContain("recover")
+    expect(t.store.load("sbx1").status).toBe("up")
+  })
+
+  it("a real failure after an idle pause is still announced and restarted", async () => {
+    const t = setup({ probes: [good, pausedProbe, pausedProbe, pausedProbe, pausedProbe, bad, bad, bad, good] })
+    for (let i = 0; i < 9; i++) await t.tick()
+    expect(t.sent.map(n => n.kind)).toEqual(["down", "back"])
+    expect(t.events).toContain("recover")
+  })
+
+  it("a frozen box the provider paused is still restarted (cold resume without a pause of ours)", async () => {
+    const t = setup({
+      probes: [bad, bad, pausedProbe],
+      recover: async () => ({ ok: true, steps: [{ name: "cold resume", ok: true }, { name: "startup script", ok: true }] }),
+    })
+    for (let i = 0; i < 3; i++) await t.tick()
+    expect(t.events).toContain("recover")
+    expect(t.sent[0]!.kind).toBe("down")
+  })
+
+  // --- what the restored disk lost ------------------------------------------------------------------------------
+  const frozenThenBack = (over: { recover?: RecoveryReport; back: BackCheck; lastWriteAt?: number }) =>
+    setup({
+      probes: [{ ...good, lastWriteAt: over.lastWriteAt ?? Date.parse("2026-12-29T11:47:18Z") }, bad, bad, bad],
+      ...(over.recover ? { recover: async () => over.recover! } : {}),
+      back: over.back,
+    })
+  const run4 = async (t: ReturnType<typeof setup>) => {
+    for (let i = 0; i < 4; i++) await t.tick()
+    return t.sent.map(n => n.kind)
+  }
+
+  it("says plainly which period is lost when the resumed disk is older than the last known write", async () => {
+    const t = frozenThenBack({ back: { health: true, history: true, lastWriteAt: Date.parse("2026-12-29T11:44:15Z") } })
+    expect(await run4(t)).toEqual(["down", "back-lost"])
+    expect(t.sent[1]!.message).toMatch(/older than the freeze/)
+    expect(t.sent[1]!.message).toMatch(/between 11:44Z and 11:47Z is lost/)
+    expect(t.sent[1]!.message).not.toMatch(/history is present/)
+  })
+
+  it("a stamp that matches the last known write is a clean back, even if the pause was not ours", async () => {
+    const t = frozenThenBack({
+      recover: { ok: true, steps: [{ name: "cold resume", ok: true }], pausedByUs: false },
+      back: { health: true, history: true, lastWriteAt: Date.parse("2026-12-29T11:47:18Z") },
+    })
+    expect(await run4(t)).toEqual(["down", "back"])
+  })
+
+  it("without a stamp, a box we could not pause ourselves is NOT announced with a complete history", async () => {
+    const t = setup({
+      probes: [good, bad, bad, bad],
+      recover: async () => ({ ok: true, steps: [{ name: "pause", ok: false, detail: "500" }, { name: "cold resume", ok: true }], pausedByUs: false }),
+    })
+    expect(await run4(t)).toEqual(["down", "back-unsure"])
+    expect(t.sent[1]!.message).toMatch(/may be older than the freeze/)
+    expect(t.sent[1]!.message).toMatch(/Check before relying on it/)
+    expect(t.sent[1]!.message).not.toMatch(/history is present/)
+  })
+
+  it("without a stamp, a box the watchdog paused itself is a clean back", async () => {
+    const t = setup({ probes: [good, bad, bad, bad] })
+    expect(await run4(t)).toEqual(["down", "back"])
+  })
+
+  // --- every text goes through the messages file ----------------------------------------------------------------
+  it("every text of every notice comes from the messages file, including the lost-period one", async () => {
+    const fr: Record<keyof typeof DEFAULT_MESSAGES, string> = {
+      down: "La boite {sandbox} ne repond plus depuis {downSince} ({detail}). {action}",
+      back: "La boite {sandbox} est revenue a {time} apres {downFor}. Sante et historique verifies. Fait : {steps}.",
+      "back-lost": "La boite {sandbox} est revenue a {time} apres {downFor}, mais le disque est plus ancien que la panne : ce qui a ete ecrit entre {lostFrom} et {lostTo} est perdu. Fait : {steps}.",
+      "back-unsure": "La boite {sandbox} est revenue a {time} apres {downFor}, mais le disque est peut-etre plus ancien : ce qui a ete ecrit apres {lostFrom} peut manquer. Verifier. Fait : {steps}.",
+      "restart-failed": "Relance de {sandbox} ECHOUEE a {time}. Essaye : {steps}. Toujours en panne ; prochain essai pas avant {cooldownUntil}.",
+      missing: "La boite {sandbox} n'existe plus chez l'hebergeur. Rien a relancer : la restaurer depuis un instantane.",
+      "action-restart": "Je la relance.",
+      "action-cooldown": "Pas de relance pour l'instant, prochain essai pas avant {cooldownUntil}.",
+      "recovered-alone": "revenue seule ou a la main",
+      "detail-paused": "en pause chez l'hebergeur",
+      "detail-health-failing": "controle de sante en echec",
+      "detail-no-answer": "la boite ne repond pas : {error}",
+      "detail-state": "etat {state}, sante {health}",
+      "health-ok": "bonne",
+      "health-failing": "mauvaise",
+      "health-unmeasured": "non mesuree",
+      "verify-detail": "sante {health}, historique {history}{extra}",
+      "history-present": "present",
+      "history-missing": "absent",
+      "history-failing": "controle d'historique en echec",
+      "verify-failed": "verification impossible",
+      "step-pause": "mise en pause",
+      "step-cold-resume": "reprise a froid",
+      "step-startup-script": "script de demarrage",
+      "step-recover": "relance",
+      "step-verify": "verification",
+      "step-ok": "{name} : ok",
+      "step-failed": "{name} : echec",
+      "step-failed-detail": "{name} : echec ({detail})",
+      "steps-none": "rien",
+      "steps-separator": " ; ",
+      "duration-seconds": "{n} secondes",
+      "duration-minutes": "{n} minutes",
+      "duration-hours": "{h} heures {m} minutes",
+    }
+    expect(Object.keys(fr).sort()).toEqual([...MESSAGE_KEYS].sort())
+    const english = /\b(?:stopped|answering|Restarting|restarting|paused|provider|recovered|command|failing|failed|nothing|older|freeze|written|between|lost|Check|back|after|Done|history|present|missing|cold|resume|startup|health|Sandbox)\b/
+    const scenarios: Array<ReturnType<typeof setup>> = [
+      setup({ probes: [bad] }),
+      frozenThenBack({ back: { health: true, history: true, lastWriteAt: Date.parse("2026-12-29T11:44:15Z") } }),
+      setup({ probes: [good, bad, bad, bad], recover: async () => ({ ok: true, steps: [{ name: "pause", ok: false }, { name: "cold resume", ok: true }], pausedByUs: false }) }),
+      setup({ probes: [bad], recover: async () => ({ ok: false, steps: [{ name: "pause", ok: true }, { name: "cold resume", ok: false }] }) }),
+      setup({ probes: [bad], back: { health: true, history: false, historyFailing: true } }),
+      setup({ probes: [{ at: 0, control: "ok", state: "missing" }] }),
+      setup({ probes: [pausedProbe, pausedProbe, bad, bad, bad] }),
+    ]
+    const sent: string[] = []
+    for (const sc of scenarios) {
+      sc.useMessages(fr)
+      for (let i = 0; i < 5; i++) await sc.tick()
+      sent.push(...sc.sent.map(n => n.message))
+    }
+    expect(sent.length).toBeGreaterThanOrEqual(8)
+    for (const m of sent) expect(m, m).not.toMatch(english)
+    expect(sent.some(m => m.includes("controle de sante en echec"))).toBe(true)
+    expect(sent.some(m => m.includes("peut manquer"))).toBe(true)
+    expect(sent.some(m => m.includes("perdu"))).toBe(true)
   })
 })

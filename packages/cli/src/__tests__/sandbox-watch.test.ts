@@ -85,4 +85,14 @@ describe("agentproto sandbox watch", () => {
     expect(code).toBe(2)
     expect(c.err()).toMatch(/must be a string/)
   })
+
+  it("rejects a messages file with an unknown key (a typo would silently keep the English text) and lists the known keys", async () => {
+    vi.stubEnv("E2B_API_KEY", "test-key")
+    const c = capture()
+    const f = join(tmp(), "m.json")
+    writeFileSync(f, JSON.stringify({ down: "x", "back-lostt": "y" }))
+    const code = await runSandboxWatch(["sbx1", "--health-command", "true", "--history-command", "true", "--notify-file", join(tmp(), "n"), "--messages-file", f])
+    expect(code).toBe(2)
+    expect(c.err()).toMatch(/unknown key "back-lostt".*back-lost.*back-unsure.*action-restart/)
+  })
 })

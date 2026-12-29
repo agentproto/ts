@@ -12,7 +12,7 @@ agentproto sandbox exec   <provider> [--sandbox-id <id>] [--cwd <dir>] [--timeou
 agentproto sandbox egress-health [--provider <slug>] [--model <id>] [--probe <model>]
                                  [--harness <slug>] [--json]
 agentproto sandbox watch <sandboxId> (--notify-command <cmd> | --notify-file <path>) --health-command <cmd>
-                         --history-command <cmd> [--startup-command <cmd>] [--box-hold-path <path>]
+                         --history-command <cmd> [--startup-command <cmd>] [--history-stamp-command <cmd>] [--box-hold-path <path>]
                          [--interval <dur>] [--bad-limit <n>] [--cooldown <dur>] [--resume-timeout <dur>]
                          [--messages-file <path>] [--state-dir <dir>] [--once]
 agentproto sandbox watch hold <sandboxId> --for <dur> [--reason <text>]
@@ -362,9 +362,20 @@ measures the box every `--interval` (default 1 min) and cold-restarts it when it
 - **Measure**: provider state, then `--health-command` run inside the box (exit 0 = healthy). It attaches without
   moving the box's deadline.
 - **Down** is declared after `--bad-limit` (default 3) consecutive bad measurements, and announced *before* the restart.
+- **Idle pause is not a failure**: a box that was healthy and is then paused (the provider pauses idle boxes by design)
+  triggers nothing, however long it sleeps: no alert, no cold restart, and its normal wake-up resumes the state the
+  provider kept. The wake-up is measured like any other, so a real failure after it is still seen. A box that was
+  already failing when it got paused is still counted as failing. Limit: a paused box that can no longer be woken is
+  only noticed when something tries to use it.
 - **Restart**: pause, cold resume (`onResume: reboot`) with a deadline of `--resume-timeout`, then `--startup-command`
-  inside the box. At most one restart per `--cooldown` (default 30 min).
+  inside the box. At most one restart per `--cooldown` (default 30 min). A frozen box can refuse the pause (provider
+  error): the pause is retried a bounded number of times (3, 20 s apart) before the restart is reported as failed, because
+  only a pause of the watchdog's own makes the resumed disk the disk the box had when it froze.
 - **Back** is announced only once `--health-command` passes and `--history-command` (exit 0 = history present) passes.
+  It never claims a complete history when the disk that came back may be older than the freeze. With
+  `--history-stamp-command` (prints the newest write time of the history, epoch seconds, last line) the watchdog compares
+  the disk that came back with the newest write it saw while the box was healthy and names the lost period (`back-lost`).
+  Without it, a disk the watchdog did not pause itself is announced as possibly older (`back-unsure`).
   A failed restart is announced too, with the steps that were tried. A missing box is announced, never "restarted".
 - **Quiet on purpose**: a hold (`watch hold <id> --for 30m`, always time-limited) triggers nothing: use it for a
   deliberate pause, a restore or an activation. A fresh file at `--box-hold-path` inside the box does the same, but only
@@ -373,6 +384,6 @@ measures the box every `--interval` (default 1 min) and cold-restarts it when it
   provider API that cannot be reached at all is inconclusive, not a box failure.
 - **Never silent**: notices go through `--notify-command` (text on stdin and in `WATCH_MESSAGE`; also `WATCH_KIND`,
   `WATCH_SANDBOX`, `WATCH_AT`) and/or `--notify-file` (JSON lines). A notice that could not be delivered stays queued and
-  is retried every tick, in order. One of the two notifiers is required. `--messages-file <path>` (a JSON file keyed by notice kind) overrides the default texts.
+  is retried every tick, in order. One of the two notifiers is required. `--messages-file <path>` (a JSON object keyed by message key; an unknown key is a usage error) overrides every default text: the notices (`down`, `back`, `back-lost`, `back-unsure`, `restart-failed`, `missing`) and the pieces they are built from (`action-*`, `detail-*`, `step-*`, `health-*`, `history-*`, `verify-*`, `duration-*`, `steps-*`, `recovered-alone`). Only raw provider error text (for example why a pause failed) is inserted as received. The full list and placeholders are in `DEFAULT_MESSAGES` (`@agentproto/sandbox-e2b`).
 
 Requires `E2B_API_KEY` in the environment.

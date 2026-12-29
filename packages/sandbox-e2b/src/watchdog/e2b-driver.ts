@@ -8,12 +8,19 @@ export interface E2bDriverConfig {
   historyCommand: string
   /** In-box command run after a cold boot to bring everything back up (idempotent). */
   startupCommand?: string
+  /** In-box command printing the newest write time of the history (epoch seconds, last line). Optional: with it the
+   *  watchdog can say exactly which period a restored disk lost; without it, only that the disk may be older. */
+  stampCommand?: string
   /** A file the activation/restore tooling touches inside the box; fresh (< holdMaxAgeMin) = hold. */
   boxHoldPath?: string
   holdMaxAgeMin?: number
   /** Deadline given to the box when it is resumed. */
   resumeTimeoutMs: number
   probeTimeoutMs?: number
+  /** Attempts to pause a frozen box before giving up on this restart (default 3). */
+  pauseAttempts?: number
+  /** Wait between two pause attempts (default 20 s). */
+  pauseRetryDelayMs?: number
 }
 
 const withTimeout = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
@@ -24,6 +31,12 @@ const withTimeout = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
 
 /** Single-quote for a POSIX shell (nothing inside is expanded). */
 const posixQuote = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`
+
+/** Last epoch-seconds number in a command's output, as ms. */
+const parseStamp = (out: string): number | undefined => {
+  const m = [...out.matchAll(/(?:^|\s|write=)(\d{9,12})\s*$/gm)].pop()
+  return m ? Number(m[1]) * 1000 : undefined
+}
 
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 160)
 
@@ -79,20 +92,23 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
         return { at, control: "unreachable", detail: msg(e) } // no route to the provider: says nothing about the box
       }
       const state: BoxState = info.state === "paused" ? "paused" : "running"
-      if (state === "paused") return { at, control: "ok", state, detail: "paused at the provider" }
+      if (state === "paused") return { at, control: "ok", state, reason: "paused", detail: "paused at the provider" }
       const holdPath = cfg.boxHoldPath?.startsWith("-") ? `./${cfg.boxHoldPath}` : cfg.boxHoldPath
       const holdCmd = holdPath
         ? `; test -n "$(find ${posixQuote(holdPath)} -maxdepth 0 -mmin -${Math.floor(cfg.holdMaxAgeMin ?? 120)} 2>/dev/null)"; echo hold=$?`
         : ""
-      const r = await runWithRetry(id, info.endAt, `( ${cfg.healthCommand} ) >/dev/null 2>&1; echo health=$?${holdCmd}`, 15_000)
+      const stampCmd = cfg.stampCommand ? `; echo write=$( ( ${cfg.stampCommand} ) 2>/dev/null | tail -n 1 )` : ""
+      const r = await runWithRetry(id, info.endAt, `( ${cfg.healthCommand} ) >/dev/null 2>&1; echo health=$?${holdCmd}${stampCmd}`, 15_000)
       const health = r.ok && /health=0/.test(r.out)
+      const lastWriteAt = health && cfg.stampCommand ? parseStamp(r.out.split("\n").filter(l => l.startsWith("write=")).join("\n")) : undefined
       return {
         at,
         control: "ok",
         state,
         health,
         boxHold: r.ok && /hold=0/.test(r.out),
-        ...(health ? {} : { detail: r.ok ? "health command failing" : r.out }),
+        ...(lastWriteAt !== undefined ? { lastWriteAt } : {}),
+        ...(health ? {} : r.ok ? { reason: "health-failing" as const, detail: "health command failing" } : { reason: "no-answer" as const, detail: r.out.replace(/^box did not answer: /, "") }),
       }
     },
 
@@ -100,13 +116,24 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
       handles.delete(id)
       const steps: RecoveryStep[] = []
       const fail = (): RecoveryReport => ({ ok: false, steps })
+      let pausedByUs = false
       if (state === "running") {
-        try {
-          await withTimeout(Sandbox.pause(id), 90_000, "pause")
-          steps.push({ name: "pause", ok: true })
-        } catch (e) {
-          steps.push({ name: "pause", ok: false, detail: msg(e) })
-          return fail()
+        // A frozen guest can refuse the first pause (provider 500). Retry a bounded number of times: a successful
+        // pause is the only thing that makes the disk we resume the disk the box had when it froze.
+        const attempts = Math.max(1, cfg.pauseAttempts ?? 3)
+        for (let n = 1; n <= attempts && !pausedByUs; n++) {
+          try {
+            await withTimeout(Sandbox.pause(id), 90_000, "pause")
+            pausedByUs = true
+            steps.push({ name: "pause", ok: true })
+          } catch (e) {
+            steps.push({ name: "pause", ok: false, detail: `${msg(e)}${attempts > 1 ? ` (attempt ${n}/${attempts})` : ""}` })
+            // The provider may have paused the box by itself meanwhile: then resume it (the disk is then NOT ours to vouch for).
+            const info = await withTimeout(Sandbox.getInfo(id), probeMs, "getInfo").catch(() => undefined)
+            if (info?.state === "paused") break
+            if (n === attempts) return fail()
+            await new Promise(r => setTimeout(r, cfg.pauseRetryDelayMs ?? 20_000))
+          }
         }
       }
       let box: Sandbox
@@ -123,7 +150,7 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
         steps.push({ name: "startup script", ok: r.ok, ...(r.ok ? {} : { detail: r.out }) })
         if (!r.ok) return fail()
       }
-      return { ok: true, steps }
+      return { ok: true, steps, pausedByUs }
     },
 
     async verifyBack(id): Promise<BackCheck> {
@@ -135,7 +162,9 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
           if (info.state === "running") {
             const h = await runWithRetry(id, info.endAt, cfg.healthCommand, 10_000)
             const hist = h.ok ? await runWithRetry(id, info.endAt, cfg.historyCommand, 15_000) : { ok: false, out: "" }
-            last = { health: h.ok, history: hist.ok, ...(hist.ok || !h.ok ? {} : { detail: "history command failing" }) }
+            const stamp = hist.ok && cfg.stampCommand ? await runWithRetry(id, info.endAt, cfg.stampCommand, 15_000) : undefined
+            const lastWriteAt = stamp?.ok ? parseStamp(stamp.out) : undefined
+            last = { health: h.ok, history: hist.ok, ...(lastWriteAt !== undefined ? { lastWriteAt } : {}), ...(hist.ok || !h.ok ? {} : { historyFailing: true }) }
             if (last.health && last.history) return last
           }
         } catch (e) {
