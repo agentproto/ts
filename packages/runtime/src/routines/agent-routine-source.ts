@@ -46,6 +46,7 @@ export interface AgentRoutineEntry {
   readonly owner: string
   readonly cardKey: string
   readonly agentId: string
+  readonly appId?: string
   /** The ROUTINE.md file, or the card's AGENT.md for an inline routine. */
   readonly file: string
   readonly frontmatter: RoutineFrontmatter
@@ -56,6 +57,8 @@ export interface AgentRoutineEntry {
 
 export interface AgentRoutineRead {
   readonly entries: readonly AgentRoutineEntry[]
+  /** Failed declarations whose full names could be identified. */
+  readonly invalidEntries: ReadonlyMap<string, string>
   readonly errors: ReadonlyArray<{ file: string; error: string }>
   /** Owners whose card (or one of its routine files) could not be read: their jobs are kept. */
   readonly unreadable: ReadonlySet<string>
@@ -167,11 +170,15 @@ export function createAgentRoutineReader(opts: {
 }): (read?: { claimedFiles?: ReadonlySet<string>; knownCardOwners?: ReadonlyMap<string, string> }) => Promise<AgentRoutineRead> {
   // card path -> owner, from the last good read, so an unreadable card (known only by path) keeps its owner.
   const ownerByPath = new Map<string, string>()
+  // A file declaration does not carry its routine id. Remember it while that
+  // declaration is present so a later read failure can still identify it.
+  const fileIdsByCard = new Map<string, Map<string, string>>()
 
   return async read => {
     for (const [path, owner] of read?.knownCardOwners ?? []) if (!ownerByPath.has(path)) ownerByPath.set(path, owner)
     const errors: Array<{ file: string; error: string }> = []
     const unreadable = new Set<string>()
+    const invalidEntries = new Map<string, string>()
     let unknownUnreadable = false
     let apps: readonly AgentRoutineApp[] = []
     let appsFailed = false
@@ -186,7 +193,7 @@ export function createAgentRoutineReader(opts: {
       walk = await walkAgentCards({ workspace: opts.workspace, apps, ...(opts.loadAgent ? { loadAgent: opts.loadAgent } : {}) })
     } catch (err) {
       errors.push({ file: join(opts.workspace, ".agents"), error: `agent cards not readable: ${msg(err)}` })
-      return { entries: [], errors, unreadable, unknownUnreadable: false, walkFailed: true, appAgentsUnreadable: appsFailed, cardOwners: new Map(ownerByPath) }
+      return { entries: [], invalidEntries, errors, unreadable, unknownUnreadable: false, walkFailed: true, appAgentsUnreadable: appsFailed, cardOwners: new Map(ownerByPath) }
     }
     for (const conflict of walk.conflicts) errors.push({ file: conflict.cards[0]?.path ?? conflict.key, error: `agent '${conflict.key}': ${conflict.error}; only the first card is read` })
     for (const card of walk.unreadable) {
@@ -204,10 +211,14 @@ export function createAgentRoutineReader(opts: {
     const seen = new Set(walk.cards.map(card => card.path))
     for (const path of [...ownerByPath.keys()]) if (!seen.has(path) && !walk.unreadable.some(u => u.path === path) && !(appsFailed && ownerByPath.get(path)?.startsWith("agent:app/"))) ownerByPath.delete(path)
 
+    for (const path of fileIdsByCard.keys()) if (!ownerByPath.has(path)) fileIdsByCard.delete(path)
+
     const claimed = new Set(read?.claimedFiles ?? [])
     const found: AgentRoutineEntry[] = []
     for (const card of walk.cards) {
       const owner = agentOwner(card.key)
+      const previousFileIds = fileIdsByCard.get(card.path)
+      const fileIds = new Map<string, string>()
       ownerByPath.set(card.path, owner)
       const app = card.origin.kind === "app" ? appDirs.get(card.origin.appId) : undefined
       const root = app ? app.appDir : opts.workspace
@@ -226,6 +237,8 @@ export function createAgentRoutineReader(opts: {
       const bundledWorkflows = [...cardWorkflows, ...(app?.workflows ?? []).filter(w => !cardWorkflows.some(c => c.id === w.id))]
       for (const [index, item] of list.entries()) {
         const where = `${label} routines[${index}]`
+        let id: string | undefined
+        let fileRef: string | undefined
         try {
           let file = card.path
           let frontmatter: RoutineFrontmatter
@@ -236,6 +249,7 @@ export function createAgentRoutineReader(opts: {
             if (!inline || typeof inline !== "object" || typeof inline.id !== "string" || inline.id === "") {
               throw new EntryError("an inline routine needs an id")
             }
+            id = inline.id
             const parsed = routineFrontmatterSchema.safeParse({
               schema: "routine/v1",
               description: `Routine ${inline.id} of agent ${card.agentId}`,
@@ -244,7 +258,9 @@ export function createAgentRoutineReader(opts: {
             if (!parsed.success) throw new EntryError(`invalid inline routine '${inline.id}': ${parsed.error.issues.map(i => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`)
             frontmatter = parsed.data
           } else if (typeof spec.file === "string" && spec.file !== "") {
-            file = await resolveEntryFile(spec.file, cardDir, root)
+            fileRef = spec.file
+            id = previousFileIds?.get(fileRef)
+            file = await resolveEntryFile(fileRef, cardDir, root)
             if (claimed.has(file)) {
               errors.push({ file, error: `${where}: ${file} is already declared by another source; the entry is ignored` })
               continue
@@ -259,15 +275,26 @@ export function createAgentRoutineReader(opts: {
             try {
               frontmatter = parseRoutineManifest(source).frontmatter
             } catch (err) {
+              // Validation can fail even though the file still declares its id.
+              try {
+                const rawId: unknown = readFrontMatter(source).data.id
+                if (typeof rawId === "string" && rawId !== "") id = rawId
+              } catch {
+                // Use the last id read from this declaration if the frontmatter is unreadable.
+              }
               throw new EntryError(msg(err))
             }
+            id = frontmatter.id
+            fileIds.set(fileRef, id)
           } else if (typeof spec.ref === "string" && spec.ref !== "") {
             throw new EntryError(`routine_ref_unresolvable: ref '${spec.ref}' cannot be resolved by this host (no registry)`)
           } else {
             throw new EntryError("entry has no file, ref or inline")
           }
           if ((frontmatter.schedule as { kind?: unknown } | undefined)?.kind !== "cron") {
-            errors.push({ file, error: `${where}: routine '${frontmatter.id}' has schedule.kind '${String((frontmatter.schedule as { kind?: unknown } | undefined)?.kind)}'; only 'cron' is scheduled, the entry is ignored` })
+            const error = `${where}: routine '${frontmatter.id}' has schedule.kind '${String((frontmatter.schedule as { kind?: unknown } | undefined)?.kind)}'; only 'cron' is scheduled, the entry is ignored`
+            errors.push({ file, error })
+            invalidEntries.set(`${owner}/${frontmatter.id}`, error)
             continue
           }
           if (file !== card.path) claimed.add(file)
@@ -276,16 +303,23 @@ export function createAgentRoutineReader(opts: {
             owner,
             cardKey: card.key,
             agentId: card.agentId,
+            ...(card.origin.kind === "app" ? { appId: card.origin.appId } : {}),
             file,
             frontmatter,
             root,
             ...(bundledWorkflows.length > 0 ? { bundledWorkflows } : {}),
           })
         } catch (err) {
-          errors.push({ file: card.path, error: `${where}: ${msg(err)}` })
+          const error = `${where}: ${msg(err)}`
+          errors.push({ file: card.path, error })
+          if (id !== undefined) {
+            invalidEntries.set(`${owner}/${id}`, error)
+            if (fileRef !== undefined) fileIds.set(fileRef, id)
+          }
           if (!(err instanceof EntryError)) unreadable.add(owner)
         }
       }
+      fileIdsByCard.set(card.path, fileIds)
     }
 
     // `/` is allowed in ids, so two different (card, routine) pairs can share a name: register neither.
@@ -295,9 +329,11 @@ export function createAgentRoutineReader(opts: {
     for (const [name, group] of byName) {
       if (group.length === 1) entries.push(group[0]!)
       else {
-        for (const entry of group) errors.push({ file: entry.file, error: `routine name '${name}' is declared more than once (${group.map(g => g.owner).join(", ")}); none of them is registered` })
+        const error = `routine name '${name}' is declared more than once (${group.map(g => g.owner).join(", ")}); none of them is registered`
+        invalidEntries.set(name, error)
+        for (const entry of group) errors.push({ file: entry.file, error })
       }
     }
-    return { entries, errors, unreadable, unknownUnreadable, walkFailed: false, appAgentsUnreadable: appsFailed, cardOwners: new Map(ownerByPath) }
+    return { entries, invalidEntries, errors, unreadable, unknownUnreadable, walkFailed: false, appAgentsUnreadable: appsFailed, cardOwners: new Map(ownerByPath) }
   }
 }

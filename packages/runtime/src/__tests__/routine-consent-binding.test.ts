@@ -329,7 +329,7 @@ describe("an app routine switched on is bound to what it was switched on for", (
     await expect(f.registrar.setAppRoutineEnabled(HOST_ID, true)).rejects.toThrow(/its target does not resolve/)
     await expect(f.registrar.setAppRoutineEnabled(HOST_ID, true, { fingerprint: seen })).rejects.toThrow(/its target does not resolve/)
     writeFileSync(f.file, "not a routine")
-    await expect(f.registrar.setAppRoutineEnabled(HOST_ID, true, { fingerprint: seen })).rejects.toThrow(/not found/)
+    await expect(f.registrar.setAppRoutineEnabled(HOST_ID, true, { fingerprint: seen })).rejects.toMatchObject({ code: "ROUTINE_INVALID" })
     expect(f.enabledState.get(HOST_ID)).toBeUndefined()
     expect(f.existsConsent()).toBe(false)
     // The file comes back with a target that resolves: still off, nothing was bound meanwhile.
@@ -338,7 +338,7 @@ describe("an app routine switched on is bound to what it was switched on for", (
     expect(f.cron.list()).toEqual([])
   })
 
-  it("the tool and REST refuse those too (422 for a target that does not resolve, 404 for an unreadable file)", async () => {
+  it("the tool and REST refuse those too (422 for a target that does not resolve, 400 for an invalid routine file)", async () => {
     const f = appSetup()
     f.writeRoutine({ target: { workflow: { ref: "not-bundled" } } })
     await f.registrar.reconcile()
@@ -355,13 +355,13 @@ describe("an app routine switched on is bound to what it was switched on for", (
     const call = async () => (await client.callTool({ name: "routine_set_enabled", arguments: { ref: HOST_ID, enabled: true } })) as { isError?: boolean; content?: Array<{ text?: string }> }
     const unresolved = await call()
     expect(unresolved.isError).toBe(true)
-    expect(unresolved.content?.[0]?.text).toMatch(/its target does not resolve/)
+    expect(JSON.parse(unresolved.content?.[0]?.text ?? "{}")).toMatchObject({ error: "ROUTINE_UNRESOLVED" })
     expect((await postEnabled(HOST_ID, { enabled: true }, f.registrar)).status).toBe(422)
     writeFileSync(f.file, "not a routine")
     const unreadable = await call()
     expect(unreadable.isError).toBe(true)
-    expect(unreadable.content?.[0]?.text).toMatch(/not found/)
-    expect((await postEnabled(HOST_ID, { enabled: true }, f.registrar)).status).toBe(404)
+    expect(JSON.parse(unreadable.content?.[0]?.text ?? "{}")).toMatchObject({ error: "ROUTINE_INVALID" })
+    expect((await postEnabled(HOST_ID, { enabled: true }, f.registrar)).status).toBe(400)
     expect(f.enabledState.get(HOST_ID)).toBeUndefined()
     expect(f.cron.list()).toEqual([])
   })

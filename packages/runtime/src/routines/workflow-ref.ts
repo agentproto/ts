@@ -1,35 +1,61 @@
 /**
- * AIP-41 "Target resolution" for a routine's `target.workflow.ref`: one function,
- * shared by workspace, app and agent-card routines.
+ * AIP-41 target workflow resolution, shared by workspace, app and agent-card routines.
  */
 
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
+import { resolveWorkflow, type WorkflowRegistry } from "@agentproto/workflow/registry"
+import { RoutineError } from "./routine-error.js"
 
 export interface WorkflowRefOptions {
-  /** The routine's own folder: a `ref` starting with `./` or `../` is a path to a
-   *  WORKFLOW.md relative to it (AIP-41 target resolution). */
+  /** A ref starting with `./` or `../` is relative to the routine's own folder. */
   routineDir?: string
-  /** Workflows the owner bundles (an app's, or the ones a card declares in `workflows`):
-   *  a bare `ref` id names one of them. Absent for a workspace routine. */
+  /** A bare id looks in the owner's bundled workflows first. */
   bundledWorkflows?: readonly { id: string; path: string }[]
+  registry?: () => WorkflowRegistry
+  registryOwner?: { appId: string } | { workspace: string; includeCreated: boolean }
 }
 
-/** A bundled workflow id, then a relative path, else a registry address (not resolvable here).
- *  Never "unsupported": the typed error. */
 export function resolveWorkflowRef(ref: string, opts: WorkflowRefOptions, routineId?: string): string {
   const name = routineId ? `routine '${routineId}'` : "routine"
+  const unresolved = (reason: string): never => {
+    throw new RoutineError("ROUTINE_UNRESOLVED", `routine_ref_unresolvable: ${name} ref '${ref}' ${reason}`)
+  }
   if (ref.startsWith("./") || ref.startsWith("../")) {
-    if (!opts.routineDir) {
-      throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' is relative but the routine's folder is unknown.`)
-    }
+    if (!opts.routineDir) return unresolved("is relative but the routine's folder is unknown.")
     return resolve(opts.routineDir, ref)
   }
-  if (opts.bundledWorkflows && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(ref)) {
-    const bundled = opts.bundledWorkflows.find(b => b.id === ref)
-    if (!bundled) {
-      throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' is not one of the workflows bundled with its owner (app or agent card).`)
-    }
-    return bundled.path
+  if (/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(ref)) {
+    const bundled = opts.bundledWorkflows?.filter(w => w.id === ref) ?? []
+    if (bundled.length > 1) return unresolved(`is ambiguous; candidates: ${bundled.map(w => w.path).join(", ")}.`)
+    if (bundled[0]) return bundled[0].path
   }
-  throw new Error(`routine_ref_unresolvable: ${name} ref '${ref}' cannot be resolved by this host (no registry).`)
+
+  const owner = opts.registryOwner
+  if (!owner || !opts.registry) return unresolved("cannot be resolved by this host (no registry).")
+  const definitions = opts.registry().definitions.filter(d => {
+    if ("appId" in owner) return d.scope === "app" && d.owner === owner.appId
+    if (d.scope === "created") return owner.includeCreated
+    const root = resolve(dirname(d.path), "..")
+    return d.scope === "workspace" &&
+      (root === resolve(owner.workspace, ".workflows") || root === resolve(owner.workspace, ".agentproto", "workflows"))
+  })
+
+  let lookup = ref
+  if ("appId" in owner && owner.appId.includes("/")) {
+    // The global registry's qualified-ref grammar has one slash; scoped app
+    // IDs have their own slash. Within a single app, its workflow id is enough.
+    const prefix = `app:${owner.appId}/`
+    if (ref.startsWith(prefix)) lookup = ref.slice(prefix.length)
+    for (const [index, d] of definitions.entries()) {
+      if (d.status === "ok") definitions[index] = { ...d, addressable: true, ref: `${prefix}${d.id}` }
+    }
+  }
+  const result = resolveWorkflow({ definitions }, lookup)
+  if (!result.ok) {
+    if (result.reason === "ambiguous") return unresolved(`is ambiguous; candidates: ${result.candidates.join(", ")}.`)
+    if (result.reason === "invalid_ref") return unresolved("is not a valid workflow registry ref.")
+    return unresolved("was not found in the owner's workflow registry.")
+  }
+  if (result.definition.status === "error") return unresolved(`points to an invalid workflow: ${result.definition.error}`)
+  return result.definition.path
 }

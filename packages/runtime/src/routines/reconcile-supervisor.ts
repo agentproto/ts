@@ -15,6 +15,7 @@ import type { AppRegistry } from "../apps/registry.js"
 import type { CronScheduler } from "../automation/cron-scheduler.js"
 import type { HostEventRegistration } from "@agentproto/lifecycle"
 import { createRoutineRegistrar, type RoutineRegistrar } from "../automation/routine-registrar.js"
+import { scanDaemonWorkflows } from "../workflows/sources.js"
 import { createAgentRoutineReader } from "./agent-routine-source.js"
 import { createCardWatcher, onAgentCreated, type CardWatchClock, type CardWatchFn } from "./card-watch.js"
 
@@ -51,6 +52,10 @@ export function createDaemonRoutineRegistrar(
     hostEvents: deps.hostEvents,
     cronScheduler: deps.cronScheduler,
     dispatchTool: deps.dispatchTool,
+    workflowRegistry: () => scanDaemonWorkflows({
+      apps: () => deps.appRegistry().listApps(),
+      servedWorkspace: workspace,
+    }),
     appRoutines: () =>
       deps.appRegistry().listApps().flatMap(app =>
         (app.routines ?? []).map(r => ({

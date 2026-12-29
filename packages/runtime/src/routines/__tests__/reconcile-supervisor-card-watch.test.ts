@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import type { CronScheduler } from "../../automation/cron-scheduler.js"
 import type { AppRegistry } from "../../apps/registry.js"
+import { loadWorkspacesConfigSync } from "../../config/workspaces-config.js"
 import { notifyAgentCreated, type CardWatchFn } from "../card-watch.js"
 import { createDaemonRoutineRegistrar } from "../reconcile-supervisor.js"
 
@@ -80,5 +81,45 @@ describe("daemon routine supervisor card watch", () => {
     for (const fn of h.timers.splice(0)) fn()
     await vi.waitFor(() => expect(h.onReconciled).toHaveBeenCalled())
     h.supervisor.stop()
+  })
+})
+
+describe("daemon routine registry sources", () => {
+  it("resolves refs from both workflow roots of an unregistered served workspace", async () => {
+    const h = setup()
+    const write = (file: string, frontmatter: object) => {
+      mkdirSync(join(file, ".."), { recursive: true })
+      writeFileSync(file, `---\n${JSON.stringify(frontmatter)}\n---\n`)
+    }
+    const first = join(h.workspace, ".workflows", "report", "WORKFLOW.md")
+    const second = join(h.workspace, ".agentproto", "workflows", "digest", "WORKFLOW.md")
+    for (const [file, id] of [[first, "report"], [second, "digest"]] as const) {
+      write(file, {
+        name: id, id, description: id, version: "0.1.0", inputs: {}, outputs: {},
+        steps: [{ id: "run", kind: "tool", tool: "noop" }],
+      })
+    }
+    const routine = (id: string, ref: string) => ({
+      schema: "routine/v1", id, description: id, schedule: { kind: "cron", cron: "0 4 * * *" },
+      target: { workflow: { ref } },
+    })
+    write(join(h.workspace, ".routines", "daily", "ROUTINE.md"), routine("daily", "report"))
+    write(join(h.cardDir, "AGENT.md"), {
+      schema: "agent/v1", id: "coach", description: "Agent coach", model: "test-model",
+      routines: [{ inline: routine("daily", "digest") }],
+    })
+    try {
+      expect(loadWorkspacesConfigSync().workspaces).toEqual([])
+      const result = await h.supervisor.registrar.inspect!()
+      expect(result.routines).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "daily", targetCall: { tool: "workflow_run_file", inputs: expect.objectContaining({ path: first }) } }),
+        expect.objectContaining({
+          id: "agent:coach/daily", fingerprint: expect.stringMatching(/:[a-f0-9]{64}$/),
+          targetCall: { tool: "workflow_run_file", inputs: expect.objectContaining({ path: second }) },
+        }),
+      ]))
+    } finally {
+      h.supervisor.stop()
+    }
   })
 })
