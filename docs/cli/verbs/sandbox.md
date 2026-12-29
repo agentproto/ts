@@ -14,7 +14,7 @@ agentproto sandbox egress-health [--provider <slug>] [--model <id>] [--probe <mo
 agentproto sandbox watch <sandboxId> (--notify-command <cmd> | --notify-file <path>) --health-command <cmd>
                          --history-command <cmd> [--startup-command <cmd>] [--box-hold-path <path>]
                          [--interval <dur>] [--bad-limit <n>] [--cooldown <dur>] [--resume-timeout <dur>]
-                         [--messages <json>] [--state-dir <dir>] [--once]
+                         [--messages-file <path>] [--state-dir <dir>] [--once]
 agentproto sandbox watch hold <sandboxId> --for <dur> [--reason <text>]
 agentproto sandbox watch release <sandboxId>
 agentproto sandbox watch status <sandboxId>
@@ -372,6 +372,6 @@ measures the box every `--interval` (default 1 min) and cold-restarts it when it
   provider API that cannot be reached at all is inconclusive, not a box failure.
 - **Never silent**: notices go through `--notify-command` (text on stdin and in `WATCH_MESSAGE`; also `WATCH_KIND`,
   `WATCH_SANDBOX`, `WATCH_AT`) and/or `--notify-file` (JSON lines). A notice that could not be delivered stays queued and
-  is retried every tick, in order. One of the two notifiers is required. `--messages <json>` overrides the default texts.
+  is retried every tick, in order. One of the two notifiers is required. `--messages-file <path>` (a JSON file keyed by notice kind) overrides the default texts.
 
 Requires `E2B_API_KEY` in the environment.

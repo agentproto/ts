@@ -40,12 +40,17 @@ export function decide(input: {
     }
     return { state, actions, reason: "missing" }
   }
-  if (state.status === "missing") state.status = "down" // it is back: confirm it like any recovery
+  if (state.status === "missing") {
+    // It reappeared. It is "up" again for the streak logic (so an unhealthy one is announced down before any restart),
+    // and `wasMissing` makes its first healthy measurement a confirmed "back".
+    state.status = "up"
+    state.wasMissing = true
+  }
 
   const good = probe.state === "running" && probe.health === true
   if (good) {
     state.badStreak = 0
-    if (state.status === "down") actions.push({ type: "confirm-back" })
+    if (state.status === "down" || state.wasMissing) actions.push({ type: "confirm-back" })
     return { state, actions, reason: slept ? "host-slept" : "good" }
   }
 

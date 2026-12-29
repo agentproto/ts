@@ -70,6 +70,7 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
           enqueue(state, "back", { downFor: formatDuration(now() - downSince), steps: describeSteps(report) })
           state.status = "up"
           state.badStreak = 0
+          delete state.wasMissing
           delete state.downSince
         } else {
           const extra = check ? [{ name: "verify", ok: false, detail: `health ${check.health ? "ok" : "failing"}, history ${check.history ? "present" : "missing"}${check.detail ? `, ${check.detail}` : ""}` }] : []
@@ -80,6 +81,7 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
         if (check.health && check.history) {
           enqueue(state, "back", { downFor: formatDuration(now() - downSince), steps: "it recovered by itself or by hand" })
           state.status = "up"
+          delete state.wasMissing
           delete state.downSince
         }
       }
@@ -132,6 +134,7 @@ export function runWatch(deps: WatchDeps, opts: { signal?: AbortSignal } = {}): 
   const done = (async () => {
     while (!stopped) {
       await watchTick(deps)
+      if (stopped) break // stop() fired during the tick: do not start a sleep nobody will cut
       await new Promise<void>(res => {
         wake = res
         timer = setTimeout(res, cfg.intervalMs)

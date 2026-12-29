@@ -22,6 +22,9 @@ const withTimeout = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
     p.then(v => (clearTimeout(t), resolve(v)), e => (clearTimeout(t), reject(e)))
   })
 
+/** Single-quote for a POSIX shell (nothing inside is expanded). */
+const posixQuote = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`
+
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 160)
 
 export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
@@ -77,16 +80,8 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
       }
       const state: BoxState = info.state === "paused" ? "paused" : "running"
       if (state === "paused") return { at, control: "ok", state, detail: "paused at the provider" }
-      let metricsAgeMs: number | undefined
-      try {
-        const m = await withTimeout(Sandbox.getMetrics(id), probeMs, "metrics")
-        const last = m.at(-1)
-        if (last) metricsAgeMs = Math.max(0, Date.now() - last.timestamp.getTime())
-      } catch {
-        /* optional signal */
-      }
       const holdCmd = cfg.boxHoldPath
-        ? `; test -n "$(find ${JSON.stringify(cfg.boxHoldPath)} -mmin -${cfg.holdMaxAgeMin ?? 120} 2>/dev/null)"; echo hold=$?`
+        ? `; test -n "$(find ${posixQuote(cfg.boxHoldPath)} -maxdepth 0 -mmin -${Math.floor(cfg.holdMaxAgeMin ?? 120)} 2>/dev/null)"; echo hold=$?`
         : ""
       const r = await runWithRetry(id, info.endAt, `( ${cfg.healthCommand} ) >/dev/null 2>&1; echo health=$?${holdCmd}`, 15_000)
       const health = r.ok && /health=0/.test(r.out)
@@ -96,7 +91,6 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
         state,
         health,
         boxHold: r.ok && /hold=0/.test(r.out),
-        ...(metricsAgeMs !== undefined ? { metricsAgeMs } : {}),
         ...(health ? {} : { detail: r.ok ? "health command failing" : r.out }),
       }
     },

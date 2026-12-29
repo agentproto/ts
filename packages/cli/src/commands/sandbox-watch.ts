@@ -24,7 +24,7 @@ export const WATCH_USAGE = `agentproto sandbox watch — external watchdog for o
 Usage:
   agentproto sandbox watch <sandboxId> (--notify-command <cmd> | --notify-file <path>) --health-command <cmd> --history-command <cmd>
                            [--startup-command <cmd>] [--box-hold-path <path>] [--interval <dur>] [--bad-limit <n>]
-                           [--cooldown <dur>] [--resume-timeout <dur>] [--messages <json>] [--state-dir <dir>] [--once]
+                           [--cooldown <dur>] [--resume-timeout <dur>] [--messages-file <path>] [--state-dir <dir>] [--once]
   agentproto sandbox watch hold <sandboxId> --for <dur> [--reason <text>] [--state-dir <dir>]
   agentproto sandbox watch release <sandboxId> [--state-dir <dir>]
   agentproto sandbox watch status <sandboxId> [--state-dir <dir>]
@@ -34,7 +34,7 @@ const E2B_KEY_HINT = "E2B_API_KEY must be set in this process's environment."
 
 export async function runSandboxWatch(args: readonly string[]): Promise<number> {
   const sub = args[0]
-  if (!sub || sub === "--help" || sub === "-h") {
+  if (!sub || args.includes("--help") || args.includes("-h")) {
     process.stdout.write(WATCH_USAGE)
     return 0
   }
@@ -42,12 +42,19 @@ export async function runSandboxWatch(args: readonly string[]): Promise<number> 
   return runLoop(args)
 }
 
+function parse<T extends Record<string, { type: "string" | "boolean" }>>(args: readonly string[], options: T) {
+  try {
+    return parseArgs({ args: [...args], allowPositionals: true, options })
+  } catch (e) {
+    process.stderr.write(`agentproto sandbox watch: ${e instanceof Error ? e.message : String(e)}\n`)
+    return undefined
+  }
+}
+
 function runMarker(sub: "hold" | "release" | "status", args: readonly string[]): number {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { for: { type: "string" }, reason: { type: "string" }, "state-dir": { type: "string" } },
-  })
+  const parsed = parse(args, { for: { type: "string" }, reason: { type: "string" }, "state-dir": { type: "string" } })
+  if (!parsed) return 2
+  const { values, positionals } = parsed
   const id = positionals[0]
   if (!id) {
     process.stderr.write(`agentproto sandbox watch ${sub}: <sandboxId> is required\n`)
@@ -78,10 +85,7 @@ function runMarker(sub: "hold" | "release" | "status", args: readonly string[]):
 }
 
 async function runLoop(args: readonly string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
+  const parsed = parse(args, {
       "notify-command": { type: "string" },
       "notify-file": { type: "string" },
       "health-command": { type: "string" },
@@ -92,11 +96,12 @@ async function runLoop(args: readonly string[]): Promise<number> {
       "bad-limit": { type: "string" },
       cooldown: { type: "string" },
       "resume-timeout": { type: "string" },
-      messages: { type: "string" },
+      "messages-file": { type: "string" },
       "state-dir": { type: "string" },
       once: { type: "boolean" },
-    },
   })
+  if (!parsed) return 2
+  const { values, positionals } = parsed
   const id = positionals[0]
   const fail = (m: string): number => (process.stderr.write(`agentproto sandbox watch: ${m}\n`), 2)
   if (!id) return fail("<sandboxId> is required")
@@ -119,7 +124,13 @@ async function runLoop(args: readonly string[]): Promise<number> {
   const badLimit = values["bad-limit"] ? Number(values["bad-limit"]) : 3
   if (!Number.isInteger(badLimit) || badLimit < 1) return fail("--bad-limit must be a positive integer")
   let messages: Partial<Record<NoticeKind, string>> | undefined
-  if (values.messages) messages = JSON.parse(readFileSync(values.messages, "utf8")) as Partial<Record<NoticeKind, string>>
+  if (values["messages-file"]) {
+    try {
+      messages = JSON.parse(readFileSync(values["messages-file"], "utf8")) as Partial<Record<NoticeKind, string>>
+    } catch (e) {
+      return fail(`--messages-file: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
 
   const notifiers: Notifier[] = []
   if (values["notify-command"]) notifiers.push(commandNotifier(values["notify-command"]))

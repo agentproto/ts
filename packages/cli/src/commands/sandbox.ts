@@ -292,6 +292,7 @@ export async function runSandbox(
   gcDeps?: SandboxGcCliDeps,
   execDeps?: SandboxExecCliDeps,
 ): Promise<number> {
+  if (args[0] === "watch") return runSandboxWatch(args.slice(1)) // has its own --help
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout.write(USAGE)
     return 0
@@ -306,7 +307,6 @@ export async function runSandbox(
   if (sub === "checkpoint-gc") return runCheckpointGc(args.slice(1))
   if (sub === "exec") return runExec(args.slice(1), execDeps)
   if (sub === "egress-health") return runEgressHealth(args.slice(1), execDeps)
-  if (sub === "watch") return runSandboxWatch(args.slice(1))
 
   if (!sub) {
     process.stdout.write(USAGE)

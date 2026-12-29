@@ -46,4 +46,19 @@ describe("agentproto sandbox watch", () => {
     expect(JSON.parse(c.out().split("\n").slice(1).join("\n")).hold.reason).toBe("activation")
     expect(await runSandboxWatch(["release", "sbx1", "--state-dir", dir])).toBe(0)
   })
+
+  it("bad flags and a bad messages file are usage errors (exit 2), not stack traces", async () => {
+    const c = capture()
+    expect(await runSandboxWatch(["sbx1", "--nope"])).toBe(2)
+    expect(c.err()).toMatch(/Unknown option/)
+    process.env.E2B_API_KEY ??= "x"
+    expect(await runSandboxWatch(["sbx1", "--notify-file", "/dev/null", "--health-command", "true", "--history-command", "true", "--messages-file", "/nonexistent.json"])).toBe(2)
+    expect(c.err()).toMatch(/--messages-file/)
+  })
+
+  it("watch --help prints the watch usage", async () => {
+    const c = capture()
+    expect(await runSandboxWatch(["--help"])).toBe(0)
+    expect(c.out()).toMatch(/--history-command/)
+  })
 })

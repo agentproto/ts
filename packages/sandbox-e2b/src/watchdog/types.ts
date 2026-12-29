@@ -12,7 +12,6 @@ export interface Probe {
   health?: boolean
   /** A fresh hold marker exists inside the box (activation / restore in progress). */
   boxHold?: boolean
-  metricsAgeMs?: number
   detail?: string
 }
 
@@ -46,6 +45,8 @@ export interface Notice {
 
 export interface WatchState {
   status: "up" | "down" | "missing"
+  /** The box was announced missing and has reappeared: its first healthy measurement is announced as back. */
+  wasMissing?: boolean
   badStreak: number
   lastTickAt?: number
   lastRestartAt?: number

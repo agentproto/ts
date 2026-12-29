@@ -1,6 +1,6 @@
 import type { NoticeKind, RecoveryReport } from "./types.js"
 
-/** Default texts (English). A deployment can override any of them with `--messages <json file>`;
+/** Default texts (English). A deployment can override any of them with `--messages-file <path>`;
  *  placeholders: {sandbox} {time} {downSince} {downFor} {steps} {cooldownUntil} {detail}. */
 export const DEFAULT_MESSAGES: Record<NoticeKind, string> = {
   down: "Sandbox {sandbox} stopped answering at {downSince} ({detail}). Restarting it now.",

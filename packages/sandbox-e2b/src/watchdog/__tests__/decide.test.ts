@@ -99,6 +99,17 @@ describe("decide", () => {
     expect(all[2]!.actions.some(a => a.type === "restart")).toBe(false)
   })
 
+  it("a missing box that reappears unhealthy is announced down BEFORE its restart", () => {
+    const gone: Probe = { at: 0, control: "ok", state: "missing" }
+    const { all } = run([gone, bad, bad, bad])
+    expect(all[3]!.actions).toEqual([{ type: "notice", kind: "down" }, { type: "restart" }])
+  })
+
+  it("a missing box that reappears healthy is confirmed back", () => {
+    const gone: Probe = { at: 0, control: "ok", state: "missing" }
+    expect(run([gone, good]).last.actions).toEqual([{ type: "confirm-back" }])
+  })
+
   it("a box that recovers by itself while marked down asks for a confirmation, not silence", () => {
     const { last } = run([bad, bad, bad, good])
     expect(last.actions).toEqual([{ type: "confirm-back" }])

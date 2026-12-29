@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { WatchStore } from "../store.js"
-import { watchTick } from "../watch.js"
+import { runWatch, watchTick } from "../watch.js"
 import type { BackCheck, BoxDriver, Notice, Notifier, Probe, RecoveryReport } from "../types.js"
 
 const dirs: string[] = []
@@ -137,5 +137,27 @@ describe("watchTick", () => {
     const t = setup({ probes: [{ at: 0, control: "ok", state: "missing" }] })
     for (let i = 0; i < 4; i++) await t.tick()
     expect(t.sent.map(n => n.kind)).toEqual(["missing"])
+  })
+
+  it("a box that was missing and comes back healthy is announced back (and the flag clears)", async () => {
+    const t = setup({ probes: [{ at: 0, control: "ok", state: "missing" }, good] })
+    await t.tick(); await t.tick(); await t.tick()
+    expect(t.sent.map(n => n.kind)).toEqual(["missing", "back"])
+    expect(t.store.load("sbx1").wasMissing).toBeUndefined()
+  })
+
+  it("stop() during a tick ends the loop right after it, without sleeping a whole interval", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "watch-"))
+    dirs.push(dir)
+    const driver: BoxDriver = {
+      probe: () => new Promise(res => setTimeout(() => res({ at: 0, control: "ok", state: "running", health: true }), 60)),
+      recover: async () => ({ ok: true, steps: [] }),
+      verifyBack: async () => ({ health: true, history: true }),
+    }
+    const loop = runWatch({ sandboxId: "sbx1", driver, store: new WatchStore(dir), notifier: { send: async () => {} }, cfg: { intervalMs: 3_600_000 } })
+    setTimeout(() => loop.stop(), 10)
+    const started = Date.now()
+    await loop.done
+    expect(Date.now() - started).toBeLessThan(2_000)
   })
 })
