@@ -60,7 +60,6 @@
     "packages/corpus/src/ports/evaluator.port.ts",
     "packages/corpus/src/ports/index.ts",
     "packages/corpus/src/ports/writer.port.ts",
-    "packages/desktop/src/theme/kit.ts",
     "packages/egress/src/modes.ts",
     "packages/knowledge-engine/src/provider.ts",
     "packages/model-catalog/README.md",

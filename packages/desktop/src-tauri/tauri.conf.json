@@ -4,24 +4,10 @@
   "version": "../package.json",
   "identifier": "sh.agentproto.desktop",
   "build": {
-    "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
-    "frontendDist": "../dist"
+    "frontendDist": "../ui"
   },
   "app": {
-    "windows": [
-      {
-        "title": "agentproto",
-        "width": 1600,
-        "height": 1000,
-        "minWidth": 720,
-        "minHeight": 520,
-        "center": true,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

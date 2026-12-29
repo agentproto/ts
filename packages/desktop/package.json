@@ -1,31 +1,15 @@
 {
   "name": "agentproto-desktop",
-  "displayName": "agentproto desktop",
-  "description": "Native desktop shell for the agentproto daemon — sessions, health, spawn/drive/stop from a standalone window.",
+  "displayName": "agentproto tray",
+  "description": "A small tray icon for agentproto: shows whether the daemon runs, starts, stops and restarts it, and opens its interface in the browser.",
   "private": true,
-  "version": "0.3.6",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview",
-    "test": "pnpm exec vitest run",
-    "tauri": "tauri",
-    "check-types": "tsc --noEmit"
-  },
-  "dependencies": {
-    "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-opener": "^2.7.3",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "tauri": "tauri"
   },
   "devDependencies": {
     "@agentproto/tooling": "workspace:*",
-    "@tauri-apps/cli": "^2.13.0",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^4.7.0",
-    "typescript": "~5.8.3",
-    "vite": "^7.3.8"
+    "@tauri-apps/cli": "^2.13.0"
   }
 }
