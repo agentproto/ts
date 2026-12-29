@@ -22,6 +22,8 @@ const CLI_DIR = join(import.meta.dirname, "..", "..")
 /** Where daemon code starts: the serve command, and the loaders cli.ts registers for it. */
 const DAEMON_ROOTS = ["src/commands/serve.ts", "src/first-party-modules.ts"]
 
+const REAUTH_AT_BOOT = "Boot: runServe awaits registerBuiltinReauthAdapters before the gateway is up."
+
 const WIZARD_ONLY =
   "Never run by the daemon: only `agentproto setup` calls it. The daemon loads setup.ts for one constant (install-driver.ts)."
 
@@ -31,6 +33,9 @@ const ALLOWED: Record<string, string> = {
     "Boot: createGateway loads it once, before the gateway is up, when the owner route names a chat-sdk entry.",
   "src/util/subaccount-providers.ts -> ../../adapters/opencode/dist/index.mjs":
     "Boot: runServe awaits registerBuiltinSubaccountProviders before any spawn.",
+  "src/reauth/register.ts -> ../../adapters/opencode/dist/index.mjs": REAUTH_AT_BOOT,
+  "src/reauth/register.ts -> src/reauth/claude-code.ts": REAUTH_AT_BOOT,
+  "src/reauth/register.ts -> src/reauth/codex.ts": REAUTH_AT_BOOT,
   "src/commands/setup.ts -> src/onboarding/setup-io.ts": WIZARD_ONLY,
   "src/commands/setup.ts -> src/onboarding/context.ts": WIZARD_ONLY,
   "src/commands/setup.ts -> src/onboarding/registry.ts": WIZARD_ONLY,

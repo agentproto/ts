@@ -40,6 +40,7 @@
 * /tunnels*
 * /workflow-definitions
 * /workflows/*
+DELETE /^\/auth\/logins\/[^/]+$/
 DELETE /^\/auth\/profiles\/(.+)$/
 DELETE /^\/devices\/join-tokens\/([^/]+)$/
 DELETE /^\/follows\/([^/]+)$/
@@ -54,6 +55,7 @@ DELETE|GET /^\/sentinels\/([^/]+)$/
 DELETE|GET /^\/tunnels\/([^/]+)$/
 DELETE|GET|PATCH /^\/cron\/([^/]+)$/
 DELETE|GET|PATCH|POST|PUT /sessions*
+DELETE|GET|POST /^\/auth\/logins(?:\/([^/]+))?$/
 DELETE|GET|POST /^\/sessions\/([^/]+)(\/events\/stream|\/stream|\/reap|\/kill|\/retire|\/pin|\/prompt-policy|\/archive|\/preview|\/export|\/conversation|\/events|\/wait|\/chat|\/alive)?$/
 DELETE|PATCH /^\/auth\/profiles\/[^/]+$/
 DELETE|PATCH|POST /^\/cron(?:\/.*)?$/
@@ -188,6 +190,7 @@ POST /^\/apps\/(.+)\/(tool-call|link-auth|external-blob)(\/|$)/
 POST /^\/apps\/(.+)\/link-auth$/
 POST /^\/apps\/(.+)\/operator-session$/
 POST /^\/apps\/([^/]+)\/apply$/
+POST /^\/auth\/logins$/
 POST /^\/auth\/profiles$/
 POST /^\/cron\/([^/]+)\/run$/
 POST /^\/device-prompt\/([^/?]+)(\?.*)?$/
