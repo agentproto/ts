@@ -155,7 +155,8 @@ that includes Codex:
 npm i -g @agentproto/cli
 agentproto install codex      # installs `codex` and its ACP bridge, or fails and prints the npm command to run
 codex login                   # sign in with ChatGPT
-agentproto serve              # the daemon; leave it running, then use a second terminal
+agentproto daemon install     # registers and starts the daemon; safe to repeat when it already runs
+agentproto doctor             # checks the daemon, the agent and the sign-in
 
 npx create-agentproto-app my-app && cd my-app
 npm install --prefix ui       # or `pnpm install` when you have pnpm

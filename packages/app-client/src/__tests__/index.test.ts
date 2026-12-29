@@ -45,6 +45,56 @@ describe("host mode", () => {
     expect(result).toEqual({ a: 1 })
   })
 
+  it("opens the envelope the daemon's app tool route puts around a tool's own result", async () => {
+    const inner = { content: [{ type: "text", text: '{"appRunId":"run_1"}' }] }
+    stubHost({
+      callTool: () => Promise.resolve({ content: [{ type: "text", text: JSON.stringify(inner) }] }),
+    })
+    const conn = await connectMcpApp()
+    expect(await conn.callTool<{ appRunId: string }>("app_run")).toEqual({ appRunId: "run_1" })
+  })
+
+  it("rejects when the inner envelope is the error", async () => {
+    const inner = { isError: true, content: [{ type: "text", text: "no such app" }] }
+    stubHost({
+      callTool: () => Promise.resolve({ content: [{ type: "text", text: JSON.stringify(inner) }] }),
+    })
+    const conn = await connectMcpApp()
+    await expect(conn.callTool("app_run")).rejects.toMatchObject({ name: "McpToolError" })
+  })
+
+  it("leaves data that merely has a content field alone", async () => {
+    const data = { content: [{ kind: "note" }], count: 1 }
+    stubHost({
+      callTool: () => Promise.resolve({ content: [{ type: "text", text: JSON.stringify(data) }] }),
+    })
+    const conn = await connectMcpApp()
+    expect(await conn.callTool("get-note")).toEqual(data)
+  })
+
+  // Existing apps open the envelopes themselves. Two forms are in use: a loop
+  // that opens while the value is a text envelope, and a one-shot "open it only
+  // if it still is one". Both must give the same data whether `callTool` hands
+  // them the data (now) or one more envelope (before), on a host that adds one
+  // wrap (panel, `app serve`) or two (the daemon-served page).
+  it("keeps apps that open envelopes themselves working", async () => {
+    const data = { appRunId: "run_1" }
+    const wrap = (value: unknown) => ({ content: [{ type: "text", text: JSON.stringify(value) }] })
+    const loop = (value: unknown): unknown => {
+      let cur = value
+      while (isRecordWithText(cur)) cur = JSON.parse(cur.content[0]!.text)
+      return cur
+    }
+    const once = (value: unknown): unknown => (isRecordWithText(value) ? JSON.parse(value.content[0]!.text) : value)
+    for (const host of [wrap(data), wrap(wrap(data))]) {
+      stubHost({ callTool: () => Promise.resolve(host) })
+      const conn = await connectMcpApp()
+      const got = await conn.callTool("app_run")
+      expect(loop(got)).toEqual(data)
+      expect(once(got)).toEqual(data)
+    }
+  })
+
   it("falls back to the raw text when the text content isn't JSON", async () => {
     stubHost({
       callTool: () => Promise.resolve({ content: [{ type: "text", text: "plain text" }] }),
@@ -519,3 +569,8 @@ describe("parseToolResult", () => {
     )
   })
 })
+
+function isRecordWithText(value: unknown): value is { content: { text: string }[] } {
+  const content = (value as { content?: unknown } | null)?.content
+  return Array.isArray(content) && typeof (content[0] as { text?: unknown } | undefined)?.text === "string"
+}

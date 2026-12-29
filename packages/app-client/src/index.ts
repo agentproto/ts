@@ -211,8 +211,11 @@ export interface ConnectOptions {
 export interface McpConnection {
   readonly mode: McpConnectionMode
   /** Typed unwrap of an MCP call: envelope.isError → reject McpToolError;
-   *  structuredContent → returned; else first text content JSON.parse'd
-   *  when parseable, else the raw text; no content → undefined-ish record.
+   *  structuredContent → returned (it wins over `content`); else first text
+   *  content JSON.parse'd when parseable, else the raw text. When that parsed
+   *  value is itself a text envelope (the daemon's app tool route wraps a
+   *  daemon tool's result a second time) it is opened the same way, down to
+   *  the data, and an inner `isError` rejects too; no content → undefined-ish record.
    *  Caller supplies the expected shape via the type parameter and a
    *  runtime narrowing is NOT performed (documented). */
   callTool<TResult>(name: string, args?: Record<string, unknown>): Promise<TResult>
@@ -250,7 +253,8 @@ const DEFAULT_BRIDGE_ROUTE = "/__agentproto/tool-call"
 /**
  * Unwrap a raw MCP `tools/call` result (shape: {@link McpToolResultEnvelope})
  * per the frozen rule: `isError` rejects, `structuredContent` wins over
- * `content`, a single text content block is JSON-parsed when possible, and
+ * `content`, a single text content block is JSON-parsed when possible (and
+ * opened again while the parsed value is itself a text envelope), and
  * an empty/missing content list resolves to `{}`. The generic cast at the
  * end is intentional and documented on `McpConnection.callTool` — the caller
  * asserts the shape, this function does not verify it at runtime.
@@ -289,11 +293,25 @@ function unwrapEnvelope<TResult>(
       // payload, never data.
       const marker = parseTruncatedMarker(parsed)
       if (marker) throw new McpResultTruncatedError(toolName, mode, marker)
+      // The daemon's app tool route wraps a daemon tool's own MCP result a
+      // second time (`textResult(result)`), so the text of a page's answer is
+      // itself an envelope: open it too. Only a text block counts as an
+      // envelope, so data that merely has a `content` field is left alone.
+      if (isTextEnvelope(parsed)) return unwrapEnvelope<TResult>(parsed, toolName, mode)
       return parsed as TResult
     }
   }
 
   return {} as TResult
+}
+
+/** An MCP tool result: `content` is a list whose first block is a text block. */
+function isTextEnvelope(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false
+  const content = (value as Record<string, unknown>).content
+  if (!Array.isArray(content) || content.length === 0) return false
+  const first = content[0] as Record<string, unknown> | undefined
+  return typeof first === "object" && first !== null && first.type === "text" && typeof first.text === "string"
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

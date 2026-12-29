@@ -11,8 +11,10 @@ interface RunStatus {
   sessions?: { activity?: { state?: string } }[]
 }
 
-interface AgentOutput {
-  lines?: string[]
+// `session_recap` carries the agent's final answer apart from the prompts it
+// was given and the session's log, so the page shows the answer alone.
+interface SessionRecap {
+  lastOutputText?: string
 }
 
 export function DashboardRoute() {
@@ -33,9 +35,9 @@ export function DashboardRoute() {
     { enabled: started?.appRunId !== undefined && !finished, refetchInterval: finished ? undefined : 2000 },
   )
   const state = runStatus.data?.sessions?.[0]?.activity?.state
-  const reply = useMcpTool<AgentOutput>(
-    "agent_output",
-    { sessionId, lastN: 200, clean: true },
+  const reply = useMcpTool<SessionRecap>(
+    "session_recap",
+    { id: sessionId, last: 1 },
     { enabled: sessionId !== undefined, refetchInterval: finished ? undefined : 2000 },
   )
   const refetchReply = reply.refetch
@@ -49,7 +51,7 @@ export function DashboardRoute() {
   useEffect(() => {
     if (started?.appRunId !== undefined) setFinished(false)
   }, [started?.appRunId])
-  const lines = reply.data?.lines ?? []
+  const answer = reply.data?.lastOutputText?.trim() ?? ""
 
   return (
     <section>
@@ -71,7 +73,7 @@ export function DashboardRoute() {
       {sessionId !== undefined && (
         <>
           <h3>Reply</h3>
-          <pre>{lines.length > 0 ? lines.join("\n") : "Waiting for the agent…"}</pre>
+          <pre>{answer !== "" ? answer : "Waiting for the agent…"}</pre>
         </>
       )}
     </section>

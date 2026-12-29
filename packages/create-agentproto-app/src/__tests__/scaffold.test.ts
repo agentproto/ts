@@ -149,7 +149,7 @@ describe("scaffoldApp", () => {
     expect(outcome.result.name).toBe("Widgets Console")
 
     const mocks = await readFile(join(target, "ui", "src", "standalone-tools.ts"), "utf8")
-    for (const tool of ["app_run", "agent_output", "app_status"]) expect(mocks).toContain(`${tool}:`)
+    for (const tool of ["app_run", "session_recap", "app_status"]) expect(mocks).toContain(`${tool}:`)
     const appMd = await readFile(join(target, ".agentproto", "APP.md"), "utf8")
     expect(appMd).toContain("id: '@acme/widgets'")
     expect(appMd).toContain("name: Widgets Console")
@@ -417,7 +417,10 @@ describe("the scaffolded app on a machine with only a ChatGPT or Claude login", 
     const dashboard = await readFile(join(target, "ui", "src", "routes", "dashboard.tsx"), "utf8")
     expect(dashboard).toContain('useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")')
     expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt })')
-    expect(dashboard).toContain('"agent_output"')
+    expect(dashboard).toContain('"session_recap"')
+    // The Reply area shows the final answer, not the session's raw log.
+    expect(dashboard).toContain("lastOutputText")
+    expect(dashboard).not.toContain("agent_output")
     // Polling stops once the run is over, after one last read of the reply.
     expect(dashboard).toContain("enabled: started?.appRunId !== undefined && !finished")
     expect(dashboard).toContain("refetchInterval: finished ? undefined : 2000")
@@ -427,7 +430,7 @@ describe("the scaffolded app on a machine with only a ChatGPT or Claude login", 
     expect(dashboard).not.toMatch(/app_status", \{ appId/)
     const appMd = await readFile(join(target, ".agentproto", "APP.md"), "utf8")
     expect(appMd).toMatch(/- app_run\n/)
-    expect(appMd).toMatch(/- agent_output\n/)
+    expect(appMd).toMatch(/- session_recap\n/)
   })
 
   it("react-ts lets pnpm run esbuild's install script", async () => {
