@@ -126,8 +126,8 @@ export async function runCreateApp(argv: readonly string[]): Promise<number> {
     "The agentproto command comes from the CLI: npm i -g @agentproto/cli\n" +
     (result.template === "react-ts"
       ? "The \"Ask the agent\" button runs the coding agent signed in on this machine (Codex or Claude Code), on its subscription:\n" +
-        "sign in with `codex login` or `claude`, and make sure the daemon runs: `agentproto daemon start` (nothing to do if the install script already\n" +
-        "started it), then `agentproto doctor` to check.\n"
+        "sign in with `codex login` or `claude`, and make sure the daemon runs:\n" +
+        "`agentproto daemon install` (registers and starts it; safe to repeat), then `agentproto doctor` to check.\n"
       : "")
   process.stdout.write(
     `agentproto: scaffolded ${result.name} (${result.id}) -> ${result.appDir}\n` +

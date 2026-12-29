@@ -809,9 +809,6 @@ async function callDaemonAppTool(
   verb: string,
   tool: string,
   args: Record<string, unknown>,
-  /** Extra line(s) to print after a successful answer, from the answer's text.
-   *  An install says where the app is served unless told otherwise. */
-  after?: (text: string) => string,
 ): Promise<number> {
   let text: string | undefined
   let isError = false
@@ -846,8 +843,8 @@ async function callDaemonAppTool(
   }
   process.stdout.write((text ?? "{}") + "\n")
   if (text !== undefined) {
-    const extra = after ?? (verb === "install" ? (t: string) => installedAddressLine(mcpUrl, t) : undefined)
-    if (extra !== undefined) process.stdout.write(extra(text))
+    // An install says where the app is served.
+    if (verb === "install") process.stdout.write(installedAddressLine(mcpUrl, text))
   }
   return 0
 }
