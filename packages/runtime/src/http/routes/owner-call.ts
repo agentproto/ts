@@ -86,6 +86,13 @@ function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { k
   return { kind: "failed", body: code === "approval_required" ? NEEDS_APPROVAL_BODY : FAILED_BODY }
 }
 
+/** The audit word for an imported call that did not run or failed: a fixed word, never the server's text. */
+function importedFailureReason(result: unknown): string {
+  const text = String((result as { content?: Array<{ text?: unknown }> }).content?.[0]?.text ?? "")
+  if (text.includes("nothing was sent")) return text.includes("cannot ask") ? "imported_guard_needs_approval" : "imported_guard_refused"
+  return text.includes("x-client-resolve") ? "imported_client_resolve_refused" : "imported_call_failed"
+}
+
 async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targetId: string } | { closed: string }> {
   const origin = call.appRegistry.getApp(call.appId)
   if (origin === undefined) return { closed: "app_unknown" }
@@ -158,6 +165,7 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
       return { kind: "answer", status: 504, body: { ok: false, error: "call_timeout" } }
     }
     const failure = stableFailure(result)
+    if (failure !== undefined && decision.runner === "imported") call.svc.audit({ ok: false, route: "call", appId: call.appId, telegramUserId: call.telegramUserId, tool: call.tool, reason: importedFailureReason(result) })
     if (cross) journalCrossAppCall({ originRouteApp: call.appId, targetApp: targetId, tool: decision.tool, result: failure !== undefined ? "error" : "ok" })
     if (failure?.kind === "changed") return { kind: "closed", reason: "runner_changed", tool: call.tool }
     if (failure !== undefined) return { kind: "answer", status: 200, body: failure.body }

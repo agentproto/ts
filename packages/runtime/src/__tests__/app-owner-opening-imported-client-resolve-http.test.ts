@@ -175,6 +175,7 @@ describe("owner opening: imported tools the operator agreed to", () => {
       const key = await openKey(base)
       const t = await (await call(base, key, "imported:media/upload", { id: f })).text()
       expect(t).not.toContain(Buffer.from("TOP-SECRET").toString("base64"))
+      expect(audit.some(e => e.route === "call" && !e.ok && e.tool === "imported:media/upload" && e.reason === "imported_client_resolve_refused")).toBe(true)
     })
   })
   it("near names, other paths, page-only, envelope tricks", async () => {

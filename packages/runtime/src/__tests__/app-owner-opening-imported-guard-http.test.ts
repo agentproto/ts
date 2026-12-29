@@ -185,6 +185,9 @@ describe("owner opening: imported tools the operator agreed to", () => {
       if (pending[0]) await engine.decideByChannel(pending[0].id, "approve", WEB_CLICK_CHANNEL, { ipAddress: "127.0.0.1", userAgent: "t", actorId: "owner" } as never).catch(() => undefined)
       const r = await Promise.race([p.then(outcome), wait(4000).then(() => "still waiting")])
       expect(pending.length).toBe(0)
+      expect(r).not.toBe("still waiting")
+      // The refusal is in the audit, with a fixed word.
+      expect(audit.some(e => e.route === "call" && !e.ok && e.tool === "imported:media/list" && e.reason === "imported_guard_needs_approval")).toBe(true)
     })
   }, 20000)
   const CASES: Array<[string, Record<string, unknown>, string]> = [
