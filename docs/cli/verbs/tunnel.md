@@ -3,7 +3,7 @@
 ```text
 agentproto tunnel create --port <n> [--provider <slug>] [--name <slug>]
                          [--label <text>] [--host <host>] [--autostart|--no-autostart]
-                         [--hostname <fqdn>] [--tunnel-id <id>]
+                         [--hostname <fqdn>] [--root <domain>] [--tunnel-id <id>]
                          [--credentials-file <path>] [--ttl <1h|24h|7d>]
                          [--public] [--json]
 agentproto tunnel list   [--active] [--json]
@@ -209,6 +209,16 @@ The descriptor's `url` is the link to share (the signed link for a private
 tunnel); `access` is `private` or `public`, and `expiresAt` is the link's
 expiry.
 
+When the daemon is local (loopback) and the provider's tunnel runs local
+`cloudflared` (the default `quick`, `cloudflare-quick`, `named`,
+`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`), `create`
+checks that `cloudflared` is on PATH before asking the daemon and prints the
+shared install instructions (exit `1`) when it is missing. Set
+`AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK=1` (or `true`) when the loopback URL is an
+SSH port-forward to a remote daemon. A daemon-side create error prints the
+daemon's `message` (with any code and the HTTP status) instead of the raw JSON
+body.
+
 ### `list`
 
 Lists tunnels known to the daemon via `GET /tunnels`.
@@ -285,6 +295,13 @@ for a `--public` tunnel (no guard) or a tunnel that is not active.
 ### `status <id-or-name>`
 
 Prints a detailed descriptor for one tunnel via `GET /tunnels/:id`.
+
+An autostart tunnel retrying a transient boot failure (429, 5xx, a network
+error; honouring `Retry-After`) shows a `retry` line naming the scheduled
+`retryAt` and `retryAttempt`; the descriptor keeps `status: "error"` until a
+retry succeeds, and `--json` carries the same fields. Permanent failures (other
+4xx, bad configuration) are not retried. Stop, delete, manual start or shutdown
+cancels a pending retry.
 
 | Flag | Default | Description |
 |------|---------|-------------|

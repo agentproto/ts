@@ -144,7 +144,11 @@ box that has been idle this long is reaped, and its box goes with it.
   `config.pausedRetentionMs` (default 7 days, `null` to keep paused boxes
   indefinitely, e2b's bounds of 1 hour to 100 years enforced at boot). A box
   resumed within that window still has its state; a forgotten one is deleted
-  by e2b instead of accumulating.
+  by e2b instead of accumulating. For durable retention instead of a paused
+  expiry, set `config.retain: true` (e2b): teardown and GC pause the box and it
+  is kept paused with no expiry (conflicts with `config.onTimeout: "kill"` or
+  `config.pausedRetentionMs`); `agentproto sandbox protect <sandboxId>` records
+  the same protection for an existing ledger entry.
 - **Never reaped** while busy, awaiting input or a permission decision, blocked
   on a command or sub-agent, running a background task, parent of a live child
   session, archived, or `keepAlive`.

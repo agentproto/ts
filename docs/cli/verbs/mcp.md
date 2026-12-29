@@ -165,8 +165,10 @@ The daemon refreshes tokens on its own and never starts an interactive flow:
 when credentials are missing or revoked it fails with
 `oauth login required … run: agentproto mcp login <alias>`.
 
-`logout` forgets the stored OAuth state (the keychain item) for the named
-import; the import entry itself is left in place.
+`logout` revokes the stored tokens at the server's `revocation_endpoint`
+(RFC 7009) when it publishes one, then forgets the stored OAuth state (the
+keychain item) for the named import even if the revocation fails or times out,
+printing which happened; the import entry itself is left in place.
 
 ```text
 Logged in: qonto (manual:cli:qonto) — import created

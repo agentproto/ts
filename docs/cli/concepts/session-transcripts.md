@@ -62,6 +62,7 @@ append to a prior session's file.
 | `plan` | `entries` (`{content, priority, status}[]`), `title?` | Structured plan/todo-list snapshot. |
 | `usage_update` | `size`, `used`, `cost?`, `tokensIn?`, `tokensOut?`, `cacheReadTokens?`, `cacheWriteTokens?`, `reasoningTokens?`, `model?`, `reportedSize?` | Context window usage and any cumulative token counts the adapter reported; the optional fields are present only when the adapter reported them. |
 | `usage_snapshot` | `model?`, `costUsd?`, `paidCostUsd?`, `tokensIn?`, `tokensOut?`, `cacheReadTokens?`, `cacheWriteTokens?`, `reasoningTokens?`, `outputIncludesReasoning?`, `textTokens?`, `genWallTokens?`, `genWallMs?`, `textWallTokens?`, `textWallMs?`, `reasoningWallTokens?`, `reasoningWallMs?`, `turns?`, `toolCalls?`, `durationMs?`, `contextSize?`, `contextUsed?`, `billing?`, `source` | Durable cumulative usage recap, written at turn-end, on exit and on reader usage polls (and mirrored synchronously into the usage journal with the same `ts` and `seq`). All counters are cumulative since the start of the session; an absent field means unreported, never zero. `source` is `adapter`, `computed`, `no-pricing` or `none`; `billing` is `subscription`, `api-key`, `free` or `unknown`. Does not carry attribution (profile, harness, workspace, parent): that rides on the descriptor and the journal. |
+| `usage_generation` | `id`, `startedAtMs?`, `finishedAtMs?`, `tokensOut?`, `reasoningTokens?`, `outputIncludesReasoning?`, `firstTextAtMs?`, `lastTextAtMs?`, `firstReasoningAtMs?`, `lastReasoningAtMs?` | One row per model generation, as the harness's own record describes it, written when an adapter reports generation usage. Rows are deduped by the native `id` (last row wins), and absent fields are omitted rather than zeroed. Read back to compute per-generation speeds. |
 | `mode-changed` | `modeId`, `previousModeId`, `cause`, `reason?` | AIP-45 mode switch. `cause` is `"caller"` (the host's own `setSessionMode` echo) or `"agent"` (the agent moved itself); `reason` is optional free text. Recorded in the transcript, relayed from sandbox sessions, exported, and shown as a `[mode]` output line. |
 | `turn-end` | `reason` | Marks the end of a turn. |
 | `notice` | `text` | A daemon-side system notice (for example an interrupted-turn banner), shown as a system message. |
@@ -77,10 +78,15 @@ same way the ring-buffer projector ignores kinds it doesn't switch on
 ### Pulling usage on demand: `session_usage`
 
 `usage_update` above is passive — it only shows up in the transcript when
-the adapter emits one. To pull a session's current cost/token usage on
-demand instead, call the `session_usage` MCP tool with a `sessionId`; it
-returns the same `{size, used, cost?}` shape live, without waiting for the
-next `usage_update` event.
+the adapter emits one. To pull a session's usage on demand instead, call the
+`session_usage` MCP tool with a `sessionId`: it returns the full usage
+projection (model, cost, token/cache/reasoning counts, context size/used,
+turns, tool calls, duration and timing counters, `source` and `billing`)
+together with the derived `speed` block — output, text and reasoning rates
+with their coverage — without waiting for the next `usage_update` event. A
+rate whose tokens or wall time were never measured is omitted, never `0`, and
+a session with no timing counters simply carries no `speed` block.
+`agentproto sessions speed <id>` prints the same numbers from the CLI.
 
 ### Text fidelity
 

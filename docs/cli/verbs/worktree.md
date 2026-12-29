@@ -127,6 +127,10 @@ nothing is touched without `--apply`.**
 
 Between plan and apply, each entry is re-checked: one that reclassified,
 became recently active, or vanished is aborted rather than acted on stale.
+Before a removal, machine-local files (`.env*`, `*.local.json`) that differ
+from the main checkout are backed up under
+`~/.agentproto/worktree-salvage/<repo>/local-files/`; if the backup fails the
+worktree is kept.
 
 ### `wait`
 

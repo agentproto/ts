@@ -41,22 +41,29 @@ missing `--window` / usage error.
 
 ```text
 7d · basis: local-estimate · sessions: 3
-TOTAL  $18.4210 · 1200000 in / 400000 out tok · 5000 unpriced tok
+TOTAL  $18.4210 · 1200000 in / 400000 out tok · 5000 unpriced tok · 45.6 out/s · 52.3 text/s (87% covered) · 12.4 reas/s (90% covered)
 
 by profile
-  claude-max  $18.4210 · 1200000 in / 400000 out tok · 0 unpriced tok
+  claude-max  $18.4210 · 1200000 in / 400000 out tok · 0 unpriced tok · 45.6 out/s · 52.3 text/s (87% covered) · 12.4 reas/s (90% covered)
 
 by model
-  claude-sonnet-4-5  $18.4210 · 1200000 in / 400000 out tok · 0 unpriced tok
+  claude-sonnet-4-5  $18.4210 · 1200000 in / 400000 out tok · 0 unpriced tok · 45.6 out/s · 52.3 text/s (87% covered) · 12.4 reas/s (90% covered)
   totally-unknown-zzz  $0.0000 · 0 in / 0 out tok · 5000 unpriced tok
 
 by harness
-  claude-code  $18.4210 · 1200000 in / 400000 out tok · 5000 unpriced tok
+  claude-code  $18.4210 · 1200000 in / 400000 out tok · 5000 unpriced tok · 45.6 out/s · 52.3 text/s (87% covered) · 12.4 reas/s (90% covered)
 
 by type
-  ci  $12.2800 · 800000 in / 260000 out tok · 5000 unpriced tok
-  local  $6.1410 · 400000 in / 140000 out tok · 0 unpriced tok
+  ci  $12.2800 · 800000 in / 260000 out tok · 5000 unpriced tok · 50.0 out/s · 58.0 text/s (86% covered) · 13.0 reas/s (90% covered)
+  local  $6.1410 · 400000 in / 140000 out tok · 0 unpriced tok · 36.7 out/s · 41.0 text/s (88% covered) · 10.5 reas/s (89% covered)
 ```
+
+When a bucket has timed sessions, `TOTAL` and every bucket line (by profile,
+model, harness and type) also carry the window's throughput: generation, text
+and reasoning rates, with the coverage behind the two timed ones. A rate the
+window could not measure reads `n.d.` (never `0`), and a bucket with no timing
+counters omits the segment entirely. The rates use the same projection as the
+per-session ones `sessions show` and `sessions speed` report.
 
 ## `import`
 
