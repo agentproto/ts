@@ -348,6 +348,7 @@ describe("browser tab history", () => {
       "browser_record_frame",
       "browser_record_start",
       "browser_get_dom",
+      "browser_list_instances",
     ]) {
       await hook({ alias: "bureau", toolName, args: { tabId: "tab_2", instance: "chrome-a" }, result: {}, context: ctx })
     }
@@ -405,5 +406,32 @@ describe("browser tab history", () => {
       context: ctx,
     })
     expect(history.list("sess_a").find(r => r.targetId === "tab_2")?.lastActionAt).toBe(9_000)
+  })
+
+  it("reads the reported target from a JSON text block with no structuredContent", async () => {
+    const history = createBrowserTabHistory({ persist: false })
+    const hook = withBrowserTabHistoryResultHook(history, call => call.result, {
+      resolveAlias: async () => "bureau",
+      now: () => 7_000,
+    })
+    history.observeOpenTabs(
+      "sess_a",
+      [
+        { targetId: "tab_1", instance: "chrome-a", openedAt: 1 },
+        { targetId: "tab_2", instance: "chrome-a", openedAt: 2 },
+      ],
+      1_000,
+    )
+    await hook({
+      alias: "bureau",
+      toolName: "browser_navigate",
+      args: {},
+      result: { content: [{ type: "text", text: JSON.stringify({ targetId: "tab_2" }) }] },
+      context: { callerSessionId: "sess_a" },
+    })
+    expect(history.list("sess_a").map(r => [r.targetId, r.lastActionAt])).toEqual([
+      ["tab_1", null],
+      ["tab_2", 7_000],
+    ])
   })
 })

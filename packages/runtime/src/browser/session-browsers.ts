@@ -386,6 +386,7 @@ export type BrowserTabResultHook = ProxyResultHook
  *  them would make every viewed tab look like the one the agent acted on. */
 const PASSIVE_BROWSER_TOOLS: ReadonlySet<string> = new Set([
   "browser_list_owned_tabs",
+  "browser_list_instances",
   "browser_live_view",
   "browser_live_stop",
   "browser_screenshot",
@@ -470,8 +471,7 @@ function actedTabOf(
   result: unknown,
 ): string | undefined {
   if (typeof args.tabId === "string" && args.tabId !== "") return args.tabId
-  const reported = (result as { structuredContent?: { targetId?: unknown; tabId?: unknown } } | null)
-    ?.structuredContent
+  const reported = payloadOf(result) as { targetId?: unknown; tabId?: unknown } | null | undefined
   for (const id of [reported?.targetId, reported?.tabId]) {
     if (typeof id === "string" && id !== "") return id
   }
