@@ -230,6 +230,27 @@ describe("createSandboxAgentSessionHost", () => {
     expect(host.sandboxId).toBe("sbx_reuse")
   })
 
+  it("forwards reattach: true to provider.connect", async () => {
+    const connect = vi.fn(async (sandboxId: string) => ({
+      mcpUrl: "https://sandbox-123.e2b.dev/mcp",
+      sandboxId,
+      stop: vi.fn(async () => {}),
+    }))
+    const provider = fakeProvider({ connect })
+    await createSandboxAgentSessionHost({
+      provider,
+      spec,
+      sandboxId: "sbx_reuse",
+      secrets: { slugs: [] },
+      reattach: true,
+    })
+    expect(connect).toHaveBeenCalledWith(
+      "sbx_reuse",
+      spec,
+      expect.objectContaining({ reattach: true }),
+    )
+  })
+
   it("throws a clear error when reuse is requested against a provider with no connect()", async () => {
     process.env[FAKE_SLUG] = "or-key-123"
     const provider = fakeProvider()

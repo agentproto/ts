@@ -27,7 +27,7 @@ import {
  *  a handle without a `probe` at all. */
 export interface SandboxReconcileProviderHandle {
   provider: {
-    probe?(sandboxId: string): Promise<{ alive: boolean; state?: string }>
+    probe?(sandboxId: string): Promise<{ alive: boolean; state?: string; autoResume?: boolean }>
   }
 }
 
@@ -42,7 +42,7 @@ export interface SandboxReconcileDeps {
    *  sandboxes.json` on disk. */
   readLedger?: (path?: string) => SandboxLedgerEntry[]
   /** Defaults to `recordSandboxLiveness` — same injectability reasoning. */
-  recordLiveness?: (sandboxId: string, alive: boolean, path?: string) => void
+  recordLiveness?: (sandboxId: string, alive: boolean, path?: string, autoResume?: boolean) => void
   ledgerPath?: string
 }
 
@@ -112,7 +112,7 @@ export async function reconcileSandboxLedger(
     }
     try {
       const probe = await handle.provider.probe(entry.sandboxId)
-      recordLiveness(entry.sandboxId, probe.alive, deps.ledgerPath)
+      recordLiveness(entry.sandboxId, probe.alive, deps.ledgerPath, probe.autoResume)
       rows.push({
         sandboxId: entry.sandboxId,
         provider: entry.provider,

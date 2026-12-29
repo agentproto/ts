@@ -20,6 +20,7 @@ function fakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {
     sandboxId: "sbx_abc",
     getHost: vi.fn((port: number) => `sbx-abc-${port}.e2b.dev`),
     commands: { run: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })) },
+    files: { read: vi.fn(async () => "test-daemon-token"), write: vi.fn(async () => ({})) },
     kill: vi.fn(async () => true),
     ...overrides,
   }
@@ -39,6 +40,16 @@ const runCalls = (sandbox: { commands: { run: ReturnType<typeof vi.fn> } }) =>
   sandbox.commands.run.mock.calls
 
 const commandOf = (call: unknown[]) => String(call[0])
+
+const okFetch = async (url: unknown, init?: RequestInit) => {
+  if (String(url).includes("/sessions")) {
+    const headers = init?.headers as Record<string, string> | undefined
+    return headers?.Authorization
+      ? { ok: true, status: 200 }
+      : { ok: false, status: 401 }
+  }
+  return { ok: true, status: 200 }
+}
 
 describe("buildEnvForBox", () => {
   it.each([
@@ -110,7 +121,7 @@ describe("config.buildEnv on boot", () => {
   ) => {
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused")) // initial probe: not up
-    fetchMock.mockResolvedValue({ ok: true }) // post-start probe: healthy
+    fetchMock.mockImplementation(okFetch) // post-start probe: healthy
     const spec: SandboxSpec = { provider: "e2b", config: { healthProbeTimeoutMs: 0, ...config } }
     const booted = await e2bSandboxProvider.boot(spec, { env })
     const run = sandbox.commands.run as ReturnType<typeof vi.fn>

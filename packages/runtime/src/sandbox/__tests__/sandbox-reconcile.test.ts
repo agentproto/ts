@@ -46,7 +46,7 @@ describe("reconcileSandboxLedger", () => {
       recordLiveness,
     })
     expect(probe).toHaveBeenCalledWith("bx_abc123")
-    expect(recordLiveness).toHaveBeenCalledWith("bx_abc123", false, undefined)
+    expect(recordLiveness).toHaveBeenCalledWith("bx_abc123", false, undefined, undefined)
     expect(result).toEqual({
       checked: 1,
       alive: 0,
@@ -66,9 +66,21 @@ describe("reconcileSandboxLedger", () => {
       readLedger: () => entries,
       recordLiveness,
     })
-    expect(recordLiveness).toHaveBeenCalledWith("bx_abc123", true, undefined)
+    expect(recordLiveness).toHaveBeenCalledWith("bx_abc123", true, undefined, undefined)
     expect(result.alive).toBe(1)
     expect(result.gone).toBe(0)
+  })
+
+  it("forwards the probe's autoResume setting to the ledger recorder", async () => {
+    const entries = [entry({ state: "paused" })]
+    const recordLiveness = vi.fn()
+    const probe = vi.fn(async () => ({ alive: true, state: "paused", autoResume: true }))
+    await reconcileSandboxLedger({
+      resolveProvider: async () => ({ provider: { probe } }),
+      readLedger: () => entries,
+      recordLiveness,
+    })
+    expect(recordLiveness).toHaveBeenCalledWith("bx_abc123", true, undefined, true)
   })
 
   it("never deletes a row and never calls stop/pause/connect — the provider handle it needs is probe-only", async () => {

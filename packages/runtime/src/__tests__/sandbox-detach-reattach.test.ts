@@ -790,7 +790,9 @@ describe("runSandboxReattachPass", () => {
 
     const summary = await runSandboxReattachPass({ registry, resolveSandboxProvider: resolver })
 
-    expect(providerMock.create).toHaveBeenCalledWith(expect.objectContaining({ sandboxId: "sbx_1" }))
+    expect(providerMock.create).toHaveBeenCalledWith(
+      expect.objectContaining({ sandboxId: "sbx_1", reattach: true }),
+    )
     expect(summary).toEqual({ candidates: 1, reattached: 1, gone: 0, ended: 0, failed: 0, unserved: 0 })
     expect(registry.get("s1")).toMatchObject({ id: "s1", status: "running" })
     expect(registry.get("s1")?.hostDetached).toBeUndefined()

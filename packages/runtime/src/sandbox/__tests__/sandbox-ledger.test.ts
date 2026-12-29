@@ -292,16 +292,21 @@ describe("sandbox liveness fields", () => {
     recordSandboxBoot({ sandboxId: "bx_p", provider: "e2b", state: "booted", path })
     recordSandboxState("bx_p", "paused", path)
 
-    recordSandboxLiveness("bx_p", true, path)
+    recordSandboxLiveness("bx_p", true, path, true)
     const alive = readSandboxLedger(path)[0]
     expect(alive?.state).toBe("paused")
     expect(alive?.sandboxAlive).toBe(true)
+    expect(alive?.sandboxAutoResume).toBe(true)
     expect(typeof alive?.sandboxCheckedAt).toBe("string")
 
+    recordSandboxLiveness("bx_p", true, path, undefined)
+    expect(readSandboxLedger(path)[0]?.sandboxAutoResume).toBeUndefined()
+    recordSandboxLiveness("bx_p", true, path, true)
     recordSandboxLiveness("bx_p", false, path)
     const dead = readSandboxLedger(path)[0]
     expect(dead?.state).toBe("gone")
     expect(dead?.sandboxAlive).toBe(false)
+    expect(dead?.sandboxAutoResume).toBeUndefined()
     expect(typeof dead?.sandboxCheckedAt).toBe("string")
   })
 

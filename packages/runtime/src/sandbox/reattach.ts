@@ -262,6 +262,8 @@ export async function runSandboxReattachPass(opts: {
         isSandboxRetained,
         onRetainedSandboxReleased: releaseSandboxRetention,
         secrets: { slugs: [], resolver: resolveSandboxSecretFromBroker },
+        reattach: true,
+        log: text => registry.recordNotice?.(desc.id, text),
       })
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err)

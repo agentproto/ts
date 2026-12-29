@@ -32,6 +32,12 @@ export interface SandboxProviderCapabilities {
   exec?: boolean
   /** Hard cap on `limits.timeout_ms`, when the provider enforces one. */
   maxTimeoutMs?: number
+  /** Provider honours `config.autoResume` (E2B traffic-triggered resume) and
+   *  reports the sandbox's real setting from `probe()`. */
+  autoResume?: boolean
+  /** Provider honours `config.network.exposeLocalhostPorts` (closing
+   *  loopback-bound services to the public edge). */
+  exposeLocalhostPorts?: boolean
   /**
    * Descriptive metadata only — no runtime behaviour reads this yet.
    * Marks a provider whose booted box is ADVERTISED as shareable by several

@@ -144,6 +144,26 @@ Loopback bind is enough inside the VM — e2b's edge handles forwarding. See
 `SandboxPortExposureUnsupportedError` in `@agentproto/sandbox` for the error
 thrown when calling `exposePort()` on a provider that does not support exposure.
 
+By default E2B also exposes services bound to loopback on the public edge.
+Set `config.network.exposeLocalhostPorts: false` to close those loopback-only
+services to the public URLs (needs a template with envd 0.12.0 or newer);
+services listening on `0.0.0.0` stay reachable either way. The daemon started
+by this provider listens on `0.0.0.0` with a generated bearer token written to
+`/home/user/.agentproto/config.json` (`daemon.authToken`) and
+`/home/user/.agentproto/daemon-auth-token` (both mode 0600, outside any git
+workspace; the token is never in argv) and returned as `BootedSandbox.token`.
+An already-running daemon is checked: a token read error, a mismatched token
+or an unproven gate (5xx/timeout) leaves it untouched and fails clearly; a
+missing token or an open auth gate (2xx without token) replaces it with a gated
+one outside reattach. A stored token is reused when a daemon is restarted, and
+`BootedSandbox.token` is always the verified daemon token. `connectForExec` (one-shot `sandbox exec`) opens
+the box with the full connect timeout (`timeoutMs`), without probing or
+restarting the daemon, and its `stop()` never tears the box down. During the
+boot-time reattach pass (`reattach: true`) a missing token or an open auth gate
+leaves the running daemon untouched with a warning so its sessions survive.
+The auth gate is only considered open on a 2xx response (a 5xx or missing
+response is unknown and kills nothing).
+
 ## Paused retention
 
 A box is created with `lifecycle.onTimeout: "pause"`, so a box that outlives
@@ -225,3 +245,10 @@ option to use E2B's default, or set it to `false` to opt out explicitly.
 Reconnecting to an existing sandbox does not change its lifecycle settings.
 Ordinary requests to publicly accessible sandbox ports can resume the
 sandbox before the application checks the request.
+
+### Network options and daemon authentication
+
+Set `config.network.exposeLocalhostPorts: false` to keep loopback-only
+services off the public E2B edge. `probe()` reports the sandbox's real
+`lifecycle.autoResume` value, and `sandbox list --reconcile` stamps it on the
+ledger row as `sandboxAutoResume`.

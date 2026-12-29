@@ -42,9 +42,20 @@ function fakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {
     sandboxId: "sbx_abc",
     getHost: vi.fn((port: number) => `sbx-abc-${port}.e2b.dev`),
     commands: { run: vi.fn(async () => ({})) },
+    files: { read: vi.fn(async () => "test-daemon-token"), write: vi.fn(async () => ({})) },
     kill: vi.fn(async () => true),
     ...overrides,
   }
+}
+
+const okFetch = async (url: unknown, init?: RequestInit) => {
+  if (String(url).includes("/sessions")) {
+    const headers = init?.headers as Record<string, string> | undefined
+    return headers?.Authorization
+      ? { ok: true, status: 200 }
+      : { ok: false, status: 401 }
+  }
+  return { ok: true, status: 200 }
 }
 
 describe("e2bSandboxProvider.boot", () => {
@@ -65,7 +76,7 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused")) // initial probe: not up
-    fetchMock.mockResolvedValue({ ok: true }) // post-start probe: healthy
+    fetchMock.mockImplementation(okFetch) // post-start probe: healthy
 
     const { e2bSandboxProvider, DEFAULT_TEMPLATE } = await import("../provider.js")
     // healthProbeTimeoutMs: 0 forces exactly one initial-probe attempt (deterministic —
@@ -106,7 +117,7 @@ describe("e2bSandboxProvider.boot", () => {
       }),
     )
     expect(sandbox.commands.run).toHaveBeenCalledWith(
-      expect.stringContaining("--allow-origin https://sbx-abc-18790.e2b.dev"),
+      expect.stringContaining("--allow-origin 'https://sbx-abc-18790.e2b.dev'"),
       expect.anything(),
     )
     expect(booted.mcpUrl).toBe("https://sbx-abc-18790.e2b.dev/mcp")
@@ -193,7 +204,7 @@ describe("e2bSandboxProvider.boot", () => {
   describe("lifecycle.onTimeout", () => {
     const bootWith = async (bootSpec: SandboxSpec) => {
       sandboxCreateMock.mockResolvedValue(fakeSandbox())
-      fetchMock.mockResolvedValue({ ok: true }) // daemon already healthy
+      fetchMock.mockImplementation(okFetch) // daemon already healthy
       const { e2bSandboxProvider, DEFAULT_PAUSED_RETENTION_MS } = await import("../provider.js")
       await e2bSandboxProvider.boot(bootSpec, { env: {} })
       return { opts: sandboxCreateMock.mock.calls[0]?.[1] as Record<string, unknown>, DEFAULT_PAUSED_RETENTION_MS }
@@ -248,10 +259,144 @@ describe("e2bSandboxProvider.boot", () => {
     })
   })
 
+  describe("network and daemon auth", () => {
+    it("forwards config.network.exposeLocalhostPorts to Sandbox.create and rejects a non-boolean", async () => {
+      sandboxCreateMock.mockResolvedValue(fakeSandbox())
+      fetchMock.mockImplementation(okFetch)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await e2bSandboxProvider.boot(
+        { provider: "e2b", config: { network: { exposeLocalhostPorts: false } } },
+        { env: {} },
+      )
+      expect(sandboxCreateMock.mock.calls[0]?.[1]).toMatchObject({
+        network: { exposeLocalhostPorts: false },
+      })
+      await expect(
+        e2bSandboxProvider.boot(
+          { provider: "e2b", config: { network: { exposeLocalhostPorts: "no" } } },
+          { env: {} },
+        ),
+      ).rejects.toThrow(/exposeLocalhostPorts/)
+    })
+
+    it("starts the daemon with a generated auth token, writes it 0600 and returns it", async () => {
+      const sandbox = fakeSandbox({
+        files: {
+          read: vi.fn(async () => {
+            throw Object.assign(new Error("not found"), { name: "FileNotFoundError" })
+          }),
+          write: vi.fn(async () => ({})),
+        },
+      })
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+      fetchMock.mockImplementation(okFetch)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const booted = await e2bSandboxProvider.boot(
+        { provider: "e2b", config: { healthProbeTimeoutMs: 0 } },
+        { env: {} },
+      )
+      expect(booted.token).toMatch(/^[0-9a-f]{64}$/)
+      const calls = sandbox.commands.run.mock.calls as unknown as Array<
+        [string, { envs?: Record<string, string> }?]
+      >
+      const tokenCall = calls.find(c =>
+        c[0].includes("AGENTPROTO_DAEMON_AUTH_TOKEN"),
+      )
+      expect(tokenCall?.[0]).toContain("umask 077")
+      expect(tokenCall?.[0]).toContain("AGENTPROTO_DAEMON_AUTH_TOKEN")
+      expect(tokenCall?.[0]).not.toContain(booted.token)
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_AUTH_TOKEN).toBe(booted.token)
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_CONFIG).toBe(
+        "/home/user/.agentproto/config.json",
+      )
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_TOKEN_FILE).toBe(
+        "/home/user/.agentproto/daemon-auth-token",
+      )
+      expect(tokenCall?.[0]).toContain("chmodSync(p,0o600)")
+      expect(tokenCall?.[0]).toContain("process.exit(3)")
+      const serveCall = calls.find(c => c[0].includes("agentproto serve"))
+      expect(serveCall?.[0]).not.toContain("--auth-token")
+      expect(String(serveCall?.[0])).not.toContain(booted.token)
+    })
+
+    it("reuses the stored token when the daemon is already up, without restarting it", async () => {
+      const sandbox = fakeSandbox()
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockImplementation(okFetch)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const booted = await e2bSandboxProvider.boot({ provider: "e2b", config: {} }, { env: {} })
+      expect(booted.token).toBe("test-daemon-token")
+      expect(sandbox.commands.run).not.toHaveBeenCalledWith(
+        expect.stringContaining("agentproto serve"),
+        expect.anything(),
+      )
+    })
+
+    it("replaces an ungated already-running daemon with an auth-gated one", async () => {
+      const sandbox = fakeSandbox({
+        files: { read: vi.fn(async () => ""), write: vi.fn(async () => ({})) },
+      })
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockImplementation(okFetch)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const booted = await e2bSandboxProvider.boot({ provider: "e2b", config: {} }, { env: {} })
+      expect(sandbox.commands.run).toHaveBeenCalledWith(
+        expect.stringContaining("pkill -f '[a]gentproto serve'"),
+        expect.anything(),
+      )
+      const calls = sandbox.commands.run.mock.calls as unknown as Array<
+        [string, { envs?: Record<string, string> }?]
+      >
+      const tokenCall = calls.find(c => c[0].includes("AGENTPROTO_DAEMON_AUTH_TOKEN"))
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_AUTH_TOKEN).toBe(booted.token)
+      expect(tokenCall?.[0]).not.toContain(booted.token)
+      expect(booted.token).toMatch(/^[0-9a-f]{64}$/)
+    })
+  })
+
+    it("reuses a stored token when the daemon must be restarted", async () => {
+      const sandbox = fakeSandbox({
+        files: { read: vi.fn(async () => "stored-token"), write: vi.fn(async () => ({})) },
+      })
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+      fetchMock.mockImplementation(okFetch)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      const booted = await e2bSandboxProvider.boot(
+        { provider: "e2b", config: { healthProbeTimeoutMs: 0 } },
+        { env: {} },
+      )
+      expect(booted.token).toBe("stored-token")
+      const calls = sandbox.commands.run.mock.calls as unknown as Array<
+        [string, { envs?: Record<string, string> }?]
+      >
+      const tokenCall = calls.find(c => c[0].includes("AGENTPROTO_DAEMON_AUTH_TOKEN"))
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_AUTH_TOKEN).toBe("stored-token")
+    })
+
+    it("shell-quotes the workspace in the daemon start command", async () => {
+      const sandbox = fakeSandbox()
+      sandboxCreateMock.mockResolvedValue(sandbox)
+      fetchMock.mockRejectedValueOnce(new Error("connect refused"))
+      fetchMock.mockImplementation(okFetch)
+      const { e2bSandboxProvider } = await import("../provider.js")
+      await e2bSandboxProvider.boot(
+        {
+          provider: "e2b",
+          config: { workspace: "/work/my space'q", healthProbeTimeoutMs: 0 },
+        },
+        { env: {} },
+      )
+      const calls = sandbox.commands.run.mock.calls as unknown as Array<[string, unknown]>
+      const serve = calls.find(c => c[0].includes("agentproto serve"))
+      expect(serve?.[0]).toContain(`--workspace '/work/my space'\\''q'`)
+    })
+
   describe("paused retention", () => {
     const bootWith = async (config: Record<string, unknown>) => {
       sandboxCreateMock.mockResolvedValue(fakeSandbox())
-      fetchMock.mockResolvedValue({ ok: true }) // daemon already healthy
+      fetchMock.mockImplementation(okFetch) // daemon already healthy
       const { e2bSandboxProvider } = await import("../provider.js")
       await e2bSandboxProvider.boot({ provider: "e2b", config }, { env: {} })
       return sandboxCreateMock.mock.calls[0]?.[1] as { lifecycle?: Record<string, unknown> }
@@ -329,7 +474,7 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -354,7 +499,7 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -373,7 +518,7 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -396,7 +541,7 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -415,7 +560,7 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider, resolveUpdateCli, TEMPLATES } = await import("../provider.js")
     // the committed stable record is PROVEN against a real bake; read the
@@ -472,7 +617,7 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -499,7 +644,7 @@ describe("e2bSandboxProvider.boot", () => {
     })
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -552,11 +697,11 @@ describe("e2bSandboxProvider.boot", () => {
       const write = vi.fn(async (path: string, _data: ArrayBuffer) => (order.push(`write:${path}`), {}))
       const sandbox = fakeSandbox({
         commands: { run: vi.fn(async (cmd: string) => (order.push(`run:${cmd}`), {})) },
-        files: { write },
+        files: { write, read: vi.fn(async () => "test-daemon-token") },
       })
       sandboxCreateMock.mockResolvedValue(sandbox)
       fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-      fetchMock.mockResolvedValue({ ok: true })
+      fetchMock.mockImplementation(okFetch)
       const { e2bSandboxProvider } = await import("../provider.js")
       await e2bSandboxProvider.boot(
         {
@@ -621,7 +766,7 @@ describe("e2bSandboxProvider.boot", () => {
     const calls: string[] = []
     const sandbox = fakeSandbox({ commands: { run: vi.fn(async (cmd: string) => (calls.push(cmd), {})) } })
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true }) // a daemon would answer the probe (autostart)
+    fetchMock.mockImplementation(okFetch) // a daemon would answer the probe (autostart)
     const { e2bSandboxProvider } = await import("../provider.js")
     await e2bSandboxProvider.boot(
       { provider: "e2b", config: { restartDaemon: true, updateCliOnBoot: false, swapMb: 0, setupCommands: ["install-pr-cli"] } },
@@ -662,23 +807,23 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = { provider: "e2b", config: { healthProbeTimeoutMs: 0, swapMb: 0 } }
     await e2bSandboxProvider.boot(bootSpec, { env: {} })
 
     // proven stable bake + no cliVersion → install skipped; the box gets its
-    // profile.d build-env file and the daemon serve command runs (no stray
-    // provision commands)
-    expect(sandbox.commands.run).toHaveBeenCalledTimes(2)
+    // profile.d build-env file, writes the daemon auth token and runs the
+    // daemon serve command (no stray provision commands)
+    expect(sandbox.commands.run).toHaveBeenCalledTimes(3)
   })
 
   it("enables swap on a fresh boot, before the daemon starts, unless swapMb is 0", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider, buildSwapCommand, DEFAULT_SWAP_MB } = await import("../provider.js")
     await e2bSandboxProvider.boot({ provider: "e2b", config: { healthProbeTimeoutMs: 0 } }, { env: {} })
@@ -700,7 +845,7 @@ describe("e2bSandboxProvider.boot", () => {
     })
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     await expect(
@@ -712,7 +857,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("defaults the sandbox LIFETIME to 45min — never e2b's 5-minute default (mid-turn reaper)", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider, DEFAULT_TEMPLATE } = await import("../provider.js")
     await e2bSandboxProvider.boot(spec, { env: {} })
@@ -726,7 +871,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("config.timeoutMs still overrides the lifetime default", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     await e2bSandboxProvider.boot(
@@ -743,7 +888,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("stamps tenantId / owner / label metadata on the box from the spawn context", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     await e2bSandboxProvider.boot(
@@ -768,7 +913,7 @@ describe("e2bSandboxProvider.boot", () => {
     vi.stubEnv("AGENTPROTO_SESSION_ID", "")
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     await e2bSandboxProvider.boot(spec, { env: {} })
@@ -781,7 +926,7 @@ describe("e2bSandboxProvider.boot", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused"))
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -803,7 +948,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("skips starting the daemon when the health probe already succeeds (autostart case)", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     await e2bSandboxProvider.boot({ ...spec, config: { ...spec.config, swapMb: 0 } }, { env: {} })
@@ -824,7 +969,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("still runs config.setupCommands when the daemon was already autostarted — the hook install must not be skipped", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true }) // health probe succeeds immediately: autostart case
+    fetchMock.mockImplementation(okFetch) // health probe succeeds immediately: autostart case
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -854,7 +999,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("uses config.template/port/workspace overrides from the spec", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const customSpec: SandboxSpec = {
@@ -966,7 +1111,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("stop() kills the sandbox", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot(spec, { env: {} })
@@ -977,7 +1122,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("expose(port) returns https://<getHost(port)> for any port", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot(spec, { env: {} })
@@ -989,7 +1134,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("spec.extraPorts are resolved at boot into booted.ports", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const bootSpec: SandboxSpec = {
@@ -1009,7 +1154,7 @@ describe("e2bSandboxProvider.boot", () => {
   it("booted.ports is absent when extraPorts is not declared", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot(spec, { env: {} })
@@ -1059,7 +1204,7 @@ describe("booted.exec", () => {
     sandboxCreateMock.mockReset()
     fetchMock = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
-    fetchMock.mockResolvedValue({ ok: true }) // daemon already healthy on boot
+    fetchMock.mockImplementation(okFetch) // daemon already healthy on boot
   })
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -1198,7 +1343,7 @@ describe("booted.readFile", () => {
 describe("booted.writeFile", () => {
   beforeEach(() => {
     sandboxCreateMock.mockReset()
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }))
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(okFetch))
   })
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -1206,7 +1351,11 @@ describe("booted.writeFile", () => {
 
   it("writes the bytes into the box through files.write", async () => {
     const write = vi.fn(async () => ({}))
-    sandboxCreateMock.mockResolvedValue(fakeSandbox({ files: { write } }))
+    sandboxCreateMock.mockResolvedValue(
+      fakeSandbox({
+        files: { write, read: vi.fn(async () => "test-daemon-token") },
+      }),
+    )
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot({ provider: "e2b", config: {} }, { env: {} })

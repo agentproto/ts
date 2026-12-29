@@ -35,12 +35,23 @@ function fakeSandbox(overrides: Partial<Record<string, unknown>> = {}) {
     sandboxId: "sbx_abc",
     getHost: vi.fn((port: number) => `sbx-abc-${port}.e2b.dev`),
     commands: { run: vi.fn(async () => ({})) },
+    files: { read: vi.fn(async () => "test-daemon-token"), write: vi.fn(async () => ({})) },
     kill: vi.fn(async () => true),
     pause: vi.fn(async () => true),
     setTimeout: vi.fn(async () => {}),
     setPausedRetention: vi.fn(async () => {}),
     ...overrides,
   }
+}
+
+const okFetch = async (url: unknown, init?: RequestInit) => {
+  if (String(url).includes("/sessions")) {
+    const headers = init?.headers as Record<string, string> | undefined
+    return headers?.Authorization
+      ? { ok: true, status: 200 }
+      : { ok: false, status: 401 }
+  }
+  return { ok: true, status: 200 }
 }
 
 describe("e2bSandboxProvider.connect", () => {
@@ -62,7 +73,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("resumes via Sandbox.connect (not create) and returns the mcp url when the daemon is already healthy", async () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
@@ -83,7 +94,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("does not re-set the paused retention on a resumed box", async () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const retentionSpec: SandboxSpec = {
@@ -103,7 +114,7 @@ describe("e2bSandboxProvider.connect", () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
     fetchMock.mockRejectedValueOnce(new Error("connect refused")) // initial probe: not up
-    fetchMock.mockResolvedValue({ ok: true }) // post-start probe: healthy
+    fetchMock.mockImplementation(okFetch) // post-start probe: healthy
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const reconnectSpec: SandboxSpec = { provider: "e2b", config: { healthProbeTimeoutMs: 0 } }
@@ -136,7 +147,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("uses config.port/workspace overrides from the spec, same as boot", async () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const customSpec: SandboxSpec = { provider: "e2b", config: { port: 9999 } }
@@ -149,7 +160,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("pause() keeps the full memory snapshot (keepMemory: true) — never a cold-boot-on-resume", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot(spec, { env: {} })
@@ -162,7 +173,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("extendTimeout() re-arms the box's lifetime via sandbox.setTimeout", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot(spec, { env: {} })
@@ -174,7 +185,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("extendTimeout() clamps to the 1h account cap so a renewal never throws on it", async () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot(spec, { env: {} })
@@ -189,7 +200,7 @@ describe("e2bSandboxProvider.connect", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const dflt = await e2bSandboxProvider.boot(spec, { env: {} })
@@ -212,7 +223,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("never shortens a running box's deadline that was extended beyond the reconnect lifetime", async () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
     // The box's deadline sits 2h out (extended externally, e.g. extendTimeout):
     // reconnecting with the 45-minute default must leave it untouched.
     const endAt = new Date(Date.now() + 2 * 60 * 60_000)
@@ -232,7 +243,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("extends a running box whose deadline is sooner than the reconnect lifetime", async () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
     sandboxGetInfoMock.mockResolvedValue({
       sandboxId: "sbx_abc",
       state: "running",
@@ -249,7 +260,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("keeps re-arming a PAUSED box with the reconnect lifetime, even if its old endAt is far out", async () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
     sandboxGetInfoMock.mockResolvedValue({
       sandboxId: "sbx_abc",
       state: "paused",
@@ -266,7 +277,7 @@ describe("e2bSandboxProvider.connect", () => {
   it("falls back to the current re-arm behavior when reading the deadline fails, without failing the connect", async () => {
     const sandbox = fakeSandbox()
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
     sandboxGetInfoMock.mockRejectedValue(new Error("e2b API 503"))
 
     const { e2bSandboxProvider } = await import("../provider.js")
@@ -280,7 +291,7 @@ describe("e2bSandboxProvider.connect", () => {
     const sandbox = fakeSandbox()
     sandboxCreateMock.mockResolvedValue(sandbox)
     sandboxConnectMock.mockResolvedValue(sandbox)
-    fetchMock.mockResolvedValue({ ok: true })
+    fetchMock.mockImplementation(okFetch)
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const shortReconnect: SandboxSpec = { provider: "e2b", config: { connectTimeoutMs: 10 * 60_000 } }
@@ -394,35 +405,247 @@ describe("e2bSandboxProvider.connect", () => {
     expect(isSandboxBoxGoneError(await e2bSandboxProvider.pause!("sbx_abc").catch(e => e))).toBe(true)
   })
 
+  it("connectForExec opens the box for one command without touching the daemon and its stop is a no-op", async () => {
+    const sandbox = fakeSandbox()
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const booted = await e2bSandboxProvider.connectForExec!("sbx_abc", spec, { env: {} })
+    expect(sandboxConnectMock).toHaveBeenCalledWith(
+      "sbx_abc",
+      expect.objectContaining({
+        apiKey: process.env.E2B_API_KEY,
+        timeoutMs: 45 * 60_000,
+      }),
+    )
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+    expect(booted.mcpUrl).toBe("https://sbx-abc-18790.e2b.dev/mcp")
+    await booted.exec!({ command: "echo hi" })
+    expect(sandbox.commands.run).toHaveBeenCalledWith("echo hi", expect.anything())
+    await booted.stop()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+  })
+
+  it("a transient token read failure leaves a healthy daemon untouched", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => {
+          throw Object.assign(new Error("timeout"), { name: "TimeoutError" })
+        }),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(okFetch)
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(
+      e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} }),
+    ).rejects.toThrow(/could not read the daemon auth token/)
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+  })
+
+  it("replaces a daemon whose auth gate answers without 401", async () => {
+    const sandbox = fakeSandbox({ files: { read: vi.fn(async () => "tok"), write: vi.fn(async () => ({})) } })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(async (url: unknown) => {
+      const u = String(url)
+      if (u.endsWith("/sessions")) return { ok: false, status: 200 }
+      return { ok: true }
+    })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
+    expect(sandbox.commands.run).toHaveBeenCalledWith(
+      expect.stringContaining("pkill -f '[a]gentproto serve'"),
+      expect.anything(),
+    )
+    expect(sandbox.commands.run).toHaveBeenCalledWith(
+      expect.stringContaining("agentproto serve"),
+      expect.anything(),
+    )
+    expect(booted.token).toBe("tok")
+  })
+
+  it("reuses a daemon whose auth gate 401s without token and accepts the stored token", async () => {
+    const sandbox = fakeSandbox({ files: { read: vi.fn(async () => "stored-token"), write: vi.fn(async () => ({})) } })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) => {
+      const u = String(url)
+      if (u.endsWith("/sessions"))
+        return init?.headers && "Authorization" in (init.headers as Record<string, string>)
+          ? { ok: true, status: 200 }
+          : { ok: false, status: 401 }
+      return { ok: true }
+    })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
+    expect(booted.token).toBe("stored-token")
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+  })
+
+  it("reattach leaves a daemon without a stored token running with a warning", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => {
+          throw Object.assign(new Error("not found"), { name: "FileNotFoundError" })
+        }),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(okFetch)
+    const log = vi.fn()
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const booted = await e2bSandboxProvider.connect!(
+      "sbx_abc",
+      { provider: "e2b", config: { setupCommands: ["echo hook"] } },
+      { env: {}, reattach: true, log },
+    )
+    expect(sandbox.commands.run).toHaveBeenCalledWith("echo hook", expect.anything())
+    expect(sandbox.commands.run).not.toHaveBeenCalledWith(
+      expect.stringContaining("pkill"),
+      expect.anything(),
+    )
+    expect(sandbox.kill).not.toHaveBeenCalled()
+    expect(booted.token).toBeUndefined()
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("leaving it running"))
+  })
+
+  it("a transient 502 on the auth-gate probe neither kills the daemon nor reuses the token as verified", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => "stored-token"),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (String(url).endsWith("/sessions")) return { ok: false, status: 502 }
+      return { ok: true, status: 200 }
+    })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(
+      e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} }),
+    ).rejects.toThrow(/could not verify the daemon auth gate/)
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+  })
+
+  it("reattach plus a 502 on the gate probe still returns the stored token", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => "stored-token"),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (String(url).endsWith("/sessions")) return { ok: false, status: 502 }
+      return { ok: true, status: 200 }
+    })
+    const log = vi.fn()
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, {
+      env: {},
+      reattach: true,
+      log,
+    })
+    expect(booted.token).toBe("stored-token")
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("leaving it running"))
+  })
+
+  it("restartDaemon reads the token before pkill so a read failure leaves the daemon running", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => {
+          throw Object.assign(new Error("timeout"), { name: "TimeoutError" })
+        }),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(okFetch)
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(
+      e2bSandboxProvider.connect!(
+        "sbx_abc",
+        { provider: "e2b", config: { restartDaemon: true } },
+        { env: {} },
+      ),
+    ).rejects.toThrow(/could not read the daemon auth token/)
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+  })
+
+  it("a 5xx on the authenticated gate probe is unknown, not ok", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => "stored-token"),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) => {
+      if (String(url).endsWith("/sessions"))
+        return init?.headers
+          ? { ok: false, status: 503 }
+          : { ok: false, status: 401 }
+      return { ok: true, status: 200 }
+    })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(
+      e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} }),
+    ).rejects.toThrow(/could not verify the daemon auth gate/)
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+  })
+
+  it("refuses a stored token the running daemon rejects instead of killing it", async () => {
+    const sandbox = fakeSandbox({ files: { read: vi.fn(async () => "stale-token"), write: vi.fn(async () => ({})) } })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(async (url: unknown) => {
+      const u = String(url)
+      if (u.endsWith("/sessions")) return { ok: false, status: 401 }
+      return { ok: true }
+    })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    await expect(
+      e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} }),
+    ).rejects.toThrow(/does not match the running daemon/)
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+  })
+
   describe("expose: \"private\" (attachSandbox's token-gated path)", () => {
-    it("omits the token when expose is not requested, even if the sandbox has one", async () => {
+    it("returns the daemon auth token even when expose is not requested", async () => {
       const sandbox = fakeSandbox({ trafficAccessToken: "e2b_secret" })
       sandboxConnectMock.mockResolvedValue(sandbox)
-      fetchMock.mockResolvedValue({ ok: true })
+      fetchMock.mockImplementation(okFetch)
 
       const { e2bSandboxProvider } = await import("../provider.js")
       const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
-      expect(booted.token).toBeUndefined()
+      expect(booted.token).toBe("test-daemon-token")
     })
 
-    it("surfaces the sandbox's trafficAccessToken when expose is private", async () => {
+    it("does not return a traffic token different from the verified daemon token", async () => {
       const sandbox = fakeSandbox({ trafficAccessToken: "e2b_secret" })
       sandboxConnectMock.mockResolvedValue(sandbox)
-      fetchMock.mockResolvedValue({ ok: true })
+      fetchMock.mockImplementation(okFetch)
 
       const { e2bSandboxProvider } = await import("../provider.js")
       const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {}, expose: "private" })
-      expect(booted.token).toBe("e2b_secret")
+      expect(booted.token).toBe("test-daemon-token")
     })
 
-    it("omits the token when expose is private but the sandbox has none (no traffic restriction enabled)", async () => {
+    it("falls back to the daemon auth token when expose is private and the sandbox has no traffic token", async () => {
       const sandbox = fakeSandbox()
       sandboxConnectMock.mockResolvedValue(sandbox)
-      fetchMock.mockResolvedValue({ ok: true })
+      fetchMock.mockImplementation(okFetch)
 
       const { e2bSandboxProvider } = await import("../provider.js")
       const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {}, expose: "private" })
-      expect(booted.token).toBeUndefined()
+      expect(booted.token).toBe("test-daemon-token")
     })
   })
 })
@@ -450,6 +673,27 @@ describe("e2bSandboxProvider liveness (probe + gone-on-reconnect)", () => {
 
     expect(getInfo).toHaveBeenCalledWith("sbx_abc", expect.objectContaining({ apiKey: process.env.E2B_API_KEY }))
     expect(probe).toEqual({ alive: true, state: "running" })
+  })
+
+  it("probe omits autoResume when the lifecycle field is absent instead of reporting false", async () => {
+    sandboxGetInfoMock.mockResolvedValue({
+      state: "paused",
+      lifecycle: { onTimeout: "pause" },
+    })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const probe = await e2bSandboxProvider.probe!("sbx_abc")
+    expect(probe).toEqual({ alive: true, state: "paused" })
+    expect("autoResume" in probe).toBe(false)
+  })
+
+  it("probe reports the real autoResume boolean when present", async () => {
+    sandboxGetInfoMock.mockResolvedValue({
+      state: "paused",
+      lifecycle: { onTimeout: "pause", autoResume: true },
+    })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const probe = await e2bSandboxProvider.probe!("sbx_abc")
+    expect(probe).toEqual({ alive: true, state: "paused", autoResume: true })
   })
 
   it("probe reports NOT FOUND (alive: false) on the provider's 404, and never treats a probe error as death", async () => {

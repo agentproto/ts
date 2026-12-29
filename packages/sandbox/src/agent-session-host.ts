@@ -318,6 +318,8 @@ export interface SandboxBootOpts {
    * many ms, when it does. Omitted keeps the provider's own wait.
    */
   capacityWaitBudgetMs?: number
+  /** Boot-time reattach: leave a running daemon untouched (its sessions must survive). */
+  reattach?: boolean
 }
 
 /** A cooldown on one egress address for the session's model. */
@@ -440,6 +442,9 @@ export interface SandboxProbeResult {
   alive: boolean
   /** Provider-reported box state (e.g. "running", "paused"), when available. */
   state?: string
+  /** Provider-reported traffic-triggered resume setting (`lifecycle.autoResume`),
+   *  when the provider exposes it. */
+  autoResume?: boolean
 }
 
 /**
@@ -690,6 +695,9 @@ export interface CreateSandboxAgentSessionHostOpts {
   egressHealth?: SandboxEgressHealthView
   /** Capacity-wait ceiling forwarded to the provider; see `SandboxBootOpts.capacityWaitBudgetMs`. */
   capacityWaitBudgetMs?: number
+  /** Set by the boot-time reattach pass: the box may still host live sessions,
+   *  so a provider must not restart or kill its daemon to re-token it. */
+  reattach?: boolean
 }
 
 export type SandboxAgentSessionHost = DaemonAgentSessionHost & {
@@ -779,6 +787,7 @@ export async function createSandboxAgentSessionHost(
       env,
       ...(opts.log ? { log: opts.log } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.reattach ? { reattach: true } : {}),
     })
   } else {
     booted = await opts.provider.boot(opts.spec, {
