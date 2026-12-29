@@ -79,7 +79,14 @@ export interface KeptLiveStream {
 
 export interface SessionLiveRelay {
   /** Answer `GET /sessions/:id/live.mjpeg`. Always ends `res`. */
-  serveLive(req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void>
+  serveLive(
+    req: IncomingMessage,
+    res: ServerResponse,
+    sessionId: string,
+    /** Start with this open tab instead of the newest one. When it is gone the
+     *  relay falls back to the usual pick. */
+    prefer?: { targetId: string; instance?: string },
+  ): Promise<void>
   /** Answer `GET|HEAD /sessions/:id/live/:streamId/replay.mp4`. Always ends `res`. */
   serveReplay(req: IncomingMessage, res: ServerResponse, sessionId: string, streamId: string): Promise<void>
   /** Relayed connections open right now (tests, diagnostics). */
@@ -305,6 +312,7 @@ export function createSessionLiveRelay(opts: SessionLiveRelayOptions): SessionLi
   const startView = async (
     sessionId: string,
     call: CallImportedTool,
+    prefer?: { targetId: string; instance?: string },
   ): Promise<{ ok: true; value: LiveViewResult } | { ok: false; reason: LiveRelayMissReason }> => {
     let alias: string
     try {
@@ -321,6 +329,12 @@ export function createSessionLiveRelay(opts: SessionLiveRelayOptions): SessionLi
     }
     if (!tabs) return { ok: false, reason: "bureau_error" }
     if (tabs.length === 0) return { ok: false, reason: "no_tab" }
+    if (prefer) {
+      const wanted = tabs.findIndex(
+        tab => tab.targetId === prefer.targetId && (tab.instance ?? "") === (prefer.instance ?? ""),
+      )
+      if (wanted > 0) tabs = [tabs[wanted] as OwnedTab, ...tabs.filter((_, index) => index !== wanted)]
+    }
 
     let failure: LiveRelayMissReason = "bureau_error"
     for (const tab of tabs) {
@@ -377,7 +391,7 @@ export function createSessionLiveRelay(opts: SessionLiveRelayOptions): SessionLi
       return out
     },
 
-    async serveLive(_req, res, sessionId) {
+    async serveLive(_req, res, sessionId, prefer) {
       const call = opts.callImportedTool
       if (!call) {
         logMiss(sessionId, "not_wired")
@@ -396,7 +410,7 @@ export function createSessionLiveRelay(opts: SessionLiveRelayOptions): SessionLi
         release()
       })
       try {
-        const view = await startView(sessionId, call)
+        const view = await startView(sessionId, call, prefer)
         if (!view.ok) {
           logMiss(sessionId, view.reason)
           sendMiss(res)

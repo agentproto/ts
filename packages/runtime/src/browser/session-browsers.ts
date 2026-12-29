@@ -134,6 +134,10 @@ export interface SessionBrowserEntry {
   host: string | null
   title: string | null
   live: { available: boolean }
+  /** When the session last drove this tab with an action tool (click, fill,
+   *  navigate, ...), ISO time, or null when the daemon never saw it act. A
+   *  page opens the tab with the newest value first. */
+  lastActionAt: string | null
   /** Daemon-relative thumbnail path, or null when there can be none. */
   thumbnail: string | null
   recording: SessionBrowserRecording | null
@@ -178,6 +182,12 @@ export interface SessionBrowsersReader {
     opts?: { limit?: number; offset?: number },
   ): Promise<SessionBrowsersPage>
   readThumbnail(sessionId: string, browserId: string): Promise<SessionBrowserThumbnailOutcome>
+  /** The open tab behind a browser id of `list`, or undefined for an unknown,
+   *  closed or malformed id. Used by `live.mjpeg?browser=`. */
+  resolveOpenTab(
+    sessionId: string,
+    browserId: string,
+  ): Promise<{ targetId: string; instance?: string } | undefined>
   /** Answer `GET|HEAD /sessions/:id/browsers/:browserId/recording.mp4`. */
   serveRecording(
     req: IncomingMessage,
@@ -370,6 +380,19 @@ function historyObservationOf(tab: OpenTab): BrowserTabObservation {
 
 export type BrowserTabResultHook = ProxyResultHook
 
+/** Bureau tools that read or watch a tab without driving it. The daemon's own
+ *  screencast reader and live relay call these as the session, so counting
+ *  them would make every viewed tab look like the one the agent acted on. */
+const PASSIVE_BROWSER_TOOLS: ReadonlySet<string> = new Set([
+  "browser_list_owned_tabs",
+  "browser_live_view",
+  "browser_live_stop",
+  "browser_screenshot",
+  "browser_screencast_frame",
+  "browser_screencast_start",
+  "browser_screencast_stop",
+])
+
 export interface BrowserTabHistoryHookOptions {
   /** Imported MCP alias of Bureau. Default: `defaultResolveAlias`. */
   resolveAlias?: () => Promise<string>
@@ -403,6 +426,26 @@ export function withBrowserTabHistoryResultHook(
         }
       } catch {
         // Tab history must never disturb the imported tool result.
+      }
+    }
+    else if (
+      call.context?.callerSessionId &&
+      call.toolName.startsWith("browser_") &&
+      !PASSIVE_BROWSER_TOOLS.has(call.toolName) &&
+      typeof call.args.tabId === "string" &&
+      call.args.tabId !== ""
+    ) {
+      try {
+        if (call.alias === (await resolveAlias()) && !isToolError(call.result)) {
+          history.noteAction(
+            call.context.callerSessionId,
+            call.args.tabId,
+            typeof call.args.instance === "string" && call.args.instance !== "" ? call.args.instance : undefined,
+            now(),
+          )
+        }
+      } catch {
+        // Same rule: never disturb the tool result.
       }
     }
     return next(call)
@@ -850,6 +893,7 @@ export function createSessionBrowsersReader(
           host: tab.host,
           title: tab.title,
           live: { available: true },
+          lastActionAt: null,
           thumbnail: thumbnailPath(sessionId, id),
           recording,
         },
@@ -988,6 +1032,7 @@ export function createSessionBrowsersReader(
         host: record.host,
         title: record.title ?? fresh?.title ?? null,
         live: { available: false },
+        lastActionAt: null,
         thumbnail: thumbnailPath(sessionId, id),
         recording,
       },
@@ -1016,6 +1061,7 @@ export function createSessionBrowsersReader(
         host: null,
         title: rec.title,
         live: { available: false },
+        lastActionAt: null,
         thumbnail: thumbnailPath(sessionId, id),
         recording: recordingOf(rec, sessionId, id),
       },
@@ -1077,7 +1123,21 @@ export function createSessionBrowsersReader(
         SESSION_BROWSERS_MAX_LIMIT,
       )
       const offset = Math.max(0, Math.floor(options.offset ?? 0))
-      const browsers = value.entries.slice(offset, offset + limit).map(item => item.entry)
+      // The action times move faster than the 5 s merged cache: read them
+      // from the history at answer time.
+      const acted = new Map<string, number>()
+      for (const record of history.list(sessionId)) {
+        if (record.lastActionAt === null || record.closedAt !== null) continue
+        const key = tabKey(record.instance ?? undefined, record.targetId)
+        acted.set(key, Math.max(acted.get(key) ?? 0, record.lastActionAt))
+      }
+      const browsers = value.entries.slice(offset, offset + limit).map(item => {
+        const at =
+          item.entry.state === "open" && item.entry.targetId !== null
+            ? acted.get(tabKey(item.entry.instance ?? undefined, item.entry.targetId))
+            : undefined
+        return at === undefined ? item.entry : { ...item.entry, lastActionAt: iso(at) }
+      })
       const nextOffset = offset + browsers.length
       return {
         sessionId,
@@ -1086,6 +1146,15 @@ export function createSessionBrowsersReader(
         nextCursor:
           browsers.length > 0 && nextOffset < value.entries.length ? encodeCursor(nextOffset) : null,
         partial: value.partial,
+      }
+    },
+
+    async resolveOpenTab(sessionId, browserId) {
+      const found = await findEntry(sessionId, browserId)
+      if (!found || found.entry.state !== "open" || found.entry.targetId === null) return undefined
+      return {
+        targetId: found.entry.targetId,
+        ...(found.entry.instance ? { instance: found.entry.instance } : {}),
       }
     },
 

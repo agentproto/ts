@@ -3077,7 +3077,13 @@ export async function startHttpServer(
           }
           const liveMjpeg = req.method === "GET" ? /^\/sessions\/([^/]+)\/live\.mjpeg$/.exec(path) : null
           if (liveMjpeg) {
-            await sessionLiveRelay.serveLive(req, res, liveMjpeg[1] as string)
+            // `?browser=<id of /browsers>` starts on that open tab. An unknown,
+            // closed or malformed id is not an error: the usual pick answers.
+            const browserParam = new URL(req.url ?? "/", "http://localhost").searchParams.get("browser")
+            const prefer = browserParam
+              ? await sessionBrowsers.resolveOpenTab(liveMjpeg[1] as string, browserParam).catch(() => undefined)
+              : undefined
+            await sessionLiveRelay.serveLive(req, res, liveMjpeg[1] as string, prefer)
             return
           }
           const liveReplay =
