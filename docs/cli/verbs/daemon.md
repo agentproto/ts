@@ -324,7 +324,9 @@ touched: `autostart off` then `autostart on` leaves the same pid.
 `daemon stop` writes `~/.agentproto/agentproto-daemon.stopped`. `start`,
 `restart`, `install` and a daemon that boots remove it. While it exists,
 `mcp-bridge --ensure-daemon` and `mcp-app --ensure-daemon` do not launch the
-daemon and say why. (On Windows the logon supervisor also stays down.)
+daemon and say why. On Windows the logon supervisor clears the marker when it
+starts (logon, `start`, `restart`), so a stop does not survive a new session; a
+stop that arrives while the supervisor runs still ends it.
 
 `serve` and `install` write `~/.agentproto/cli.json` (`node`, `cli`,
 `version`, `contract`): a graphical process has no terminal PATH, so it reads

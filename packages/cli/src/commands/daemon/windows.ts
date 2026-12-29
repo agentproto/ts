@@ -165,6 +165,12 @@ export function renderWinSupervisorScript(opts: WinSupervisorScriptOptions): str
     `logFile = ${vbsString(opts.logPath)}`,
     `restartDelayMs = ${initialDelayMs}`,
     'launchCommand = Chr(34) & shell.ExpandEnvironmentStrings("%ComSpec%") & Chr(34) & " /d /c " & Chr(34) & Chr(34) & launcher & Chr(34) & Chr(34)',
+    // A supervisor that STARTS (logon, `start`, `restart`) means the user wants
+    // the daemon: a stop from an earlier session no longer holds. Only a stop
+    // that arrives while this supervisor runs (checked below) ends it.
+    "On Error Resume Next",
+    "If fso.FileExists(stopMarker) Then fso.DeleteFile stopMarker, True",
+    "On Error GoTo 0",
     "Do",
     "  If fso.FileExists(stopMarker) Then WScript.Quit 0",
     "  startedAt = Now",
@@ -205,7 +211,7 @@ export function renderWinSupervisorScript(opts: WinSupervisorScriptOptions): str
 /** Identifies the current hidden supervisor body (as opposed to the legacy
  *  simple Startup `.vbs` shim, which waited False and had no restart loop).
  *  Used to migrate an existing install in place. */
-export const WIN_SUPERVISOR_VERSION_MARKER = "' agentproto-daemon supervisor v2"
+export const WIN_SUPERVISOR_VERSION_MARKER = "' agentproto-daemon supervisor v3"
 
 /** True when `text` is the current supervised hidden launcher. */
 export function isCurrentWinSupervisorScript(text: string): boolean {
