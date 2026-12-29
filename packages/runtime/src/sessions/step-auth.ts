@@ -37,7 +37,7 @@ export async function resolveStepAuth(input: {
   model?: string
   /** The adapter's own default model, used when none is named. */
   defaultModel?: string
-}): Promise<{ spec: NonNullable<ReturnType<typeof resolveAuthSpec>>["spec"]; echo: AuthEcho } | undefined> {
+}): Promise<{ spec: NonNullable<ReturnType<typeof resolveAuthSpec>>["spec"]; echo: AuthEcho; gateway?: string } | undefined> {
   const { adapter, descriptor } = input
   const cfg = await loadConfig()
   const named = input.auth.mode !== undefined || input.auth.source !== undefined
@@ -102,7 +102,7 @@ export async function resolveStepAuth(input: {
       ...forwardedSubaccountAuthInputs(spawnDefaults.auth),
       ...(spawnDefaults.auth.loginFile === true ? { loginFile: true } : {}),
     })
-    return result ? { spec: result.spec, echo: result.echo } : undefined
+    return result ? { spec: result.spec, echo: result.echo, ...(inferredGateway !== undefined ? { gateway: inferredGateway } : {}) } : undefined
   } catch (err) {
     if (err instanceof AuthResolutionError || err instanceof SubscriptionSourceError) {
       throw new Error(`agent step auth failed: ${err.message}`)

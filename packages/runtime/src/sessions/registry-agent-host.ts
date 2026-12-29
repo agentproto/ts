@@ -415,7 +415,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
           ...(opts.harness?.effort !== undefined ? { effort: opts.harness.effort } : {}),
           ...(opts.harness?.role !== undefined ? { role: opts.harness.role } : {}),
           ...(opts.access !== undefined ? { access: opts.access } : {}),
-          ...(opts.auth !== undefined ? { auth: opts.auth } : {}),
+          // An empty `auth` only means "the configured defaults" to this host's own resolution; a spawn would read it as an explicit credential.
+          ...(opts.auth !== undefined && Object.keys(opts.auth).length > 0 ? { auth: opts.auth } : {}),
           ...(opts.route !== undefined ? { route: { gateway: opts.route } } : {}),
           ...(opts.harness?.skills !== undefined ? { skills: [...opts.harness.skills] } : {}),
           // AGENT.md text — `spawnAgentSession` re-decides the path on the
@@ -486,7 +487,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       }
       accessAuth = auth
     }
-    const effectiveRoute =
+    let effectiveRoute: { gateway: string } | undefined =
       opts.route !== undefined
         ? { gateway: opts.route }
         : accessAuth?.resolvedRouteGateway !== undefined
@@ -513,6 +514,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       })
       authSpec = chosen?.spec
       authEcho = chosen?.echo
+      // A model-derived gateway is part of the step's billing rail: persisted on the descriptor like `spawnAgentSession` does.
+      if (effectiveRoute === undefined && chosen?.gateway !== undefined) effectiveRoute = { gateway: chosen.gateway }
     }
     if (!accessAuth && opts.auth === undefined && effectiveRoute !== undefined) {
       if (!resolved.authDescriptor) {

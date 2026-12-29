@@ -87,7 +87,7 @@ describe("SessionsRegistryAgentHost.spawn — access.profileRef", () => {
           ({ startSession: f.startSession, commandPreview: "mock-adapter", authDescriptor: DESCRIPTOR }) as never
         const out = await spawnAgentSession(
           { registry, resolveAgentAdapter, resolveAgentsMd: async () => ({ mode: "absent", contractLine: "x" }), resolveWorkspaceRules: async () => ({}) } as never,
-          { adapter: "claude-code", cwd: "/tmp", ...choice, ...(choice.auth && Object.keys(choice.auth).length === 0 ? { auth: undefined } : {}) },
+          { adapter: "claude-code", cwd: "/tmp", ...choice },
         )
         expect(out.ok).toBe(true)
       }
