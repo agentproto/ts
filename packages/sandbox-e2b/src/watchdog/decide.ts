@@ -13,6 +13,13 @@ import type { Action, Decision, Probe, WatchConfig, WatchState } from "./types.j
  *  - a box still down after `stillDownAfterMs` gets one more notice;
  *  - a missing box is announced, never "restarted".
  */
+/** Forget everything that belongs to the previous outage. */
+function resetOutage(state: WatchState): void {
+  delete state.stillDownNotified
+  delete state.retryNotBefore
+  delete state.untouchedFailures
+}
+
 export function decide(input: {
   probe: Probe
   state: WatchState
@@ -41,6 +48,7 @@ export function decide(input: {
     state.badStreak = 0
     if (state.status !== "missing") {
       state.status = "missing"
+      resetOutage(state)
       actions.push({ type: "notice", kind: "missing" })
     }
     return { state, actions, reason: "missing" }
@@ -68,6 +76,7 @@ export function decide(input: {
   if (state.badStreak < cfg.badLimit) return { state, actions, reason: slept ? "host-slept" : "bad" }
   if (state.status === "up") {
     state.status = "down"
+    resetOutage(state) // a new outage starts with a clean retry backoff and its own still-down notice
     state.downSince = state.firstBadAt ?? now // report when it really stopped answering, not when we gave up waiting
     actions.push({ type: "notice", kind: "down" })
   }

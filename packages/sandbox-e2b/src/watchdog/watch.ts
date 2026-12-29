@@ -85,6 +85,7 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
         // A restart that never paused nor resumed anything (the provider refused the pause every time) changed nothing:
         // it must not use up the cooldown, or a frozen box would stay down for the whole window. Retry sooner, with a
         // delay that doubles, never longer than the cooldown.
+        // Drivers set `touched`; a driver that does not (or a recover that threw) is read from the steps.
         const touched = report.touched ?? report.steps.some(s => s.ok && (s.name === "pause" || s.name === "cold resume"))
         let retryAt: number | undefined
         if (!touched) {

@@ -164,4 +164,13 @@ describe("decide", () => {
     const { last } = run([bad, bad, bad, good])
     expect(last.actions).toEqual([{ type: "confirm-back" }])
   })
+
+  it("going missing or starting a new outage clears the previous outage's retry state", () => {
+    const stale: WatchState = { ...fresh(), status: "down", downSince: 1, stillDownNotified: true, retryNotBefore: 9e12, untouchedFailures: 7, lastTickAt: 1_000_000 }
+    const gone = decide({ probe: { at: 0, control: "ok", state: "missing" }, state: stale, hold: false, now: 1_060_000, cfg })
+    expect(gone.state).toMatchObject({ status: "missing" })
+    expect(gone.state.stillDownNotified).toBeUndefined()
+    expect(gone.state.retryNotBefore).toBeUndefined()
+    expect(gone.state.untouchedFailures).toBeUndefined()
+  })
 })
