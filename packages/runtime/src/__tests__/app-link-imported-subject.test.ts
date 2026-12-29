@@ -117,9 +117,9 @@ describe("imported tools under a link token", () => {
     expect(upstream).not.toHaveBeenCalled()
   })
 
-  it("mcp_imported_call is refused under a link token even when toolScope lists it", async () => {
-    setup(["mcp_imported_call"])
-    expect(text(await call("mcp_imported_call", GUEST))).toContain("not in app")
+  it.each(["mcp_imported_call", "mcp_app_tool_call"])("%s is refused under a link token even when toolScope lists it", async tool => {
+    setup([tool])
+    expect(text(await call(tool, GUEST))).toContain("not in app")
     expect(upstream).not.toHaveBeenCalled()
   })
 

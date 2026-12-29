@@ -5,7 +5,7 @@
  *   - the call reaches the imported-call guard with an identity, `app-link:<account>` (or `owner-opening:<account>` for an owner-key token): what
  *     would ask a human is refused, a `bypass` line never applies and `x-client-resolve` is not used;
  *   - the alias must be bound to the app of the token in the imports file (`importAliasOwner`), as for the owner's key;
- *   - the host tool that calls imports by name (`mcp_imported_call`) is refused under any link token;
+ *   - the host tools that call imports by name (`mcp_imported_call`, `mcp_app_tool_call`) are refused under any link token;
  *   - an owner-key token also needs the operator's agreement (`apps.ownerOpening.importedOpen`) for that exact tool.
  *
  * `ui.toolScope` stays the allowlist and pins arguments as before. This acts on every app that lists an imported tool in its `toolScope`: where
@@ -19,7 +19,7 @@ import { importAliasOwner } from "./owner-opening/facts.js"
 import { readOwnerOpeningFromConfig } from "./owner-opening/settings.js"
 
 /** Host tools no link token reaches, whatever its `toolScope` says: they call an import by name. */
-export const LINK_REFUSED_HOST_TOOLS: ReadonlySet<string> = new Set(["mcp_imported_call"])
+export const LINK_REFUSED_HOST_TOOLS: ReadonlySet<string> = new Set(["mcp_imported_call", "mcp_app_tool_call"])
 
 export type ImportedLinkGate = { readonly subject: string | undefined } | { readonly refusal: string }
 
