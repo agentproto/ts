@@ -182,7 +182,7 @@ Usage:
                                  [--label <text>] [--source <name>]
                                  [--credential-file <path>] [--credential-env <VAR>]
                                  [--subaccount <kind>:<id>] [--codex-home <dir>]
-                                 [--route <route>]... [--credential-ref <slot>] [--json]
+                                 [--route <route>]... [--credential-ref <slot>] [--overwrite-credential] [--json]
                           list [--endpoint <e>] [--json]
                                (each row carries expiresAt + state + the
                                 parent account; a sub-account profile shows
@@ -806,7 +806,7 @@ Usage:
                                  [--label <text>] [--source <name>]
                                  [--credential-file <path>] [--credential-env <VAR>]
                                  [--subaccount <kind>:<id>] [--codex-home <dir>]
-                                 [--route <route>]... [--credential-ref <slot>] [--json]
+                                 [--route <route>]... [--credential-ref <slot>] [--overwrite-credential] [--json]
   agentproto auth profile list|ls [--endpoint <e>] [--json]
   agentproto auth profile rm|remove|delete <id>
   agentproto auth profile import <origin> <endpoint> [--id <id>] [--label <text>]
@@ -835,6 +835,8 @@ create:
 
   --credential-ref       explicit keychain slot; omitted ⇒ derived from
                          endpoint + method (qualified with <id> on collision).
+                         A create fails when the slot already holds a credential.
+  --overwrite-credential replace the credential already at the slot on purpose.
   --route <route>        repeatable: an ADDITIONAL billing route this one
                          credential also serves, beyond <endpoint> — e.g.
                          --route opencode-go for a key billed on both the
@@ -1066,7 +1068,7 @@ async function readCreateCredential(
 const CREATE_USAGE_LINE =
   `agentproto auth profile create: usage: create <id> <endpoint> ` +
   `--method <oauth-bearer|api-key> [--label <text>] [--source <name>] ` +
-  `[--subaccount <kind>:<id>] [--codex-home <dir>] [--route <route>]... [--credential-file <path>] [--credential-env <VAR>] [--credential-ref <slot>] [--json]\n`
+  `[--subaccount <kind>:<id>] [--codex-home <dir>] [--route <route>]... [--credential-file <path>] [--credential-env <VAR>] [--credential-ref <slot>] [--overwrite-credential] [--json]\n`
 
 async function runProfileCreate(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -1083,6 +1085,7 @@ async function runProfileCreate(args: readonly string[]): Promise<number> {
       "credential-file": { type: "string" },
       "credential-env": { type: "string" },
       "credential-ref": { type: "string" },
+      "overwrite-credential": { type: "boolean" },
       json: { type: "boolean" },
     },
   })
@@ -1145,6 +1148,7 @@ async function runProfileCreate(args: readonly string[]): Promise<number> {
         ...(values["credential-ref"]
           ? { credentialRef: values["credential-ref"] }
           : {}),
+        ...(values["overwrite-credential"] ? { overwriteExisting: true } : {}),
       },
       localProfileProvisionDeps(),
     )

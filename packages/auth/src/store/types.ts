@@ -37,6 +37,10 @@ export interface CredentialStore {
   /** Whether a credential is stored at `ref`, without reading it. Throws when
    *  the backend cannot tell, where `read` may answer `undefined`. */
   has?(ref: StoreRef): Promise<boolean>
+  /** Whether the slot a `write` to `ref` would replace holds a credential.
+   *  Differs from `has` only where reads fall back to a shared slot that
+   *  writes never touch. Absent ⇒ use `has`. */
+  holdsOwn?(ref: StoreRef): Promise<boolean>
   /** Write (or overwrite) the credential at `ref`. */
   write(ref: StoreRef, cred: StoredCredential): Promise<void>
   /** Remove the credential at `ref`, if the backend supports deletion. */

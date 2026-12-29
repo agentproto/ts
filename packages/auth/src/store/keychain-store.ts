@@ -82,6 +82,14 @@ export class KeychainStore implements CredentialStore {
     return hasKeychainToken(ref.path, ref.account ?? ref.path)
   }
 
+  /** Whether the slot this home itself owns holds a credential. In the default
+   *  home that is `has`; in another home, the shared slot it can still read does
+   *  not count, because a write never goes there. */
+  async holdsOwn(ref: StoreRef): Promise<boolean> {
+    if (isLinkedCredentialRef(ref.path)) return (await this.read(ref)) !== undefined
+    return hasKeychainToken(ref.path, ref.account ?? ref.path, { ownSlotOnly: true })
+  }
+
   async write(ref: StoreRef, cred: StoredCredential): Promise<void> {
     if (isLinkedCredentialRef(ref.path)) {
       throw new Error(`"${ref.path}" links to a key owned by another tool; it cannot be written here`)

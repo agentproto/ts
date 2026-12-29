@@ -19,6 +19,7 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { promises as fs } from "node:fs"
+import { scopedService } from "./home-scope.js"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
@@ -46,6 +47,8 @@ export interface LinuxTokenDeps {
   backend?: LinuxSecretBackend
   signal?: AbortSignal
   timeoutMs?: number
+  /** `hasLinuxToken` only: count just the slot this home owns. */
+  ownSlotOnly?: boolean
 }
 
 /** Which backend a Linux host resolves to. */
@@ -134,6 +137,13 @@ export async function detectLinuxSecretBackend(
 /** Read a token through libsecret; `undefined` on a miss or any failure
  *  (the same swallow shape the macOS backend has). */
 async function readLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<string | undefined> {
+  const own = scopedService(service)
+  const found = await lookupLibsecret(own, account, deps)
+  // A non-default home falls back to the shared slot, read-only.
+  return found !== undefined || own === service ? found : lookupLibsecret(service, account, deps)
+}
+
+async function lookupLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<string | undefined> {
   try {
     const { stdout } = await runSecretTool(
       ["lookup", "service", service, "account", account],
@@ -148,6 +158,7 @@ async function readLibsecret(service: string, account: string, deps?: LinuxToken
 }
 
 async function writeLibsecret(service: string, account: string, token: string, deps?: LinuxTokenDeps): Promise<void> {
+  service = scopedService(service)
   await runSecretTool(
     ["store", "--label", `agentproto ${service}`, "service", service, "account", account],
     token,
@@ -159,7 +170,8 @@ async function deleteLibsecret(service: string, account: string, deps?: LinuxTok
   // `secret-tool clear` exits 0 even when nothing matched, but the contract
   // here (like the macOS/Windows backends) is "true only when an entry
   // existed" — so look it up first.
-  const existed = (await readLibsecret(service, account, deps)) !== undefined
+  service = scopedService(service)
+  const existed = (await lookupLibsecret(service, account, deps)) !== undefined
   try {
     await runSecretTool(["clear", "service", service, "account", account], undefined, deps)
   } catch (err) {
@@ -231,6 +243,12 @@ export async function hasLinuxToken(service: string, account: string, deps?: Lin
       throw err
     }
   }
+  const own = scopedService(service)
+  if (await hasLibsecret(own, account, deps)) return true
+  return own === service || deps?.ownSlotOnly === true ? false : hasLibsecret(service, account, deps)
+}
+
+async function hasLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<boolean> {
   try {
     await runSecretTool(["lookup", "service", service, "account", account], undefined, deps)
     return true

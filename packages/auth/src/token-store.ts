@@ -14,6 +14,8 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
+import { scopedService } from "./home-scope.js"
+
 import {
   deleteLinuxToken,
   hasLinuxToken,
@@ -57,6 +59,9 @@ export function resolveAccount(
 export interface KeychainCallOptions {
   signal?: AbortSignal
   timeoutMs?: number
+  /** `hasKeychainToken` only: in a home other than the default one, count only
+   *  the slot that home owns, not the shared slot it can still read. */
+  ownSlotOnly?: boolean
 }
 
 const DEFAULT_KEYCHAIN_TIMEOUT_MS = 15_000
@@ -82,6 +87,14 @@ export async function readKeychainToken(
     })
   }
   assertKeychainSupported()
+  const own = scopedService(service)
+  const found = await readMacToken(own, account, opts)
+  // A non-default home falls back to the shared slot, read-only, so a profile
+  // that records one keeps resolving. Every write and delete stays in `own`.
+  return found !== undefined || own === service ? found : readMacToken(service, account, opts)
+}
+
+async function readMacToken(service: string, account: string, opts?: KeychainCallOptions): Promise<string | undefined> {
   try {
     const { stdout } = await exec(
       "security",
@@ -185,6 +198,7 @@ export async function writeKeychainToken(
     })
   }
   assertKeychainSupported()
+  service = scopedService(service)
   const line = securityAddLine(service, account, token)
   if (line === undefined && opts.allowArgumentFallback === false) {
     throw new Error("agentproto auth: the credential cannot be passed to the macOS Keychain on stdin; refusing to put it in a command argument")
@@ -205,11 +219,18 @@ export async function hasKeychainToken(
   if (process.platform === "win32") return hasDpapiToken(service, account)
   if (process.platform === "linux") {
     return hasLinuxToken(service, account, {
+      ...(opts?.ownSlotOnly ? { ownSlotOnly: true } : {}),
       ...(opts?.signal ? { signal: opts.signal } : {}),
       ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     })
   }
   assertKeychainSupported()
+  const own = scopedService(service)
+  if (await hasMacToken(own, account, opts)) return true
+  return own === service || opts?.ownSlotOnly === true ? false : hasMacToken(service, account, opts)
+}
+
+async function hasMacToken(service: string, account: string, opts?: KeychainCallOptions): Promise<boolean> {
   try {
     await exec("security", ["find-generic-password", "-s", service, "-a", account], execOptions(opts))
     return true
@@ -236,6 +257,7 @@ export async function deleteKeychainToken(
     })
   }
   assertKeychainSupported()
+  service = scopedService(service)
   try {
     await exec(
       "security",

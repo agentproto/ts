@@ -69,6 +69,9 @@ export interface CreateAuthProfileInput {
    *  `endpoint` + `method` (see {@link deriveCredentialRef}). Ignored for a
    *  source-backed profile (nothing is written to the credential store). */
   credentialRef?: string
+  /** Replace a credential already stored at the slot. Off by default: a create
+   *  that finds the slot occupied fails instead of overwriting it. */
+  overwriteExisting?: boolean
   /** `api-key` only: a linked ref (`hermesConfigRef(…)`) to a key another tool
    *  owns. Nothing is written to the credential store. Mutually exclusive with
    *  `credential` / `source` / `credentialRef`. Set by the import flow only. */
@@ -459,10 +462,18 @@ export async function createAuthProfile(
     credentialRef = deriveCredentialRef({ ...v, qualifier: v.id })
   }
 
-  await deps.store.write(
-    { path: credentialRef },
-    { value: credential, kind: credentialKind(v.method) },
-  )
+  // Never replace a stored secret by accident: the slot may belong to a
+  // profile this profile list does not know about.
+  const slot = { path: credentialRef }
+  const occupied = deps.store.holdsOwn ? await deps.store.holdsOwn(slot) : await deps.store.has?.(slot)
+  if (occupied && input.overwriteExisting !== true) {
+    throw new AuthProfileValidationError(
+      `the credential slot "${credentialRef}" already holds a credential and was not changed — ` +
+        `pick another slot with credentialRef (--credential-ref <slot>), or replace it on purpose ` +
+        `with overwriteExisting (--overwrite-credential)`,
+    )
+  }
+  await deps.store.write(slot, { value: credential, kind: credentialKind(v.method) })
 
   const profile: AuthProfile = {
     id: v.id,
