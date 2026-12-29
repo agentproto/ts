@@ -23,6 +23,8 @@
 import { parseArgs } from "node:util"
 import {
   loadConfig,
+  loadConfigStrict,
+  ConfigUnreadableError,
   saveConfig,
   setConfigKey,
   CONFIG_FILE_PATH,
@@ -69,6 +71,18 @@ Examples:
 `
 
 export async function runToolModes(args: readonly string[]): Promise<number> {
+  try {
+    return await runToolModesInner(args)
+  } catch (err) {
+    if (err instanceof ConfigUnreadableError) {
+      process.stderr.write(`agentproto tool-modes: ${err.message}\n`)
+      return 1
+    }
+    throw err
+  }
+}
+
+async function runToolModesInner(args: readonly string[]): Promise<number> {
   if (args.includes("--help") || args.includes("-h") || args.length === 0) {
     process.stdout.write(USAGE)
     return args.length === 0 ? 2 : 0
@@ -174,7 +188,7 @@ async function runUnset(args: readonly string[]): Promise<number> {
 }
 
 async function writeMode(target: string, mode: ToolExecutionMode | undefined, approver?: ToolApprover): Promise<void> {
-  const cfg = await loadConfig()
+  const cfg = await loadConfigStrict()
   const modes = readModes(cfg)
   if (mode === undefined) delete modes[target]
   else modes[target] = { mode, ...(approver !== undefined ? { approver } : {}) }

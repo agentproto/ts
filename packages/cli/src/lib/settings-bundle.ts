@@ -49,7 +49,7 @@ import {
   HarnessPresetValidationError,
   type HarnessPreset,
 } from "@agentproto/runtime"
-import { loadConfig, saveConfig, getConfigKey, setConfigKey } from "@agentproto/runtime/config"
+import { loadConfig, loadConfigStrict, saveConfig, getConfigKey, setConfigKey } from "@agentproto/runtime/config"
 import { findConfigKey } from "@agentproto/runtime/config-schema"
 import {
   loadImportedMcps,
@@ -473,7 +473,7 @@ export function defaultSettingsApplyDeps(): SettingsApplyDeps {
     readEndpointsFromDisk,
     resolveEndpointsFilePath,
     writeEndpointsFile: defaultWriteEndpointsFile,
-    loadConfig,
+    loadConfig: loadConfigStrict,
     saveConfig,
   }
 }

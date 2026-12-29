@@ -35,6 +35,8 @@ import { credentialIdentity } from "@agentproto/auth"
 
 import {
   loadConfig,
+  loadConfigStrict,
+  ConfigUnreadableError,
   saveConfig,
   getConfigKey,
   setConfigKey,
@@ -705,7 +707,8 @@ export async function configSet(
   deps: ConfigToolsDeps,
   caller?: ConfigWriteCaller,
 ): Promise<ConfigSetResult> {
-  const loadCfg = deps.loadCfg ?? loadConfig
+  // The write starts from the file read strictly: one that cannot be read is refused, never rewritten from `{}`.
+  const loadCfg = deps.loadCfg ?? loadConfigStrict
   const saveCfg = deps.saveCfg ?? saveConfig
   const path = deps.configPath ? deps.configPath() : CONFIG_FILE_PATH()
 
@@ -773,7 +776,13 @@ export async function configSet(
     }
   }
 
-  const liveCfg = await loadCfg()
+  let liveCfg: AgentprotoConfig
+  try {
+    liveCfg = await loadCfg()
+  } catch (err) {
+    if (err instanceof ConfigUnreadableError) return { ok: false, error: "invalid_config", message: `config_set: ${err.message}` }
+    throw err
+  }
   const next = setConfigKey(liveCfg, input.key, newValue)
   const wholeValidation = validateConfig(next)
   if (!wholeValidation.ok) {

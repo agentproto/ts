@@ -21,7 +21,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { loadConfig, saveConfig, getConfigKey, setConfigKey, CONFIG_FILE_PATH, type AgentprotoConfig } from "../config/config.js"
+import { loadConfig, loadConfigStrict, saveConfig, getConfigKey, setConfigKey, CONFIG_FILE_PATH, type AgentprotoConfig } from "../config/config.js"
 import type { RuntimeEvents } from "../events.js"
 import { isSessionPrincipal, type ConfigWriteCaller } from "../config/principal.js"
 import {
@@ -131,7 +131,7 @@ export async function toolModesSet(
       }
     }
   }
-  const loadCfg = deps.loadCfg ?? loadConfig
+  const loadCfg = deps.loadCfg ?? loadConfigStrict
   const saveCfg = deps.saveCfg ?? saveConfig
 
   const cfg = await loadCfg()
