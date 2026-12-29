@@ -1066,3 +1066,10 @@ function parseNotifySecretField(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length === 0) return undefined
   return decodeWhsecSecret(raw) !== null ? raw : undefined
 }
+
+/** Extra response headers for a spawn failure body: `Retry-After` (whole seconds) for a capacity deferral. */
+export function spawnFailureHeaders(status: number, body: unknown): Record<string, string> {
+  const ms = (body as { error?: unknown; retryAfterMs?: unknown } | null)
+  if (status !== 503 || ms?.error !== "capacity_deferred" || typeof ms.retryAfterMs !== "number") return {}
+  return { "retry-after": String(Math.max(1, Math.ceil(ms.retryAfterMs / 1000))) }
+}

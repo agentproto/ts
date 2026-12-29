@@ -50,7 +50,7 @@ export function startMemoryGuard(opts: {
       listLive: (): StopCandidate[] =>
         registry
           .list()
-          .filter(s => s.kind === "agent-cli" && (s.status === "running" || s.status === "starting"))
+          .filter(s => s.kind === "agent-cli" && s.status === "running")
           .map(s => ({
             id: s.id,
             ...(s.label ? { label: s.label } : {}),

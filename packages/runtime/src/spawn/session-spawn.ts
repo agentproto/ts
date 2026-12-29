@@ -73,7 +73,7 @@ import { type SandboxProviderResolver } from "../sandbox/adapters.js"
 import { normalizeWorktreeField, type SharedCheckoutPolicy, type WorktreeField, type WorktreeIsolationMode, type WorktreeProvisioner } from "../git/isolation.js"
 import { type AttachField, type SpawnAttachMode } from "./attach.js"
 import { type SpawnDedupeMode } from "./dedupe.js"
-import { evaluateSpawnAdmission, type SpawnAdmissionCheck, type SpawnDedupeSource } from "../action-hooks/spawn-admission.js"; import { withCapacityGate } from "./capacity-gate.js"
+import { evaluateSpawnAdmission, type SpawnAdmissionCheck, type SpawnDedupeSource } from "../action-hooks/spawn-admission.js"
 import type { AdmissionDecision } from "../action-hooks/types.js"
 import { loadProvenanceWrapGh, ensureGhShimDir, buildGhShimEnv, resolveGhCount, defaultGhCountLogPath } from "../git/provenance-shim.js"
 import { commandGuardHookEnv, withSessionCommandGuardEnv } from "../command-guard-shim.js"
@@ -932,7 +932,7 @@ export type SpawnAgentSessionResult =
     }
 
 export async function spawnAgentSession(deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput): Promise<SpawnAgentSessionResult> {
-  const spawned = await withCapacityGate(deps.registry, () => input.placement === undefined ? spawnAgentSessionOnce(deps, input) : spawnWithPlacementLadder(deps, input, input.placement))
+  const spawned = input.placement === undefined ? await spawnAgentSessionOnce(deps, input) : await spawnWithPlacementLadder(deps, input, input.placement)
   return recordSpawnRequest(deps.registry, input, spawned)
 }
 

@@ -9412,6 +9412,28 @@ describe("spawnAgentSession: opt-in memory guard (host capacity)", () => {
     }
   })
 
+  it("a retry of a spawn that already succeeded (same idempotencyKey) gets its session back, never a deferral", async () => {
+    const { registry, deps } = baseDeps()
+    let available = 6144
+    installMemoryGuard(
+      createMemoryGuard({
+        config: { ...MEMORY_GUARD_DEFAULTS, admission: true },
+        read: () => ({ totalMb: 7957, availableMb: available, swapTotalMb: 0, swapFreeMb: 0 }),
+      }),
+    )
+    const first = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", idempotencyKey: "audit-1" })
+    expect(first.ok).toBe(true)
+    available = 300 // the host is now far below the floor
+    const retry = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", idempotencyKey: "audit-1" })
+    expect(retry.ok).toBe(true)
+    if (!first.ok || !retry.ok) throw new Error("expected both to succeed")
+    expect(retry.descriptor.id).toBe(first.descriptor.id)
+    expect(registry.list()).toHaveLength(1)
+    // a genuinely new spawn is still deferred
+    const fresh = await spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", idempotencyKey: "audit-2" })
+    expect(fresh.ok).toBe(false)
+  })
+
   it("does nothing when the option is off (default)", async () => {
     const { registry, deps } = baseDeps()
     const results = await Promise.all(

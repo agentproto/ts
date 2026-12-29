@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   chooseStopVictim,
+  rankStopVictims,
   createCriticalWatch,
   createMemoryGuard,
   getMemoryGuard,
@@ -13,6 +14,7 @@ import {
 } from "../memory-guard.js"
 import { startMemoryGuard } from "../memory-guard-wiring.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../../sessions/sessions.js"
+import { spawnFailureHeaders } from "../../http/http-spawn-args.js"
 import { evaluateSpawnAdmission } from "../../action-hooks/spawn-admission.js"
 
 const cfg = (over: Partial<MemoryGuardConfig> = {}): MemoryGuardConfig => ({
@@ -137,6 +139,48 @@ describe("critical stage", () => {
     expect(chooseStopVictim([{ id: "brain" }, { id: "x", parentSessionId: "gone" }])).toBeUndefined()
   })
 
+  it("a missing or unparsable startedAt sorts last, ties break on id (no NaN ordering)", () => {
+    const live = [
+      { id: "root" },
+      { id: "b", parentSessionId: "root" },
+      { id: "a", parentSessionId: "root", startedAt: "not a date" },
+      { id: "c", parentSessionId: "root", startedAt: "2026-12-29T00:00:00Z" },
+      { id: "d", parentSessionId: "root", startedAt: "2026-12-29T00:05:00Z" },
+    ]
+    expect(rankStopVictims(live).map(s => s.id)).toEqual(["d", "c", "a", "b"])
+  })
+
+  it("walks the ranking: a refused row does not block the next one", async () => {
+    const tried: string[] = []
+    const watch = createCriticalWatch({
+      config: cfg(),
+      read: () => reading(300),
+      listLive: () => [
+        { id: "root" },
+        { id: "gone", parentSessionId: "root", startedAt: "2026-12-29T00:05:00Z" },
+        { id: "ok", parentSessionId: "root", startedAt: "2026-12-29T00:01:00Z" },
+      ],
+      stop: id => (tried.push(id), id === "ok"),
+      notifySupervisor: () => {},
+    })
+    expect(await watch.tick()).toEqual({ critical: true, stopped: "ok" })
+    expect(tried).toEqual(["gone", "ok"])
+  })
+
+  it("only running rows are offered to the critical stop (a starting row is not stoppable)", async () => {
+    vi.useFakeTimers()
+    const reg = createSessionsRegistry({ persist: false })
+    const parent = reg.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: { sessionId: "p", async *send() {}, async cancel() {}, async close() {} }, adapterSlug: "fake" })
+    const child = reg.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: { sessionId: "c", async *send() {}, async cancel() {}, async close() {} }, adapterSlug: "fake", parentSessionId: parent.id })
+    reg.get(child.id)!.status = "starting"
+    const stopGuard = startMemoryGuard({ registry: reg, config: cfg({ admission: false, intervalMs: 1000 }), read: () => reading(200), log: () => {} })
+    await vi.advanceTimersByTimeAsync(3000)
+    stopGuard()
+    expect(reg.get(child.id)!.status).toBe("starting")
+    vi.useRealTimers()
+    reg.shutdown()
+  })
+
   it("one stop per tick, supervisor told with the reason, cool-down respected", async () => {
     let t = 0
     let avail = 4000
@@ -240,5 +284,14 @@ describe("daemon wiring + registry", () => {
     expect(msg.to).toBe(parent.id)
     expect(msg.text).toMatch(/stopped because free memory was critical.*300 MB available/)
     reg.shutdown()
+  })
+})
+
+describe("Retry-After on a capacity deferral", () => {
+  it("is whole seconds on a 503 capacity_deferred and absent otherwise", () => {
+    expect(spawnFailureHeaders(503, { error: "capacity_deferred", retryAfterMs: 15_000 })).toEqual({ "retry-after": "15" })
+    expect(spawnFailureHeaders(503, { error: "capacity_deferred", retryAfterMs: 400 })).toEqual({ "retry-after": "1" })
+    expect(spawnFailureHeaders(503, { error: "sandbox_egress_all_cooling" })).toEqual({})
+    expect(spawnFailureHeaders(409, { error: "capacity_deferred", retryAfterMs: 1000 })).toEqual({})
   })
 })

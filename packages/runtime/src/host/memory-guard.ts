@@ -235,26 +235,37 @@ export interface StopCandidate {
 }
 
 /**
- * Which session to stop. Only a CHILD (it has a live supervisor to tell),
+ * Stop candidates, best first. Only a CHILD (it has a live supervisor to tell),
  * never a session that itself has live children, never a keep-alive one.
- * Biggest process tree first (when sizes are known), else the newest start.
+ * Biggest process tree first (when sizes are known), else the newest start;
+ * a missing or unparsable `startedAt` sorts last, ties break on id.
  */
-export function chooseStopVictim(
+export function rankStopVictims(
   live: readonly StopCandidate[],
   rssByPid: ReadonlyMap<number, number> = new Map(),
-): StopCandidate | undefined {
+): StopCandidate[] {
   const liveIds = new Set(live.map(s => s.id))
   const parents = new Set(live.map(s => s.parentSessionId).filter((p): p is string => !!p))
   const eligible = live.filter(
     s => s.parentSessionId && liveIds.has(s.parentSessionId) && !parents.has(s.id) && s.keepAlive !== true,
   )
-  if (eligible.length === 0) return undefined
   const rss = (s: StopCandidate): number => (typeof s.pid === "number" ? rssByPid.get(s.pid) ?? 0 : 0)
+  const started = (s: StopCandidate): number => {
+    const t = Date.parse(s.startedAt ?? "")
+    return Number.isFinite(t) ? t : -Infinity
+  }
   return [...eligible].sort((a, b) => {
-    const d = rss(b) - rss(a)
-    if (d !== 0) return d
-    return Date.parse(b.startedAt ?? "") - Date.parse(a.startedAt ?? "") || 0
-  })[0]
+    if (rss(b) !== rss(a)) return rss(b) - rss(a)
+    if (started(b) !== started(a)) return started(b) > started(a) ? 1 : -1
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+}
+
+export function chooseStopVictim(
+  live: readonly StopCandidate[],
+  rssByPid: ReadonlyMap<number, number> = new Map(),
+): StopCandidate | undefined {
+  return rankStopVictims(live, rssByPid)[0]
 }
 
 /** True when the reading is critical now, or will be within `projectSec` at the drain rate since `prev`. */
@@ -320,12 +331,14 @@ export function createCriticalWatch(deps: CriticalWatchDeps): CriticalWatch {
         // Under pressure the size probe can fail; fall back to newest-first.
       }
     }
-    const victim = chooseStopVictim(live, sizes)
-    if (!victim) {
+    const ranked = rankStopVictims(live, sizes)
+    if (ranked.length === 0) {
       log(`[memory-guard] critical (${Math.round(cur.availableMb)} MB available) but no child session is eligible to stop`)
       return { critical: true }
     }
-    if (!deps.stop(victim.id)) return { critical: true }
+    // Walk the ranking: a row the registry refuses (it just ended, say) must not block the next one.
+    const victim = ranked.find(c => deps.stop(c.id))
+    if (!victim) return { critical: true }
     lastStopAt = now()
     const who = victim.label ? `${victim.label} (session ${victim.id})` : `session ${victim.id}`
     const text =
