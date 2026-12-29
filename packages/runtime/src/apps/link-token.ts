@@ -161,6 +161,7 @@ export const RESERVED_LINK_CLAIM_NAMES: readonly string[] = Object.freeze([
   "authIp",
   "authUaHash",
   "ownerKeyRef",
+  "ownerKeyBound",
 ])
 
 const LINK_CLAIM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,31}$/

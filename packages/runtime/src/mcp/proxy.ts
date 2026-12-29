@@ -693,9 +693,9 @@ export class McpProxyRegistry {
       ?._meta?.["x-client-resolve"] as
       | { read: string; inject: string }
       | undefined
-    // The owner opening's key never has the daemon read a local file for it: the path would be the phone's to choose.
+    // A call from a phone (an owner's key, a link token) never has the daemon read a local file for it: the path would be the phone's to choose.
     if (hint !== undefined && context?.ownerOpening !== undefined) {
-      return { ok: false, error: `tool "${toolName}" asks the daemon to read a client file (x-client-resolve), which an owner's key may not use`, answered: true }
+      return { ok: false, error: `tool "${toolName}" asks the daemon to read a client file (x-client-resolve), which a call from a phone may not use`, answered: true }
     }
     const resolved = await applyClientResolve(hint, args)
     try {

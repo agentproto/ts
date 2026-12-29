@@ -151,7 +151,8 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): 
   const { appId, claims } = verified.payload
   const sessionId = claims.sessionId
   if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef, keyPath)) return undefined
-  const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef: _ownerKeyRef, ...scopeClaims } = claims
+  const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef: _ownerKeyRef, ownerKeyBound: _forged, ...rest } = claims
+  const scopeClaims = _ownerKeyRef === undefined ? rest : { ...rest, ownerKeyBound: "1" } // daemon-owned: this token was obtained with an owner key
   return {
     appId,
     ...(sessionId ? { sessionId } : {}),

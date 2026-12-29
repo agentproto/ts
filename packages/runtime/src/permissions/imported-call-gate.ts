@@ -227,7 +227,7 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     // The owner opening makes the call: judged for `owner-opening:<account>`, and what would ask a human is refused, never asked.
     const ownerOpening = context?.ownerOpening
     const unidentified = unidentifiedIn ?? ownerOpening
-    const cannotAsk = (why: string): { allow: false; reason: string } => ({ allow: false, reason: `${toolName} on ${alias} ${why}, which the owner's key cannot ask; nothing was sent.` })
+    const cannotAsk = (why: string): { allow: false; reason: string } => ({ allow: false, reason: `${toolName} on ${alias} ${why}, which this call cannot ask; nothing was sent.` })
     // The scope, and so the headers, are those of the call as it is made: a session it is only judged for adds no identity.
     const callerScope = (opts.scopes ?? callerScopes).resolve(context?.callerSessionId, opts.registry)
     if (callerScope.kind === "refused") return { allow: false, reason: callerScope.reason }

@@ -62,7 +62,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { importedCallSubject } from "./imported-call-subject.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
+import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
@@ -525,7 +525,7 @@ async function dispatchAllowlistedAppTool(
     // must not become a parallel allowlist shaped differently from the
     // UI's own.
     const argMap = linkScope.toolScope[input.tool]
-    if (!argMap) {
+    if (!argMap || LINK_REFUSED_HOST_TOOLS.has(input.tool)) {
       return errorResult(
         `app_tool_call: tool "${input.tool}" is not in app "${input.appId}"'s ui.toolScope — refused under a scoped link token.`,
       )
@@ -598,15 +598,13 @@ async function dispatchAllowlistedAppTool(
       if (!deps.callImportedTool) return notEnabled("app_tool_call")
       const rest = input.tool.slice("imported:".length)
       const slash = rest.indexOf("/")
-      if (slash === -1) {
-        return errorResult(
-          `app_tool_call: malformed imported tool id "${input.tool}" — expected "imported:<alias>/<toolName>".`,
-        )
-      }
+      if (slash === -1) return errorResult(`app_tool_call: malformed imported tool id "${input.tool}" — expected "imported:<alias>/<toolName>".`)
+      const link = await importedLinkGate(input, deps.unidentifiedCaller, linkScope?.claims) // a link token: the alias is the app's, and the call is judged as a phone call
+      if ("refusal" in link) return errorResult(link.refusal)
       const result = await deps.callImportedTool(
         rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
-        deps.caller?.sessionId, ...([importedCallSubject(deps.unidentifiedCaller, linkScope)].filter(x => x !== undefined) as [string?]), // 5th argument only for an owner opening or a link token
+        deps.caller?.sessionId, ...(link.subject === undefined ? [] : [link.subject] as [string]), // 5th argument only for an owner opening or a link token
       )
       return textResult(result)
     }
