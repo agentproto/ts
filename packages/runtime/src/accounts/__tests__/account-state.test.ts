@@ -271,6 +271,39 @@ describe("account states", () => {
       expect(sent).toEqual([])
     })
 
+    it("a store that throws at once, not through a promise, never stops the checks", async () => {
+      lost()
+      const throwing = {
+        load: () => {
+          throw new Error("sync")
+        },
+        save: () => {
+          throw new Error("sync")
+        },
+      }
+      await restart(throwing as never)
+      expect(sent).toEqual([])
+      expect((await status())?.status).toBe("login_required")
+    })
+
+    it("a write that failed is tried again at the next check", async () => {
+      let fail = true
+      const saves: unknown[] = []
+      const store = {
+        load: async () => ({ a: { status: "ok" } }),
+        save: async (v: unknown) => {
+          if (fail) throw new Error("disk")
+          saves.push(v)
+        },
+      }
+      lost()
+      await restart(store as never)
+      expect(saves).toEqual([])
+      fail = false
+      await later(11 * MIN)
+      expect(saves).toEqual([{ a: { status: "login_required", loginProblem: "missing" } }])
+    })
+
     it("a store that cannot be read or written never stops the checks", async () => {
       lost()
       await restart({ load: async () => Promise.reject(new Error("disk")), save: async () => Promise.reject(new Error("disk")) } as never)

@@ -210,7 +210,8 @@ export function startAccountStates(deps: AccountStatesDeps): AccountStates {
     if (disposed) return
     if (!storedRead) {
       storedRead = true
-      const previous = await deps.store?.load().catch(() => undefined)
+      // `async` so a store that throws before returning a promise is caught too.
+      const previous = deps.store ? await (async () => deps.store!.load())().catch(() => undefined) : undefined
       if (disposed) return
       if (previous) {
         stored = new Map(Object.entries(previous).map(([profileRef, v]) => [profileRef, { profileRef, ...v } as AccountState]))
@@ -238,8 +239,9 @@ export function startAccountStates(deps: AccountStatesDeps): AccountStates {
       )
       const text = JSON.stringify(now)
       if (text !== lastSaved) {
-        lastSaved = text
-        await deps.store.save(now).catch(() => {})
+        // Remembered only once written, so a failed write is tried again at the next check.
+        const written = await (async () => deps.store!.save(now))().then(() => true, () => false)
+        if (written) lastSaved = text
       }
     }
     failedEarly.clear()
