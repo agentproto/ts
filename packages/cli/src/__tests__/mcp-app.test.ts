@@ -17,6 +17,7 @@ const {
   readDeclaredExposedToolsMock,
   loadConfigMock,
   toolMock,
+  registerToolMock,
   connectMock,
   mcpServerCtor,
 } = vi.hoisted(() => ({
@@ -25,6 +26,7 @@ const {
     readDeclaredExposedToolsMock: vi.fn(),
     loadConfigMock: vi.fn(),
     toolMock: vi.fn(),
+    registerToolMock: vi.fn(),
     connectMock: vi.fn(async (..._args: unknown[]) => {}),
     mcpServerCtor: vi.fn(),
   }))
@@ -46,6 +48,9 @@ vi.mock("@modelcontextprotocol/sdk/server/mcp.js", () => ({
     }
     tool(...args: unknown[]) {
       toolMock(...args)
+    }
+    registerTool(...args: unknown[]) {
+      registerToolMock(...args)
     }
     connect(...args: unknown[]) {
       return connectMock(...args)
@@ -69,6 +74,7 @@ beforeEach(() => {
   readDeclaredExposedToolsMock.mockReset().mockResolvedValue(undefined)
   loadConfigMock.mockReset().mockResolvedValue({})
   toolMock.mockReset()
+  registerToolMock.mockReset()
   connectMock.mockReset().mockResolvedValue(undefined)
   mcpServerCtor.mockReset()
   delete process.env.AGENTPROTO_DAEMON_URL
@@ -132,9 +138,9 @@ describe("runMcpApp — tool registration", () => {
     expect(mcpServerCtor).toHaveBeenCalledWith(
       expect.objectContaining({ name: expect.stringContaining("book1") }),
     )
-    expect(toolMock).toHaveBeenCalledTimes(2)
-    expect(toolMock.mock.calls[0]?.[0]).toBe("app_run")
-    expect(toolMock.mock.calls[1]?.[0]).toBe("app_status")
+    expect(registerToolMock).toHaveBeenCalledTimes(2)
+    expect(registerToolMock.mock.calls[0]?.[0]).toBe("app_run")
+    expect(registerToolMock.mock.calls[1]?.[0]).toBe("app_status")
     expect(connectMock).toHaveBeenCalledTimes(1)
     expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("serving 2 tool(s) for app \"book1\""))
 
@@ -152,6 +158,7 @@ describe("runMcpApp — tool registration", () => {
     await flushMicrotasks()
 
     expect(toolMock).not.toHaveBeenCalled()
+    expect(registerToolMock).not.toHaveBeenCalled()
     expect(connectMock).toHaveBeenCalledTimes(1)
 
     errSpy.mockRestore()
@@ -279,7 +286,7 @@ describe("runMcpApp — exposes.tools", () => {
     await serve(["bureau", "--verbose", "extra"])
     expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("ignoring unknown flag --verbose"))
     expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("ignoring unexpected argument extra"))
-    expect(toolMock.mock.calls.map(c => c[0])).toEqual(["app_run"])
+    expect(registerToolMock.mock.calls.map(c => c[0])).toEqual(["app_run"])
     errSpy.mockRestore()
   })
 
@@ -288,8 +295,53 @@ describe("runMcpApp — exposes.tools", () => {
     const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
     await serve(["bureau"])
 
-    expect(toolMock.mock.calls.map(c => c[0])).toEqual(["app_run", "bureau.status"])
+    expect(registerToolMock.mock.calls.map(c => c[0])).toEqual(["app_run", "bureau.status"])
     expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("declares no `exposes.tools`"))
+    errSpy.mockRestore()
+  })
+
+  it("legacy ui.tools tools accept flat arguments and forward them without dropping the call", async () => {
+    readDeclaredUIToolsMock.mockResolvedValue(["workflow_run_file"])
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    await serve(["bureau"])
+
+    const call = registerToolMock.mock.calls[0] as [string, { inputSchema: { safeParse: (v: unknown) => { success: boolean; data?: unknown } } }, (input: Record<string, unknown>) => Promise<unknown>]
+    const parsed = call[1].inputSchema.safeParse({ path: "/w/WORKFLOW.md", appId: "app", input: { url: "u" } })
+    expect(parsed.success).toBe(true)
+    expect(parsed.data).toEqual({ path: "/w/WORKFLOW.md", appId: "app", input: { url: "u" } })
+    await call[2]({ path: "/w/WORKFLOW.md", appId: "app", input: { url: "u" } })
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:18790/apps/bureau/tool-call",
+      expect.objectContaining({
+        body: JSON.stringify({ tool: "workflow_run_file", args: { path: "/w/WORKFLOW.md", appId: "app", input: { url: "u" } } }),
+      }),
+    )
+    errSpy.mockRestore()
+  })
+
+  it("legacy ui.tools tools keep the historical { args } wrapper", async () => {
+    readDeclaredUIToolsMock.mockResolvedValue(["app_run"])
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: [{ type: "text", text: "ok" }] }),
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    await serve(["bureau"])
+
+    const call = registerToolMock.mock.calls[0] as [string, unknown, (input: Record<string, unknown>) => Promise<unknown>]
+    await call[2]({ args: { foo: "bar" } })
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:18790/apps/bureau/tool-call",
+      expect.objectContaining({ body: JSON.stringify({ tool: "app_run", args: { foo: "bar" } }) }),
+    )
     errSpy.mockRestore()
   })
 })

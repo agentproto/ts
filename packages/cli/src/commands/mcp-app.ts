@@ -129,6 +129,22 @@ const GENERIC_ARGS_SHAPE: ZodRawShape = {
   args: z.record(z.string(), z.unknown()).optional().describe("Arguments for the underlying tool."),
 }
 
+/**
+ * Arguments of a legacy `ui.tools` mcp-app tool. The historical form is
+ * `{ args: {...} }`; a flat call (`{ path, appId, input }`) is forwarded as
+ * those top-level keys, never collapsed to `{}`. `{ args }` alone (or with
+ * undefined siblings) still unwraps so existing clients keep working.
+ */
+export function legacyToolArgs(input: Record<string, unknown>): Record<string, unknown> {
+  const keys = Object.keys(input).filter(key => input[key] !== undefined)
+  const onlyWrapper = keys.length === 1 && keys[0] === "args"
+  if (onlyWrapper && input.args && typeof input.args === "object" && !Array.isArray(input.args)) {
+    return input.args as Record<string, unknown>
+  }
+  const { args: _args, ...rest } = input
+  return rest
+}
+
 export async function runMcpApp(args: readonly string[]): Promise<number> {
   if (args[0] === "--http") return runMcpAppHttp(args.slice(1))
   if (args.includes("--help") || args.includes("-h")) {
@@ -215,13 +231,22 @@ export async function runMcpApp(args: readonly string[]): Promise<number> {
       served++
     }
   } else {
+    // Legacy `ui.tools` apps have no declared input schema. Accept both the
+    // historical `{ args: {...} }` wrapper and flat top-level arguments (the
+    // shape a caller sends when it reads the tool's name only); never silently
+    // drop a flat call and forward `{}` to the daemon.
+    const legacySchema = z.object(GENERIC_ARGS_SHAPE).passthrough()
     for (const toolName of legacyTools ?? []) {
-      server.tool(
+      server.registerTool(
         toolName,
-        `Scoped proxy for installed app "${appId}"'s "${toolName}" tool (see the app's ui.tools allowlist).`,
-        GENERIC_ARGS_SHAPE,
+        {
+          description:
+            `Scoped proxy for installed app "${appId}"'s "${toolName}" tool (see the app's ui.tools allowlist). ` +
+            "Arguments may be passed flat or wrapped as { args: {...} }.",
+          inputSchema: legacySchema,
+        },
         async (input: Record<string, unknown>) =>
-          callScopedTool(toolCallUrl, toolName, (input.args as Record<string, unknown> | undefined) ?? {}, process.env, ensure),
+          callScopedTool(toolCallUrl, toolName, legacyToolArgs(input), process.env, ensure),
       )
       served++
     }
