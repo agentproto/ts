@@ -91,3 +91,28 @@ test("CLI exits non-zero on a leak and zero when clean", () => {
   withPackage({ "package.json": pkg, "dist/a.mjs": "// /home/mireille/x" }, dir => assert.equal(run(dir), 1))
   withPackage({ "package.json": pkg, "dist/a.mjs": "// /home/user/x" }, dir => assert.equal(run(dir), 0))
 })
+
+test("flags a French mobile number, allows the documented fakes", () => {
+  assert.deepEqual(kinds("call +33 6 98 76 54 32"), ["fr-mobile-number"])
+  assert.deepEqual(kinds('contactRef: "+33712345670"'), ["fr-mobile-number"])
+  assert.deepEqual(kinds("tel 06.98.76.54.32"), ["fr-mobile-number"])
+  for (const ok of ["+33600000000", "+33600000002", "+33612345678", "06 12 34 56 78", "+15550100"]) {
+    assert.deepEqual(kinds(ok), [], ok)
+  }
+})
+
+test("flags a long token in a URL, allows short or templated ones, never echoes it", () => {
+  const long = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v"
+  assert.deepEqual(kinds(`https://x.test/ui#token=${long}`), ["token-in-url"])
+  assert.deepEqual(kinds(`https://x.test/mcp?a=1&token=${long}`), ["token-in-url"])
+  for (const ok of ["https://x.test/ui#token=<TOKEN>", "http://127.0.0.1/mcp?token=SECRET", "?token=${bearer}", "#token=…"]) {
+    assert.deepEqual(kinds(ok), [], ok)
+  }
+  const [h] = scanText(`#token=${long}`)
+  assert.equal(JSON.stringify(h).includes(long), false)
+})
+
+test("a volume named SSD or Code is no longer a placeholder", () => {
+  assert.deepEqual(kinds("/Volumes/SSD/Code/x"), ["macos-volume"])
+  assert.deepEqual(kinds("/Volumes/Code/x"), ["macos-volume"])
+})

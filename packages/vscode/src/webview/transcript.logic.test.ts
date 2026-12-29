@@ -231,7 +231,7 @@ describe("toolIoDocumentName", () => {
     // agentproto tool names embed their target ("read: /Volumes/…/index.ts").
     // Left raw, the slashes would fabricate extra URI path segments and the
     // tab would be titled "index.ts".
-    const name = toolIoDocumentName("read: /Volumes/SSD/Code/src/index.ts", "output", "seg-12", false)
+    const name = toolIoDocumentName("read: /Volumes/Work/acme/src/index.ts", "output", "seg-12", false)
     expect(name).not.toContain("/")
     expect(name).toMatch(/\.log$/)
   })

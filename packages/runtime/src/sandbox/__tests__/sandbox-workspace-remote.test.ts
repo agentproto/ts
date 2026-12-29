@@ -361,7 +361,7 @@ describe("resolveBoxCwdRequest", () => {
   })
 
   it("ignores host paths with a warning", () => {
-    for (const host of ["/Users/me/repo", "/Volumes/SSD/Code", "C:\\Work\\repo"]) {
+    for (const host of ["/Users/me/repo", "/Volumes/Work/acme", "C:\\Work\\repo"]) {
       const r = resolve(host)
       expect(looksLikeHostOnlyPath(host)).toBe(true)
       expect(r.cwd).toBe(base)

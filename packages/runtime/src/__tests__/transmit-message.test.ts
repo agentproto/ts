@@ -219,7 +219,7 @@ describe("transmit_message", () => {
         provider: "agentpush",
         alias: "agentpush-prod",
         source: "whatsapp",
-        contact_ref: "+33679942048",
+        contact_ref: "+33600000000",
         text: "hello",
         sessionId: "sess_blocked",
       },
@@ -234,7 +234,7 @@ describe("transmit_message", () => {
       suggestion:
         "La fenêtre de session WhatsApp 24h est expirée ou absente. Utilisez un template approuvé pour initier la conversation.",
     })
-    expect(bindingStore.get("agentpush-prod", "whatsapp", "+33679942048")).toBeUndefined()
+    expect(bindingStore.get("agentpush-prod", "whatsapp", "+33600000000")).toBeUndefined()
   })
 
   it("agentpush provider uploads attachments and sends media", async () => {

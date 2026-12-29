@@ -155,13 +155,13 @@ interface ClaudeJsonlMeta {
  * characters are left untouched instead of becoming `-`, so the computed
  * directory never matches the one claude actually created.
  *
- * Reconstruction proof (both real, both `ls ~/.claude/projects/`-verified):
+ * Reconstruction proof (the second mirrors a real directory layout):
  *   cwd  /Users/me/.agentproto/worktrees/ts/gc-fresh-hold
  *   →    -Users-me--agentproto-worktrees-ts-gc-fresh-hold
  *   (note the "--" from "/." — one dash for "/", one for ".", not collapsed)
  *
- *   cwd  /Volumes/SSD/Code/_agentproto-worktrees/adapter-claude-sdk
- *   →    -Volumes-SSD-Code--agentproto-worktrees-adapter-claude-sdk
+ *   cwd  /Volumes/Work/acme/_worktrees/adapter-claude-sdk
+ *   →    -Volumes-Work-acme--worktrees-adapter-claude-sdk
  *   (same double-dash shape, this time from "/_")
  */
 export function claudeProjectSlug(cwd: string): string {

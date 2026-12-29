@@ -79,10 +79,10 @@ describe("claudeProjectSlug", () => {
   })
 
   it("real-world reconstruction #2: an underscore-prefixed worktree root", () => {
-    // Live-verified against a real ~/.claude/projects/ directory name.
-    const cwd = "/Volumes/SSD/Code/_agentproto-worktrees/adapter-claude-sdk"
+    // Same shape as a real ~/.claude/projects/ directory name.
+    const cwd = "/Volumes/Work/acme/_worktrees/adapter-claude-sdk"
     expect(claudeProjectSlug(cwd)).toBe(
-      "-Volumes-SSD-Code--agentproto-worktrees-adapter-claude-sdk",
+      "-Volumes-Work-acme--worktrees-adapter-claude-sdk",
     )
   })
 
