@@ -64,8 +64,9 @@
  * will live, which is one reason it must be separable from the source tree.
  */
 
+import { randomBytes } from "node:crypto"
 import { statSync } from "node:fs"
-import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -607,17 +608,40 @@ export async function resolveAppDataRoots(
   }
 }
 
-/** Best-effort symlink escape defence for an existing target — realpath the
- *  file/dir and assert it still lands inside `root`. */
-async function assertRealInside(root: string, target: string): Promise<void> {
-  let real: string
-  try {
-    real = await realpath(target)
-  } catch {
-    return
+/** The real location a path resolves to, even when it does not exist yet: the
+ *  nearest existing ancestor is resolved and the missing tail is appended. A
+ *  link that dangles on the way is refused (a write would create its
+ *  destination, wherever that is). */
+async function realWithTail(target: string): Promise<string> {
+  let cur = target
+  const tail: string[] = []
+  for (;;) {
+    try {
+      return join(await realpath(cur), ...tail)
+    } catch {
+      let isLink = false
+      try {
+        isLink = (await lstat(cur)).isSymbolicLink()
+      } catch {
+        // not there at all: climb
+      }
+      if (isLink) throw new AppPathTraversalError(target)
+      const parent = dirname(cur)
+      if (parent === cur) return target
+      tail.unshift(basename(cur))
+      cur = parent
+    }
   }
-  const rootWithSep = root.endsWith(sep) ? root : root + sep
-  if (real !== root && !real.startsWith(rootWithSep)) {
+}
+
+/** Symlink escape defence — resolve the target (or, for a path that does not
+ *  exist yet, its nearest existing parent) and assert it lands inside `root`.
+ *  Call it again right before a write: a link can appear in between. */
+export async function assertRealInside(root: string, target: string): Promise<void> {
+  const real = await realWithTail(target)
+  const realRoot = await realWithTail(root)
+  const rootWithSep = realRoot.endsWith(sep) ? realRoot : realRoot + sep
+  if (real !== realRoot && !real.startsWith(rootWithSep)) {
     throw new AppPathTraversalError(target)
   }
 }
@@ -707,8 +731,9 @@ function errorResult(text: string): {
 
 async function atomicWrite(filePath: string, data: string): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.tmp.${process.pid}`
-  await writeFile(tmp, data, "utf8")
+  // An unpredictable name, created exclusively: a link left at a guessable name is never followed.
+  const tmp = `${filePath}.tmp.${randomBytes(8).toString("hex")}`
+  await writeFile(tmp, data, { encoding: "utf8", flag: "wx" })
   await rename(tmp, filePath)
 }
 
@@ -919,6 +944,7 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
       const installed = visibleApp(input.appId)
       if (!installed) return errorResult(`app_data_write: no installed app "${input.appId}".`)
       let target: string
+      let targetRoot: string
       let warning: string | undefined
       try {
         await guard(installed, "data", "write")
@@ -940,7 +966,9 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
             console.warn(`app_data_write: ${input.appId}: ${warning}`)
           }
         }
-        target = (await locateAppDataPath(roots, input.path)).target
+        const located = await locateAppDataPath(roots, input.path)
+        target = located.target
+        targetRoot = located.root
       } catch (err) {
         return errorResult(`app_data_write: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -961,6 +989,11 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
         }
       }
       try {
+        // A link may have appeared since the path was located: check again
+        // before anything is created, and once more after the folders exist.
+        await assertRealInside(targetRoot, target)
+        await mkdir(dirname(target), { recursive: true })
+        await assertRealInside(targetRoot, target)
         await atomicWrite(target, payload)
         return textResult({
           appId: input.appId,
