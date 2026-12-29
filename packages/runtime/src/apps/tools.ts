@@ -336,7 +336,9 @@ export async function resolveAgentRefsForWorkflow(
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),
       ...(projected.instructions !== undefined ? { instructions: projected.instructions } : {}),
       ...(projected.systemPrompt !== undefined ? { systemPrompt: projected.systemPrompt } : {}),
-      ...(projected.warnings.length > 0 ? { warnings: projected.warnings } : {}),
+      ...(projected.warnings.length > 0 || chosen !== undefined
+        ? { warnings: [...(chosen !== undefined ? [`agent "${agent.id}" leaves its harness to this machine: running on ${chosen.harness} (${chosen.reason})`] : []), ...projected.warnings] }
+        : {}),
     }
   }
   return refs

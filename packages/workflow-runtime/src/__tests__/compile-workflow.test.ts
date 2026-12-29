@@ -686,7 +686,7 @@ describe("compileWorkflow — declarative agent step", () => {
   })
 
   it("an agent ref's host-chosen access and turnRetry are the step's defaults, while the step spawns that adapter", () => {
-    const retry = { on: ["rate_limit"] }
+    const retry = { on: ["rate-limit"] }
     const refs = { "@my-app/helper": { adapter: "codex", access: { profileRef: "work" }, turnRetry: retry } }
     const compile = (step: Record<string, unknown>) =>
       compileWorkflow(

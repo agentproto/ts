@@ -176,7 +176,7 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     const installed = await install(client, dirA)
     const workflowPath = installed.workflows[0].path as string
     const handle = await loadWorkflowHandle(workflowPath)
-    const retry = { on: ["rate_limit"], maxRetries: 2 }
+    const retry = { on: ["rate-limit"], maxRetries: 2 }
     // Claude Code is connected first but is not installed here; Codex is signed in through a profile, under a default preset.
     const machine: PresentAgentDeps = {
       listPresets: async () => [{ id: "mine", harnessSlug: "codex", isDefault: true, defaultModel: "gpt-5", turnRetry: retry } as never],
@@ -222,6 +222,70 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     await expect(
       resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, none as never, { workflowPath, steps: handle.steps, presentAgents: machine }),
     ).rejects.toThrow(failed.ok ? "" : failed.error)
+  })
+
+  it("`model: auto` with only a connected harness runs on it and says so; nothing configured says what to set; an explicit harness is left alone", async () => {
+    const agentOf = (id: string, metadata?: Record<string, string>) => ({
+      agent: defineAgent({
+        schema: "agent/v1", id, description: `${id} agent.`, model: "auto", workflows: [{ ref: "auto-flow" }],
+        ...(metadata ? { metadata } : {}),
+      }),
+      body: `You are ${id}.`,
+    })
+    const app = defineApp({
+      id: "@test/auto-connected",
+      name: "Auto connected",
+      agents: [agentOf("helper")],
+      workflows: [
+        defineWorkflow({ id: "auto-flow", name: "Auto flow", description: "One auto agent.", version: "0.1.0", inputs: {}, outputs: {}, steps: [agentStep("s1", "helper")] }),
+      ],
+    })
+    await app.emit(dirA)
+    const installed = await install(client, dirA)
+    const workflowPath = installed.workflows[0].path as string
+    const handle = await loadWorkflowHandle(workflowPath)
+    const base: PresentAgentDeps = {
+      listPresets: async () => [], listProfiles: async () => [], configuredHarnesses: async () => [], hasProviderKey: async () => false,
+      discover: () => [{ endpoint: "anthropic", method: "oauth-bearer", origin: "claude-code", hint: "login" }],
+    }
+    const claudeOnly = async (slug: string) => (slug === "claude-code" ? { startSession: fakeStartSession(), commandPreview: "claude" } : null)
+    const resolve = (adapterResolver: unknown, deps: PresentAgentDeps) =>
+      resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, adapterResolver as never, { workflowPath, steps: handle.steps, presentAgents: deps })
+
+    // No preset: the connected harness is the choice, and the run result carries why.
+    const refs = await resolve(claudeOnly, base)
+    expect(refs?.helper?.adapter).toBe("claude-code")
+    expect(refs?.helper?.access).toBeUndefined()
+    expect(refs?.helper?.warnings?.[0]).toMatch(/running on claude-code \(signed in to Claude Code\)/)
+
+    // Nothing configured: the error names what to set up.
+    await expect(resolve(claudeOnly, { ...base, discover: () => [] })).rejects.toThrow(/sign in to Claude Code.*codex login.*agentproto auth provider set/s)
+
+    // An explicit harness keeps its behavior: no choice, no warning, the machine is not asked.
+    const explicitApp = defineApp({
+      id: "@test/auto-explicit",
+      name: "Auto explicit",
+      agents: [agentOf("helper", { harness: "codex" })],
+      workflows: [
+        defineWorkflow({ id: "auto-flow", name: "Explicit", description: "One pinned agent.", version: "0.1.0", inputs: {}, outputs: {}, steps: [agentStep("s1", "helper")] }),
+      ],
+    })
+    const dirB = await mkdtemp(join(tmpdir(), "workflow-agent-refs-explicit-"))
+    try {
+      await explicitApp.emit(dirB)
+      const inst = await install(client, dirB)
+      const path = inst.workflows[0].path as string
+      const h = await loadWorkflowHandle(path)
+      const listPresets = vi.fn(async () => [])
+      const pinned = await resolveAgentRefsForWorkflow(appRegistry, h.id, undefined, claudeOnly as never, {
+        workflowPath: path, steps: h.steps, presentAgents: { ...base, listPresets },
+      })
+      expect(pinned?.helper?.adapter).toBe("codex")
+      expect(pinned?.helper?.warnings).toBeUndefined()
+      expect(listPresets).not.toHaveBeenCalled()
+    } finally {
+      await rm(dirB, { recursive: true, force: true })
+    }
   })
 
   it("finds the agent nested inside a map and then a parallel", async () => {
