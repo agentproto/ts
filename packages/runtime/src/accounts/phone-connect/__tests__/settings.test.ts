@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { allowPhoneConnect, phoneConnectStatus, readPhoneConnectSetting, revokePhoneConnect, withPhoneConnectAllowed, withPhoneConnectRevoked } from "../settings.js"
@@ -162,10 +162,60 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
         allowPhoneConnect({ telegramId: "6", botId: "7" }, { path }),
         revokePhoneConnect({ telegramId: "3" }, { path }),
       ])
-      expect(outs.map(o => o.ok)).toEqual([true, true, true, true, true])
+      // Revokes always land; an allow overtaken by another writer says so (it is never retried), and what it says is true.
+      expect([outs[0]!.ok, outs[1]!.ok, outs[4]!.ok]).toEqual([true, true, true])
       const final = await phoneConnectStatus(path)
       expect(final).toMatchObject({ state: "on" })
-      expect([...(final as unknown as { telegramIds: string[] }).telegramIds].sort()).toEqual(["4", "5", "6"])
+      const ids = [...(final as unknown as { telegramIds: string[] }).telegramIds]
+      expect(ids).not.toContain("1")
+      expect(ids).not.toContain("2")
+      expect(ids).not.toContain("3")
+      expect(ids).toContain("4")
+      for (const [i, id] of [[2, "5"], [3, "6"]] as const) expect(ids.includes(id)).toBe(outs[i]!.ok)
+    })
+
+    it("a slow allow never brings back an account revoked meanwhile: its commit is refused and it reports the write as lost", async () => {
+      const path = tmp()
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })
+      await allowPhoneConnect({ telegramId: "2", botId: "7" }, { path })
+      const out = await allowPhoneConnect({ telegramId: "3", botId: "7" }, {
+        path,
+        // Slow: the revoke runs to the end between this allow's read and its commit.
+        beforeCommit: async () => { expect(await revokePhoneConnect({ telegramId: "1" }, { path })).toMatchObject({ ok: true }) },
+      })
+      expect(out).toMatchObject({ ok: false })
+      expect((out as { reason: string }).reason).toMatch(/lost/)
+      expect(await phoneConnectStatus(path)).toMatchObject({ state: "on", telegramIds: ["2"] })
+    })
+
+    it("an allow is not applied again over a closure that lands right after its write: it reports the loss and the setting stays closed", async () => {
+      const path = tmp()
+      const out = await allowPhoneConnect({ telegramId: "1", botId: "7" }, {
+        path,
+        afterSave: async () => { await revokePhoneConnect({ all: true }, { path }) },
+      })
+      expect(out).toMatchObject({ ok: false })
+      expect(await phoneConnectStatus(path)).toMatchObject({ state: "off" })
+    })
+
+    it("a closure that lands while a revoke is being written is kept: the revoke is applied on top of it", async () => {
+      const path = tmp()
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })
+      await allowPhoneConnect({ telegramId: "2", botId: "7" }, { path })
+      let first = true
+      const out = await revokePhoneConnect({ telegramId: "1" }, {
+        path,
+        beforeCommit: async () => {
+          if (!first) return
+          first = false
+          // A writer outside this command (no lock of ours to wait on) closes everything.
+          const cfg = JSON.parse(readFileSync(path, "utf8"))
+          cfg.accounts.phoneConnect = { enabled: false, telegramIds: [], telegramBotIds: [] }
+          writeFileSync(path, JSON.stringify(cfg))
+        },
+      })
+      expect(out).toMatchObject({ ok: true, setting: { state: "off" } })
+      expect(await phoneConnectStatus(path)).toMatchObject({ state: "off" })
     })
 
     it("a revoke that is overwritten right after it is written is retried and lands, or is reported", async () => {
@@ -179,12 +229,42 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
       expect(await phoneConnectStatus(path)).toMatchObject({ state: "on", telegramIds: ["2"] })
     })
 
-    it("a lock left behind by a dead writer does not block the next one", async () => {
+    it("works on a fresh home: the first allow creates the directory and succeeds", async () => {
+      const path = join(tmp(), "..", "fresh-home", "nested", "config.json")
+      expect(await allowPhoneConnect({ telegramId: "42", botId: "7" }, { path })).toMatchObject({ ok: true })
+      expect(await phoneConnectStatus(path)).toMatchObject({ state: "on", telegramIds: ["42"] })
+    })
+
+    it("leaves no lock or temporary file behind, and a stale lock file next to the config is not in the way", async () => {
       const path = tmp()
       writeFileSync(`${path}.lock`, "99999999")
-      const old = new Date(Date.now() - 120_000)
-      utimesSync(`${path}.lock`, old, old)
       expect(await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })).toMatchObject({ ok: true })
+      expect(await revokePhoneConnect({ telegramId: "1" }, { path })).toMatchObject({ ok: true })
+      expect(readdirSync(dirname(path)).filter(n => n.endsWith(".tmp"))).toEqual([])
+    })
+
+    it("a write is only committed over the bytes that were read: a file changed in between is not overwritten", async () => {
+      const path = tmp()
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })
+      const seen: string[] = []
+      let first = true
+      // Another writer changes an unrelated key between our read and our commit; ours must be applied on top of it, not over it.
+      const out = await revokePhoneConnect({ telegramId: "1" }, {
+        path,
+        beforeCommit: () => {
+          if (!first) return
+          first = false
+          const cfg = JSON.parse(readFileSync(path, "utf8"))
+          cfg.titler = { model: "theirs" }
+          writeFileSync(path, JSON.stringify(cfg))
+          seen.push("changed")
+        },
+      })
+      expect(seen).toEqual(["changed"])
+      expect(out).toMatchObject({ ok: true, setting: { state: "off" } })
+      const final = JSON.parse(readFileSync(path, "utf8"))
+      expect(final.titler).toEqual({ model: "theirs" })
+      expect(final.accounts.phoneConnect.telegramIds).toEqual([])
     })
 
     it("records distinct fixed reasons for a refused input, an unusable setting and a lost write", async () => {

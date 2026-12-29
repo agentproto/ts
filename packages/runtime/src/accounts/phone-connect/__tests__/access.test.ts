@@ -284,6 +284,44 @@ describe("owner access: withdrawal and burnt proofs", () => {
     expect(await rig2.access.exchange({ openingId: OPENING, pageInstance: page(1), proof: p2 })).toEqual({ ok: false, reason: "revoked" })
   })
 
+  it("a page that reloads too often is refused rather than a key forgotten: the first key still burns the page", async () => {
+    const rig = newRig()
+    rig.access.openOpening(OPENING)
+    const proof = rig.proof()
+    const first = await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })
+    if (!first.ok) throw new Error("exchange")
+    let refusedAt = 0
+    for (let i = 2; i <= 200; i++) {
+      const r = await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })
+      if (!r.ok) { expect(r).toEqual({ ok: false, reason: "table_full" }); refusedAt = i; break }
+    }
+    expect(refusedAt).toBeGreaterThan(1)
+    rig.access.revokeKey(first.key)
+    expect(await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })).toEqual({ ok: false, reason: "revoked" })
+  })
+
+  it("the audit line of a revokeKey names the account even when the key is already gone", async () => {
+    const rig = newRig()
+    rig.access.openOpening(OPENING)
+    const proof = rig.proof()
+    const first = await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })
+    if (!first.ok) throw new Error("exchange")
+    await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })
+    rig.access.revokeKey(first.key)
+    expect(rig.lines.map(l => JSON.parse(l)).filter(e => e.action === "revoke")).toContainEqual({ action: "revoke", ok: true, telegramUserId: OWNER })
+  })
+
+  it("revokeKey with an older key of a page also cuts the key the page holds now", async () => {
+    const rig = newRig()
+    rig.access.openOpening(OPENING)
+    const proof = rig.proof()
+    const older = await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })
+    const current = await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })
+    if (!older.ok || !current.ok) throw new Error("exchange")
+    rig.access.revokeKey(older.key)
+    expect(await rig.access.check(current.key, { openingId: OPENING })).toMatchObject({ ok: false })
+  })
+
   it("an opening id is never reopened, even after many openings: a full tombstone table refuses new openings instead of forgetting", async () => {
     const rig = newRig()
     for (let i = 0; i < 70_000; i++) {

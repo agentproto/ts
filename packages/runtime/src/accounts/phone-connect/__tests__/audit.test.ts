@@ -86,16 +86,21 @@ describe("the audit file", () => {
     expect(() => createPhoneConnectAudit({ sink }).record({ action: "check", ok: true })).not.toThrow()
   })
 
-  it("the rotation checks the new file too: owner, regular file, and 0600", () => {
+  it("the rotation checks the new file too: a wider file that takes the place of the set-aside one is tightened to 0600", () => {
     const dir = mkdtempSync(join(tmpdir(), "pc-audit-"))
     dirs.push(dir)
     const path = join(dir, "audit.log")
     writeFileSync(path, `${"x".repeat(150)}\n`, { mode: 0o600 })
-    const sink = fileAuditSink(path, { maxBytes: 160 })
-    // Between the set-aside and the reopen another process puts a wider file in place: simulate with a umask-wide new file.
-    const prev = process.umask(0)
-    try { sink("y".repeat(40)) } finally { process.umask(prev) }
+    let called = false
+    const sink = fileAuditSink(path, {
+      maxBytes: 160,
+      // Between the set-aside and the reopen another process puts a wider file in place.
+      afterRename: () => { called = true; writeFileSync(path, "planted\n", { mode: 0o644 }); chmodSync(path, 0o644) },
+    })
+    sink("y".repeat(40))
+    expect(called).toBe(true)
     expect(statSync(path).mode & 0o777).toBe(0o600)
+    expect(readFileSync(path, "utf8")).toContain("y".repeat(40))
     expect(statSync(`${path}.1`).size).toBeGreaterThan(0)
   })
 

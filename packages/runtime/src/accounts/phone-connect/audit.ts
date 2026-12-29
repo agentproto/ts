@@ -86,7 +86,7 @@ export const AUDIT_MAX_BYTES = 1024 * 1024
  * is not waited on), owned by the caller, and tightened to 0600 when an older file was wider. Past `maxBytes` the file is set aside as
  * `<path>.1` and a new one starts.
  */
-export function fileAuditSink(path: string, opts: { maxBytes?: number } = {}): PhoneConnectAuditSink {
+export function fileAuditSink(path: string, opts: { maxBytes?: number; /** Test seam: runs between the set-aside and the reopen. Only code sets it. */ afterRename?: () => void } = {}): PhoneConnectAuditSink {
   const maxBytes = opts.maxBytes ?? AUDIT_MAX_BYTES
   const open = (): number => openSync(path, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
   return line => {
@@ -108,6 +108,7 @@ export function fileAuditSink(path: string, opts: { maxBytes?: number } = {}): P
         fd = -1
         closeSync(old)
         renameSync(path, `${path}.1`)
+        opts.afterRename?.()
         fd = open()
         if (usable(fd) === undefined) return
       }

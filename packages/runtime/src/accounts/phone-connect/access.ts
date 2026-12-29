@@ -32,6 +32,8 @@ export const PROOF_BEFORE_OPENING_TOLERANCE_MS = 60_000
 const MAX_KEYS = 256
 const MAX_BINDINGS = 1024
 const MAX_OPENINGS = 16
+/** Keys one page of one opening may be issued (reloads included). Past it the exchange is refused: a key is never forgotten to make room. */
+const MAX_KEYS_PER_PAGE = 64
 /** Closed opening ids remembered (a few bytes each). Past it new openings are refused, never an old id forgotten: "never reopened" holds. */
 const MAX_CLOSED_IDS = 65_536
 const KEY_PREFIX = "pck_"
@@ -114,8 +116,8 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
   const closedIds = new Set<string>()
   const keys = new Map<string, KeyRecord>()
   const bindings = new Map<string, Binding>()
-  /** The page each key hash was issued to, kept after the key itself is gone (superseded, dropped by a check, expired): revoking it still burns that page's proofs. Bounded, oldest first. */
-  const pageOfKey = new Map<string, { openingId: string; pageInstance: string }>()
+  /** The page each key hash was issued to, kept after the key itself is gone (superseded, dropped by a check): revoking it still burns that page's proofs. Never evicted: it ends with its opening, and a page that reloads more than `MAX_KEYS_PER_PAGE` times is refused instead. */
+  const pageOfKey = new Map<string, { openingId: string; pageInstance: string; telegramUserId: string }>()
 
   /** A reader that fails reads as "invalid", which closes every check. */
   const readSetting = async (): Promise<PhoneConnectSetting> => {
@@ -132,6 +134,7 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
       closedIds.add(openingId)
     }
     for (const [h, k] of keys) if (k.openingId === openingId) keys.delete(h)
+    for (const [h, k] of pageOfKey) if (k.openingId === openingId) pageOfKey.delete(h)
     if (had && reason !== undefined) audit.record({ action: "close", ok: true, reason })
     return had
   }
@@ -236,11 +239,12 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
       }
       // A page that reloads holds one key at a time: its earlier key dies.
       for (const [h, k] of keys) if (k.openingId === input.openingId && k.pageInstance === input.pageInstance) keys.delete(h)
-      if (keys.size >= MAX_KEYS) return refuse("exchange", "table_full", ctx)
+      let issued = 0
+      for (const k of pageOfKey.values()) if (k.openingId === input.openingId && k.pageInstance === input.pageInstance) issued += 1
+      if (keys.size >= MAX_KEYS || issued >= MAX_KEYS_PER_PAGE) return refuse("exchange", "table_full", ctx)
       const key = newSecret(KEY_PREFIX)
       const keyHash = sha256hex(key)
-      pageOfKey.set(keyHash, { openingId: input.openingId, pageInstance: input.pageInstance })
-      if (pageOfKey.size > MAX_BINDINGS * 4) pageOfKey.delete(pageOfKey.keys().next().value as string)
+      pageOfKey.set(keyHash, { openingId: input.openingId, pageInstance: input.pageInstance, telegramUserId: proof.userId })
       keys.set(keyHash, { openingId: input.openingId, telegramUserId: proof.userId, botId: proof.botId, pageInstance: input.pageInstance, expiresAtMs: opening.expiresAtMs, proofHash: proof.proofHash })
       audit.record({ action: "exchange", ok: true, telegramUserId: proof.userId, ...(input.peer ? { peer: input.peer } : {}) })
       return { ok: true, key, expiresAtMs: opening.expiresAtMs, openingId: input.openingId, telegramUserId: proof.userId }
@@ -271,13 +275,14 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
 
     revokeKey(key) {
       const hash = typeof key === "string" ? sha256hex(key) : undefined
-      const rec = hash === undefined ? undefined : (keys.get(hash) ?? pageOfKey.get(hash))
-      const who = hash === undefined ? undefined : keys.get(hash)?.telegramUserId
+      const rec = hash === undefined ? undefined : pageOfKey.get(hash)
       if (hash !== undefined) keys.delete(hash)
+      // Any key of that page of that opening dies with it, the current one included, even when an older key of the page was the one presented.
+      if (rec !== undefined) for (const [h, k] of keys) if (k.openingId === rec.openingId && k.pageInstance === rec.pageInstance) keys.delete(h)
       // Every proof that opened this page of this opening is burnt, not only the last one (a reloaded page may have used several): each stays dead until it expires.
       // The page is found from the key's hash even when the key itself is already gone.
       if (rec !== undefined) for (const b of bindings.values()) if (b.openingId === rec.openingId && b.pageInstance === rec.pageInstance) b.burnt = true
-      audit.record({ action: "revoke", ok: true, ...(who !== undefined ? { telegramUserId: who } : {}) })
+      audit.record({ action: "revoke", ok: true, ...(rec !== undefined ? { telegramUserId: rec.telegramUserId } : {}) })
     },
 
     revokeAccount(telegramUserId) {

@@ -133,17 +133,18 @@ export function withPhoneConnectRevoked(config: Config, input: { telegramId?: st
 }
 
 /**
- * The configuration as a JSON object, read STRICTLY: no file is `{}`, but a file that exists and cannot be read, is not JSON or is not an object
- * throws. The tolerant `loadConfig` answers `{}` for those, and a writer that started from it would erase the whole file.
+ * The configuration as a JSON object, read STRICTLY, with the exact bytes it came from: no file is `{}` (raw `null`), but a file that exists and
+ * cannot be read, is not JSON or is not an object throws. The tolerant `loadConfig` answers `{}` for those, and a writer that started from it
+ * would erase the whole file.
  */
-export async function readConfigStrict(path?: string): Promise<Config> {
+async function readConfigRaw(path?: string): Promise<{ config: Config; raw: string | null }> {
   const { readFile } = await import("node:fs/promises")
   const { CONFIG_FILE_PATH } = await import("../../config/save-config.js")
   let raw: string
   try {
     raw = await readFile(path ?? CONFIG_FILE_PATH(), "utf8")
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {}
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { config: {}, raw: null }
     throw new Error("the configuration file exists but cannot be read")
   }
   let parsed: unknown
@@ -153,7 +154,11 @@ export async function readConfigStrict(path?: string): Promise<Config> {
     throw new Error("the configuration file exists but is not valid JSON")
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("the configuration file exists but is not a JSON object")
-  return parsed as Config
+  return { config: parsed as Config, raw }
+}
+
+export async function readConfigStrict(path?: string): Promise<Config> {
+  return (await readConfigRaw(path)).config
 }
 
 export interface PhoneConnectWriteOptions {
@@ -161,77 +166,69 @@ export interface PhoneConnectWriteOptions {
   path?: string
   /** Where the change is recorded (time, action, account id); none by default. */
   audit?: PhoneConnectAudit
+  /** Test seam: runs between the read and the commit (another writer's change landing in between). Only code sets it. */
+  beforeCommit?: () => void | Promise<void>
   /** Test seam: runs right after our write, before it is read back (another writer's copy landing on top of ours). Only code sets it. */
   afterSave?: () => void | Promise<void>
 }
 
-/** Runs `fn` while holding a lock file next to the configuration, so two writers of this setting never interleave their read, change and write. */
-async function withFileLock<T>(target: string, fn: () => Promise<T>): Promise<T> {
-  const { open, stat, unlink } = await import("node:fs/promises")
-  const lock = `${target}.lock`
-  const deadline = Date.now() + 5_000
-  for (;;) {
-    try {
-      const handle = await open(lock, "wx", 0o600)
-      await handle.writeFile(String(process.pid))
-      await handle.close()
-      break
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
-      // A lock older than 30 s belongs to a writer that died: take it over.
-      const age = await stat(lock).then(s => Date.now() - s.mtimeMs, () => 0)
-      if (age > 30_000) {
-        await unlink(lock).catch(() => undefined)
-        continue
-      }
-      if (Date.now() > deadline) throw new Error("another writer holds the configuration file")
-      await new Promise(resolve => setTimeout(resolve, 20))
-    }
-  }
-  try {
-    return await fn()
-  } finally {
-    await unlink(lock).catch(() => undefined)
-  }
-}
+/**
+ * How many times a REVOKE that was overtaken by another writer is re-read and applied again. An `allow` is never retried: applied again on
+ * top of a closure that landed right after its write, it would reopen what was just closed. It reports the write as lost and the operator
+ * decides.
+ */
+const REVOKE_ATTEMPTS = 8
 
-/** How many times a change that was overwritten by another writer is re-read and applied again before it is reported as lost. */
-const WRITE_ATTEMPTS = 3
-
+/**
+ * One write point, no lock file: the change is computed from the bytes read and committed only if the file still holds exactly those bytes
+ * (checked right before the rename, whoever the other writer is: this command, `config set`, an editor). Nothing to steal, to expire or to
+ * clean up. What stays: a writer that changes the file in the instant between that check and the rename (microseconds); the read-back that
+ * follows sees it, and a revoke applies itself again, an allow reports the write as lost.
+ */
 async function update(action: "allow" | "revoke", telegramUserId: string | undefined, change: (config: Config) => PhoneConnectChange, opts: PhoneConnectWriteOptions): Promise<PhoneConnectWrite> {
   const record = (ok: boolean, reason?: FailureCode) => opts.audit?.record({ action, ok, ...(ok || reason === undefined ? {} : { reason }), ...(telegramUserId !== undefined && ID_RE.test(telegramUserId) ? { telegramUserId } : {}) })
   const fail = (reason: string, code: FailureCode): PhoneConnectWrite => { record(false, code); return { ok: false, reason } }
   const { saveConfig, CONFIG_FILE_PATH } = await import("../../config/save-config.js")
-  try {
-    return await withFileLock(opts.path ?? CONFIG_FILE_PATH(), async () => {
-      for (let attempt = 1; attempt <= WRITE_ATTEMPTS; attempt++) {
-        let before: Config
-        try {
-          before = await readConfigStrict(opts.path)
-        } catch (err) {
-          return fail(`${(err as Error).message}; nothing was written, fix or move the file`, "invalid_setting")
-        }
-        const out = change(before)
-        if (!out.ok) return fail(out.reason, out.code)
-        try {
-          await saveConfig(out.config, opts.path)
-          await opts.afterSave?.()
-          // Read it back: a writer outside this lock (`config set`, an editor) that read the file just before ours may have put its own copy over it.
-          // A change that was overwritten is applied again to what is there now, a few times, before it is reported as lost.
-          const after = readPhoneConnectSetting((await readConfigStrict(opts.path)).accounts)
-          if (JSON.stringify(after) === JSON.stringify(out.setting)) {
-            record(true)
-            return { ok: true, setting: out.setting }
-          }
-        } catch {
-          return fail("the configuration could not be written or read back", "internal_error")
-        }
+  const { readFileSync } = await import("node:fs")
+  const target = opts.path ?? CONFIG_FILE_PATH()
+  const attempts = action === "revoke" ? REVOKE_ATTEMPTS : 1
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    let before: { config: Config; raw: string | null }
+    try {
+      before = await readConfigRaw(opts.path)
+    } catch (err) {
+      return fail(`${(err as Error).message}; nothing was written, fix or move the file`, "invalid_setting")
+    }
+    const out = change(before.config)
+    if (!out.ok) return fail(out.reason, out.code)
+    const unchanged = (): boolean => {
+      try {
+        return readFileSync(target, "utf8") === before.raw
+      } catch (err) {
+        return before.raw === null && (err as NodeJS.ErrnoException).code === "ENOENT"
       }
-      return fail("the write was lost (the file kept changing while it was written); run `status` and try again", "write_lost")
-    })
-  } catch {
-    return fail("another writer holds the configuration file; try again", "internal_error")
+    }
+    try {
+      await opts.beforeCommit?.()
+      await saveConfig(out.config, opts.path, { commitIf: unchanged })
+      await opts.afterSave?.()
+    } catch {
+      return fail("the configuration could not be written", "internal_error")
+    }
+    let after: PhoneConnectSetting
+    try {
+      after = readPhoneConnectSetting((await readConfigRaw(opts.path)).config.accounts)
+    } catch {
+      return fail("the configuration could not be read back", "internal_error")
+    }
+    // What is on disk now is what we meant (an abandoned commit leaves the other writer's file, which differs unless it is the same change).
+    if (JSON.stringify(after) === JSON.stringify(out.setting)) {
+      record(true)
+      return { ok: true, setting: out.setting }
+    }
+    if (attempt < attempts) await new Promise(resolve => setTimeout(resolve, 10 * attempt))
   }
+  return fail("the write was lost (the file changed while it was written); run `status` and try again", "write_lost")
 }
 
 /** The local command's write (and an authorized host's). Not a tool: no agent tool is wired to it, and `config_set` refuses the key. */
