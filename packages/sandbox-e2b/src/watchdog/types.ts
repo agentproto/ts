@@ -27,6 +27,8 @@ export interface WatchConfig {
   cooldownMs: number
   /** A gap between two ticks longer than this means THIS host slept: the streak is discarded. */
   sleepGapMs: number
+  /** A box still down this long after it was declared down gets one more notice asking for a human. */
+  stillDownAfterMs: number
 }
 
 export const DEFAULT_WATCH_CONFIG: WatchConfig = {
@@ -34,9 +36,10 @@ export const DEFAULT_WATCH_CONFIG: WatchConfig = {
   badLimit: 3,
   cooldownMs: 30 * 60_000,
   sleepGapMs: 150_000,
+  stillDownAfterMs: 15 * 60_000,
 }
 
-export type NoticeKind = "down" | "back" | "back-lost" | "back-unsure" | "restart-failed" | "missing"
+export type NoticeKind = "down" | "back" | "back-lost" | "back-unsure" | "restart-failed" | "still-down" | "missing"
 
 export interface Notice {
   id: string
@@ -53,7 +56,16 @@ export interface WatchState {
   wasMissing?: boolean
   badStreak: number
   lastTickAt?: number
+  /** Last restart that actually paused or resumed the box: this is what the cooldown protects. */
   lastRestartAt?: number
+  /** A restart that changed nothing (the pause was refused every time) may be retried sooner than the cooldown. */
+  retryNotBefore?: number
+  /** Consecutive restarts that changed nothing: sets the retry delay (it doubles). */
+  untouchedFailures?: number
+  /** When this outage was DECLARED (not when the first bad measurement was): the still-down delay counts from here. */
+  downDeclaredAt?: number
+  /** The "still down" notice of this outage was already queued. */
+  stillDownNotified?: boolean
   downSince?: number
   /** Start of the current run of bad measurements. */
   firstBadAt?: number
@@ -68,7 +80,7 @@ export interface WatchState {
 export const EMPTY_STATE: WatchState = { status: "up", badStreak: 0, outbox: [] }
 
 export type Action =
-  | { type: "notice"; kind: "down" | "missing" }
+  | { type: "notice"; kind: "down" | "missing" | "still-down" }
   | { type: "restart" }
   | { type: "confirm-back" }
 
@@ -85,6 +97,8 @@ export interface RecoveryStep {
 }
 export interface RecoveryReport {
   ok: boolean
+  /** The box was really paused or resumed (as opposed to every attempt being refused): only then the cooldown applies. */
+  touched?: boolean
   steps: RecoveryStep[]
   /** The watchdog itself paused the box successfully in this recovery, so the disk it resumed is current. */
   pausedByUs?: boolean

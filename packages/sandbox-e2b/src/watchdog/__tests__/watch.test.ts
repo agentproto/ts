@@ -262,6 +262,80 @@ describe("watchTick", () => {
     expect(await run4(t)).toEqual(["down", "back"])
   })
 
+  // --- a restart that changed nothing must not use up the cooldown ---------------------------------------------------
+  const refused: () => Promise<RecoveryReport> = async () => ({ ok: false, steps: [{ name: "pause", ok: false, detail: "500: Error pausing sandbox" }] })
+
+  it("a refused pause (nothing paused, nothing resumed) is retried on the next allowed tick, not 30 minutes later", async () => {
+    let attempts = 0
+    const t = setup({
+      probes: [bad, bad, bad, bad, bad, bad, good],
+      recover: async () => (++attempts < 3 ? refused() : { ok: true, steps: [{ name: "pause", ok: true }, { name: "cold resume", ok: true }], pausedByUs: true }),
+    })
+    for (let i = 0; i < 12; i++) await t.tick()
+    expect(attempts).toBe(3)
+    expect(t.sent.map(n => n.kind)).toEqual(["down", "restart-failed", "restart-failed", "back"])
+    const failed = t.sent.filter(n => n.kind === "restart-failed")
+    expect(failed[0]!.message).toMatch(/next attempt is not before/)
+    const s = t.store.load("sbx1")
+    expect(s.status).toBe("up")
+    expect(s.retryNotBefore).toBeUndefined()
+    expect(s.untouchedFailures).toBeUndefined()
+  })
+
+  it("the retry delay doubles (1, 2, 4, 8, 16 intervals) and never exceeds the cooldown", async () => {
+    let tickNo = 0
+    const at: number[] = []
+    const t = setup({ probes: [bad], recover: async () => (at.push(tickNo), refused()) })
+    for (let i = 0; i < 90; i++) {
+      tickNo = i + 1
+      await t.tick()
+    }
+    const gaps = at.slice(1).map((n, i) => n - at[i]!)
+    expect(gaps.slice(0, 5)).toEqual([1, 2, 4, 8, 16])
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(30) // cooldown = 30 intervals of one minute
+    expect(gaps.length).toBeGreaterThan(5)
+    expect(t.store.load("sbx1").lastRestartAt).toBeUndefined() // nothing was touched: the cooldown is intact
+  })
+
+  it("a restart that did pause the box and then failed still uses the whole cooldown", async () => {
+    const t = setup({
+      probes: [bad],
+      recover: async () => ({ ok: false, steps: [{ name: "pause", ok: true }, { name: "cold resume", ok: false, detail: "timed out" }] }),
+      back: { health: false, history: false },
+    })
+    for (let i = 0; i < 20; i++) await t.tick()
+    expect(t.events.filter(e => e === "recover")).toHaveLength(1)
+    expect(t.store.load("sbx1").lastRestartAt).toBeDefined()
+  })
+
+  it("says once that the box is still down after 15 minutes, and clears the outage state when it is back", async () => {
+    let n = 0
+    const t = setup({
+      probes: [...Array.from({ length: 32 }, () => bad), good],
+      recover: async () => (++n < 6 ? refused() : { ok: true, steps: [{ name: "pause", ok: true }, { name: "cold resume", ok: true }], pausedByUs: true }),
+    })
+    for (let i = 0; i < 40; i++) await t.tick()
+    expect(t.sent.filter(x => x.kind === "still-down")).toHaveLength(1)
+    expect(t.sent.find(x => x.kind === "still-down")!.message).toMatch(/STILL down.*A human is needed/)
+    expect(t.sent.map(x => x.kind).slice(-1)).toEqual(["back"])
+    const s = t.store.load("sbx1")
+    expect(s.status).toBe("up")
+    expect(s.stillDownNotified).toBeUndefined()
+    expect(s.retryNotBefore).toBeUndefined()
+    expect(s.untouchedFailures).toBeUndefined()
+  })
+
+  it("a box that went missing and reappears unhealthy starts a NEW outage: clean backoff, its own still-down notice", async () => {
+    const missingProbe: Probe = { at: 0, control: "ok", state: "missing" }
+    const probes = [...Array.from({ length: 20 }, () => bad), missingProbe, ...Array.from({ length: 25 }, () => bad)]
+    const t = setup({ probes, recover: refused })
+    for (let i = 0; i < probes.length; i++) await t.tick()
+    expect(t.sent.filter(x => x.kind === "still-down")).toHaveLength(2)
+    expect(t.sent.map(x => x.kind)).toContain("missing")
+    const afterMissing = t.sent.map(x => x.kind).indexOf("missing")
+    expect(t.sent.slice(afterMissing).map(x => x.kind)).toContain("down")
+  })
+
   // --- a box that comes back without a restart of ours (by itself, or restored by hand) -------------------------------
   const missingProbe: Probe = { at: 0, control: "ok", state: "missing" }
   const stamped = (ms: number): Probe => ({ ...good, lastWriteAt: ms })
@@ -293,6 +367,7 @@ describe("watchTick", () => {
       "back-lost": "La boite {sandbox} est revenue a {time} apres {downFor}, mais le disque est plus ancien que la panne : ce qui a ete ecrit entre {lostFrom} et {lostTo} est perdu. Fait : {steps}.",
       "back-unsure": "La boite {sandbox} est revenue a {time} apres {downFor}, mais le disque est peut-etre plus ancien : ce qui a ete ecrit apres {lostFrom} peut manquer. Verifier. Fait : {steps}.",
       "restart-failed": "Relance de {sandbox} ECHOUEE a {time}. Essaye : {steps}. Toujours en panne ; prochain essai pas avant {cooldownUntil}.",
+      "still-down": "La boite {sandbox} est TOUJOURS en panne depuis {downSince} ({downFor}). Il faut un humain.",
       missing: "La boite {sandbox} n'existe plus chez l'hebergeur. Rien a relancer : la restaurer depuis un instantane.",
       "action-restart": "Je la relance.",
       "action-cooldown": "Pas de relance pour l'instant, prochain essai pas avant {cooldownUntil}.",

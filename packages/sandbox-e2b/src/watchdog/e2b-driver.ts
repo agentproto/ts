@@ -115,7 +115,9 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
     async recover(id, state): Promise<RecoveryReport> {
       handles.delete(id)
       const steps: RecoveryStep[] = []
-      const fail = (): RecoveryReport => ({ ok: false, steps })
+      // Touched = the provider really paused or resumed the box (a refused pause, or a failed startup script alone, is not).
+      const touched = (): boolean => steps.some(st => st.ok && (st.name === "pause" || st.name === "cold resume"))
+      const fail = (): RecoveryReport => ({ ok: false, steps, touched: touched() })
       let pausedByUs = false
       if (state === "running") {
         // A frozen guest can refuse the first pause (provider 500). Retry a bounded number of times: a successful
@@ -150,7 +152,7 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
         steps.push({ name: "startup script", ok: r.ok, ...(r.ok ? {} : { detail: r.out }) })
         if (!r.ok) return fail()
       }
-      return { ok: true, steps, pausedByUs }
+      return { ok: true, steps, pausedByUs, touched: true }
     },
 
     async verifyBack(id): Promise<BackCheck> {

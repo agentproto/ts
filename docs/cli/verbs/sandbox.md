@@ -368,7 +368,7 @@ measures the box every `--interval` (default 1 min) and cold-restarts it when it
   already failing when it got paused is still counted as failing. Limit: a paused box that can no longer be woken is
   only noticed when something tries to use it.
 - **Restart**: pause, cold resume (`onResume: reboot`) with a deadline of `--resume-timeout`, then `--startup-command`
-  inside the box. At most one restart per `--cooldown` (default 30 min). A frozen box can refuse the pause (provider
+  inside the box. At most one restart per `--cooldown` (default 30 min), counted from a restart that really paused or resumed the box. A restart that changed nothing (the provider refused every pause) does not use up the cooldown: it is retried after one interval, then two, four, and so on, never later than the cooldown. A box still down 15 minutes after it was declared down gets one more notice (`still-down`) asking for a human. A frozen box can refuse the pause (provider
   error): the pause is retried a bounded number of times (3, 20 s apart) before the restart is reported as failed, because
   only a pause of the watchdog's own makes the resumed disk the disk the box had when it froze.
 - **Back** is announced only once `--health-command` passes and `--history-command` (exit 0 = history present) passes.
@@ -384,6 +384,6 @@ measures the box every `--interval` (default 1 min) and cold-restarts it when it
   provider API that cannot be reached at all is inconclusive, not a box failure.
 - **Never silent**: notices go through `--notify-command` (text on stdin and in `WATCH_MESSAGE`; also `WATCH_KIND`,
   `WATCH_SANDBOX`, `WATCH_AT`) and/or `--notify-file` (JSON lines). A notice that could not be delivered stays queued and
-  is retried every tick, in order. One of the two notifiers is required. `--messages-file <path>` (a JSON object keyed by message key; an unknown key is a usage error) overrides every default text: the notices (`down`, `back`, `back-lost`, `back-unsure`, `restart-failed`, `missing`) and the pieces they are built from (`action-*`, `detail-*`, `step-*`, `health-*`, `history-*`, `verify-*`, `duration-*`, `steps-*`, `recovered-alone`). Only raw provider error text (for example why a pause failed) is inserted as received. The full list and placeholders are in `DEFAULT_MESSAGES` (`@agentproto/sandbox-e2b`).
+  is retried every tick, in order. One of the two notifiers is required. `--messages-file <path>` (a JSON object keyed by message key; an unknown key is a usage error) overrides every default text: the notices (`down`, `back`, `back-lost`, `back-unsure`, `restart-failed`, `still-down`, `missing`) and the pieces they are built from (`action-*`, `detail-*`, `step-*`, `health-*`, `history-*`, `verify-*`, `duration-*`, `steps-*`, `recovered-alone`). Only raw provider error text (for example why a pause failed) is inserted as received. The full list and placeholders are in `DEFAULT_MESSAGES` (`@agentproto/sandbox-e2b`).
 
 Requires `E2B_API_KEY` in the environment.

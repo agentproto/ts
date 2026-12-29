@@ -12,6 +12,8 @@ export const DEFAULT_MESSAGES = {
   "back-unsure":
     "Sandbox {sandbox} is back at {time} after {downFor}, but the disk that came back may be older than the freeze: anything written after {lostFrom} may be missing. Check before relying on it. Done: {steps}.",
   "restart-failed": "Restart of sandbox {sandbox} FAILED at {time}. Tried: {steps}. It is still down; the next attempt is not before {cooldownUntil}.",
+  "still-down":
+    "Sandbox {sandbox} is STILL down: it stopped answering at {downSince} ({downFor} ago) and the restarts did not bring it back. A human is needed.",
   missing: "Sandbox {sandbox} no longer exists at the provider (not paused, not running). Nothing to restart: restore it from a snapshot.",
   // pieces
   "action-restart": "Restarting it now.",

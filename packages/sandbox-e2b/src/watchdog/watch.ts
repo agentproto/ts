@@ -68,10 +68,12 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
         const cooling = lastRestart !== undefined && t0 - lastRestart < cfg.cooldownMs
         const cooldownUntil = lastRestart ? stamp(lastRestart + cfg.cooldownMs) : ""
         const action = a.kind === "down" ? (cooling ? render(templates["action-cooldown"], { cooldownUntil }) : templates["action-restart"]) : ""
-        enqueue(state, a.kind, { downSince: stamp(downSince), detail, cooldownUntil, action })
+        enqueue(state, a.kind, { downSince: stamp(downSince), downFor: formatDuration(t0 - downSince, templates), detail, cooldownUntil, action })
       } else if (a.type === "restart") {
         // The "down" notice goes out BEFORE the restart, which can take minutes.
         state = await flushOutbox(state, deps.notifier, log)
+        // Stamped before the attempt so that a crash mid-restart never makes a second restart follow at once.
+        const previousRestartAt = state.lastRestartAt
         state.lastRestartAt = now()
         store.save(sandboxId, state)
         let report: RecoveryReport
@@ -79,6 +81,23 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
           report = await driver.recover(sandboxId, probe.state)
         } catch (e) {
           report = { ok: false, steps: [{ name: "recover", ok: false, detail: e instanceof Error ? e.message : String(e) }] }
+        }
+        // A restart that never paused nor resumed anything (the provider refused the pause every time) changed nothing:
+        // it must not use up the cooldown, or a frozen box would stay down for the whole window. Retry sooner, with a
+        // delay that doubles, never longer than the cooldown.
+        // Drivers set `touched`; a driver that does not (or a recover that threw) is read from the steps.
+        const touched = report.touched ?? report.steps.some(s => s.ok && (s.name === "pause" || s.name === "cold resume"))
+        let retryAt: number | undefined
+        if (!touched) {
+          if (previousRestartAt === undefined) delete state.lastRestartAt
+          else state.lastRestartAt = previousRestartAt
+          const failures = (state.untouchedFailures ?? 0) + 1
+          state.untouchedFailures = failures
+          retryAt = now() + Math.min(cfg.cooldownMs, cfg.intervalMs * 2 ** (failures - 1))
+          state.retryNotBefore = retryAt
+        } else {
+          delete state.retryNotBefore
+          delete state.untouchedFailures
         }
         const check = report.ok ? await driver.verifyBack(sandboxId).catch((): BackCheck => ({ health: false, history: false, detail: templates["verify-failed"] })) : undefined
         if (report.ok && check?.health && check.history) {
@@ -98,6 +117,10 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
           if (check.lastWriteAt !== undefined) state.lastWriteAt = check.lastWriteAt
           delete state.wasMissing
           delete state.downSince
+          delete state.stillDownNotified
+          delete state.downDeclaredAt
+          delete state.retryNotBefore
+          delete state.untouchedFailures
         } else {
           const extra = check
             ? [
@@ -112,7 +135,7 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
                 },
               ]
             : []
-          enqueue(state, "restart-failed", { steps: describeSteps({ ok: false, steps: [...report.steps, ...extra] }, templates), cooldownUntil: stamp((state.lastRestartAt ?? now()) + cfg.cooldownMs) })
+          enqueue(state, "restart-failed", { steps: describeSteps({ ok: false, steps: [...report.steps, ...extra] }, templates), cooldownUntil: stamp(retryAt ?? (state.lastRestartAt ?? now()) + cfg.cooldownMs) })
         }
       } else if (a.type === "confirm-back") {
         const check = await driver.verifyBack(sandboxId).catch((): BackCheck => ({ health: false, history: false }))
@@ -135,6 +158,10 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
           if (check.lastWriteAt !== undefined) state.lastWriteAt = check.lastWriteAt
           delete state.wasMissing
           delete state.downSince
+          delete state.stillDownNotified
+          delete state.downDeclaredAt
+          delete state.retryNotBefore
+          delete state.untouchedFailures
         }
       }
     }

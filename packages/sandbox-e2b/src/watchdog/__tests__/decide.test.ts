@@ -122,7 +122,23 @@ describe("decide", () => {
     const blocked = decide({ probe: bad, state: withRestart, hold: false, now: first.lastTickAt! + 60_000, cfg })
     expect(blocked.actions).toEqual([])
     const later = decide({ probe: bad, state: { ...withRestart, lastTickAt: first.lastTickAt! + cfg.cooldownMs - 30_000 }, hold: false, now: first.lastTickAt! + cfg.cooldownMs + 1, cfg })
-    expect(later.actions).toEqual([{ type: "restart" }])
+    expect(later.actions).toContainEqual({ type: "restart" })
+  })
+
+  it("a restart that changed nothing is retried when its short delay is over, not after the whole cooldown", () => {
+    const first = run([bad, bad, bad]).last.state
+    const waiting: WatchState = { ...first, lastRestartAt: undefined, retryNotBefore: first.lastTickAt! + 120_000 }
+    expect(decide({ probe: bad, state: waiting, hold: false, now: first.lastTickAt! + 60_000, cfg }).actions).toEqual([])
+    expect(decide({ probe: bad, state: waiting, hold: false, now: first.lastTickAt! + 120_000, cfg }).actions).toEqual([{ type: "restart" }])
+  })
+
+  it("a box still down after the still-down delay gets exactly one more notice", () => {
+    const first = run([bad, bad, bad]).last.state
+    const at = first.downDeclaredAt! + cfg.stillDownAfterMs
+    const one = decide({ probe: bad, state: { ...first, lastRestartAt: first.lastTickAt, lastTickAt: at - 60_000 }, hold: false, now: at, cfg })
+    expect(one.actions).toContainEqual({ type: "notice", kind: "still-down" })
+    const two = decide({ probe: bad, state: one.state, hold: false, now: at + 60_000, cfg })
+    expect(two.actions).not.toContainEqual({ type: "notice", kind: "still-down" })
   })
 
   it("a missing box is announced once and never restarted", () => {
@@ -147,5 +163,35 @@ describe("decide", () => {
   it("a box that recovers by itself while marked down asks for a confirmation, not silence", () => {
     const { last } = run([bad, bad, bad, good])
     expect(last.actions).toEqual([{ type: "confirm-back" }])
+  })
+
+  it("going missing or starting a new outage clears the previous outage's retry state", () => {
+    const stale: WatchState = { ...fresh(), status: "down", downSince: 1, stillDownNotified: true, retryNotBefore: 9e12, untouchedFailures: 7, lastTickAt: 1_000_000 }
+    const gone = decide({ probe: { at: 0, control: "ok", state: "missing" }, state: stale, hold: false, now: 1_060_000, cfg })
+    expect(gone.state).toMatchObject({ status: "missing" })
+    expect(gone.state.stillDownNotified).toBeUndefined()
+    expect(gone.state.retryNotBefore).toBeUndefined()
+    expect(gone.state.untouchedFailures).toBeUndefined()
+  })
+
+  it("with a large interval, the still-down delay counts from the declaration, not from the first bad measurement", () => {
+    const big = { ...cfg, intervalMs: 20 * 60_000, sleepGapMs: 60 * 60_000 }
+    const t0 = 10_000_000
+    // First bad measurement 40 minutes before the third one: the outage is DATED 40 minutes back but declared only now.
+    let state: WatchState = { ...fresh(), lastTickAt: t0 - 20 * 60_000 }
+    const ticks: ReturnType<typeof decide>[] = []
+    for (const at of [t0 - 40 * 60_000, t0 - 20 * 60_000, t0]) {
+      const d = decide({ probe: bad, state: { ...state, lastTickAt: at - 20 * 60_000 }, hold: false, now: at, cfg: big })
+      state = d.state
+      ticks.push(d)
+    }
+    expect(ticks[2]!.actions).toContainEqual({ type: "notice", kind: "down" })
+    expect(ticks[2]!.actions).not.toContainEqual({ type: "notice", kind: "still-down" })
+    expect(state.downSince).toBe(t0 - 40 * 60_000)
+    expect(state.downDeclaredAt).toBe(t0)
+    const early = decide({ probe: bad, state: { ...state, lastRestartAt: t0, lastTickAt: t0 + 4 * 60_000 }, hold: false, now: t0 + 14 * 60_000, cfg: big })
+    expect(early.actions).not.toContainEqual({ type: "notice", kind: "still-down" })
+    const due = decide({ probe: bad, state: { ...state, lastRestartAt: t0, lastTickAt: t0 + 5 * 60_000 }, hold: false, now: t0 + 15 * 60_000, cfg: big })
+    expect(due.actions).toContainEqual({ type: "notice", kind: "still-down" })
   })
 })

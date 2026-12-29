@@ -116,6 +116,16 @@ describe("e2bDriver.recover", () => {
     expect(connect).toHaveBeenCalledTimes(1)
   })
 
+  it("reports touched=false when every pause is refused, touched=true once the box was paused or resumed", async () => {
+    pause.mockRejectedValue(new Error("500"))
+    getInfo.mockResolvedValue({ state: "running", endAt: new Date() })
+    expect(await e2bDriver({ ...fastCfg, pauseAttempts: 2 }).recover("sbx1", "running")).toMatchObject({ ok: false, touched: false })
+    pause.mockReset()
+    pause.mockResolvedValue(true)
+    connect.mockRejectedValue(new Error("resume refused"))
+    expect(await e2bDriver(fastCfg).recover("sbx1", "running")).toMatchObject({ ok: false, touched: true })
+  })
+
   it("a box that is already paused is only resumed (no pause call), not vouched for", async () => {
     connect.mockResolvedValue(box())
     const r = await e2bDriver(fastCfg).recover("sbx1", "paused")
