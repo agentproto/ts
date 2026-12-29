@@ -151,6 +151,34 @@ describe("TunnelRegistry", () => {
     expect(persisted.tunnels ?? []).toHaveLength(0)
   })
 
+  it("create keeps the error descriptor when a remote-state provider fails so purge can clean it up", async () => {
+    const mock = makeMockProvider({ failStart: true })
+    const { reg } = makeRegistry(tmp, mock)
+
+    await expect(
+      reg.create({ targetPort: 4001, provider: "cloudflare-managed", hostname: "app.example.test", public: true }),
+    ).rejects.toThrow("mock start failure")
+
+    expect(reg.list()).toHaveLength(1)
+    expect(reg.list()[0]).toMatchObject({
+      provider: "cloudflare-managed",
+      status: "error",
+      lastError: expect.stringContaining("mock start failure"),
+    })
+  })
+
+  it("create notifies change listeners when it rolls back a failed start", async () => {
+    const mock = makeMockProvider({ failStart: true })
+    const { reg } = makeRegistry(tmp, mock)
+    const seen: number[] = []
+    reg.onChange(() => seen.push(reg.list().length))
+
+    await expect(reg.create({ targetPort: 4002 })).rejects.toThrow("mock start failure")
+
+    expect(seen.length).toBeGreaterThanOrEqual(2)
+    expect(seen.at(-1)).toBe(0)
+  })
+
   // ── list ─────────────────────────────────────────────────────────────────────
 
   it("list returns all descriptors", async () => {

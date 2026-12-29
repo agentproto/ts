@@ -1,12 +1,8 @@
 import { spawnSync } from "node:child_process"
+import { CLOUDFLARED_MISSING } from "@agentproto/runtime/cloudflare-tunnel-engine"
 
-/** Install hints shown when the cloudflared binary is missing. */
-export const CLOUDFLARED_INSTALL_HINT =
-  "cloudflared not found on PATH. Install it first:\n" +
-  "  macOS:    brew install cloudflared\n" +
-  "  Linux:    https://pkg.cloudflare.com/index.html\n" +
-  "  Windows:  winget install --id Cloudflare.cloudflared\n" +
-  "Or download a prebuilt binary from https://github.com/cloudflare/cloudflared/releases."
+/** Install hints shown when the cloudflared binary is missing (shared with the runtime providers). */
+export const CLOUDFLARED_INSTALL_HINT = CLOUDFLARED_MISSING
 
 /** True when `cloudflared` is executable on this machine's PATH. */
 export function cloudflaredOnPath(): boolean {
@@ -27,7 +23,11 @@ export function providerNeedsCloudflared(provider: string | undefined): boolean 
   )
 }
 
-/** True when the daemon URL points at this machine (so its PATH is ours). */
+/**
+ * True when the daemon URL points at this machine. A loopback URL can still
+ * be an SSH port-forward to a remote daemon; set
+ * AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK=1 to skip the local binary preflight.
+ */
 export function isLoopbackDaemonUrl(daemonUrl: string): boolean {
   try {
     const host = new URL(daemonUrl).hostname.toLowerCase()
@@ -35,4 +35,10 @@ export function isLoopbackDaemonUrl(daemonUrl: string): boolean {
   } catch {
     return false
   }
+}
+
+/** The caller opted out of the local binary preflight (forwarded/remote daemon). */
+export function skipLocalBinaryCheck(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK
+  return value === "1" || value === "true"
 }

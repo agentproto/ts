@@ -158,4 +158,51 @@ describe("agentproto tunnel start", () => {
     expect(err.join("")).toContain("cloudflared not found on PATH")
     expect(err.join("")).toContain("(create_failed, HTTP 500)")
   })
+
+  it("create skips the local cloudflared preflight for a non-cloudflared provider", async () => {
+    cloudflaredOnPath.mockReturnValue(false)
+    const code = await runTunnel(["create", "--port", "4000", "--provider", "ngrok"])
+    expect(code).toBe(0)
+    expect(httpPostJson).toHaveBeenCalledWith(
+      "http://127.0.0.1:18790/tunnels",
+      { targetPort: 4000, provider: "ngrok" },
+      "tok",
+    )
+  })
+
+  it("create skips the local cloudflared preflight for a non-loopback daemon URL", async () => {
+    cloudflaredOnPath.mockReturnValue(false)
+    discoverDaemon.mockResolvedValue({ found: { url: "http://10.0.0.5:18790", token: "tok" }, stale: [] })
+    const code = await runTunnel(["create", "--port", "4000"])
+    expect(code).toBe(0)
+    expect(httpPostJson).toHaveBeenCalledWith(
+      "http://10.0.0.5:18790/tunnels",
+      { targetPort: 4000 },
+      "tok",
+    )
+  })
+
+  it("create skips the local cloudflared preflight when AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK=1", async () => {
+    cloudflaredOnPath.mockReturnValue(false)
+    process.env.AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK = "1"
+    try {
+      const code = await runTunnel(["create", "--port", "4000"])
+      expect(code).toBe(0)
+      expect(httpPostJson).toHaveBeenCalled()
+    } finally {
+      delete process.env.AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK
+    }
+  })
+
+  it("classifies providers and loopback daemon URLs for the preflight", () => {
+    expect(binary.providerNeedsCloudflared(undefined)).toBe(true)
+    expect(binary.providerNeedsCloudflared("named")).toBe(true)
+    expect(binary.providerNeedsCloudflared("cloudflare-managed")).toBe(true)
+    expect(binary.providerNeedsCloudflared("cloudflare-provisioned")).toBe(true)
+    expect(binary.providerNeedsCloudflared("ngrok")).toBe(false)
+    expect(binary.isLoopbackDaemonUrl("http://127.0.0.1:18790")).toBe(true)
+    expect(binary.isLoopbackDaemonUrl("http://localhost:18790")).toBe(true)
+    expect(binary.isLoopbackDaemonUrl("http://10.0.0.5:18790")).toBe(false)
+    expect(binary.isLoopbackDaemonUrl("not a url")).toBe(false)
+  })
 })

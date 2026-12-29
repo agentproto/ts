@@ -39,8 +39,6 @@ import {
   type ProcessInfoReader,
 } from "./process-identity.js"
 
-/** Providers whose descriptor tracks a `hostnames` list (swap-capable). */
-const HOSTNAME_LIST_SLUGS = new Set([CLOUDFLARE_MANAGED_SLUG, CLOUDFLARE_PROVISIONED_SLUG])
 import {
   resolveTunnelProvider,
   normalizeProviderSlug,
@@ -63,13 +61,17 @@ import {
   type BootRetryOptions,
 } from "./boot-retry.js"
 import {
+  appendToken,
   credentialSecretsFor,
   defaultAutostartForProvider,
+  HOSTNAME_LIST_SLUGS,
   hostnamesOf,
   identityOf,
+  LOOPBACK_TARGETS,
   makeAdoptedProvider,
   makeStubProvider,
   normalizeHostname,
+  PUBLIC_ACCESS_WARNING,
   redactSecrets,
   rootRequestOf,
   withHost,
@@ -227,21 +229,6 @@ interface TunnelEntry {
   bootRetry?: ReturnType<typeof setTimeout>
   generation?: number
   deleting?: boolean
-}
-
-const PUBLIC_ACCESS_WARNING =
-  "public: true — the access guard is OFF. This URL works for anyone who finds it, " +
-  "with no token, no TTL, and no revoke. Only use this for content that is already " +
-  "meant to be public."
-
-function appendToken(url: string, token: string): string {
-  try {
-    const u = new URL(url)
-    u.searchParams.set("t", token)
-    return u.toString()
-  } catch {
-    return `${url}${url.includes("?") ? "&" : "?"}t=${encodeURIComponent(token)}`
-  }
 }
 
 export interface CreateTunnelInput {
@@ -512,16 +499,20 @@ export class TunnelRegistry {
     try {
       await this.startEntry(entry)
     } catch (err) {
-      // A create that never came up leaves no ghost descriptor behind:
-      // cancel any retry bookkeeping, forget the entry and persist again.
       this.advanceGeneration(entry)
       this.bootRetry.cancel(entry, false)
-      if (this.tunnels.get(id) === entry) this.tunnels.delete(id)
-      if (this.persistTimer !== null) {
-        clearTimeout(this.persistTimer)
-        this.persistTimer = null
+      // A failed start leaves no ghost descriptor — except for providers that
+      // may already own remote state (managed/provisioned): keep their error
+      // descriptor so `purge`/`delete` can still clean it up remotely.
+      if (!HOSTNAME_LIST_SLUGS.has(normalizeProviderSlug(desc.provider)) && this.tunnels.get(id) === entry) {
+        this.tunnels.delete(id)
+        this.schedulePersist()
+        if (this.persistTimer !== null) {
+          clearTimeout(this.persistTimer)
+          this.persistTimer = null
+        }
+        this.persistNow()
       }
-      this.persistNow()
       throw err
     }
     return { ...desc }
@@ -1503,5 +1494,3 @@ export class TunnelRegistry {
 }
 
 // ── module-level helpers ───────────────────────────────────────────
-
-const LOOPBACK_TARGETS = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"])

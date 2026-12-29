@@ -3,6 +3,7 @@
  * so the registry file stays under the runtime line cap.
  */
 
+import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
 import {
   builtinProviderCapabilities,
@@ -11,6 +12,24 @@ import {
 } from "../remote-providers/registry.js"
 import type { RemoteProvider, TunnelIdentity } from "../remote-providers/types.js"
 import type { TunnelDescriptor, TunnelProvider } from "./registry.js"
+
+/** Providers whose descriptor tracks a `hostnames` list (swap-capable) and owns remote state to purge. */
+export const HOSTNAME_LIST_SLUGS = new Set([CLOUDFLARE_MANAGED_SLUG, CLOUDFLARE_PROVISIONED_SLUG])
+export const LOOPBACK_TARGETS = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0"])
+export const PUBLIC_ACCESS_WARNING =
+  "public: true — the access guard is OFF. This URL works for anyone who finds it, " +
+  "with no token, no TTL, and no revoke. Only use this for content that is already " +
+  "meant to be public."
+
+export function appendToken(url: string, token: string): string {
+  try {
+    const u = new URL(url)
+    u.searchParams.set("t", token)
+    return u.toString()
+  } catch {
+    return `${url}${url.includes("?") ? "&" : "?"}t=${encodeURIComponent(token)}`
+  }
+}
 
 export function normalizeHostname(h: string): string {
   return h.trim().toLowerCase().replace(/\.$/, "")
