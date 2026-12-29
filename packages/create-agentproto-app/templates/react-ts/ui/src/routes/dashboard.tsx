@@ -43,13 +43,13 @@ export function DashboardRoute() {
     { appRunId: started?.appRunId },
     { enabled: session !== undefined && !finished, refetchInterval: finished ? undefined : 2000 },
   )
-  const activity = runStatus.data?.sessions?.[0]?.activity ?? runStatus.data?.activity
+  const activity = runStatus.data?.activity ?? runStatus.data?.sessions?.[0]?.activity
   const turnFinished = activity?.state === "succeeded"
   const turnFailed = activity?.state === "error"
 
   useEffect(() => {
-    if (turnFinished || turnFailed || runStatus.isError) setFinished(true)
-  }, [turnFinished, turnFailed, runStatus.isError])
+    if (turnFinished || turnFailed) setFinished(true)
+  }, [turnFinished, turnFailed])
 
   // Read the final answer once the turn ends, without polling the transcript.
   const reply = useMcpTool<SessionRecap>(
