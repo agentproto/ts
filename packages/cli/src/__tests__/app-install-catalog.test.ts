@@ -153,6 +153,48 @@ describe("app install @scope/name catalog resolution", () => {
     expect(out).toBe(JSON.stringify({ appId: "@scope/name", version: "1.2.0", dir: "/state/apps/name", dataDir: "/data/name" }) + "\n")
   })
 
+  it("the summary lists warnings, unmet requirements and services that did not start, and points to --json", async () => {
+    catalogResponse({
+      appId: "@scope/name",
+      version: "1.2.0",
+      tier: "bundle",
+      origin: "default",
+      installed: false,
+      source: { kind: "agentapp", url: "https://releases.example/name-1.2.0.agentapp", sha256: "ff" },
+    })
+    h.responses.app_install = result([
+      {
+        appId: "@scope/name",
+        version: "1.2.0",
+        dataDir: "/data/name",
+        warnings: ["ui.tools entry resolves to no tool"],
+        importBinding: { bound: [], warnings: ["import x not bound"] },
+        unmetRequires: [{ id: "@scope/base", reason: "not-installed" }],
+        services: { errors: [{ name: "api", error: "spawn failed" }] },
+      },
+    ])
+    const { code, out } = await of(async () => appModule!.runAppInstall(["@scope/name"]))
+    expect(code).toBe(0)
+    expect(out).toContain("warning: ui.tools entry resolves to no tool")
+    expect(out).toContain("warning: import x not bound")
+    expect(out).toContain("unmet requirement: @scope/base (not-installed)")
+    expect(out).toContain("service api not started: spawn failed")
+    expect(out).toContain("run with --json for the full install record")
+  })
+
+  it("a clean install does not print the --json hint", async () => {
+    catalogResponse({
+      appId: "@scope/name",
+      version: "1.2.0",
+      tier: "bundle",
+      origin: "default",
+      installed: false,
+      source: { kind: "agentapp", url: "https://releases.example/name-1.2.0.agentapp", sha256: "ff" },
+    })
+    const { out } = await of(async () => appModule!.runAppInstall(["@scope/name"]))
+    expect(out).not.toContain("--json")
+  })
+
   it("a git entry installs {url, ref, subdir, sha}, no allowBuild without the flag", async () => {
     catalogResponse({
       appId: "@scope/name",
@@ -315,6 +357,16 @@ describe("app install @scope/name catalog resolution", () => {
     expect(h.calls[2]!.arguments).toEqual({ planToken: "tok" })
     expect(err).toContain("Will also install")
     expect(err).toContain("@scope/base 1.0.0")
+  })
+
+  it("--json with a dependency plan prints the raw { installed, skipped } answer", async () => {
+    catalogResponse(ENTRY)
+    h.responses.app_install_plan = result([PLAN])
+    const applied = { installed: [{ appId: "@scope/base" }, { appId: "@scope/name" }], skipped: [] }
+    h.responses.app_install_plan_apply = result([applied])
+    const { code, out } = await of(() => appModule!.runAppInstall(["@scope/name", "--yes", "--json"]))
+    expect(code).toBe(0)
+    expect(JSON.parse(out.split("\n").filter(l => l.startsWith("{")).join(""))).toEqual(applied)
   })
 
   it("without --yes and without a terminal nothing is installed, and it says how to go on", async () => {

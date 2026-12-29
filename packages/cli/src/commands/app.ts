@@ -400,15 +400,40 @@ function installedAddressLine(mcpUrl: string, answer: string): string {
   }
 }
 
+/** The problems an `app_install` answer carries, one plain line each. */
+function installDiagnostics(record: Record<string, unknown>): string[] {
+  const lines: string[] = []
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+  for (const w of strings(record.warnings)) lines.push(`warning: ${w}`)
+  const binding = record.importBinding as { warnings?: unknown } | undefined
+  for (const w of strings(binding?.warnings)) lines.push(`warning: ${w}`)
+  if (Array.isArray(record.unmetRequires)) {
+    for (const u of record.unmetRequires as { id?: unknown; reason?: unknown; optional?: unknown }[]) {
+      if (u === null || typeof u !== "object") continue
+      lines.push(`unmet requirement: ${String(u.id)} (${String(u.reason)})${u.optional === true ? " [optional]" : ""}`)
+    }
+  }
+  const services = record.services as { errors?: unknown } | undefined
+  if (Array.isArray(services?.errors)) {
+    for (const e of services.errors as { name?: unknown; error?: unknown }[]) {
+      if (e !== null && typeof e === "object") lines.push(`service ${String(e.name)} not started: ${String(e.error)}`)
+    }
+  }
+  return lines
+}
+
 /** The short human summary of a daemon `app_install` answer. */
 function installedSummary(mcpUrl: string, answer: string): string | undefined {
   try {
-    const record = JSON.parse(answer) as { appId?: unknown; version?: unknown; dataDir?: unknown }
+    const record = JSON.parse(answer) as Record<string, unknown>
     if (typeof record.appId !== "string") return undefined
     const version = typeof record.version === "string" && record.version !== "" ? ` ${record.version}` : ""
     const lines = [`agentproto: installed ${record.appId}${version}`]
     if (typeof record.dataDir === "string" && record.dataDir !== "") lines.push(`  data dir: ${record.dataDir}`)
     lines.push(`  open: ${appAddress(mcpUrl, record.appId)}`)
+    const problems = installDiagnostics(record)
+    for (const p of problems) lines.push(`  ${p}`)
+    if (problems.length > 0) lines.push("  run with --json for the full install record")
     return `${lines.join("\n")}\n`
   } catch {
     return undefined

@@ -644,8 +644,14 @@ describe("agentproto install — version_check presence gating", () => {
         },
       })
       // @openai/codex is not installed yet; it appears after the companion install.
-      binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-      spawnDispatch({ code: 1 })
+      binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      const companionInstalled = () => spawnMock.mock.calls.some(([c, argv]) => c === "npm" && String(argv).includes("@openai/codex"))
+      spawnDispatch({
+        get code() {
+          return companionInstalled() ? 0 : 1
+        },
+        stdout: "└── @agentclientprotocol/codex-acp@2.17.0",
+      })
       const io = captureStdio()
 
       const code = await runInstall(["codex"])
@@ -656,6 +662,54 @@ describe("agentproto install — version_check presence gating", () => {
       expect(io.out.join("")).toContain("running npm install -g @openai/codex")
       expect(io.err.join("")).not.toContain("does not find it")
       expect(io.err.join("")).not.toContain("not on your PATH")
+      const npmCall = spawnMock.mock.calls.find(([c, argv]) => c === "npm" && String(argv).includes("@openai/codex"))
+      expect(npmCall).toBeDefined()
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("still warns about a misplaced adapter package once the missing companion CLI is installed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "install-codex-companion-"))
+    const prefix = join(root, ".agentproto/npm")
+    const pkg = join(prefix, "lib/node_modules/@agentclientprotocol/codex-acp")
+    mkdirSync(pkg, { recursive: true })
+    mkdirSync(join(prefix, "bin"))
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@agentclientprotocol/codex-acp", version: "2.17.0", bin: { "codex-acp": "cli.js" } }))
+    writeFileSync(join(pkg, "cli.js"), "")
+    symlinkSync("../lib/node_modules/@agentclientprotocol/codex-acp/cli.js", join(prefix, "bin/codex-acp"))
+    vi.stubEnv("PATH", "/usr/bin")
+    vi.stubEnv("HOME", root)
+    try {
+      resolveAdapterMock.mockResolvedValue({
+        ...fakeHandle("codex"),
+        handle: {
+          name: "codex",
+          bin: "npx",
+          bin_args: ["-y", "@agentclientprotocol/codex-acp@2.17.0"],
+          install: [{ method: "npm", package: "@agentclientprotocol/codex-acp@2.17.0", global: true }],
+          version_check: { cmd: "npm ls -g @agentclientprotocol/codex-acp --depth=0", parse: "(\\d+\\.\\d+\\.\\d+)", range: "=2.17.0" },
+        },
+      })
+      // @openai/codex is not installed yet; it appears after the companion install.
+      binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      const companionInstalled = () => spawnMock.mock.calls.some(([c, argv]) => c === "npm" && String(argv).includes("@openai/codex"))
+      spawnDispatch({
+        get code() {
+          return false ? 0 : 1
+        },
+        stdout: "└── @agentclientprotocol/codex-acp@2.17.0",
+      })
+      const io = captureStdio()
+
+      const code = await runInstall(["codex"])
+      io.restore()
+
+      expect(code).toBe(0)
+      expect(io.out.join("")).toMatch(/already installed \(version 2\.17\.0\)/)
+      expect(io.out.join("")).toContain("running npm install -g @openai/codex")
+      expect(io.err.join("").match(/does not find it/g)).toHaveLength(1)
       const npmCall = spawnMock.mock.calls.find(([c, argv]) => c === "npm" && String(argv).includes("@openai/codex"))
       expect(npmCall).toBeDefined()
     } finally {
@@ -766,7 +820,7 @@ describe("agentproto install — next steps after a successful install", () => {
 
   it("installs the missing Claude Code CLI with its npm scripts allowed", async () => {
     resolveAdapterMock.mockResolvedValue(fakeHandle("claude-code"))
-    binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     spawnExits(0)
     const io = captureStdio()
 
@@ -784,7 +838,7 @@ describe("agentproto install — next steps after a successful install", () => {
 
   it("installs the missing Codex CLI too, and offers its sign-in command", async () => {
     resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
-    binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    binOnPathMock.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     spawnExits(0)
     const io = captureStdio()
 
@@ -800,7 +854,7 @@ describe("agentproto install — next steps after a successful install", () => {
 
   it("leaves a Codex CLI that is already there alone, and installs nothing on --dry-run", async () => {
     resolveAdapterMock.mockResolvedValue(fakeHandle("codex"))
-    binOnPathMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    binOnPathMock.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
     const io = captureStdio()
 
     await runInstall(["codex"])
