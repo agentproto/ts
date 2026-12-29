@@ -366,6 +366,51 @@ describe("createJoinTokenRegistry", () => {
     }
   })
 
+  it("an idle park timeout re-parks silently, but a peer hanging up mid-handshake is still logged", async () => {
+    class SilentSink extends TrackingSink {
+      constructor(private readonly closeOnSubscribe: boolean) {
+        super()
+      }
+      override onClose(handler: (reason?: string) => void): () => void {
+        const off = super.onClose(handler)
+        if (this.closeOnSubscribe) queueMicrotask(() => this.close("peer hung up"))
+        return off
+      }
+    }
+    async function run(closeOnSubscribe: boolean): Promise<{ dials: number; logs: string[] }> {
+      let dials = 0
+      const logs: string[] = []
+      const registry = createJoinTokenRegistry({
+        loadIdentity: async () => identity,
+        joinTokensPath: join(tmp, `join-tokens-${closeOnSubscribe ? "hangup" : "idle"}.json`),
+        dial: async () => {
+          dials += 1
+          return new SilentSink(closeOnSubscribe)
+        },
+        addHost: vi.fn() as unknown as () => Promise<unknown>,
+        log: line => logs.push(line),
+        handshakeTimeoutMs: 10,
+        reconnectMinMs: 5,
+        reconnectMaxMs: 10,
+      })
+      try {
+        await registry.create({ name: "idle-box", ttlMs: 60_000 })
+        await vi.waitFor(() => expect(dials).toBeGreaterThanOrEqual(4), { timeout: 2_000 })
+      } finally {
+        await registry.shutdown()
+      }
+      return { dials, logs }
+    }
+
+    const idle = await run(false)
+    expect(idle.logs.filter(l => l.includes("handshake failed"))).toEqual([])
+
+    const hangup = await run(true)
+    expect(
+      hangup.logs.some(l => l.includes("handshake failed") && l.includes("transport closed during handshake")),
+    ).toBe(true)
+  })
+
   it("maxUses: a token exhausted after N uses is not re-parked", async () => {
     const addHost = vi.fn().mockResolvedValue({ fingerprint: "box-fp" })
     const { registry, dial, getBoxSink } = makeRegistry(addHost)
