@@ -1,5 +1,20 @@
 # @agentproto/harness
 
+## 4.9.0
+
+### Minor Changes
+
+- 86a79f0: Claude Code sessions use Claude Code's own login instead of a short-lived token read out of it, so a long session no longer ends up signed out when that token expires. A session confined by the filesystem policy, a sandbox box and an explicitly configured token keep the injected token. `agentproto auth connect start claude` logs Claude in without a terminal: open the link, then hand the code the page shows to `agentproto auth connect input <id>` (or `POST /auth/logins/:id/input`). `auth` now shows the Claude account and the real end of its login. A stored Claude login that cannot be read (locked keychain, file without permission) and an API key kept by Claude Code are no longer taken for an absence: they are left alone unless replacing them is asked for.
+
+### Patch Changes
+
+- 0299a1a: The `read-only` posture of an OpenCode session now refuses everything by default and allows only `read`, `glob`, `grep` and `list`. It used to name only `edit` and `bash`, which left OpenCode's `execute` tool free to call an MCP server's tools and write a file.
+- Updated dependencies [52a1d43]
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/acp@0.18.2
+  - @agentproto/manifest@0.6.0
+
 ## 4.8.0
 
 ### Minor Changes

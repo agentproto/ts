@@ -1,5 +1,13 @@
 # @agentproto/agencies-mastra
 
+## 0.1.14
+
+### Patch Changes
+
+- Updated dependencies [16ed37d]
+  - @agentproto/governance@1.0.6
+  - @agentproto/agencies@1.0.6
+
 ## 0.1.13
 
 ### Patch Changes

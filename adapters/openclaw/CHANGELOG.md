@@ -1,5 +1,14 @@
 # @agentproto/adapter-openclaw
 
+## 0.1.61
+
+### Patch Changes
+
+- 0506588: Bump adapter npm pins to the latest minor/patch (smoke tested on the update PR).
+- Updated dependencies [86a79f0]
+- Updated dependencies [0299a1a]
+  - @agentproto/harness@4.9.0
+
 ## 0.1.60
 
 ### Patch Changes

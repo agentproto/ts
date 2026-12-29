@@ -1,5 +1,15 @@
 # create-agentproto-app
 
+## 0.6.0
+
+### Minor Changes
+
+- 2b413b4: A generated app now runs on the coding agent installed and signed in on the machine, not on Claude: every template's agent says `model: auto`. The `react-ts` template ships an "Ask the agent" button that starts the agent with `app_run` and shows its reply, reads the reply with `agent_output` (listed in `ui.tools`), and stops polling once `app_status` says the run is over. Its `pnpm-workspace.yaml` lets esbuild run its install script, so `pnpm install` ends without an error on recent pnpm. The next steps show `pnpm install` only when pnpm is installed and `npm install --prefix ui` otherwise, and say a daemon and a signed-in agent are needed.
+
+### Patch Changes
+
+- 084dd94: An app page now gets the daemon tool's real answer: `callTool` opens the second MCP envelope the daemon's app tool route puts around it, so the dashboard finds the session it started. The generated react-ts dashboard shows the agent's answer alone (not the raw log or the priming prompt), its next-steps text says to run `agentproto daemon install` (registers and starts the daemon; safe to repeat) then `agentproto doctor`, and `agentproto app install` prints the app's address.
+
 ## 0.5.1
 
 ### Patch Changes

@@ -1,5 +1,23 @@
 # @agentproto/skill-pack-agentproto
 
+## 0.14.0
+
+### Minor Changes
+
+- 747cf1a: New `mail` skill: the capability skill for a mailbox that this daemon does not serve itself. It starts from `capability_discover { query: "mail" }` instead of guessing a provider tool, reads the finding's `access` level and server state, spawns the session that carries the bundle, and drafts for a person to send. It also covers the case where nothing is connected: what to say, and the discovery → `mcp_import` → `bundle_create` with `provides` path that connects a provider and labels it so the next caller finds it.
+
+### Patch Changes
+
+- 257fec3: `approval_consume` and its HTTP counterpart return `approval_pending`,
+  `approval_denied`, or `approval_cancelled` for pending, denied, or cancelled
+  requests, respectively. Callers that previously handled these states through
+  `approval_not_approved` must handle the new codes. Exhaustive TypeScript
+  handlers for `ApprovalErrorCode` must cover all three new members.
+  `approval_not_approved` still applies to an approved request whose answer was
+  marked `not_applied` and to the sudo human-decision check.
+- e27cbea: Register the `agentproto reach` CLI verb in the skill coverage manifest (as an exception pointing to `docs/cli/verbs/reach.md`), alongside the local REACH connect workflow and `agentproto reach connect|status|test`.
+- 578aba9: Clearer tool guidance and fewer misleading error messages: `tool_help {name:"approval_decide_delegated"}` now returns a full doc for the delegate-profile tool; `task_update` documents its allowed status moves (including why direct `pending` → `done` is refused) in the schema, family doc and long doc, and the refusal explains how to go through `in_progress`/`task_claim`; `sentinel_watch`'s `types` schema and docs name the `session` provider's three event types and how unknown types are refused; `self_inspect`'s `agent_not_found` message lists the paths searched and the available agent ids; `manifest` resolve errors explain missing inline identity fields (`DoctypeSpec.identityField`, a static field or a branch-aware function — `name` for skill/role, `name`/`id` for the two collection branches, propagated by extensions) and unavailable `ref` resolution in user terms instead of `invalid id 'undefined'` / `no resolveRef provided in context`; the MCP Skills extension only announces the `skill-file` resource template when the caller has at least one servable skill (checked cheaply, never failing the MCP request), and `skill_get`'s unknown-skill error lists the visible imported skills (or says there are none) on every unknown-name path. The `agentproto` skill states the daemon's port is configurable (default 18790), says where to discover it, and points to installing the whole skill pack when sibling skills are missing.
+
 ## 0.13.2
 
 ### Patch Changes

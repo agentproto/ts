@@ -1,5 +1,13 @@
 # @agentproto/sdk
 
+## 0.1.4
+
+### Patch Changes
+
+- Release the packages that carry another released package.
+
+  - `@agentproto/sdk` (patch): it bundles @agentproto/acp, @agentproto/app, @agentproto/app-client, @agentproto/apps, @agentproto/auth, @agentproto/batch, @agentproto/cli, @agentproto/collection, @agentproto/driver, @agentproto/driver-cli, @agentproto/driver-http, @agentproto/harness, @agentproto/manifest, @agentproto/model-catalog, @agentproto/pairing-host, @agentproto/role, @agentproto/sandbox, @agentproto/sandbox-e2b, @agentproto/secrets, @agentproto/sentinel, @agentproto/skill, @agentproto/tool, @agentproto/workflow, @agentproto/worktree.
+
 ## 0.1.3
 
 ### Patch Changes

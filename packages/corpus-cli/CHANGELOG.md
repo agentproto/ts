@@ -1,5 +1,17 @@
 # @agentproto/corpus-cli
 
+## 0.12.3
+
+### Patch Changes
+
+- Updated dependencies [912dc41]
+- Updated dependencies [f2674b9]
+- Updated dependencies [578aba9]
+  - @agentproto/batch@0.3.1
+  - @agentproto/manifest@0.6.0
+  - @agentproto/corpus@1.0.12
+  - @agentproto/corpus-presets@0.2.30
+
 ## 0.12.2
 
 ### Patch Changes

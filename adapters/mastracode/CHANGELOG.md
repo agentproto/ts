@@ -1,5 +1,15 @@
 # @agentproto/adapter-mastracode
 
+## 0.5.3
+
+### Patch Changes
+
+- Updated dependencies [ca53b80]
+- Updated dependencies [86a79f0]
+- Updated dependencies [0299a1a]
+  - @agentproto/model-catalog@0.22.2
+  - @agentproto/harness@4.9.0
+
 ## 0.5.2
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @agentproto/run
 
+## 0.6.2
+
+### Patch Changes
+
+- @agentproto/workflow-runtime@0.26.1
+
 ## 0.6.1
 
 ### Patch Changes

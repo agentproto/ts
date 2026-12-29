@@ -1,5 +1,175 @@
 # @agentproto/cli
 
+## 2.3.0
+
+### Minor Changes
+
+- 02533bd: One state per account, login and quota together: `ok`, `expiring`, `exhausted`, `probing`, `login_required` (expired, missing or rejected) or `unknown`. `account_health_list` and `agentproto accounts health` show it for every enabled auth profile, and the daemon announces each change once as an `account.state` event on `/events`.
+
+  A stored login that cannot be read right now (a locked keychain) is `unknown`, no longer `expired`: `inspect` marks it `undetermined`. `agentproto auth connect` now recognises a daemon that has no login route and says to update it.
+
+  The macOS keychain source of a recipe is read without blocking the process, within 15 seconds; past that it is unreadable, not absent.
+
+- 86a79f0: Claude Code sessions use Claude Code's own login instead of a short-lived token read out of it, so a long session no longer ends up signed out when that token expires. A session confined by the filesystem policy, a sandbox box and an explicitly configured token keep the injected token. `agentproto auth connect start claude` logs Claude in without a terminal: open the link, then hand the code the page shows to `agentproto auth connect input <id>` (or `POST /auth/logins/:id/input`). `auth` now shows the Claude account and the real end of its login. A stored Claude login that cannot be read (locked keychain, file without permission) and an API key kept by Claude Code are no longer taken for an absence: they are left alone unless replacing them is asked for.
+- 3ed46da: The throughput a session measures is now visible from the command line, and `GET /sessions` serves it.
+
+  `agentproto sessions` gains an `OUT/S` column — the measured generation rate, in tokens per second — shown only when some row actually carries one, so a daemon that never timed a turn prints exactly what it printed before. `agentproto sessions show <id>` gains a `speed:` line (generation, text and reasoning rates with each rate's coverage, plus the share of turn time spent generating) reading `n.d.` where a category was not measured, never `0`. `agentproto sessions --stats` reports the same rate per session row, again only when something was timed. `agentproto usage rollup` appends the window's three rates and their coverage to every bucket line (total, by profile, by model, by harness, by type), reading `n.d.` for a rate the window could not measure.
+
+  Under it, `GET /sessions` (and a `?fields=speed` allowlist) now carries the derived `speed` block on each row, like the `session_list` MCP tool already did; it is omitted for a session with no timing counters. The CLI adds no rate math of its own: it formats what the daemon derived.
+
+- c15e74e: `agentproto daemon status --json` prints one JSON document (state, version, pid, port, service, autostart, interface address). `agentproto daemon autostart on|off` changes the logon setting on macOS, Linux and Windows without starting or stopping the daemon. `daemon stop` leaves a "stopped on purpose" marker that `mcp-bridge --ensure-daemon` respects; `start`, `restart`, `install` and a booting daemon clear it. `serve` and `install` write `~/.agentproto/cli.json` with the Node and CLI paths.
+- b3fc955: Worktree gc rules accept `mergedIdleHours`: a finished worktree (PR merged, tree clean, no session) can leave after a short idle window while everything else still waits for `minIdleHours`. The maintain report now lists why worktrees are held and flags a pass that removes almost nothing from a large pool.
+
+  Gc now backs up machine-local files (`.env*`, `*.local.json`) that differ from the main checkout before it removes a worktree, and keeps the worktree if the backup fails.
+
+- 2a9c369: Make the one-sentence agent install path work end to end. The real Node.js floor is now 22.19.0 everywhere — `install.sh`'s default `--min-node`, the CLI's `engines`, the doctor preflight message and the docs — because the CLI's dependencies declare `>=22.19.0` (the daemon crashed with `ERR_REQUIRE_ESM` on Node 20.9 while the script accepted it). `agentproto setup --yes` accepts `--install-agent <slug>` to install the named harness(es) in the same run; with no harness installed it treats that as a warning instead of a failed required step, still exits 0, and its Next output names the exact `agentproto install opencode` command. `agentproto install-mcp --agent opencode` writes OpenCode 2.x's `mcp.servers.agentproto` entry (keeping the legacy `mcp.agentproto` alias), reads the file back to verify the entry landed, and prints `opencode mcp list` as the check to run after restarting OpenCode. `--workspace` on `sessions start`, `sessions terminal`, `chat` and `chat-tui` now also accepts a path inside a registered workspace (resolved locally to its slug); an unregistered path fails fast with the exact `agentproto workspace add`/`--cwd`/`workspace list` instructions.
+- 10551af: Log an account in without a terminal. `agentproto auth connect start codex` and `POST /auth/logins` make the daemon run `codex login --device-auth` and expose it as an operation: link and code, waiting, then succeeded, expired, cancelled or failed with a reason, never a token. Anything already stored is only replaced on request, and only once the new login is checked: `codex login` runs in a directory of its own, so a login that is cancelled or fails keeps the previous one. Also, each ChatGPT workspace can have its own Codex home, and a profile that pins a workspace refuses a login for another one. `agentproto auth reauth codex` picks the device code by itself over SSH and on Linux without a display (`--headless` / `--browser` to choose).
+- 85835f3: Add hidden Windows daemon supervisor and env file support
+- 56d9582: `agentproto mcp login` now supports OAuth Client ID Metadata Documents (SEP-991): when an authorization server advertises `client_id_metadata_document_supported: true`, the OAuth provider presents the hosted metadata document URL as `client_id` instead of falling back to dynamic client registration, while servers without that capability keep using RFC 7591 registration unchanged. The document is shipped at `docs/mcp/oauth-client-metadata.json` for `https://agentproto.sh/oauth/client-metadata.json`, the login listener prefers the fixed loopback port `33418` (with an ephemeral fallback) so exact-match servers accept the registered `redirect_uri`, and `--client-metadata-url <url>` / `--client-id <id>` let a login override the metadata URL or use a pre-registered client. Refused clients now fail with a clear error naming the metadata document or client_id and the redirect URI, instead of the generic dynamic-registration failure.
+- f2dbf9c: MCP OAuth login checks the authorization response issuer (RFC 9207): an `iss` that differs from the server's metadata issuer is always refused, and a missing `iss` is refused only when the server announces `authorization_response_iss_parameter_supported`, so servers that never send it keep working. The check covers both the loopback callback and a pasted callback URL.
+
+  `agentproto mcp logout` now revokes the stored tokens at the server's `revocation_endpoint` (RFC 7009) when it publishes one, then erases the local copy even if the revocation fails or times out, and says which happened.
+
+- 6d6c4ec: Pairing dial diagnostics and parked-loop visibility: `errMsg` now describes `AggregateError` and empty-message errors (name, code, syscall, `address:port`, and joined child error codes) instead of logging an empty line; the host's rendezvous WebSocket dial applies a connect/handshake timeout and logs timeouts as a distinct failure; a standing dial that succeeds after a failure streak logs the recovery; and the pairing registry exposes the number of loops currently parked at the broker (separate from `online`) in its heap stats, reconnect log, `reconnect()` result, and `agentproto pair reconnect` output (`--json` includes `parked`).
+- e27cbea: Register the `agentproto reach` CLI verb in the skill coverage manifest (as an exception pointing to `docs/cli/verbs/reach.md`), alongside the local REACH connect workflow and `agentproto reach connect|status|test`.
+- e27cbea: Add the local REACH connect workflow and `agentproto reach connect|status|test`: the `connect/v1` descriptor contract in `@agentproto/reach`, the Telegram descriptor (getMe and getWebhookInfo check, polling with persisted cursor, private-chat pairing code, test card with required message-id binding and callback acknowledgement), the runtime orchestrator and `/reach` loopback routes (explicit consent before generating a code on the Linux plaintext file fallback, the announced storage backend frozen for the pairing write with refusal on change, journal recording the backend used so cleanup targets it, exclusive store lock using a complete temp file and atomic hard link with stale-lock and pid-reuse checks, unreadable-index suspension, pending staging cleanup retried until confirmed, cursor and test result persisted before announcing, bounded secret-store calls, bounded stop with deferred lock release after in-flight writes or live guard contention, and retry of timely test answers after transient save failures, one poller per bot, restart-safe status and test results), and the CLI verb with the masked credential prompt and plaintext-storage question or dedicated flag. `@agentproto/auth` tightens the Linux file fallback write (0600 temp file renamed into place, 0700 directory), adds forced-backend Linux operations, bounds Keychain / secret-tool calls with a timeout and abort signal, and refuses the macOS Keychain command-argument fallback on request.
+- 00f6047: Keep provider-paused sandboxes when their daemons become unreachable. The
+  watchdog checks provider state before probing the box daemon or releasing it, so a paused box is neither woken by health probes (traffic-triggered resume) nor treated as dead.
+
+  Add durable retention for E2B sandboxes with `sandbox.config.retain: true`.
+  Retained boxes pause during session teardown and garbage collection and have
+  no paused expiry. Use `agentproto sandbox protect <sandboxId>` to protect
+  an existing box and check whether provider-side expiry could be removed.
+
+- 6c1f186: Adds `agentproto sandbox watch <id>`, an external watchdog for an e2b box. It announces the box down after three consecutive bad measurements, then cold-restarts it at most once per cooldown. It announces recovery once health and history checks pass, and reports what it tried if the restart fails.
+
+  Use a time-limited `sandbox watch hold` for deliberate pauses, restores, and activations. A fresh in-box hold marker also works while the box is running. Gaps caused by a sleeping or offline watcher host and provider API outages are inconclusive. The watchdog retries undelivered notices, including when a configured notification command times out.
+
+- 23e394b: New subcommand `agentproto sessions speed <id-or-name> [--json]`: one session's measured throughput, on its own.
+
+  The `speed:` line is the one `sessions show` prints — tokens per second of generation overall, in text and in reasoning, each with the coverage that says how much of the matching token count it was measured over, plus the share of turn time spent generating (the rest is tools and waiting). Below it, `walls:` gives the wall time each rate was measured against, `output:` the output tokens (and how many of them were reasoning) and the turn count, `time:` the time spent inside turns and the tool calls made — the volumes that turn a rate into a duration.
+
+  Read-only, and the same projection the `session_usage` tool reports, so the two can never disagree: the CLI adds no rate math of its own. A category the daemon did not measure reads `n.d.` and is left out of the volume lines, never shown as `0`.
+
+- 909342f: `usage import` says when it could not prove the journal complete, and exits 1.
+
+  The command used to exit 1 only on a failed append, so a pass that could not journal the whole store — an unreadable transcript, a sessions directory it could not list, a snapshot the journal cannot represent — printed `0 failed, 0 invalid` and returned 0, leaving the completeness marker retracted with no hint why rollups kept reading transcripts. It now names the counts (`N transcript source(s) unreadable, N snapshot(s) the journal cannot represent`) and returns 1 for those cases too; `--json` carries the same two counters in the result.
+
+- 3950ab5: `agentproto usage import` backfills the local usage journal from the durable `usage_snapshot` records already written in every session transcript. Each snapshot keeps its own `ts` and `transcriptSeq`, lands in the journal day file of the import instant, and receives the stable `eventId` (`journalId:sessionId:transcriptSeq`) the live writer would have minted, so the import is replayable: a second run skips every record already present and appends nothing twice. Descriptor sidecars supply the attribution the live writer copies (parent, depth, account, harness, workspace), no transcript or existing journal line is rewritten, and the command works without a running daemon and reports counts as text or `--json`. The runtime exports `importUsageJournal` and `appendUsageJournal` accepts an optional `writtenAt` day for backfills.
+- 77d44d1: A `mistral-vibe` session now reports its reasoning tokens, and its tokens mid-turn.
+
+  Its ACP frames carry cumulative input/output/cache counts at turn end only, and never a reasoning count — so the reasoning throughput the plan measures could not be derived for that harness, and a long turn showed nothing until it closed. Vibe's own journal records one usage block per completion, `reasoning_tokens` included, so `readVibeUsage` reads it: `<VIBE_HOME>/logs/session/unified/<adapterSessionId>/journal/*.jsonl`, one `action_result` record per completion. Vibe counts reasoning inside `output_tokens` (no completion in a large corpus has reasoning above output), so the reader declares `outputIncludesReasoning: true`; and since `input_tokens` is the whole prompt a completion sent, the cache-read and cache-write parts are split out of it into `cacheReadTokens` / `cacheWriteTokens`, leaving `tokensIn` as uncached input like every other reader's — the same tokens cannot be priced twice. Only `completion_succeeded` rows count.
+
+  `accounts/terminal-usage.ts`'s module doc is corrected in passing: it stated that Vibe writes no per-session token journal, which this reader disproves.
+
+  Reads are incremental and rotation-aware: each journal file keeps a byte offset and its own running sum, only complete lines are consumed, and a file Vibe rotates away has its tokens kept instead of dropped. They are also overlap-safe — the daemon's live poller and a turn-end refresh can both be mid-read, so a refresh derives a new state instead of mutating the one the other call holds, and commits it only if nobody committed in between; the same bytes are never folded twice. No journal, or a journal whose usage shape is not recognised, reads as no usage at all — never as zeros.
+
+- d4ac869: `agentproto sandbox watch`: a healthy box that is paused (the provider's idle pause) is no longer treated as down, so it is never alerted on or cold-restarted; a real failure after its wake-up is still seen. When a frozen box refuses the pause, the pause is retried a bounded number of times before giving up. The "back" notice no longer claims a complete history when the resumed disk may be older than the freeze: with the new `--history-stamp-command` it names the lost period, without it it says the disk may be older. Every text the watchdog sends, including the pieces inside notices, now goes through `--messages-file`, and an unknown key in that file is a usage error.
+- f8ff27c: Add read-only `GET /workflow-definitions` and `GET /workflow-definitions/:ref` HTTP routes (the HTTP twins of `workflow_definition_list` / `workflow_definition_get`, sharing their scan and JSON shape) and the `agentproto workflow definitions` / `agentproto workflow definition <ref>` subcommands that call them.
+
+### Patch Changes
+
+- 084dd94: An app page now gets the daemon tool's real answer: `callTool` opens the second MCP envelope the daemon's app tool route puts around it, so the dashboard finds the session it started. The generated react-ts dashboard shows the agent's answer alone (not the raw log or the priming prompt), its next-steps text says to run `agentproto daemon install` (registers and starts the daemon; safe to repeat) then `agentproto doctor`, and `agentproto app install` prints the app's address.
+- 4448598: `agentproto serve` boot banner now shows the real bind address, labels an unauthenticated loopback bind `open — loopback only`, highlights a non-loopback bind without a token as red `EXPOSED`, reports the resolved `defaults.identity.sessionTokens` identity mode, and is rendered by the extracted boot-banner utility.
+- 715bdef: `capability_discover` answers "what on this daemon serves this need?" instead of leaving a session to guess a tool name. `capability_discover({ query })` takes a capability id (`mail`, `google-calendar`) or a plain-language request and returns at most ten findings: the bundles whose `provides` claims the capability, each with its access level (`read`, `write`, `approve`), the state of the imported servers it mounts (`connected`, `error`, `pending`, `unknown`, or `missing` for an import the daemon no longer has) and the skills it carries; and the registry skills that relate. A bundle is also reached through a skill it carries, so "prepare a reply to everyone" finds the bundle whose skill describes replies without either side naming a capability id. `total` and `truncated` say when the shortlist was cut. When no bundle claims the capability, `next` names the shortest path to one: `mcp_discovered_list`, `mcp_import`, `bundle_create` with `provides`, or `skill_import`. It never returns a tool definition — ids, access levels, server states and skill names only — so a caller that needs arguments reads one tool through `tool_help`. Skill findings obey the caller's own visibility, the same catalogue, AIP-53 filter and confined paths as the served `/mcp` skills extension, so a skill this caller may not see is simply absent. Declared as a `read` tool, classified with the host-configuration reads, documented in its own `discovery` tool family, and refused to a session belonging to an app, which may not read this machine's bundles and skill registry. The CLI README's tool table lists it.
+
+  The skills catalogue also gains the typed accessors `skillView(name)` and `skillViews()`: `get` answers a plain record because it is the MCP wire method, so an in-process caller had to cast that record back to `ServedSkillView` and a rename there would have broken the extension without breaking the caller. `skill_get` reads through `skillView` now, which leaves only the wire method untyped.
+
+- 940a72c: Report why node-pty is unavailable in the daemon startup banner and onboarding preflight. Include the expected spawn-helper paths when the helper is missing.
+- 21fe480: `agentproto install codex` (and `claude-code`) no longer reports a CLI as installed when npm ended successfully but left no command in the directory it names: it fails with exit 1 and prints the exact `npm i -g` command to run. A failed npm run also prints that command. `agentproto app install <dir>`, from a home of its own (`AGENTPROTO_HOME` or a `HOME` that is not the account's), says which daemon it handed the app to: the daemon is found by `daemon.port` (default 18790), not by `HOME`, and it writes to its own registry.
+- 657d209: A login waiting for its code now starts the program again after a transient network failure, waiting longer after each failure in a row and until its own time is up, instead of failing; the login view carries a notice that the earlier code no longer works. An account first seen already spent or logged out is announced once, and the last announced state of each account is kept on disk so a change made while the daemon was stopped is announced at the next start, without repeating states already announced.
+- a11b55a: Mail Triage grants its own pass-report tools (`mailtriage_run_open`, `mailtriage_run_record`) to its agents through `requires.apps`, so an `app_run` session can see them and the triager can record its pass.
+
+  The triager now names the six mailbox tools filing needs and never files billing, payment, account or API-key alerts; the starting rules gain a guard term for them. Existing installs keep their own `rules.json`: add the guard term there by hand.
+
+  The install planner and the catalog entry builder no longer treat an optional `requires.apps` entry that names the app itself as a dependency (it is a grant to the app's own agents): `app_install_plan` accepts such an app, and a packed catalog entry does not list the app as depending on itself. A non-optional self entry is still a cycle.
+
+- 02efbca: `agentproto mcp-app <appId>` on an app without `exposes.tools` (the legacy `ui.tools` branch) now forwards flat top-level tool arguments instead of silently collapsing them to `{}`; the historical `{ args: {...} }` wrapper still works. The tool input schema accepts both forms.
+- 05a70a0: Opt-in memory guard for small Linux hosts, both parts off by default. `AGENTPROTO_MEMORY_GUARD_ADMISSION=1` defers a new `agent_start` (code `capacity_deferred`, HTTP 503, with a reason and `retryAfterMs`) when available memory minus the share reserved for spawns still starting is below the floor, or at a live-session cap; the check runs after validation and the idempotency/dedupe claim (a retry gets its session back, never a deferral), and each accepted spawn reserves memory until a TTL (a fresh agent's memory ramps up after it starts), so simultaneous starts do not all pass on the same reading; the 503 carries `Retry-After`. `AGENTPROTO_MEMORY_GUARD_CRITICAL_STOP=1` runs a daemon timer that reads only `/proc/meminfo` every few seconds and, at the critical level (or when the drain rate would reach it within seconds), stops one working child session the resumable way (`endedReason: "memory-guard-stopped"`, history kept) and tells its supervisor why. `host health` memory-pressure can now reach CRIT on a host with no swap.
+- 89e4721: `skill_get` reads one skill of the imported-skills registry back out of the daemon, the way `app_skill_get` does for an installed app. `skill_get({ name })` returns the SKILL.md text, its description and the list of its annex files (`{ path, size }`); `skill_get({ name, path })` returns one of those files as text, or `{ binary: true }` with its mime type when the file is not text. It reads the durable copy under `~/.agentproto/skills` at call time, so an edit outside the registry shows up only after `skill_resync`. Visibility is the served `/mcp` skills extension's, unchanged: the same catalog, the same AIP-53 filter and the same confined paths, so a skill the caller may not see (a `write`/`approve` skill without its `skill.<id>` opt-in, or one its session is refused) answers exactly like a name that does not exist, and only the files listed in the answer can be read. The caller identity is the served extension's exactly: the request's caller session, with that session's opt-ins and refusals. Declared as a `read` tool; it belongs to the `full` MCP profile, next to the rest of the registry family, and a session belonging to an app cannot call it. The CLI README's tool table lists it with the rest of the skill-import family.
+- ab9476d: The injected UI bridge only lands after a real structural tag again: the tag
+  name has to be followed by a space, `/` or `>`, so `<header>` is no longer
+  taken for `<head>`. On a page without a `<head>`, the old pattern matched a
+  `<header>` element — or a `<header>` string inside an inline script — and
+  inserted the bridge there, breaking the script and spilling its source into
+  the page as text. The fallback now reaches `<body>` (then `<html>`, then a
+  prepend) as documented. A self-closing `<head/>` still counts as a head,
+  which HTML agrees with: the closing slash is ignored on a non-void element.
+
+  Same anchor in the four other copies of the pattern: the app-client
+  runner-select script, the CLI's standalone `app serve` bridge, the install
+  manifest/link tags (`injectIntoHead`), and the session-chat blob pass-through
+  that adds `<base>` to the fetched widget html.
+
+- 3d5c663: Autostart tunnels now retry transient boot failures (429, 5xx, network errors) with a fast phase of growing, bounded, jittered delays, honouring `Retry-After` when present, then continue indefinitely at a slow capped jittered pace (default every 5 minutes) while the failure stays transient; permanent failures (other 4xx, bad configuration) are not retried. Retry timers are unref'd so they do not keep the process alive, and slow retries do not repeat a log line per attempt. One failing tunnel does not block the others, and `cloudflare-provisioned` boot starts are spaced. A pending retry is visible on the descriptor as `retryAt`/`retryAttempt` while `status` stays `error`, and is cancelled by stop, delete, manual start or shutdown, including in-flight retry and initial boot attempts before any provider process is spawned. `agentproto tunnel status` prints the scheduled retry, and retry logs redact credentials.
+- 8b51ec8: Creating a tunnel that fails to start no longer leaves a ghost `error` descriptor for local-state providers: `TunnelRegistry.create` rolls back the unstarted entry and persists the rollback, while remote-state providers (`cloudflare-managed`, `cloudflare-provisioned`) keep their error descriptor so `purge`/`delete` can still clean up remote resources. `agentproto tunnel create` now checks for a local `cloudflared` binary before asking the daemon to create anything and prints the shared install instructions when it is missing (with `AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK=1` for forwarded daemons); daemon-side create errors are printed as readable messages rather than the raw JSON envelope.
+- 56c0b12: Two review follow-ups from the throughput work.
+
+  A window's visible-output count is only derivable from a declared split when the record also carries the output it splits: the writer records no `textTokens` for a record without `tokensOut`, and the rollup now refuses that baseline the same way instead of reading it as 0 — a 0 denominator would divide the window by the session's lifetime count, which is the bug the per-snapshot baseline exists to prevent. Rates that carry their own deltas stay measured; only coverage is withheld.
+
+  The overlap regression test for the `mistral-vibe` reader now reproduces the race it guards. It primes the incremental cache with a first read, appends one completion, then overlaps two reads and asserts the total advances by exactly that completion — and that a third read changes nothing. Previously both calls started from an empty cache, where the pre-fix reader (`previous ?? fresh`) gave each its own state, so the double-fold could not manifest and the test passed against the bug too. (The `@agentproto/cli` entry is this test-only change.)
+
+- deaa243: Windows terminal sessions no longer leak a console host per session: stopping a Windows PTY no longer forwards a signal that node-pty rejects before closing the pseudo console, normal process exit also releases the console, repeated stops are idempotent, and PTY stop failures are logged instead of swallowed.
+- 125c7b4: Report why a worktree command or daemon request could not resolve a git repository. A missing `git` binary and a directory outside a repository now produce distinct messages that name the directory, the cause, and how to pass `--repo`.
+- Updated dependencies [02533bd]
+- Updated dependencies [52a1d43]
+- Updated dependencies [048d1b5]
+- Updated dependencies [084dd94]
+- Updated dependencies [ca53b80]
+- Updated dependencies [86a79f0]
+- Updated dependencies [39bc96b]
+- Updated dependencies [17ba0d3]
+- Updated dependencies [ce7f029]
+- Updated dependencies [0700043]
+- Updated dependencies [948d57b]
+- Updated dependencies [4417b15]
+- Updated dependencies [73adb50]
+- Updated dependencies [b3fc955]
+- Updated dependencies [657d209]
+- Updated dependencies [10551af]
+- Updated dependencies [a11b55a]
+- Updated dependencies [e67181b]
+- Updated dependencies [5550531]
+- Updated dependencies [c64c8aa]
+- Updated dependencies [ecc7b39]
+- Updated dependencies [0299a1a]
+- Updated dependencies [72c5211]
+- Updated dependencies [6d6c4ec]
+- Updated dependencies [e27cbea]
+- Updated dependencies [e27cbea]
+- Updated dependencies [d5e2b6b]
+- Updated dependencies [eb42309]
+- Updated dependencies [00f6047]
+- Updated dependencies [6c1f186]
+- Updated dependencies [2b413b4]
+- Updated dependencies [51c5662]
+- Updated dependencies [ab9476d]
+- Updated dependencies [578aba9]
+- Updated dependencies [1c18229]
+- Updated dependencies [d4ac869]
+  - @agentproto/auth@2.4.0
+  - @agentproto/secrets@2.7.0
+  - @agentproto/acp@0.18.2
+  - @agentproto/app@2.15.0
+  - @agentproto/app-client@0.10.1
+  - create-agentproto-app@0.6.0
+  - @agentproto/model-catalog@0.22.2
+  - @agentproto/harness@4.9.0
+  - @agentproto/driver@0.7.0
+  - @agentproto/worktree@0.31.0
+  - @agentproto/apps@0.33.1
+  - @agentproto/sandbox-e2b@0.13.0
+  - @agentproto/pairing-host@0.7.0
+  - @agentproto/sentinel@0.10.2
+  - @agentproto/inference-endpoint@1.0.24
+  - @agentproto/sandbox-box@0.2.62
+  - @agentproto/sandbox-computer@0.9.12
+  - @agentproto/sandbox-instabox@0.2.29
+  - @agentproto/workspace@2.0.8
+  - @agentproto/workflow-loader@0.2.18
+  - @agentproto/adapter-browser@0.9.14
+  - @agentproto/runtime-profile-standard@0.1.6
+
 ## 2.2.0
 
 ### Minor Changes

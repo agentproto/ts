@@ -1,6 +1,6 @@
 {
   "name": "@agentproto/batch",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Submit Messages-shaped batch requests, poll jobs, and collect results across Anthropic, OpenRouter, OpenAI, Gemini, Mistral, and a local queue. No provider SDK dependencies.",
   "keywords": [
     "agentproto",

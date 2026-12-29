@@ -1,5 +1,11 @@
 # @agentproto/workflow-ai-sdk
 
+## 0.1.40
+
+### Patch Changes
+
+- @agentproto/workflow-runtime@0.26.1
+
 ## 0.1.39
 
 ### Patch Changes

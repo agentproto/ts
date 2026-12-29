@@ -1,5 +1,36 @@
 # @agentproto/sandbox-e2b
 
+## 0.13.0
+
+### Minor Changes
+
+- ce7f029: E2B boxes accept `config.network.exposeLocalhostPorts` (forwarded to `Sandbox.create`), start the in-box daemon with a generated bearer auth token in the box's `~/.agentproto/config.json` (mode 0600 enforced; unreadable config refused) and token file (outside workspaces, never in argv) returned as `BootedSandbox.token`, verify the running daemon's auth gate without killing it on a read error, mismatch or non-2xx/5xx gate answer, leave the daemon running during boot-time reattach, and expose `connectForExec` (with the full connect timeout) so one-shot `sandbox exec` never restarts a daemon. They reuse a stored daemon token when restarting a daemon, return only the verified daemon token (never a different traffic token), report the sandbox's real `lifecycle.autoResume` from `probe()` (absent stays absent; stamped as `sandboxAutoResume` by `sandbox list --reconcile` and cleared when gone or no longer reported). The e2b provider capabilities advertise `autoResume` and `exposeLocalhostPorts`, and `sandbox app serve` sends the box daemon auth headers.
+- 0700043: Allow new E2B sandboxes to opt into traffic-triggered resume with `config.autoResume` when their timeout action is `pause`.
+- 948d57b: e2b boxes get a paused retention. A box is created with `lifecycle.onTimeout: "pause"`, so an expired box is parked with its disk and memory instead of being destroyed — and e2b keeps a paused box until it is killed, with no time-to-live of its own, so every abandoned session left one behind forever. Every `"pause"` boot now also sends `lifecycle.pausedRetentionMs`, tunable with `config.pausedRetentionMs`: 7 days by default, so a box resumed within the week still has its state; `null` keeps paused boxes indefinitely, which is e2b's own default and this provider's behaviour before the option existed. The value must be a whole number of seconds inside e2b's bounds, 1 hour to 100 years — anything else fails the boot with the accepted range instead of degrading into "no retention" — and a `config.onTimeout: "kill"` box sends none, since it never pauses. `connect()` does not re-set it: the retention is a create-time property that survives a resume, and e2b restarts its clock each time a run of the box ends, so a reconnected box must not have a setting written onto it by a call that did not create it.
+- 00f6047: Keep provider-paused sandboxes when their daemons become unreachable. The
+  watchdog checks provider state before probing the box daemon or releasing it, so a paused box is neither woken by health probes (traffic-triggered resume) nor treated as dead.
+
+  Add durable retention for E2B sandboxes with `sandbox.config.retain: true`.
+  Retained boxes pause during session teardown and garbage collection and have
+  no paused expiry. Use `agentproto sandbox protect <sandboxId>` to protect
+  an existing box and check whether provider-side expiry could be removed.
+
+- 6c1f186: Adds `agentproto sandbox watch <id>`, an external watchdog for an e2b box. It announces the box down after three consecutive bad measurements, then cold-restarts it at most once per cooldown. It announces recovery once health and history checks pass, and reports what it tried if the restart fails.
+
+  Use a time-limited `sandbox watch hold` for deliberate pauses, restores, and activations. A fresh in-box hold marker also works while the box is running. Gaps caused by a sleeping or offline watcher host and provider API outages are inconclusive. The watchdog retries undelivered notices, including when a configured notification command times out.
+
+- 1c18229: `agentproto sandbox watch`: a restart that changed nothing (the provider refused every pause) no longer uses up the 30-minute cooldown, so a frozen box is not left down for the whole window. It is retried after a delay that doubles from one interval up to the cooldown. A box still down 15 minutes after it was declared down gets one more `still-down` notice (translatable like the others).
+- d4ac869: `agentproto sandbox watch`: a healthy box that is paused (the provider's idle pause) is no longer treated as down, so it is never alerted on or cold-restarted; a real failure after its wake-up is still seen. When a frozen box refuses the pause, the pause is retried a bounded number of times before giving up. The "back" notice no longer claims a complete history when the resumed disk may be older than the freeze: with the new `--history-stamp-command` it names the lost period, without it it says the disk may be older. Every text the watchdog sends, including the pieces inside notices, now goes through `--messages-file`, and an unknown key in that file is a usage error.
+
+### Patch Changes
+
+- 4417b15: `connect()` no longer shortens a running e2b box's deadline: it reads the box's `endAt` before connecting and only calls `sandbox.setTimeout` when the reconnect lifetime extends that deadline. Paused boxes, unreadable deadlines and boxes without an external extension keep the existing behavior.
+- eb42309: Record a booted, origin-linked ledger row when failed-boot cleanup cannot stop a non-retained box, so sandbox GC can see and reap it instead of leaving a forgotten box. Preserve a running E2B box's original endAt when `sandbox protect` removes its paused expiry, since E2B's paused-retention update resets the active timeout.
+- Updated dependencies [ce7f029]
+- Updated dependencies [948d57b]
+- Updated dependencies [00f6047]
+  - @agentproto/sandbox@1.1.0
+
 ## 0.12.12
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @agentproto/adapter-copilot-cli
 
+## 0.5.17
+
+### Patch Changes
+
+- Updated dependencies [86a79f0]
+- Updated dependencies [0299a1a]
+  - @agentproto/harness@4.9.0
+
 ## 0.5.16
 
 ### Patch Changes
