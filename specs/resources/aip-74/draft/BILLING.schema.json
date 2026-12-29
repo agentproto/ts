@@ -375,7 +375,7 @@
               "required": ["kind", "ratio"],
               "properties": {
                 "kind": { "const": "fixed" },
-                "ratio": { "type": "number", "exclusiveMinimum": 0 }
+                "ratio": { "$ref": "#/$defs/rate" }
               }
             },
             {
