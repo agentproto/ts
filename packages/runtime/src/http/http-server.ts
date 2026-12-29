@@ -203,6 +203,7 @@ import { handleEvents } from "./routes/events.js"
 import { handleHealth } from "./routes/health.js"
 import { loadInstanceId } from "./instance-id.js"
 import { sendJsonWithEtag } from "./json-etag.js"
+import { healthDetailAllowed, tokenFromQuery } from "./health-detail.js"
 
 import { createTranscriptToUiMapper } from "../chat-stream.js"
 import { monitorSessionWait, type SessionWaitEvent } from "../orchestration/orchestration-tools.js"
@@ -684,13 +685,7 @@ export async function startHttpServer(
     if (method === "POST" && path === CREDENTIAL_RELAY_PATH) return true
     const header = req.headers.authorization
     if (bearerTokenMatches(auth, bearerFromHeader(header))) return true
-    const urlStr = req.url ?? ""
-    if (urlStr.includes("?")) {
-      const qsToken = new URLSearchParams(
-        urlStr.slice(urlStr.indexOf("?") + 1),
-      ).get("token")
-      if (bearerTokenMatches(auth, qsToken ?? undefined)) return true
-    }
+    if (bearerTokenMatches(auth, tokenFromQuery(req))) return true
     if (appLinkTunnelBypass(req, path, method, opts.appLinkKeyPath)) return true
     return false
   }
@@ -768,9 +763,7 @@ export async function startHttpServer(
   function presentsPerBootToken(req: IncomingMessage): boolean {
     if (!opts.token) return false
     if (req.headers.authorization === `Bearer ${opts.token}`) return true
-    const urlStr = req.url ?? ""
-    if (!urlStr.includes("?")) return false
-    return new URLSearchParams(urlStr.slice(urlStr.indexOf("?") + 1)).get("token") === opts.token
+    return tokenFromQuery(req) === opts.token
   }
 
   /**
@@ -2381,7 +2374,8 @@ export async function startHttpServer(
         }
 
         if (path === "/health" && req.method === "GET") {
-          handleHealth(req, res, opts.meta, { startedAt, instanceId })
+          const detailed = healthDetailAllowed(req, { presentsPerBootToken, auth: readAuth(), isLoopback, validateHost, originAllowed })
+          handleHealth(req, res, opts.meta, { startedAt, instanceId }, detailed)
           return
         }
         if (path === "/events" && req.method === "GET") {
