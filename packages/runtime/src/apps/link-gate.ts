@@ -94,6 +94,27 @@ export async function settleOwnerBoundToken(req: IncomingMessage, keyPath?: stri
 }
 
 /**
+ * A read of one session made with a token bound to an owner key (`ownerKeyRef`): the key's access is re-read and awaited BEFORE the read is served,
+ * so a withdrawal that happened while the connection was idle refuses this very read (401), whatever the age of the last check. A long read (the
+ * event stream, the live view, the screencast) is then watched until it ends. True when the request was answered here; a token with no binding
+ * costs nothing.
+ */
+export async function guardBoundSessionRead(req: IncomingMessage, res: ServerResponse, path: string, keyPath?: string): Promise<boolean> {
+  const token = extractAppLinkBearer(req)
+  if (!token) return false
+  const verified = verifyAppLinkSessionToken(token, keyPath)
+  if (!verified.ok || verified.payload.claims.ownerKeyRef === undefined) return false
+  await settleOwnerBoundToken(req, keyPath)
+  if (!appLinkSessionStillValid(req, keyPath)) {
+    res.writeHead(401, { "content-type": "application/json" })
+    res.end(JSON.stringify({ ok: false, error: "owner_key_expired" }))
+    return true
+  }
+  if (req.method === "GET" && /\/(events\/stream|live\.mjpeg|screencast\.mjpg)$/.test(path)) watchBoundStream(req, res, keyPath)
+  return false
+}
+
+/**
  * Ends a long-lived response (a stream) opened with a link-session token once the token is no longer good: expired, or its owner key withdrawn or
  * gone. Every `intervalMs` the key's access is re-read and awaited (`settleOwnerBoundToken`), then the token is judged, so a withdrawal ends the
  * stream within one interval. Stops with the response.

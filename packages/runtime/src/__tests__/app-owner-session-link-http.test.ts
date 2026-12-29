@@ -68,7 +68,7 @@ describe("AIP-53 owner opening: the session link", () => {
   const setting: { value: OwnerOpeningSetting } = { value: on() }
   let audit: OwnerAuditEntry[]
   let dispatched: Array<{ tool: string; args: unknown }>
-  const clock = { offsetMs: 0 }
+  const clock = { offsetMs: 0, readLagMs: 0 }
 
   afterEach(async () => {
     if (dir) await rm(dir, { recursive: true, force: true })
@@ -82,6 +82,7 @@ describe("AIP-53 owner opening: the session link", () => {
     audit = []
     dispatched = []
     clock.offsetMs = 0
+    clock.readLagMs = 0
     const registry = createAppRegistry()
     await writeFile(join(dir, "ui.html"), "<!doctype html><html><body><script>window.McpApp.connect()</script></body></html>")
     registry.upsertApp({
@@ -114,11 +115,10 @@ describe("AIP-53 owner opening: the session link", () => {
       appLinkKeyPath: keyPath,
       appToolCallDeps: { dispatchTool: async (tool: string, args: unknown) => { dispatched.push({ tool, args }); return { ok: true } } },
       ownerOpening: {
-        readSetting: async () => setting.value,
+        readSetting: async () => { if (clock.readLagMs) await new Promise(r => setTimeout(r, clock.readLagMs)); return setting.value },
         telegramPublicKey: keys.publicKey,
         audit: e => audit.push(e),
         now: () => Date.now() + clock.offsetMs,
-        postLimits: { perClient: 1000, refusedOverall: 100000 },
         sessions: { get: (id: string) => (KINDS[id] === undefined ? undefined : { kind: KINDS[id] }) },
       },
     }
@@ -347,6 +347,32 @@ describe("AIP-53 owner opening: the session link", () => {
       const key = call.init.headers["x-agentproto-owner-key"] as string
       expect(key).toMatch(/\S{16,}/)
       for (const k of Object.keys(win)) if (!["parent", "history", "crypto"].includes(k)) expect(JSON.stringify(win[k] ?? null) ?? "", k).not.toContain(key)
+    })
+  })
+
+  it("a read after an idle spell and a withdrawal is refused, not served once more", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, SC)
+      const { token } = (await (await issue(base, SC, key, { sessionId: "sess_agent" })).json()) as { token: string }
+      clock.offsetMs = 60_000 // the last check of the key is old
+      clock.readLagMs = 40 // and the re-read is not instant: a check that is only kicked off would let this read through
+      setting.value = on({ closedApps: [SC] })
+      const headers = { ...FORWARDED, authorization: `Bearer ${token}` }
+      for (const path of ["/sessions/sess_agent", "/sessions/sess_agent/events", "/sessions/sess_agent/events/stream", "/sessions/sess_agent/live.mjpeg"]) {
+        const res = await fetch(`${base}${path}`, { headers })
+        expect(res.status, path).toBe(401)
+        await res.body?.cancel()
+      }
+    })
+  })
+
+  it("opening sessions never uses up the budget of opening apps (default limits)", async () => {
+    await withServer(async base => {
+      const key = await openKey(base, SC)
+      for (let i = 0; i < 18; i++) expect((await issue(base, SC, key, { sessionId: "sess_agent" })).status).toBe(200)
+      // The exchange and key routes still pass from the same client.
+      expect(await openKey(base, SC)).toMatch(/^aok_/)
+      expect(await openKey(base, OTHER)).toMatch(/^aok_/)
     })
   })
 })

@@ -259,7 +259,7 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
 type PostGate = { ok: true; body: Record<string, unknown> } | { ok: false }
 
 /** What both POSTs check first: same origin, JSON, the rate limit, a body of at most 16 KB. Answers the refusal itself. */
-async function postGate(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, route: string, appId: string): Promise<PostGate> {
+async function postGate(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, route: string, appId: string, limiter = svc.postLimiter): Promise<PostGate> {
   const refuse = (status: number, error: string, extra: Record<string, string> = {}): PostGate => {
     svc.audit({ ok: false, route, appId, reason: error, ip: ipOf(req) })
     json(res, status, { ok: false, error }, extra)
@@ -267,7 +267,7 @@ async function postGate(svc: OwnerOpening, req: IncomingMessage, res: ServerResp
   }
   if (!isSameOriginRequest(req)) return refuse(403, "forbidden_origin")
   if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return refuse(415, "unsupported_media_type")
-  if (!svc.postLimiter.take(clientOf(req), svc.now())) return refuse(429, "rate_limited", { "retry-after": "60" })
+  if (!limiter.take(clientOf(req), svc.now())) return refuse(429, "rate_limited", { "retry-after": "60" })
   let body: unknown
   try {
     body = await readBoundedJson(req, MAX_OPEN_BODY_BYTES)
@@ -317,10 +317,10 @@ const SESSION_LINK_STATUS = new Set([401, 403, 404, 429, 503])
  * `POST /apps/@agentproto/session-chat/open/telegram/session-link`: a live key of the session app, in its own header, for the link-session
  * token of one agent session (`issueSessionLink`). Same origin, JSON and rate limit as the other POSTs; the body carries `sessionId` and nothing
  * else is read from it (app, account and duration come from the host). Never the key of another app. The answer carries the token and its
- * expiry; the key is never echoed. A refusal, the 429 included, is charged to the same budget as the other refusals. The per-client limit of the POSTs (shared with exchange and key) applies first; the per-account limit is its own count, kept apart from the openings'.
+ * expiry; the key is never echoed. A refusal, the 429 included, is charged to the same budget as the other refusals. Its per-client count is its own (not the exchange and key budget), and so is the per-account limit.
  */
 async function sessionLinkRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
-  const gate = await postGate(svc, req, res, "session_link", appId)
+  const gate = await postGate(svc, req, res, "session_link", appId, svc.sessionLinkClientLimiter)
   if (!gate.ok) return true
   const key = req.headers[OWNER_KEY_HEADER]
   if (typeof key !== "string") {

@@ -79,7 +79,7 @@ export interface OwnerOpeningDeps {
   /** Durable binding state shared by daemons with the same home. Ephemeral runtimes omit it. */
   proofBindingsPath?: string
   /** Per minute: the POSTs per client (default 20), and the refused POSTs overall (default 3000), a cost guard that never turns a valid request away. */
-  postLimits?: { perClient: number; refusedOverall: number }
+  postLimits?: { perClient: number; refusedOverall: number; sessionLinkPerClient?: number }
   /** Calls running at once per key (default 8). */
   callSlotsPerKey?: number
   /** The session records, to tell an agent session from a terminal, a command, a browser or an external client. Without it no session link is issued. */
@@ -141,6 +141,8 @@ export interface OwnerOpening {
   /** Charges one refused POST to the overall budget; false once it is spent (the route then answers 429 for refusals only). */
   chargeRefusal(): boolean
   postLimiter: RateLimiter
+  /** The per-client count of the session link route alone: opening sessions never uses up the openings' budget. */
+  sessionLinkClientLimiter: RateLimiter
   pageLimiter: RateLimiter
   now(): number
 }
@@ -192,6 +194,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   /** The last verdict of the withdrawal checks for each key, by its hash: a bound token is judged on it, and it is refreshed in the background. */
   const verdicts = new Map<string, { at: number; busy: boolean }>()
   const postLimiter = new RateLimiter(deps.postLimits?.perClient ?? 20)
+  const sessionLinkClientLimiter = new RateLimiter(deps.postLimits?.sessionLinkPerClient ?? 60)
   const pageLimiter = new RateLimiter(120)
   const running = new Map<string, number>()
   const maxRunning = deps.callSlotsPerKey ?? 8
@@ -447,6 +450,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     audit,
     chargeRefusal: () => refusals.charge(now()),
     postLimiter,
+    sessionLinkClientLimiter,
     pageLimiter,
     now,
   }
