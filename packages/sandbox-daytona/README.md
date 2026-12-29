@@ -55,7 +55,11 @@ selects another v2 endpoint.
 - **Attach (`expose: "private"`).** Uses `ports.previewLink`; the token is sent
   in `X-Daytona-Preview-Token` (returned as `authHeaders`).
 - **Seams.** `exec` (`sandbox_exec`), `readFile`, `writeFile`, `expose(port)`,
-  `extraPorts`, `probe`, `pause(id)`, `remove(id)`, `connectForExec`.
+  `extraPorts`, `probe`, `pause(id)`, `remove(id)`, `connectForExec`. A command
+  timeout is a server-side kill (`executionTimeoutSeconds`), not just a wait
+  budget. `connectForExec` starts the sandbox if needed but exposes no port,
+  leaves the daemon and lifetime alone, and its handle does not own the
+  sandbox (`stop()` only releases the SDK client; `mcpUrl` is empty).
 
 ## Limits (declared honestly)
 

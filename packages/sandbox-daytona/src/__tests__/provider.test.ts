@@ -101,6 +101,16 @@ describe("daytonaSandboxProvider", () => {
       expect(booted.lifetimeMs).toBe(14_400_000)
     })
 
+    it("honours opts.expose === private at boot (token header, previewLink)", async () => {
+      const sandbox = fakeSandbox()
+      fetchMock.mockResolvedValue({ ok: true })
+      const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+      const b = await provider.boot(SPEC, { env: {}, expose: "private" })
+      expect(sandbox.ports.previewLink).toHaveBeenCalledWith(18790)
+      expect(sandbox.ports.expose).not.toHaveBeenCalled()
+      expect(b.authHeaders).toEqual({ "X-Daytona-Preview-Token": "tok" })
+    })
+
     it("skips install and start when the daemon is already healthy, but still runs setup commands", async () => {
       const sandbox = fakeSandbox()
       fetchMock.mockResolvedValue({ ok: true })
@@ -180,7 +190,7 @@ describe("daytonaSandboxProvider", () => {
       const { b, sandbox } = await booted()
       sandbox.exec.mockResolvedValueOnce({ exitCode: 2, stdout: "o", stderr: "e" })
       const res = await b.exec!({ command: "false", cwd: "/w", env: { A: "1" }, timeoutMs: 1500 })
-      expect(sandbox.exec).toHaveBeenCalledWith("false", { cwd: "/w", env: { A: "1" }, timeoutSeconds: 2 })
+      expect(sandbox.exec).toHaveBeenCalledWith("false", { cwd: "/w", env: { A: "1" }, executionTimeoutSeconds: 2, timeoutSeconds: 17 })
       expect(res).toMatchObject({ exitCode: 2, stdout: "o", stderr: "e" })
     })
 
@@ -196,6 +206,14 @@ describe("daytonaSandboxProvider", () => {
       expect(sandbox.exec.mock.calls[0]![0]).toBe("mkdir -p '/work/a'")
       expect(sandbox.fs.writeBytes).toHaveBeenCalledWith("/work/a/b.txt", new Uint8Array([1, 2]))
       expect(await b.readFile!("/x")).toEqual(new Uint8Array([1]))
+    })
+
+    it("writeFile rejects a relative path instead of guessing a directory", async () => {
+      const { b, sandbox } = await booted()
+      await expect(b.writeFile!("file.txt", new Uint8Array([1]))).rejects.toThrow(/absolute path/)
+      expect(sandbox.fs.writeBytes).not.toHaveBeenCalled()
+      await b.writeFile!("/top.txt", new Uint8Array([1]))
+      expect(sandbox.exec.mock.calls.at(-1)![0]).toBe("mkdir -p '/'")
     })
 
     it("expose returns a public URL without a trailing slash", async () => {
@@ -272,15 +290,65 @@ describe("daytonaSandboxProvider", () => {
       expect(sandbox.delete).not.toHaveBeenCalled()
     })
 
-    it("connectForExec starts a stopped sandbox but never probes or starts the daemon", async () => {
+    it("connectForExec starts a stopped sandbox but never exposes a port, probes or starts the daemon", async () => {
       const sandbox = fakeSandbox({ state: "stopped" })
       const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
-      const b = await provider.connectForExec!("sbx_1", SPEC, { env: {}, keepAlive: true })
+      const b = await provider.connectForExec!("sbx_1", SPEC, { env: {}, keepAlive: true, expose: "private" })
       expect(sandbox.start).toHaveBeenCalled()
+      expect(sandbox.ports.expose).not.toHaveBeenCalled()
+      expect(sandbox.ports.previewLink).not.toHaveBeenCalled()
       expect(fetchMock).not.toHaveBeenCalled()
       expect(sandbox.process.start).not.toHaveBeenCalled()
       expect(sandbox.updateLifecyclePolicy).not.toHaveBeenCalled()
-      expect(b.exec).toBeTypeOf("function")
+      expect(b.mcpUrl).toBe("")
+      expect((await b.exec!({ command: "echo hi" })).exitCode).toBe(0)
+    })
+
+    it("connectForExec's stop() never deletes the sandbox and closes the client", async () => {
+      const sandbox = fakeSandbox()
+      const client = fakeClient(sandbox)
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+      const b = await provider.connectForExec!("sbx_1", SPEC, { env: {} })
+      await b.stop()
+      expect(sandbox.delete).not.toHaveBeenCalled()
+      expect(sandbox.pause).not.toHaveBeenCalled()
+      expect(client.close).toHaveBeenCalledTimes(1)
+    })
+
+    it("connectForExec closes its client after an idle period and reopens on the next call", async () => {
+      vi.useFakeTimers()
+      try {
+        const sandbox = fakeSandbox()
+        const client = fakeClient(sandbox)
+        const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+        const b = await provider.connectForExec!("sbx_1", SPEC, { env: {} })
+        await vi.advanceTimersByTimeAsync(11_000)
+        expect(client.close).toHaveBeenCalledTimes(1)
+        await b.exec!({ command: "true" })
+        expect(client.get).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("connectForExec on an unknown id throws SandboxBoxGoneError and closes the client", async () => {
+      const sandbox = fakeSandbox()
+      const client = fakeClient(sandbox)
+      client.get.mockRejectedValue(Object.assign(new Error("x"), { status: 404 }))
+      const provider = createDaytonaSandboxProvider({ makeClient: () => client })
+      await expect(provider.connectForExec!("sbx_x", SPEC, { env: {} })).rejects.toBeInstanceOf(SandboxBoxGoneError)
+      expect(client.close).toHaveBeenCalled()
+    })
+
+    it("waits for the silent state of a transitional sandbox before resuming or starting", async () => {
+      fetchMock.mockResolvedValue({ ok: true })
+      for (const [state, until, verb] of [["pausing", "paused", "resume"], ["stopping", "stopped", "start"]] as const) {
+        const sandbox = fakeSandbox({ state })
+        const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
+        await provider.connect!("sbx_1", SPEC, { env: {} })
+        expect(sandbox.wait).toHaveBeenCalledWith(expect.objectContaining({ until }))
+        expect(sandbox[verb]).toHaveBeenCalled()
+      }
     })
   })
 

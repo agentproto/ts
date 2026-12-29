@@ -336,7 +336,9 @@ What it does, and what it deliberately does not:
 - **Attach.** `expose: "private"` uses `ports.previewLink`: the token travels
   in the `X-Daytona-Preview-Token` header (reported as `authHeaders`).
 - **Exec, files, ports.** `sandbox_exec` (`exec`), `readFile` / `writeFile`,
-  `expose(port)` and `extraPorts` are implemented. Teardown is `delete`;
+  `expose(port)` and `extraPorts` are implemented. A `sandbox_exec` timeout kills the
+  process in the sandbox. `sandbox_exec` on an existing sandbox starts it if
+  needed but exposes no port. Teardown is `delete`;
   `remove` / `probe` / `pause` work without waking the sandbox.
 - **Not done.** No `autoResume` (Daytona's `wakeOnRequest` is left off), no
   `retain` / `protectFromExpiry`, no snapshots or volumes, no egress allow-list,

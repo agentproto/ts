@@ -49,6 +49,9 @@ const POLL_INTERVAL_MS = 500
 const HEALTH_FETCH_TIMEOUT_MS = 5_000
 const UPDATE_CLI_TIMEOUT_SECONDS = 180
 const READY_TIMEOUT_SECONDS = 120
+/** Extra seconds the SDK waits for a command beyond its server-side kill timer. */
+const EXEC_WAIT_SLACK_SECONDS = 15
+const EXEC_IDLE_CLOSE_MS = 10_000
 const PREVIEW_TOKEN_HEADER = "X-Daytona-Preview-Token"
 const PREVIEW_SKIP_WARNING_HEADER = "X-Daytona-Skip-Preview-Warning"
 
@@ -268,6 +271,13 @@ async function readHome(sandbox: DaytonaSandboxLike): Promise<string> {
   return FALLBACK_WORKSPACE
 }
 
+/** `executionTimeoutSeconds` makes the sandbox KILL the process; `timeoutSeconds`
+ *  alone is only the caller's wait budget (the process keeps running). */
+function killTimeout(seconds: number): { executionTimeoutSeconds: number; timeoutSeconds: number } {
+  const kill = Math.max(1, Math.ceil(seconds))
+  return { executionTimeoutSeconds: kill, timeoutSeconds: kill + EXEC_WAIT_SLACK_SECONDS }
+}
+
 async function runChecked(
   sandbox: DaytonaSandboxLike,
   command: string,
@@ -275,7 +285,7 @@ async function runChecked(
   timeoutSeconds: number,
   cwd?: string,
 ): Promise<void> {
-  const res = await sandbox.exec(command, { timeoutSeconds, ...(cwd ? { cwd } : {}) })
+  const res = await sandbox.exec(command, { ...killTimeout(timeoutSeconds), ...(cwd ? { cwd } : {}) })
   if (res.exitCode !== 0) {
     const detail = (res.stderr || res.stdout).trim().slice(0, 300)
     throw new Error(`@agentproto/sandbox-daytona: ${what} failed (exit ${res.exitCode ?? res.reason ?? "?"})${detail ? `: ${detail}` : ""}`)
@@ -333,6 +343,47 @@ async function exposeExtraPorts(
   return out
 }
 
+/** exec / readFile / writeFile over a (possibly lazily opened) sandbox handle. */
+function boxSeams(
+  use: () => Promise<DaytonaSandboxLike>,
+): Required<Pick<BootedSandbox, "exec" | "readFile" | "writeFile">> {
+  return {
+    async exec(opts: SandboxExecOpts): Promise<SandboxExecResult> {
+      const sandbox = await use()
+      const startedAt = Date.now()
+      const res = await sandbox.exec(opts.command, {
+        ...(opts.cwd ? { cwd: opts.cwd } : {}),
+        ...(opts.env ? { env: opts.env } : {}),
+        ...(opts.timeoutMs ? killTimeout(opts.timeoutMs / 1000) : {}),
+      })
+      if (res.exitCode === undefined) {
+        throw new Error(
+          `@agentproto/sandbox-daytona: command ended without an exit code (${res.reason ?? "unknown reason"}).`,
+        )
+      }
+      return {
+        exitCode: res.exitCode,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        durationMs: Date.now() - startedAt,
+      }
+    },
+    async readFile(path: string): Promise<Uint8Array> {
+      return (await use()).fs.readBytes(path)
+    },
+    async writeFile(path: string, data: Uint8Array): Promise<void> {
+      const sandbox = await use()
+      const slash = path.lastIndexOf("/")
+      if (!path.startsWith("/")) {
+        throw new Error(`@agentproto/sandbox-daytona: writeFile needs an absolute path, got "${path}".`)
+      }
+      const dir = slash > 0 ? path.slice(0, slash) : "/"
+      await runChecked(sandbox, `mkdir -p ${shq(dir)}`, `mkdir ${dir}`, 30)
+      await sandbox.fs.writeBytes(path, data)
+    },
+  }
+}
+
 function toBootedSandbox(
   client: DaytonaClientLike,
   sandbox: DaytonaSandboxLike,
@@ -352,33 +403,7 @@ function toBootedSandbox(
       const endpoint = await sandbox.ports.expose(port, { public: true })
       return { url: stripSlash(endpoint.url) }
     },
-    async exec(opts: SandboxExecOpts): Promise<SandboxExecResult> {
-      const startedAt = Date.now()
-      const res = await sandbox.exec(opts.command, {
-        ...(opts.cwd ? { cwd: opts.cwd } : {}),
-        ...(opts.env ? { env: opts.env } : {}),
-        ...(opts.timeoutMs ? { timeoutSeconds: Math.max(1, Math.ceil(opts.timeoutMs / 1000)) } : {}),
-      })
-      if (res.exitCode === undefined) {
-        throw new Error(
-          `@agentproto/sandbox-daytona: command ended without an exit code (${res.reason ?? "unknown reason"}).`,
-        )
-      }
-      return {
-        exitCode: res.exitCode,
-        stdout: res.stdout,
-        stderr: res.stderr,
-        durationMs: Date.now() - startedAt,
-      }
-    },
-    async readFile(path: string): Promise<Uint8Array> {
-      return sandbox.fs.readBytes(path)
-    },
-    async writeFile(path: string, data: Uint8Array): Promise<void> {
-      const dir = path.slice(0, path.lastIndexOf("/")) || "/"
-      await runChecked(sandbox, `mkdir -p ${shq(dir)}`, `mkdir ${dir}`, 30)
-      await sandbox.fs.writeBytes(path, data)
-    },
+    ...boxSeams(async () => sandbox),
     async extendTimeout(ms: number): Promise<void> {
       await sandbox.updateLifecyclePolicy({
         timeoutSeconds: Math.max(1, Math.ceil(ms / 1000)),
@@ -421,8 +446,16 @@ async function ensureStarted(sandbox: DaytonaSandboxLike, timeoutSeconds: number
     case "destroyed":
     case "error":
       throw new SandboxBoxGoneError(sandbox.id, new Error(`state "${sandbox.state}"`))
+    case "pausing":
+      await sandbox.wait({ until: "paused", timeoutSeconds })
+      await sandbox.resume({ timeoutSeconds })
+      return
+    case "stopping":
+      await sandbox.wait({ until: "stopped", timeoutSeconds })
+      await sandbox.start({ timeoutSeconds })
+      return
     default:
-      await sandbox.wait({ timeoutSeconds })
+      await sandbox.wait({ until: "started", timeoutSeconds })
   }
 }
 
@@ -431,23 +464,25 @@ export function createDaytonaSandboxProvider(
 ): SandboxProvider {
   const newClient = deps.makeClient ?? makeClient
 
+  async function getSandbox(client: DaytonaClientLike, sandboxId: string): Promise<DaytonaSandboxLike> {
+    try {
+      return await client.get(sandboxId)
+    } catch (err) {
+      if (isNotFound(err)) throw new SandboxBoxGoneError(sandboxId, err)
+      throw err
+    }
+  }
+
   async function openExisting(
     sandboxId: string,
     spec: SandboxSpec,
     opts: SandboxBootOpts,
-    daemon: boolean,
   ): Promise<BootedSandbox> {
     const config = readConfig(spec)
     const port = config.port ?? DEFAULT_PORT
     const client = newClient()
     try {
-      let sandbox: DaytonaSandboxLike
-      try {
-        sandbox = await client.get(sandboxId)
-      } catch (err) {
-        if (isNotFound(err)) throw new SandboxBoxGoneError(sandboxId, err)
-        throw err
-      }
+      const sandbox = await getSandbox(client, sandboxId)
       await ensureStarted(sandbox, config.readyTimeoutSeconds ?? READY_TIMEOUT_SECONDS)
       if (opts.keepAlive) {
         // Re-arm the lifetime so an always-on rendezvous box is not paused under the caller.
@@ -457,15 +492,13 @@ export function createDaytonaSandboxProvider(
         })
       }
       const exposure = await exposeDaemon(sandbox, port, opts.expose === "private" ? "private" : "public")
-      if (daemon) {
-        const workspace = config.workspace ?? (await readHome(sandbox))
-        const up = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
-        if (!up) {
-          // A box we did not create is never destroyed on a failed connect.
-          throw new Error(
-            `@agentproto/sandbox-daytona: agentproto daemon did not become healthy at ${exposure.baseUrl}/health (sandbox ${sandboxId}).`,
-          )
-        }
+      const workspace = config.workspace ?? (await readHome(sandbox))
+      const up = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
+      if (!up) {
+        // A box we did not create is never destroyed on a failed connect.
+        throw new Error(
+          `@agentproto/sandbox-daytona: agentproto daemon did not become healthy at ${exposure.baseUrl}/health (sandbox ${sandboxId}).`,
+        )
       }
       return toBootedSandbox(client, sandbox, exposure, config)
     } catch (err) {
@@ -501,7 +534,7 @@ export function createDaytonaSandboxProvider(
         opts.onRetainedSandboxCreated?.(sandbox.id)
         if (sandbox.state !== "started") await sandbox.wait({ timeoutSeconds: config.readyTimeoutSeconds ?? READY_TIMEOUT_SECONDS })
 
-        const exposure = await exposeDaemon(sandbox, port, "public")
+        const exposure = await exposeDaemon(sandbox, port, opts.expose === "private" ? "private" : "public")
         const workspace = config.workspace ?? (await readHome(sandbox))
         const up = await ensureDaemonHealthy(sandbox, exposure, port, workspace, config, opts.env)
         if (!up) {
@@ -521,13 +554,50 @@ export function createDaytonaSandboxProvider(
     },
 
     connect(sandboxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
-      return openExisting(sandboxId, spec, opts, true)
+      return openExisting(sandboxId, spec, opts)
     },
 
     /** One-shot exec on an existing sandbox: starts it if needed but never
-     *  touches the daemon, the exposure mode or the lifetime. */
-    connectForExec(sandboxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
-      return openExisting(sandboxId, spec, { ...opts, keepAlive: false }, false)
+     *  touches the daemon, the port exposure or the lifetime. The handle does
+     *  not own the sandbox (`stop()` only releases the SDK client, which is
+     *  also closed after 10 s idle and reopened on the next call). `mcpUrl`
+     *  is empty: nothing is exposed. */
+    async connectForExec(sandboxId: string, spec: SandboxSpec, _opts: SandboxBootOpts): Promise<BootedSandbox> {
+      const config = readConfig(spec)
+      let session: { client: DaytonaClientLike; sandbox: DaytonaSandboxLike } | undefined
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const release = async (): Promise<void> => {
+        if (timer) clearTimeout(timer)
+        timer = undefined
+        const current = session
+        session = undefined
+        await current?.client.close?.().catch(() => {})
+      }
+      const use = async (): Promise<DaytonaSandboxLike> => {
+        if (timer) clearTimeout(timer)
+        if (!session) {
+          const client = newClient()
+          try {
+            const sandbox = await getSandbox(client, sandboxId)
+            await ensureStarted(sandbox, config.readyTimeoutSeconds ?? READY_TIMEOUT_SECONDS)
+            session = { client, sandbox }
+          } catch (err) {
+            await client.close?.().catch(() => {})
+            throw err
+          }
+        }
+        timer = setTimeout(() => void release(), EXEC_IDLE_CLOSE_MS)
+        const unref = (timer as { unref?: () => void }).unref
+        unref?.call(timer)
+        return session.sandbox
+      }
+      await use() // start the sandbox now and fail fast on a gone id
+      return {
+        mcpUrl: "",
+        sandboxId,
+        ...boxSeams(use),
+        stop: release,
+      }
     },
 
     async probe(sandboxId: string): Promise<SandboxProbeResult> {

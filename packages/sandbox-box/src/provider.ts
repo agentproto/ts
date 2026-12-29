@@ -140,13 +140,13 @@ function readBoxConfig(spec: SandboxSpec): BoxSandboxConfig {
 /** `process.env.BOX_API_KEY` read directly, exactly like e2b reads `E2B_API_KEY`.
  *  Box is now called boat (boat.dev; ascii.dev redirects there): boat's own
  *  variable `BOAT_API_KEY` is accepted as an alias, `BOX_API_KEY` wins when
- *  both are set. The control-plane URL and `@asciidev/box-sdk` keep working
+ *  both are non-empty. The control-plane URL and `@asciidev/box-sdk` keep working
  *  on the legacy routes, so the identifier, package and base URL are unchanged. */
 function makeBoxApi(): BoxApi {
   return new BoxApi(
     new Configuration({
       basePath: process.env.BOX_API_BASE_URL ?? "https://ascii.dev/api/box/v1",
-      accessToken: process.env.BOX_API_KEY ?? process.env.BOAT_API_KEY,
+      accessToken: process.env.BOX_API_KEY || process.env.BOAT_API_KEY,
     }),
   )
 }
