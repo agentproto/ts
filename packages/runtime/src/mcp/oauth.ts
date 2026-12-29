@@ -21,7 +21,11 @@
 import { randomBytes } from "node:crypto"
 import { createServer, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
+import {
+  auth,
+  discoverOAuthServerInfo,
+  type OAuthClientProvider,
+} from "@modelcontextprotocol/sdk/client/auth.js"
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
@@ -352,13 +356,49 @@ export interface McpOAuthLoginResult {
 
 export const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60_000
 
+/** What RFC 9207 lets a client check: the issuer the server's metadata names,
+ *  and whether the server announced it puts `iss` in authorization responses
+ *  (`authorization_response_iss_parameter_supported`). */
+export interface IssuerExpectation {
+  issuer: string
+  /** True only when the server announced `iss` support: then it must be there. */
+  required: boolean
+}
+
+/** Checks the `iss` of an authorization response; returns a refusal message,
+ *  or undefined when the response may proceed. */
+export type IssuerCheck = (iss: string | null) => Promise<string | undefined>
+
+/**
+ * RFC 9207 §2.4, at the source: a present `iss` must equal the metadata's
+ * issuer by simple string comparison (RFC 3986 §6.2.1), whatever the server
+ * announced; an absent `iss` is refused only when the server announced
+ * support for it, so servers that never send it keep working.
+ */
+export function checkAuthorizationIssuer(
+  iss: string | null,
+  expectation: IssuerExpectation | undefined
+): string | undefined {
+  if (!expectation) return undefined
+  if (iss === null || iss === "") {
+    return iss === "" || expectation.required
+      ? "oauth: the authorization response has no issuer (iss) although the server announced it — refusing it"
+      : undefined
+  }
+  if (iss !== expectation.issuer) {
+    return `oauth: the authorization response came from a different issuer ("${iss.slice(0, 200)}") than this server's ("${expectation.issuer}") — refusing it`
+  }
+  return undefined
+}
+
 /**
  * Extract and validate `code` + `state` from a pasted callback URL. Errors
  * never echo the URL, code or state (they are credentials in flight).
  */
 export async function parseAuthorizationCallback(
   raw: string,
-  stateOk: (state: string) => Promise<boolean>
+  stateOk: (state: string) => Promise<boolean>,
+  issuerCheck?: IssuerCheck
 ): Promise<{ code: string; state: string }> {
   let url: URL
   try {
@@ -375,6 +415,8 @@ export async function parseAuthorizationCallback(
   if (!state || !(await stateOk(state))) {
     throw new Error("oauth: the pasted callback URL has a missing or mismatched state — refusing it")
   }
+  const refusal = await issuerCheck?.(q.get("iss"))
+  if (refusal) throw new Error(refusal)
   return { code, state }
 }
 
@@ -409,9 +451,20 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     const expected = await provider?.expectedState()
     return expected !== undefined && expected === s
   }
+  // Started once the fetch wrapper exists (below), before the consent URL is
+  // shown, so a callback can never arrive ahead of it.
+  let expectation: Promise<IssuerExpectation | undefined> | undefined
+  const issuerCheck: IssuerCheck = async iss => {
+    try {
+      return checkAuthorizationIssuer(iss, await expectation)
+    } catch {
+      return "oauth: could not read the authorization server's metadata to verify the response issuer — refusing it"
+    }
+  }
   const callback = await listenForCallback(
     opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS,
     stateOk,
+    issuerCheck,
     opts.callbackPort ?? DEFAULT_LOGIN_CALLBACK_PORT
   )
   // The token/registration endpoint can reject a client with invalid_client
@@ -460,6 +513,17 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       fetchFn,
       ...(opts.scope ? { scope: opts.scope } : {}),
     }
+    expectation = discoverOAuthServerInfo(opts.serverUrl, { fetchFn }).then(info => {
+      const meta = info.authorizationServerMetadata as
+        | { issuer?: unknown; authorization_response_iss_parameter_supported?: unknown }
+        | undefined
+      if (typeof meta?.issuer !== "string") return undefined
+      return {
+        issuer: meta.issuer,
+        required: meta.authorization_response_iss_parameter_supported === true,
+      }
+    })
+    expectation.catch(() => {}) // surfaced through issuerCheck, never unhandled
     refusal = undefined
     const first = await auth(provider, authOpts)
     if (first === "AUTHORIZED") return await grantedOf(provider)
@@ -470,7 +534,7 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
       if (opts.manualCallback) {
         const pasted = opts
           .manualCallback(manual.signal)
-          .then(raw => parseAuthorizationCallback(raw, stateOk))
+          .then(raw => parseAuthorizationCallback(raw, stateOk, issuerCheck))
         pasted.catch(() => {}) // a loser (or aborted) path must not go unhandled
         paths.push(pasted)
       }
@@ -586,6 +650,7 @@ function respondWithPage(res: ServerResponse, outcome: AuthReturnOutcome): void 
 async function listenForCallback(
   timeoutMs: number,
   stateOk: (state: string) => Promise<boolean>,
+  issuerCheck: IssuerCheck,
   preferredPort?: number
 ): Promise<CallbackListener> {
   let settle!: { resolve: (v: { code: string; state: string }) => void; reject: (e: Error) => void }
@@ -631,8 +696,9 @@ async function listenForCallback(
         respondWithPage(res, { ok: false, message: "invalid authorization response" })
         return
       }
-      // Re-check after the async state validation: two concurrent callbacks
-      // must not both be accepted.
+      const refusal = await issuerCheck(q.get("iss"))
+      // Re-check after the async state and issuer validation: two concurrent
+      // callbacks must not both be accepted.
       if (used) {
         res
           .writeHead(410, { "content-type": "text/plain; charset=utf-8" })
@@ -640,6 +706,14 @@ async function listenForCallback(
         return
       }
       used = true
+      if (refusal) {
+        // A response from another issuer is a mix-up attempt: end the login.
+        settle.reject(new Error(refusal))
+        res
+          .writeHead(400, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" })
+          .end("authorization refused: issuer mismatch")
+        return
+      }
       pendingResponse = res
       settle.resolve({ code, state })
     })()
@@ -691,5 +765,89 @@ async function listenForCallback(
       server.close()
       server.closeAllConnections?.()
     },
+  }
+}
+
+export type McpRevocationReport =
+  | { status: "revoked" }
+  /** Nothing to revoke remotely: no stored token, or the server publishes no
+   *  `revocation_endpoint` (RFC 8414), so only the local copy can go. */
+  | { status: "skipped"; reason: string }
+  | { status: "failed"; reason: string }
+
+const REVOCATION_TIMEOUT_MS = 10_000
+
+/**
+ * Ask the authorization server to revoke an import's stored tokens (RFC 7009).
+ * Never throws: every failure comes back as `{ status: "failed", reason }`,
+ * with a reason that never carries a token, so the caller can still erase the
+ * local copy and say what happened. Tokens are only sent when the stored
+ * state is bound to this server's origin.
+ */
+export async function revokeMcpOAuthTokens(opts: {
+  importId: string
+  serverUrl: string
+  io: McpOAuthSecretIO
+  fetchFn?: typeof fetch
+  timeoutMs?: number
+}): Promise<McpRevocationReport> {
+  const fetchFn = opts.fetchFn ?? fetch
+  const timeoutMs = opts.timeoutMs ?? REVOCATION_TIMEOUT_MS
+  try {
+    const raw = await opts.io.read(mcpOAuthRef(opts.importId))
+    if (!raw) return { status: "skipped", reason: "no stored login" }
+    let state: McpOAuthState
+    try {
+      state = JSON.parse(raw) as McpOAuthState
+    } catch {
+      return { status: "skipped", reason: "stored login is unreadable" }
+    }
+    if (state?.serverOrigin !== new URL(opts.serverUrl).origin) {
+      return { status: "skipped", reason: "stored login belongs to another server" }
+    }
+    const access = state.tokens?.access_token
+    const refresh = state.tokens?.refresh_token
+    if (!access && !refresh) return { status: "skipped", reason: "no stored token" }
+    const info = await discoverOAuthServerInfo(opts.serverUrl, { fetchFn })
+    const endpoint = (
+      info.authorizationServerMetadata as { revocation_endpoint?: unknown } | undefined
+    )?.revocation_endpoint
+    if (typeof endpoint !== "string") {
+      return { status: "skipped", reason: "the server publishes no revocation endpoint" }
+    }
+    const clientId = state.clientInformation?.client_id
+    const clientSecret = (state.clientInformation as { client_secret?: string } | undefined)
+      ?.client_secret
+    // The refresh token first: revoking it ends the grant; the access token
+    // is then revoked on its own for servers that treat them separately.
+    const targets: Array<[string, "refresh_token" | "access_token"]> = []
+    if (refresh) targets.push([refresh, "refresh_token"])
+    if (access) targets.push([access, "access_token"])
+    const failures: string[] = []
+    for (const [token, hint] of targets) {
+      const form = new URLSearchParams({ token, token_type_hint: hint })
+      if (clientId) form.set("client_id", clientId)
+      if (clientSecret) form.set("client_secret", clientSecret)
+      try {
+        const res = await fetchFn(endpoint, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: form,
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        // RFC 7009 §2.2: 200 also covers an already-invalid token.
+        if (!res.ok) failures.push(`${hint}: the server answered ${res.status}`)
+      } catch (error) {
+        failures.push(`${hint}: ${error instanceof Error ? error.name : "request failed"}`)
+      }
+    }
+    return failures.length > 0
+      ? { status: "failed", reason: failures.join("; ") }
+      : { status: "revoked" }
+  } catch (error) {
+    return {
+      status: "failed",
+      reason: error instanceof Error ? error.message.slice(0, 200) : "revocation failed",
+    }
   }
 }

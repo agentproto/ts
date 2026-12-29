@@ -285,6 +285,60 @@ describe("mcp login / logout", () => {
     expect(h.secrets.get("agentproto/mcp-import/manual:cli:x#oauth:state")).toBe("")
   })
 
+  it("logout erases the local state even when the remote revocation fails, and says so", async () => {
+    const h = harness()
+    await mcpLogin("x", { url: URL_RO }, h.deps)
+    const ref = "agentproto/mcp-import/manual:cli:x#oauth:state"
+    h.secrets.set(ref, "{}")
+    const failed = await mcpLogout("x", {
+      ...h.deps,
+      revoke: async () => ({ status: "failed", reason: "access_token: the server answered 500" }),
+    })
+    expect(failed.revocation).toEqual({ status: "failed", reason: "access_token: the server answered 500" })
+    expect(h.secrets.get(ref)).toBe("")
+
+    h.secrets.set(ref, "{}")
+    const thrown = await mcpLogout("x", {
+      ...h.deps,
+      revoke: async () => {
+        throw new Error("boom")
+      },
+    })
+    expect(thrown.revocation).toEqual({ status: "failed", reason: "boom" })
+    expect(h.secrets.get(ref)).toBe("")
+  })
+
+  it("logout revokes with the stored server url, and reports a revoked login", async () => {
+    const h = harness()
+    await mcpLogin("x", { url: URL_RO }, h.deps)
+    const seen: Array<{ importId: string; serverUrl: string }> = []
+    const r = await mcpLogout("x", {
+      ...h.deps,
+      revoke: async o => {
+        seen.push({ importId: o.importId, serverUrl: o.serverUrl })
+        return { status: "revoked" }
+      },
+    })
+    expect(r.revocation).toEqual({ status: "revoked" })
+    expect(seen).toEqual([{ importId: "manual:cli:x", serverUrl: URL_RO }])
+  })
+
+  it("logout of an import no longer in the file skips the remote call but still erases", async () => {
+    const h = harness()
+    h.secrets.set("agentproto/mcp-import/manual:cli:gone#oauth:state", "{}")
+    let called = false
+    const r = await mcpLogout("manual:cli:gone", {
+      ...h.deps,
+      revoke: async () => {
+        called = true
+        return { status: "revoked" }
+      },
+    })
+    expect(called).toBe(false)
+    expect(r.revocation.status).toBe("skipped")
+    expect(h.secrets.get("agentproto/mcp-import/manual:cli:gone#oauth:state")).toBe("")
+  })
+
   it("passes timeoutMs and the manual callback through to the login", async () => {
     const h = harness()
     const manualCallback = async () => "http://127.0.0.1:1/callback?code=c&state=s"

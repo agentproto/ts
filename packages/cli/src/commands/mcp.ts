@@ -26,7 +26,9 @@
  *                               keychain and verifies with tools/list. --url
  *                               creates a manual import when the alias is unknown.
  *
- *   logout <alias|importId>     Forget the stored OAuth state (keychain).
+ *   logout <alias|importId>     Revoke the tokens at the server when it offers a
+ *                               revocation endpoint, then forget the stored OAuth
+ *                               state (keychain), even if the revocation fails.
  *
  * Safety (risk R1): per key the keychain write happens first and is
  * read-back verified; only then is the snapshot value replaced by the
@@ -41,7 +43,13 @@ import { createBundle, getBundle, updateBundle, type Bundle } from "@agentproto/
 import { loadConfig, saveConfig, type AgentprotoConfig } from "@agentproto/runtime/config"
 import { harnessDefaultsFor } from "@agentproto/runtime"
 import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
-import { loginMcpOAuth, mcpOAuthRef, type McpOAuthSecretIO } from "@agentproto/runtime/mcp-oauth"
+import {
+  loginMcpOAuth,
+  mcpOAuthRef,
+  revokeMcpOAuthTokens,
+  type McpOAuthSecretIO,
+  type McpRevocationReport,
+} from "@agentproto/runtime/mcp-oauth"
 import {
   isLiteralSecretValue,
   loadImportedMcps,
@@ -345,13 +353,26 @@ export async function mcpLogin(
 
 export async function mcpLogout(
   key: string,
-  deps: Pick<McpLoginDeps, "load" | "io">
-): Promise<{ alias: string }> {
+  deps: Pick<McpLoginDeps, "load" | "io"> & { revoke?: typeof revokeMcpOAuthTokens }
+): Promise<{ alias: string; revocation: McpRevocationReport }> {
   const entry = findEntry(await deps.load(), key)
   // An import removed from the file must still be cleanable by its id.
   const id = entry?.id ?? key
+  const serverUrl = entry?.snapshot.url
+  let revocation: McpRevocationReport
+  try {
+    revocation = serverUrl
+      ? await (deps.revoke ?? revokeMcpOAuthTokens)({ importId: id, serverUrl, io: deps.io })
+      : { status: "skipped", reason: "the import is no longer in the file, so its server is unknown" }
+  } catch (error) {
+    revocation = {
+      status: "failed",
+      reason: error instanceof Error ? error.message.slice(0, 200) : "revocation failed",
+    }
+  }
+  // The local copy goes whatever the server said.
   await deps.io.write(mcpOAuthRef(id), "")
-  return { alias: entry?.alias ?? key }
+  return { alias: entry?.alias ?? key, revocation }
 }
 
 function openInBrowser(url: string): void {
@@ -484,6 +505,15 @@ async function runLoginLogout(verb: "login" | "logout", rest: readonly string[])
     if (verb === "logout") {
       const r = await mcpLogout(args.key, { load: () => loadImportedMcps(), io })
       process.stdout.write(`OAuth state for '${r.alias}' removed from the keychain.\n`)
+      if (r.revocation.status === "revoked") {
+        process.stdout.write("The server revoked the tokens.\n")
+      } else if (r.revocation.status === "skipped") {
+        process.stdout.write(`Tokens not revoked at the server: ${r.revocation.reason}.\n`)
+      } else {
+        process.stderr.write(
+          `Warning: the server could not revoke the tokens (${r.revocation.reason}); they may stay valid there until they expire. The local copy is gone.\n`
+        )
+      }
       return 0
     }
     const r = await mcpLogin(
