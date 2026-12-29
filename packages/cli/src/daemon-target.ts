@@ -3,12 +3,16 @@
  * write may land in it.
  *
  * Port precedence mirrors `agentproto serve`:
- *   explicit --port > AGENTPROTO_PORT > config.json daemon.port > 18790.
+ *   explicit --port > AGENTPROTO_DAEMON_PORT > config.json daemon.port > 18790.
+ *
+ * The port variable is `AGENTPROTO_DAEMON_PORT`, not `AGENTPROTO_PORT`: the
+ * latter is the per-service port that worktree services receive, and a CLI
+ * started inside such a service must not mistake it for the daemon's port.
  *
  * An explicit URL (`AGENTPROTO_DAEMON_URL`) wins over the port sources. A
- * target given by flag, AGENTPROTO_PORT, AGENTPROTO_DAEMON_URL or
- * AGENTPROTO_MCP_URL is explicit:
- * a write is allowed into a daemon serving another home only in that case.
+ * target is explicit exactly when one of the inputs that decide it was given:
+ * a flag, AGENTPROTO_DAEMON_PORT or AGENTPROTO_DAEMON_URL. A write is allowed
+ * into a daemon serving another home only in that case.
  */
 import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
@@ -25,7 +29,7 @@ export type DaemonTargetSource = DaemonPortSource | "url"
 export interface ResolvedDaemonPort {
   port: number
   source: DaemonPortSource
-  /** True only when the user named the port (flag or AGENTPROTO_PORT), not config/default. */
+  /** True only when the user named the port (flag or AGENTPROTO_DAEMON_PORT), not config/default. */
   explicit: boolean
 }
 
@@ -63,10 +67,10 @@ export function resolveDaemonPort(input: {
     if (port === undefined) throw new Error(`invalid --port "${String(input.flagPort)}"`)
     return { port, source: "flag", explicit: true }
   }
-  const rawEnv = env.AGENTPROTO_PORT
+  const rawEnv = env.AGENTPROTO_DAEMON_PORT
   if (rawEnv !== undefined && rawEnv.trim() !== "") {
     const port = parseDaemonPort(rawEnv)
-    if (port === undefined) throw new Error(`invalid AGENTPROTO_PORT "${rawEnv}"`)
+    if (port === undefined) throw new Error(`invalid AGENTPROTO_DAEMON_PORT "${rawEnv}"`)
     return { port, source: "env", explicit: true }
   }
   if (typeof input.configPort === "number" && Number.isInteger(input.configPort) && input.configPort > 0 && input.configPort <= 65535) {
@@ -158,12 +162,11 @@ export function callerAgentprotoHome(env: NodeJS.ProcessEnv = process.env, homeD
   return agentprotoHomeFor(env, accountHome)
 }
 
-/** True when a target was named explicitly by the user (flag, AGENTPROTO_PORT, AGENTPROTO_DAEMON_URL, or AGENTPROTO_MCP_URL). */
+/** True when a target was named explicitly by the user: the same inputs `resolveDaemonTarget` reads (flag, AGENTPROTO_DAEMON_PORT, AGENTPROTO_DAEMON_URL). */
 export function daemonTargetExplicit(env: NodeJS.ProcessEnv = process.env, flagPort?: string | number): boolean {
   if (flagPort !== undefined && flagPort !== "") return true
   if (env.AGENTPROTO_DAEMON_URL !== undefined && env.AGENTPROTO_DAEMON_URL.trim() !== "") return true
-  if (env.AGENTPROTO_MCP_URL !== undefined && env.AGENTPROTO_MCP_URL.trim() !== "") return true
-  return env.AGENTPROTO_PORT !== undefined && env.AGENTPROTO_PORT.trim() !== ""
+  return env.AGENTPROTO_DAEMON_PORT !== undefined && env.AGENTPROTO_DAEMON_PORT.trim() !== ""
 }
 
 /** Compare two home paths, following symlinks when the paths exist. */
@@ -186,7 +189,7 @@ export function foreignDaemonRefusal(verb: string, targetUrl: string, callerHome
     `agentproto ${verb}: refusing to write to the daemon at ${targetUrl} — it serves another agentproto home.\n` +
     `  daemon home: ${daemonHome}\n` +
     `  this home:   ${callerHome}\n` +
-    `  Start a daemon for this home, or target that daemon explicitly with --port, AGENTPROTO_PORT, or AGENTPROTO_DAEMON_URL.\n`
+    `  Start a daemon for this home, or target that daemon explicitly with AGENTPROTO_DAEMON_PORT or AGENTPROTO_DAEMON_URL.\n`
   )
 }
 

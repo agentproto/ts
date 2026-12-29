@@ -1,7 +1,7 @@
 /**
  * Shared daemon target resolution and the foreign-home write guard.
  *
- * Port precedence mirrors `serve`: explicit flag > AGENTPROTO_PORT >
+ * Port precedence mirrors `serve`: explicit flag > AGENTPROTO_DAEMON_PORT >
  * config.json daemon.port > 18790. The guard asks the answering daemon's
  * /health which home it serves and refuses a write from another home unless
  * the target was given explicitly.
@@ -36,6 +36,7 @@ import {
   resolveDaemonTarget,
   resolveDaemonTargetSync,
   checkDaemonWriteHome,
+  daemonTargetExplicit,
   foreignDaemonRefusal,
 } from "../daemon-target.js"
 
@@ -65,18 +66,18 @@ async function healthServer(body: Record<string, unknown>): Promise<string> {
 }
 
 describe("resolveDaemonPort", () => {
-  it("uses flag > AGENTPROTO_PORT > config > 18790", () => {
+  it("uses flag > AGENTPROTO_DAEMON_PORT > config > 18790", () => {
     expect(DEFAULT_DAEMON_PORT).toBe(18790)
-    expect(resolveDaemonPort({ flagPort: "19001", env: { AGENTPROTO_PORT: "19002" }, configPort: 19003 })).toMatchObject({ port: 19001, explicit: true, source: "flag" })
-    expect(resolveDaemonPort({ env: { AGENTPROTO_PORT: "19002" }, configPort: 19003 })).toMatchObject({ port: 19002, explicit: true, source: "env" })
+    expect(resolveDaemonPort({ flagPort: "19001", env: { AGENTPROTO_DAEMON_PORT: "19002" }, configPort: 19003 })).toMatchObject({ port: 19001, explicit: true, source: "flag" })
+    expect(resolveDaemonPort({ env: { AGENTPROTO_DAEMON_PORT: "19002" }, configPort: 19003 })).toMatchObject({ port: 19002, explicit: true, source: "env" })
     expect(resolveDaemonPort({ env: {}, configPort: 19003 })).toMatchObject({ port: 19003, explicit: false, source: "config" })
     expect(resolveDaemonPort({ env: {} })).toMatchObject({ port: 18790, explicit: false, source: "default" })
   })
 
-  it("treats a blank AGENTPROTO_PORT as unset and rejects invalid ports", () => {
-    expect(resolveDaemonPort({ env: { AGENTPROTO_PORT: "  " }, configPort: 19003 }).port).toBe(19003)
+  it("treats a blank AGENTPROTO_DAEMON_PORT as unset and rejects invalid ports", () => {
+    expect(resolveDaemonPort({ env: { AGENTPROTO_DAEMON_PORT: "  " }, configPort: 19003 }).port).toBe(19003)
     expect(() => resolveDaemonPort({ flagPort: "abc", env: {} })).toThrow(/--port/)
-    expect(() => resolveDaemonPort({ env: { AGENTPROTO_PORT: "70000" } })).toThrow(/AGENTPROTO_PORT/)
+    expect(() => resolveDaemonPort({ env: { AGENTPROTO_DAEMON_PORT: "70000" } })).toThrow(/AGENTPROTO_DAEMON_PORT/)
     expect(parseDaemonPort("18790")).toBe(18790)
     expect(parseDaemonPort("0")).toBeUndefined()
     expect(parseDaemonPort("80.5")).toBeUndefined()
@@ -86,7 +87,7 @@ describe("resolveDaemonPort", () => {
 describe("resolveDaemonTarget", () => {
   it("resolves an explicit URL before any port source", () => {
     const target = resolveDaemonTargetSync({
-      env: { AGENTPROTO_DAEMON_URL: "http://127.0.0.1:19999/", AGENTPROTO_PORT: "19002" },
+      env: { AGENTPROTO_DAEMON_URL: "http://127.0.0.1:19999/", AGENTPROTO_DAEMON_PORT: "19002" },
       configPort: 19003,
     })
     expect(target).toMatchObject({ baseUrl: "http://127.0.0.1:19999", port: 19999, explicit: true, source: "url" })
@@ -94,7 +95,7 @@ describe("resolveDaemonTarget", () => {
   })
 
   it("builds a loopback base and /mcp URL from the resolved port", () => {
-    const target = resolveDaemonTargetSync({ env: { AGENTPROTO_PORT: "19002" }, configPort: 19003 })
+    const target = resolveDaemonTargetSync({ env: { AGENTPROTO_DAEMON_PORT: "19002" }, configPort: 19003 })
     expect(target.baseUrl).toBe("http://127.0.0.1:19002")
     expect(target.mcpUrl).toBe("http://127.0.0.1:19002/mcp")
     expect(target.explicit).toBe(true)
@@ -141,16 +142,16 @@ describe("checkDaemonWriteHome", () => {
     expect(result.message).toContain("/home/main/.agentproto")
     expect(result.message).toContain("/tmp/fresh/.agentproto")
     expect(result.message).toContain("refusing")
-    expect(result.message).toContain("AGENTPROTO_PORT")
+    expect(result.message).toContain("AGENTPROTO_DAEMON_PORT")
     expect(result.message).toContain("AGENTPROTO_DAEMON_URL")
   })
 
-  it("allows a write when the target was given explicitly via AGENTPROTO_PORT or AGENTPROTO_DAEMON_URL, without probing", async () => {
+  it("allows a write when the target was given explicitly via AGENTPROTO_DAEMON_PORT or AGENTPROTO_DAEMON_URL, without probing", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch")
     const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
     expect(
       await checkDaemonWriteHome(`${base}/mcp`, {
-        env: { HOME: "/tmp/fresh", AGENTPROTO_PORT: "18790" },
+        env: { HOME: "/tmp/fresh", AGENTPROTO_DAEMON_PORT: "18790" },
         callerHome: "/tmp/fresh/.agentproto",
       }),
     ).toEqual({ ok: true })
@@ -160,13 +161,20 @@ describe("checkDaemonWriteHome", () => {
         callerHome: "/tmp/fresh/.agentproto",
       }),
     ).toEqual({ ok: true })
-    expect(
-      await checkDaemonWriteHome(`${base}/mcp`, {
-        env: { HOME: "/tmp/fresh", AGENTPROTO_MCP_URL: `${base}/mcp` },
-        callerHome: "/tmp/fresh/.agentproto",
-      }),
-    ).toEqual({ ok: true })
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it("does not treat AGENTPROTO_MCP_URL or a worktree service's AGENTPROTO_PORT as an explicit daemon target", async () => {
+    const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+    for (const env of [
+      { HOME: "/tmp/fresh", AGENTPROTO_MCP_URL: `${base}/mcp` },
+      { HOME: "/tmp/fresh", AGENTPROTO_PORT: "18790" },
+    ]) {
+      expect(daemonTargetExplicit(env)).toBe(false)
+      const result = await checkDaemonWriteHome(`${base}/mcp`, { env, callerHome: "/tmp/fresh/.agentproto" })
+      expect(result.ok).toBe(false)
+    }
+    expect(resolveDaemonPort({ env: { AGENTPROTO_PORT: "19999" }, configPort: 19003 })).toMatchObject({ port: 19003, source: "config" })
   })
 
   it("derives the caller home from the passed env when no explicit callerHome is given", async () => {

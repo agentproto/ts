@@ -220,7 +220,7 @@ export async function runCall(argv: string[]): Promise<number> {
     const homeCheck = await checkDaemonWriteHome(ep.url, {}, `call ${name}`)
     if (!homeCheck.ok) return fail(403, { error: "daemon_home_mismatch", message: homeCheck.message }, json)
   }
-  const res = await daemonFetch(`${ep.url}/tools/${encodeURIComponent(name)}`, { method: "POST", headers: headersOf(ep, true), body: JSON.stringify(body) })
+  const res = await daemonFetch(`${ep.url}/tools/${encodeURIComponent(name)}`, { method: "POST", headers: headersOf(ep, true), body: JSON.stringify(body) }, { homeChecked: true })
   let result = cliResultOf(res.status, (await res.json().catch(() => ({}))) as Record<string, unknown>, res.headers.get("location"))
   if (result.kind === "job" && wait !== undefined) {
     const settled = await waitForJob(ep, result, wait)

@@ -171,12 +171,12 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
       stale: [],
     }
   }
-  // An explicit AGENTPROTO_PORT names the daemon target outright (same
+  // An explicit AGENTPROTO_DAEMON_PORT names the daemon target outright (same
   // precedence as `serve`), so never fall back to a daemon on another port.
-  const envPortRaw = process.env.AGENTPROTO_PORT
+  const envPortRaw = process.env.AGENTPROTO_DAEMON_PORT
   if (envPortRaw !== undefined && envPortRaw.trim() !== "") {
     const port = parseDaemonPort(envPortRaw)
-    if (port === undefined) throw new Error(`invalid AGENTPROTO_PORT "${envPortRaw}"`)
+    if (port === undefined) throw new Error(`invalid AGENTPROTO_DAEMON_PORT "${envPortRaw}"`)
     const url = `http://127.0.0.1:${port}`
     const token = await explicitTargetToken(url)
     return {
@@ -616,9 +616,10 @@ export function loopbackOperatorHeaders(url: string, method: string, body?: stri
  * `loopbackOperatorHeaders`). The one place the CLI's direct daemon calls get
  * their proof; a call that carries a string or byte body is signed for that body; a body it cannot hash gets no proof.
  */
-export async function daemonFetch(url: string, init: RequestInit = {}): Promise<Response> {
+export async function daemonFetch(url: string, init: RequestInit = {}, opts: { homeChecked?: boolean } = {}): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase()
-  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+  // `homeChecked`: the caller already ran the foreign-home check (or knows the call only reads).
+  if (opts.homeChecked !== true && method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
     const homeCheck = await checkDaemonWriteHome(url, {}, method.toLowerCase())
     if (!homeCheck.ok) throw new Error(homeCheck.message)
   }

@@ -350,10 +350,10 @@ function explicitDaemonPort(): number | null {
       /* ignore a malformed URL; discovery reports it elsewhere */
     }
   }
-  const envPort = process.env.AGENTPROTO_PORT
+  const envPort = process.env.AGENTPROTO_DAEMON_PORT
   if (envPort !== undefined && envPort.trim() !== "") {
     try {
-      return resolveDaemonPort({ env: { AGENTPROTO_PORT: envPort } }).port
+      return resolveDaemonPort({ env: { AGENTPROTO_DAEMON_PORT: envPort } }).port
     } catch {
       return null
     }
@@ -697,7 +697,7 @@ export function buildServeArgv(cfg: AgentprotoConfig): string[] {
   const daemon = cfg.daemon ?? {}
   const argv = ["serve"]
   if (daemon.workspace) argv.push("--workspace", daemon.workspace)
-  const envPort = (process.env.AGENTPROTO_PORT ?? "").trim()
+  const envPort = (process.env.AGENTPROTO_DAEMON_PORT ?? "").trim()
   if (envPort !== "") {
     try {
       argv.push("--port", String(resolveDaemonPort({ env: process.env, ...(typeof daemon.port === "number" ? { configPort: daemon.port } : {}) }).port))

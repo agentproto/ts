@@ -69,12 +69,11 @@ re-running for the same id updates the entry. With the daemon up the install is
 the record (agents, workflows, ui, …) is identical either way. An app that does
 not load is rejected, not registered.
 
-The client resolves the daemon port as `AGENTPROTO_PORT` > `daemon.port` in
-this home's config > `18790` (an explicit `--port` wins where the verb
-accepts one). Before a write, it checks the daemon's `/health` home
+The client resolves the daemon port as `AGENTPROTO_DAEMON_PORT` > `daemon.port` in
+this home's config > `18790`. Before a write, it checks the daemon's `/health` home
 identity: if the answering daemon serves another agentproto home, the
 command refuses and names both homes. Start a daemon for this home, or
-target the other one explicitly with `AGENTPROTO_PORT` or
+target the other one explicitly with `AGENTPROTO_DAEMON_PORT` or
 `AGENTPROTO_DAEMON_URL` if that is what you meant.
 
 If APP.md's `ui` block declares a `build` (`{ command, cwd?, sources? }`),

@@ -10,7 +10,7 @@ agentproto serve [--workspace <dir>] [--port <n>] [--bind <ip>]
 
 Runs the agentproto daemon in the foreground. Boots a local HTTP
 gateway (sessions, MCP, events SSE, optional PTY WS) on `--port`
-(`--port` > `AGENTPROTO_PORT` > `daemon.port` in config > `18790`) and, if `--connect <url>` is set, opens an
+(`--port` > `AGENTPROTO_DAEMON_PORT` > `daemon.port` in config > `18790`) and, if `--connect <url>` is set, opens an
 outbound WebSocket tunnel to a host so cloud-side operators can drive
 this machine.
 
@@ -24,7 +24,7 @@ launchd / systemd.
 |------|---------|---------|
 | `--workspace <dir>`, `-w` | `process.cwd()` (or `daemon.workspace` in config) | Workspace directory the daemon binds to. Must exist + be a directory. |
 | `--profile <name>` | — | Load a `profiles[]` bundle from `~/.agentproto/config.json` instead of the top-level keys. |
-| `--port <n>`, `-p` | `AGENTPROTO_PORT`, then `daemon.port`, else `18790` | HTTP port. Precedence: `--port` > `AGENTPROTO_PORT` > config `daemon.port` > `18790`. |
+| `--port <n>`, `-p` | `AGENTPROTO_DAEMON_PORT`, then `daemon.port`, else `18790` | HTTP port. Precedence: `--port` > `AGENTPROTO_DAEMON_PORT` > config `daemon.port` > `18790`. |
 | `--bind <ip>`, `-b` | `127.0.0.1` | Bind address. `0.0.0.0` if you want LAN reachability. |
 | `--connect <wss-url>`, `-c` | _off_ | Tunnel host URL. When set, daemon connects outbound and adopts every cloud-driven spawn into its local registry. |
 | `--token <jwt>`, `-t` | _from credentials.json_ | Tunnel bearer. See resolution order below. |
@@ -86,12 +86,13 @@ agentproto serve --workspace ~/code/my-project --port 18791
 
 No tunnel, no `--connect`. Local clients (web spawn dialogs running
 in the browser, `agentproto sessions`, MCP clients) resolve the same
-port precedence (`--port` > `AGENTPROTO_PORT` > `daemon.port` > `18790`)
+port precedence (`--port` > `AGENTPROTO_DAEMON_PORT` > `daemon.port` > `18790`)
 and talk to `http://127.0.0.1:<port>`. A session started with its own
-`AGENTPROTO_HOME` or `HOME` can set `AGENTPROTO_PORT` to reach its own
+`AGENTPROTO_HOME` or `HOME` can set `AGENTPROTO_DAEMON_PORT` to reach its own
 daemon; writes to a daemon that reports another home in `/health` are
-refused unless the target is explicit (`--port`, `AGENTPROTO_PORT`, or
-`AGENTPROTO_DAEMON_URL`). Discover the URL + token from
+refused unless the target is explicit (`AGENTPROTO_DAEMON_PORT` or
+`AGENTPROTO_DAEMON_URL`). `AGENTPROTO_PORT` is the per-service port of worktree
+services and is not read for the daemon. Discover the URL + token from
 `~/.agentproto/daemons/<port>.json` (written at boot; `$AGENTPROTO_HOME/daemons/<port>.json` when that is set).
 
 ### Tunnel

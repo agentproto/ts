@@ -390,7 +390,7 @@ export async function runInstallMcp(args: readonly string[]): Promise<number> {
     }
     port = daemonPort
   } else {
-    // Try to read port from config / AGENTPROTO_PORT
+    // Try to read port from config / AGENTPROTO_DAEMON_PORT
     const cfg = await loadConfig()
     try {
       port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
@@ -1497,10 +1497,16 @@ export async function ensureDaemon(yes: boolean): Promise<number | null> {
   if (startResult.code === 0) {
     // Wait for it to come up — poll health for a few seconds
     const cfg = await loadConfig()
-    const port = resolveDaemonPort({
-      env: process.env,
-      ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
-    }).port
+    let port: number
+    try {
+      port = resolveDaemonPort({
+        env: process.env,
+        ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
+      }).port
+    } catch {
+      // An invalid AGENTPROTO_DAEMON_PORT: fall back to the config / default port like the other readers.
+      port = cfg.daemon?.port ?? DEFAULT_PORT
+    }
     if (await waitForHealth(port, 5000)) {
       process.stdout.write(`Daemon started at http://127.0.0.1:${port}\n`)
       return port
@@ -1510,13 +1516,19 @@ export async function ensureDaemon(yes: boolean): Promise<number | null> {
   // Fallback: `agentproto serve` in background (only if --yes to avoid surprise)
   if (yes) {
     const cfg = await loadConfig()
-    const port = resolveDaemonPort({
-      env: process.env,
-      ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
-    }).port
+    let port: number
+    try {
+      port = resolveDaemonPort({
+        env: process.env,
+        ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
+      }).port
+    } catch {
+      // An invalid AGENTPROTO_DAEMON_PORT: fall back to the config / default port like the other readers.
+      port = cfg.daemon?.port ?? DEFAULT_PORT
+    }
     const serveArgs = ["serve"]
     if (cfg.daemon?.workspace) serveArgs.push("--workspace", cfg.daemon.workspace)
-    if (typeof cfg.daemon?.port === "number" || (process.env.AGENTPROTO_PORT ?? "").trim() !== "") {
+    if (typeof cfg.daemon?.port === "number" || (process.env.AGENTPROTO_DAEMON_PORT ?? "").trim() !== "") {
       serveArgs.push("--port", String(port))
     }
 
