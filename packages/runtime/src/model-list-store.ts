@@ -94,10 +94,23 @@ export const SEED_MODEL_LISTS: readonly ModelList[] = [
     ids: [
       "opencode/mimo-v2.6-flash-free",
       "opencode/deepseek-v4.1-flash-free",
-      "opencode-go/glm-5.3-flash",
+      "opencode/big-pickle",
     ],
   },
 ]
+
+/** The default-rotation seed shipped before its paid third member was removed.
+ *  A stored copy still equal to this exact definition is migrated to the
+ *  current seed; an edited copy is kept as user data. */
+const LEGACY_DEFAULT_ROTATION_SEED = {
+  id: DEFAULT_ROTATION_LIST_ID,
+  label: "Default rotation targets",
+  ids: [
+    "opencode/mimo-v2.6-flash-free",
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode-go/glm-5.3-flash",
+  ],
+} as const
 
 export class ModelListStoreError extends Error {
   readonly name = "ModelListStoreError"
@@ -129,12 +142,31 @@ function withMissingSeeds(file: ModelListsFile): {
       changed = true
       continue
     }
+    if (
+      seed.id === DEFAULT_ROTATION_LIST_ID &&
+      isUneditedLegacyDefaultRotation(file.lists[index]!)
+    ) {
+      file.lists[index] = structuredClone(seed)
+      changed = true
+      continue
+    }
     if (!IMMUTABLE_SEED_LIST_IDS.has(seed.id)) continue
     if (JSON.stringify(file.lists[index]) === JSON.stringify(seed)) continue
     file.lists[index] = structuredClone(seed)
     changed = true
   }
   return { file, changed }
+}
+
+function isUneditedLegacyDefaultRotation(list: ModelList): boolean {
+  return (
+    list.label === LEGACY_DEFAULT_ROTATION_SEED.label &&
+    list.include === undefined &&
+    list.exclude === undefined &&
+    list.order === undefined &&
+    list.rotation === undefined &&
+    JSON.stringify(list.ids) === JSON.stringify(LEGACY_DEFAULT_ROTATION_SEED.ids)
+  )
 }
 
 async function writeModelLists(file: ModelListsFile): Promise<void> {

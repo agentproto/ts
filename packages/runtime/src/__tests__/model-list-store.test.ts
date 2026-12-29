@@ -4,6 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { inModelList } from "@agentproto/model-catalog/lists"
 import {
+  formatModelRef,
+  listRouterLlmRoutes,
+  parseModelRef,
+} from "@agentproto/model-catalog/route-identity"
+import {
   deleteModelList,
   getModelListSource,
   isInModelList,
@@ -21,6 +26,17 @@ import {
 import { FREE_MODEL } from "./helpers/catalog-models.js"
 
 let home: string
+
+/** The default-rotation list exactly as an earlier build stored it. */
+const OLD_DEFAULT_ROTATION_SEED = {
+  id: DEFAULT_ROTATION_LIST_ID,
+  label: "Default rotation targets",
+  ids: [
+    "opencode/mimo-v2.6-flash-free",
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode-go/glm-5.3-flash",
+  ],
+}
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "agentproto-model-lists-"))
@@ -57,6 +73,93 @@ describe("model list store", () => {
     expect(JSON.parse(await readFile(modelListsPath(), "utf8"))).toMatchObject({
       version: 1,
     })
+  })
+
+  it("seeds a default rotation made only of zero-priced catalog models", () => {
+    const rotation = SEED_MODEL_LISTS.find(l => l.id === DEFAULT_ROTATION_LIST_ID)
+    expect(rotation?.ids?.length).toBeGreaterThanOrEqual(2)
+    const paid: string[] = []
+    for (const id of rotation?.ids ?? []) {
+      const ref = parseModelRef(id)
+      const route = listRouterLlmRoutes(ref.route).find(
+        candidate => formatModelRef(candidate.ref) === id,
+      )
+      expect(route, `${id} is in the catalog`).toBeDefined()
+      const pricing = route!.pricing
+      if (
+        pricing.variablePricing === true ||
+        pricing.inputPer1M !== 0 ||
+        pricing.outputPer1M !== 0
+      ) {
+        paid.push(`${id} (${pricing.inputPer1M}/${pricing.outputPer1M})`)
+      }
+    }
+    expect(paid).toEqual([])
+  })
+
+  it("migrates a stored default-rotation copy equal to the old seed", async () => {
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      modelListsPath(),
+      JSON.stringify({
+        version: 1,
+        lists: [
+          {
+            id: ZERO_COST_LIST_ID,
+            label: "Zero-cost models",
+            include: [{ kind: "tag", value: "price:zero" }],
+          },
+          OLD_DEFAULT_ROTATION_SEED,
+          { id: "pinned", ids: ["custom/model"] },
+        ],
+      }),
+      "utf8",
+    )
+
+    const file = await loadModelLists()
+    const migrated = file.lists.find(l => l.id === DEFAULT_ROTATION_LIST_ID)
+    expect(migrated).toEqual(
+      SEED_MODEL_LISTS.find(l => l.id === DEFAULT_ROTATION_LIST_ID),
+    )
+    expect(migrated?.ids).not.toContain("opencode-go/glm-5.3-flash")
+    // The migration is targeted: unrelated lists stay as they were.
+    expect(file.lists.find(l => l.id === "pinned")).toEqual({
+      id: "pinned",
+      ids: ["custom/model"],
+    })
+    // And the migrated copy is persisted.
+    const stored = JSON.parse(await readFile(modelListsPath(), "utf8")) as {
+      lists: Array<{ id: string }>
+    }
+    expect(stored.lists.find(l => l.id === DEFAULT_ROTATION_LIST_ID)).toEqual(
+      SEED_MODEL_LISTS.find(l => l.id === DEFAULT_ROTATION_LIST_ID),
+    )
+  })
+
+  it("leaves an edited default-rotation list intact during migration", async () => {
+    const edited = {
+      ...OLD_DEFAULT_ROTATION_SEED,
+      ids: [...OLD_DEFAULT_ROTATION_SEED.ids, "acme/custom-model"],
+    }
+    await mkdir(join(home, ".agentproto"), { recursive: true })
+    await writeFile(
+      modelListsPath(),
+      JSON.stringify({
+        version: 1,
+        lists: [
+          {
+            id: ZERO_COST_LIST_ID,
+            label: "Zero-cost models",
+            include: [{ kind: "tag", value: "price:zero" }],
+          },
+          edited,
+        ],
+      }),
+      "utf8",
+    )
+
+    const file = await loadModelLists()
+    expect(file.lists.find(l => l.id === DEFAULT_ROTATION_LIST_ID)).toEqual(edited)
   })
 
   it("adds a missing seed to an existing file but never overwrites a user list", async () => {
