@@ -111,6 +111,10 @@ export class FileStore implements CredentialStore {
     return storedCredentialSchema.parse(JSON.parse(unseal(key, sealed)))
   }
 
+  async has(ref: StoreRef): Promise<boolean> {
+    return (await this.readFile())[keyOf(ref)] !== undefined
+  }
+
   async write(ref: StoreRef, cred: StoredCredential): Promise<void> {
     const key = loadKey()
     const file = await this.readFile()

@@ -82,6 +82,7 @@ export type { SecretBackendInfo } from "./secret-backend.js"
 export { MemoryStore } from "./store/memory-store.js"
 export { FileStore } from "./store/file-store.js"
 export { resolveStoreRef } from "./store/resolve-ref.js"
+export { profileSlot } from "./store/types.js"
 export type {
   CredentialStore,
   StoreRef,

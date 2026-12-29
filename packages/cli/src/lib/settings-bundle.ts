@@ -41,8 +41,7 @@ import {
   listAuthProfiles,
   AuthProfileValidationError,
   type AuthMethod,
-  type CredentialStore,
-} from "@agentproto/auth"
+  type CredentialStore, profileSlot } from "@agentproto/auth"
 import {
   loadHarnessPresets,
   getHarnessPreset,
@@ -331,7 +330,7 @@ export async function gatherSealedSecrets(
       continue
     }
     try {
-      const stored = await deps.credentialStore.read({ path: profile.credentialRef })
+      const stored = await deps.credentialStore.read(profileSlot(profile.credentialRef))
       if (!stored) {
         failed.push({ profileId, reason: "credential store has no entry at credentialRef" })
         continue

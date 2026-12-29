@@ -59,9 +59,10 @@ export function resolveAccount(
 export interface KeychainCallOptions {
   signal?: AbortSignal
   timeoutMs?: number
-  /** `hasKeychainToken` only: in a home other than the default one, count only
-   *  the slot that home owns, not the shared slot it can still read. */
-  ownSlotOnly?: boolean
+  /** Read and existence checks only. In a home other than the default one, also
+   *  look in the shared slot when the home's own slot is empty. Off by default:
+   *  a read must agree with what a write or delete in this home would touch. */
+  sharedFallback?: boolean
 }
 
 const DEFAULT_KEYCHAIN_TIMEOUT_MS = 15_000
@@ -82,6 +83,7 @@ export async function readKeychainToken(
   if (process.platform === "win32") return readDpapiToken(service, account)
   if (process.platform === "linux") {
     return readLinuxToken(service, account, {
+      ...(opts?.sharedFallback ? { sharedFallback: true } : {}),
       ...(opts?.signal ? { signal: opts.signal } : {}),
       ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     })
@@ -89,9 +91,10 @@ export async function readKeychainToken(
   assertKeychainSupported()
   const own = scopedService(service)
   const found = await readMacToken(own, account, opts)
-  // A non-default home falls back to the shared slot, read-only, so a profile
-  // that records one keeps resolving. Every write and delete stays in `own`.
-  return found !== undefined || own === service ? found : readMacToken(service, account, opts)
+  // With `sharedFallback` (profile resolution), a non-default home also reads
+  // the shared slot, so a profile that records one keeps resolving. Every write
+  // and delete stays in `own`.
+  return found !== undefined || own === service || !opts?.sharedFallback ? found : readMacToken(service, account, opts)
 }
 
 async function readMacToken(service: string, account: string, opts?: KeychainCallOptions): Promise<string | undefined> {
@@ -219,7 +222,7 @@ export async function hasKeychainToken(
   if (process.platform === "win32") return hasDpapiToken(service, account)
   if (process.platform === "linux") {
     return hasLinuxToken(service, account, {
-      ...(opts?.ownSlotOnly ? { ownSlotOnly: true } : {}),
+      ...(opts?.sharedFallback ? { sharedFallback: true } : {}),
       ...(opts?.signal ? { signal: opts.signal } : {}),
       ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     })
@@ -227,7 +230,7 @@ export async function hasKeychainToken(
   assertKeychainSupported()
   const own = scopedService(service)
   if (await hasMacToken(own, account, opts)) return true
-  return own === service || opts?.ownSlotOnly === true ? false : hasMacToken(service, account, opts)
+  return own === service || !opts?.sharedFallback ? false : hasMacToken(service, account, opts)
 }
 
 async function hasMacToken(service: string, account: string, opts?: KeychainCallOptions): Promise<boolean> {

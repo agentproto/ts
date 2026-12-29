@@ -465,8 +465,7 @@ export async function createAuthProfile(
   // Never replace a stored secret by accident: the slot may belong to a
   // profile this profile list does not know about.
   const slot = { path: credentialRef }
-  const occupied = deps.store.holdsOwn ? await deps.store.holdsOwn(slot) : await deps.store.has?.(slot)
-  if (occupied && input.overwriteExisting !== true) {
+  if ((await deps.store.has?.(slot)) && input.overwriteExisting !== true) {
     throw new AuthProfileValidationError(
       `the credential slot "${credentialRef}" already holds a credential and was not changed — ` +
         `pick another slot with credentialRef (--credential-ref <slot>), or replace it on purpose ` +

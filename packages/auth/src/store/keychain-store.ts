@@ -53,7 +53,7 @@ export class KeychainStore implements CredentialStore {
       return value === undefined ? undefined : { value, kind: "pat" }
     }
     const account = ref.account ?? ref.path
-    const raw = await readKeychainToken(ref.path, account)
+    const raw = await (ref.sharedFallback ? readKeychainToken(ref.path, account, { sharedFallback: true }) : readKeychainToken(ref.path, account))
     if (raw === undefined) return undefined
 
     try {
@@ -79,15 +79,8 @@ export class KeychainStore implements CredentialStore {
 
   async has(ref: StoreRef): Promise<boolean> {
     if (isLinkedCredentialRef(ref.path)) return (await this.read(ref)) !== undefined
-    return hasKeychainToken(ref.path, ref.account ?? ref.path)
-  }
-
-  /** Whether the slot this home itself owns holds a credential. In the default
-   *  home that is `has`; in another home, the shared slot it can still read does
-   *  not count, because a write never goes there. */
-  async holdsOwn(ref: StoreRef): Promise<boolean> {
-    if (isLinkedCredentialRef(ref.path)) return (await this.read(ref)) !== undefined
-    return hasKeychainToken(ref.path, ref.account ?? ref.path, { ownSlotOnly: true })
+    const account = ref.account ?? ref.path
+    return ref.sharedFallback ? hasKeychainToken(ref.path, account, { sharedFallback: true }) : hasKeychainToken(ref.path, account)
   }
 
   async write(ref: StoreRef, cred: StoredCredential): Promise<void> {

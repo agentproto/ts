@@ -4,7 +4,7 @@
  * nothing touches a real key store.
  */
 
-import { mkdtempSync, symlinkSync } from "node:fs"
+import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -27,7 +27,7 @@ import {
 } from "../profile-provision.js"
 import type { AuthProfile } from "../profile-types.js"
 import { MemoryStore } from "../store/memory-store.js"
-import type { CredentialStore, StoreRef } from "../store/types.js"
+import type { CredentialStore } from "../store/types.js"
 import { deleteKeychainToken, hasKeychainToken, readKeychainToken, writeKeychainToken } from "../token-store.js"
 
 const realHome = process.env.AGENTPROTO_HOME
@@ -72,7 +72,7 @@ describe("homeScopeSuffix", () => {
     const parent = tempDir()
     const dir = join(parent, "not-yet")
     const before = homeScopeSuffix({ AGENTPROTO_HOME: dir })
-    symlinkSync(parent, join(tempDir(), "unused"))
+    mkdirSync(dir)
     expect(homeScopeSuffix({ AGENTPROTO_HOME: dir })).toBe(before)
   })
 })
@@ -142,14 +142,17 @@ describe("macOS key store", () => {
     expect(writes.every(([, svc]) => svc !== "agentproto.auth.openrouter")).toBe(true)
   })
 
-  it("another home still reads a shared slot that one of its profiles records, but never deletes it", async () => {
+  it("another home sees only its own slot unless a profile's recorded slot is read", async () => {
     const shared = "agentproto.auth.openrouter\u0000acct"
     const { items } = fakeSecurity({ [shared]: "main-secret" })
     useHome(tempDir())
-    expect(await readKeychainToken("agentproto.auth.openrouter", "acct")).toBe("main-secret")
-    expect(await hasKeychainToken("agentproto.auth.openrouter", "acct")).toBe(true)
-    expect(await hasKeychainToken("agentproto.auth.openrouter", "acct", { ownSlotOnly: true })).toBe(false)
+    // Plain reads, tests and deletes agree: the shared slot is not this home's.
+    expect(await readKeychainToken("agentproto.auth.openrouter", "acct")).toBeUndefined()
+    expect(await hasKeychainToken("agentproto.auth.openrouter", "acct")).toBe(false)
     expect(await deleteKeychainToken("agentproto.auth.openrouter", "acct")).toBe(false)
+    // A profile that records the shared slot still resolves it, read-only.
+    expect(await readKeychainToken("agentproto.auth.openrouter", "acct", { sharedFallback: true })).toBe("main-secret")
+    expect(await hasKeychainToken("agentproto.auth.openrouter", "acct", { sharedFallback: true })).toBe(true)
     expect(items.get(shared)).toBe("main-secret")
   })
 
@@ -190,9 +193,11 @@ describe("Linux Secret Service", () => {
     expect(await readLinuxToken("agentproto.auth.openrouter", "acct", deps)).toBe("other-secret")
     expect(await deleteLinuxToken("agentproto.auth.openrouter", "acct", deps)).toBe(true)
     expect(stored.get(shared)).toBe("main-secret")
-    // The shared slot stays readable, never owned.
-    expect(await readLinuxToken("agentproto.auth.openrouter", "acct", deps)).toBe("main-secret")
-    expect(await hasLinuxToken("agentproto.auth.openrouter", "acct", { ...deps, ownSlotOnly: true })).toBe(false)
+    // Unless asked for, the shared slot is not visible; a recorded one is read-only.
+    expect(await readLinuxToken("agentproto.auth.openrouter", "acct", deps)).toBeUndefined()
+    expect(await readLinuxToken("agentproto.auth.openrouter", "acct", { ...deps, sharedFallback: true })).toBe("main-secret")
+    expect(await hasLinuxToken("agentproto.auth.openrouter", "acct", deps)).toBe(false)
+    expect(await hasLinuxToken("agentproto.auth.openrouter", "acct", { ...deps, sharedFallback: true })).toBe(true)
   })
 
   it("the default home keeps the bare service name", async () => {
@@ -244,19 +249,5 @@ describe("createAuthProfile never replaces a stored credential by accident", () 
     expect(created.credentialRef).toBe("agentproto.auth.openrouter")
     await store.write({ path: created.credentialRef! }, { value: "rotated", kind: "pat" })
     expect((await store.read({ path: created.credentialRef! }))?.value).toBe("rotated")
-  })
-
-  it("asks the slot this home owns, not the shared one it can read", async () => {
-    const memory = new MemoryStore()
-    await memory.write({ path: "agentproto.auth.openrouter" }, { value: "main-secret", kind: "pat" })
-    // Reads see the shared slot (`has`), but a write would go to a slot of its own.
-    const store: CredentialStore = {
-      read: ref => memory.read(ref),
-      has: ref => memory.has(ref),
-      holdsOwn: async (_ref: StoreRef) => false,
-      write: async () => {},
-    }
-    const { deps } = setup(store)
-    await expect(createAuthProfile(input, deps)).resolves.toMatchObject({ credentialRef: "agentproto.auth.openrouter" })
   })
 })

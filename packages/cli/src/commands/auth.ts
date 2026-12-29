@@ -66,8 +66,7 @@ import {
   type AuthProfile,
   type AuthMethod,
   type CredentialStore,
-  type ProfileProvisionDeps,
-} from "@agentproto/auth"
+  type ProfileProvisionDeps, profileSlot } from "@agentproto/auth"
 import { getModelsByProvider } from "@agentproto/model-catalog"
 import {
   discoverCredentials,
@@ -1271,7 +1270,7 @@ async function runSubaccountsList(args: readonly string[]): Promise<number> {
     }
     let credential: string | undefined
     if (asProfile.credentialRef !== undefined) {
-      credential = (await store.read({ path: asProfile.credentialRef }))?.value
+      credential = (await store.read(profileSlot(asProfile.credentialRef)))?.value
     }
     account = {
       endpoint: asProfile.endpoint,
@@ -1410,7 +1409,7 @@ async function runProfileList(args: readonly string[]): Promise<number> {
         return { ...p, keyStatus: "self-refreshing" as const }
       }
       try {
-        const stored = await store.read({ path: p.credentialRef })
+        const stored = await store.read(profileSlot(p.credentialRef))
         if (!stored || stored.value === "") {
           return { ...p, keyStatus: "unavailable" as const }
         }

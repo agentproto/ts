@@ -47,8 +47,8 @@ export interface LinuxTokenDeps {
   backend?: LinuxSecretBackend
   signal?: AbortSignal
   timeoutMs?: number
-  /** `hasLinuxToken` only: count just the slot this home owns. */
-  ownSlotOnly?: boolean
+  /** Read and existence checks: also look in the shared slot (see `KeychainCallOptions`). */
+  sharedFallback?: boolean
 }
 
 /** Which backend a Linux host resolves to. */
@@ -139,8 +139,8 @@ export async function detectLinuxSecretBackend(
 async function readLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<string | undefined> {
   const own = scopedService(service)
   const found = await lookupLibsecret(own, account, deps)
-  // A non-default home falls back to the shared slot, read-only.
-  return found !== undefined || own === service ? found : lookupLibsecret(service, account, deps)
+  // Only with `sharedFallback`, a non-default home also reads the shared slot.
+  return found !== undefined || own === service || !deps?.sharedFallback ? found : lookupLibsecret(service, account, deps)
 }
 
 async function lookupLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<string | undefined> {
@@ -245,7 +245,7 @@ export async function hasLinuxToken(service: string, account: string, deps?: Lin
   }
   const own = scopedService(service)
   if (await hasLibsecret(own, account, deps)) return true
-  return own === service || deps?.ownSlotOnly === true ? false : hasLibsecret(service, account, deps)
+  return own === service || !deps?.sharedFallback ? false : hasLibsecret(service, account, deps)
 }
 
 async function hasLibsecret(service: string, account: string, deps?: LinuxTokenDeps): Promise<boolean> {

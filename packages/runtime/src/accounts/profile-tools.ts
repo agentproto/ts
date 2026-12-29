@@ -43,8 +43,7 @@ import {
   type AuthProfile,
   type CodexLoginDescription,
   type CredentialStore,
-  type ProfileProvisionDeps,
-} from "@agentproto/auth"
+  type ProfileProvisionDeps, profileSlot } from "@agentproto/auth"
 import {
   importDiscoveredCredential,
   CredentialImportError,
@@ -150,7 +149,7 @@ async function describeStoredKey(
     return { ...profile, keyStatus: "self-refreshing" }
   }
   try {
-    const stored = await store.read({ path: profile.credentialRef })
+    const stored = await store.read(profileSlot(profile.credentialRef))
     if (!stored || stored.value === "") {
       return { ...profile, keyStatus: "unavailable" }
     }
