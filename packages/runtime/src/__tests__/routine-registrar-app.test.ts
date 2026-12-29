@@ -162,23 +162,23 @@ describe("app routines in the routine registrar", () => {
     await expect(registrar.setAppRoutineEnabled("@acme/other/x", true)).rejects.toThrow(/not found/)
   })
 
-  it("binds a registry-only workflow to consent without exposing another app's workflows", async () => {
-    const f = appFixture({ routineYaml: cronRoutine("nightly", "  workflow:\n    ref: app:batch-runner/report") })
+  it.each(["report", "app:@acme/batch-runner/report"])("binds the scoped app registry ref %s and refuses cross-app access", async targetRef => {
+    const f = appFixture({ routineYaml: cronRoutine("nightly", `  workflow:\n    ref: ${targetRef}`) })
     const writeWorkflow = (description: string) => {
       mkdirSync(join(f.wfPath, ".."), { recursive: true })
       writeFileSync(f.wfPath, `---\nname: Report\nid: report\ndescription: ${description}\nversion: 0.1.0\ninputs: {}\noutputs: {}\nsteps:\n  - id: report\n    kind: tool\n    tool: noop\n---\n`)
     }
     writeWorkflow("Original")
-    const source = { ...f.source, appId: "batch-runner" }
+    const source = f.source
     const cron = makeFakeCronScheduler()
-    let enabled = false
+    const enabled = new Map<string, boolean>()
     const registrar = createRoutineRegistrar({
       workspace: f.workspace,
       cronScheduler: cron,
       dispatchTool: async () => ({}),
-      appRoutines: () => [source, { ...source, appId: "other-app" }],
-      appRoutineEnabled: () => enabled,
-      persistAppRoutineEnabled: (_id, on) => (enabled = on, true),
+      appRoutines: () => [source, { ...source, appId: "@acme/other-app" }],
+      appRoutineEnabled: id => enabled.get(id) === true,
+      persistAppRoutineEnabled: (id, on) => (enabled.set(id, on), true),
       workflowRegistry: () => scanDaemonWorkflows({
         apps: () => [{ appId: source.appId, workflows: source.workflows }],
         workspaces: () => [],
@@ -186,10 +186,10 @@ describe("app routines in the routine registrar", () => {
       }),
     })
     await registrar.reconcile()
-    const ref = "batch-runner/nightly"
+    const ref = `${source.appId}/nightly`
     const fingerprint = registrar.list().find(r => r.id === ref)!.fingerprint!
     expect(fingerprint).toMatch(/:[a-f0-9]{64}$/)
-    await expect(registrar.setAppRoutineEnabled("other-app/nightly", true)).rejects.toMatchObject({ code: "ROUTINE_UNRESOLVED" })
+    await expect(registrar.setAppRoutineEnabled("@acme/other-app/nightly", true)).rejects.toMatchObject({ code: "ROUTINE_UNRESOLVED" })
     await registrar.setAppRoutineEnabled(ref, true, { fingerprint })
     expect(cron.list()[0]?.action).toMatchObject({ inputs: { path: f.wfPath } })
     writeWorkflow("Edited")

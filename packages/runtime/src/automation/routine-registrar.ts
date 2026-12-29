@@ -377,6 +377,7 @@ export function createRoutineRegistrar(opts: {
   const parseAll = async (readOpts: { recordSeen?: boolean; observeOnly?: boolean } = {}): Promise<{
     parsed: ParsedRoutine[]
     errors: ReconcileResult["errors"]
+    invalidAgentRoutines: AgentRoutineRead["invalidEntries"]
     /** routine id -> owner, for every entry a source declares, valid or not. */
     declared: Map<string, string>
     /** Owners whose source could not be read this pass: their jobs are kept. */
@@ -459,6 +460,7 @@ export function createRoutineRegistrar(opts: {
     let agentsUnreadable = false
     let appAgentsUnreadable = false
     let cardOwners = knownCardOwners
+    let invalidAgentRoutines: AgentRoutineRead["invalidEntries"] = new Map()
     if (opts.agentRoutines) {
       const canonical = (file: string): string => {
         try {
@@ -476,6 +478,7 @@ export function createRoutineRegistrar(opts: {
         })
         errors.push(...read.errors)
         cardOwners = read.cardOwners
+        invalidAgentRoutines = read.invalidEntries
         for (const owner of read.unreadable) unreadable.add(owner)
         agentsUnreadable = read.walkFailed || read.unknownUnreadable
         appAgentsUnreadable = read.appAgentsUnreadable
@@ -490,7 +493,7 @@ export function createRoutineRegistrar(opts: {
         errors.push({ file: "agents", error: `agent routines not readable: ${err instanceof Error ? err.message : String(err)}` })
       }
     }
-    return { parsed, errors, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners }
+    return { parsed, errors, invalidAgentRoutines, declared, unreadable, appsUnreadable, agentsUnreadable, appAgentsUnreadable, cardOwners }
   }
 
   const targetOptions = (p: ParsedRoutine): RoutineTargetOptions => {
@@ -864,11 +867,15 @@ export function createRoutineRegistrar(opts: {
       if (ref.startsWith("agent:")) {
         // Looked up by the full name, never split: the routine id may contain `/`.
         await exclusive(async () => {
-          const { parsed } = await parseAll()
+          const { parsed, invalidAgentRoutines } = await parseAll()
           const found = parsed.find(p => p.agent && p.frontmatter.id === ref)
           // Withdrawing consent works even when the card is unreadable or gone (its cron is kept or its consent is
           // kept for a comeback, so the person must be able to end both): only an unknown name is an error.
-          if (!found && (enabled || !(consents.consent.has(ref) || consents.revoked.has(ref)))) throw new RoutineError("ROUTINE_NOT_FOUND", `routine '${ref}' not found: no agent card declares it`)
+          if (!found && (enabled || !(consents.consent.has(ref) || consents.revoked.has(ref)))) {
+            const invalid = invalidAgentRoutines.get(ref)
+            if (invalid !== undefined) throw new RoutineError("ROUTINE_INVALID", `routine '${ref}': ${invalid}`)
+            throw new RoutineError("ROUTINE_NOT_FOUND", `routine '${ref}' not found: no agent card declares it`)
+          }
           if (enabled && found) {
             const current = found.fingerprint!
             checkFingerprint(ref, setOpts?.fingerprint, current)
@@ -915,6 +922,8 @@ export function createRoutineRegistrar(opts: {
       lastParsed = parsed
       const found = parsed.find(p => p.frontmatter.id === routineId)
       if (!found) {
+        const invalid = read.invalidAgentRoutines.get(routineId)
+        if (invalid !== undefined) throw new RoutineError("ROUTINE_INVALID", `routine '${routineId}': ${invalid}`)
         const parseError = errors.find(e => e.file.includes(`/${routineId}/`))
         throw new RoutineError(
           parseError || read.declared.has(routineId) ? "ROUTINE_INVALID" : "ROUTINE_NOT_FOUND",

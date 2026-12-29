@@ -517,6 +517,31 @@ describe("cleanup around a revoked or invalid entry", () => {
     expect(f.cron.list()).toEqual([])
   })
 
+  it("reports a declared routine with an invalid file as invalid before it has ever been enabled", async () => {
+    const f = setup(["./r.md"])
+    write(join(f.workspace, ".agents/coach/r.md"), { schema: "routine/v1", id: "daily" })
+    await expect(f.registrar.setAppRoutineEnabled(NAME, true)).rejects.toMatchObject({
+      code: "ROUTINE_INVALID",
+      message: expect.stringContaining("routines[0]"),
+    })
+    await expect(f.registrar.setAppRoutineEnabled("agent:coach/unknown", true)).rejects.toMatchObject({
+      code: "ROUTINE_NOT_FOUND",
+    })
+    await expect(f.registrar.trigger(NAME)).rejects.toMatchObject({ code: "ROUTINE_INVALID" })
+    expect(f.cron.list()).toEqual([])
+  })
+
+  it("reports a routine whose declared file became unreadable and still lets the operator disable it", async () => {
+    const f = setup(["./r.md"])
+    const file = write(join(f.workspace, ".agents/coach/r.md"), routine("daily"))
+    await f.registrar.setAppRoutineEnabled(NAME, true)
+    rmSync(file)
+    mkdirSync(file)
+    await expect(f.registrar.setAppRoutineEnabled(NAME, true)).rejects.toMatchObject({ code: "ROUTINE_INVALID" })
+    await f.registrar.setAppRoutineEnabled(NAME, false)
+    expect(f.cron.list()).toEqual([])
+  })
+
   it("adds no error to a pass for an unconsented routine whose target does not resolve", async () => {
     const f = setup([{ inline: routine("daily", { target: { workflow: { ref: "@acme/missing" } } }) }])
     const r = await f.registrar.reconcile()

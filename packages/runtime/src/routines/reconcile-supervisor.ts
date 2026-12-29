@@ -52,7 +52,10 @@ export function createDaemonRoutineRegistrar(
     hostEvents: deps.hostEvents,
     cronScheduler: deps.cronScheduler,
     dispatchTool: deps.dispatchTool,
-    workflowRegistry: () => scanDaemonWorkflows({ apps: () => deps.appRegistry().listApps() }),
+    workflowRegistry: () => scanDaemonWorkflows({
+      apps: () => deps.appRegistry().listApps(),
+      servedWorkspace: workspace,
+    }),
     appRoutines: () =>
       deps.appRegistry().listApps().flatMap(app =>
         (app.routines ?? []).map(r => ({
