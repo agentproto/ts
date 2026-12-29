@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react"
 import { useMcpConnection, useMcpTool, useMcpToolMutation } from "@agentproto/sdk/client/react"
 
+interface AppRunError {
+  agentId?: string
+  error?: string
+}
+
 interface AppRunResult {
   appRunId: string
   sessions?: { sessionId: string }[]
-  errors?: unknown
+  errors?: AppRunError[]
 }
 
 interface RunStatus {
@@ -69,7 +74,9 @@ export function DashboardRoute() {
         </button>
       </p>
       {run.isError && <p role="alert">{run.error.message}</p>}
-      {started?.errors !== undefined && <pre role="alert">{JSON.stringify(started.errors, null, 2)}</pre>}
+      {started?.errors?.map((failure, index) => (
+        <p key={index} role="alert">{failure.error ?? JSON.stringify(failure)}</p>
+      ))}
       {sessionId !== undefined && (
         <>
           <h3>Reply</h3>

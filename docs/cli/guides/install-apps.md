@@ -54,6 +54,9 @@ A git install never runs the app's UI build step unless you pass
 `--allow-build`, because that runs code from the repo on your machine. The
 public catalog only lists compiled bundles for the same reason.
 
+By default an install prints a short summary with the app version, its data
+dir and the address to open. Add `--json` for the full install record.
+
 ## Use it
 
 `agentproto app list` shows every installed app with its version, install

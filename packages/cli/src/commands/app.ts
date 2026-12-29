@@ -1,7 +1,7 @@
 /**
  * `agentproto app pack <appDir> [--out <path.agentapp>] [--release] [--json]`
  * `agentproto app unpack <file.agentapp> [--dir <outDir>] [--json]`
- * `agentproto app install <dir|url|file.agentapp|appId> [--ref] [--subdir] [--sha] [--sha256] [--allow-build] [--data-dir] [--repoint]`
+ * `agentproto app install <dir|url|file.agentapp|appId> [--ref] [--subdir] [--sha] [--sha256] [--allow-build] [--data-dir] [--repoint] [--json]`
  * `agentproto app resync <appId>`
  * `agentproto app catalog [--refresh] [--json]`
  * `agentproto app license add <appId> [<source>]`
@@ -81,7 +81,7 @@ Usage:
                                         [--purchase-url <https-url> --released-at <date>]
   agentproto app unpack <file.agentapp> [--dir <outDir>] [--json]
   agentproto app install <appDir|url|file.agentapp|appId> [--ref <ref>] [--subdir <path>] [--sha <commit>]
-                         [--sha256 <digest>] [--allow-build] [--data-dir <path>] [--repoint]
+                         [--sha256 <digest>] [--allow-build] [--data-dir <path>] [--repoint] [--json]
                          [--license <file|https url|-> [--catalog <url>] [--trust-publisher <fingerprint>]]
                          [--yes] [--no-dependencies]
   agentproto app license add <appId> [<file|https url|->] [--catalog <url>] [--trust-publisher <fingerprint>]
@@ -211,6 +211,7 @@ install:
   \`agentproto app license --help\` for --catalog and --trust-publisher.
   It installs that app alone: the apps it requires are not installed, and
   --yes and --no-dependencies do not apply.
+  --json prints the full install record instead of the short summary.
   An <appId> from a catalog whose app requires other apps first shows the
   list of everything it would install (the apps it requires, in order, where
   each comes from, what is already installed, what is optional) and asks
@@ -399,6 +400,46 @@ function installedAddressLine(mcpUrl: string, answer: string): string {
   }
 }
 
+/** The problems an `app_install` answer carries, one plain line each. */
+function installDiagnostics(record: Record<string, unknown>): string[] {
+  const lines: string[] = []
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [])
+  for (const w of strings(record.warnings)) lines.push(`warning: ${w}`)
+  const binding = record.importBinding as { warnings?: unknown } | undefined
+  for (const w of strings(binding?.warnings)) lines.push(`warning: ${w}`)
+  if (Array.isArray(record.unmetRequires)) {
+    for (const u of record.unmetRequires as { id?: unknown; reason?: unknown; optional?: unknown }[]) {
+      if (u === null || typeof u !== "object") continue
+      lines.push(`unmet requirement: ${String(u.id)} (${String(u.reason)})${u.optional === true ? " [optional]" : ""}`)
+    }
+  }
+  const services = record.services as { errors?: unknown } | undefined
+  if (Array.isArray(services?.errors)) {
+    for (const e of services.errors as { name?: unknown; error?: unknown }[]) {
+      if (e !== null && typeof e === "object") lines.push(`service ${String(e.name)} not started: ${String(e.error)}`)
+    }
+  }
+  return lines
+}
+
+/** The short human summary of a daemon `app_install` answer. */
+function installedSummary(mcpUrl: string, answer: string): string | undefined {
+  try {
+    const record = JSON.parse(answer) as Record<string, unknown>
+    if (typeof record.appId !== "string") return undefined
+    const version = typeof record.version === "string" && record.version !== "" ? ` ${record.version}` : ""
+    const lines = [`agentproto: installed ${record.appId}${version}`]
+    if (typeof record.dataDir === "string" && record.dataDir !== "") lines.push(`  data dir: ${record.dataDir}`)
+    lines.push(`  open: ${appAddress(mcpUrl, record.appId)}`)
+    const problems = installDiagnostics(record)
+    for (const p of problems) lines.push(`  ${p}`)
+    if (problems.length > 0) lines.push("  run with --json for the full install record")
+    return `${lines.join("\n")}\n`
+  } catch {
+    return undefined
+  }
+}
+
 /** `agentproto app install <appDir>` — register the app's id→dir mapping. */
 export async function runAppInstall(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -419,6 +460,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       "trust-publisher": { type: "string" },
       yes: { type: "boolean" },
       "no-dependencies": { type: "boolean" },
+      json: { type: "boolean" },
     },
   })
 
@@ -427,6 +469,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     return 0
   }
 
+  const json = values.json === true
   const appDirArg = positionals[0]
   if (!appDirArg) {
     process.stderr.write(
@@ -472,6 +515,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
         ...(values["trust-publisher"] !== undefined ? { trustPublisher: values["trust-publisher"] as string } : {}),
       },
       dataDirArg,
+      json,
     )
   }
 
@@ -501,7 +545,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       ...(sha256Arg !== undefined ? { sha256: sha256Arg } : {}),
       ...(allowBuild ? { allowBuild: true } : {}),
       ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
-    })
+    }, { json })
   }
   // An @scope/name that isn't an existing path is an appId: resolve it
   // through the daemon's catalog (a real path always wins) — do this BEFORE
@@ -518,6 +562,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       allowBuild,
       dataDirArg,
       dependencies: values["no-dependencies"] === true ? "none" : values.yes === true ? "yes" : "ask",
+      json,
     })
   }
   if (refArg !== undefined || subdirArg !== undefined || shaArg !== undefined || allowBuild) {
@@ -538,7 +583,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       file,
       ...(sha256Arg !== undefined ? { sha256: sha256Arg } : {}),
       ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
-    })
+    }, { json })
   }
   if (sha256Arg !== undefined) {
     process.stderr.write(`agentproto app install: --sha256 only applies to a .agentapp.\n`)
@@ -576,7 +621,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       dir: appDir,
       ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
       ...(repoint ? { repoint: true } : {}),
-    })
+    }, { json })
   }
 
   const { installAppDirOffline } = await import("@agentproto/runtime/app-install-offline")
@@ -589,6 +634,10 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
   if (!result.ok) {
     process.stderr.write(`agentproto app install: ${result.error}\n`)
     return 1
+  }
+  if (json) {
+    process.stdout.write(`${JSON.stringify(result.record)}\n`)
+    return 0
   }
   const daemonPort = Number(new URL(daemonMcpUrl).port || 18790)
   const daemonStarting = (await findDaemonProcessForPort(daemonPort)).running
@@ -816,6 +865,7 @@ async function callDaemonAppTool(
   verb: string,
   tool: string,
   args: Record<string, unknown>,
+  opts: { json?: boolean } = {},
 ): Promise<number> {
   let text: string | undefined
   let isError = false
@@ -848,10 +898,13 @@ async function callDaemonAppTool(
     process.stderr.write(`agentproto app ${verb}: ${message}\n`)
     return 1
   }
-  process.stdout.write((text ?? "{}") + "\n")
-  if (text !== undefined) {
-    // An install says where the app is served.
-    if (verb === "install") process.stdout.write(installedAddressLine(mcpUrl, text))
+  const answer = text ?? "{}"
+  if (verb === "install" && opts.json !== true) {
+    const summary = installedSummary(mcpUrl, answer)
+    process.stdout.write(summary ?? answer + "\n")
+    if (summary === undefined && text !== undefined) process.stdout.write(installedAddressLine(mcpUrl, text))
+  } else {
+    process.stdout.write(answer + "\n")
   }
   return 0
 }
@@ -1062,6 +1115,7 @@ export async function installFromCatalog(
     catalogUrl?: string
     /** `ask` (show the plan, ask before installing what it adds), `yes` (show it, go on), `none` (the install it always was; the default). */
     dependencies?: "ask" | "yes" | "none"
+    json?: boolean
   },
 ): Promise<number> {
   const { code, texts } = await callDaemonAppToolRaw("install", "app_catalog", {})
@@ -1122,13 +1176,13 @@ export async function installFromCatalog(
     const done = await installWithPlan(appId, entry.catalogUrl, { ...opts, dependencies: opts.dependencies })
     if (done !== undefined) return done
   }
-  return callDaemonAppTool("install", "app_install", payload)
+  return callDaemonAppTool("install", "app_install", payload, { json: opts.json })
 }
 
 /** `app install @scope/name --license <source>`: record the license here, then
  *  have the daemon install the package its catalog lists. The daemon is given
  *  the package and the catalog, never the license. */
-async function installWithLicense(request: LicenseRequest, dataDir: string | undefined): Promise<number> {
+async function installWithLicense(request: LicenseRequest, dataDir: string | undefined, json: boolean): Promise<number> {
   const { recordLicense, licenseFailure } = await import("./app-license.js")
   let catalog: PaidAppCatalog
   try {
@@ -1149,7 +1203,7 @@ async function installWithLicense(request: LicenseRequest, dataDir: string | und
     sha256: catalog.package.sha256,
     catalogUrl: catalog.url,
     ...(dataDir !== undefined ? { dataDir } : {}),
-  })
+  }, { json })
 }
 
 function errorTextOf(text: string | undefined): string {
@@ -1173,7 +1227,7 @@ function errorTextOf(text: string | undefined): string {
 async function installWithPlan(
   appId: string,
   catalogUrl: string | undefined,
-  opts: { allowBuild: boolean; dataDirArg?: string; dependencies: "ask" | "yes" },
+  opts: { allowBuild: boolean; dataDirArg?: string; dependencies: "ask" | "yes"; json?: boolean },
 ): Promise<number | undefined> {
   const asked = await callDaemonAppToolRaw("install", "app_install_plan", { appId, ...(catalogUrl !== undefined ? { catalogUrl } : {}) }, false)
   if (asked.code !== 0 && asked.texts.some(isUnknownPlanTool)) return undefined // a daemon older than this CLI
@@ -1212,7 +1266,11 @@ async function installWithPlan(
     out(describeApplyFailure(applied.texts[0] ?? "the daemon returned an error"))
     return 1
   }
-  process.stdout.write(`${describeApplied(applied.texts[0] ?? "").join("\n")}\n`)
+  if (opts.json === true) {
+    process.stdout.write(`${applied.texts[0] ?? "{}"}\n`)
+  } else {
+    process.stdout.write(`${describeApplied(applied.texts[0] ?? "").join("\n")}\n`)
+  }
   return 0
 }
 

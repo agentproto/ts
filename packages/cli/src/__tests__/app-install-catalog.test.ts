@@ -107,7 +107,7 @@ async function of(fn: () => Promise<number>): Promise<{ code: number; out: strin
 function catalogResponse(entry: Record<string, unknown> | null) {
   const entryBlocks: unknown[] = [entry ? [entry] : []]
   h.responses.app_catalog = result(entryBlocks)
-  h.responses.app_install = result([{ appId: "@scope/name", dir: "/state/apps/name" }])
+  h.responses.app_install = result([{ appId: "@scope/name", version: "1.2.0", dir: "/state/apps/name", dataDir: "/data/name" }])
   // A daemon older than the plan tools: the SDK answers that it does not know the tool.
   h.responses.app_install_plan = new Error("MCP error -32602: Tool app_install_plan not found")
 }
@@ -132,7 +132,67 @@ describe("app install @scope/name catalog resolution", () => {
       sha256: "ff",
       catalogUrl: "https://catalog.example/apps.json",
     })
-    expect(out).toContain("appId")
+    expect(out).toContain("installed @scope/name 1.2.0")
+    expect(out).toContain("data dir: /data/name")
+    expect(out).toContain("open: http://127.0.0.1:18790/apps/%40scope%2Fname/ui/")
+    expect(out).not.toContain('"appId"')
+  })
+
+  it("--json prints the full install manifest instead of the human summary", async () => {
+    catalogResponse({
+      appId: "@scope/name",
+      version: "1.2.0",
+      tier: "bundle",
+      origin: "default",
+      installed: false,
+      source: { kind: "agentapp", url: "https://releases.example/name-1.2.0.agentapp", sha256: "ff" },
+    })
+    const { code, out, err } = await of(async () => appModule!.runAppInstall(["@scope/name", "--json"]))
+    expect(code).toBe(0)
+    expect(err).toBe("")
+    expect(out).toBe(JSON.stringify({ appId: "@scope/name", version: "1.2.0", dir: "/state/apps/name", dataDir: "/data/name" }) + "\n")
+  })
+
+  it("the summary lists warnings, unmet requirements and services that did not start, and points to --json", async () => {
+    catalogResponse({
+      appId: "@scope/name",
+      version: "1.2.0",
+      tier: "bundle",
+      origin: "default",
+      installed: false,
+      source: { kind: "agentapp", url: "https://releases.example/name-1.2.0.agentapp", sha256: "ff" },
+    })
+    h.responses.app_install = result([
+      {
+        appId: "@scope/name",
+        version: "1.2.0",
+        dataDir: "/data/name",
+        warnings: ["ui.tools entry resolves to no tool"],
+        importBinding: { bound: [], warnings: ["import x not bound"] },
+        unmetRequires: [{ id: "@scope/base", reason: "not-installed" }],
+        services: { errors: [{ name: "api", error: "spawn failed" }] },
+      },
+    ])
+    const { code, out } = await of(async () => appModule!.runAppInstall(["@scope/name"]))
+    expect(code).toBe(0)
+    expect(out).toContain("warning: ui.tools entry resolves to no tool")
+    expect(out).toContain("warning: import x not bound")
+    expect(out).toContain("unmet requirement: @scope/base (not-installed)")
+    expect(out).toContain("service api not started: spawn failed")
+    expect(out).toContain("run with --json for the full install record")
+  })
+
+  it("a clean install does not print the --json hint", async () => {
+    catalogResponse({
+      appId: "@scope/name",
+      version: "1.2.0",
+      tier: "bundle",
+      origin: "default",
+      installed: false,
+      source: { kind: "agentapp", url: "https://releases.example/name-1.2.0.agentapp", sha256: "ff" },
+    })
+    const { out } = await of(async () => appModule!.runAppInstall(["@scope/name"]))
+    expect(out).not.toContain("--json")
   })
 
   it("a git entry installs {url, ref, subdir, sha}, no allowBuild without the flag", async () => {
@@ -297,6 +357,16 @@ describe("app install @scope/name catalog resolution", () => {
     expect(h.calls[2]!.arguments).toEqual({ planToken: "tok" })
     expect(err).toContain("Will also install")
     expect(err).toContain("@scope/base 1.0.0")
+  })
+
+  it("--json with a dependency plan prints the raw { installed, skipped } answer", async () => {
+    catalogResponse(ENTRY)
+    h.responses.app_install_plan = result([PLAN])
+    const applied = { installed: [{ appId: "@scope/base" }, { appId: "@scope/name" }], skipped: [] }
+    h.responses.app_install_plan_apply = result([applied])
+    const { code, out } = await of(() => appModule!.runAppInstall(["@scope/name", "--yes", "--json"]))
+    expect(code).toBe(0)
+    expect(JSON.parse(out.split("\n").filter(l => l.startsWith("{")).join(""))).toEqual(applied)
   })
 
   it("without --yes and without a terminal nothing is installed, and it says how to go on", async () => {
