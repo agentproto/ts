@@ -3,4 +3,6 @@
 "@agentproto/cli": minor
 ---
 
-`agentproto sandbox watch <id>`: an external watchdog for an e2b box. It measures the box from outside, declares it down after three bad measurements, announces it through a configurable notify command (never tied to a channel), cold-restarts it (pause, `onResume: reboot`, in-box startup command; one restart per cooldown), and announces it back only once health passes and the history is present. A failed restart is announced with what was tried. Deliberate pauses, restores and activations (a time-limited hold; a marker file in the running box also works), a sleeping or offline watcher host, and an unreachable provider API never count as a box failure; undelivered notices are retried until delivered.
+Adds `agentproto sandbox watch <id>`, an external watchdog for an e2b box. It announces the box down after three consecutive bad measurements, then cold-restarts it at most once per cooldown. It announces recovery once health and history checks pass, and reports what it tried if the restart fails.
+
+Use a time-limited `sandbox watch hold` for deliberate pauses, restores, and activations. A fresh in-box hold marker also works while the box is running. Gaps caused by a sleeping or offline watcher host and provider API outages are inconclusive. The watchdog retries undelivered notices, including when a configured notification command times out.

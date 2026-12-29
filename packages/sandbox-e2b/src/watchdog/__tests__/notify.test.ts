@@ -1,6 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { afterEach, describe, expect, it } from "vitest"
 import { allNotifiers, commandNotifier, fileNotifier } from "../notify.js"
 import type { Notice } from "../types.js"
@@ -28,7 +29,22 @@ describe("notifiers", () => {
   })
 
   it("a command that outlives its timeout is killed and not delivered", async () => {
-    await expect(commandNotifier("sleep 5", { timeoutMs: 100 }).send(notice("down", "x"))).rejects.toThrow()
+    await expect(commandNotifier("sleep 10", { timeoutMs: 100 }).send(notice("down", "x"))).rejects.toThrow(
+      "notify command timed out after 100 ms",
+    )
+  })
+
+  it.skipIf(process.platform === "win32")("kills a subprocess holding stderr open after the shell exits", async () => {
+    const started = join(dir(), "started")
+    const finished = join(dir(), "finished")
+    const notifier = commandNotifier(
+      '( : > "$STARTED"; sleep 1; : > "$FINISHED" ) & exit 0',
+      { timeoutMs: 500, env: { ...process.env, STARTED: started, FINISHED: finished } },
+    )
+    await expect(notifier.send(notice("down", "x"))).rejects.toThrow("notify command timed out after 500 ms")
+    expect(existsSync(started)).toBe(true)
+    await delay(1_000)
+    expect(existsSync(finished)).toBe(false)
   })
 
   it("allNotifiers delivers in order and stops at the first failure", async () => {

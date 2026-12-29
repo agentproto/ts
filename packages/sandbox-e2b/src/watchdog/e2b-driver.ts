@@ -80,8 +80,9 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
       }
       const state: BoxState = info.state === "paused" ? "paused" : "running"
       if (state === "paused") return { at, control: "ok", state, detail: "paused at the provider" }
-      const holdCmd = cfg.boxHoldPath
-        ? `; test -n "$(find ${posixQuote(cfg.boxHoldPath)} -maxdepth 0 -mmin -${Math.floor(cfg.holdMaxAgeMin ?? 120)} 2>/dev/null)"; echo hold=$?`
+      const holdPath = cfg.boxHoldPath?.startsWith("-") ? `./${cfg.boxHoldPath}` : cfg.boxHoldPath
+      const holdCmd = holdPath
+        ? `; test -n "$(find ${posixQuote(holdPath)} -maxdepth 0 -mmin -${Math.floor(cfg.holdMaxAgeMin ?? 120)} 2>/dev/null)"; echo hold=$?`
         : ""
       const r = await runWithRetry(id, info.endAt, `( ${cfg.healthCommand} ) >/dev/null 2>&1; echo health=$?${holdCmd}`, 15_000)
       const health = r.ok && /health=0/.test(r.out)

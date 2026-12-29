@@ -34,7 +34,7 @@ const E2B_KEY_HINT = "E2B_API_KEY must be set in this process's environment."
 
 export async function runSandboxWatch(args: readonly string[]): Promise<number> {
   const sub = args[0]
-  if (!sub || args.includes("--help") || args.includes("-h")) {
+  if (!sub) {
     process.stdout.write(WATCH_USAGE)
     return 0
   }
@@ -44,7 +44,11 @@ export async function runSandboxWatch(args: readonly string[]): Promise<number> 
 
 function parse<T extends Record<string, { type: "string" | "boolean" }>>(args: readonly string[], options: T) {
   try {
-    return parseArgs({ args: [...args], allowPositionals: true, options })
+    return parseArgs({
+      args: [...args],
+      allowPositionals: true,
+      options: { ...options, help: { type: "boolean", short: "h" } as const },
+    })
   } catch (e) {
     process.stderr.write(`agentproto sandbox watch: ${e instanceof Error ? e.message : String(e)}\n`)
     return undefined
@@ -55,6 +59,10 @@ function runMarker(sub: "hold" | "release" | "status", args: readonly string[]):
   const parsed = parse(args, { for: { type: "string" }, reason: { type: "string" }, "state-dir": { type: "string" } })
   if (!parsed) return 2
   const { values, positionals } = parsed
+  if (values.help) {
+    process.stdout.write(WATCH_USAGE)
+    return 0
+  }
   const id = positionals[0]
   if (!id) {
     process.stderr.write(`agentproto sandbox watch ${sub}: <sandboxId> is required\n`)
@@ -102,6 +110,10 @@ async function runLoop(args: readonly string[]): Promise<number> {
   })
   if (!parsed) return 2
   const { values, positionals } = parsed
+  if (values.help) {
+    process.stdout.write(WATCH_USAGE)
+    return 0
+  }
   const id = positionals[0]
   const fail = (m: string): number => (process.stderr.write(`agentproto sandbox watch: ${m}\n`), 2)
   if (!id) return fail("<sandboxId> is required")
@@ -160,8 +172,14 @@ async function runLoop(args: readonly string[]): Promise<number> {
     return 0
   }
   const ac = new AbortController()
-  for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => ac.abort())
-  process.stderr.write(`watching ${id} every ${intervalMs / 1000}s (down after ${badLimit} bad measurements, one restart per ${cooldownMs / 60_000} min)\n`)
-  await runWatch(deps, { signal: ac.signal }).done
-  return 0
+  const stop = () => ac.abort()
+  const signals = ["SIGINT", "SIGTERM"] as const
+  for (const signal of signals) process.on(signal, stop)
+  try {
+    process.stderr.write(`watching ${id} every ${intervalMs / 1000}s (down after ${badLimit} bad measurements, one restart per ${cooldownMs / 60_000} min)\n`)
+    await runWatch(deps, { signal: ac.signal }).done
+    return 0
+  } finally {
+    for (const signal of signals) process.off(signal, stop)
+  }
 }

@@ -129,7 +129,7 @@ export interface WatchLoop {
 
 export function runWatch(deps: WatchDeps, opts: { signal?: AbortSignal } = {}): WatchLoop {
   const cfg = { ...DEFAULT_WATCH_CONFIG, ...deps.cfg }
-  let stopped = false
+  let stopped = opts.signal?.aborted ?? false
   let timer: ReturnType<typeof setTimeout> | undefined
   let wake: (() => void) | undefined
   const stop = (): void => {
@@ -147,6 +147,6 @@ export function runWatch(deps: WatchDeps, opts: { signal?: AbortSignal } = {}): 
         timer = setTimeout(res, cfg.intervalMs)
       })
     }
-  })()
+  })().finally(() => opts.signal?.removeEventListener("abort", stop))
   return { stop, done }
 }

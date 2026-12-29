@@ -5,10 +5,13 @@ import type { Notice, Notifier } from "./types.js"
 /** Runs a configurable shell command per notice; the text is on stdin and in WATCH_MESSAGE.
  *  Nothing here knows which channel the command talks to. Non-zero exit or timeout = not delivered. */
 export function commandNotifier(command: string, opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}): Notifier {
+  const timeoutMs = opts.timeoutMs ?? 30_000
+  const useProcessGroup = process.platform !== "win32"
   return {
     send(n: Notice): Promise<void> {
       return new Promise((resolve, reject) => {
         const child = spawn("sh", ["-c", command], {
+          detached: useProcessGroup,
           env: {
             ...(opts.env ?? process.env),
             WATCH_KIND: n.kind,
@@ -20,12 +23,30 @@ export function commandNotifier(command: string, opts: { timeoutMs?: number; env
         })
         let err = ""
         child.stderr.on("data", d => (err = (err + String(d)).slice(-300)))
-        const timer = setTimeout(() => child.kill("SIGKILL"), opts.timeoutMs ?? 30_000)
-        child.on("error", e => (clearTimeout(timer), reject(e)))
-        child.on("close", code => {
+        let settled = false
+        const timer = setTimeout(() => {
+          settled = true
+          reject(new Error(`notify command timed out after ${timeoutMs} ms`))
+          try {
+            if (useProcessGroup && child.pid !== undefined) process.kill(-child.pid, "SIGKILL")
+            else child.kill("SIGKILL")
+          } catch {
+            child.kill("SIGKILL")
+          } finally {
+            child.stdin.destroy()
+            child.stderr.destroy()
+          }
+        }, timeoutMs)
+        const settle = (error?: Error): void => {
+          if (settled) return
+          settled = true
           clearTimeout(timer)
-          if (code === 0) resolve()
-          else reject(new Error(`notify command exited ${code}${err ? `: ${err.trim()}` : ""}`))
+          if (error) reject(error)
+          else resolve()
+        }
+        child.on("error", settle)
+        child.on("close", code => {
+          settle(code === 0 ? undefined : new Error(`notify command exited ${code}${err ? `: ${err.trim()}` : ""}`))
         })
         child.stdin.on("error", () => {})
         child.stdin.end(n.message)

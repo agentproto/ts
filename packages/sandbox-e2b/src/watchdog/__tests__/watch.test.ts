@@ -169,7 +169,7 @@ describe("watchTick", () => {
     expect(t.store.load("sbx1").wasMissing).toBeUndefined()
   })
 
-  it("stop() during a tick ends the loop right after it, without sleeping a whole interval", async () => {
+  it.each(["stop", "abort"])("%s during a tick ends the loop after the tick", async method => {
     const dir = mkdtempSync(join(tmpdir(), "watch-"))
     dirs.push(dir)
     const driver: BoxDriver = {
@@ -177,8 +177,12 @@ describe("watchTick", () => {
       recover: async () => ({ ok: true, steps: [] }),
       verifyBack: async () => ({ health: true, history: true }),
     }
-    const loop = runWatch({ sandboxId: "sbx1", driver, store: new WatchStore(dir), notifier: { send: async () => {} }, cfg: { intervalMs: 3_600_000 } })
-    setTimeout(() => loop.stop(), 10)
+    const ac = new AbortController()
+    const loop = runWatch({
+      sandboxId: "sbx1", driver, store: new WatchStore(dir), notifier: { send: async () => {} }, cfg: { intervalMs: 3_600_000 },
+    }, { signal: ac.signal })
+    if (method === "abort") ac.abort()
+    else loop.stop()
     const started = Date.now()
     await loop.done
     expect(Date.now() - started).toBeLessThan(2_000)

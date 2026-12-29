@@ -3,10 +3,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { runSandboxWatch } from "../commands/sandbox-watch.js"
+import { runSandbox } from "../commands/sandbox.js"
 
 const dirs: string[] = []
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true })
 })
 const tmp = (): string => {
@@ -51,18 +53,31 @@ describe("agentproto sandbox watch", () => {
     const c = capture()
     expect(await runSandboxWatch(["sbx1", "--nope"])).toBe(2)
     expect(c.err()).toMatch(/Unknown option/)
-    process.env.E2B_API_KEY ??= "x"
+    vi.stubEnv("E2B_API_KEY", "test-key")
     expect(await runSandboxWatch(["sbx1", "--notify-file", "/dev/null", "--health-command", "true", "--history-command", "true", "--messages-file", "/nonexistent.json"])).toBe(2)
     expect(c.err()).toMatch(/--messages-file/)
   })
 
   it("watch --help prints the watch usage", async () => {
     const c = capture()
-    expect(await runSandboxWatch(["--help"])).toBe(0)
+    expect(await runSandbox(["watch", "--help"])).toBe(0)
     expect(c.out()).toMatch(/--history-command/)
   })
 
+  it("treats --help after the option terminator as a box ID", async () => {
+    const c = capture()
+    expect(await runSandbox(["watch", "--", "--help"])).toBe(2)
+    expect(c.err()).toMatch(/a notifier is required/)
+  })
+
+  it("reports an ambiguous command argument as a usage error", async () => {
+    const c = capture()
+    expect(await runSandbox(["watch", "sbx1", "--startup-command", "--help"])).toBe(2)
+    expect(c.err()).toMatch(/--startup-command/)
+  })
+
   it("rejects a messages file whose values are not strings", async () => {
+    vi.stubEnv("E2B_API_KEY", "test-key")
     const c = capture()
     const f = join(tmp(), "m.json")
     writeFileSync(f, JSON.stringify({ down: 3 }))
