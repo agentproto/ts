@@ -21,7 +21,7 @@ import { z } from "zod"
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
-import { createVerbs, type DoctypeSpec } from "@agentproto/manifest"
+import { createVerbs, ManifestAlreadyExistsError, type DoctypeSpec } from "@agentproto/manifest"
 import {
   parseExtensionManifest,
   specFromExtension,
@@ -197,7 +197,7 @@ function registerVerbs(
     verbName("create"),
     description(
       "create",
-      "Author a new manifest from params. Returns { path, rendered }.",
+      `Author a new manifest from params. Returns { path, rendered }. If the path exists, returns already_exists. Use ${verbName("update")} to edit it.`,
     ),
     {
       params: z
@@ -214,15 +214,24 @@ function registerVerbs(
         .describe("Render only — don't write to disk."),
     },
     async ({ params, dir, body, dryRun }) => {
-      const result = await verbs.create(params, {
-        dir: anchor(dir),
-        body,
-        dryRun,
-      })
-      return contentText({
-        path: result.path,
-        rendered: result.rendered,
-      })
+      try {
+        const result = await verbs.create(params, {
+          dir: anchor(dir),
+          body,
+          dryRun,
+        })
+        return contentText({ path: result.path, rendered: result.rendered })
+      } catch (err) {
+        if (!(err instanceof ManifestAlreadyExistsError)) throw err
+        return {
+          ...contentText({
+            error: err.code,
+            path: err.path,
+            message: `Manifest already exists. Use ${verbName("update")} to modify it.`,
+          }),
+          isError: true,
+        }
+      }
     },
   )
 
