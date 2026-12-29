@@ -13,6 +13,8 @@ import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import type { AcpMcpServer } from "@agentproto/acp"
+import { createMemoryGuard, installMemoryGuard, MEMORY_GUARD_DEFAULTS } from "../host/memory-guard.js"
+import { spawnFailureStatus } from "../http/http-spawn-args.js"
 
 // Control the providers.json api-key lookup deterministically (the resolver's
 // api-key store source), so these tests never read the real ~/.agentproto file.
@@ -9380,5 +9382,46 @@ describe("spawnAgentSession - spawn proof gate", () => {
       "mock",
     )
     expect("callerCredentialSessionId" in args).toBe(false)
+  })
+})
+
+describe("spawnAgentSession: opt-in memory guard (host capacity)", () => {
+  afterEach(() => installMemoryGuard(undefined))
+
+  it("12 simultaneous spawns on an 8 GB host: the ones that fit start, the rest are deferred with a reason and a retry hint", async () => {
+    const { registry, deps } = baseDeps()
+    installMemoryGuard(
+      createMemoryGuard({
+        config: { ...MEMORY_GUARD_DEFAULTS, admission: true },
+        read: () => ({ totalMb: 7957, availableMb: 6144, swapTotalMb: 0, swapFreeMb: 0 }),
+      }),
+    )
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", label: `audit-${i}` })),
+    )
+    const started = results.filter(r => r.ok)
+    const deferred = results.filter(r => !r.ok)
+    expect(started).toHaveLength(8)
+    expect(registry.list()).toHaveLength(8)
+    expect(deferred).toHaveLength(4)
+    for (const r of deferred) {
+      if (r.ok) throw new Error("expected deferral")
+      expect(r.code).toBe("capacity_deferred")
+      expect(r.message).toMatch(/deferred/)
+      expect(r.details).toMatchObject({ reason: "capacity_low_memory", retryAfterMs: 15_000, floorMb: 1536 })
+    }
+  })
+
+  it("does nothing when the option is off (default)", async () => {
+    const { registry, deps } = baseDeps()
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => spawnAgentSession(deps, { adapter: "mock", cwd: "/tmp", label: `audit-${i}` })),
+    )
+    expect(results.every(r => r.ok)).toBe(true)
+    expect(registry.list()).toHaveLength(12)
+  })
+
+  it("HTTP status of a deferral is 503", () => {
+    expect(spawnFailureStatus("capacity_deferred")).toBe(503)
   })
 })

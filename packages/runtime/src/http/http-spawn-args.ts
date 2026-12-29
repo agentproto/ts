@@ -532,6 +532,8 @@ export function spawnFailureStatus(code: string): number {
   ) {
     return 409
   }
+  // Host memory/capacity guard: not a failure of the request, retry later (details.retryAfterMs).
+  if (code === "capacity_deferred") return 503
   if (code === "delegation_denied") return 403
   // The box booted but cannot do what the spawn needs from where it sits: not
   // a caller mistake, and a different placement may work.

@@ -73,6 +73,7 @@ import { type SandboxProviderResolver } from "../sandbox/adapters.js"
 import { normalizeWorktreeField, type SharedCheckoutPolicy, type WorktreeField, type WorktreeIsolationMode, type WorktreeProvisioner } from "../git/isolation.js"
 import { type AttachField, type SpawnAttachMode } from "./attach.js"
 import { type SpawnDedupeMode } from "./dedupe.js"
+import { getMemoryGuard } from "../host/memory-guard.js"
 import { evaluateSpawnAdmission, type SpawnAdmissionCheck, type SpawnDedupeSource } from "../action-hooks/spawn-admission.js"
 import type { AdmissionDecision } from "../action-hooks/types.js"
 import { loadProvenanceWrapGh, ensureGhShimDir, buildGhShimEnv, resolveGhCount, defaultGhCountLogPath } from "../git/provenance-shim.js"
@@ -889,6 +890,7 @@ export type SpawnAgentSessionResult =
         | "model_adapter_incompatible"
         | "gateway_base_url_unsupported"
         | "agent_spawn_failed"
+        | "capacity_deferred"
         | "sandbox_provider_not_found"
         | "sandbox_boot_failed"
         | "sandbox_boot_cancelled"
@@ -932,6 +934,40 @@ export type SpawnAgentSessionResult =
     }
 
 export async function spawnAgentSession(deps: SpawnAgentSessionDeps, input: SpawnAgentSessionInput): Promise<SpawnAgentSessionResult> {
+  // Opt-in host capacity gate (`host/memory-guard.ts`): decide and reserve synchronously, before any await.
+  const gate = getMemoryGuard()
+  if (gate?.config.admission) {
+    const live = deps.registry.list().filter(s => s.kind === "agent-cli" && (s.status === "running" || s.status === "starting")).length
+    const verdict = gate.admit(live)
+    if (!verdict.ok) {
+      const admission = evaluateSpawnAdmission({
+        stage: "capacity",
+        deferred: {
+          code: verdict.code,
+          message: verdict.message,
+          retryAfterMs: verdict.retryAfterMs,
+          details: {
+            reason: verdict.code,
+            retryAfterMs: verdict.retryAfterMs,
+            availableMb: verdict.availableMb,
+            reservedMb: verdict.reservedMb,
+            floorMb: verdict.floorMb,
+            liveSessions: verdict.liveSessions,
+            maxLiveSessions: verdict.maxLiveSessions,
+          },
+        },
+      })
+      const d = admission.deferral!
+      return { ok: false, code: "capacity_deferred", message: d.message, details: d.details }
+    }
+    // A spawn that fails to start gives its share back at once; a started one keeps it until the TTL.
+    const spawned = await (input.placement === undefined ? spawnAgentSessionOnce(deps, input) : spawnWithPlacementLadder(deps, input, input.placement)).catch(err => {
+      verdict.release()
+      throw err
+    })
+    if (!spawned.ok) verdict.release()
+    return recordSpawnRequest(deps.registry, input, spawned)
+  }
   const spawned = input.placement === undefined ? await spawnAgentSessionOnce(deps, input) : await spawnWithPlacementLadder(deps, input, input.placement)
   return recordSpawnRequest(deps.registry, input, spawned)
 }

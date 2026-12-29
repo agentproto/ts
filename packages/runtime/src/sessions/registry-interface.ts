@@ -1153,8 +1153,9 @@ export interface SessionsRegistry {
    *  already-terminal row is never touched). `idleMs` is stamped onto the
    *  emitted `session:reaped` event for observability. `endedReason` defaults
    *  to `"idle-reaped"`; the host guard passes `"guard-reaped"` so its periodic
-   *  reaps are distinguishable. Returns true iff a row was actually reaped. */
-  reapIdle(id: string, idleMs?: number, endedReason?: SessionEndReason): boolean
+   *  reaps are distinguishable. `opts.allowWorking` (the memory guard's critical
+   *  stage only) lets a mid-turn / waiting row be stopped the same resumable way. Returns true iff a row was actually reaped. */
+  reapIdle(id: string, idleMs?: number, endedReason?: SessionEndReason, opts?: { allowWorking?: boolean }): boolean
   /** Flip a LIVE agent-cli row whose adapter OS process is gone to
    *  `status:"error"`/`endedReason:"crashed"` — the primitive the crash-detect
    *  sweep (`runCrashDetectPass`) drives on a periodic sweep. Unlike
