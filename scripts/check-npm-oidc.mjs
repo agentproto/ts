@@ -41,11 +41,14 @@
  * packages `"private": true` in the job's checkout so the publish skips them.
  *
  * Exit 1 (before anything is published) when the setup is wrong for the whole
- * run: runner, permission, npm version, a stored token, or npm refusing every
- * package. When npm refuses only some packages, each gets an ::error::
- * annotation and the script exits 0, so the others still publish; the
- * post-publish check (check-npm-published.mjs) then turns the job red. An
- * answer that is neither yes nor no (network, 5xx) is a warning: the exchange
+ * run (runner, permission, npm version, a stored token), when any pending
+ * publishable package fails its repository check, or when npm refuses the OIDC
+ * token for ANY package left in the publish set. A refusal on one package used
+ * to be a warning so the others still published, which left a half-released
+ * version (and could publish a dependent after its dependency was refused).
+ * Never-published names excluded with --exclude-new-names, and their
+ * dependents, are not in the publish set and therefore do not block. An answer
+ * that is neither yes nor no (network, 5xx) stays a warning: the exchange
  * endpoint is not in npm's public docs, and the publish itself still fails
  * loudly.
  *
@@ -64,6 +67,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { ROOT, nameExists, workspacePackageDirs } from './list-unpublished-packages.mjs'
+import { packageDependencyNames } from './lib/release-deps.mjs'
 
 export const MIN_NPM_VERSION = '11.15.0'
 export const EXPECTED_REPOSITORY = 'github.com/agentproto/ts'
@@ -195,27 +199,31 @@ export async function exchangeStatus(name, idToken, fetchImpl = fetch, registry 
   }
 }
 
-/** Fields whose packages npm installs next to a published package. */
-const INSTALLED_DEP_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies']
-
 /**
- * The packages of `packages` ([{ name, pkg }]) that must not be published because a name in `missing` is not on npm. A missing name is
- * excluded itself; a package depending on an excluded one (transitively,
- * within `packages`) is excluded with `blockedBy` naming that dependency.
+ * The packages of `packages` ([{ name, dir, pkg }]) that must not be published
+ * because a name in `missing` is not on npm. A missing name is excluded itself;
+ * a package depending on an excluded one (transitively, within `packages`) is
+ * excluded with `blockedBy` naming that dependency. Dependencies come from the
+ * package.json fields npm installs and from generated template manifests (see
+ * scripts/lib/release-deps.mjs), never devDependencies.
  * Returns [{ name, version, blockedBy }], `blockedBy` null for a missing name.
  */
-export function excludeWithDependents(packages, missing) {
+export function excludeWithDependents(packages, missing, { root = ROOT } = {}) {
   const excluded = new Map()
-  for (const { pkg } of packages) if (missing.has(pkg.name)) excluded.set(pkg.name, { name: pkg.name, version: pkg.version, blockedBy: null })
+  const entries = new Map(packages.map((entry) => [entry.pkg?.name ?? entry.name, entry]))
+  const known = new Set([...entries.keys(), ...missing])
+  for (const [name, { pkg }] of entries) {
+    if (missing.has(name)) excluded.set(name, { name, version: pkg.version, blockedBy: null })
+  }
   let grew = excluded.size > 0
   while (grew) {
     grew = false
-    for (const { pkg } of packages) {
-      if (excluded.has(pkg.name)) continue
-      const deps = INSTALLED_DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {}))
-      const blockedBy = deps.find((dep) => excluded.has(dep))
+    for (const [name, entry] of entries) {
+      if (excluded.has(name)) continue
+      const deps = packageDependencyNames({ ...entry, name }, { root, known })
+      const blockedBy = [...deps].find((dep) => excluded.has(dep))
       if (blockedBy) {
-        excluded.set(pkg.name, { name: pkg.name, version: pkg.version, blockedBy })
+        excluded.set(name, { name, version: entry.pkg.version, blockedBy })
         grew = true
       }
     }
@@ -297,15 +305,16 @@ async function mapLimit(items, limit, fn) {
  * { fatal: string[], perPackage: string[], warnings: string[] }, plus
  * `excluded` (see {@link excludeWithDependents}) when `excludeNewNames`.
  */
-export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchImpl = fetch, skipExchange = false, excludeNewNames = false }) {
+export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchImpl = fetch, skipExchange = false, excludeNewNames = false, root = ROOT }) {
   const fatal = [...checkJobEnvironment(env), ...checkNpmVersion(npmVersion)]
   for (const source of findStoredTokens(env, npmrcFiles)) {
     fatal.push(`a stored npm token is configured (${source}): in oidc mode a missing trusted publisher would fall back to it instead of failing`)
   }
   const perPackage = []
+  const repositoryProblems = new Map()
   for (const { pkg, dir } of packages) {
     const problem = checkRepository(pkg, dir)
-    if (problem) perPackage.push(problem)
+    if (problem) repositoryProblems.set(pkg.name, problem)
   }
   const warnings = []
   const done = (extra = {}) => (excludeNewNames ? { fatal, perPackage, warnings, excluded: [], ...extra } : { fatal, perPackage, warnings })
@@ -314,11 +323,18 @@ export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchIm
   let excluded = []
   if (excludeNewNames) {
     const exists = await mapLimit(packages, CONCURRENCY, async ({ pkg }) => ({ name: pkg.name, exists: await nameExists(pkg, fetchImpl) }))
-    excluded = excludeWithDependents(packages, new Set(exists.filter((e) => e.exists === false).map((e) => e.name)))
+    excluded = excludeWithDependents(packages, new Set(exists.filter((e) => e.exists === false).map((e) => e.name)), { root })
     const out = new Set(excluded.map((e) => e.name))
     packages = packages.filter(({ pkg }) => !out.has(pkg.name))
   }
-  if (skipExchange || packages.length === 0) return done({ excluded })
+  // A repository mismatch will make npm refuse that package at publish time;
+  // block the whole run before the exchange instead of half-publishing. A
+  // package already left out of this run by --exclude-new-names is not checked.
+  for (const { pkg } of packages) {
+    const problem = repositoryProblems.get(pkg.name)
+    if (problem) fatal.push(problem)
+  }
+  if (fatal.length > 0 || skipExchange || packages.length === 0) return done({ excluded })
 
   let idToken
   try {
@@ -330,7 +346,7 @@ export async function runChecks({ env, npmVersion, npmrcFiles, packages, fetchIm
   const results = await mapLimit(packages, CONCURRENCY, async ({ pkg }) => ({ name: pkg.name, ...(await exchangeStatus(pkg.name, idToken, fetchImpl)) }))
   const refused = results.filter((r) => r.result === 'refused')
   for (const r of refused) {
-    perPackage.push(
+    fatal.push(
       `${r.name}: npm refused the OIDC token (HTTP ${r.status}). No trusted publisher matches this repository, release.yml and the npm-publish environment, ` +
         'or a new one expired before its first publish (2 days), or the name has never been published (trusted publishing cannot create a package).',
     )
@@ -418,7 +434,7 @@ if (isMain && cliArgs.includes('--mark-private')) {
   for (const p of perPackage) console.log(`::error::${p}`)
   for (const f of fatal) console.log(`::error::${f}`)
   console.error(
-    `[check-npm-oidc] ${packages.length} package(s) checked: ${fatal.length} blocking, ${perPackage.length} per-package, ${warnings.length} warning(s), ${excluded.length} left out`,
+    `[check-npm-oidc] ${packages.length} package(s) checked: ${fatal.length} blocking, ${warnings.length} warning(s), ${excluded.length} left out`,
   )
   process.exit(fatal.length > 0 ? 1 : 0)
 }

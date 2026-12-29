@@ -119,15 +119,38 @@ test('runChecks: exchanges the GitHub OIDC token per package, POSTing to npm wit
   assert.equal(calls[1].init.headers.Authorization, 'Bearer gh-oidc-jwt')
 })
 
-test('runChecks: npm refusing some packages is per-package (others still publish), refusing all is fatal', async () => {
+test('runChecks: npm refusing any pending package is blocking before anything publishes', async () => {
   const pkgs = [pkg('@agentproto/cli'), pkg('create-agentproto-app')]
   const some = await runChecks({ env: GOOD_ENV, npmVersion: '11.15.0', npmrcFiles: [], packages: pkgs, fetchImpl: fakeFetch((n) => (n === 'create-agentproto-app' ? 404 : 201)) })
-  assert.deepEqual(some.fatal, [])
-  assert.equal(some.perPackage.length, 1)
-  assert.match(some.perPackage[0], /^create-agentproto-app: npm refused the OIDC token \(HTTP 404\)/)
+  assert.equal(some.fatal.length, 1)
+  assert.match(some.fatal[0], /^create-agentproto-app: npm refused the OIDC token \(HTTP 404\)/)
+  assert.deepEqual(some.perPackage, [])
   const all = await runChecks({ env: GOOD_ENV, npmVersion: '11.15.0', npmrcFiles: [], packages: pkgs, fetchImpl: fakeFetch(() => 401) })
-  assert.equal(all.perPackage.length, 2)
+  assert.equal(all.fatal.filter((m) => /npm refused the OIDC token \(HTTP 401\)/.test(m)).length, 2)
   assert.match(all.fatal.join(), /refused the OIDC token for all 2 package/)
+})
+
+test('runChecks: a repository.url mismatch is blocking before any exchange', async () => {
+  const calls = []
+  const bad = pkg('@agentproto/cli', { repository: { type: 'git', url: 'https://github.com/someone/fork' } })
+  const res = await runChecks({ env: GOOD_ENV, npmVersion: '11.15.0', npmrcFiles: [], packages: [bad], fetchImpl: fakeFetch(() => 201, calls) })
+  assert.match(res.fatal.join(), /repository\.url/)
+  assert.deepEqual(res.perPackage, [])
+  assert.equal(calls.length, 0)
+})
+
+test('runChecks --exclude-new-names: repository mismatch on an excluded package does not block', async () => {
+  const badNew = pkg('@agentproto/accounts', { repository: { type: 'git', url: 'https://github.com/someone/fork' } })
+  const res = await runChecks({
+    env: GOOD_ENV,
+    npmVersion: '11.15.0',
+    npmrcFiles: [],
+    packages: [badNew],
+    excludeNewNames: true,
+    fetchImpl: registryFetch(() => 404, () => 404),
+  })
+  assert.deepEqual(res.fatal, [])
+  assert.deepEqual(res.excluded, [{ name: '@agentproto/accounts', version: '1.0.0', blockedBy: null }])
 })
 
 test('runChecks: a stored token is fatal and stops before any exchange', async () => {
@@ -214,6 +237,41 @@ test('runChecks --exclude-new-names: an unclear registry answer keeps the packag
   })
   assert.deepEqual(known.excluded, [])
   assert.match(known.fatal.join(), /refused the OIDC token for all 1 package/)
+})
+
+test('excludeWithDependents: follows a generated template dependency too', () => {
+  const root = mkdtempSync(join(tmpdir(), 'oidc-template-'))
+  const templateDir = join(root, 'packages', 'create-agentproto-app', 'templates', 'react-ts', 'ui')
+  mkdirSync(templateDir, { recursive: true })
+  writeFileSync(join(templateDir, 'package.json'), JSON.stringify({ name: '__APP_SLUG__-ui', dependencies: { '@agentproto/sdk': '^__SDK_VERSION__' } }))
+  const packages = [pkg('@agentproto/sdk'), pkg('create-agentproto-app')]
+  assert.deepEqual(
+    excludeWithDependents(packages, new Set(['@agentproto/sdk']), { root }).map((e) => [e.name, e.blockedBy]),
+    [['@agentproto/sdk', null], ['create-agentproto-app', '@agentproto/sdk']],
+  )
+})
+
+test('runChecks --exclude-new-names: a template dependency on a new name excludes its publisher too', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'oidc-template-check-'))
+  const templateDir = join(root, 'packages', 'create-agentproto-app', 'templates', 'react-ts', 'ui')
+  mkdirSync(templateDir, { recursive: true })
+  writeFileSync(join(templateDir, 'package.json'), JSON.stringify({ dependencies: { '@agentproto/sdk': '^__SDK_VERSION__' } }))
+  const calls = []
+  const res = await runChecks({
+    env: GOOD_ENV,
+    npmVersion: '11.15.0',
+    npmrcFiles: [],
+    packages: [pkg('@agentproto/sdk'), pkg('create-agentproto-app')],
+    excludeNewNames: true,
+    root,
+    fetchImpl: registryFetch((n) => (n === '@agentproto/sdk' ? 404 : 200), () => 201, calls),
+  })
+  assert.deepEqual(res.fatal, [])
+  assert.deepEqual(res.excluded, [
+    { name: '@agentproto/sdk', version: '1.0.0', blockedBy: null },
+    { name: 'create-agentproto-app', version: '1.0.0', blockedBy: '@agentproto/sdk' },
+  ])
+  assert.ok(!calls.some((c) => c.url.includes('/oidc/token/exchange/')), 'nothing left to exchange')
 })
 
 test('excludeWithDependents: transitive through dependencies, optional and peer, never devDependencies', () => {
