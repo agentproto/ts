@@ -27,7 +27,8 @@ code to bring back (Claude), hand it over with \`input\`. No token is ever shown
                       per ChatGPT workspace. Then point a profile at it with
                       \`auth profile create … --source codex --codex-home <dir>\`.
   --replace           replace what is already stored there. Without it, \`start\`
-                      refuses. The old login stays until the new one is checked.
+                      refuses. For Codex, the old login stays until the new one
+                      is checked; Claude Code replaces it as soon as it accepts the code.
   --wait              follow the operation until it is over.
 
 Exit codes: 0 ok, 1 refused, failed, expired or no daemon, 2 usage error.

@@ -323,7 +323,7 @@ file without permission) or when `claude auth status` does not accept it. The sa
 goes for an API key that Claude Code keeps itself, which a login erases, and when
 `claude auth status` gives no answer. What is stored is looked at again just before
 the code is used: an access that appeared meanwhile is not replaced either. No page
-is opened on the daemon's machine.
+is opened on the daemon's machine, except on Windows.
 
 `cancel` stops the program. Once the code is handed over, the login stays
 `confirming` until the program is gone, and ends `succeeded` if it had already been

@@ -123,7 +123,7 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
     // Not kept: nothing here tells when that access changes.
     if (described?.key === "") described = undefined
     if (said === undefined) {
-      return { loggedIn: false, occupied: true, note: `${none}, but its program could not be asked whether it has another access` }
+      return { loggedIn: false, occupied: true, note: `${none}, but its program did not say whether it has another access: check that it is installed and on the PATH of this process` }
     }
     if (!said.loggedIn) return { loggedIn: false, note: none }
     return { loggedIn: false, occupied: true, note: `its program has another access${said.method ? `: ${said.method}` : ""}` }

@@ -4,7 +4,7 @@
  * and cannot claim. Fixtures carry fake tokens and example.test identities.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -199,6 +199,51 @@ describe("claude: what its own program adds", () => {
     }
   })
 
+  it.skipIf(process.platform === "win32")("an API key in a keychain that cannot be read is not an absence, whatever its program says", async () => {
+    const home = mkdtempSync(join(tmpdir(), "reauth-claude-key-"))
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+    // A stand-in `security`: no login item, and `code` for the API key item.
+    const keychain = (code: number) =>
+      writeFileSync(
+        join(home, "security"),
+        `#!/bin/sh\necho "$*" >> "${home}/calls"\ncase "$*" in *Claude\\ Code-credentials*) exit 44;; esac\necho FAKE-ATTRIBUTES\nexit ${code}\n`,
+        { mode: 0o755 },
+      )
+    vi.stubEnv("HOME", home)
+    vi.stubEnv("PATH", home)
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" })
+    try {
+      const a = createClaudeCodeReauthAdapter(undefined, async () => ({ loggedIn: false }))
+      registerReauthAdapter(a)
+      const ops = new LoginOperations({ spawn: () => ({ onOutput() {}, onEnd() {}, kill() {} }) })
+      // Locked, interaction not allowed, there and readable.
+      for (const code of [36, 51, 0]) {
+        keychain(code)
+        const info = await a.inspect(target)
+        expect(info, String(code)).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/API key/) })
+        expect(JSON.stringify(info)).not.toContain("FAKE-ATTRIBUTES")
+        await expect(ops.start("claude"), String(code)).rejects.toMatchObject({ code: "login_exists" })
+      }
+      // The secret itself is never asked for.
+      const asked = readFileSync(join(home, "calls"), "utf8").split("\n").filter(l => l.endsWith("-s Claude Code"))
+      expect(asked.length).toBeGreaterThan(0)
+      expect(asked.every(l => l === "find-generic-password -s Claude Code")).toBe(true)
+
+      keychain(44)
+      expect((await a.inspect(target)).occupied).toBeUndefined()
+      await expect(ops.start("claude")).resolves.toMatchObject({ state: "starting" })
+
+      // No `security` to ask: not an absence either.
+      rmSync(join(home, "security"))
+      expect((await a.inspect(target)).occupied).toBe(true)
+    } finally {
+      Object.defineProperty(process, "platform", platform)
+      unregisterReauthAdapter(target.source)
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it("nothing stored is an absence only when its program says so, asked again each time", async () => {
     let answer: string | undefined = '{"loggedIn":false,"authMethod":"none"}'
     const a = createClaudeCodeReauthAdapter(async () => undefined, async () => (answer === undefined ? undefined : parseClaudeAuthStatus(answer)))
@@ -207,7 +252,7 @@ describe("claude: what its own program adds", () => {
     expect(none.occupied).toBeUndefined()
     for (const no of [undefined, "", "not json"]) {
       answer = no
-      expect(await a.inspect(target)).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/could not be asked/) })
+      expect(await a.inspect(target)).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/did not say/) })
     }
     answer = '{"loggedIn":true,"authMethod":"api_key"}'
     expect((await a.inspect(target)).occupied).toBe(true)

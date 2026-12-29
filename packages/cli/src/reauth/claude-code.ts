@@ -124,10 +124,28 @@ async function readLogin(): Promise<unknown | undefined> {
   try {
     return await readRecipeLoginJson(CLAUDE_CODE_OAUTH_SOURCE)
   } catch (err) {
-    if (err instanceof NothingStoredError) return undefined
     // A locked keychain or a file without read permission may hold a login.
-    throw err
+    if (!(err instanceof NothingStoredError)) throw err
   }
+  // Claude Code keeps an API key in another item, which a login deletes. When it
+  // cannot read that item, `claude auth status` says "not logged in".
+  if (process.platform === "darwin" && !(await keychainItemAbsent(API_KEY_KEYCHAIN_ITEM))) {
+    throw new Error("the keychain may hold an API key of Claude Code")
+  }
+  return undefined
+}
+
+const API_KEY_KEYCHAIN_ITEM = "Claude Code"
+/** `security` exits with this when the item does not exist (errSecItemNotFound). */
+const KEYCHAIN_ITEM_NOT_FOUND = 44
+
+/** Only a clear "no such item" is an absence. Without `-w`: the secret is not asked for. */
+function keychainItemAbsent(service: string): Promise<boolean> {
+  return new Promise(done => {
+    execFile("security", ["find-generic-password", "-s", service], { timeout: STATUS_TIMEOUT_MS }, err =>
+      done(err?.code === KEYCHAIN_ITEM_NOT_FOUND),
+    )
+  })
 }
 
 /** With the same reduced environment as the login, so it describes the default

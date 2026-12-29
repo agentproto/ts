@@ -359,7 +359,7 @@ export class LoginOperations {
   }
 
   /**
-   * Stop waiting. No effect on an operation that is being checked or is over.
+   * Stop waiting. No effect once the stored login is being verified, or at the end.
    * Once the code was handed over, the state only changes when the program is
    * gone: it may have stored the login just before.
    */
@@ -462,7 +462,7 @@ export class LoginOperations {
 
   /** The program is done: check what is stored, and put it in place when it was made aside. */
   private async check(op: Operation, remarks: string[] = []): Promise<void> {
-    const { prompt: _done, ...rest } = op.view
+    const { prompt: _done, expiresAt: _expiresAt, ...rest } = op.view
     op.view = rest
     op.output = ""
     this.update(op, { state: "verifying" })
