@@ -1583,8 +1583,30 @@ function formatTally(counts) {
 export function summarizeWorktreePlan(worktreeGcPlanResult) {
   const entries = Array.isArray(worktreeGcPlanResult?.plan) ? worktreeGcPlanResult.plan : []
   const byClass = { reclaim: 0, salvage: 0, hold: 0 }
-  for (const e of entries) byClass[e.class] = (byClass[e.class] ?? 0) + 1
-  return { total: entries.length, byClass }
+  const holdReasons = {}
+  for (const e of entries) {
+    byClass[e.class] = (byClass[e.class] ?? 0) + 1
+    if (e.class !== "hold") continue
+    const reason = e.holdReason ?? "not-merged-or-dirty"
+    holdReasons[reason] = (holdReasons[reason] ?? 0) + 1
+  }
+  return { total: entries.length, byClass, holdReasons }
+}
+
+/** Below this many worktrees a quiet pass is normal and never flagged. */
+const LOW_YIELD_MIN_WORKTREES = 50
+/** Share of the classified worktrees an apply is expected to remove at least. */
+const LOW_YIELD_SHARE = 0.05
+
+/** A line saying the apply removed almost nothing from a large pool, or null.
+ *  A pass that keeps nearly everything still ends `done`, so without this the
+ *  pool can fill a disk while every run looks healthy. */
+export function lowYieldLine(summary, outcomes) {
+  if (summary.total < LOW_YIELD_MIN_WORKTREES) return null
+  const removed = outcomes.filter(o => o.result === "reclaimed" || o.result === "salvaged" || o.result === "removed-keep-branch").length
+  if (removed >= summary.total * LOW_YIELD_SHARE) return null
+  const top = Object.entries(summary.holdReasons).sort((a, b) => b[1] - a[1])[0]
+  return `- **LOW YIELD**: only ${removed} of ${summary.total} worktrees removed${top ? `; most are held as \`${top[0]}\` (${top[1]})` : ""}`
 }
 
 /** The stored verdict of every review candidate, read off the verify plan
@@ -1734,10 +1756,13 @@ export function buildReport(b) {
       `- mode: \`apply\` - ${wt.total} worktree(s) classified by the plan, ${wtOutcomes.length} apply outcome(s)` +
         (wtOutcomes.length > 0 ? `: ${formatTally(tally(wtOutcomes.map(o => o.result)))}` : ""),
     )
+    const lowYield = lowYieldLine(wt, wtOutcomes)
+    if (lowYield) lines.push(lowYield)
   } else {
     lines.push(`- mode: \`${wtPlan?.mode ?? "plan"}\` — ${wt.total} worktree(s) classified`)
   }
   lines.push(`- reclaim=${wt.byClass.reclaim} salvage=${wt.byClass.salvage} hold=${wt.byClass.hold}`)
+  if (wt.byClass.hold > 0) lines.push(`- hold reasons: ${formatTally(wt.holdReasons)}`)
   lines.push("")
   lines.push("## Branches")
   if (bgPlan?.failed) lines.push(`- skipped: \`branch_gc\` failed (${bgPlan.error})`)

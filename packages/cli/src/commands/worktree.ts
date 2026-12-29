@@ -863,6 +863,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     const activeMinutes = activeMinutesInput ?? layered.activeMinutes
     // An explicit per-call window (even 0) overrides the layered idle window.
     const minIdleHours = activeMinutesInput !== undefined ? undefined : layered.minIdleHours
+    const mergedIdleHours = minIdleHours !== undefined ? layered.mergedIdleHours : undefined
 
     // An empty list means "nothing to settle", never "run a gc instead".
     if (leftovers) {
@@ -905,6 +906,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
             ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
             ...(activeMinutes !== undefined ? { activeMinutes } : {}),
             ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+            ...(mergedIdleHours !== undefined ? { mergedIdleHours } : {}),
             ...(onProgress ? { onProgress } : {}),
           })
 
@@ -926,6 +928,7 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
       ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
       ...(activeMinutes !== undefined ? { activeMinutes } : {}),
       ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+      ...(mergedIdleHours !== undefined ? { mergedIdleHours } : {}),
       // Same store and repo key `branch_gc` reads its verdicts from.
       ...(reviewedPaths?.length ? { reviewed: { paths: reviewedPaths, verdicts: new FileBranchVerdictStore() } } : {}),
     })
@@ -1658,6 +1661,7 @@ async function runGc(args: readonly string[]): Promise<number> {
   }
   ignoredArtifacts ??= layered.ignoredArtifacts
   const minIdleHours = activeMinutes !== undefined ? undefined : layered.minIdleHours
+  const mergedIdleHours = minIdleHours !== undefined ? layered.mergedIdleHours : undefined
   activeMinutes ??= layered.activeMinutes
 
   const plan = await planGc({
@@ -1675,6 +1679,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
     ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+    ...(mergedIdleHours !== undefined ? { mergedIdleHours } : {}),
   })
 
   if (!values.apply) {
@@ -1695,6 +1700,7 @@ async function runGc(args: readonly string[]): Promise<number> {
     ...(ignoredArtifacts !== undefined ? { ignoredArtifacts } : {}),
     ...(activeMinutes !== undefined ? { activeMinutes } : {}),
     ...(minIdleHours !== undefined ? { minIdleHours } : {}),
+    ...(mergedIdleHours !== undefined ? { mergedIdleHours } : {}),
   })
   printGcOutcomes(outcomes, Boolean(values.json))
   return outcomes.some((o) => o.result === "failed") ? 1 : 0

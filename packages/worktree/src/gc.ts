@@ -355,6 +355,8 @@ function activeWindowMs(activeMinutes: number | undefined): number {
 interface IndexActivity {
   mtimeMs: number | null
   active: boolean
+  /** Idle-window mode only: the newest commit or file time read, `null` when it could not be read. */
+  contentMs?: number | null
 }
 
 /** Upper bound on files stat'ed per worktree by {@link worktreeContentActivityMs}. */
@@ -412,7 +414,7 @@ async function readIndexActivity(
     // Idle-window mode: judged on commits and tracked/untracked file mtimes, never the index.
     const contentMs = await worktreeContentActivityMs(repoRoot, worktreePath)
     // No readable signal ⇒ hold: the destructive path never treats "unknown" as idle.
-    return { mtimeMs, active: contentMs === null || nowMs - contentMs < minIdleHours * 3_600_000 }
+    return { mtimeMs, contentMs, active: contentMs === null || nowMs - contentMs < minIdleHours * 3_600_000 }
   }
   const windowMs = activeWindowMs(activeMinutes)
   return { mtimeMs, active: windowMs > 0 && mtimeMs !== null && nowMs - mtimeMs < windowMs }
@@ -433,6 +435,38 @@ function isDirtyTreeRecentlyWritten(
   const windowMs = minIdleHours !== undefined && minIdleHours > 0 ? minIdleHours * 3_600_000 : activeWindowMs(activeMinutes)
   if (!(windowMs > 0) || tree.state !== "dirty" || typeof tree.newestMtimeMs !== "number") return false
   return nowMs - tree.newestMtimeMs < windowMs
+}
+
+/** The idle guards of one run, as the gc rules (or the caller) set them. */
+interface IdleGuards {
+  activeMinutes?: number
+  minIdleHours?: number
+  mergedIdleHours?: number
+}
+
+/**
+ * The recent-activity verdict, once the worktree's status is known. A finished
+ * worktree waits for `mergedIdleHours` instead of `minIdleHours`: its PR is
+ * merged at a head that contains its tip, its tree is clean, and the daemon
+ * says no session is in it, so removing it loses nothing. Anything less
+ * certain (unpushed commits, dirt, an open PR, a daemon nobody asked) keeps
+ * the full window. The short window only ever shortens the wait.
+ */
+function isRecentlyActive(
+  activity: IndexActivity,
+  status: { tree: TreeState; integration: IntegrationState; liveness: LivenessState },
+  guards: IdleGuards,
+  nowMs: number,
+): boolean {
+  const finished =
+    status.integration.state === "merged" &&
+    status.tree.state === "clean" &&
+    status.liveness.state === "idle" &&
+    status.liveness.daemonSessions === 0
+  if (activity.active && finished && guards.mergedIdleHours !== undefined && typeof activity.contentMs === "number") {
+    return nowMs - activity.contentMs < guards.mergedIdleHours * 3_600_000
+  }
+  return activity.active || isDirtyTreeRecentlyWritten(status.tree, guards.activeMinutes, nowMs, guards.minIdleHours)
 }
 
 
@@ -799,6 +833,12 @@ export interface PlanGcInput {
    * replaces the index-mtime guard and `activeMinutes`.
    */
   minIdleHours?: number
+  /**
+   * Shorter idle window for a finished worktree: PR merged, tree clean, no
+   * session according to the daemon. Only read with `minIdleHours`, and never
+   * lengthens it. Omitted ⇒ `minIdleHours` applies to every worktree.
+   */
+  mergedIdleHours?: number
   /**
    * cwds of the sessions the daemon's registry reports alive right now. Fills
    * the liveness axis (`liveness.daemonSessions`, so `sessionCount` reflects
@@ -1259,8 +1299,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
             nowMs,
             {
               indexMtimeMs: indexActivity.mtimeMs,
-              recentlyActive:
-                indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, input.activeMinutes, nowMs, input.minIdleHours),
+              recentlyActive: isRecentlyActive(indexActivity, status, input, nowMs),
             },
             input.protectedPaths,
           )
@@ -1318,6 +1357,12 @@ export interface ApplyGcOptions {
    * replaces the index-mtime guard and `activeMinutes`.
    */
   minIdleHours?: number
+  /**
+   * Shorter idle window for a finished worktree: PR merged, tree clean, no
+   * session according to the daemon. Only read with `minIdleHours`, and never
+   * lengthens it. Omitted ⇒ `minIdleHours` applies to every worktree.
+   */
+  mergedIdleHours?: number
   /** See `PlanGcInput.liveSessionCwds` — re-read at apply time (layer 2) so a session that started after the plan holds the worktree. */
   liveSessionCwds?: readonly string[]
   /**
@@ -1637,7 +1682,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   // Recent activity beats everything but an already-`hold` verdict: a
   // worktree someone is in right now is never reclaimed OR salvaged, however
   // fresh the plan was when it said otherwise.
-  const recentlyActive = indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, options.activeMinutes, applyNowMs, options.minIdleHours)
+  const recentlyActive = isRecentlyActive(indexActivity, status, options, applyNowMs)
   if (recentlyActive && resolved.class !== "hold") {
     return {
       path: entry.path,
@@ -1874,7 +1919,7 @@ export async function reclaimOneWorktree(
     reclaimNowMs,
     {
       indexMtimeMs: indexActivity.mtimeMs,
-      recentlyActive: indexActivity.active || isDirtyTreeRecentlyWritten(status.tree, options.activeMinutes, reclaimNowMs, options.minIdleHours),
+      recentlyActive: isRecentlyActive(indexActivity, status, options, reclaimNowMs),
     },
     options.protectedPaths,
   )
