@@ -34,6 +34,8 @@
  * `packages/foo/node_modules/` matches `node_modules` wherever it sits.
  */
 
+import { readdir } from "node:fs/promises"
+import { join } from "node:path"
 import { execArgv } from "./exec.js"
 
 /**
@@ -232,7 +234,8 @@ export function preciousIgnoredEntries(entries: readonly string[], patterns: rea
 /**
  * The ignored entries of `worktreePath` that are NOT reconstructible
  * artifacts — the paths a gc must treat as dirt (and a salvage must archive)
- * before anything is removed. Two spawns: the ignored listing, then the
+ * before anything is removed. A directory without a single file in it is left
+ * out: there is nothing to lose. Two spawns: the ignored listing, then the
  * batched `check-ignore` filter (see {@link listIgnoredEntries}).
  */
 export async function listPreciousIgnoredEntries(
@@ -240,5 +243,24 @@ export async function listPreciousIgnoredEntries(
   worktreePath: string,
   patterns: readonly string[],
 ): Promise<string[]> {
-  return preciousIgnoredEntries(await listIgnoredEntries(repoRoot, worktreePath), patterns)
+  const precious = preciousIgnoredEntries(await listIgnoredEntries(repoRoot, worktreePath), patterns)
+  const empty = await Promise.all(precious.map((entry) => entry.endsWith("/") && isEmptyTree(join(worktreePath, entry))))
+  return precious.filter((_, i) => !empty[i])
+}
+
+/**
+ * `true` iff `dir` holds directories only, at any depth. Stops at the first
+ * anything else (a link counts), and an unreadable directory is not empty.
+ * Not `git ls-files --no-empty-directory`: with `--directory` it reports
+ * `a/` for a non-empty ignored `a/data/`, which the `check-ignore` filter drops.
+ */
+async function isEmptyTree(dir: string): Promise<boolean> {
+  try {
+    const entries = await readdir(dir, { withFileTypes: true })
+    if (entries.some((entry) => !entry.isDirectory())) return false
+    for (const entry of entries) if (!(await isEmptyTree(join(dir, entry.name)))) return false
+    return true
+  } catch {
+    return false
+  }
 }
