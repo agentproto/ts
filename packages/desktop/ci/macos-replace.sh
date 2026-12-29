@@ -4,7 +4,8 @@
 set -euo pipefail
 
 bundle=$1
-want=$(node -p "require('$(dirname "$0")/../package.json').version")
+package=$(cd "$(dirname "$0")/.." && pwd)/package.json
+want=$(node -p "require('$package').version")
 work=$(mktemp -d)
 apps="$work/Applications"
 mount="$work/mount"

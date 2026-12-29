@@ -20,6 +20,7 @@
     ReadRegStr $R2 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R1" "DisplayName"
     StrCmp $R2 "${PRODUCTNAME}" 0 agentproto_msi_next
     ReadRegDWORD $R3 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R1" "WindowsInstaller"
+    ; IntCmp value other jump-if-equal jump-if-less jump-if-greater: act only on 1.
     IntCmp $R3 1 +1 agentproto_msi_next agentproto_msi_next
     ExecWait 'msiexec.exe /x $R1 /qn /norestart' $R4
     ${If} $R4 = 0
