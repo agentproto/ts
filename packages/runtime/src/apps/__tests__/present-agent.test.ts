@@ -64,6 +64,13 @@ describe("listPresentAgents", () => {
     ])
   })
 
+  it("a Codex profile wins over the login found in the daemon's own home", async () => {
+    const profile: AuthProfile = { id: "codex-mac", endpoint: "openai", method: "oauth-bearer", source: "codex", codexHome: "/somewhere/.codex" }
+    expect(await listPresentAgents(machine({ found: [CODEX_LOGIN], profiles: [profile] }))).toEqual([
+      { harness: "codex", reason: 'signed in with auth profile "codex-mac"', access: { profileRef: "codex-mac" } },
+    ])
+  })
+
   it("logins come before API keys, whatever the discovery order", async () => {
     expect(await harnesses(machine({ found: [envKey("anthropic"), CODEX_LOGIN, CLAUDE_LOGIN], keys: ["anthropic"] }))).toEqual([
       "claude-code", "codex", "claude-sdk",
