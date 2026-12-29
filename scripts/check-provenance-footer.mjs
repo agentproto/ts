@@ -15,8 +15,8 @@
  * stamping edit re-runs the check against the live body.
  *
  * A verdict is also only published for the latest PR revision: before
- * returning, the check re-reads the PR (`body` + `updatedAt`) and discards a
- * pass/fail computed from a snapshot that a newer edit has superseded. The
+ * returning, the check re-reads the PR's live body and discards a pass/fail
+ * computed from a snapshot that a newer description edit has superseded. The
  * workflow's per-PR concurrency group cancels in-flight older runs too.
  *
  * Not a permanent weakening: the check still fails when the footer is absent
@@ -25,8 +25,12 @@
  * Reads (env):
  *   PR_NUMBER                  PR to poll via `gh pr view` (needs GH_TOKEN)
  *   PR_BODY                    body already fetched by the caller; checked
- *                              first, so a stamped PR costs no extra API call
- *   PR_SNAPSHOT_UPDATED_AT     `updatedAt` fetched with PR_BODY (optional)
+ *                              first, but a verdict still costs one live
+ *                              snapshot verification fetch
+ *   PR_SNAPSHOT_UPDATED_AT     `updatedAt` fetched with PR_BODY (optional;
+ *                              diagnostics only, not part of staleness)
+ *   PR_SNAPSHOT_JSON           atomic `{ body, updatedAt }` fetched by caller;
+ *                              takes precedence over PR_BODY
  *   PROVENANCE_GRACE_SECONDS   how long to keep polling (default 600)
  *   PROVENANCE_POLL_SECONDS    delay between polls (default 20)
  *
@@ -86,34 +90,38 @@ export async function waitForProvenanceFooter({
   return { found: false, attempts }
 }
 
-/**
- * True when `latest` is a newer revision than `previous`: either the body
- * changed, or the PR's live `updatedAt` advanced. Missing/invalid timestamps
- * fall back to the body comparison so old callers/mocks still work.
- */
-export function isStaleSnapshot(previous, latest) {
-  const previousBody = typeof previous?.body === "string" ? previous.body : ""
-  const latestBody = typeof latest?.body === "string" ? latest.body : ""
-  if (previousBody !== latestBody) return true
-  const previousMs = Date.parse(previous?.updatedAt ?? "")
-  const latestMs = Date.parse(latest?.updatedAt ?? "")
-  return Number.isFinite(previousMs) && Number.isFinite(latestMs) && latestMs > previousMs
+export const DEFAULT_VERIFY_ATTEMPTS = 5
+
+function canonicalBody(body) {
+  return (typeof body === "string" ? body : "").replace(/\r\n/g, "\n").replace(/\n+$/, "")
 }
 
 /**
- * Like `waitForProvenanceFooter`, but takes `{ body, updatedAt }` snapshots
- * and only returns a verdict for the latest PR revision. Once the grace
- * period yields a candidate pass/fail, it re-fetches the live snapshot; if a
- * newer edit landed in between (`isStaleSnapshot`), the old verdict is
- * discarded and the latest body is evaluated instead. That keeps a stale
- * in-flight pass from older event from publishing a green/red verdict over a
- * newer description edit.
+ * True when `latest`'s body differs from `previous`'s. The verdict depends
+ * only on the body, so `updatedAt` going forward from comments/reviews/labels
+ * is not a stale revision; normalizing line endings/trailing newlines keeps a
+ * shell-stripped `PR_BODY` comparable with the JSON snapshot.
+ */
+export function isStaleSnapshot(previous, latest) {
+  return canonicalBody(previous?.body) !== canonicalBody(latest?.body)
+}
+
+/**
+ * Like `waitForProvenanceFooter`, but distinguishes snapshots by body and
+ * only returns a verdict for the latest PR revision. Once the grace period
+ * yields a candidate pass/fail, it re-fetches the live snapshot; if the body
+ * changed in between (`isStaleSnapshot`), the old verdict is discarded and
+ * the latest body is evaluated instead. Verification is bounded (with
+ * `intervalMs` backoff between retries) and fails closed if it cannot confirm
+ * the latest revision, so constant edits or API errors cannot spin forever
+ * or publish an unverified result.
  */
 export async function waitForCurrentProvenanceFooter({
   initialSnapshot,
   fetchSnapshot,
   graceMs = DEFAULT_GRACE_SECONDS * 1000,
   intervalMs = DEFAULT_POLL_SECONDS * 1000,
+  maxVerificationAttempts = DEFAULT_VERIFY_ATTEMPTS,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   now = () => Date.now(),
   log = () => {},
@@ -122,7 +130,7 @@ export async function waitForCurrentProvenanceFooter({
   let snapshot = initialSnapshot ?? null
   let attempts = snapshot ? 1 : 0
   let superseded = 0
-  let verificationFailures = 0
+  let verificationAttempts = 0
 
   for (;;) {
     // Poll while the current snapshot has no footer and the grace period is
@@ -147,26 +155,31 @@ export async function waitForCurrentProvenanceFooter({
     }
 
     // Confirm the candidate verdict still describes the latest revision.
+    // Verification is capped and backs off so an actively edited PR cannot
+    // spin the check into a timeout or publish a stale green/red.
     attempts++
+    verificationAttempts++
     let latest
     try {
       latest = await fetchSnapshot()
     } catch (err) {
       log(`verifying the latest PR revision failed (${err instanceof Error ? err.message : String(err)}), retrying`)
-      verificationFailures++
-      if (verificationFailures >= 3) {
-        return { found: hasProvenanceFooter(snapshot.body), attempts, superseded }
+      if (verificationAttempts >= maxVerificationAttempts) {
+        log(`could not verify the latest PR revision after ${verificationAttempts} attempts; failing closed`)
+        return { found: false, attempts, superseded }
       }
+      await sleep(intervalMs)
       continue
     }
-    verificationFailures = 0
     if (isStaleSnapshot(snapshot, latest)) {
       superseded++
-      log(
-        `PR revision changed (${snapshot.updatedAt || "unknown"} -> ${latest.updatedAt || "unknown"}); ` +
-          "ignoring that result and evaluating the latest body",
-      )
+      log("PR body changed since the checked snapshot; ignoring that result and evaluating the latest body")
       snapshot = latest
+      if (verificationAttempts >= maxVerificationAttempts) {
+        log(`PR body kept changing after ${verificationAttempts} verification attempts; failing closed`)
+        return { found: false, attempts, superseded }
+      }
+      await sleep(intervalMs)
       continue
     }
     return { found: hasProvenanceFooter(latest.body), attempts, superseded }
@@ -200,11 +213,21 @@ function parseSnapshotJson(raw) {
 }
 
 function initialSnapshotFromEnv() {
-  if (process.env.PR_BODY === undefined) return undefined
-  return {
-    body: process.env.PR_BODY,
-    updatedAt: process.env.PR_SNAPSHOT_UPDATED_AT ?? "",
+  if (process.env.PR_SNAPSHOT_JSON !== undefined) {
+    return (
+      parseSnapshotJson(process.env.PR_SNAPSHOT_JSON) ?? {
+        body: process.env.PR_SNAPSHOT_JSON,
+        updatedAt: process.env.PR_SNAPSHOT_UPDATED_AT ?? "",
+      }
+    )
   }
+  if (process.env.PR_BODY !== undefined) {
+    return {
+      body: process.env.PR_BODY,
+      updatedAt: process.env.PR_SNAPSHOT_UPDATED_AT ?? "",
+    }
+  }
+  return undefined
 }
 
 async function main() {
@@ -213,7 +236,7 @@ async function main() {
   const pollS = seconds(process.env.PROVENANCE_POLL_SECONDS, DEFAULT_POLL_SECONDS)
   const initialSnapshot = initialSnapshotFromEnv()
   if (!prNumber && initialSnapshot === undefined) {
-    console.error("check-provenance-footer: set PR_NUMBER (or PR_BODY)")
+    console.error("check-provenance-footer: set PR_NUMBER (or PR_BODY/PR_SNAPSHOT_JSON)")
     process.exit(2)
   }
   const fetchSnapshot = () => {

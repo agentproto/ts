@@ -17,8 +17,8 @@ name: PR provenance footer
 # edit re-runs it, and that newer run is the one the PR shows. A red run on
 # `opened` that turns green on the stamping edit is the expected sequence.
 # The per-PR concurrency group cancels in-flight older runs, and the check
-# itself discards any verdict whose `updatedAt`/body snapshot was superseded
-# by a newer edit, so an older pass cannot publish over the latest body.
+# itself discards any verdict whose body snapshot was superseded by a newer
+# edit, so an older pass cannot publish over the latest body.
 on:
   pull_request:
     branches: [main]
@@ -53,10 +53,11 @@ jobs:
       - name: Run provenance-footer check tests
         run: node --test scripts/check-provenance-footer.test.mjs
 
-      # Read the body and updatedAt live at execution time (not the frozen
-      # event payload): a rerun then sees the current body, including a footer
-      # that was stamped after the original event. The script re-checks the
-      # live revision before publishing a verdict and discards superseded ones.
+      # Read one atomic body+updatedAt snapshot live at execution time (not
+      # the frozen event payload): a rerun then sees the current body,
+      # including a footer stamped after the original event. The script
+      # re-checks the live body before publishing a verdict and discards
+      # superseded snapshots.
       - name: Check the provenance footer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,9 +65,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PROVENANCE_GRACE_SECONDS: '0'
         run: |
-          PR_BODY="$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json body --jq '.body // ""')"
-          PR_SNAPSHOT_UPDATED_AT="$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json updatedAt --jq '.updatedAt // ""')"
-          export PR_BODY PR_SNAPSHOT_UPDATED_AT
+          PR_SNAPSHOT_JSON="$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json body,updatedAt)"
+          export PR_SNAPSHOT_JSON
           if ! node scripts/check-provenance-footer.mjs; then
             echo "::error::This PR was opened under the shared 'agentiknet' account but carries no agentproto provenance footer."
             echo "If a stamping lane adds it, this check re-runs on that edit. Otherwise let agentproto's gh-provenance shim stamp it (provenance.wrapGh), or add a rendered '@agentproto-bot' footer naming the session/role by hand."
