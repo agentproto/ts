@@ -104,6 +104,7 @@ describe("cross-origin read gate", () => {
         "/sessions",
         `/sessions/${sessionId}`,
         `/sessions/${sessionId}/export`,
+        `/sessions/${sessionId}/export?raw=1`,
         `/sessions/${sessionId}/events`,
         "/usage/rollup",
         "/transcripts/turns?label=x",

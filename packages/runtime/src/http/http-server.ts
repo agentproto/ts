@@ -185,7 +185,7 @@ import {
   sessionsUsingMcpImport,
 } from "../mcp/imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
-import { exportAgentSession } from "../transcripts/transcript-export.js"
+import { handleSessionExport } from "./routes/session-export.js"
 import { buildSessionReportFromRegistry } from "../sessions/report-service.js"
 import { projectSessionUsage } from "../accounts/usage.js"
 import { rollupSessionSubtree } from "../accounts/usage-subtree.js"
@@ -5599,7 +5599,7 @@ export { deliverRecordsExactlyOnce }
   *                                    res.ok on /sessions/:id as liveness.
  *   GET    /transcripts/turns     → full turns of a label (or session), paged; read-only, same gate as /export
  *   GET    /sessions/:id/stream   → SSE stream {line,stream} events
- *   GET    /sessions/:id/export   → ExportAgentSessionResult (transcript as markdown or JSON)
+ *   GET    /sessions/:id/export   → ExportAgentSessionResult, or text/markdown with ?raw=1
  *   GET    /sessions/:id/events   → raw structured events.jsonl records for a session.
  *                                    Query: since=<seq> (default 0), limit=<n> (default 500,
  *                                    max 2000). Returns {sessionId, events, nextSeq, complete};
@@ -8250,52 +8250,7 @@ code { color: #9ad; }
   }
 
   if (suffix === "/export" && req.method === "GET") {
-    // Transcript export — reads the adapter's native persistence layer
-    // (claude-code JSONL / hermes SQLite) and returns a rendered
-    // transcript. Query params: format (markdown|json), adapter, cwd.
-    // Read-only GET, no auth gate (same policy as /preview).
-    // BOOTSTRAP P7b — sync a device-mirrored session's host turns in
-    // before reading (best-effort; absent ⇒ unchanged).
-    if (deviceMirrorSync) {
-      try {
-        await deviceMirrorSync(id)
-      } catch {
-        // never fail a read over the sync hook
-      }
-    }
-    const reqUrl = req.url ?? ""
-    const qs = new URLSearchParams(
-      reqUrl.includes("?") ? reqUrl.slice(reqUrl.indexOf("?") + 1) : "",
-    )
-    const fmt = qs.get("format") === "json" ? "json" as const : "markdown" as const
-    // `?harness=` is canonical, `?adapter=` its deprecated alias.
-    const adapterOverride = qs.get("harness") || qs.get("adapter") || undefined
-    const cwdOverride = qs.get("cwd") ?? undefined
-    const sourceParam = qs.get("source")
-    const source =
-      sourceParam === "native" || sourceParam === "daemon" ? sourceParam : undefined
-    const result = await exportAgentSession({
-      sessionId: rawIdOrName,
-      registry,
-      format: fmt,
-      ...(adapterOverride ? { adapter: adapterOverride } : {}),
-      ...(cwdOverride ? { cwd: cwdOverride } : {}),
-      ...(source ? { source } : {}),
-    })
-    if (result.content.startsWith("Error:")) {
-      const isNotFound =
-        result.content.includes("not found in registry") ||
-        result.content.includes("not found") ||
-        result.content.includes("not found")
-      json(isNotFound ? 404 : 422, {
-        error: "export_failed",
-        message: result.content,
-        sessionId: rawIdOrName,
-        adapter: result.adapter,
-      })
-    } else {
-      json(200, result)
-    }
+    await handleSessionExport(req, res, registry, rawIdOrName, id, deviceMirrorSync)
     return true
   }
 
