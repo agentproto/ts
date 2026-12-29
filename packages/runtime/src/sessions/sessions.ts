@@ -1808,9 +1808,8 @@ export function createSessionsRegistry(opts?: {
   // absent from `rows` now — must NOT be resurrected). See
   // `mergeBucketRows`'s docblock in `workspace-buckets.ts`.
   const heldIdsByBucket = new Map<string, Set<string>>()
-  // Boot-time bookkeeping for sandbox sessions the previous daemon process
-  // detached (or died holding) — see `restoreHistoryRows` and the
-  // `finishSandboxReattach` registry method.
+  // Boot bookkeeping for sandbox sessions detached or held when the previous
+  // daemon exited. See `restoreHistoryRows` and `finishSandboxReattach`.
   const reattachBoot = { detachedAtBoot: 0, reattached: 0, gone: 0, failed: 0, unserved: 0 }
   const { history, forgetHistory, restoreSnapshot, readHistory, readLegacyHistory, hasSessionForHistory, restoreHistory } =
     createColdHistory({ persist, transcriptBaseDir, sessions, sourceBucketOf, restore: (rows, slug) =>
