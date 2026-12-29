@@ -64,8 +64,27 @@ describe("runCreateApp", () => {
     expect(stdout.text()).toContain("scaffolded")
     expect(stdout.text()).toContain(target)
     expect(stdout.text()).toContain("agentproto app dev .")
-    expect(stdout.text()).toContain("pnpm install")
     expect(stdout.text()).toContain("npm i -g @agentproto/cli")
+  })
+
+  it("shows pnpm when it is installed and plain npm when it is not", async () => {
+    const root = await mktmp()
+    const bin = join(root, "bin")
+    await mkdir(bin)
+    await writeFile(join(bin, process.platform === "win32" ? "pnpm.cmd" : "pnpm"), "")
+
+    vi.stubEnv("PATH", bin)
+    const withPnpm = captureStdout()
+    expect(await runCreateApp([join(root, "a")])).toBe(0)
+    expect(withPnpm.text()).toMatch(/^ {2}pnpm install$/m)
+    vi.restoreAllMocks()
+
+    vi.stubEnv("PATH", join(root, "empty"))
+    const without = captureStdout()
+    expect(await runCreateApp([join(root, "b")])).toBe(0)
+    expect(without.text()).toMatch(/^ {2}npm install --prefix ui$/m)
+    expect(without.text()).not.toContain("pnpm install")
+    vi.unstubAllEnvs()
   })
 
   it("--template trame prints steps that match its files (no pnpm install)", async () => {

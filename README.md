@@ -146,6 +146,29 @@ agentproto policy ack <policyId> --approve    # or --reject
 See [docs/cli/guides/gates.md](./docs/cli/guides/gates.md) for gates in depth
 and [agentproto.sh](https://agentproto.sh) for the pitch.
 
+### A small app answered by Codex, on a ChatGPT subscription
+
+No API key and no Claude. You need Node.js 22.19 or newer and a ChatGPT plan
+that includes Codex:
+
+```bash
+npm i -g @agentproto/cli
+agentproto install codex      # installs `codex` and its ACP bridge, or fails and prints the npm command to run
+codex login                   # sign in with ChatGPT
+agentproto serve              # the daemon; leave it running, then use a second terminal
+
+npx create-agentproto-app my-app && cd my-app
+npm install --prefix ui       # or `pnpm install` when you have pnpm
+agentproto app dev .          # open the printed address, click "Ask the agent"
+```
+
+The generated agent says `model: auto`, so it runs on whichever coding agent
+is installed and signed in on the machine (Codex here, billed to the
+subscription; nothing is read from your shell's API keys). `agentproto doctor`
+tells you what is missing. A daemon is found by its port (`daemon.port`, else
+18790), not by `HOME`: use `AGENTPROTO_HOME` plus another port for a second,
+separate daemon.
+
 ## What's live vs. roadmap
 
 This repo ships two very different things under one name:

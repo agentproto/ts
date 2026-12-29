@@ -148,6 +148,8 @@ describe("scaffoldApp", () => {
     expect(outcome.result.id).toBe("@acme/widgets")
     expect(outcome.result.name).toBe("Widgets Console")
 
+    const mocks = await readFile(join(target, "ui", "src", "standalone-tools.ts"), "utf8")
+    for (const tool of ["app_run", "agent_output", "app_status"]) expect(mocks).toContain(`${tool}:`)
     const appMd = await readFile(join(target, ".agentproto", "APP.md"), "utf8")
     expect(appMd).toContain("id: '@acme/widgets'")
     expect(appMd).toContain("name: Widgets Console")
@@ -391,5 +393,49 @@ describe("scaffoldApp with --template book", () => {
     expect(data.name).toBe("install-agentproto-app")
     expect(typeof data.description).toBe("string")
     expect(content).toContain("agentproto app install .")
+  })
+})
+
+describe("the scaffolded app on a machine with only a ChatGPT or Claude login", () => {
+  it.each(["react-ts", "vanilla", "book", "trame"] as const)("%s leaves the harness and model to the machine", async (template) => {
+    const { readdir } = await import("node:fs/promises")
+    const root = await mktmp()
+    const target = join(root, "app")
+    expect((await scaffoldApp({ targetDir: target, template })).ok).toBe(true)
+    const agentsDir = join(target, ".agentproto", "agents")
+    for (const agent of await readdir(agentsDir)) {
+      const md = await readFile(join(agentsDir, agent, "AGENT.md"), "utf8")
+      expect(md).toMatch(/^model: auto$/m)
+      expect(md).not.toMatch(/claude/i)
+    }
+  })
+
+  it("react-ts ships a button that starts the agent and shows its reply", async () => {
+    const root = await mktmp()
+    const target = join(root, "app")
+    expect((await scaffoldApp({ targetDir: target, id: "my-app" })).ok).toBe(true)
+    const dashboard = await readFile(join(target, "ui", "src", "routes", "dashboard.tsx"), "utf8")
+    expect(dashboard).toContain('useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")')
+    expect(dashboard).toContain('run.mutate({ appId: "my-app", prompt })')
+    expect(dashboard).toContain('"agent_output"')
+    // Polling stops once the run is over, after one last read of the reply.
+    expect(dashboard).toContain("enabled: started?.appRunId !== undefined && !finished")
+    expect(dashboard).toContain("refetchInterval: finished ? undefined : 2000")
+    expect(dashboard).toContain("void refetchReply()")
+    // app_status takes an appRunId (never an appId); the app id goes to app_run only.
+    expect(dashboard).toContain('"app_status",\n    { appRunId: started?.appRunId }')
+    expect(dashboard).not.toMatch(/app_status", \{ appId/)
+    const appMd = await readFile(join(target, ".agentproto", "APP.md"), "utf8")
+    expect(appMd).toMatch(/- app_run\n/)
+    expect(appMd).toMatch(/- agent_output\n/)
+  })
+
+  it("react-ts lets pnpm run esbuild's install script", async () => {
+    const root = await mktmp()
+    const target = join(root, "app")
+    expect((await scaffoldApp({ targetDir: target })).ok).toBe(true)
+    const ws = await readFile(join(target, "pnpm-workspace.yaml"), "utf8")
+    expect(ws).toContain("onlyBuiltDependencies:\n  - esbuild")
+    expect(ws).toContain("allowBuilds:\n  esbuild: true")
   })
 })

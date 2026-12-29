@@ -1,27 +1,78 @@
-import { useMcpConnection, useMcpTool } from "@agentproto/sdk/client/react"
+import { useEffect, useState } from "react"
+import { useMcpConnection, useMcpTool, useMcpToolMutation } from "@agentproto/sdk/client/react"
 
-interface AppStatus {
-  running: boolean
-  appId: string
+interface AppRunResult {
+  appRunId: string
+  sessions?: { sessionId: string }[]
+  errors?: unknown
+}
+
+interface RunStatus {
+  sessions?: { activity?: { state?: string } }[]
+}
+
+interface AgentOutput {
+  lines?: string[]
 }
 
 export function DashboardRoute() {
   const connection = useMcpConnection()
-  const status = useMcpTool<AppStatus>("app_status")
+  const [prompt, setPrompt] = useState("Say hello in one short sentence.")
+
+  // The agent is whichever coding agent is installed and signed in on this
+  // machine (see `model: auto` in its AGENT.md): no model or key to set here.
+  const run = useMcpToolMutation<AppRunResult, Record<string, unknown>>("app_run")
+  const started = run.data
+  const sessionId = started?.sessions?.[0]?.sessionId
+  // `app_status` says when the work is over; both polls stop then, after one
+  // last read of the reply (the two polls are not in step).
+  const [finished, setFinished] = useState(false)
+  const runStatus = useMcpTool<RunStatus>(
+    "app_status",
+    { appRunId: started?.appRunId },
+    { enabled: started?.appRunId !== undefined && !finished, refetchInterval: finished ? undefined : 2000 },
+  )
+  const state = runStatus.data?.sessions?.[0]?.activity?.state
+  const reply = useMcpTool<AgentOutput>(
+    "agent_output",
+    { sessionId, lastN: 200, clean: true },
+    { enabled: sessionId !== undefined, refetchInterval: finished ? undefined : 2000 },
+  )
+  const refetchReply = reply.refetch
+  useEffect(() => {
+    if (state === "succeeded" || state === "error") {
+      setFinished(true)
+      void refetchReply()
+    }
+  }, [state, refetchReply])
+  // A new run starts a new wait.
+  useEffect(() => {
+    if (started?.appRunId !== undefined) setFinished(false)
+  }, [started?.appRunId])
+  const lines = reply.data?.lines ?? []
 
   return (
     <section>
       <h1>__APP_NAME__</h1>
       <p>Connection mode: {connection?.mode ?? "connecting…"}</p>
-      {status.isPending && <p>Loading status…</p>}
-      {status.isError && <p role="alert">{status.error.message}</p>}
-      {status.data && (
-        <dl>
-          <dt>Running</dt>
-          <dd>{String(status.data.running)}</dd>
-          <dt>App id</dt>
-          <dd>{status.data.appId}</dd>
-        </dl>
+      <h2>Ask the agent</h2>
+      <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={3} aria-label="Prompt" />
+      <p>
+        <button
+          type="button"
+          disabled={run.isPending || prompt.trim() === ""}
+          onClick={() => run.mutate({ appId: "__APP_ID__", prompt })}
+        >
+          {run.isPending ? "Starting…" : "Ask the agent"}
+        </button>
+      </p>
+      {run.isError && <p role="alert">{run.error.message}</p>}
+      {started?.errors !== undefined && <pre role="alert">{JSON.stringify(started.errors, null, 2)}</pre>}
+      {sessionId !== undefined && (
+        <>
+          <h3>Reply</h3>
+          <pre>{lines.length > 0 ? lines.join("\n") : "Waiting for the agent…"}</pre>
+        </>
       )}
     </section>
   )

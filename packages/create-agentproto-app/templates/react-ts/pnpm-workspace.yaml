@@ -1,1 +1,8 @@
 packages: ["ui"]
+# Let esbuild (used by Vite) run its install script: recent pnpm releases block
+# dependency scripts by default and end `pnpm install` with an error otherwise.
+# `onlyBuiltDependencies` is the older spelling, `allowBuilds` the newer one.
+onlyBuiltDependencies:
+  - esbuild
+allowBuilds:
+  esbuild: true
