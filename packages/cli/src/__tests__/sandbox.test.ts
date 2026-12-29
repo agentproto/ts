@@ -349,7 +349,7 @@ describe("agentproto sandbox list", () => {
     capture.restore()
     expect(code).toBe(0)
     expect(probe).toHaveBeenCalledWith("bx_abc123")
-    expect(recordSandboxLivenessMock).toHaveBeenCalledWith("bx_abc123", false, undefined)
+    expect(recordSandboxLivenessMock).toHaveBeenCalledWith("bx_abc123", false, undefined, undefined)
     const payload = JSON.parse(capture.stdout.join(""))
     expect(payload.reconciled).toEqual({ checked: 1, alive: 0, gone: 1, unknown: 0, skipped: 0 })
   })
@@ -371,7 +371,7 @@ describe("agentproto sandbox list", () => {
     capture.restore()
     expect(code).toBe(0)
     expect(probe).toHaveBeenCalledWith("bx_abc123")
-    expect(recordSandboxLivenessMock).toHaveBeenCalledWith("bx_abc123", true, undefined)
+    expect(recordSandboxLivenessMock).toHaveBeenCalledWith("bx_abc123", true, undefined, undefined)
     expect(capture.stdout.join("")).toContain("yes")
   })
 
