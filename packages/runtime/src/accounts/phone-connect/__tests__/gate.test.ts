@@ -170,6 +170,17 @@ describe("phone-connect door", () => {
     expect(sp.procs).toHaveLength(0)
   })
 
+  it("a reopening right after a close that landed during the start gets a new door, not the old failure", async () => {
+    const { gate, prov, sp } = setup()
+    const first = gate.open().catch(e => e)
+    const closing = gate.close("cancelled")
+    const second = gate.open()
+    await closing
+    expect(await first).toBeInstanceOf(Error)
+    const o = await second
+    expect(await viaEdge(doorPort(sp, prov), new URL(o.publicUrl).host)).toBe(200)
+  })
+
   it("close resolves only once the port is down", async () => {
     const { gate, prov, sp } = setup()
     const o = await gate.open()

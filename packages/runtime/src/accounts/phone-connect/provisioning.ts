@@ -66,7 +66,7 @@ export class ProvisioningAuthorizationError extends Error {
 /** The global fetch, without a cast. */
 const DEFAULT_TIMEOUT_MS = 15_000
 
-const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init)
+export const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init)
 
 function base(url: string): string {
   const u = new URL(url)

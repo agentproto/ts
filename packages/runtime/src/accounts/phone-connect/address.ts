@@ -35,7 +35,8 @@ import type { CloudflareProvisionedDeps } from "../../remote-providers/cloudflar
 import type { TunnelHealth, TunnelIdentity } from "../../remote-providers/types.js"
 import { TunnelStartAbortedError } from "../../remote-providers/types.js"
 import type { TunnelProvider } from "../../remote-providers/registry.js"
-import type { ProvisioningAuthorization } from "./provisioning.js"
+import { defaultFetch, type ProvisioningAuthorization } from "./provisioning.js"
+import type { FetchLike } from "../../remote-providers/cloudflare-api.js"
 
 /** The key of the dedicated tunnel. The service namespaces it by installation. */
 export const GATE_TUNNEL_KEY = "phone-connect"
@@ -92,6 +93,8 @@ export interface GateAddressOptions {
   readonly releaseRetryMs?: number
   /** One attempt to delete the reservation gives up after this long. Default 20 s. */
   readonly releaseTimeoutMs?: number
+  /** Each call of the provider to the service gives up after this long. Default 30 s. */
+  readonly requestTimeoutMs?: number
   /** Called first thing when the door closes (the listener closes with it). */
   readonly onClosing?: (reason: CloseReason) => void
   /** Called with a reason code only: no URL, no token, no host. */
@@ -158,6 +161,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
   const wakeGapMs = opts.wakeGapMs ?? 30_000
   const retryMs = opts.releaseRetryMs ?? 15_000
   const releaseTimeoutMs = opts.releaseTimeoutMs ?? 20_000
+  const requestTimeoutMs = opts.requestTimeoutMs ?? 30_000
   const emit = (e: Parameters<NonNullable<GateAddressOptions["onEvent"]>>[0]): void => {
     try {
       opts.onEvent?.(e)
@@ -172,11 +176,12 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
   /** The start itself, before any error handling: what a close waits for once a reservation may exist. */
   let rawStart: Promise<OpenedAddress> | undefined
   /** A deletion of an earlier opening's reservation still being retried. It never outlives the next opening. */
-  let pendingRelease: { cancel: () => void; auth: ProvisioningAuthorization } | undefined
+  let pendingRelease: { cancel: () => void; auth: ProvisioningAuthorization; abort: () => void } | undefined
   let closing: Promise<void> | undefined
   let provider: TunnelProvider | undefined
   let auth: ProvisioningAuthorization | undefined
   let identity: TunnelIdentity | undefined
+  let controller: AbortController | undefined
   let opened: OpenedAddress | undefined
   let remote: GateAddressState["remote"]
   let cancels: Array<() => void> = []
@@ -189,25 +194,36 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     lossCancel = undefined
   }
 
-  const buildProvider = (token: string): TunnelProvider => {
+  /** The provider's calls to the service: each bounded in time, and all abortable together once the opening is over. */
+  const boundedFetch = (base: FetchLike, controller: AbortController): FetchLike => (url, init) =>
+    base(url, { ...init, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeoutMs)]) })
+
+  const buildProvider = (token: string, controller: AbortController): TunnelProvider => {
     const creds = { provisionerUrl: opts.provisionerUrl, apiKey: token }
-    const p = opts.buildProvider ? opts.buildProvider(creds) : cloudflareProvisionedTunnelProvider(creds, opts.providerDeps ?? {})
+    const base = opts.providerDeps?.fetch ?? defaultFetch
+    const p = opts.buildProvider
+      ? opts.buildProvider(creds)
+      : cloudflareProvisionedTunnelProvider(creds, { ...opts.providerDeps, fetch: boundedFetch(base, controller) })
     // Never anything but the provisioned tunnel: not quick, not a fallback.
     if (p.slug !== CLOUDFLARE_PROVISIONED_SLUG) throw new Error("phone-connect: the door only uses the cloudflare-provisioned tunnel")
     return p
   }
 
-  const cancelPendingRelease = (): void => {
+  /**
+   * Ends the retries of an earlier opening: aborts a deletion in flight and waits for its authorization to be revoked,
+   * so nothing of that opening can reach the service after the next opening's reservation.
+   */
+  const cancelPendingRelease = async (): Promise<void> => {
     const r = pendingRelease
     if (!r) return
     pendingRelease = undefined
     r.cancel()
-    // The next opening's PUT takes over the same dedicated tunnel; the old authorization stops here.
-    void Promise.resolve(opts.revoke?.(r.auth)).catch(() => {})
+    r.abort()
+    await Promise.resolve(opts.revoke?.(r.auth)).catch(() => {})
   }
 
   /** Deletes the reservation, retrying while the lease could still run. Resolves with where it ended. */
-  const release = async (p: TunnelProvider, id: TunnelIdentity, a: ProvisioningAuthorization, deadline: number): Promise<"released" | "pending" | "abandoned"> => {
+  const release = async (p: TunnelProvider, id: TunnelIdentity, a: ProvisioningAuthorization, deadline: number, abort: () => void): Promise<"released" | "pending" | "abandoned"> => {
     const attempt = (): Promise<boolean> =>
       new Promise<boolean>(resolve => {
         const stop = clock.after(releaseTimeoutMs, () => resolve(false))
@@ -224,7 +240,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     if (await attempt()) return finish("released", true)
     emit({ type: "release_pending" })
     // Keep trying in the background, until the next opening or the lease's end (the service expires it by itself then).
-    const me = { cancel: () => {}, auth: a }
+    const me = { cancel: () => {}, auth: a, abort }
     pendingRelease = me
     const alive = (): boolean => pendingRelease === me
     const again = (): void => {
@@ -265,16 +281,26 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
       /* the listener closing must not keep the tunnel open */
     }
     const inflight = rawStart
+    const ctl = controller
     if (p) {
       await p.stop().catch(() => {})
-      // A start still waiting on the service may create the reservation after the stop: let it settle first,
-      // so the deletion below is the last word.
-      if (inflight) await inflight.catch(() => {})
+      // A start still waiting on the service may create the reservation after the stop: let it settle first, so the
+      // deletion below is the last word. The wait is bounded; a start that outlasts it is swept by a second deletion.
+      if (inflight) {
+        let settled = false
+        const done = inflight.then(() => {}, () => {}).finally(() => (settled = true))
+        await new Promise<void>(resolve => {
+          const stop = clock.after(releaseTimeoutMs, resolve)
+          void done.then(() => (stop(), resolve()))
+        })
+        if (!settled && id) void done.then(() => p.destroy?.(id)).catch(() => {})
+      }
     }
     provider = undefined
+    controller = undefined
     identity = undefined
     auth = undefined
-    if (p && id && a) remote = await release(p, id, a, Math.max(deadline, clock.now()))
+    if (p && id && a) remote = await release(p, id, a, Math.max(deadline, clock.now()), () => ctl?.abort())
     else if (a) await Promise.resolve(opts.revoke?.(a)).catch(() => {})
     phase = "closed"
     emit({ type: "closed", reason })
@@ -292,6 +318,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
 
   const start = async (target: { host: string; port: number }, myOp: string): Promise<OpenedAddress> => {
     const current = (): boolean => operationId === myOp
+    await cancelPendingRelease()
     const a = await opts.authorize()
     if (!current()) {
       await Promise.resolve(opts.revoke?.(a)).catch(() => {})
@@ -306,7 +333,8 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     }
     auth = a
     identity = { key: GATE_TUNNEL_KEY, hostnames: [], root: opts.root, leaseSeconds: Math.floor(lease / 1000) }
-    provider = buildProvider(a.token)
+    controller = new AbortController()
+    provider = buildProvider(a.token, controller)
     const p = provider
     const result = await p
       .start({
@@ -332,6 +360,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     if (url.protocol !== "https:" || !hosts.every(h => hostOk(h, opts.root)) || !hostOk(url.hostname, opts.root)) {
       throw new Error("phone-connect: the service returned an address outside the door's domain")
     }
+    if (clock.now() >= deadline - 1_000) throw new Error("phone-connect: the address took longer than its lease to be made")
     const expiresAt = deadline
     opened = { operationId: myOp, publicUrl: `https://${url.hostname}`, host: url.hostname.toLowerCase(), expiresAt }
     phase = "open"
@@ -361,7 +390,6 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
       }
       phase = "opening"
       remote = undefined
-      cancelPendingRelease()
       const myOp = randomBytes(12).toString("base64url")
       operationId = myOp
       const raw = start(target, myOp)

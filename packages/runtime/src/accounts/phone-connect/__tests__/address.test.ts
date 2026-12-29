@@ -523,4 +523,107 @@ describe("gate address", () => {
       expect(a.state()).toMatchObject({ phase: "closed", remote: "pending" })
     })
   })
+
+  describe("second review", () => {
+    it("a start that never answers does not wedge the close, and is swept if it ever lands", async () => {
+      const w = world()
+      let land!: () => void
+      const late = new Promise<void>(r => (land = r))
+      const a = createGateAddress({
+        ...w.opts,
+        buildProvider: undefined,
+        providerDeps: {
+          // ignores its signal: the worst case
+          fetch: async (url, init) => {
+            if (init?.method === "PUT") await late
+            return w.prov.fetch(url, init)
+          },
+          spawner: w.sp.spawner,
+          healthIntervalMs: 0,
+          publicDns: false,
+        },
+      })
+      const failed = a.open(target).catch(e => e)
+      await flush()
+      let done = false
+      const closing = a.close("cancelled").then(() => (done = true))
+      await flush()
+      expect(done).toBe(false)
+      await w.clock.run(21_000)
+      await closing
+      expect(a.state().phase).toBe("closed")
+      land()
+      await failed
+      await flush()
+      await a.close("cancelled")
+      expect(w.prov.reservations.size).toBe(0)
+    })
+
+    it("the old authorization is revoked, and the old deletion aborted, before the next opening asks for anything", async () => {
+      const w = world()
+      const signals: AbortSignal[] = []
+      const a = createGateAddress({
+        ...w.opts,
+        buildProvider: undefined,
+        providerDeps: {
+          fetch: async (url, init) => {
+            if (init?.method === "DELETE" && url.includes("/v1/tunnels/")) {
+              signals.push(init.signal!)
+              return new Promise((_r, rej) => init.signal!.addEventListener("abort", () => rej(init.signal!.reason)))
+            }
+            return w.prov.fetch(url, init)
+          },
+          spawner: w.sp.spawner,
+          healthIntervalMs: 0,
+          publicDns: false,
+        },
+        releaseTimeoutMs: 5_000,
+      })
+      await a.open(target)
+      const closing = a.close("network_lost") // the first deletion hangs: it ends by its timeout
+      await flush()
+      await w.clock.run(6_000)
+      await closing
+      expect(a.state().remote).toBe("pending")
+      await w.clock.run(16_000) // a retry is now hanging
+      expect(signals.length).toBeGreaterThan(1)
+      const hanging = signals.at(-1)!
+      expect(hanging.aborted).toBe(false)
+      w.prov.requests.length = 0
+      const reopening = a.open(target)
+      await flush()
+      expect(hanging.aborted).toBe(true)
+      await reopening.catch(() => {})
+      const order = w.prov.requests.map(r => `${r.method} ${r.path}`)
+      expect(order.indexOf("DELETE /v1/authorizations/current")).toBeGreaterThanOrEqual(0)
+      expect(order.indexOf("DELETE /v1/authorizations/current")).toBeLessThan(order.indexOf("POST /v1/authorizations"))
+    })
+
+    it("refuses an address that took longer to make than its lease", async () => {
+      const w = world()
+      let unblock!: () => void
+      const gate = new Promise<void>(r => (unblock = r))
+      const a = createGateAddress({
+        ...w.opts,
+        authorize: async () => ({ ...(await w.opts.authorize()), expiresAt: w.clock.now() + 90_000 }),
+        buildProvider: creds =>
+          cloudflareProvisionedTunnelProvider(creds, {
+            fetch: async (url, init) => {
+              if (init?.method === "PUT") await gate
+              return w.prov.fetch(url, init)
+            },
+            spawner: w.sp.spawner,
+            healthIntervalMs: 0,
+            publicDns: false,
+          }),
+      })
+      const opening = a.open(target).catch(e => e)
+      await flush()
+      w.clock.t += 120_000
+      unblock()
+      expect(await opening).toBeInstanceOf(Error)
+      expect(a.state().phase).toBe("closed")
+      expect(w.prov.reservations.size).toBe(0)
+    })
+  })
 })

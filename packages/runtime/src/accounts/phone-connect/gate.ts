@@ -35,7 +35,7 @@ export interface PhoneConnectGate {
 
 export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConnectGate {
   let listener: GateListener | undefined
-  let opening: Promise<OpenedGate> | undefined
+  let opening: { promise: Promise<OpenedGate>; generation: number } | undefined
   let opened: OpenedGate | undefined
   /** Bumped by every close: an opening that began before it must not go on. */
   let generation = 0
@@ -58,10 +58,14 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
     },
   })
 
-  return {
-    open() {
+  const gate: PhoneConnectGate = {
+    open(): Promise<OpenedGate> {
       if (opened && address.isCurrent(opened.operationId)) return Promise.resolve(opened)
-      if (opening) return opening
+      if (opening) {
+        // An opening that began before a close is over: wait for it to unwind, then open anew.
+        if (opening.generation === generation) return opening.promise
+        return opening.promise.then(() => gate.open(), () => gate.open())
+      }
       const myGeneration = generation
       const run = (async (): Promise<OpenedGate> => {
         const request = prepareTestRequest(opts.page)
@@ -91,9 +95,9 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
           throw err
         }
       })().finally(() => {
-        opening = undefined
+        if (opening?.promise === run) opening = undefined
       })
-      opening = run
+      opening = { promise: run, generation: myGeneration }
       return run
     },
     async close(reason) {
@@ -103,8 +107,11 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
       listener = undefined
       opened = undefined
       closeListener(l)
+      // An opening still starting its port finishes by closing it; the door is closed once that is done.
+      await opening?.promise.catch(() => {})
       await Promise.all([...closings])
     },
     state: () => address.state(),
   }
+  return gate
 }
