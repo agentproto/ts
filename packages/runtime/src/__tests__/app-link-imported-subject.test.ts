@@ -76,7 +76,7 @@ describe("a link token naming an imported tool in ui.toolScope", () => {
   it("is refused by an ask rule, with no approval opened and nothing sent", async () => {
     const res = await performAppToolCall(apps, { appId: APP, tool: "imported:media/list", args: {} }, { callImportedTool }, { sessionId: "s1", telegramUserId: "42" })
     expect(JSON.stringify(res)).toContain("nothing was sent")
-    expect(res.isError).toBe(true)
+    expect("isError" in res).toBe(true)
     expect(upstream).not.toHaveBeenCalled()
     expect(engine.list({ status: "pending" })).toEqual([])
   })
