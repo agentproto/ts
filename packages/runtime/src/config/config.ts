@@ -25,10 +25,8 @@
  * here; credentials stay in credentials.json (mode 0600).
  */
 
-import { agentprotoHome } from "../agentproto-home.js"
 import { promises as fs } from "node:fs"
 import { hashConfigContent } from "./hash.js"
-import { dirname, join } from "node:path"
 import type { SpawnDefaultsConfig } from "./spawn-defaults.js"
 import { adapterDeprecation } from "../harness-alias.js"
 import type { ModelRolesConfig } from "../model-roles.js"
@@ -42,7 +40,8 @@ import { validateConfig } from "./config-schema.js"
 import type { DaemonServiceConfig } from "./daemon-service-keys.js"
 import type { UsageConfig } from "./usage-journal-config.js"
 
-export const CONFIG_VERSION = 1 as const
+import { CONFIG_FILE_PATH } from "./save-config.js"
+export { CONFIG_FILE_PATH, CONFIG_VERSION, saveConfig } from "./save-config.js"
 
 export interface DaemonConfig extends DaemonServiceConfig {
   /** Delivery supervision of push feeds (AIP-60 feeds): periodic check of the
@@ -1243,9 +1242,6 @@ export interface AgentprotoConfig {
   [unknown: string]: unknown
 }
 
-export const CONFIG_FILE_PATH = (): string =>
-  join(agentprotoHome(), "config.json")
-
 /**
  * Drop any `acpAgents` entries that aren't a shape we can turn into a
  * handle. The one hard requirement is a non-empty string `bin` (the
@@ -1382,31 +1378,6 @@ export async function loadConfig(path?: string): Promise<AgentprotoConfig> {
     }
     return {}
   }
-}
-
-/**
- * Write config.json atomically (tmp + rename) so a concurrent
- * `agentproto config edit` can't half-truncate the file. Writes
- * `next` AS-IS — callers are expected to pass the full desired
- * state (loaded the existing config, mutated, passed it back).
- *
- * Earlier versions deep-merged with the on-disk file, but that made
- * deletions impossible: `setConfigKey(cfg, "x", undefined)` would
- * remove the key from memory, then the deep-merge would silently
- * re-add it from disk. The current design trusts the caller's
- * snapshot and uses atomic rename for crash safety.
- */
-export async function saveConfig(
-  next: AgentprotoConfig,
-  path?: string,
-): Promise<void> {
-  const target = path ?? CONFIG_FILE_PATH()
-  const payload = { ...next, version: CONFIG_VERSION }
-  const dir = dirname(target)
-  await fs.mkdir(dir, { recursive: true })
-  const tmp = `${target}.tmp`
-  await fs.writeFile(tmp, JSON.stringify(payload, null, 2) + "\n", "utf8")
-  await fs.rename(tmp, target)
 }
 
 /** Split a dotted key into path segments. `models.<role>` is the one

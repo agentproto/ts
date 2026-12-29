@@ -9,7 +9,7 @@
  * resolution including the ambiguous case.
  */
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, statSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -54,6 +54,17 @@ const entry = (overrides: Partial<SandboxLedgerEntry>): SandboxLedgerEntry => ({
 })
 
 describe("sandbox ledger", () => {
+  it.skipIf(process.platform === "win32")("keeps the ledger private after upsert and removal", () => {
+    const path = newLedgerPath()
+    recordSandboxBoot({ sandboxId: "bx_1", provider: "box", state: "booted", path })
+    const firstMode = statSync(path).mode & 0o777
+
+    chmodSync(path, 0o644)
+    expect(removeSandboxLedgerEntry("bx_1", path)).toBe(true)
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+    expect(firstMode).toBe(0o600)
+  })
+
   it("round-trips an upsert and dedups by sandboxId", () => {
     const path = newLedgerPath()
     recordSandboxBoot({ sandboxId: "bx_1", provider: "box", state: "booted", path })

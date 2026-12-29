@@ -36,6 +36,7 @@ import type { AgentStreamEvent } from "../sessions/types.js"
 import { extractCommandArgs } from "../tools/tool-call-record.js"
 import { detectShellPrCreate, detectShellWorkflowDispatch } from "../git/provenance.js"
 import { pickUsageDetail, type GenerationUsage, type SessionUsage } from "../accounts/usage.js"
+import { ensurePrivateFileModeSync } from "../durable-file.js"
 import { appendUsageJournal } from "../accounts/usage-journal.js"
 import type { SessionDescriptor } from "../sessions/descriptor.js"
 import type { McpAppToolCallRecord } from "../mcp/apps-host.js"
@@ -430,7 +431,14 @@ export function createTranscriptWriter(opts?: {
     // Resume the seq counter from what's already durable so a restart
     // mid-session keeps events.jsonl monotonic in append mode.
     const resumeSeq = highestSeqOnDisk(eventsPath)
-    const stream = createWriteStream(eventsPath, { flags: "a" })
+    const stream = createWriteStream(eventsPath, { flags: "a", mode: 0o600 })
+    stream.once("open", fd => {
+      try {
+        ensurePrivateFileModeSync(fd)
+      } catch (err) {
+        stream.destroy(err as Error)
+      }
+    })
     stream.on("error", err => {
       console.warn(`[transcript-writer] session ${sessionId}: ${err.message}`)
     })

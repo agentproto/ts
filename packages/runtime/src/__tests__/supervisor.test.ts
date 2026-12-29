@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { mkdtemp, writeFile, mkdir, rm, readFile } from "node:fs/promises"
+import { chmod, stat, mkdtemp, writeFile, mkdir, rm, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { createCompletionPolicySupervisor, runShellGate } from "../orchestration/supervisor.js"
@@ -1293,7 +1293,11 @@ describe("WP3 — persistence", () => {
     await rm(join(persistPath, ".."), { recursive: true, force: true })
   })
 
-  it("(a) policy is written to disk after attach + shutdown", async () => {
+  it.each(["fresh", "existing"])("(a) policy is written to disk after attach + shutdown (%s)", async (fileState) => {
+    if (fileState === "existing") {
+      await writeFile(persistPath, JSON.stringify({ policies: [] }))
+      await chmod(persistPath, 0o644)
+    }
     const bus = createSessionEventBus()
     const supervisor = createCompletionPolicySupervisor({
       registry: makeRegistryWithStatus(workspace),
@@ -1304,6 +1308,7 @@ describe("WP3 — persistence", () => {
 
     const state = supervisor.attach({ sessionId: "sess_test", then: "emit" })
     supervisor.shutdown()
+    if (process.platform !== "win32") expect((await stat(persistPath)).mode & 0o777).toBe(0o600)
 
     const raw = await readFile(persistPath, "utf8")
     const snap = JSON.parse(raw)

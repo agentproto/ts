@@ -14,9 +14,10 @@
  * spawn or a turn.
  */
 
+import { writeFileDurableSync } from "./durable-file.js"
 import { agentprotoHome } from "./agentproto-home.js"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import type { SandboxEgressCooldown, SandboxEgressHealthView } from "@agentproto/sandbox"
 
 /** The failure classes that burn an address for a model. */
@@ -97,8 +98,6 @@ const isRecord = (value: unknown): value is EgressCooldownRecord => {
   )
 }
 
-let tmpSeq = 0
-
 function readRecords(path: string): EgressCooldownRecord[] {
   try {
     const parsed: { cooldowns?: unknown } = JSON.parse(readFileSync(path, "utf8"))
@@ -110,10 +109,7 @@ function readRecords(path: string): EgressCooldownRecord[] {
 
 function writeRecords(path: string, records: readonly EgressCooldownRecord[]): void {
   try {
-    mkdirSync(dirname(path), { recursive: true })
-    const tmp = `${path}.tmp.${process.pid}.${++tmpSeq}`
-    writeFileSync(tmp, JSON.stringify({ savedAt: new Date().toISOString(), cooldowns: records }, null, 2) + "\n", "utf8")
-    renameSync(tmp, path)
+    writeFileDurableSync(path, JSON.stringify({ savedAt: new Date().toISOString(), cooldowns: records }, null, 2) + "\n")
   } catch {
     // Best-effort, see the module doc.
   }

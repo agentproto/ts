@@ -110,14 +110,9 @@
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { randomUUID } from "node:crypto"
-import { basename, dirname } from "node:path"
-import { resolve } from "node:path"
-import {
-  mkdirSync,
-  writeFileSync,
-  readFileSync,
-  promises as fsp,
-} from "node:fs"
+import { basename, resolve } from "node:path"
+import { readFileSync } from "node:fs"
+import { writeFileDurable, writeFileDurableSync } from "../durable-file.js"
 import { adapterConfigDirFor, isResumable, mintSessionId, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, type SessionsRegistry } from "../sessions/contract.js"
 import { removedHarnessMessage } from "../harness-slug-hint.js"
 import { withSessionCommandGuardEnv } from "../command-guard-shim.js"
@@ -633,6 +628,7 @@ export function createCompletionPolicySupervisor(opts: {
   const runs = new Map<string, RunEntry>()
   let persistTimer: ReturnType<typeof setTimeout> | null = null
   let shutdownDone = false
+  let persistGeneration = 0
 
   // ── settlement listeners (for /policies/:id/wait long-poll) ──────
 
@@ -669,17 +665,15 @@ export function createCompletionPolicySupervisor(opts: {
   })
 
   const schedulePersist = (): void => {
-    if (!persist) return
+    if (!persist || shutdownDone) return
     if (persistTimer) clearTimeout(persistTimer)
+    const generation = ++persistGeneration
     persistTimer = setTimeout(() => {
       void (async () => {
         try {
-          const snap = buildSnapshot()
-          await fsp.mkdir(dirname(persistPath), { recursive: true })
-          await fsp.writeFile(
-            persistPath,
-            JSON.stringify(snap, null, 2) + "\n",
-          )
+          await writeFileDurable(persistPath, JSON.stringify(buildSnapshot(), null, 2) + "\n", {
+            commitIf: () => !shutdownDone && generation === persistGeneration,
+          })
         } catch (err) {
           console.warn(
             `[supervisor] persist failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -1735,9 +1729,7 @@ export function createCompletionPolicySupervisor(opts: {
       }
       if (!persist) return
       try {
-        const snap = buildSnapshot()
-        mkdirSync(dirname(persistPath), { recursive: true })
-        writeFileSync(persistPath, JSON.stringify(snap, null, 2) + "\n")
+        writeFileDurableSync(persistPath, JSON.stringify(buildSnapshot(), null, 2) + "\n")
       } catch {
         // best-effort
       }

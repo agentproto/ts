@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, statSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir, homedir } from "node:os"
 import { join } from "node:path"
 import {
@@ -559,6 +559,21 @@ describe("createTranscriptWriter", () => {
   it("close() is a safe no-op for a session that never wrote anything", async () => {
     const writer = createTranscriptWriter({ baseDir: tmp })
     await expect(writer.close("sess_never")).resolves.toBeUndefined()
+  })
+
+  it.skipIf(process.platform === "win32")("keeps new and existing event logs private on append", async () => {
+    const path = sessionEventsPath("sess_private", tmp)
+    const writer = createTranscriptWriter({ baseDir: tmp })
+    writer.recordPrompt("sess_private", "first")
+    await writer.close("sess_private")
+    const firstMode = statSync(path).mode & 0o777
+
+    chmodSync(path, 0o644)
+    writer.recordPrompt("sess_private", "second")
+    await writer.close("sess_private")
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+    expect(firstMode).toBe(0o600)
+    expect(readLines("sess_private").map(line => line.seq)).toEqual([1, 2])
   })
 
   it("closeAll() flushes and closes every open session", async () => {

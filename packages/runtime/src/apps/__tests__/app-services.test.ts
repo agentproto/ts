@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { chmodSync, statSync, writeFileSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -156,9 +157,14 @@ describe("createAppServiceStore", () => {
     startedAt: "2026-01-01T00:00:00.000Z",
   })
 
-  it("persists owners and reloads them from disk", () => {
+  it.each(["fresh", "existing"])("persists private owners and reloads them from disk (%s)", (fileState) => {
     const path = join(base, "app-services.json")
+    if (fileState === "existing") {
+      writeFileSync(path, "{}")
+      chmodSync(path, 0o644)
+    }
     createAppServiceStore({ persistPath: path }).upsert(owner("@a/app", "web", 111))
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600)
     const reloaded = createAppServiceStore({ persistPath: path })
     expect(reloaded.listForApp("@a/app")).toEqual([owner("@a/app", "web", 111)])
   })

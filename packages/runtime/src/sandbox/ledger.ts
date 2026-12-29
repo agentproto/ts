@@ -33,8 +33,9 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { readFileSync } from "node:fs"
+import { writeFileDurableSync } from "../durable-file.js"
+import { resolve } from "node:path"
 
 /** Lifecycle states a ledger row can carry. `"gone"` is stamped when the
  *  PROVIDER answers the box no longer exists (liveness probe 404 / a
@@ -108,12 +109,6 @@ export interface SandboxLedgerSnapshot {
 export const sandboxLedgerPath = (): string =>
   process.env.AGENTPROTO_SANDBOX_LEDGER ??
   resolve(agentprotoHome(), "sandboxes.json")
-
-/** Monotonic per-process tmp suffix — same rationale as
- *  `workspace-buckets.ts`'s `tmpSeq` (pid alone is NOT unique within one
- *  process; two interleaved writers sharing a tmp path promote a truncated
- *  file). */
-let tmpSeq = 0
 
 const serialize = (snapshot: SandboxLedgerSnapshot): string =>
   JSON.stringify(snapshot, null, 2) + "\n"
@@ -191,17 +186,13 @@ export function sandboxLedgerLookup(path?: string): SandboxLedgerLookup {
 export function upsertSandboxLedger(entry: SandboxLedgerEntry, path?: string): void {
   try {
     const target = path ?? sandboxLedgerPath()
-    const dir = join(target, "..")
-    mkdirSync(dir, { recursive: true })
     const existing = readSandboxLedger(target)
     const merged = [entry, ...existing.filter(e => e.sandboxId !== entry.sandboxId)]
     const snapshot: SandboxLedgerSnapshot = {
       savedAt: new Date().toISOString(),
       sandboxes: merged,
     }
-    const tmp = `${target}.tmp.${process.pid}.${++tmpSeq}`
-    writeFileSync(tmp, serialize(snapshot), "utf8")
-    renameSync(tmp, target)
+    writeFileDurableSync(target, serialize(snapshot))
   } catch {
     // Best-effort, always — see module doc.
   }
@@ -218,9 +209,7 @@ export function removeSandboxLedgerEntry(sandboxId: string, path?: string): bool
       savedAt: new Date().toISOString(),
       sandboxes: existing.filter(e => e.sandboxId !== sandboxId),
     }
-    const tmp = `${target}.tmp.${process.pid}.${++tmpSeq}`
-    writeFileSync(tmp, serialize(snapshot), "utf8")
-    renameSync(tmp, target)
+    writeFileDurableSync(target, serialize(snapshot))
     return true
   } catch {
     return false

@@ -14,7 +14,7 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { agentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"
+import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
@@ -2481,7 +2481,7 @@ export async function createGateway(
   // Every session this gateway starts goes through its adapter resolver: the native lines are applied there, once.
   const appDoors = createAppDoors(); const opts = appDoors.options(withNativeLinesOptions(givenOpts))
   dropDesktopCommandGuardEnv() // first: nothing may read or inherit a desktop shell's guard env
-  const startedAt = Date.now()
+  const startedAt = Date.now(); if (opts.persist ?? true) ensureDefaultAgentprotoHome()
   // Activate the built-in custom routes (the local `llm-endpoint` proxy) before
   // anything resolves a model ref or builds the catalog: `resolveLlmModelRoute` reads the custom-route map
   // at call time, so a curated `@llm-endpoint` row needs this first (`builtin-routes.ts`). Idempotent.

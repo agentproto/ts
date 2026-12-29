@@ -46,6 +46,7 @@
  * cost a turn.
  */
 
+import { openPrivateAppendSync, writeFileDurableSync } from "../durable-file.js"
 import { accessSync, closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
@@ -181,8 +182,7 @@ const JOURNAL_COMPLETE_FILE = ".complete-through"
  *  cannot be marked simply keeps serving the rollup from transcripts. */
 export function markUsageJournalComplete(at: string = new Date().toISOString()): void {
   try {
-    mkdirSync(usageJournalDir(), { recursive: true })
-    writeFileSync(join(usageJournalDir(), JOURNAL_COMPLETE_FILE), `${at}\n`, "utf8")
+    writeFileDurableSync(join(usageJournalDir(), JOURNAL_COMPLETE_FILE), `${at}\n`)
   } catch {
     // Not marking is safe: readers keep falling back to transcripts.
   }
@@ -279,7 +279,7 @@ export function usageJournalId(): string {
   const created = `jrn_${randomUUID()}`
   mkdirSync(usageJournalDir(), { recursive: true })
   try {
-    writeFileSync(path, created + "\n", { flag: "wx" })
+    writeFileSync(path, created + "\n", { flag: "wx", mode: 0o600 })
     cachedJournalId = created
     return created
   } catch (error) {
@@ -291,7 +291,7 @@ export function usageJournalId(): string {
     }
     // The file exists but carries no id — replace it. Not `wx`: it is there.
     if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      writeFileSync(path, created + "\n")
+      writeFileDurableSync(path, created + "\n")
       cachedJournalId = created
       return created
     }
@@ -530,7 +530,7 @@ export function appendUsageJournal(input: {
     const filePath = usageJournalPath(journalDayTimestamp(input))
     const existed = existsSync(filePath)
     const line = Buffer.from(JSON.stringify(record) + "\n", "utf8")
-    const fd = openSync(filePath, "a")
+    const fd = openPrivateAppendSync(filePath)
     try {
       // `writeSync` may return a short count; loop until the whole line is in.
       let offset = 0
@@ -614,7 +614,7 @@ export function appendBatchUsageJournal(input: BatchUsageJournalInput): void {
     const filePath = usageJournalPath(input.ts)
     const existed = existsSync(filePath)
     const line = Buffer.from(JSON.stringify(record) + "\n", "utf8")
-    const fd = openSync(filePath, "a")
+    const fd = openPrivateAppendSync(filePath)
     try {
       let offset = 0
       while (offset < line.length) {

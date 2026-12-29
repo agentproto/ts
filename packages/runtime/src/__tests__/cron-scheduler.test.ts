@@ -12,7 +12,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest"
 import { join } from "node:path"
-import { mkdtempSync, rmSync, readFileSync } from "node:fs"
+import { chmodSync, statSync, mkdtempSync, rmSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import {
   createCronScheduler,
@@ -397,7 +397,7 @@ describe("CronScheduler", () => {
     }
   })
 
-  it("persistence round-trip — jobs survive save→reload", async () => {
+  it.each(["fresh", "existing"])("persistence round-trip — jobs survive save→reload (%s)", async (fileState) => {
     const workspace = makeTmpWorkspace()
     tmpDirs.push(workspace)
     const { mkdirSync, writeFileSync } = await import("node:fs")
@@ -407,6 +407,10 @@ describe("CronScheduler", () => {
       JSON.stringify({ version: 1, commands: ["echo"] }),
     )
     const persistPath = join(workspace, "cron-jobs.json")
+    if (fileState === "existing") {
+      writeFileSync(persistPath, "[]")
+      chmodSync(persistPath, 0o644)
+    }
     const { sessionEvents: ev1, registry: r1 } = makeDeps(workspace)
     const s1 = createCronScheduler({
       sessionEvents: ev1, registry: r1, workspace, persistPath, persist: true,
@@ -420,6 +424,7 @@ describe("CronScheduler", () => {
     })
     await s1.run(job.id) // populate lastResult
     s1.shutdown()
+    if (process.platform !== "win32") expect((statSync(persistPath)).mode & 0o777).toBe(0o600)
 
     // Confirm file was written
     const raw = JSON.parse(readFileSync(persistPath, "utf8")) as unknown[]
