@@ -103,6 +103,10 @@ export const DEFAULT_PAUSED_RETENTION_MS = 7 * 24 * 60 * 60_000
 export const MIN_PAUSED_RETENTION_MS = 60 * 60_000
 export const MAX_PAUSED_RETENTION_MS = 100 * 365 * 24 * 60 * 60_000
 const DEFAULT_WORKSPACE = "/home/user"
+/** Fixed box user home so the daemon auth token never sits inside a git workspace. */
+const BOX_HOME = "/home/user"
+const DAEMON_AUTH_TOKEN_PATH = `${BOX_HOME}/.agentproto/daemon-auth-token`
+const DAEMON_CONFIG_PATH = `${BOX_HOME}/.agentproto/config.json`
 const HEALTH_PROBE_TIMEOUT_MS = 3_000
 const DAEMON_READY_TIMEOUT_MS = 30_000
 const POLL_INTERVAL_MS = 500
@@ -760,32 +764,75 @@ async function resolveBuildEnv(
   return env
 }
 
-const DAEMON_AUTH_TOKEN_FILE = ".agentproto/daemon-auth-token"
+type DaemonTokenRead =
+  | { status: "found"; token: string }
+  | { status: "missing" }
+  | { status: "error"; message: string }
 
-async function readDaemonAuthToken(sandbox: Sandbox, workspace: string): Promise<string | undefined> {
+async function readDaemonAuthToken(sandbox: Sandbox): Promise<DaemonTokenRead> {
   try {
     const files = (sandbox as { files?: { read?: (path: string, opts?: { format: "text" }) => Promise<string> } }).files
-    if (!files?.read) return undefined
-    const raw = await files.read(`${workspace}/${DAEMON_AUTH_TOKEN_FILE}`, { format: "text" })
-    return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined
-  } catch {
-    return undefined
+    if (!files?.read) return { status: "error", message: "files.read unavailable" }
+    const raw = await files.read(DAEMON_AUTH_TOKEN_PATH, { format: "text" })
+    return typeof raw === "string" && raw.trim() !== ""
+      ? { status: "found", token: raw.trim() }
+      : { status: "missing" }
+  } catch (err) {
+    const name = err instanceof Error ? err.name : ""
+    const status = typeof err === "object" && err !== null && "statusCode" in err
+      ? (err as { statusCode?: unknown }).statusCode
+      : undefined
+    if (name === "FileNotFoundError" || name === "NotFoundError" || status === 404) {
+      return { status: "missing" }
+    }
+    return { status: "error", message: err instanceof Error ? err.message : String(err) }
   }
 }
 
 async function writeDaemonAuthToken(
   sandbox: Sandbox,
-  workspace: string,
   token: string,
   env: Record<string, string>,
 ): Promise<void> {
-  const path = `${workspace}/${DAEMON_AUTH_TOKEN_FILE}`
   const result = await sandbox.commands.run(
-    `umask 077; mkdir -p ${workspace}/.agentproto; printf '%s' "$AGENTPROTO_DAEMON_AUTH_TOKEN" > ${path}`,
-    { envs: { ...env, AGENTPROTO_DAEMON_AUTH_TOKEN: token } },
+    `umask 077; node -e 'const fs=require("fs"),path=require("path");const p=process.env.AGENTPROTO_DAEMON_CONFIG;let j={};try{j=JSON.parse(fs.readFileSync(p,"utf8"))}catch{};j.daemon=Object.assign({},j.daemon,{authToken:process.env.AGENTPROTO_DAEMON_AUTH_TOKEN});fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});fs.writeFileSync(p,JSON.stringify(j,null,2),{mode:0o600});fs.writeFileSync(process.env.AGENTPROTO_DAEMON_TOKEN_FILE,process.env.AGENTPROTO_DAEMON_AUTH_TOKEN,{mode:0o600})'`,
+    {
+      envs: {
+        ...env,
+        AGENTPROTO_DAEMON_AUTH_TOKEN: token,
+        AGENTPROTO_DAEMON_CONFIG: DAEMON_CONFIG_PATH,
+        AGENTPROTO_DAEMON_TOKEN_FILE: DAEMON_AUTH_TOKEN_PATH,
+      },
+    },
   )
   if (result && typeof result === "object" && "exitCode" in result && result.exitCode !== 0) {
     throw new Error(`@agentproto/sandbox-e2b: could not write the daemon auth token file (exit ${String(result.exitCode)})`)
+  }
+}
+
+async function verifyDaemonAuth(
+  host: string,
+  token: string,
+  timeoutMs: number,
+): Promise<"ok" | "ungated" | "wrong-token" | "unknown"> {
+  try {
+    const noAuth = await fetch(`https://${host}/sessions`, {
+      method: "GET",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    await noAuth.body?.cancel?.().catch(() => undefined)
+    if (typeof noAuth.status !== "number") return "unknown"
+    if (noAuth.status !== 401) return "ungated"
+    const authed = await fetch(`https://${host}/sessions`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    await authed.body?.cancel?.().catch(() => undefined)
+    if (typeof authed.status !== "number") return "unknown"
+    return authed.status === 401 ? "wrong-token" : "ok"
+  } catch {
+    return "unknown"
   }
 }
 
@@ -809,12 +856,30 @@ async function ensureDaemonHealthy(
     await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
   }
   let alreadyUp = config.restartDaemon ? false : await probeHealth(healthUrl, healthProbeTimeoutMs, pollIntervalMs)
-  let token = alreadyUp ? await readDaemonAuthToken(sandbox, workspace) : undefined
-  if (alreadyUp && !token) {
-    // A daemon that is up without our bearer token (template autostart or a
-    // box created before auth gating) must not stay reachable without auth.
-    await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
-    alreadyUp = false
+  let token: string | undefined
+  if (alreadyUp) {
+    const read = await readDaemonAuthToken(sandbox)
+    if (read.status === "error") {
+      // A transient read failure must never kill a healthy daemon.
+      throw new Error(`@agentproto/sandbox-e2b: could not read the daemon auth token (${read.message}); daemon left untouched`)
+    }
+    if (read.status === "found") {
+      const gate = await verifyDaemonAuth(host, read.token, healthProbeTimeoutMs)
+      if (gate === "wrong-token") {
+        throw new Error("@agentproto/sandbox-e2b: the stored daemon auth token does not match the running daemon; daemon left untouched")
+      }
+      if (gate === "ungated") {
+        await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
+        alreadyUp = false
+      } else {
+        token = read.token
+      }
+    } else {
+      // Missing token file: a template-autostarted or pre-auth daemon is not
+      // gated, so replace it with an auth-gated one.
+      await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
+      alreadyUp = false
+    }
   }
 
   if (!alreadyUp && updateCli) {
@@ -871,8 +936,7 @@ async function ensureDaemonHealthy(
   if (alreadyUp && token) return token
 
   if (!token) token = sandbox.trafficAccessToken ?? randomBytes(32).toString("hex")
-  await writeDaemonAuthToken(sandbox, workspace, token, env)
-  const tokenPath = `${workspace}/${DAEMON_AUTH_TOKEN_FILE}`
+  await writeDaemonAuthToken(sandbox, token, env)
 
   // Start the daemon in the background and KEEP THE HANDLE. Its stdout/stderr
   // accumulate on the handle, and `probeHealthOrExit` races the health poll
@@ -882,7 +946,7 @@ async function ensureDaemonHealthy(
   // window. See PR fix (2026-09-05): a boot that can't become healthy must
   // fail fast with the box's daemon output, never hang the HTTP/MCP call.
   const serve = await sandbox.commands.run(
-    `agentproto serve --port ${port} --bind 0.0.0.0 --workspace ${workspace} --allow-origin https://${host} --auth-token "$(cat ${tokenPath})"`,
+    `agentproto serve --port ${port} --bind 0.0.0.0 --workspace ${workspace} --allow-origin https://${host}`,
     // timeoutMs: 0 disables e2b's per-command timeout — which DEFAULTS TO 60
     // SECONDS and applies to `background: true` commands too, silently
     // SIGKILLing the daemon one minute after boot. That was the root cause of
@@ -1421,6 +1485,23 @@ export const e2bSandboxProvider: SandboxProvider = {
         err,
       )
     }
+  },
+
+  async connectForExec(sandboxId: string, spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox> {
+    void opts
+    const config = readE2bConfig(spec)
+    const port = config.port ?? DEFAULT_PORT
+    let sandbox
+    try {
+      sandbox = await Sandbox.connect(sandboxId, { apiKey: process.env.E2B_API_KEY })
+    } catch (err) {
+      if (err instanceof SandboxNotFoundError) throw new SandboxBoxGoneError(sandboxId, err)
+      throw err
+    }
+    const host = sandbox.getHost(port)
+    const lifetimeMs = config.connectTimeoutMs ?? config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS
+    const base = toBootedSandbox(sandbox, host, undefined, spec.extraPorts, lifetimeMs)
+    return { ...base, stop: async () => {} }
   },
 
   /**

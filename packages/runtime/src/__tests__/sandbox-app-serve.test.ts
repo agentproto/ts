@@ -209,6 +209,28 @@ describe("startSandboxAppServe", () => {
   /** A gate probe for a server that refuses an unauthenticated tool call. */
   const gated = async () => true as boolean | undefined
 
+  it("passes the host authHeaders to the box daemon MCP client", async () => {
+    const client = makeServingClient()
+    const seen: Array<Record<string, string> | undefined> = []
+    let carried: Record<string, string> | undefined
+    const result = await startSandboxAppServe(
+      fakeHost({ authHeaders: { Authorization: "Bearer daemon-token" } }),
+      { dir: DIR, port: 3210 },
+      {
+        probe: async () => true,
+        gateProbe: gated,
+        connect: async (_url, headers) => {
+          carried = headers
+          seen.push(headers)
+          return client
+        },
+      },
+    )
+    expect(result.ok).toBe(true)
+    expect(seen).toHaveLength(1)
+    expect(carried).toEqual({ Authorization: "Bearer daemon-token" })
+  })
+
   it("installs the app, seeds the allowlist, launches the detached server, and returns the URL", async () => {
     const client = makeServingClient()
     const result = await startSandboxAppServe(fakeHost(), { dir: DIR, port: 3210 }, {

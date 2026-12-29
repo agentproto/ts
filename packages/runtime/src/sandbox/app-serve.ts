@@ -128,12 +128,19 @@ export interface BoxToolClient {
  *  (`{ [key: string]: unknown }`), so the wrapper round-trips it through
  *  the guarded JSON parser below — no casts, and a malformed reply fails
  *  loudly instead of smuggling untyped data through. */
-export async function connectBoxToolClient(mcpUrl: string): Promise<BoxToolClient> {
+export async function connectBoxToolClient(
+  mcpUrl: string,
+  opts?: { headers?: Record<string, string> },
+): Promise<BoxToolClient> {
   const client = new Client(
     { name: "agentproto-sandbox-app-serve", version: "0.1.0" },
     { capabilities: {} },
   )
-  const transport = new StreamableHTTPClientTransport(new URL(mcpUrl))
+  const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
+    ...(opts?.headers && Object.keys(opts.headers).length > 0
+      ? { requestInit: { headers: opts.headers } }
+      : {}),
+  })
   await client.connect(transport)
   return {
     async callTool(name, args): Promise<ToolTextResult> {
@@ -613,6 +620,8 @@ export function composeTeardownHooks(
  *  `SandboxAgentSessionHost` already satisfies. */
 export interface SandboxServeHost {
   mcpUrl: string
+  /** Auth headers the box daemon's gated MCP endpoint requires. */
+  authHeaders?: Record<string, string>
   ports?: Record<number, string>
   expose?(port: number): Promise<{ url: string }>
   /** Per-command execution inside the box — `BootedSandbox.exec`. Present
@@ -823,7 +832,10 @@ export async function startSandboxAppServe(
     intervalMs?: number
     /** Client factory — injectable for tests; defaults to a real MCP
      *  connection against `host.mcpUrl`. */
-    connect?: (mcpUrl: string) => Promise<BoxToolClient>
+    connect?: (
+      mcpUrl: string,
+      headers?: Record<string, string>,
+    ) => Promise<BoxToolClient>
     /** Github workspace sync injection. The spawn path supplies the
      *  daemon's broker-backed resolver; the default is the same broker
      *  ({@link resolveGithubWorkspaceTokenFromBroker}) — ambient
@@ -859,7 +871,10 @@ export async function startSandboxAppServe(
 
   let client: BoxToolClient
   try {
-    client = await (opts?.connect ?? connectBoxToolClient)(host.mcpUrl)
+    client = await (opts?.connect ?? connectBoxToolClient)(
+      host.mcpUrl,
+      host.authHeaders,
+    )
   } catch (err) {
     return {
       ok: false,

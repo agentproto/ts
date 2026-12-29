@@ -148,10 +148,15 @@ By default E2B also exposes services bound to loopback on the public edge.
 Set `config.network.exposeLocalhostPorts: false` to close those loopback-only
 services to the public URLs (needs a template with envd 0.12.0 or newer);
 services listening on `0.0.0.0` stay reachable either way. The daemon started
-by this provider always listens on `0.0.0.0` with a generated bearer token
-(`--auth-token`, stored in `<workspace>/.agentproto/daemon-auth-token`, mode
-0600, and returned as `BootedSandbox.token`). An already-running daemon without
-a stored token (template autostart or an old box) is replaced by a gated one.
+by this provider listens on `0.0.0.0` with a generated bearer token written to
+`/home/user/.agentproto/config.json` (`daemon.authToken`) and
+`/home/user/.agentproto/daemon-auth-token` (both mode 0600, outside any git
+workspace; the token is never in argv) and returned as `BootedSandbox.token`.
+An already-running daemon is checked: a token read error or a mismatched token
+leaves it untouched and fails clearly; a missing token or an open auth gate
+replaces it with a gated one. `connectForExec` (one-shot `sandbox exec`) opens
+the box without probing or restarting the daemon, and its `stop()` never tears
+the box down.
 
 ## Paused retention
 

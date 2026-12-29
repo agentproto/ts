@@ -283,12 +283,21 @@ describe("e2bSandboxProvider.boot", () => {
       const calls = sandbox.commands.run.mock.calls as unknown as Array<
         [string, { envs?: Record<string, string> }?]
       >
-      const tokenCall = calls.find(c => c[0].includes("daemon-auth-token"))
+      const tokenCall = calls.find(c =>
+        c[0].includes("AGENTPROTO_DAEMON_AUTH_TOKEN"),
+      )
       expect(tokenCall?.[0]).toContain("umask 077")
       expect(tokenCall?.[0]).toContain("AGENTPROTO_DAEMON_AUTH_TOKEN")
+      expect(tokenCall?.[0]).not.toContain(booted.token)
       expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_AUTH_TOKEN).toBe(booted.token)
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_CONFIG).toBe(
+        "/home/user/.agentproto/config.json",
+      )
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_TOKEN_FILE).toBe(
+        "/home/user/.agentproto/daemon-auth-token",
+      )
       const serveCall = calls.find(c => c[0].includes("agentproto serve"))
-      expect(serveCall?.[0]).toContain('--auth-token "$(cat /home/user/.agentproto/daemon-auth-token)"')
+      expect(serveCall?.[0]).not.toContain("--auth-token")
       expect(String(serveCall?.[0])).not.toContain(booted.token)
     })
 
@@ -317,10 +326,12 @@ describe("e2bSandboxProvider.boot", () => {
         expect.stringContaining("pkill -f '[a]gentproto serve'"),
         expect.anything(),
       )
-      expect(sandbox.commands.run).toHaveBeenCalledWith(
-        expect.stringContaining("--auth-token"),
-        expect.anything(),
-      )
+      const calls = sandbox.commands.run.mock.calls as unknown as Array<
+        [string, { envs?: Record<string, string> }?]
+      >
+      const tokenCall = calls.find(c => c[0].includes("AGENTPROTO_DAEMON_AUTH_TOKEN"))
+      expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_AUTH_TOKEN).toBe(booted.token)
+      expect(tokenCall?.[0]).not.toContain(booted.token)
       expect(booted.token).toMatch(/^[0-9a-f]{64}$/)
     })
   })
@@ -1283,7 +1294,11 @@ describe("booted.writeFile", () => {
 
   it("writes the bytes into the box through files.write", async () => {
     const write = vi.fn(async () => ({}))
-    sandboxCreateMock.mockResolvedValue(fakeSandbox({ files: { write } }))
+    sandboxCreateMock.mockResolvedValue(
+      fakeSandbox({
+        files: { write, read: vi.fn(async () => "test-daemon-token") },
+      }),
+    )
 
     const { e2bSandboxProvider } = await import("../provider.js")
     const booted = await e2bSandboxProvider.boot({ provider: "e2b", config: {} }, { env: {} })
