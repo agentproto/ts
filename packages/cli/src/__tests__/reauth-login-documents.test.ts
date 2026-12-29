@@ -37,7 +37,7 @@ const codexDoc = (over: { exp?: number; account_id?: string; refresh?: boolean }
 })
 /** `claude auth status` that gives nothing: no program is run by these tests. */
 const silent = async () => undefined
-const silentClaude = (read: () => Promise<unknown>) => createClaudeCodeReauthAdapter(read, silent)
+const silentClaude = (read?: () => Promise<unknown>) => createClaudeCodeReauthAdapter(read, silent)
 
 describe("login document parsers", () => {
   it("claude: access token expiry in ms, refresh token presence, no account id", () => {
