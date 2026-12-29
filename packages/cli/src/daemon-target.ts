@@ -256,18 +256,53 @@ export async function checkDaemonWriteHome(
   }
 }
 
-/** What a forwarding path returns for a refused call: an MCP error result carrying the refusal text. */
-export function refusedToolResult(message: string): { isError: true; content: { type: "text"; text: string }[] } {
-  return { isError: true, content: [{ type: "text", text: message }] }
+/** The part of an MCP client the forwarding guard needs: listing tools with their annotations. */
+export interface ToolListingClient {
+  listTools(params?: { cursor?: string }): Promise<{
+    tools: { name: string; annotations?: { readOnlyHint?: boolean } }[]
+    nextCursor?: string
+  }>
+}
+
+const readOnlyListings = new WeakMap<object, { at: number; names: Promise<ReadonlySet<string> | undefined> }>()
+
+/**
+ * Whether the daemon declares a tool read-only (`readOnlyHint` in its listing).
+ * A tool the daemon does not list, or a listing that cannot be read, is not
+ * read-only: an unknown access is treated as a write.
+ */
+export async function isReadOnlyTool(client: ToolListingClient, name: string, ttlMs = 60_000): Promise<boolean> {
+  const now = Date.now()
+  let entry = readOnlyListings.get(client)
+  if (entry === undefined || now - entry.at > ttlMs) {
+    const names = (async (): Promise<ReadonlySet<string> | undefined> => {
+      try {
+        const out = new Set<string>()
+        let cursor: string | undefined
+        do {
+          const page = await client.listTools(cursor !== undefined ? { cursor } : undefined)
+          for (const t of page.tools) if (t.annotations?.readOnlyHint === true) out.add(t.name)
+          cursor = page.nextCursor
+        } while (cursor !== undefined)
+        return out
+      } catch {
+        return undefined
+      }
+    })()
+    entry = { at: now, names }
+    readOnlyListings.set(client, entry)
+  }
+  return (await entry.names)?.has(name) === true
 }
 
 /**
  * The foreign-home check for a path that forwards tool calls to a daemon
  * (`mcp-bridge`, `app serve` / `app dev`, `mcp-app`). One guard per target:
  * it resolves to the refusal text, or undefined when the call may go on.
- * The verdict is kept for a short while so a burst of calls probes `/health`
- * once. These paths cannot tell a read from a write, so unless the caller
- * says so (`readOnly`), every call is checked like a write.
+ * A verdict is kept for a short while so a burst of calls probes `/health`
+ * once, but only when the answer named a home: an unreachable daemon or one
+ * without `home` is asked again on the next call. A read is never held back
+ * (`readOnly`); a call of unknown access is checked like a write.
  */
 export function createForwardGuard(
   targetUrl: string,
@@ -280,7 +315,35 @@ export function createForwardGuard(
     const now = Date.now()
     if (cached !== undefined && now - cached.at < ttlMs) return cached.message
     const verdict = await checkDaemonWriteHome(targetUrl, check, verb)
-    cached = { at: now, message: verdict.ok ? undefined : verdict.message }
-    return cached.message
+    const message = verdict.ok ? undefined : verdict.message
+    if (!verdict.ok || verdict.daemonHome !== undefined) cached = { at: now, message }
+    return message
   }
+}
+
+/** What a forwarding path returns for a refused call: an MCP error result carrying the refusal text. */
+export function refusedToolResult(message: string): { isError: true; content: { type: "text"; text: string }[] } {
+  return { isError: true, content: [{ type: "text", text: message }] }
+}
+
+/**
+ * Put the foreign-home guard in front of `client.callTool`. Only for a client
+ * that forwards someone else's tool calls to the local daemon (`app serve`,
+ * `app dev`); a tool the daemon lists as read-only still goes through.
+ */
+export function guardClientCalls<C extends ToolListingClient & { callTool: (...a: never[]) => Promise<unknown> }>(
+  client: C,
+  targetUrl: string,
+  verb: string,
+  opts: WriteHomeCheckOptions = {},
+): C {
+  const guard = createForwardGuard(targetUrl, { ...opts, verb })
+  const callTool = client.callTool.bind(client) as (...a: unknown[]) => Promise<unknown>
+  ;(client as unknown as { callTool: typeof callTool }).callTool = async (...a) => {
+    const name = (a[0] as { name?: unknown } | undefined)?.name
+    const readOnly = typeof name === "string" && (await isReadOnlyTool(client, name))
+    const refusal = await guard(readOnly)
+    return refusal !== undefined ? refusedToolResult(refusal) : callTool(...a)
+  }
+  return client
 }

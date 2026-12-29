@@ -12,6 +12,8 @@ import type { AddressInfo } from "node:net"
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { forwardBridgeTool } from "../commands/mcp-bridge-call.js"
+import { callScopedTool } from "../commands/mcp-app.js"
 
 const h = vi.hoisted(() => ({
   callTool: vi.fn(),
@@ -38,6 +40,8 @@ import {
   checkDaemonWriteHome,
   daemonTargetExplicit,
   createForwardGuard,
+  guardClientCalls,
+  isReadOnlyTool,
   refusedToolResult,
   InvalidDaemonTargetError,
   foreignDaemonRefusal,
@@ -197,6 +201,88 @@ describe("checkDaemonWriteHome", () => {
     expect(await explicit()).toBeUndefined()
     const same = createForwardGuard(`${base}/mcp`, { env, callerHome: "/home/main/.agentproto" })
     expect(await same()).toBeUndefined()
+  })
+
+  describe("forwarding paths (table: caller, access, target -> verdict)", () => {
+    const listing = {
+      listTools: async () => ({
+        tools: [
+          { name: "quota_status", annotations: { readOnlyHint: true } },
+          { name: "app_install", annotations: { readOnlyHint: false } },
+        ],
+      }),
+    }
+    const fakeClient = () => ({ ...listing, callTool: vi.fn(async (_p: { name: string }) => ({ content: [{ type: "text", text: "sent" }] })) })
+    const env = { HOME: "/tmp/fresh" }
+    const text = (r: unknown): string => (r as { content: { text: string }[] }).content[0]!.text
+
+    it("app serve / app dev, local daemon, a tool listed read-only -> passes, no probe", async () => {
+      const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+      const client = guardClientCalls(fakeClient(), `${base}/mcp`, "app serve", { env, callerHome: "/tmp/fresh/.agentproto" })
+      expect(text(await client.callTool({ name: "quota_status" }))).toBe("sent")
+    })
+
+    it("app serve / app dev, local daemon, a tool listed as a write -> refused when the daemon serves another home", async () => {
+      const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+      const client = guardClientCalls(fakeClient(), `${base}/mcp`, "app serve", { env, callerHome: "/tmp/fresh/.agentproto" })
+      const result = (await client.callTool({ name: "app_install" })) as { isError?: boolean }
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain("refusing")
+      expect(client.callTool).not.toHaveBeenCalled()
+    })
+
+    it("app serve / app dev, a tool the daemon does not list, or a listing that fails -> treated as a write", async () => {
+      const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+      const client = guardClientCalls(fakeClient(), `${base}/mcp`, "app serve", { env, callerHome: "/tmp/fresh/.agentproto" })
+      expect(text(await client.callTool({ name: "something_new" }))).toContain("refusing")
+      const broken = { listTools: async () => { throw new Error("down") } }
+      expect(await isReadOnlyTool(broken, "quota_status")).toBe(false)
+    })
+
+    it("app serve / app dev, same home or explicit target -> passes", async () => {
+      const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+      const same = guardClientCalls(fakeClient(), `${base}/mcp`, "app serve", { env, callerHome: "/home/main/.agentproto" })
+      expect(text(await same.callTool({ name: "app_install" }))).toBe("sent")
+      const explicit = guardClientCalls(fakeClient(), `${base}/mcp`, "app serve", { env, explicit: true })
+      expect(text(await explicit.callTool({ name: "app_install" }))).toBe("sent")
+    })
+
+    it("mcp-bridge, tool declared read-only -> passes from another home; write or unknown -> refused; AGENTPROTO_MCP_URL names the target", async () => {
+      const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+      vi.stubEnv("HOME", "/tmp/fresh")
+      vi.stubEnv("AGENTPROTO_HOME", "")
+      vi.stubEnv("AGENTPROTO_MCP_URL", "")
+      const root = fakeClient()
+      const url = `${base}/mcp`
+      expect(text(await forwardBridgeTool(root as never, url, { name: "quota_status" }))).toBe("sent")
+      expect(text(await forwardBridgeTool(root as never, url, { name: "app_install" }))).toContain("refusing")
+      expect(text(await forwardBridgeTool(root as never, url, { name: "never_listed" }))).toContain("refusing")
+      const base2 = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+      vi.stubEnv("AGENTPROTO_MCP_URL", `${base2}/mcp`)
+      expect(text(await forwardBridgeTool(root as never, `${base2}/mcp`, { name: "app_install" }))).toBe("sent")
+    })
+
+    it("mcp-app, read tool -> passes; write tool -> refused from another home", async () => {
+      const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+      const url = `${base}/apps/x/tool-call`
+      const refused = await callScopedTool(url, "t", {}, env, undefined, false)
+      expect(refused.isError).toBe(true)
+      expect(JSON.stringify(refused)).toContain("refusing")
+      const read = await callScopedTool(url, "t", {}, env, undefined, true)
+      expect(JSON.stringify(read)).not.toContain("refusing")
+    })
+
+    it("a verdict taken while the daemon was unreachable is not kept", async () => {
+      let up = false
+      const fetchImpl = (async () => {
+        if (!up) throw new Error("ECONNREFUSED")
+        return new Response(JSON.stringify({ home: "/home/main/.agentproto" }), { status: 200 })
+      }) as unknown as typeof fetch
+      const guard = createForwardGuard("http://127.0.0.1:1/mcp", { env, callerHome: "/tmp/fresh/.agentproto", fetchImpl })
+      expect(await guard()).toBeUndefined()
+      up = true
+      expect(await guard()).toContain("refusing")
+    })
   })
 
   it("an invalid AGENTPROTO_DAEMON_PORT is a plain validation error, not a crash", () => {

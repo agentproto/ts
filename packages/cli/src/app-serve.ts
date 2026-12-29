@@ -79,7 +79,7 @@ import { expandHome } from "./commands/skill-install/pack-resolve.js"
 import { STAGEBOARD_JS_PATH, serveStageboard } from "./stageboard/serve.js"
 import { DEFAULT_BRIDGE_POLICY, gateBridge, parseAllowOrigins, publicUrlOrigin, type BridgeOriginPolicy } from "./app-serve-origin.js"
 import { enforceAccess, isLoopbackHost as isLoopbackHostName, resolveAccessToken, type ResolvedAccessToken } from "./app-serve-auth.js"
-import { createForwardGuard, refusedToolResult, resolveDaemonTarget } from "./daemon-target.js"
+import { guardClientCalls, resolveDaemonTarget } from "./daemon-target.js"
 
 // ── installed-app registry (shared with daemon's ~/.agentproto/apps.json) ──
 
@@ -287,7 +287,7 @@ export async function resolveDaemonMcpUrl(): Promise<string> {
 export function createDaemonMcpClientGetter(
   daemonMcpUrl: string,
   clientName: string,
-  opts?: { authToken?: string },
+  opts?: { authToken?: string; guardForeignHome?: boolean },
 ): () => Promise<Client> {
   let clientPromise: Promise<Client> | null = null
   return (): Promise<Client> => {
@@ -303,16 +303,9 @@ export function createDaemonMcpClientGetter(
           ...(opts?.authToken ? { requestInit: { headers: { Authorization: `Bearer ${opts.authToken}` } } } : {}),
         })
         await client.connect(transport)
-        // `app serve` / `app dev` forward tool calls to the local daemon: refuse them when it serves another home.
-        // A remote target (bearer token) is named explicitly by the caller and is not checked.
-        if (!opts?.authToken) {
-          const guard = createForwardGuard(daemonMcpUrl, { verb: clientName.replace(/^agentproto-/, "").replace("-", " ") })
-          const callTool = client.callTool.bind(client) as (...a: unknown[]) => Promise<unknown>
-          ;(client as unknown as { callTool: typeof callTool }).callTool = async (...a) => {
-            const refusal = await guard()
-            return refusal !== undefined ? refusedToolResult(refusal) : callTool(...a)
-          }
-        }
+        // Only a path that forwards someone else's tool calls to the local daemon asks for the guard
+        // (`app serve`, `app dev`); a CLI verb making its own calls, and a remote target, do not.
+        if (opts?.guardForeignHome === true) guardClientCalls(client, daemonMcpUrl, clientName.replace(/^agentproto-/, "").replace("-", " "))
         return client
       })().catch((err) => {
         clientPromise = null
@@ -1479,7 +1472,7 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
 
   // 3. The daemon MCP client — connected once, reused across calls.
   const daemonMcpUrl = await resolveDaemonMcpUrl()
-  const getClient = createDaemonMcpClientGetter(daemonMcpUrl, "agentproto-app-serve")
+  const getClient = createDaemonMcpClientGetter(daemonMcpUrl, "agentproto-app-serve", { guardForeignHome: true })
 
   // Read the app's ui.tools allowlist. When declared (even empty), only those
   // tools are forwarded; when absent, all tools are permitted (the loopback

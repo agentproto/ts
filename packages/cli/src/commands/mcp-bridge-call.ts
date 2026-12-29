@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { CallToolRequest } from "@modelcontextprotocol/sdk/types.js"
 import { bridgeCallerUrl, stampOrigin } from "./mcp-bridge.logic.js"
-import { createForwardGuard, daemonTargetExplicit, refusedToolResult } from "../daemon-target.js"
+import { createForwardGuard, daemonTargetExplicit, isReadOnlyTool, refusedToolResult } from "../daemon-target.js"
 
 const guards = new Map<string, ReturnType<typeof createForwardGuard>>()
 
@@ -26,7 +26,7 @@ export async function forwardBridgeTool(
   params: CallToolRequest["params"],
   hostName?: string,
 ) {
-  const refusal = await guardOf(baseUrl)()
+  const refusal = await guardOf(baseUrl)(await isReadOnlyTool(rootClient, params.name))
   if (refusal !== undefined) return refusedToolResult(refusal)
   const stamped = stampOrigin(params, hostName)
   const callerUrl = bridgeCallerUrl(baseUrl, params._meta, hostName)

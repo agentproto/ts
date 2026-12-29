@@ -392,11 +392,7 @@ export async function runInstallMcp(args: readonly string[]): Promise<number> {
   } else {
     // Try to read port from config / AGENTPROTO_DAEMON_PORT
     const cfg = await loadConfig()
-    try {
-      port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
-    } catch {
-      port = cfg.daemon?.port ?? DEFAULT_PORT
-    }
+    port = resolveDaemonPort({ env: process.env, ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}) }).port
   }
 
   // 4. Register each target
@@ -1497,16 +1493,11 @@ export async function ensureDaemon(yes: boolean): Promise<number | null> {
   if (startResult.code === 0) {
     // Wait for it to come up — poll health for a few seconds
     const cfg = await loadConfig()
-    let port: number
-    try {
-      port = resolveDaemonPort({
-        env: process.env,
-        ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
-      }).port
-    } catch {
-      // An invalid AGENTPROTO_DAEMON_PORT: fall back to the config / default port like the other readers.
-      port = cfg.daemon?.port ?? DEFAULT_PORT
-    }
+    // An invalid AGENTPROTO_DAEMON_PORT throws InvalidDaemonTargetError: the CLI prints it as one line.
+    const port = resolveDaemonPort({
+      env: process.env,
+      ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
+    }).port
     if (await waitForHealth(port, 5000)) {
       process.stdout.write(`Daemon started at http://127.0.0.1:${port}\n`)
       return port
@@ -1516,16 +1507,11 @@ export async function ensureDaemon(yes: boolean): Promise<number | null> {
   // Fallback: `agentproto serve` in background (only if --yes to avoid surprise)
   if (yes) {
     const cfg = await loadConfig()
-    let port: number
-    try {
-      port = resolveDaemonPort({
-        env: process.env,
-        ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
-      }).port
-    } catch {
-      // An invalid AGENTPROTO_DAEMON_PORT: fall back to the config / default port like the other readers.
-      port = cfg.daemon?.port ?? DEFAULT_PORT
-    }
+    // An invalid AGENTPROTO_DAEMON_PORT throws InvalidDaemonTargetError: the CLI prints it as one line.
+    const port = resolveDaemonPort({
+      env: process.env,
+      ...(typeof cfg.daemon?.port === "number" ? { configPort: cfg.daemon.port } : {}),
+    }).port
     const serveArgs = ["serve"]
     if (cfg.daemon?.workspace) serveArgs.push("--workspace", cfg.daemon.workspace)
     if (typeof cfg.daemon?.port === "number" || (process.env.AGENTPROTO_DAEMON_PORT ?? "").trim() !== "") {
