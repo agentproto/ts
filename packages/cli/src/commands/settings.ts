@@ -25,6 +25,7 @@ import {
   type SettingsBundle,
 } from "../lib/settings-bundle.js"
 import { promptBoolean } from "../lib/setup-prompts.js"
+import { ConfigUnreadableError } from "@agentproto/runtime/config"
 
 const USAGE = `agentproto settings — export/import this machine's setup
 
@@ -221,7 +222,16 @@ async function runImport(args: readonly string[]): Promise<number> {
   // Preview pass first — same decisions `applySettingsBundle` would make,
   // computed without writing anything, so a TTY confirmation shows the real
   // plan before the operator commits to it.
-  const preview = await applySettingsBundle(bundle, { dryRun: true, unsealPassphrase })
+  let preview: Awaited<ReturnType<typeof applySettingsBundle>>
+  try {
+    preview = await applySettingsBundle(bundle, { dryRun: true, unsealPassphrase })
+  } catch (err) {
+    if (err instanceof ConfigUnreadableError) {
+      process.stderr.write(`agentproto settings import: ${err.message}\n`)
+      return 1
+    }
+    throw err
+  }
   if (!dryRun && interactive) {
     printReport(preview, bundle)
     const proceed = await promptBoolean("\nApply this plan?", false)

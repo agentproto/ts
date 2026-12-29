@@ -16,7 +16,7 @@ import { promises as fs } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
-import { serializeConfig } from "./daemonConfig.logic.js"
+import { serializeConfig, setConfigKey } from "./daemonConfig.logic.js"
 
 /** `~/.agentproto/config.json` — same path runtime/src/config.ts uses. */
 export function configFilePath(home: string = homedir()): string {
@@ -45,18 +45,64 @@ export async function readConfigFile(
 }
 
 /**
- * Atomically write config.json (tmp + rename), exactly as runtime `saveConfig`
- * does, so a concurrent read never sees a half-truncated file. The caller
- * passes the FULL desired object (read → mutate via setConfigKey → write) —
- * this does not deep-merge, matching runtime's deliberate "trust the caller's
- * snapshot so deletions work" contract.
+ * Read config.json for a read-modify-write, STRICTLY: no file is `{}`, but a file that exists and cannot be read, is not JSON or is not a JSON
+ * object throws (the message names the fault, never the content). `readConfigFile` stays tolerant for display; a write must not start from its `{}`.
+ */
+export async function readConfigFileStrict(path: string = configFilePath()): Promise<Record<string, unknown>> {
+  let raw: string
+  try {
+    raw = await fs.readFile(path, "utf8")
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {}
+    throw new Error(`${path} exists but cannot be read; nothing was written. Fix or move the file, then try again.`)
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error(`${path} exists but is not valid JSON; nothing was written. Fix or move the file, then try again.`)
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${path} exists but is not a JSON object; nothing was written. Fix or move the file, then try again.`)
+  }
+  return parsed as Record<string, unknown>
+}
+
+/**
+ * Atomically write config.json: a unique temporary file in the same directory, synced, then renamed over the target. The file is 0600 (it can
+ * hold credentials): one that was stricter keeps its mode, a wider or new one is 0600, never the umask's 0644. The caller passes the FULL desired
+ * object (read → mutate via setConfigKey → write) — this does not deep-merge, matching runtime's "trust the caller's snapshot" contract.
  */
 export async function writeConfigFile(
   next: Record<string, unknown>,
   path: string = configFilePath(),
 ): Promise<void> {
   await fs.mkdir(dirname(path), { recursive: true })
-  const tmp = `${path}.tmp`
-  await fs.writeFile(tmp, serializeConfig(next), "utf8")
-  await fs.rename(tmp, path)
+  let mode = 0o600
+  try {
+    const existing = (await fs.stat(path)).mode & 0o777
+    if ((existing & ~0o600) === 0 && existing !== 0) mode = existing
+  } catch {
+    // New file: 0600.
+  }
+  const tmp = `${path}.${process.pid}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  const handle = await fs.open(tmp, "wx", mode)
+  try {
+    try {
+      if (process.platform !== "win32") await handle.chmod(mode)
+      await handle.writeFile(serializeConfig(next), "utf8")
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await fs.rename(tmp, path)
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => undefined)
+    throw err
+  }
+}
+
+/** Sets one dotted key: a strict read, the change, an atomic 0600 write. Nothing is written when the file cannot be read. */
+export async function writeConfigKey(dotted: string, value: unknown, path: string = configFilePath()): Promise<void> {
+  await writeConfigFile(setConfigKey(await readConfigFileStrict(path), dotted, value), path)
 }

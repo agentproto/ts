@@ -16,7 +16,7 @@
 import * as vscode from "vscode"
 
 import type { DaemonClient } from "../client/daemonClient.js"
-import { readConfigFile, writeConfigFile } from "../daemonConfig/daemonConfigFile.js"
+import { readConfigFile, writeConfigKey } from "../daemonConfig/daemonConfigFile.js"
 import {
   anyRestartPending,
   buildConfigView,
@@ -24,7 +24,6 @@ import {
   normalizeIdleReapInput,
   parseDaemonSection,
   parseEffectiveKnobs,
-  setConfigKey,
   type KnobRow,
 } from "../daemonConfig/daemonConfig.logic.js"
 
@@ -148,8 +147,7 @@ async function editKnob(row: KnobRow): Promise<boolean> {
   }
 
   try {
-    const config = await readConfigFile()
-    await writeConfigFile(setConfigKey(config, row.spec.dotted, value))
+    await writeConfigKey(row.spec.dotted, value)
   } catch (err) {
     vscode.window.showErrorMessage(
       `agentproto: could not write ${row.spec.dotted}: ${

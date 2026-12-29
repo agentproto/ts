@@ -11,9 +11,8 @@
  */
 
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
-
-import { dirname, join } from "node:path"
+import { loadConfigStrict, saveConfig } from "@agentproto/runtime/config"
+import { join } from "node:path"
 
 export interface AdapterDefaults {
   auth?: {
@@ -43,31 +42,19 @@ export function configPath(): string {
   return join(base, "config.json")
 }
 
+/**
+ * The configuration for a read-modify-write, read STRICTLY: absent is `{}`; a file that exists but cannot be read, is not JSON or is not a JSON
+ * object (an array too) throws `ConfigUnreadableError` and nothing is written. Never starts a write from `{}` over a file it could not read.
+ */
 export async function loadAgentprotoConfig(): Promise<AgentprotoConfig> {
-  try {
-    const raw = await readFile(configPath(), "utf8")
-    const parsed = JSON.parse(raw) as unknown
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as AgentprotoConfig
-    }
-    return {}
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {}
-    throw err
-  }
+  return (await loadConfigStrict()) as AgentprotoConfig
 }
 
-/** Atomic write (tmp + rename) so a concurrent `config edit` cannot observe
- *  a half-written file. The tmp name is fixed, so this protects readers, not
- *  two concurrent writers. */
+/** Atomic write through the runtime's `saveConfig`: a unique temporary file, a mode that is never wider than 0600 (a stricter one is kept). */
 export async function saveAgentprotoConfig(
   cfg: AgentprotoConfig,
 ): Promise<void> {
-  const path = configPath()
-  await mkdir(dirname(path), { recursive: true })
-  const tmp = `${path}.tmp`
-  await writeFile(tmp, `${JSON.stringify(cfg, null, 2)}\n`, "utf8")
-  await rename(tmp, path)
+  await saveConfig(cfg as never)
 }
 
 export async function addAdapterToConfig(pkg: string): Promise<void> {

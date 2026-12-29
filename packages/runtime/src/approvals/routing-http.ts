@@ -39,6 +39,8 @@ import { recordAuditEvent } from "@agentproto/governance-engine"
 import {
   CONFIG_FILE_PATH,
   loadConfig,
+  loadConfigStrict,
+  ConfigUnreadableError,
   saveConfig,
   setConfigKey,
 } from "../config/config.js"
@@ -283,7 +285,16 @@ async function handleRoutingWrite(
       return true
     }
 
-    const config = await loadConfig()
+    let config
+    try {
+      config = await loadConfigStrict()
+    } catch (err) {
+      if (err instanceof ConfigUnreadableError) {
+        json(res, 409, { error: "config_unreadable", message: err.message })
+        return true
+      }
+      throw err
+    }
     // Work over the EFFECTIVE table, the same view a boot derives (legacy
     // settings converted, absent channels dropped): the previous and next
     // lines in the audit event are then what the daemon actually applies.

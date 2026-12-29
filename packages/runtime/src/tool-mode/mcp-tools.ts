@@ -21,7 +21,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { loadConfig, saveConfig, getConfigKey, setConfigKey, CONFIG_FILE_PATH, type AgentprotoConfig } from "../config/config.js"
+import { loadConfig, loadConfigStrict, ConfigUnreadableError, saveConfig, getConfigKey, setConfigKey, CONFIG_FILE_PATH, type AgentprotoConfig } from "../config/config.js"
 import type { RuntimeEvents } from "../events.js"
 import { isSessionPrincipal, type ConfigWriteCaller } from "../config/principal.js"
 import {
@@ -59,7 +59,7 @@ export interface ToolModesGetOutput {
   modes: Record<string, ToolModeSetting>
 }
 
-export type ToolModesSetErrorCode = "invalid_input" | "operator_only" | "invalid_target" | "invalid_mode"
+export type ToolModesSetErrorCode = "invalid_input" | "operator_only" | "invalid_target" | "invalid_mode" | "invalid_config"
 
 export type ToolModesSetResult =
   | { ok: true; target: string; mode?: ToolExecutionMode; unset?: boolean }
@@ -131,10 +131,17 @@ export async function toolModesSet(
       }
     }
   }
-  const loadCfg = deps.loadCfg ?? loadConfig
+  const loadCfg = deps.loadCfg ?? loadConfigStrict
   const saveCfg = deps.saveCfg ?? saveConfig
 
-  const cfg = await loadCfg()
+  let cfg: AgentprotoConfig
+  try {
+    cfg = await loadCfg()
+  } catch (err) {
+    // A config.json that exists but cannot be read is refused, as `config_set` does: a structured result, nothing written.
+    if (err instanceof ConfigUnreadableError) return { ok: false, error: "invalid_config", message: `tool_modes_set: ${err.message}` }
+    throw err
+  }
   const modes = { ...((getConfigKey(cfg, TOOL_MODES_CONFIG_KEY) as Record<string, ToolModeSetting> | undefined) ?? {}) }
   if (wantsUnset) delete modes[input.target]
   else modes[input.target] = { mode: mode!, ...(input.approver !== undefined ? { approver: input.approver } : {}) }

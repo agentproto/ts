@@ -34,7 +34,7 @@ import {
   httpPatchRaw,
   httpDelete,
 } from "./_daemon-helpers.js"
-import { loadConfig, saveConfig, setConfigKey } from "@agentproto/runtime/config"
+import { loadConfigStrict, ConfigUnreadableError, saveConfig, setConfigKey } from "@agentproto/runtime/config"
 
 const USAGE = `agentproto devices — manage devices known to this daemon
 
@@ -409,6 +409,19 @@ async function runStatus(args: readonly string[]): Promise<number> {
   return result.status >= 200 && result.status < 300 ? 0 : 1
 }
 
+/** The configuration for a write, read strictly: a file that exists but cannot be read is reported and left as it is (never rewritten from `{}`). */
+async function loadStrictOrReport(): Promise<Awaited<ReturnType<typeof loadConfigStrict>> | undefined> {
+  try {
+    return await loadConfigStrict()
+  } catch (err) {
+    if (err instanceof ConfigUnreadableError) {
+      process.stderr.write(`agentproto devices: ${err.message}\n`)
+      return undefined
+    }
+    throw err
+  }
+}
+
 // ── share-inference ─────────────────────────────────────────────────
 
 async function runShareInference(args: readonly string[]): Promise<number> {
@@ -422,7 +435,8 @@ async function runShareInference(args: readonly string[]): Promise<number> {
   }
   const enabled = mode === "on"
 
-  const cfg = await loadConfig()
+  const cfg = await loadStrictOrReport()
+  if (cfg === undefined) return 1
   const next = setConfigKey(cfg, "features.deviceInferenceShare", enabled)
   await saveConfig(next)
 
@@ -459,7 +473,8 @@ async function runAllowSpawn(args: readonly string[]): Promise<number> {
   }
   const enabled = mode === "on"
 
-  const cfg = await loadConfig()
+  const cfg = await loadStrictOrReport()
+  if (cfg === undefined) return 1
   const next = setConfigKey(cfg, "features.deviceSpawnAllow", enabled)
   await saveConfig(next)
 

@@ -1380,6 +1380,8 @@ export async function loadConfig(path?: string): Promise<AgentprotoConfig> {
   }
 }
 
+export { ConfigUnreadableError, loadConfigStrict } from "./config-strict.js"
+
 /** Split a dotted key into path segments. `models.<role>` is the one
  *  exception: role names are themselves dotted (`review.pr`), so everything
  *  after `models.` is a single segment. */

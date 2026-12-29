@@ -20,6 +20,8 @@
 import { parseArgs } from "node:util"
 import {
   loadConfig,
+  loadConfigStrict,
+  ConfigUnreadableError,
   saveConfig,
   type AcpAgentConfigEntry,
 } from "@agentproto/runtime/config"
@@ -59,6 +61,19 @@ Examples:
 `
 
 export async function runAcp(args: readonly string[]): Promise<number> {
+  try {
+    return await runAcpInner(args)
+  } catch (err) {
+    // A config.json that exists but cannot be read is never rewritten from `{}`: say so (never its content), change nothing.
+    if (err instanceof ConfigUnreadableError) {
+      process.stderr.write(`agentproto acp: ${err.message}\n`)
+      return 1
+    }
+    throw err
+  }
+}
+
+async function runAcpInner(args: readonly string[]): Promise<number> {
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout.write(USAGE)
     return 0
@@ -191,7 +206,7 @@ async function runAdd(args: readonly string[]): Promise<number> {
     return 2
   }
 
-  const cfg = await loadConfig()
+  const cfg = await loadConfigStrict()
   const acpAgents = { ...(cfg.acpAgents ?? {}) }
   const shadowsCatalog = ACP_CATALOG.some((e) => e.slug === slug)
   acpAgents[slug] = entry
@@ -229,7 +244,7 @@ async function runRm(args: readonly string[]): Promise<number> {
     return 2
   }
 
-  const cfg = await loadConfig()
+  const cfg = await loadConfigStrict()
   if (!cfg.acpAgents || !(slug in cfg.acpAgents)) {
     const inCatalog = ACP_CATALOG.some((e) => e.slug === slug)
     process.stderr.write(

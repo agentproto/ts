@@ -22,6 +22,8 @@ import { parseArgs } from "node:util"
 import { spawn } from "node:child_process"
 import {
   loadConfig,
+  loadConfigStrict,
+  ConfigUnreadableError,
   saveConfig,
   getConfigKey,
   setConfigKey,
@@ -47,6 +49,19 @@ Examples:
 `
 
 export async function runConfig(args: readonly string[]): Promise<number> {
+  try {
+    return await runConfigInner(args)
+  } catch (err) {
+    // A config.json that exists but cannot be read is never rewritten from `{}`: say so, change nothing.
+    if (err instanceof ConfigUnreadableError) {
+      process.stderr.write(`agentproto config: ${err.message}\n`)
+      return 1
+    }
+    throw err
+  }
+}
+
+async function runConfigInner(args: readonly string[]): Promise<number> {
   if (args.includes("--help") || args.includes("-h") || args.length === 0) {
     process.stdout.write(USAGE)
     return args.length === 0 ? 2 : 0
@@ -147,7 +162,7 @@ async function runSet(args: readonly string[]): Promise<number> {
     )
   }
 
-  const cfg = await loadConfig()
+  const cfg = await loadConfigStrict()
   const next = setConfigKey(cfg, key, parsed)
   await saveConfig(next)
   process.stdout.write(
@@ -172,7 +187,7 @@ async function runUnset(args: readonly string[]): Promise<number> {
     process.stderr.write(`agentproto config unset: note: "${key}" is a secret field.\n`)
   }
 
-  const cfg = await loadConfig()
+  const cfg = await loadConfigStrict()
   if (getConfigKey(cfg, key) === undefined) {
     process.stderr.write(`agentproto config unset: "${key}" not set\n`)
     return 0
@@ -187,7 +202,7 @@ async function runEdit(): Promise<number> {
   // First make sure the file exists — a non-existent file would fail
   // to open in some editors. saveConfig() with the current state is
   // a no-op write that materializes the file when missing.
-  const cfg = await loadConfig()
+  const cfg = await loadConfigStrict()
   await saveConfig(cfg)
   const editor = process.env.EDITOR ?? process.env.VISUAL ?? "vi"
   return new Promise<number>(resolve => {
