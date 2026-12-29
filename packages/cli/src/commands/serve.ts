@@ -34,6 +34,7 @@
  * memory). The token is the only access control today.
  */
 
+import { clearStopMarker, writeCliJson } from "./daemon/contract.js"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
 import { resolveEffortOption } from "./_effort-option.js"
@@ -336,6 +337,13 @@ export async function runServe(args: readonly string[]): Promise<number> {
       `agentproto serve: using profile "${profileName}"\n`
     )
   }
+
+  // Arguments, config and profile are valid: this serve is going to run. A
+  // daemon that boots is not "stopped on purpose" any more, and a GUI shell
+  // finds this CLI through `cli.json` (both best effort). A serve that failed
+  // above never gets here, so it cannot erase the user's stop.
+  await clearStopMarker()
+  await writeCliJson()
 
   const discovery = createIsolatedDiscovery()
   const cfgDaemon = { ...(cfg.daemon ?? {}), ...(profile?.daemon ?? {}) }

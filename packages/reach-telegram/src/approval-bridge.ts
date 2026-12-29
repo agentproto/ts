@@ -70,6 +70,7 @@ import { attachmentKind } from "./attachments.js"
 import {
   describeApproval,
   describeApprovalMessages,
+  pageRequiredNoticeHtml,
   escapeHtml,
   htmlToPlain,
   promisesApprovalPage,
@@ -170,10 +171,15 @@ export type ApprovalTelegramAnnounceSkip = "not-found" | "not-pending" | "channe
  *  Voir button (or been page-only) but no approval page
  *  (`approvals.uiBaseUrl`) is configured, so the page form failed closed
  *  and the full text went out in successive messages, the last one with
- *  the native Approve / Refuse. */
+ *  the native Approve / Refuse, unless part of the text was cut or lost, in
+ *  which case no decision button is offered. `fallback:
+ *  "approval-page-required"`: the request must be reviewed on the page
+ *  (`presentation: "webview"`, or files the chat does not receive) and none is
+ *  configured: a notice goes out with NO Approve / Refuse button. */
 export type ApprovalTelegramAnnounceResult =
   | { posted: true }
   | { posted: true; fallback: "approval-page-unavailable" }
+  | { posted: true; fallback: "approval-page-required" }
   | { posted: false; reason: ApprovalTelegramAnnounceSkip }
 
 export interface ApprovalTelegramBridge {
@@ -479,18 +485,34 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     token: string,
     present: AnnounceOptions,
   ): Promise<ApprovalTelegramAnnounceResult> {
-    const { messages } = describeApprovalMessages(record, attachments, files)
+    const { messages, hidden } = describeApprovalMessages(record, attachments, files)
     if (present.preface) messages[0] = `${escapeHtml(present.preface)}\n\n${messages[0]}`
-    // One body message failing must not leave the request without its
-    // decision card: the failure is reported and the rest still goes out.
+    // One body message failing must not leave the request without a way to
+    // find it: the failure is reported and the rest still goes out. But a
+    // decision is only offered when the whole request reached the chat: a
+    // fragment that was capped away (`hidden`) or failed to send is a request
+    // nobody has read in full.
+    let incomplete = hidden > 0
     for (const body of messages.slice(0, -1)) {
       try {
         await sendCardMessage(body, [])
       } catch (err) {
+        incomplete = true
         reportError(err)
       }
     }
-    await postCard(record.id, token, messages[messages.length - 1]!, nativeKeyboard(token), present.ordinal ?? 1)
+    const last = messages[messages.length - 1]!
+    if (incomplete) {
+      await postCard(
+        record.id,
+        token,
+        `${last}\n\n<b>Cannot be decided from Telegram.</b> Part of this request was cut or could not be sent, and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel.`,
+        [],
+        present.ordinal ?? 1,
+      )
+      return { posted: true, fallback: "approval-page-unavailable" }
+    }
+    await postCard(record.id, token, last, nativeKeyboard(token), present.ordinal ?? 1)
     return { posted: true, fallback: "approval-page-unavailable" }
   }
 
@@ -520,7 +542,20 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const body = describeApproval(record, attachments, files)
     // The sent text itself announces the page: the Voir button is mandatory.
     const truncated = promisesApprovalPage(body)
-    if ((pageOnly || truncated) && !pageUrl) {
+    // A request that MUST be read on the page, with no page: never an Approve
+    // button. A notice only; it stays pending and can be decided elsewhere.
+    if (pageOnly && !pageUrl) {
+      const notice = pageRequiredNoticeHtml(record)
+      await postCard(
+        approvalId,
+        token,
+        present.preface ? `${escapeHtml(present.preface)}\n\n${notice}` : notice,
+        [],
+        present.ordinal ?? 1,
+      )
+      return { posted: true, fallback: "approval-page-required" }
+    }
+    if (truncated && !pageUrl) {
       return announceByFullText(record, attachments, files, token, present)
     }
     const text = present.preface ? `${escapeHtml(present.preface)}\n\n${body}` : body
@@ -612,7 +647,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         const ev = raw as BridgeApprovalEvent
         if (ev.type === "approval:requested") {
           if (announceOnRequested) announce(ev.approvalId).then(result => {
-            if ("fallback" in result && result.fallback === "approval-page-unavailable") {
+            if ("fallback" in result && result.fallback === "approval-page-required") {
+              reportError(new Error(`approval ${ev.approvalId} must be reviewed on the approval page but approvals.uiBaseUrl is not set: it cannot be decided from Telegram`))
+            } else if ("fallback" in result && result.fallback === "approval-page-unavailable") {
               reportError(new Error(`approval ${ev.approvalId} announced without the approval page (approvals.uiBaseUrl): full text sent in successive messages, decide on the last one`))
             }
           }).catch(reportError)

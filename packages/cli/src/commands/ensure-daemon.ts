@@ -17,6 +17,7 @@ import { spawn } from "node:child_process"
 import { promises as fs } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { hasStopMarker } from "./daemon/contract.js"
 
 /** How long {@link ensureDaemon} waits for `/health` after a launch. */
 export const ENSURE_WAIT_MS = 20_000
@@ -34,6 +35,8 @@ export interface EnsureDaemonDeps {
   releaseLock: () => Promise<void>
   sleep: (ms: number) => Promise<void>
   now: () => number
+  /** True when `daemon stop` was run and nothing has started the daemon since. */
+  stoppedByUser?: () => Promise<boolean>
 }
 
 export type EnsureResult = { ok: true; launched: boolean } | { ok: false; message: string }
@@ -83,7 +86,12 @@ function launchDaemonStart(): void {
   }
 }
 
+export const STOPPED_BY_USER_MESSAGE =
+  "the agentproto daemon was stopped on purpose (agentproto daemon stop), so it is not started automatically. " +
+  "Run agentproto daemon start to bring it back."
+
 const defaultDeps: EnsureDaemonDeps = {
+  stoppedByUser: () => hasStopMarker(),
   health: probeHealth,
   launch: launchDaemonStart,
   acquireLock: acquireFileLock,
@@ -127,6 +135,10 @@ async function doEnsure(baseUrl: string, waitMs: number, deps: EnsureDaemonDeps)
   if (await deps.health(baseUrl)) return { ok: true, launched: false }
   // A remote daemon is not ours to start: `daemon start` only starts the local one.
   if (!isLoopback(baseUrl)) return { ok: false, message: daemonDownMessage(baseUrl, 0).replace("within 0s", "(remote host, not launched locally)") }
+  // `daemon stop` is the user's word: an MCP client opening must not undo it.
+  if (deps.stoppedByUser && (await deps.stoppedByUser().catch(() => false))) {
+    return { ok: false, message: STOPPED_BY_USER_MESSAGE }
+  }
   const owner = await deps.acquireLock()
   let launched = false
   try {

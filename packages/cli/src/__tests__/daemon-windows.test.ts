@@ -130,6 +130,10 @@ describe("renderWinSupervisorScript", () => {
     expect(vbs).toContain("WScript.Sleep slice")
     expect(vbs).toContain("If fso.FileExists(stopMarker) Then WScript.Quit 0")
     expect(vbs).toContain("fso.OpenTextFile(logFile, 8, True)")
+    // A stop from an earlier session is cleared when a supervisor starts (logon), before the loop.
+    const clear = vbs.indexOf("fso.DeleteFile stopMarker, True")
+    expect(clear).toBeGreaterThan(-1)
+    expect(clear).toBeLessThan(vbs.indexOf("\r\nDo\r\n"))
     expect(isCurrentWinSupervisorScript(vbs)).toBe(true)
   })
 
