@@ -141,6 +141,22 @@ export function cleanTypes(types: readonly string[] | undefined): string[] | und
   return kept.length > 0 ? kept : undefined
 }
 
+/** Why `provider` cannot watch right now (its own `check()`), `undefined` when
+ *  it can. Without this a watch over a logged-out `gh` is listed `active` and
+ *  never delivers anything. */
+async function providerRefusal(
+  provider: SentinelProviderHandle,
+  slug: string,
+): Promise<{ error: "provider_not_ready"; message: string } | undefined> {
+  if (await provider.check().catch(() => false)) return undefined
+  const reason =
+    (await provider.readiness?.().catch(() => undefined))?.reason ??
+    (provider.capabilities.subjects.includes("github")
+      ? "the `gh` CLI is missing or not logged in to github.com (`gh auth status` failed): run `gh auth login`"
+      : "see list_sentinel_adapters")
+  return { error: "provider_not_ready", message: `provider "${slug}" cannot watch: ${reason}` }
+}
+
 /** The shared create path: resolve `prUrl` sugar / a raw `subject`, default
  *  `sessionId`/`until`, resolve the provider, call its `create()`, then
  *  persist the record. Never throws — every failure comes back as
@@ -205,6 +221,8 @@ export async function createSentinelWatch(
         ? await checkWatchTypes(deps.resolveProvider, existingProvider, existing.provider, subject, input.types, types)
         : undefined
       if (verdict?.refusal) return { ok: false as const, ...verdict.refusal }
+      const notReady = existingProvider ? await providerRefusal(existingProvider, existing.provider) : undefined
+      if (notReady) return { ok: false as const, ...notReady }
       const merged = await mergeIntoExisting(deps, existing, {
         types,
         until,
@@ -261,6 +279,8 @@ async function createNewWatch(
   // Only explicit `input.types` can refuse; the default set is only reported.
   const verdict = await checkWatchTypes(deps.resolveProvider, provider, providerSlug, subject, input.types, types)
   if (verdict.refusal) return { ok: false, ...verdict.refusal }
+  const notReady = await providerRefusal(provider, providerSlug)
+  if (notReady) return { ok: false, ...notReady }
 
   // Shadow only: decide, log, stamp. `providerSlug` above stays the one used.
   const route = deps.routing

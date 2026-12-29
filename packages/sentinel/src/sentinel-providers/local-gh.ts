@@ -1053,7 +1053,8 @@ export function localGhSentinelProvider(opts?: LocalGhProviderOptions): Sentinel
 
     async check(): Promise<boolean> {
       try {
-        await gh(["auth", "status"])
+        // This host only: a stale login on another one must not refuse a watch.
+        await gh(["auth", "status", "--hostname", "github.com"])
         return true
       } catch {
         return false
