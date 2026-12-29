@@ -14,7 +14,7 @@ const POINTS: AssetDeclaration = {
     spendableOn: [],
     transfer: "none",
     convertEdges: [
-      { to: "ACME_CREDITS", rate: { kind: "fixed", ratio: 1 }, addsRestriction: ["from-points"] },
+      { to: "ACME_CREDITS", rate: { kind: "fixed", ratio: "1" }, addsRestriction: ["from-points"] },
     ],
   },
 }
@@ -47,10 +47,21 @@ describe("convert — inter-asset edge", () => {
     expect(delta.inRestriction).toEqual(["from-points", "loyalty"])
   })
 
+  it("floors the exact fixed ratio after scaling minor units", () => {
+    const delta = planConvert({
+      fromAsset: POINTS,
+      toAsset: CREDIT,
+      edge: { to: CREDIT.ref, rate: { kind: "fixed", ratio: "0.2899999999999999999" } },
+      amount: 1,
+      sourceRestriction: canonical([]),
+    })
+    expect(delta.inAmount).toBe(28)
+  })
+
   it("enforces a windowed cap when declared on the edge", () => {
     const edge: ConvertEdge = {
       to: "ACME_CREDITS",
-      rate: { kind: "fixed", ratio: 1 },
+      rate: { kind: "fixed", ratio: "1" },
       addsRestriction: ["from-points"],
       cap: { amount: 500, windowSec: 3600 },
     }
@@ -69,7 +80,7 @@ describe("convert — inter-asset edge", () => {
   it("requires consumedInWindow when the edge declares a cap", () => {
     const edge: ConvertEdge = {
       to: "ACME_CREDITS",
-      rate: { kind: "fixed", ratio: 1 },
+      rate: { kind: "fixed", ratio: "1" },
       cap: { amount: 500, windowSec: 3600 },
     }
     expect(() =>
@@ -97,7 +108,7 @@ describe("verifyNoArbitrage", () => {
         settleOut: false,
         spendableOn: ["*"],
         transfer: "internal",
-        convertEdges: [{ to: "ASSET_B", rate: { kind: "fixed", ratio: aToB } } as ConvertEdge],
+        convertEdges: [{ to: "ASSET_B", rate: { kind: "fixed", ratio: String(aToB) } } as ConvertEdge],
       },
     }
     const B: AssetDeclaration = {
@@ -110,7 +121,7 @@ describe("verifyNoArbitrage", () => {
         settleOut: false,
         spendableOn: ["*"],
         transfer: "internal",
-        convertEdges: [{ to: "ASSET_A", rate: { kind: "fixed", ratio: bToA } } as ConvertEdge],
+        convertEdges: [{ to: "ASSET_A", rate: { kind: "fixed", ratio: String(bToA) } } as ConvertEdge],
       },
     }
     return [A, B]

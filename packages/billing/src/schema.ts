@@ -22,9 +22,7 @@ const railId = z.string().regex(/^[a-z][a-z0-9-]*$/)
 const envName = z.string().regex(/^[A-Z][A-Z0-9_]*$/)
 const currency = z.string().regex(/^[A-Za-z]{3}$/)
 /** Rule 22 / E4: a positive decimal written as text, never a binary float. */
-const decimalText = z.string().refine(s => /^[0-9]+(\.[0-9]+)?$/.test(s) && Number(s) > 0, {
-  message: "a positive decimal number as text (no exponent, no sign)",
-})
+const decimalText = z.string().regex(/^(?!0+(\.0+)?$)[0-9]+(\.[0-9]+)?$/, "Expected a positive decimal string")
 /** Rule 22: upper-case ASCII only, the prefix in lower case, the pattern of AIP-49 ASSET.schema.json (full match). */
 const assetRef = z.string().regex(/^(aip:\/\/49\/)?[A-Z0-9][A-Z0-9_]{1,79}$/)
 const fiatRef = /^(aip:\/\/49\/)?[A-Z]{3}$/
@@ -106,7 +104,7 @@ const conversion = z
     to: assetRef,
     rate: z
       .union([
-        z.object({ kind: z.literal("fixed"), ratio: z.number().gt(0) }).strict(),
+        z.object({ kind: z.literal("fixed"), ratio: decimalText }).strict(),
         z.object({ kind: z.literal("oracle"), source: z.string().min(1) }).strict(),
       ])
       .optional(),

@@ -64,7 +64,7 @@
               "required": ["kind", "ratio"],
               "properties": {
                 "kind": { "const": "fixed" },
-                "ratio": { "type": "number", "exclusiveMinimum": 0, "description": "Destination-major per source-major units." }
+                "ratio": { "type": "string", "pattern": "^(?!0+(\\.0+)?$)[0-9]+(\\.[0-9]+)?$", "description": "Positive decimal string in destination major units per source major unit." }
               }
             },
             {

@@ -384,7 +384,7 @@ describe("GUILD_X — guild-minted token, decay + collateralized convert", () =>
       spendableOn: ["*"],
       // 1 AX → 0.5 credits, capped. No reverse edge → no round-trip to arbitrage.
       convertEdges: [
-        { to: "ACME_CREDITS", rate: { kind: "fixed", ratio: 0.5 } },
+        { to: "ACME_CREDITS", rate: { kind: "fixed", ratio: "0.5" } },
       ],
       transfer: "internal",
     },
@@ -433,7 +433,7 @@ describe("GUILD_X — guild-minted token, decay + collateralized convert", () =>
       ruleSet: {
         ...CREDITS.ruleSet,
         convertEdges: [
-          { to: "GUILD_ACME_X", rate: { kind: "fixed", ratio: 2.5 } },
+          { to: "GUILD_ACME_X", rate: { kind: "fixed", ratio: "2.5" } },
         ],
       },
     })

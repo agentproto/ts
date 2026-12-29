@@ -36,7 +36,7 @@ describe("defineAsset", () => {
     expect(() =>
       defineAsset({
         ...CREDIT,
-        ruleSet: { ...CREDIT.ruleSet, convertEdges: [{ to: "ACME_CREDITS", rate: { kind: "fixed", ratio: 1 } }] },
+        ruleSet: { ...CREDIT.ruleSet, convertEdges: [{ to: "ACME_CREDITS", rate: { kind: "fixed", ratio: "1" } }] },
       } as AssetDeclaration),
     ).toThrow(/edge to itself/)
   })

@@ -38,7 +38,7 @@ const POINTS = defineAsset({
     spendableOn: [],
     transfer: "internal",
     convertEdges: [
-      { to: "ACME_CREDITS", rate: { kind: "fixed", ratio: 1 }, addsRestriction: ["from-points"] },
+      { to: "ACME_CREDITS", rate: { kind: "fixed", ratio: "1" }, addsRestriction: ["from-points"] },
     ],
   },
 })

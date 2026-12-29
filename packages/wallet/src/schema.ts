@@ -12,7 +12,7 @@ const convertEdgeSchema = z
   .object({
     to: z.string().min(1),
     rate: z.union([
-      z.object({ kind: z.literal("fixed"), ratio: z.number().positive() }),
+      z.object({ kind: z.literal("fixed"), ratio: z.string().regex(/^(?!0+(\.0+)?$)[0-9]+(\.[0-9]+)?$/) }),
       z.object({ kind: z.literal("oracle"), source: z.string().min(1) }),
     ]),
     addsRestriction: restrictionSchema.optional(),
