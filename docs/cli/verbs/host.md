@@ -406,7 +406,9 @@ It writes `command-guard/exceptions/<session>.json` in the daemon's home, bound
 to the process the daemon records for that session: the guard applies it only to
 commands running under that process, so a restarted session needs a new one. No
 environment variable grants an exception (`AGENTPROTO_COMMAND_GUARD_ALLOW` is
-ignored), and a command detached from its session loses it. A heavy command
+ignored: a script that set it must be changed), and a command detached from its
+session loses it. Each exception granted or revoked is written to the guard's
+journal (`exception-granted`, `exception-revoked`). A heavy command
 under an exception does not wait. It takes a normal slot when one is free, else
 one of 4 overflow slots, a separate pool that never delays another command; when
 those are taken too, it runs without a slot. An install only skips the
@@ -414,8 +416,9 @@ saturated-host check: it still queues for its slot. Commands with no daemon
 session (a Claude Desktop session, a plain shell) have no per-session exception.
 
 **What this does not protect.** The guard is a regulation aid, not a security
-boundary. A session with an unconfined shell runs as the same user as the
-daemon: it can write in the daemon's home, change the other settings below, or
+boundary, and the other settings below are still read from the environment of the
+command. A session with an unconfined shell runs as the same user as the
+daemon: it can write in the daemon's home, or
 not go through the shim at all. Only a confined session (no write access to the
 agentproto home) cannot create an exception for itself, and confinement is what
 to use when a command must really be impossible.

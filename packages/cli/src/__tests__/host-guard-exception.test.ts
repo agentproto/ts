@@ -54,6 +54,26 @@ describe("agentproto host guard-exception", () => {
     expect(existsSync(file())).toBe(false)
   })
 
+  it("journals each exception granted or revoked, and only those", async () => {
+    const lines = (): unknown[] =>
+      readFileSync(join(home, "command-guard", "journal.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l))
+    await runHostGuardException([...ARGS, "--minutes", "5"], deps())
+    await runHostGuardException(["--session", "sess_a", "--revoke"], deps())
+    await runHostGuardException(["--session", "sess_a", "--revoke"], deps())
+    await runHostGuardException(ARGS, deps({ env: { AGENTPROTO_SESSION_ID: "sess_a" } }))
+    expect(lines()).toEqual([
+      {
+        t: "2030-01-01T00:00:00.000Z",
+        decision: "exception-granted",
+        session: "sess_a",
+        pid: 4242,
+        reason: "release hotfix",
+        expiresAt: "2030-01-01T00:05:00.000Z",
+      },
+      { t: "2030-01-01T00:00:00.000Z", decision: "exception-revoked", session: "sess_a" },
+    ])
+  })
+
   it.each([
     ["a shell naming a session", { env: { AGENTPROTO_SESSION_ID: "sess_a" } }],
     ["a process descending from a session", { ancestors: () => new Set([4242]) }],

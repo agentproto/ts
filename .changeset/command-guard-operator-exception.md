@@ -3,8 +3,9 @@
 "@agentproto/cli": minor
 ---
 
-Command guard: session-supplied overrides are ignored.
-`AGENTPROTO_COMMAND_GUARD_ALLOW` no longer lets a command through. An exception
-is now granted by the operator with
+Command guard: the environment variable `AGENTPROTO_COMMAND_GUARD_ALLOW` is now
+ignored. An exception is granted by the operator with
 `agentproto host guard-exception --session <id> --reason <why>`, is limited in
-time and applies only to that session's processes. A refusal says how to ask.
+time, applies only to that session's processes, and is journaled when granted or
+revoked. Scripts that set the variable must be changed. The guard's other
+environment settings are unchanged and are still read.

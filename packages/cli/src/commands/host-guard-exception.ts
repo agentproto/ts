@@ -6,7 +6,7 @@
  * running as the same user that writes the file itself.
  */
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
@@ -54,6 +54,12 @@ async function daemonSessions(): Promise<SessionRow[] | undefined> {
   return body.sessions ?? []
 }
 
+/** One line in the guard's own journal, next to its decisions. */
+function journal(guardDir: string, now: number, decision: string, record: Record<string, unknown>): void {
+  mkdirSync(guardDir, { recursive: true })
+  appendFileSync(join(guardDir, "journal.jsonl"), JSON.stringify({ t: new Date(now).toISOString(), decision, ...record }) + "\n")
+}
+
 const fail = (code: number, message: string): number => {
   process.stderr.write(`${VERB}: ${message}\n`)
   return code
@@ -78,10 +84,15 @@ export async function runHostGuardException(args: readonly string[], deps: Guard
   }
   const sessionId = values.session ?? ""
   if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) return fail(2, "--session <id> is required.")
-  const dir = join(deps.home ?? agentprotoHome(), "command-guard", COMMAND_GUARD_EXCEPTIONS_DIR)
+  const guardDir = join(deps.home ?? agentprotoHome(), "command-guard")
+  const dir = join(guardDir, COMMAND_GUARD_EXCEPTIONS_DIR)
+  const now = deps.now?.() ?? Date.now()
   const file = join(dir, `${sessionId}.json`)
   if (values.revoke) {
-    rmSync(file, { force: true })
+    if (existsSync(file)) {
+      rmSync(file, { force: true })
+      journal(guardDir, now, "exception-revoked", { session: sessionId })
+    }
     process.stdout.write(`Revoked the command guard exception of ${sessionId}.\n`)
     return 0
   }
@@ -101,10 +112,11 @@ export async function runHostGuardException(args: readonly string[], deps: Guard
   if (!session || session.alive === false) return fail(1, `no live session ${sessionId} on the daemon.`)
   if (!session.pid || session.pid <= 1) return fail(1, `session ${sessionId} has no local process to bind an exception to.`)
 
-  const expiresAt = new Date((deps.now?.() ?? Date.now()) + minutes * 60_000).toISOString()
+  const expiresAt = new Date(now + minutes * 60_000).toISOString()
   const exception: CommandGuardException = { sessionId, pid: session.pid, reason, expiresAt }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   writeFileSync(file, JSON.stringify(exception) + "\n", { mode: 0o600 })
+  journal(guardDir, now, "exception-granted", { session: sessionId, pid: session.pid, reason: reason.slice(0, 200), expiresAt })
   process.stdout.write(`Command guard exception for ${sessionId} until ${expiresAt}.\n`)
   return 0
 }
