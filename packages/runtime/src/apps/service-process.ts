@@ -527,8 +527,11 @@ export function startAppServiceProcess(
       try {
         logStream = createWriteStream(deps.logFile, { flags: "a" })
         logStream.on("error", () => undefined) // never crash the daemon on a bad log path
-        child.stdout?.pipe(logStream)
-        child.stderr?.pipe(logStream)
+        // `end: false`: by default the first stream to reach EOF would end the
+        // shared log and drop whatever the other stream still has to write.
+        // The log is closed once the child's stdio has fully closed instead.
+        child.stdout?.pipe(logStream, { end: false })
+        child.stderr?.pipe(logStream, { end: false })
       } catch {
         // A failing log file must not fail the spawn; the ring buffer still logs.
         logStream = undefined
@@ -569,8 +572,12 @@ export function startAppServiceProcess(
       // Registry refused (duplicate id — impossible with minted ids). The
       // child is still live and supervised by the exit handler below.
     }
-    child.once("exit", (code, signal) => {
+    // `close` fires after every stdio stream has ended (unlike `exit`), so no
+    // trailing stdout/stderr output is cut off.
+    child.once("close", () => {
       if (logStream !== undefined) logStream.end()
+    })
+    child.once("exit", (code, signal) => {
       settleChild(child, { code, signal }, reportExit)
     })
     child.once("error", error => {

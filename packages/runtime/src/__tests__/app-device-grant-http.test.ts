@@ -45,6 +45,22 @@ const freePort = (): Promise<number> =>
     srv.listen(0, "127.0.0.1", () => { const port = (srv.address() as AddressInfo).port; srv.close(() => resolve(port)) })
   })
 
+/**
+ * A probed free port can be taken by a parallel test file between the probe
+ * closing and the server listening (the port is only known to be free for an
+ * instant), so retry on EADDRINUSE with a fresh port.
+ */
+async function startOnFreePort(options: (port: number) => RuntimeHttpServerOptions) {
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort()
+    try {
+      return { http: await startHttpServer(options(port)), port }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE" || attempt >= 10) throw err
+    }
+  }
+}
+
 let dir: string
 let prevHome: string | undefined
 let t: number
@@ -82,9 +98,8 @@ async function withServer<T>(fn: (rig: Rig) => Promise<T>): Promise<T> {
   const appRegistry = createAppRegistry()
   for (const appId of [NOTES, OTHER, PLAIN]) appRegistry.upsertApp({ appId, dir, agents: [], workflows: [], unvalidatedAgentTools: [], ui: { path: join(dir, "ui.html"), tools: ["app_data_read"] } })
   const registry = createSessionsRegistry({ persist: false, spawnPty: () => ({ pid: 1, write() {}, resize() {}, kill() {}, onData() {}, onExit() {} }) })
-  const port = await freePort()
   const isolation: IsolationInput = isolationInputOf(appRegistry, { setting: readIsolationSetting({ isolated: [NOTES, OTHER] }) })
-  const http = await startHttpServer({
+  const { http, port } = await startOnFreePort(port => ({
     port, auth: { mode: "bearer", token: "test-bearer" },
     mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "main", version: "0" })).server,
     conversations, events: createRuntimeEvents(), heartbeat, meta: { workspace: process.cwd(), registered: [] }, sessions: registry,
@@ -92,7 +107,7 @@ async function withServer<T>(fn: (rig: Rig) => Promise<T>): Promise<T> {
     appRegistry, appLinkKeyPath: join(dir, "key"),
     appToolCallDeps: { exposedToolsMode: "read", callImportedTool: async (...a: unknown[]) => { toolCalls.push(String(a[0])); return { content: [] } }, dispatchTool: async (tool, args) => { toolCalls.push(tool); return { tool, args } } },
     appIsolation: isolation, deviceGrants: service,
-  } satisfies RuntimeHttpServerOptions)
+  } satisfies RuntimeHttpServerOptions))
   const label = (id: string) => `${labelOfApp(id)}.localhost:${port}`
   const uninstallIso = installIsolation(isolation)
   const uninstallGrants = installDeviceGrants(service)
