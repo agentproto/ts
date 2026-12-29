@@ -105,6 +105,12 @@ export interface GateAddressOptions {
   readonly buildProvider?: (creds: Record<string, string>) => TunnelProvider
 }
 
+interface Controllers {
+  readonly start: AbortController
+  readonly release: AbortController
+  phase: "start" | "release"
+}
+
 export type GatePhase = "closed" | "opening" | "open" | "closing"
 
 export interface GateAddressState {
@@ -176,12 +182,12 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
   /** The start itself, before any error handling: what a close waits for once a reservation may exist. */
   let rawStart: Promise<OpenedAddress> | undefined
   /** A deletion of an earlier opening's reservation still being retried. It never outlives the next opening. */
-  let pendingRelease: { cancel: () => void; auth: ProvisioningAuthorization; abort: () => void; attempt?: Promise<unknown> } | undefined
+  let pendingRelease: { cancel: () => void; attempt: Promise<void> } | undefined
   let closing: Promise<void> | undefined
   let provider: TunnelProvider | undefined
   let auth: ProvisioningAuthorization | undefined
   let identity: TunnelIdentity | undefined
-  let controller: AbortController | undefined
+  let controller: Controllers | undefined
   let opened: OpenedAddress | undefined
   let remote: GateAddressState["remote"]
   let cancels: Array<() => void> = []
@@ -194,43 +200,54 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     lossCancel = undefined
   }
 
-  /** The provider's calls to the service: each bounded in time, and all abortable together once the opening is over. */
-  const boundedFetch = (base: FetchLike, controller: AbortController): FetchLike => (url, init) =>
-    base(url, { ...init, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeoutMs)]) })
+  /**
+   * The provider's calls to the service: each bounded in time. While the door starts they answer to `start`, which
+   * is cut when a close gives up waiting for the start; the cleanup that follows answers to `release`, a fresh
+   * signal, so it is never born aborted.
+   */
+  const boundedFetch = (base: FetchLike, c: Controllers): FetchLike => (url, init) =>
+    base(url, { ...init, signal: AbortSignal.any([c.phase === "start" ? c.start.signal : c.release.signal, AbortSignal.timeout(requestTimeoutMs)]) })
 
-  const buildProvider = (token: string, controller: AbortController): TunnelProvider => {
+  const buildProvider = (token: string, c: Controllers): TunnelProvider => {
     const creds = { provisionerUrl: opts.provisionerUrl, apiKey: token }
     const base = opts.providerDeps?.fetch ?? defaultFetch
     const p = opts.buildProvider
       ? opts.buildProvider(creds)
-      : cloudflareProvisionedTunnelProvider(creds, { protocol: "http2", ...opts.providerDeps, fetch: boundedFetch(base, controller) })
+      : // the door is TCP only: `protocol` comes after the spread so nothing can put it back to QUIC
+        cloudflareProvisionedTunnelProvider(creds, { ...opts.providerDeps, protocol: "http2", fetch: boundedFetch(base, c) })
     // Never anything but the provisioned tunnel: not quick, not a fallback.
     if (p.slug !== CLOUDFLARE_PROVISIONED_SLUG) throw new Error("phone-connect: the door only uses the cloudflare-provisioned tunnel")
     return p
   }
 
   /**
-   * Ends the retries of an earlier opening: aborts a deletion in flight and waits for its authorization to be revoked,
-   * so nothing of that opening can reach the service after the next opening's reservation.
+   * Ends the cleanup of an earlier opening and waits for it to be over (it revokes its own authorization, once, at
+   * its end), so nothing of that opening is still sent when the next opening's PUT is. Calls are all bounded in time,
+   * so the wait is too. A request the service already accepted cannot be recalled from here: the service's lease,
+   * and a fence on DELETE, are what bound that.
    */
   const cancelPendingRelease = async (): Promise<void> => {
     const r = pendingRelease
     if (!r) return
-    pendingRelease = undefined
     r.cancel()
-    r.abort()
-    // The deletion in flight settles (it was aborted) before anything of the next opening is sent.
-    if (r.attempt) {
-      await new Promise<void>(resolve => {
-        const stop = clock.after(releaseTimeoutMs, resolve)
-        void Promise.resolve(r.attempt).then(() => (stop(), resolve()), () => (stop(), resolve()))
-      })
-    }
-    await Promise.resolve(opts.revoke?.(r.auth)).catch(() => {})
+    await new Promise<void>(resolve => {
+      const stop = clock.after(requestTimeoutMs + releaseTimeoutMs, resolve)
+      void r.attempt.then(() => (stop(), resolve()))
+    })
+    if (pendingRelease === r) pendingRelease = undefined
   }
 
-  /** Deletes the reservation, retrying while the lease could still run. Resolves with where it ended. */
-  const release = async (p: TunnelProvider, id: TunnelIdentity, a: ProvisioningAuthorization, deadline: number, abort: () => void, late?: Promise<unknown>): Promise<"released" | "pending" | "abandoned"> => {
+  /**
+   * One cleanup for an opening: delete the reservation (retrying while the lease could still run), wait for a start
+   * that outlived the close and sweep what it made, then revoke the authorization, once. It is the only holder of
+   * the old authorization and stays registered in `pendingRelease` until all of that is over.
+   * `early` says where things stand once the close can move on.
+   */
+  const runCleanup = (p: TunnelProvider, id: TunnelIdentity, a: ProvisioningAuthorization, deadline: number, c: Controllers, late?: Promise<unknown>) => {
+    let cancelled = false
+    let cancelSleep = (): void => {}
+    let settleEarly!: (r: "released" | "pending") => void
+    const early = new Promise<"released" | "pending">(r => (settleEarly = r))
     const attempt = (): Promise<boolean> =>
       new Promise<boolean>(resolve => {
         const stop = clock.after(releaseTimeoutMs, () => resolve(false))
@@ -239,51 +256,45 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
           () => (stop(), resolve(false)),
         )
       })
-    const finish = async (r: "released" | "abandoned", mine: boolean): Promise<typeof r> => {
-      // The authorization stays valid until a start that outlived the close has landed and been swept.
-      if (late) await late.catch(() => {})
-      await Promise.resolve(opts.revoke?.(a)).catch(() => {})
-      if (mine) emit({ type: r === "released" ? "released" : "release_abandoned" })
-      return r
+    const me: NonNullable<typeof pendingRelease> = {
+      cancel: () => {
+        cancelled = true
+        c.release.abort()
+        cancelSleep()
+      },
+      attempt: Promise.resolve(),
     }
-    if (await attempt()) {
-      if (!late) return finish("released", true)
-      // Not awaited: the close does not wait for a start that never answers; the next opening waits for it.
-      const me = { cancel: () => {}, auth: a, abort, attempt: undefined as Promise<unknown> | undefined }
-      pendingRelease = me
-      me.attempt = finish("released", true).finally(() => {
-        if (pendingRelease === me) pendingRelease = undefined
-      })
-      return "released"
-    }
-    emit({ type: "release_pending" })
-    // Keep trying in the background, until the next opening or the lease's end (the service expires it by itself then).
-    const me: NonNullable<typeof pendingRelease> = { cancel: () => {}, auth: a, abort }
-    pendingRelease = me
-    const alive = (): boolean => pendingRelease === me
-    const again = (): void => {
-      if (clock.now() >= deadline) {
-        pendingRelease = undefined
-        remote = "abandoned"
-        void finish("abandoned", true)
-        return
-      }
-      me.cancel = clock.after(retryMs, () => {
-        if (!alive()) return
-        const run = attempt()
-        me.attempt = run
-        void run.then(ok => {
-          if (!alive()) return
-          if (ok) {
-            pendingRelease = undefined
-            remote = "released"
-            void finish("released", true)
-          } else again()
+    me.attempt = (async () => {
+      let ok = await attempt()
+      if (!ok) {
+        emit({ type: "release_pending" })
+        settleEarly("pending")
+      } else if (late) settleEarly("pending")
+      while (!ok && !cancelled && clock.now() < deadline) {
+        await new Promise<void>(resolve => {
+          const t = clock.after(retryMs, resolve)
+          cancelSleep = () => (t(), resolve())
         })
-      })
-    }
-    again()
-    return "pending"
+        if (cancelled) break
+        ok = await attempt()
+      }
+      if (late) {
+        await late.catch(() => {})
+        // what the late start made, deleted while the authorization is still good
+        if (!cancelled) ok = (await attempt()) || ok
+        else void attempt()
+      }
+      await Promise.resolve(opts.revoke?.(a)).catch(() => {})
+      if (!cancelled) {
+        remote = ok ? "released" : "abandoned"
+        emit({ type: ok ? "released" : "release_abandoned" })
+      }
+      settleEarly(ok ? "released" : "pending")
+    })().finally(() => {
+      if (pendingRelease === me) pendingRelease = undefined
+    })
+    pendingRelease = me
+    return early
   }
 
   const doClose = async (reason: CloseReason): Promise<void> => {
@@ -306,7 +317,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     if (p) {
       await p.stop().catch(() => {})
       // A start still waiting on the service may create the reservation after the stop: let it settle first, so the
-      // deletion below is the last word. The wait is bounded; a start that outlasts it is swept by a second deletion.
+      // deletion below is the last word. The wait is bounded; a start that outlasts it is cut and swept by the cleanup.
       if (inflight) {
         let settled = false
         const done = inflight.then(() => {}, () => {}).finally(() => (settled = true))
@@ -314,18 +325,18 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
           const stop = clock.after(releaseTimeoutMs, resolve)
           void done.then(() => (stop(), resolve()))
         })
-        if (!settled && id) {
-          // The start outlived the wait: cut its calls, and sweep what it creates if it ever lands.
-          ctl?.abort()
-          late = done.then(() => p.destroy?.(id)).catch(() => {})
+        if (!settled) {
+          ctl?.start.abort()
+          late = done
         }
       }
+      if (ctl) ctl.phase = "release"
     }
     provider = undefined
     controller = undefined
     identity = undefined
     auth = undefined
-    if (p && id && a) remote = await release(p, id, a, Math.max(deadline, clock.now()), () => ctl?.abort(), late)
+    if (p && id && a && ctl) remote = await runCleanup(p, id, a, Math.max(deadline, clock.now()), ctl, late)
     else if (a) await Promise.resolve(opts.revoke?.(a)).catch(() => {})
     phase = "closed"
     emit({ type: "closed", reason })
@@ -359,7 +370,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     }
     auth = a
     identity = { key: GATE_TUNNEL_KEY, hostnames: [], root: opts.root, leaseSeconds: Math.floor(lease / 1000) }
-    controller = new AbortController()
+    controller = { start: new AbortController(), release: new AbortController(), phase: "start" }
     provider = buildProvider(a.token, controller)
     const p = provider
     const result = await p

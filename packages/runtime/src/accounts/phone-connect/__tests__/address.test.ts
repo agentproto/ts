@@ -669,4 +669,90 @@ describe("gate address", () => {
       expect(order.indexOf("DELETE /v1/authorizations/current")).toBeGreaterThan(order.lastIndexOf("PUT /v1/tunnels/phone-connect"))
     })
   })
+
+  describe("fourth review", () => {
+    /** A fetch that, like the real one, refuses a call whose signal is already aborted. */
+    const honoring = (inner: FetchLike, hold?: { put?: Promise<void>; deleteFails?: () => boolean }): FetchLike => async (url, init) => {
+      if (init?.signal?.aborted) throw init.signal.reason ?? new Error("aborted")
+      if (init?.method === "PUT" && hold?.put) await hold.put
+      if (init?.method === "DELETE" && url.includes("/v1/tunnels/") && hold?.deleteFails?.()) throw new TypeError("fetch failed")
+      return inner(url, init)
+    }
+
+    it("the cleanup after a start that outlasted the wait is sent with a live signal, and sweeps what lands", async () => {
+      const w = world()
+      let land!: () => void
+      const put = new Promise<void>(r => (land = r))
+      const a = createGateAddress({
+        ...w.opts,
+        buildProvider: undefined,
+        providerDeps: { fetch: honoring(w.prov.fetch, { put }), spawner: w.sp.spawner, healthIntervalMs: 0, publicDns: false },
+      })
+      const failed = a.open(target).catch(e => e)
+      await flush()
+      const closing = a.close("cancelled")
+      await flush()
+      await w.clock.run(21_000)
+      await closing
+      // the first deletion reached the service (it was not born aborted)
+      expect(w.prov.requests.some(r => r.method === "DELETE" && r.path === "/v1/tunnels/phone-connect")).toBe(true)
+      expect(w.revoked).toHaveLength(0)
+      land() // the aborted PUT: the real fetch has already given up on it
+      await failed
+      await flush()
+      expect(w.revoked).toHaveLength(1)
+      expect(w.prov.reservations.size).toBe(0)
+    })
+
+    it("the late start stays tracked through failing retries, and the next opening waits for it", async () => {
+      const w = world()
+      let land!: () => void
+      const put = new Promise<void>(r => (land = r))
+      let failDelete = true
+      const a = createGateAddress({
+        ...w.opts,
+        buildProvider: undefined,
+        providerDeps: { fetch: async (u, i) => honoring(w.prov.fetch, { put, deleteFails: () => failDelete })(u, i), spawner: w.sp.spawner, healthIntervalMs: 0, publicDns: false },
+      })
+      const failed = a.open(target).catch(e => e)
+      await flush()
+      const closing = a.close("cancelled")
+      await flush()
+      await w.clock.run(21_000)
+      await closing
+      expect(a.state().remote).toBe("pending")
+      await w.clock.run(45_000) // retries keep failing
+      const reopening = a.open(target).catch(e => e)
+      await flush()
+      // nothing of the new opening has been sent while the old cleanup is not over
+      expect(w.prov.requests.filter(r => r.method === "POST" && r.path === "/v1/authorizations")).toHaveLength(1)
+      failDelete = false
+      land()
+      await w.clock.run(60_000)
+      await failed
+      await reopening
+      await flush()
+      expect(w.revoked.length).toBeGreaterThanOrEqual(1)
+      await a.close("cancelled")
+      expect(w.prov.reservations.size).toBe(0)
+    })
+
+    it("the revocation of an old authorization happens once", async () => {
+      const w = world()
+      const a = createGateAddress(w.opts)
+      await a.open(target)
+      await a.close("success")
+      expect(w.revoked).toHaveLength(1)
+      expect(w.prov.requests.filter(r => r.path === "/v1/authorizations/current")).toHaveLength(1)
+    })
+
+    it("the connector stays on TCP whatever the provider deps say", async () => {
+      const w = world()
+      const a = createGateAddress({ ...w.opts, buildProvider: undefined, providerDeps: { ...w.opts.providerDeps!, protocol: "quic" } })
+      await a.open(target)
+      expect(w.sp.requests[0]!.args).toContain("http2")
+      expect(w.sp.requests[0]!.args).not.toContain("quic")
+      await a.close("cancelled")
+    })
+  })
 })
