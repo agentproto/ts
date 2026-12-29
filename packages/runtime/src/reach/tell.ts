@@ -19,6 +19,7 @@ import { dirname, join } from "node:path"
 import { isAcknowledged, type ReachAdapter, type ReachMessage, type ReachReceipt } from "@agentproto/reach"
 
 import { sendThroughRoute } from "./router.js"
+import type { TellRedirect } from "./principal-redirect.js"
 
 export const REACH_TELL_DAILY_LIMIT = 20
 export const REACH_TELL_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -45,8 +46,8 @@ export interface ReachTellInput {
 export type ReachTellAttempt = { adapterId: string; status: string; reason?: string }
 
 export type ReachTellResult =
-  | { status: string; adapterId?: string; reason?: string; attempts: ReachTellAttempt[] }
-  | { error: "reach_rate_limited" | "urgency_now_refused" | "invalid_input"; message?: string }
+  | { status: string; adapterId?: string; reason?: string; attempts: ReachTellAttempt[]; redirectedTo?: string; note?: string }
+  | { error: "reach_rate_limited" | "urgency_now_refused" | "invalid_input" | "reach_redirect_failed"; message?: string }
 
 export interface ReachTeller {
   send(input: ReachTellInput): Promise<ReachTellResult>
@@ -59,6 +60,8 @@ export interface ReachTellerOptions {
   dir: string
   log?: (line: string) => void
   now?: () => number
+  /** Hand a session's tell to a principal agent instead of the owner route. Absent: never. */
+  redirect?: TellRedirect
 }
 
 interface TellLine {
@@ -172,6 +175,44 @@ export function createReachTeller(opts: ReachTellerOptions): ReachTeller {
     if (calls.size >= REACH_TELL_DAILY_LIMIT) {
       log(`reach: rate-limited ${sessionId}`)
       return { error: "reach_rate_limited" }
+    }
+    if (opts.redirect) {
+      const out = await opts.redirect(input)
+      if (out) {
+        const callId = randomUUID()
+        const at = new Date(now()).toISOString()
+        const line: TellLine = {
+          callId,
+          key,
+          sessionId,
+          adapterId: out.redirected ? out.to : "principal",
+          kind: "principal",
+          status: out.redirected ? "delivered" : "failed",
+          ...(out.redirected ? {} : { reason: out.reason }),
+          at,
+        }
+        const lines = load()
+        lines.push(line)
+        prune(lines)
+        try {
+          mkdirSync(dirname(file), { recursive: true })
+          appendFileSync(file, JSON.stringify(line) + "\n")
+        } catch (err) {
+          log(`reach: could not write a tell receipt: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        if (!out.redirected) {
+          return {
+            error: "reach_redirect_failed",
+            message: `tells from sessions are handed to the declared principal agent, which could not take this one: ${out.reason}. Nothing was sent to the owner.`,
+          }
+        }
+        return {
+          status: "redirected",
+          redirectedTo: out.to,
+          note: "Handed to the principal agent, which decides what the owner reads. Nothing was sent to the owner directly.",
+          attempts: [{ adapterId: out.to, status: "delivered" }],
+        }
+      }
     }
     const route = opts.route()
     if (route.length === 0) return { status: "undelivered", reason: "no-route", attempts: [] }

@@ -717,9 +717,8 @@ export interface ApprovalsConfig {
  * announces on its own exactly as before. Read at boot; lockout key, and each
  * webhook `secret` and chat-sdk `accessToken` is redacted on read.
  */
-export interface ReachConfig {
-  routes?: Record<string, ReachRouteEntry[]>
-}
+/** `tells.principal`: a session id or `label:<operatorLabel>`; tells from other sessions go to it, not to the owner. */
+export interface ReachConfig { routes?: Record<string, ReachRouteEntry[]>; tells?: { principal?: string } }
 
 /**
  * MCP gateway policy (top-level `mcp`). Distinct from `defaults.mcp`, which

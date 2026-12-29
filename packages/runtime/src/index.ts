@@ -422,7 +422,7 @@ import {
   createTelegramReachAdapter,
   loadChatSdkReachFactory,
   planReachRoute,
-  registerReachTools,
+  registerReachTools, createPrincipalRedirect, readTellsPrincipal,
   routeNamesChatSdk, createApprovalRouterDelivery,
   type ReachTeller,
 } from "./reach/index.js"
@@ -6011,7 +6011,7 @@ export async function createGateway(
       ]
     : []
   reachTeller = createReachTeller({
-    route: () => (reachOn ? reachPlan.adapters : reachFloorOnly),
+    route: () => (reachOn ? reachPlan.adapters : reachFloorOnly), redirect: createPrincipalRedirect({ principal: () => readTellsPrincipal(), registry: sessions }),
     dir: persist ? resolveReachTellDir() : join(mkdtempSync(join(tmpdir(), "agentproto-reach-")), "reach"),
   })
 
