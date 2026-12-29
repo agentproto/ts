@@ -31,11 +31,15 @@ fixes the display order of the first ones. Nothing generated is committed. See
 
 ## Consuming
 
-- **agentproto**: `agentproto install skill/<slug> --pack agentproto-plugin`,
-  or once published, the bare npm resolution
-  (`agentproto install skill/<slug>` resolves `@agentproto/skill-pack-agentproto`
-  automatically).
+- **agentproto**: `agentproto install skill/agentproto-pack` installs the
+  whole family (`agentproto`, the `ap-*` primitives, the groupers and the
+  `pb-*` playbooks); the bare pack name resolves
+  `@agentproto/skill-pack-agentproto` automatically. Installing a single slug
+  such as `agentproto install skill/agentproto` copies only that card: its
+  routing table then names sibling skills that are not installed unless the
+  whole pack is installed.
 - **Claude Code / Anthropic**: the versioned bundle + zip built to
+
   `dist/agentproto-plugin-v<version>.zip` and attached to this package's
   GitHub release — installable directly, without agentproto.
 

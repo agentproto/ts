@@ -48,11 +48,20 @@ export interface SkillsMethodsHandlers {
   read(uri: URL): Promise<SkillFileContent>
 }
 
+export interface RegisterSkillsMethodsOptions {
+  /** Announce the `skill://` resource template and resources capability. Default true; pass false when the caller has no served skill so the server announces no readable skill file. */
+  resources?: boolean
+}
+
 /**
  * Register the two native methods, the `skill://` template and the extension
  * declaration. Must be called before the server is connected to a transport.
  */
-export function registerSkillsMethods(server: McpServer, handlers: SkillsMethodsHandlers): void {
+export function registerSkillsMethods(
+  server: McpServer,
+  handlers: SkillsMethodsHandlers,
+  options: RegisterSkillsMethodsOptions = {},
+): void {
   server.server.registerCapabilities({
     extensions: { [MCP_SKILLS_EXTENSION]: {} },
   } as unknown as ServerCapabilities)
@@ -64,10 +73,12 @@ export function registerSkillsMethods(server: McpServer, handlers: SkillsMethods
     handlers.get((request.params ?? {}) as Record<string, unknown>),
   )
 
-  server.registerResource(
-    "skill-file",
-    new ResourceTemplate(SKILL_URI_TEMPLATE, { list: undefined }),
-    { description: "A file of a served skill (SKILL.md or any file listed in its manifest)." },
-    async (uri) => ({ contents: [await handlers.read(uri)] }),
-  )
+  if (options.resources !== false) {
+    server.registerResource(
+      "skill-file",
+      new ResourceTemplate(SKILL_URI_TEMPLATE, { list: undefined }),
+      { description: "A file of a served skill (SKILL.md or any file listed in its manifest)." },
+      async (uri) => ({ contents: [await handlers.read(uri)] }),
+    )
+  }
 }

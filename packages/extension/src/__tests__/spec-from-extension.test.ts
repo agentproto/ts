@@ -149,6 +149,20 @@ describe("specFromExtension — composes parent + extension into a runtime spec"
     expect(handle.approval).toBe("on-mutate")
   })
 
+  it("propagates the parent's identityField to the composed spec", () => {
+    const namedParent: DoctypeSpec<{ id?: string; name?: string; description?: string }, { name: string }> = {
+      name: "skill",
+      aip: 3,
+      schemaLiteral: "skill/v1",
+      identityField: "name",
+      pathOf: (h) => `skills/${h.name}/SKILL.md`,
+      define: (params) => ({ name: params.name ?? "" }),
+      parse: () => ({ frontmatter: {}, body: "" }),
+    }
+    const spec = specFromExtension(acmeDealExt, { parent: namedParent as never })
+    expect(spec.identityField).toBe("name")
+  })
+
   it("rejects tighten with minLength > maxLength", () => {
     const badExt = defineExtension({
       ...acmeDealExt,

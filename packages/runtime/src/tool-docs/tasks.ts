@@ -136,6 +136,7 @@ export const tasksToolDoc = defineToolFamilyDoc({
         "`hold: { kind: \"needs-input\" | \"external\", reason }` parks the task without a new status (owner, creator or operator); `hold: null` clears it. Reopening a done task clears `closedReason` and `hold`.",
         "The owner sets status and releases itself; only the creator or operator edit fields, reassign, cancel or reopen a done task.",
         "`status: awaiting_approval` needs non-empty `approvalIds` and waits for a human decision.",
+        "Moves are one legal step: `pending` → `in_progress` | `cancelled`; `in_progress` → `pending` | `done` | `failed` | `cancelled` | `awaiting_approval`; `awaiting_approval` → `in_progress` | `cancelled`; `done` → `pending` (reopen); `failed` and `cancelled` are terminal. A direct `pending` → `done` is refused with `invalid transition pending → done`: claim the task first (`task_claim`), then mark it done.",
       ],
     },
   },

@@ -410,9 +410,41 @@ export function createSkillsCatalog(options: SkillsCatalogOptions = {}): SkillsC
   }
 }
 
-/** Mount the extension on one per-request server. */
-export function registerServedSkills(server: McpServer, options: SkillsCatalogOptions = {}): SkillsCatalog {
+/**
+ * Cheap probe for the `skill-file` resource template decision: a visible
+ * registry entry whose copied folder holds SKILL.md. Never walks or hashes
+ * every file of every skill (that stays in the methods that read them).
+ */
+async function hasServableSkill(options: SkillsCatalogOptions): Promise<boolean> {
+  const registryPath = options.registryPath ?? IMPORTED_SKILLS_PATH()
+  const root = options.root ?? IMPORTED_SKILLS_ROOT()
+  const visible = options.callerFilter ?? aip53SkillFilter
+  const config = await loadImportedSkills(registryPath)
+  for (const entry of config.imports) {
+    if (!visible(options.caller, { id: entry.id, uri: skillUri(entry.id, SKILL_FILE), access: entry.access })) continue
+    try {
+      await fs.access(join(skillImportDir(entry.id, root), SKILL_FILE))
+      return true
+    } catch {
+      // entry present in the registry but its folder/SKILL.md is gone
+    }
+  }
+  return false
+}
+
+/**
+ * Mount the extension on one per-request server. The extension itself stays
+ * announced (`skills/list` answers the present skills, possibly none), but the
+ * `skill-file` resource template and the resources capability are announced
+ * only when the caller has at least one servable skill — an empty registry or
+ * a caller hidden from every skill sees no readable `skill://` resource.
+ * A broken registry or unreadable folder never breaks the MCP request: on
+ * probe error we keep the template announced (the previous behavior) and let
+ * the Skills methods report the real read error.
+ */
+export async function registerServedSkills(server: McpServer, options: SkillsCatalogOptions = {}): Promise<SkillsCatalog> {
   const catalog = createSkillsCatalog({ ...options, callerFilter: options.callerFilter ?? aip53SkillFilter })
-  registerSkillsMethods(server, catalog)
+  const resources = await hasServableSkill(options).catch(() => true)
+  registerSkillsMethods(server, catalog, { resources })
   return catalog
 }

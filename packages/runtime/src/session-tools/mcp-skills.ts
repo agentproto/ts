@@ -383,11 +383,19 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
         },
       })
       const relative = input.path ?? SKILL_FILE
+      const unknownSkillText = async (reason: string): Promise<string> => {
+        const present = (await catalog.skillViews().catch(() => [])).map(view => view.frontmatter.name)
+        const hint =
+          present.length > 0
+            ? ` Skills visible here: ${present.join(", ")} (the registry is in skill_imported_list).`
+            : " No imported skill is registered or visible to this caller (see skill_imported_list)."
+        return `skill_get: ${reason}.${hint}`
+      }
       // A name that cannot be one `skill://` segment (a slash, a space) answers
       // as an absent one, exactly like the catalog's own failure.
       if (!/^[^/?#\s]+$/.test(input.name)) {
         return {
-          content: [{ type: "text", text: `skill_get: unknown skill: ${input.name}.` }],
+          content: [{ type: "text", text: await unknownSkillText(`unknown skill: ${input.name}`) }],
           isError: true,
         }
       }
@@ -450,7 +458,12 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err)
         return {
-          content: [{ type: "text", text: `skill_get: ${reason}.` }],
+          content: [
+            {
+              type: "text",
+              text: reason.includes("unknown skill:") ? await unknownSkillText(reason) : `skill_get: ${reason}.`,
+            },
+          ],
           isError: true,
         }
       }

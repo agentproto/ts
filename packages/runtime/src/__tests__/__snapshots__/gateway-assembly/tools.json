@@ -11273,7 +11273,7 @@
           "description": "The rev you last read."
         },
         "status": {
-          "description": "Target status; done→pending reopens.",
+          "description": "Target status; done→pending reopens. pending→done refused: claim first (task_claim).",
           "type": "string",
           "enum": [
             "pending",
@@ -15805,7 +15805,7 @@
           "type": "string"
         },
         "types": {
-          "description": "Type globs. Defaults to the provider's defaults.",
+          "description": "Type globs; defaults per provider. session: only session.turn.ended, session.awaiting_input, session.exited (else unknown_types). github: github.<event>.<action>.",
           "type": "array",
           "items": {
             "type": "string"
@@ -15840,7 +15840,7 @@
           "type": "string"
         },
         "expiresAt": {
-          "description": "ISO expiry; defaults to 7 days for session targets. An update that omits it keeps the existing expiry.",
+          "description": "ISO expiry; default 7 days for session targets; omitted on update keeps it.",
           "type": "string"
         }
       },

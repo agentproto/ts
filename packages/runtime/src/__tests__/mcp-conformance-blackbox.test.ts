@@ -198,7 +198,7 @@ async function startRig(): Promise<Rig> {
       extensions: {},
       humanGate: async () => ((await resolveHumanGate(load)) ? humanGate : undefined),
       decorateServer: async server => {
-        if (await resolveSkillsExtension(load)) registerServedSkills(server, skillPaths)
+        if (await resolveSkillsExtension(load)) await registerServedSkills(server, skillPaths)
       },
       tasks: async () => ((await resolveTaskSettings(load)).enabled ? projector : undefined),
     },

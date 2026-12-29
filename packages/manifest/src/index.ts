@@ -38,6 +38,9 @@ export {
  * shape (output of `define`). For most AIPs `THandle` extends
  * `TParams` — handles are just frozen, defaulted definitions.
  */
+/** Field a doctype reads as its identity for one params object. */
+export type DoctypeIdentityField = "id" | "slug" | "name"
+
 export interface DoctypeSpec<
   TParams extends { id?: string; slug?: string; name?: string },
   THandle,
@@ -46,6 +49,13 @@ export interface DoctypeSpec<
   name: string
   /** AIP number — surfaces in error messages for provenance. */
   aip: number
+  /**
+   * Field that carries the doctype identity in params/frontmatter. Default "id";
+   * name-keyed doctypes (skill, role) set "name". A doctype whose branches use
+   * different fields (collection: name for schema/v1, id for item/v1) passes a
+   * function of the params.
+   */
+  identityField?: DoctypeIdentityField | ((params: Record<string, unknown>) => DoctypeIdentityField)
   /** Frontmatter `schema:` literal (e.g. "agentproto/tool/v1"). */
   schemaLiteral: string
   /**
@@ -272,8 +282,35 @@ export function createVerbs<
     block: RefBlock<TParams>,
     ctx: ResolveContext = {},
   ): Promise<THandle> {
+    const identityFieldOf = (params: Record<string, unknown>): DoctypeIdentityField => {
+      const field = spec.identityField
+      if (field === undefined) return "id"
+      return typeof field === "function" ? field(params) : field
+    }
     if ("inline" in block) {
-      return spec.define(block.inline)
+      const inline = block.inline as unknown
+      if (inline === null || typeof inline !== "object" || Array.isArray(inline)) {
+        const field = identityFieldOf({})
+        throw new Error(
+          `${spec.name}.resolve (AIP-${spec.aip}): an inline block must be an object with the ${spec.name} fields, e.g. { inline: { ${field}: "my-${spec.name}", ... } }`,
+        )
+      }
+      const record = inline as Record<string, unknown>
+      const identityField = identityFieldOf(record)
+      const missingIdentity = () =>
+        new Error(
+          `${spec.name}.resolve (AIP-${spec.aip}): the inline block is missing a valid "${identityField}" field. ` +
+            `Pass { inline: { ${identityField}: "my-${spec.name}", ... } } with the ${spec.name} fields.`,
+        )
+      const value = record[identityField]
+      if (typeof value !== "string" || value.trim() === "") throw missingIdentity()
+      try {
+        return spec.define(block.inline)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (/invalid id 'undefined'/.test(message)) throw missingIdentity()
+        throw err
+      }
     }
     if ("file" in block) {
       const baseDir = ctx.baseDir ?? "."
@@ -283,15 +320,17 @@ export function createVerbs<
     }
     if ("ref" in block) {
       if (!ctx.resolveRef) {
+        const field = identityFieldOf({})
         throw new Error(
-          `${spec.name}.resolve (AIP-${spec.aip}): block has \`ref: '${block.ref}'\` but no resolveRef provided in context — registries must inject their own resolver`,
+          `${spec.name}.resolve (AIP-${spec.aip}): cannot resolve { ref: "${block.ref}" } because no registry resolver is available here. ` +
+            `Use { inline: { ${field}: "...", ... } } with the ${spec.name} fields or { file: "path/to/${filename}" } instead.`,
         )
       }
       const resolved = await ctx.resolveRef(block.ref)
       return spec.define(resolved as TParams)
     }
     throw new Error(
-      `${spec.name}.resolve (AIP-${spec.aip}): block must have one of inline | ref | file`,
+      `${spec.name}.resolve (AIP-${spec.aip}): block must have exactly one of inline | ref | file.`,
     )
   }
 

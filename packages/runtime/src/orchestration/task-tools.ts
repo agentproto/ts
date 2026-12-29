@@ -356,7 +356,9 @@ export function registerTaskTools(
       status: z
         .enum(TASK_STATUSES)
         .optional()
-        .describe("Target status; done→pending reopens."),
+        .describe(
+          "Target status; done→pending reopens. pending→done refused: claim first (task_claim).",
+        ),
       title: z.string().optional().describe("New title (creator/operator)."),
       description: z.string().optional().describe("New description (creator/operator)."),
       blockedBy: jsonTolerant(z.array(z.string()))

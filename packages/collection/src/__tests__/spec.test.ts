@@ -106,4 +106,39 @@ describe("collectionVerbs", () => {
     const parsed = parseCollectionManifest(dry.rendered)
     expect(parsed.frontmatter.schema).toBe("collection.item/v1")
   })
+
+  it("resolves an inline collection.schema/v1 block keyed by name (with or without schema)", async () => {
+    const withSchema = await collectionVerbs.resolve({
+      inline: {
+        schema: "collection.schema/v1",
+        name: "tasks",
+        title: "Tasks",
+        description: "A minimal task collection.",
+        version: "1.0.0",
+      },
+    })
+    expect(withSchema).toMatchObject({ schema: "collection.schema/v1", name: "tasks" })
+    const withoutSchema = collectionVerbs.resolve({
+      inline: {
+        name: "tasks",
+        title: "Tasks",
+        description: "A minimal task collection.",
+        version: "1.0.0",
+      } as unknown as CollectionVerbParams,
+    })
+    await expect(withoutSchema).rejects.toThrow(/schema: Invalid discriminator/)
+    await expect(withoutSchema).rejects.not.toThrow(/missing a valid "id"/)
+  })
+
+  it("resolves an inline collection.item/v1 block keyed by id", async () => {
+    const item = await collectionVerbs.resolve({
+      inline: {
+        schema: "collection.item/v1",
+        collection: "tasks",
+        id: "TASK-1",
+        title: "Ship the release notes",
+      },
+    })
+    expect(item).toMatchObject({ schema: "collection.item/v1", id: "TASK-1" })
+  })
 })

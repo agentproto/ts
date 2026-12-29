@@ -99,7 +99,7 @@ import type {
   TaskChangedEvent,
 } from "../sessions/event-bus.js"
 import { createSystemWriter } from "./task-ledger-system.js"
-import { readiness } from "./task-ledger-types.js"
+import { invalidTransitionMessage, readiness } from "./task-ledger-types.js"
 import type { TaskBurstMonitor } from "./task-burst-monitor.js"
 import { createLinkWriter, type TaskLinkWriter, type TaskPrLink } from "./task-links.js"
 import type { TaskClosedReason, TaskEvidenceSource, TaskHold, TaskReadiness, TaskSystemWriter } from "./task-ledger-types.js"
@@ -1213,7 +1213,7 @@ export function createTaskLedger(opts: {
         return {
           ok: false,
           conflict: false,
-          error: `invalid transition ${task.status} → ${target}`,
+          error: invalidTransitionMessage(task.status, target, ALLOWED_TRANSITIONS[task.status]),
         }
       }
       // cancel + reopen are manager verbs.

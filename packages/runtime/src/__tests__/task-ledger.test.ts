@@ -28,6 +28,7 @@ import {
   type TaskVerifySupervisor,
   type TaskWriteResult,
 } from "../orchestration/task-ledger.js"
+import { invalidTransitionMessage } from "../orchestration/task-ledger-types.js"
 import type { GateSpec } from "../orchestration/supervisor.js"
 
 // ── Fixtures ──────────────────────────────────────────────────────────
@@ -333,12 +334,18 @@ describe("state machine", () => {
     expect(claimed.rev).toBe(1)
   })
 
-  it("refuses pending → done (the machine is small on purpose)", () => {
+  it("refuses pending → done and explains the way through in_progress", () => {
     const { ledger } = harness({ sessions: LINEAGE })
     const t = mustOk(ledger.create({ title: "t" }, session("sup")))
-    expect(
-      mustError(ledger.update({ taskId: t.taskId, rev: t.rev, status: "done" }, session("sup"))),
-    ).toContain("invalid transition")
+    const message = mustError(
+      ledger.update({ taskId: t.taskId, rev: t.rev, status: "done" }, session("sup")),
+    )
+    expect(message).toContain("invalid transition pending → done")
+    expect(message).toContain("allowed from pending: in_progress, cancelled")
+    expect(message).toContain("task_claim")
+    expect(message).toContain("in_progress")
+    const pendingMessage = invalidTransitionMessage("pending", "pending", ["in_progress", "cancelled"])
+    expect(pendingMessage).not.toContain("task_claim")
   })
 
   it("in_progress → failed closes the task", () => {

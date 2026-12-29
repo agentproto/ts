@@ -5,6 +5,20 @@ Update a task (rev-CAS: pass the rev you last read; a mismatch answers
 (`owner:null`); the CREATOR/operator also edit fields, reassign `owner`, cancel,
 and reopen a done task (`status:"pending"`).
 
+Status moves are one legal step at a time:
+
+- `pending` → `in_progress` | `cancelled`
+- `in_progress` → `pending` | `done` | `failed` | `cancelled` | `awaiting_approval`
+- `awaiting_approval` → `in_progress` | `cancelled`
+- `done` → `pending` (reopen, creator/operator only)
+- `failed`, `cancelled` — terminal
+
+`pending` → `done` is refused (`invalid transition pending → done`) on purpose:
+a task must be claimed before it can be completed. Call `task_claim`, or move
+it to `in_progress` (`status:"in_progress"`, or reassign and start it in one
+write), then report `status:"done"`. The refusal names the moves allowed from
+the current status.
+
 `status:"done"` on a task with a declared `verify` does NOT close it
 immediately — the reply says `verifying:true` and the gate decides after your
 turn ends (green → done, red → stays `in_progress` with `lastVerifyError`; watch

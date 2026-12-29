@@ -14,6 +14,7 @@ import type { RoleDefinition, RoleHandle } from "./types.js"
 export const roleSpec: DoctypeSpec<RoleDefinition, RoleHandle> = {
   name: "role",
   aip: 47,
+  identityField: "name",
   schemaLiteral: "role/v1",
   pathOf: (h) => `roles/${h.name}/ROLE.md`,
   define: defineRole,

@@ -498,12 +498,17 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
       subject: z.string().optional().describe("Raw subject: \"github:owner/repo#42\" or \"session:sess_x\". Mutually exclusive with prUrl."),
       prUrl: z.string().optional().describe("https://github.com/owner/repo/pull/N — sugar for subject+types+until."),
       sessionId: z.string().optional().describe("Delivery target session. Defaults to the caller."),
-      types: z.array(z.string()).optional().describe("Type globs. Defaults to the provider's defaults."),
+      types: z
+        .array(z.string())
+        .optional()
+        .describe(
+          "Type globs; defaults per provider. session: only session.turn.ended, session.awaiting_input, session.exited (else unknown_types). github: github.<event>.<action>.",
+        ),
       urgency: urgencyField.optional().describe("Inbox delivery urgency. Default \"next-turn\"."),
       until: untilField.optional().describe("Lifetime. Default \"subject_terminal\" (prUrl / session subject), else \"never\"."),
       batchMs: z.number().int().min(0).optional().describe("Coalesce a burst into ONE message after this many ms. Default 0."),
       provider: z.string().optional().describe("Backend: local-gh | webhook | agentpush | session. Defaults by subject/readiness."),
-      expiresAt: z.string().optional().describe("ISO expiry; defaults to 7 days for session targets. An update that omits it keeps the existing expiry."),
+      expiresAt: z.string().optional().describe("ISO expiry; default 7 days for session targets; omitted on update keeps it."),
     },
     async (input: SentinelWatchInput) => {
       const result = await createSentinelWatch(

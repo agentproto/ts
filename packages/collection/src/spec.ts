@@ -22,6 +22,7 @@ export const collectionSpec: DoctypeSpec<CollectionVerbParams, CollectionHandle>
   name: "collection",
   aip: 18,
   schemaLiteral: "collection.schema/v1",
+  identityField: (params) => (params.schema === "collection.item/v1" ? "id" : "name"),
   pathOf: (h) =>
     h.schema === "collection.item/v1"
       ? `items/${h.id}/ITEM.md`

@@ -172,10 +172,47 @@ describe("createVerbs — resolve (inline | ref | file)", () => {
     }
   })
 
-  it("ref throws without a resolveRef in ctx", async () => {
+  it("inline without an id explains the missing field instead of invalid id 'undefined'", async () => {
     await expect(
-      verbs.resolve({ ref: "@acme/runners/python-3.12" }),
-    ).rejects.toThrow(/no resolveRef provided/)
+      verbs.resolve({ inline: { description: "No identity" } as unknown as FakeParams }),
+    ).rejects.toThrow(/inline block is missing a valid "id" field/)
+    await expect(
+      verbs.resolve({ inline: { description: "No identity" } as unknown as FakeParams }),
+    ).rejects.not.toThrow(/undefined/)
+  })
+
+  it("a name-keyed doctype asks for its own identity field, not id", async () => {
+    const namedSpec: DoctypeSpec<{ name?: string; description?: string }, { name: string; description: string }> = {
+      name: "namedthing",
+      aip: 998,
+      identityField: "name",
+      schemaLiteral: "agentproto/namedthing/v1",
+      pathOf: (h) => `${h.name}/NAMED.md`,
+      define: (params) => {
+        if (typeof params.name !== "string" || params.name === "") {
+          throw new Error("defineNamedThing: invalid id 'undefined'")
+        }
+        return { name: params.name, description: params.description ?? "" }
+      },
+      parse: (source) => {
+        const parsed = matter(source)
+        return {
+          frontmatter: parsed.data as Record<string, unknown>,
+          body: parsed.content,
+        }
+      },
+    }
+    const namedVerbs = createVerbs(namedSpec)
+    await expect(namedVerbs.resolve({ inline: { description: "No name" } })).rejects.toThrow(
+      /inline block is missing a valid "name" field.*Pass \{ inline: \{ name: "my-namedthing"/,
+    )
+  })
+
+  it("ref without a resolver explains the alternatives and names the ref", async () => {
+    const failure = verbs.resolve({ ref: "@acme/runners/python-3.12" })
+    await expect(failure).rejects.toThrow(/cannot resolve \{ ref: "@acme\/runners\/python-3\.12" \}/)
+    await expect(failure).rejects.toThrow(/Use \{ inline:/)
+    await expect(failure).rejects.toThrow(/\{ file: "path\/to\/FAKE\.md" \}/)
   })
 
   it("ref dispatches via the ctx.resolveRef registry", async () => {

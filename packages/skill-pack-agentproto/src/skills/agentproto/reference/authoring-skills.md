@@ -41,7 +41,7 @@ description: >            # REQUIRED. 1–1024 chars. Say WHAT it does AND WHEN 
   One paragraph: what this skill does and the triggers that should invoke it.
 # --- all optional ---
 license: Apache-2.0
-compatibility: "Needs the agentproto daemon on :18790"   # free-form env requirements
+compatibility: "Needs the agentproto daemon (default port 18790; use the configured daemon URL)"   # free-form env requirements
 allowed-tools: "Bash(git:*) Read"    # space-separated pre-approved patterns (a request, not a grant)
 metadata:
   aip3:                   # AIP-3 extensions (win over top-level on AIP-3 runtimes)

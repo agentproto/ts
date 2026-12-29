@@ -201,6 +201,7 @@ export function specFromExtension<
     name: extension.slug,
     aip: 40,
     schemaLiteral: parent?.schemaLiteral ?? `agentproto/extension/v1`,
+    ...(parent?.identityField !== undefined ? { identityField: parent.identityField } : {}),
     pathOf,
     define,
     parse,

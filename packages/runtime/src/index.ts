@@ -6123,7 +6123,7 @@ export async function createGateway(
       decorateServer: async (server, { callerSessionId }) => {
         if (await resolveSkillsExtension()) {
           const caller = callerSessionId ? sessions.get(callerSessionId) : undefined
-          registerServedSkills(server, {
+          await registerServedSkills(server, {
             caller: { sessionId: callerSessionId, optIn: caller?.exposedToolOptIn, denyGrants: await denyGrantsWithInherited(caller?.toolDenyGrants, sessions, callerSessionId) },
           })
         }

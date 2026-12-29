@@ -101,6 +101,30 @@ export interface TaskSystemWriter {
   ): TaskSystemResult[]
 }
 
+const IN_PROGRESS_TARGETS: ReadonlySet<TaskStatus> = new Set([
+  "pending",
+  "done",
+  "failed",
+  "cancelled",
+  "awaiting_approval",
+])
+
+/** Refusal text for an illegal status move: names the moves allowed from the
+ *  current status, and for a pending task the claim/in_progress path to a
+ *  target only reachable through in_progress. */
+export function invalidTransitionMessage(
+  from: TaskStatus,
+  to: TaskStatus,
+  allowed: readonly TaskStatus[],
+): string {
+  const next = allowed.length > 0 ? allowed.join(", ") : "none (terminal status)"
+  const hint =
+    from === "pending" && to !== "pending" && IN_PROGRESS_TARGETS.has(to)
+      ? ` A task must be claimed first (task_claim, or task_update status in_progress), then moved from in_progress to ${to}.`
+      : ""
+  return `invalid transition ${from} → ${to}: allowed from ${from}: ${next}.${hint}`
+}
+
 /** Readiness of a task from its `blockedBy` and the prerequisites' statuses:
  *  a cancelled prerequisite → `prereq-failed`; any other not-done one (open,
  *  failed or unknown) → `waiting`; else `ready`. */

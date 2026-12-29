@@ -69,6 +69,20 @@ describe("tool_help MCP tool", () => {
     await close()
   })
 
+  it("documents the delegate-profile tool approval_decide_delegated", async () => {
+    const { client, close } = await buildHarness()
+    const result = await client.callTool({
+      name: "tool_help",
+      arguments: { name: "approval_decide_delegated" },
+    })
+    expect(result.isError).toBeFalsy()
+    const text = textOf(result)
+    expect(text).toContain("approval_decide_delegated")
+    expect(text).toContain("approval:decide")
+    expect(text).toContain("decline")
+    await close()
+  })
+
   it("long doc keeps priority over any family doc", async () => {
     const { client, close } = await buildHarness()
     const result = await client.callTool({ name: "tool_help", arguments: { name: "agent_start" } })
