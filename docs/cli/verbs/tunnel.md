@@ -53,6 +53,11 @@ Requires a running daemon ([`serve.md`](./serve.md) or
 Legacy aliases `quick` and `named` are accepted for the Cloudflare
 providers.
 
+A quick tunnel is reported `active` only once its public URL has answered an
+HTTP request: cloudflared prints the URL before the name is published, and
+sometimes it never is. If nothing answers within 60 s, the creation fails and
+cloudflared is stopped.
+
 ### Named tunnel one-time setup
 
 ```bash

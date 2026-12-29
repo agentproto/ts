@@ -27,6 +27,12 @@
  *
  * For: persistent URLs / SSO gating, use the named-CF provider (TBD).
  *
+ * ## When `start()` resolves
+ *
+ * cloudflared prints the URL before the name is published, and sometimes it
+ * never is. `start()` therefore waits for an HTTP response on the public URL
+ * (see `public-response.ts`) and fails, killing cloudflared, when none comes.
+ *
  * ## cloudflared discovery
  *
  * Detected on PATH at start time. Missing → throw with a pointer to
@@ -43,6 +49,8 @@ import { join } from "node:path"
 import { randomBytes } from "node:crypto"
 
 import { spawnCloudflaredUntil } from "./cloudflared-spawn.js"
+import { defaultPublicDns, type PublicDns } from "./dns-resolver.js"
+import { waitForPublicResponse } from "./public-response.js"
 import type {
   ProviderStartOptions,
   ProviderStartResult,
@@ -56,6 +64,8 @@ const execFileAsync = promisify(execFile)
 const URL_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i
 
 const STARTUP_TIMEOUT_MS = 30_000
+const PROBE_TIMEOUT_MS = 60_000
+const PROBE_DELAY_MS = 500
 
 /** Adapter-kit slug for the quick provider (catalog key). */
 export const CLOUDFLARE_QUICK_SLUG = "cloudflare-quick"
@@ -69,7 +79,16 @@ export const QUICK_CAPABILITIES = {
   hasApi: false,
 } as const
 
-export function quickTunnelProvider(): RemoteProvider & TunnelProviderHandle {
+export interface QuickTunnelDeps {
+  /** Public DNS + HTTPS used to check the announced URL (tests). */
+  publicDns?: PublicDns
+  /** Total wait for a public response. Default 60 s. */
+  probeTimeoutMs?: number
+  /** First delay between probes. Default 500 ms. */
+  probeDelayMs?: number
+}
+
+export function quickTunnelProvider(deps: QuickTunnelDeps = {}): RemoteProvider & TunnelProviderHandle {
   let child: ChildProcess | null = null
   let configPath: string | null = null
   let logFilePath: string | null = null
@@ -78,6 +97,61 @@ export function quickTunnelProvider(): RemoteProvider & TunnelProviderHandle {
   // When the spawn resolves, a stopped start kills its own child instead of
   // leaking it.
   let stopped = false
+
+  /** Kill the child and remove its per-run files. Safe to call twice. */
+  async function teardown(): Promise<void> {
+    const proc = child
+    const cfg = configPath
+    const log = logFilePath
+    const stopTail = stopLogTail
+    child = null
+    configPath = null
+    logFilePath = null
+    stopLogTail = null
+    // Stop the background log-forwarder before killing cloudflared.
+    stopTail?.()
+    // Best-effort cleanup of the sentinel config + log file — losing them
+    // means stale `.agentproto/cloudflared-<id>.{yml,log}` files, no
+    // functional impact. We do this even if the proc never started.
+    if (cfg) {
+      try {
+        await rm(cfg, { force: true })
+      } catch {
+        /* noop */
+      }
+    }
+    if (log) {
+      try {
+        await rm(log, { force: true })
+      } catch {
+        /* noop */
+      }
+    }
+    // A child killed by a signal keeps `exitCode` null and will not emit
+    // `exit` again, so waiting for it would never end.
+    if (!proc || proc.exitCode !== null || (proc.signalCode ?? null) !== null) return
+    proc.kill("SIGTERM")
+    // Hard-kill backstop after 3s if cloudflared ignores SIGTERM.
+    const timer = setTimeout(() => {
+      try {
+        proc.kill("SIGKILL")
+      } catch {
+        /* noop */
+      }
+    }, 3_000)
+    timer.unref()
+    await new Promise<void>(resolve => {
+      if (proc.exitCode !== null) {
+        clearTimeout(timer)
+        resolve()
+        return
+      }
+      proc.once("exit", () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
 
   return {
     id: "quick",
@@ -167,60 +241,27 @@ export function quickTunnelProvider(): RemoteProvider & TunnelProviderHandle {
         )
       })
 
+      const exited = () => proc.exitCode !== null || (proc.signalCode ?? null) !== null
+      const answered = await waitForPublicResponse(match, {
+        publicDns: deps.publicDns ?? defaultPublicDns(),
+        timeoutMs: deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS,
+        initialDelayMs: deps.probeDelayMs ?? PROBE_DELAY_MS,
+        isAborted: () => stopped || exited(),
+      })
+      // `stop()` during the probe already killed the child and cleaned up.
+      if (stopped) throw new TunnelStartAbortedError()
+      if (!answered.ok) {
+        const reason = exited() ? "cloudflared exited" : answered.reason
+        await teardown()
+        throw new Error(`quick tunnel ${match} never answered publicly: ${reason}`)
+      }
+
       return { publicUrl: match, pid: proc.pid ?? null }
     },
 
     async stop(): Promise<void> {
       stopped = true
-      const proc = child
-      const cfg = configPath
-      const log = logFilePath
-      const stopTail = stopLogTail
-      child = null
-      configPath = null
-      logFilePath = null
-      stopLogTail = null
-      // Stop the background log-forwarder before killing cloudflared.
-      stopTail?.()
-      // Best-effort cleanup of the sentinel config + log file — losing them
-      // means stale `.agentproto/cloudflared-<id>.{yml,log}` files, no
-      // functional impact. We do this even if the proc never started.
-      if (cfg) {
-        try {
-          await rm(cfg, { force: true })
-        } catch {
-          /* noop */
-        }
-      }
-      if (log) {
-        try {
-          await rm(log, { force: true })
-        } catch {
-          /* noop */
-        }
-      }
-      if (!proc || proc.exitCode !== null) return
-      proc.kill("SIGTERM")
-      // Hard-kill backstop after 3s if cloudflared ignores SIGTERM.
-      const timer = setTimeout(() => {
-        try {
-          proc.kill("SIGKILL")
-        } catch {
-          /* noop */
-        }
-      }, 3_000)
-      timer.unref()
-      await new Promise<void>(resolve => {
-        if (proc.exitCode !== null) {
-          clearTimeout(timer)
-          resolve()
-          return
-        }
-        proc.once("exit", () => {
-          clearTimeout(timer)
-          resolve()
-        })
-      })
+      await teardown()
     },
   }
 }
