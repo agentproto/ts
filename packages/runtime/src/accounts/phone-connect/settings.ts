@@ -78,7 +78,8 @@ export const readPhoneConnectFromConfig: PhoneConnectReader = async () => {
 
 type Config = Record<string, unknown>
 
-export type PhoneConnectChange = { ok: true; config: Config; setting: PhoneConnectSetting } | { ok: false; reason: string }
+type FailureCode = "invalid_input" | "invalid_setting" | "write_lost" | "internal_error"
+export type PhoneConnectChange = { ok: true; config: Config; setting: PhoneConnectSetting } | { ok: false; reason: string; code: FailureCode }
 export type PhoneConnectWrite = { ok: true; setting: PhoneConnectSetting } | { ok: false; reason: string }
 
 function section(config: Config): Config {
@@ -99,17 +100,17 @@ function finish(config: Config, accounts: Config, value: { enabled: boolean; tel
  * (the operator fixes it by hand).
  */
 export function withPhoneConnectAllowed(config: Config, input: { telegramId: string; botId: string }): PhoneConnectChange {
-  if (!ID_RE.test(input.telegramId)) return { ok: false, reason: "the Telegram account id must be digits" }
-  if (!ID_RE.test(input.botId)) return { ok: false, reason: "the bot id must be digits" }
+  if (!ID_RE.test(input.telegramId)) return { ok: false, reason: "the Telegram account id must be digits", code: "invalid_input" }
+  if (!ID_RE.test(input.botId)) return { ok: false, reason: "the bot id must be digits", code: "invalid_input" }
   const current = readPhoneConnectSetting(config.accounts)
-  if (current.state === "invalid") return { ok: false, reason: `the current value is not valid (${current.reason}); fix ~/.agentproto/config.json by hand` }
+  if (current.state === "invalid") return { ok: false, reason: `the current value is not valid (${current.reason}); fix ~/.agentproto/config.json by hand`, code: "invalid_setting" }
   const accounts = section(config)
   const old = (accounts.phoneConnect !== null && typeof accounts.phoneConnect === "object" ? accounts.phoneConnect : {}) as { enabled?: unknown; telegramIds?: unknown; telegramBotIds?: unknown }
   // "Closed" is the state the setting reads as (off, or switched on with nothing to check against), not the `enabled` flag alone.
   const open = current.state === "on"
   const telegramIds = [...new Set([...(open ? asList(old.telegramIds) : []), input.telegramId])]
   const telegramBotIds = [...new Set([...(open ? asList(old.telegramBotIds) : []), input.botId])]
-  if (telegramIds.length > MAX_PHONE_CONNECT_ENTRIES || telegramBotIds.length > MAX_PHONE_CONNECT_ENTRIES) return { ok: false, reason: `at most ${MAX_PHONE_CONNECT_ENTRIES} accounts and ${MAX_PHONE_CONNECT_ENTRIES} bots` }
+  if (telegramIds.length > MAX_PHONE_CONNECT_ENTRIES || telegramBotIds.length > MAX_PHONE_CONNECT_ENTRIES) return { ok: false, reason: `at most ${MAX_PHONE_CONNECT_ENTRIES} accounts and ${MAX_PHONE_CONNECT_ENTRIES} bots`, code: "invalid_input" }
   return finish(config, accounts, { enabled: true, telegramIds, telegramBotIds })
 }
 
@@ -118,13 +119,16 @@ export function withPhoneConnectAllowed(config: Config, input: { telegramId: str
  * With no account left the switch is off and the bots are cleared too.
  */
 export function withPhoneConnectRevoked(config: Config, input: { telegramId?: string; all?: boolean }): PhoneConnectChange {
-  if (input.telegramId !== undefined && !ID_RE.test(input.telegramId)) return { ok: false, reason: "the Telegram account id must be digits" }
-  if (input.telegramId === undefined && input.all !== true) return { ok: false, reason: "name an account or ask for all" }
+  if (input.telegramId !== undefined && !ID_RE.test(input.telegramId)) return { ok: false, reason: "the Telegram account id must be digits", code: "invalid_input" }
+  if (input.telegramId === undefined && input.all !== true) return { ok: false, reason: "name an account or ask for all", code: "invalid_input" }
   const accounts = section(config)
   const current = readPhoneConnectSetting(config.accounts)
   if (current.state === "invalid" || input.all === true) return finish(config, accounts, { enabled: false, telegramIds: [], telegramBotIds: [] })
   const old = (accounts.phoneConnect !== null && typeof accounts.phoneConnect === "object" ? accounts.phoneConnect : {}) as { telegramIds?: unknown; telegramBotIds?: unknown }
   const telegramIds = asList(old.telegramIds).filter(id => id !== input.telegramId)
+  // A revoke never opens anything. A setting that reads closed stays closed whatever it holds (the lists keep what is left); one that reads
+  // open stays open for the accounts that remain, and the last one leaving closes it and clears the bots.
+  if (current.state !== "on") return finish(config, accounts, { enabled: false, telegramIds, telegramBotIds: asList(old.telegramBotIds) })
   return finish(config, accounts, telegramIds.length > 0 ? { enabled: true, telegramIds, telegramBotIds: asList(old.telegramBotIds) } : { enabled: false, telegramIds: [], telegramBotIds: [] })
 }
 
@@ -161,29 +165,73 @@ export interface PhoneConnectWriteOptions {
   afterSave?: () => void | Promise<void>
 }
 
+/** Runs `fn` while holding a lock file next to the configuration, so two writers of this setting never interleave their read, change and write. */
+async function withFileLock<T>(target: string, fn: () => Promise<T>): Promise<T> {
+  const { open, stat, unlink } = await import("node:fs/promises")
+  const lock = `${target}.lock`
+  const deadline = Date.now() + 5_000
+  for (;;) {
+    try {
+      const handle = await open(lock, "wx", 0o600)
+      await handle.writeFile(String(process.pid))
+      await handle.close()
+      break
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
+      // A lock older than 30 s belongs to a writer that died: take it over.
+      const age = await stat(lock).then(s => Date.now() - s.mtimeMs, () => 0)
+      if (age > 30_000) {
+        await unlink(lock).catch(() => undefined)
+        continue
+      }
+      if (Date.now() > deadline) throw new Error("another writer holds the configuration file")
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+  try {
+    return await fn()
+  } finally {
+    await unlink(lock).catch(() => undefined)
+  }
+}
+
+/** How many times a change that was overwritten by another writer is re-read and applied again before it is reported as lost. */
+const WRITE_ATTEMPTS = 3
+
 async function update(action: "allow" | "revoke", telegramUserId: string | undefined, change: (config: Config) => PhoneConnectChange, opts: PhoneConnectWriteOptions): Promise<PhoneConnectWrite> {
-  const record = (ok: boolean) => opts.audit?.record({ action, ok, ...(ok ? {} : { reason: "internal_error" as const }), ...(telegramUserId !== undefined && ID_RE.test(telegramUserId) ? { telegramUserId } : {}) })
-  const fail = (reason: string): PhoneConnectWrite => { record(false); return { ok: false, reason } }
-  let before: Config
+  const record = (ok: boolean, reason?: FailureCode) => opts.audit?.record({ action, ok, ...(ok || reason === undefined ? {} : { reason }), ...(telegramUserId !== undefined && ID_RE.test(telegramUserId) ? { telegramUserId } : {}) })
+  const fail = (reason: string, code: FailureCode): PhoneConnectWrite => { record(false, code); return { ok: false, reason } }
+  const { saveConfig, CONFIG_FILE_PATH } = await import("../../config/save-config.js")
   try {
-    before = await readConfigStrict(opts.path)
-  } catch (err) {
-    return fail(`${(err as Error).message}; nothing was written, fix or move the file`)
-  }
-  const out = change(before)
-  if (!out.ok) return fail(out.reason)
-  try {
-    const { saveConfig } = await import("../../config/save-config.js")
-    await saveConfig(out.config, opts.path)
-    await opts.afterSave?.()
-    // Read it back: a writer that read the file just before ours may have put its own copy over it, and a withdrawal that is lost must be said.
-    const after = readPhoneConnectSetting((await readConfigStrict(opts.path)).accounts)
-    if (JSON.stringify(after) !== JSON.stringify(out.setting)) return fail("the write was lost (the file changed while it was written); run `status` and try again")
+    return await withFileLock(opts.path ?? CONFIG_FILE_PATH(), async () => {
+      for (let attempt = 1; attempt <= WRITE_ATTEMPTS; attempt++) {
+        let before: Config
+        try {
+          before = await readConfigStrict(opts.path)
+        } catch (err) {
+          return fail(`${(err as Error).message}; nothing was written, fix or move the file`, "invalid_setting")
+        }
+        const out = change(before)
+        if (!out.ok) return fail(out.reason, out.code)
+        try {
+          await saveConfig(out.config, opts.path)
+          await opts.afterSave?.()
+          // Read it back: a writer outside this lock (`config set`, an editor) that read the file just before ours may have put its own copy over it.
+          // A change that was overwritten is applied again to what is there now, a few times, before it is reported as lost.
+          const after = readPhoneConnectSetting((await readConfigStrict(opts.path)).accounts)
+          if (JSON.stringify(after) === JSON.stringify(out.setting)) {
+            record(true)
+            return { ok: true, setting: out.setting }
+          }
+        } catch {
+          return fail("the configuration could not be written or read back", "internal_error")
+        }
+      }
+      return fail("the write was lost (the file kept changing while it was written); run `status` and try again", "write_lost")
+    })
   } catch {
-    return fail("the configuration could not be written or read back")
+    return fail("another writer holds the configuration file; try again", "internal_error")
   }
-  record(true)
-  return { ok: true, setting: out.setting }
 }
 
 /** The local command's write (and an authorized host's). Not a tool: no agent tool is wired to it, and `config_set` refuses the key. */

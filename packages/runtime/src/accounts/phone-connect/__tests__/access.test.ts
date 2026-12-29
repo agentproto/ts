@@ -259,6 +259,41 @@ describe("owner access: withdrawal and burnt proofs", () => {
     expect(await rig.access.check(other.key, { openingId: OPENING })).toMatchObject({ ok: true })
   })
 
+  it("revokeKey still burns the page's proofs when the key was already dropped or superseded", async () => {
+    const rig = newRig()
+    rig.access.openOpening(OPENING)
+    const proof = rig.proof()
+    const first = await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })
+    if (!first.ok) throw new Error("exchange")
+    // A reload supersedes the first key.
+    const second = await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })
+    if (!second.ok) throw new Error("exchange")
+    rig.access.revokeKey(first.key)
+    expect(await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof })).toEqual({ ok: false, reason: "revoked" })
+
+    // A check that dropped the key (access withdrawn) does not stop its revocation from burning the proof.
+    const rig2 = newRig()
+    rig2.access.openOpening(OPENING)
+    const p2 = rig2.proof()
+    const k = await rig2.access.exchange({ openingId: OPENING, pageInstance: page(1), proof: p2 })
+    if (!k.ok) throw new Error("exchange")
+    rig2.state.setting = { state: "off" }
+    expect(await rig2.access.check(k.key, { openingId: OPENING })).toMatchObject({ ok: false })
+    rig2.state.setting = ON
+    rig2.access.revokeKey(k.key)
+    expect(await rig2.access.exchange({ openingId: OPENING, pageInstance: page(1), proof: p2 })).toEqual({ ok: false, reason: "revoked" })
+  })
+
+  it("an opening id is never reopened, even after many openings: a full tombstone table refuses new openings instead of forgetting", async () => {
+    const rig = newRig()
+    for (let i = 0; i < 70_000; i++) {
+      const id = `op-${i}`
+      if (!rig.access.openOpening(id).ok) { expect(i).toBeGreaterThan(60_000); break }
+      rig.access.closeOpening(id)
+    }
+    expect(rig.access.openOpening("op-0")).toEqual({ ok: false })
+  })
+
   it("revokeAccount burns every proof of the account until it expires, even after the account is allowed again", async () => {
     const rig = newRig()
     rig.access.openOpening(OPENING)

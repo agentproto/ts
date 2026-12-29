@@ -25,7 +25,7 @@ Telegram account of the private pairing, written by the operator or the host: it
 Reading is tolerant (a file that cannot be read means closed); writing is strict: `allow` and `revoke` refuse, and write nothing, when
 `config.json` exists but cannot be read as a JSON object, read the file back after writing and report a change that was lost, and record
 the change in the phone-connect audit log (`<runtime home>/phone-connect/audit.log`, 0600, at most 1 MiB, one older copy kept). `allow`
-starts from empty lists when the access was closed, and `revoke` of the last account clears the bots.
+starts from empty lists when the access was closed, and `revoke` of the last account clears the bots. A revoke never opens anything: on a setting that reads closed it leaves it closed. Writers take a lock file next to `config.json`, and a change that another writer overwrote is applied again to what is there (three tries) before it is reported as lost.
 
 1. **Proof.** A Telegram Mini App `initData`, checked with Telegram's own Ed25519 key for the accepted bots (`messaging/telegram-init-data-ed25519.ts`,
    shared with owner opening). At most 5 minutes old, at most 60 seconds ahead of the host's clock. A proof made in a group, supergroup, channel or any
@@ -33,7 +33,7 @@ starts from empty lists when the access was closed, and `revoke` of the last acc
 2. **Exchange.** The proof is traded directly for a page key held in memory, bound to bot, account, opening and the logical page, until the
    opening closes and at most 30 minutes after it opened (on the wall clock and on a monotonic clock). The proof must be dated no earlier than the
    opening (60 seconds of tolerance). The same proof again, within its 5 minutes, is served only to that same page of that same opening; anywhere else
-   it is refused. A closed opening does not free its proof for another one, and an opening id is never reopened. A page that reloads holds one key;
+   it is refused. A closed opening does not free its proof for another one, and an opening id is never reopened (past 65,536 closed ids, new openings are refused rather than an old id forgotten). A page that reloads holds one key;
    two pages of the same opening are both authorized and belong to the same opening.
 3. **Burning.** `revokeKey`, `revokeAccount` and `revokeAll` burn the proofs involved until they expire. `burnProof(proof)` burns a given proof
    (the door uses it for the proof it sent to the address service); it answers false when it cannot tell, and that means "still usable".

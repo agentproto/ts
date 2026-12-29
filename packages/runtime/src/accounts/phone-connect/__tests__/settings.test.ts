@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -64,6 +64,34 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
     })
   })
 
+  it("a revoke never opens anything: revoking one account of a CLOSED setting leaves it closed", () => {
+    for (const closed of [
+      { enabled: false, telegramIds: ["1", "2"], telegramBotIds: ["9"] },
+      { telegramIds: ["1", "2"], telegramBotIds: ["9"] },
+      { enabled: true, telegramIds: ["1", "2"], telegramBotIds: [] }, // switched on, but nothing to check against: closed
+    ]) {
+      const out = withPhoneConnectRevoked({ accounts: { phoneConnect: closed } }, { telegramId: "1" })
+      expect(out, JSON.stringify(closed)).toMatchObject({ ok: true, setting: { state: "off" } })
+      expect(readPhoneConnectSetting((out.ok ? out.config : {}).accounts as never)).toEqual({ state: "off" })
+      expect(JSON.stringify(out)).not.toContain('"enabled":true')
+    }
+    // An open setting stays open for the others; the last account leaving closes it.
+    expect(withPhoneConnectRevoked({ accounts: { phoneConnect: { enabled: true, telegramIds: ["1", "2"], telegramBotIds: ["9"] } } }, { telegramId: "1" })).toMatchObject({ setting: { state: "on", telegramIds: ["2"] } })
+  })
+
+  it("no writer but `allow` ever writes enabled:true", () => {
+    const states = [{}, { enabled: false, telegramIds: ["1"], telegramBotIds: ["9"] }, { enabled: true, telegramIds: ["1"], telegramBotIds: [] }, { enabled: true, telegramIds: ["1"], telegramBotIds: ["9"] }, "wide"]
+    for (const phoneConnect of states) {
+      for (const input of [{ telegramId: "1" }, { telegramId: "2" }, { all: true }]) {
+        const out = withPhoneConnectRevoked({ accounts: { phoneConnect } }, input)
+        const before = readPhoneConnectSetting({ phoneConnect })
+        const after = out.ok ? out.setting : before
+        // From a closed state a revoke can only end closed.
+        if (before.state !== "on") expect(after.state, JSON.stringify({ phoneConnect, input })).not.toBe("on")
+      }
+    }
+  })
+
   it("refuses an id that is not digits, and a value already wrong; revoking a wrong value closes it", () => {
     expect(withPhoneConnectAllowed({}, { telegramId: "4 2", botId: "1" })).toMatchObject({ ok: false })
     expect(withPhoneConnectAllowed({}, { telegramId: "42", botId: "bot" })).toMatchObject({ ok: false })
@@ -124,6 +152,56 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
       expect(await phoneConnectStatus(path)).toMatchObject({ state: "on" })
     })
 
+    it("two writers at once lose nothing: every revoke and every allow lands", async () => {
+      const path = tmp()
+      for (const id of ["1", "2", "3", "4"]) await allowPhoneConnect({ telegramId: id, botId: "7" }, { path })
+      const outs = await Promise.all([
+        revokePhoneConnect({ telegramId: "1" }, { path }),
+        revokePhoneConnect({ telegramId: "2" }, { path }),
+        allowPhoneConnect({ telegramId: "5", botId: "7" }, { path }),
+        allowPhoneConnect({ telegramId: "6", botId: "7" }, { path }),
+        revokePhoneConnect({ telegramId: "3" }, { path }),
+      ])
+      expect(outs.map(o => o.ok)).toEqual([true, true, true, true, true])
+      const final = await phoneConnectStatus(path)
+      expect(final).toMatchObject({ state: "on" })
+      expect([...(final as unknown as { telegramIds: string[] }).telegramIds].sort()).toEqual(["4", "5", "6"])
+    })
+
+    it("a revoke that is overwritten right after it is written is retried and lands, or is reported", async () => {
+      const path = tmp()
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })
+      await allowPhoneConnect({ telegramId: "2", botId: "7" }, { path })
+      const older = readFileSync(path, "utf8")
+      let first = true
+      const out = await revokePhoneConnect({ telegramId: "1" }, { path, afterSave: () => { if (first) { first = false; writeFileSync(path, older) } } })
+      expect(out).toMatchObject({ ok: true, setting: { state: "on", telegramIds: ["2"] } })
+      expect(await phoneConnectStatus(path)).toMatchObject({ state: "on", telegramIds: ["2"] })
+    })
+
+    it("a lock left behind by a dead writer does not block the next one", async () => {
+      const path = tmp()
+      writeFileSync(`${path}.lock`, "99999999")
+      const old = new Date(Date.now() - 120_000)
+      utimesSync(`${path}.lock`, old, old)
+      expect(await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })).toMatchObject({ ok: true })
+    })
+
+    it("records distinct fixed reasons for a refused input, an unusable setting and a lost write", async () => {
+      const path = tmp()
+      const lines: Array<Record<string, unknown>> = []
+      const audit = { record: (e: unknown) => { lines.push(e as Record<string, unknown>) } }
+      await allowPhoneConnect({ telegramId: "x", botId: "7" }, { path, audit })
+      writeFileSync(path, "{ broken")
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path, audit })
+      writeFileSync(path, JSON.stringify({ accounts: { phoneConnect: "wide" } }))
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path, audit })
+      writeFileSync(path, JSON.stringify({}))
+      const keep = readFileSync(path, "utf8")
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path, audit, afterSave: () => writeFileSync(path, keep) })
+      expect(lines.map(l => l.reason)).toEqual(["invalid_input", "invalid_setting", "invalid_setting", "write_lost"])
+    })
+
     it("records allow and revoke in the audit, with the account id and nothing else", async () => {
       const path = tmp()
       const lines: string[] = []
@@ -134,7 +212,7 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
       expect(lines).toEqual([
         JSON.stringify({ action: "allow", ok: true, telegramUserId: "42" }),
         JSON.stringify({ action: "revoke", ok: true, telegramUserId: "42" }),
-        JSON.stringify({ action: "allow", ok: false, reason: "internal_error" }),
+        JSON.stringify({ action: "allow", ok: false, reason: "invalid_input" }),
       ])
     })
   })

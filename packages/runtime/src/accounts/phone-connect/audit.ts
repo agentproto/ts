@@ -6,6 +6,7 @@
  * This file imports nothing from the gate, the address or the listener.
  */
 
+import type { Stats } from "node:fs"
 import { appendFileSync, closeSync, constants, fchmodSync, fstatSync, mkdirSync, openSync, renameSync } from "node:fs"
 import { dirname, join } from "node:path"
 
@@ -18,7 +19,7 @@ export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 export const AUDIT_REASONS = [
   "switch_off", "not_owner", "bad_proof", "stale_proof", "future_proof", "group_chat", "proof_bound_elsewhere",
   "opening_closed", "bad_instance", "key_unknown_or_expired", "proof_before_opening", "expired", "access_withdrawn", "table_full",
-  "internal_error", "revoked", "rate_limited",
+  "internal_error", "revoked", "rate_limited", "invalid_input", "invalid_setting", "write_lost",
 ] as const
 export type AuditReason = (typeof AUDIT_REASONS)[number]
 
@@ -90,11 +91,17 @@ export function fileAuditSink(path: string, opts: { maxBytes?: number } = {}): P
   const open = (): number => openSync(path, constants.O_CREAT | constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
   return line => {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    // A regular file, ours, and 0600: checked on the file as opened, and again on the new one after a rotation.
+    const usable = (descriptor: number): Stats | undefined => {
+      const st = fstatSync(descriptor)
+      if (!st.isFile() || (process.getuid && st.uid !== process.getuid())) return undefined
+      if ((st.mode & 0o077) !== 0) fchmodSync(descriptor, 0o600)
+      return st
+    }
     let fd = open()
     try {
-      let stat = fstatSync(fd)
-      if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid())) return
-      if ((stat.mode & 0o077) !== 0) fchmodSync(fd, 0o600)
+      let stat = usable(fd)
+      if (stat === undefined) return
       if (stat.size + Buffer.byteLength(line) + 1 > maxBytes && stat.size > 0) {
         // The descriptor is closed once, here: when the rename fails there is none left to close below, and the old file is left as it is.
         const old = fd
@@ -102,8 +109,7 @@ export function fileAuditSink(path: string, opts: { maxBytes?: number } = {}): P
         closeSync(old)
         renameSync(path, `${path}.1`)
         fd = open()
-        stat = fstatSync(fd)
-        if (!stat.isFile()) return
+        if (usable(fd) === undefined) return
       }
       appendFileSync(fd, `${line}\n`)
     } finally {
