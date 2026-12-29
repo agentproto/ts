@@ -16,6 +16,7 @@ import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 import { loadWorkflowHandle } from "@agentproto/workflow-loader"
 import { registerAppTools, resolveAgentRefsForWorkflow } from "../apps/tools.js"
+import { runOnPresentAgent, type PresentAgent, type PresentAgentDeps } from "../apps/present-agent.js"
 import { createAppRegistry, type AppRegistry } from "../apps/registry.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
@@ -148,6 +149,67 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     })
     expect(Object.keys(refs ?? {})).toEqual(["worker"])
     expect(refs?.worker?.adapter).toBe("claude-code")
+  })
+
+  it("a `model: auto` agent gets the same candidate from a workflow step as from app_run, profile included", async () => {
+    const autoAgent = {
+      agent: defineAgent({ schema: "agent/v1", id: "helper", description: "helper agent.", model: "auto", workflows: [{ ref: "auto-flow" }] }),
+      body: "You are helper.",
+    }
+    const app = defineApp({
+      id: "@test/auto-same",
+      name: "Auto same",
+      agents: [autoAgent],
+      workflows: [
+        defineWorkflow({
+          id: "auto-flow",
+          name: "Auto flow",
+          description: "One agent that leaves its harness to the machine.",
+          version: "0.1.0",
+          inputs: {},
+          outputs: {},
+          steps: [agentStep("s1", "helper")],
+        }),
+      ],
+    })
+    await app.emit(dirA)
+    const installed = await install(client, dirA)
+    const workflowPath = installed.workflows[0].path as string
+    const handle = await loadWorkflowHandle(workflowPath)
+    const retry = { on: ["rate_limit"], maxRetries: 2 }
+    // Claude Code is connected first but is not installed here; Codex is signed in through a profile, under a default preset.
+    const machine: PresentAgentDeps = {
+      listPresets: async () => [{ id: "mine", harnessSlug: "codex", isDefault: true, defaultModel: "gpt-5", turnRetry: retry } as never],
+      listProfiles: async () => [{ id: "work", endpoint: "openai", method: "oauth-bearer", source: "codex", codexHome: "/somewhere/.codex" } as never],
+      configuredHarnesses: async () => [],
+      hasProviderKey: async () => false,
+      discover: () => [{ endpoint: "anthropic", method: "oauth-bearer", origin: "claude-code", hint: "login" }],
+    }
+    const onlyCodex = async (slug: string) => (slug === "codex" ? { startSession: fakeStartSession(), commandPreview: "codex" } : null)
+
+    let started: PresentAgent | undefined
+    const run = await runOnPresentAgent("helper", onlyCodex as never, machine, async agent => {
+      started = agent
+      return { ok: true, sessionId: "sess_x" }
+    })
+    expect(run).toMatchObject({ ok: true, harness: "codex" })
+
+    const refs = await resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, onlyCodex as never, { workflowPath, steps: handle.steps, presentAgents: machine })
+    expect(refs?.helper).toMatchObject({
+      adapter: started?.harness,
+      access: started?.access,
+      model: started?.model,
+      turnRetry: started?.turnRetry,
+    })
+    expect(refs?.helper?.access).toEqual({ profileRef: "work" })
+    expect(refs?.helper?.turnRetry).toEqual(retry)
+
+    // Nothing usable: both paths say the same thing.
+    const none = async () => null
+    const failed = await runOnPresentAgent("helper", none as never, machine, async () => ({ ok: true, sessionId: "x" }))
+    await expect(
+      resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, none as never, { workflowPath, steps: handle.steps, presentAgents: machine }),
+    ).rejects.toThrow(failed.ok ? "" : failed.error)
   })
 
   it("finds the agent nested inside a map and then a parallel", async () => {

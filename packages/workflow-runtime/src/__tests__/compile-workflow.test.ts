@@ -685,6 +685,27 @@ describe("compileWorkflow — declarative agent step", () => {
     expect(step.agentTools).toBeUndefined()
   })
 
+  it("an agent ref's host-chosen access and turnRetry are the step's defaults, while the step spawns that adapter", () => {
+    const retry = { on: ["rate_limit"] }
+    const refs = { "@my-app/helper": { adapter: "codex", access: { profileRef: "work" }, turnRetry: retry } }
+    const compile = (step: Record<string, unknown>) =>
+      compileWorkflow(
+        defineWorkflow({
+          name: "Chosen", id: "chosen", description: "Agent ref with a host choice.", version: "0.1.0", inputs: {}, outputs: {},
+          steps: [{ id: "s1", kind: "agent", agent: { ref: "@my-app/helper" }, prompt: "Go.", ...step } as never],
+        }),
+        { tools, candidates, agentRefs: refs },
+      ).steps[0] as AgentStep
+    const plain = compile({})
+    expect(plain.access).toEqual({ profileRef: "work" })
+    expect(plain.turnRetry).toEqual(retry)
+    // The step's own settings win; another adapter does not inherit the choice.
+    expect(compile({ access: { profileRef: "mine" } }).access).toEqual({ profileRef: "mine" })
+    const other = compile({ adapter: "claude-code" })
+    expect(other.access).toBeUndefined()
+    expect(other.turnRetry).toBeUndefined()
+  })
+
   it("a projected agent ref leads the prompt with its instructions, fills harness.skills and carries its warnings", () => {
     const wf = defineWorkflow({
       name: "Projected ref",

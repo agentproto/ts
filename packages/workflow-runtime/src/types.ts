@@ -723,6 +723,12 @@ export interface AgentRefResolution {
    *  step itself sets none (a step-level `model:` still wins). Forwarded
    *  through the same `harness.model` channel a step-level `model` uses. */
   model?: string
+  /** What the host chose for an agent that leaves its harness to the machine:
+   *  the auth profile, and the turn-retry policy of the preset behind the
+   *  choice. They are the compiled step's `access` / `turnRetry` when the step
+   *  sets none of its own and still spawns this adapter. */
+  access?: AgentStepAccess
+  turnRetry?: AgentTurnRetryRef
   /** AGENT.md's declared `tools` (string ids only) — becomes the compiled
    *  step's {@link AgentStep.agentTools}. */
   tools?: readonly string[]

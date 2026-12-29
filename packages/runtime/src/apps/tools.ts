@@ -51,7 +51,8 @@ import { ensureAppUiBuilt } from "./ui-build.js"
 import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { grantsOfCaller, type CallerRefusals } from "../tools/inherit-deny.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { noAdapterError, resolveAgentModelRef, resolveAgentSpawnAdapter, type ModelRoleResolver } from "./agent-harness.js"
-import { appRunChoosesHarness, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
+import { isHostChosenModel } from "./host-chosen-model.js"
+import { appRunChoosesHarness, runOnPresentAgent, selectPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -279,7 +280,7 @@ export async function resolveAgentRefsForWorkflow(
   workflowId: string,
   resolveRole?: ModelRoleResolver,
   resolveAgentAdapter?: AgentAdapterResolver,
-  opts?: { workflowPath?: string; steps?: WorkflowHandle["steps"] },
+  opts?: { workflowPath?: string; steps?: WorkflowHandle["steps"]; presentAgents?: PresentAgentDeps },
 ): Promise<Record<string, AgentRefResolution> | undefined> {
   const app = resolveOwningApp(appRegistry, workflowId, opts?.workflowPath)
   if (!app) return undefined
@@ -306,7 +307,17 @@ export async function resolveAgentRefsForWorkflow(
       // error sends the reader to edit a file that is not there.
       throw new Error(agentManifestReadError(app, agent.id, agent.path, err))
     }
-    const adapter = resolveAgentSpawnAdapter(loaded.model, loaded.metadata)
+    // `model: auto` with no `metadata.harness` leaves the harness to this machine:
+    // the step takes the candidate `app_run` would start first, with its profile,
+    // preset model and retry settings, and fails with the same guidance when none fits.
+    const declared = resolveAgentSpawnAdapter(loaded.model, loaded.metadata)
+    let chosen: PresentAgent | undefined
+    if (declared === undefined && isHostChosenModel(loaded.handle.model) && resolveAgentAdapter !== undefined) {
+      const selection = await selectPresentAgent(agent.id, resolveAgentAdapter, opts?.presentAgents)
+      if (!selection.ok) throw new Error(selection.error)
+      chosen = selection.agent
+    }
+    const adapter = declared ?? chosen?.harness
     if (adapter === undefined) throw new Error(noAdapterError(agent.id))
     let adapterCaps = caps.get(adapter)
     if (adapterCaps === undefined) {
@@ -317,7 +328,9 @@ export async function resolveAgentRefsForWorkflow(
     refs[agent.id] = {
       adapter,
       ...(projected.options !== undefined ? { options: projected.options } : {}),
-      ...(projected.model !== undefined ? { model: projected.model } : {}),
+      ...(projected.model !== undefined ? { model: projected.model } : chosen?.model !== undefined ? { model: chosen.model } : {}),
+      ...(chosen?.access !== undefined ? { access: chosen.access } : {}),
+      ...(chosen?.turnRetry !== undefined ? { turnRetry: chosen.turnRetry } : {}),
       ...(projected.tools !== undefined ? { tools: projected.tools } : {}),
       ...(projected.nativeTools !== undefined ? { nativeTools: projected.nativeTools } : {}),
       ...(projected.skills !== undefined ? { skills: projected.skills } : {}),

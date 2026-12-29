@@ -1042,6 +1042,9 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
   let agentWarnings: readonly string[] | undefined
   let agentNativeTools: "none" | undefined
   let instructions: string | undefined
+  let resolvedAdapter: string | undefined
+  let resolvedAccess: AgentStepFields["access"] | undefined
+  let resolvedTurnRetry: AgentStepFields["turnRetry"] | undefined
   let harness: AgentHarness | undefined = f<AgentHarness | undefined>(step, "harness")
 
   const agentRef: unknown = f<{ ref?: unknown } | undefined>(step, "agent")?.ref
@@ -1074,6 +1077,9 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
       adapter = (b: Bindings) => select(b) ?? fallback
     }
     if (model === undefined) model = resolved.model
+    resolvedAdapter = resolved.adapter
+    resolvedAccess = resolved.access
+    resolvedTurnRetry = resolved.turnRetry
     // `resolved.options` is shaped for `resolved.adapter` specifically (e.g.
     // mastra-agent's `agent` option) — only apply it when the step ends up
     // spawning THAT adapter. A step-level `adapter:` override to a
@@ -1156,7 +1162,10 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
         ? (b: Bindings) => resolveRefString(id, "cwd", rawCwd, b, "error")
         : undefined
 
-  const access = f<AgentStepFields["access"]>(step, "access")
+  // What the host chose for the agent applies only while the step spawns the adapter it chose.
+  const spawnsResolved = resolvedAdapter !== undefined && adapter === resolvedAdapter
+  const access = f<AgentStepFields["access"]>(step, "access") ?? (spawnsResolved ? resolvedAccess : undefined)
+  const turnRetry = f<AgentStepFields["turnRetry"]>(step, "turnRetry") ?? (spawnsResolved ? resolvedTurnRetry : undefined)
   const route = f<AgentStepFields["route"]>(step, "route")
   const sandbox = f<AgentStepFields["sandbox"]>(step, "sandbox")
   const retry = compileAgentRetry(step.retry, id)
@@ -1170,6 +1179,7 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
     ...(step.sessionRef !== undefined ? { sessionRef: step.sessionRef } : {}),
     ...(model !== undefined ? { model: model as Selector<string> | string } : {}),
     ...(access !== undefined ? { access } : {}),
+    ...(turnRetry !== undefined ? { turnRetry } : {}),
     ...(route !== undefined ? { route } : {}),
     ...(sandbox !== undefined ? { sandbox } : {}),
     ...(step.cacheable ? { cacheable: true } : {}),
