@@ -8,6 +8,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
+import { scopedService } from "../home-scope.js"
 import { KeychainStore } from "../store/keychain-store.js"
 import { assertKeychainHolds, runSecurityWrite } from "../token-store.js"
 
@@ -39,12 +40,14 @@ describe.runIf(enabled)("the real key store", () => {
     const store = new KeychainStore()
     const ref = { path: "agentproto.app-secret", account: "refused-write" }
     await store.write(ref, { value: "first", kind: "pat" })
+    // The store keeps this (non-default) home's entry under its own service name.
+    const service = scopedService(ref.path)
     for (const line of [
-      `add-generic-password -s "${ref.path}" -a "${ref.account}" -w "second"`,
-      `add-generic-password -s "${ref.path}" -w "second"`,
+      `add-generic-password -s "${service}" -a "${ref.account}" -w "second"`,
+      `add-generic-password -s "${service}" -w "second"`,
     ]) {
       await expect(runSecurityWrite(["-i"], `${line}\n`)).rejects.toThrow(/cannot write to the macOS Keychain/)
-      await expect(assertKeychainHolds(ref.path, ref.account, "second")).rejects.toThrow(/did not keep/)
+      await expect(assertKeychainHolds(service, ref.account, "second")).rejects.toThrow(/did not keep/)
       expect((await store.read(ref))?.value).toBe("first")
     }
     await store.delete(ref)
