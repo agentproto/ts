@@ -365,7 +365,7 @@ function headHtml(record: BridgeApprovalRecord): string {
 export function pageRequiredNoticeHtml(record: BridgeApprovalRecord): string {
   return [
     headHtml(record),
-    "<b>Open the approval page to decide.</b>\nThis request has to be reviewed in full on the approval page, and no page address is configured here (approvals.uiBaseUrl). It cannot be approved or refused from Telegram.",
+    "<b>Cannot be decided from Telegram.</b>\nThis request has to be reviewed in full on the approval page, and no page address is configured (approvals.uiBaseUrl). Configure approvals.uiBaseUrl, or decide it on another channel.",
   ].join("\n\n") + `\n${cardTailHtml(record)}`
 }
 

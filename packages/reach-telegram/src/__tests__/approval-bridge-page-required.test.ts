@@ -72,8 +72,8 @@ describe("a page-required request with no page address", () => {
     expect(await bridge.announce(rec.id)).toEqual({ posted: true, fallback: "approval-page-required" })
     expect(sent).toHaveLength(1)
     expect(decisionButtons(sent)).toEqual([])
-    expect(sent[0]!.text).toContain("Open the approval page to decide")
-    expect(sent[0]!.text).toContain("cannot be approved or refused from Telegram")
+    expect(sent[0]!.text).toContain("Cannot be decided from Telegram")
+    expect(sent[0]!.text).toContain("approvals.uiBaseUrl")
   })
 
   it("files the chat does not receive: the same notice, no decision button", async () => {
@@ -112,7 +112,7 @@ describe("the full-text fallback (card cut, no page address)", () => {
     await bridge.announce(rec.id)
     expect(errors.length).toBeGreaterThan(0)
     expect(decisionButtons(sent)).toEqual([])
-    expect(sent[sent.length - 1]!.text).toContain("Not approvable here")
+    expect(sent[sent.length - 1]!.text).toContain("Cannot be decided from Telegram")
   })
 
   it("a request too big for the message cap: no decision button", async () => {
@@ -120,6 +120,6 @@ describe("the full-text fallback (card cut, no page address)", () => {
     const { bridge, sent } = setup(rec)
     await bridge.announce(rec.id)
     expect(decisionButtons(sent)).toEqual([])
-    expect(sent[sent.length - 1]!.text).toContain("Not approvable here")
+    expect(sent[sent.length - 1]!.text).toContain("Cannot be decided from Telegram")
   })
 })

@@ -506,7 +506,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       await postCard(
         record.id,
         token,
-        `${last}\n\n<b>Not approvable here.</b> Part of this request was cut or could not be sent. Open the approval page to decide.`,
+        `${last}\n\n<b>Cannot be decided from Telegram.</b> Part of this request was cut or could not be sent, and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel.`,
         [],
         present.ordinal ?? 1,
       )
