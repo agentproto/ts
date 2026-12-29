@@ -52,6 +52,18 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
     })
   })
 
+  it("allow judges the real state: a switch that is on with no bot to check against is closed, so nothing it holds comes back", () => {
+    const hollow = { accounts: { phoneConnect: { enabled: true, telegramIds: ["1", "2"], telegramBotIds: [] } } }
+    expect(readPhoneConnectSetting(hollow.accounts)).toEqual({ state: "off" })
+    expect(withPhoneConnectAllowed(hollow, { telegramId: "42", botId: "7" })).toMatchObject({
+      ok: true, config: { accounts: { phoneConnect: { enabled: true, telegramIds: ["42"], telegramBotIds: ["7"] } } },
+    })
+    const noIds = { accounts: { phoneConnect: { enabled: true, telegramIds: [], telegramBotIds: ["9"] } } }
+    expect(withPhoneConnectAllowed(noIds, { telegramId: "42", botId: "7" })).toMatchObject({
+      config: { accounts: { phoneConnect: { telegramIds: ["42"], telegramBotIds: ["7"] } } },
+    })
+  })
+
   it("refuses an id that is not digits, and a value already wrong; revoking a wrong value closes it", () => {
     expect(withPhoneConnectAllowed({}, { telegramId: "4 2", botId: "1" })).toMatchObject({ ok: false })
     expect(withPhoneConnectAllowed({}, { telegramId: "42", botId: "bot" })).toMatchObject({ ok: false })

@@ -105,7 +105,8 @@ export function withPhoneConnectAllowed(config: Config, input: { telegramId: str
   if (current.state === "invalid") return { ok: false, reason: `the current value is not valid (${current.reason}); fix ~/.agentproto/config.json by hand` }
   const accounts = section(config)
   const old = (accounts.phoneConnect !== null && typeof accounts.phoneConnect === "object" ? accounts.phoneConnect : {}) as { enabled?: unknown; telegramIds?: unknown; telegramBotIds?: unknown }
-  const open = old.enabled === true
+  // "Closed" is the state the setting reads as (off, or switched on with nothing to check against), not the `enabled` flag alone.
+  const open = current.state === "on"
   const telegramIds = [...new Set([...(open ? asList(old.telegramIds) : []), input.telegramId])]
   const telegramBotIds = [...new Set([...(open ? asList(old.telegramBotIds) : []), input.botId])]
   if (telegramIds.length > MAX_PHONE_CONNECT_ENTRIES || telegramBotIds.length > MAX_PHONE_CONNECT_ENTRIES) return { ok: false, reason: `at most ${MAX_PHONE_CONNECT_ENTRIES} accounts and ${MAX_PHONE_CONNECT_ENTRIES} bots` }

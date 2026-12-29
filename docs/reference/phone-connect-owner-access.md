@@ -38,8 +38,8 @@ starts from empty lists when the access was closed, and `revoke` of the last acc
 3. **Burning.** `revokeKey`, `revokeAccount` and `revokeAll` burn the proofs involved until they expire. `burnProof(proof)` burns a given proof
    (the door uses it for the proof it sent to the address service); it answers false when it cannot tell, and that means "still usable".
 4. **Check.** `openingId` is required: the opening the door serves, never one the holder names. At every request the setting is read again: withdrawing the account, the bot, or switching off refuses the next call and drops the key.
-   A withdrawal and a put-back with no call in between cuts nothing (the next call finds the account allowed): to cut a key at once, call
-   `revokeAccount`. Nothing is persisted; a restart drops every key and opening and the phone is asked for a fresh proof.
+   A withdrawal and a put-back with no call in between cuts nothing (the next call finds the account allowed): to cut a key at once the host first removes the account
+   from the setting, then calls `revokeAccount` (in that order: with the account still in the setting, a later exchange of a fresh proof would be served). Nothing is persisted; a restart drops every key and opening and the phone is asked for a fresh proof.
 
 ## The audit
 

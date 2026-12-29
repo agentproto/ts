@@ -242,6 +242,23 @@ describe("owner access: withdrawal and burnt proofs", () => {
     expect(await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof: rig.proof() })).toMatchObject({ ok: true })
   })
 
+  it("revokeKey burns every proof that opened that page of that opening, not only the last one", async () => {
+    const rig = newRig()
+    rig.access.openOpening(OPENING)
+    const first = rig.proof()
+    const second = rig.proof()
+    await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof: first })
+    const ex = await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof: second })
+    if (!ex.ok) throw new Error("exchange")
+    const other = await rig.access.exchange({ openingId: OPENING, pageInstance: page(2), proof: rig.proof() })
+    if (!other.ok) throw new Error("exchange")
+    rig.access.revokeKey(ex.key)
+    expect(await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof: first })).toEqual({ ok: false, reason: "revoked" })
+    expect(await rig.access.exchange({ openingId: OPENING, pageInstance: page(1), proof: second })).toEqual({ ok: false, reason: "revoked" })
+    // Another page of the same opening is not touched.
+    expect(await rig.access.check(other.key, { openingId: OPENING })).toMatchObject({ ok: true })
+  })
+
   it("revokeAccount burns every proof of the account until it expires, even after the account is allowed again", async () => {
     const rig = newRig()
     rig.access.openOpening(OPENING)

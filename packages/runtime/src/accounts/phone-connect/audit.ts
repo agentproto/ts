@@ -96,7 +96,10 @@ export function fileAuditSink(path: string, opts: { maxBytes?: number } = {}): P
       if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid())) return
       if ((stat.mode & 0o077) !== 0) fchmodSync(fd, 0o600)
       if (stat.size + Buffer.byteLength(line) + 1 > maxBytes && stat.size > 0) {
-        closeSync(fd)
+        // The descriptor is closed once, here: when the rename fails there is none left to close below, and the old file is left as it is.
+        const old = fd
+        fd = -1
+        closeSync(old)
         renameSync(path, `${path}.1`)
         fd = open()
         stat = fstatSync(fd)
@@ -104,7 +107,7 @@ export function fileAuditSink(path: string, opts: { maxBytes?: number } = {}): P
       }
       appendFileSync(fd, `${line}\n`)
     } finally {
-      closeSync(fd)
+      if (fd >= 0) closeSync(fd)
     }
   }
 }

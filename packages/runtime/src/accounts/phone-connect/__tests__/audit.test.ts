@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -66,6 +66,24 @@ describe("the audit file", () => {
     symlinkSync(target, linked)
     expect(() => fileAuditSink(linked)("x")).toThrow()
     expect(readFileSync(target, "utf8")).toBe("untouched")
+  })
+
+  it("a rotation that fails closes the descriptor once, loses only that line and leaves the file as it was", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pc-audit-"))
+    dirs.push(dir)
+    const path = join(dir, "audit.log")
+    writeFileSync(path, `${"x".repeat(150)}\n`, { mode: 0o600 })
+    // The set-aside name is a directory that is not empty: the rename cannot succeed.
+    mkdirSync(`${path}.1`)
+    writeFileSync(join(`${path}.1`, "keep"), "k")
+    const sink = fileAuditSink(path, { maxBytes: 160 })
+    let thrown: unknown
+    try { sink("y".repeat(40)) } catch (e) { thrown = e }
+    expect(thrown).toBeInstanceOf(Error)
+    expect((thrown as NodeJS.ErrnoException).code).not.toBe("EBADF")
+    expect(readFileSync(path, "utf8")).toBe(`${"x".repeat(150)}\n`)
+    // The audit built on it never throws, and the next call works as before.
+    expect(() => createPhoneConnectAudit({ sink }).record({ action: "check", ok: true })).not.toThrow()
   })
 
   it("an opening that ends at 30 minutes is recorded as closed", async () => {

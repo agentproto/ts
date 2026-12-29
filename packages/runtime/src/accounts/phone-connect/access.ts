@@ -268,9 +268,8 @@ export function createPhoneConnectAccess(deps: PhoneConnectAccessDeps = {}): Pho
       const hash = typeof key === "string" ? sha256hex(key) : undefined
       const rec = hash === undefined ? undefined : keys.get(hash)
       if (hash !== undefined) keys.delete(hash)
-      // The binding lives as long as the proof does: burning it keeps that proof dead until it expires.
-      const binding = rec === undefined ? undefined : bindings.get(rec.proofHash)
-      if (binding !== undefined) binding.burnt = true
+      // Every proof that opened this page of this opening is burnt, not only the last one (a reloaded page may have used several): each stays dead until it expires.
+      if (rec !== undefined) for (const b of bindings.values()) if (b.openingId === rec.openingId && b.pageInstance === rec.pageInstance) b.burnt = true
       audit.record({ action: "revoke", ok: true, ...(rec ? { telegramUserId: rec.telegramUserId } : {}) })
     },
 
