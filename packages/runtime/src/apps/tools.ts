@@ -282,8 +282,8 @@ export async function resolveAgentRefsForWorkflow(
     const adapter = declared ?? chosen?.harness
     if (adapter === undefined) {
       const failure = pick && !pick.ok ? pick.error : noAdapterError(agent.id)
-      // Not known to be used (a subworkflow hides the graph): only a step that uses it fails.
-      if (referencedAgentIds !== undefined) throw new Error(failure)
+      // Not known to be used (the graph has a subworkflow, which hides its steps): only a step that uses it fails. Without a graph, as before, it fails here.
+      if (opts?.steps === undefined || referencedAgentIds !== undefined) throw new Error(failure)
       refs[agent.id] = { adapter: "", unavailable: failure }
       continue
     }
