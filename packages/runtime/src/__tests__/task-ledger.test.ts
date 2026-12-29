@@ -36,11 +36,13 @@ import type { GateSpec } from "../orchestration/supervisor.js"
 const OPERATOR: TaskCaller = { kind: "operator" }
 const session = (sessionId: string): TaskCaller => ({ kind: "session", sessionId })
 
+type PolicyStatus = NonNullable<ReturnType<TaskVerifySupervisor["getStatus"]>>
+
 /** A supervisor slice whose `getStatus` reads a fixed map (the evidence
  *  shortcut) — `attach` must never fire in these tests (the gate-runner is
  *  injected), so it throws. */
 function fakeSupervisor(
-  statuses: Record<string, { status: string; lastGate?: { exitCode: number } }> = {},
+  statuses: Record<string, PolicyStatus> = {},
 ): TaskVerifySupervisor {
   return {
     attach() {
@@ -83,7 +85,7 @@ function deferredGateRunner(): {
 function harness(opts: {
   sessions?: Record<string, TaskLedgerSessionSlice>
   gateRunner?: TaskGateRunner
-  policyStatuses?: Record<string, { status: string; lastGate?: { exitCode: number } }>
+  policyStatuses?: Record<string, PolicyStatus>
   operatorWorkspaceSlug?: string
   persistPath?: string
 } = {}): {
@@ -618,20 +620,23 @@ describe("two-tier done", () => {
       sessions: LINEAGE,
       policyStatuses: {
         plc_green: { status: "done", lastGate: { exitCode: 0 } },
-        plc_red: { status: "blocked", lastGate: { exitCode: 1 } },
+        plc_red: { status: "blocked", sessionIds: ["exec"], lastGate: { exitCode: 1 }, error: "checks failed" },
+        plc_outside: { status: "blocked", sessionIds: ["unrelated"], error: "elsewhere" },
       },
     })
     const t = mustOk(ledger.create({ title: "t", verify: SHELL_GATE }, session("sup")))
     mustOk(ledger.claim({ taskId: t.taskId, rev: 0 }, session("exec")))
-    // A non-passed policy is refused (and nothing transitions)…
-    expect(
-      mustError(
-        ledger.update(
-          { taskId: t.taskId, rev: 1, status: "done", evidence: { policyId: "plc_red" } },
-          session("exec"),
-        ),
-      ),
-    ).toContain("not a passed gate")
+    for (const [policyId, detail] of [
+      ["plc_missing", "unknown"],
+      ["plc_outside", "unknown"],
+      ["plc_red", "not_passed (status: blocked, gate exit: 1): checks failed"],
+    ] as const) {
+      expect(mustError(ledger.update(
+        { taskId: t.taskId, rev: 1, status: "done", evidence: { policyId } },
+        session("exec"),
+      ))).toBe(`evidence policy "${policyId}": ${detail}`)
+    }
+    expect(ledger.get(t.taskId, OPERATOR)).toMatchObject({ status: "in_progress", rev: 1 })
     // …a passed one stamps kind:"gate" immediately, even though `verify`
     // is declared — the gate already ran, for free.
     const done = mustOk(

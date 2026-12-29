@@ -373,7 +373,7 @@ export function registerTaskTools(
       )
         .optional()
         .describe(
-          `Already-passed policy standing in for the gate. Details: tool_help {name:"task_update", topic:"evidence"}`
+          `Policy ID for a gate that already passed. Refusals name the policy and its available status. Details: tool_help {name:"task_update", topic:"evidence"}`
         ),
       note: z
         .string()

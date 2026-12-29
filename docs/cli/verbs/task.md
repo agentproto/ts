@@ -27,8 +27,9 @@ file — the same convention as `sessions start --options-json` and
 ## Boards — where a shell-created task lands
 
 Board identity drives who sees a task. Over MCP, a caller's default board
-resolves from its identity: a daemon session lands on its lineage board
-(`tree:<root>`), the operator lands on the workspace board (`ws:<slug>`).
+resolves from its identity. A daemon session uses its spawn-time board when
+set, or its lineage board (`tree:<root>`). The operator uses the workspace
+board (`ws:<slug>`).
 A shell invocation arrives as the **operator** (the `/tasks` REST routes act
 in operator context — there is no session lineage to resolve a `tree:` board
 from), so its default board is the operator's workspace board:
@@ -40,6 +41,12 @@ prints the resolved board in its header — the default is visible, never
 silent. Scripts that must not depend on the daemon's workspace slug should
 pass `--board-id <boardId>` explicitly. Lineage boards (`tree:*`) cannot be
 reached from the shell without an explicit `--board-id`.
+
+`GET /tasks` reports `closedExcluded`, the closed tasks on the selected
+board omitted by the default open-only view, and `otherBoards`, the number
+of tasks on all other boards. The HTTP response still lists tasks from
+the selected board only. MCP `task_list` uses the caller's board access
+and returns its own paginated envelope.
 
 ## Statuses
 

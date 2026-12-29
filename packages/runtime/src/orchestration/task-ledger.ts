@@ -98,6 +98,7 @@ import type {
   SessionEventBus,
   TaskChangedEvent,
 } from "../sessions/event-bus.js"
+import { readTaskPolicyEvidence } from "./tasks/policy-evidence.js"
 import { createSystemWriter } from "./task-ledger-system.js"
 import { invalidTransitionMessage, readiness } from "./task-ledger-types.js"
 import type { TaskBurstMonitor } from "./task-burst-monitor.js"
@@ -291,7 +292,7 @@ export interface TaskVerifySupervisor {
     policyId: string
   }
   getStatus(policyId: string):
-    | { status: string; lastGate?: { exitCode: number }; error?: string }
+    | { status: string; sessionId?: string; sessionIds?: readonly string[]; lastGate?: { exitCode: number }; error?: string }
     | undefined
   onSettle(cb: (policyId: string) => void): () => void
 }
@@ -1268,27 +1269,9 @@ export function createTaskLedger(opts: {
           }
         }
         if (input.evidence) {
-          // Evidence shortcut: an already-passed policy closes the task
-          // without re-running anything.
-          const policyId = input.evidence.policyId
-          const state = supervisor.getStatus(policyId)
-          const gatePassed =
-            !!state &&
-            state.status === "done" &&
-            (state.lastGate === undefined || state.lastGate.exitCode === 0)
-          if (!gatePassed) {
-            return {
-              ok: false,
-              conflict: false,
-              error: `evidence policy "${policyId}" is not a passed gate`,
-            }
-          }
-          evidenceVerification = {
-            kind: "gate",
-            policyId,
-            ...(state.lastGate ? { exitCode: state.lastGate.exitCode } : {}),
-            ts: new Date().toISOString(),
-          }
+          const evidence = readTaskPolicyEvidence(input.evidence.policyId, supervisor, caller, registry)
+          if (!evidence.ok) return evidence
+          evidenceVerification = evidence.verification
         }
       }
 

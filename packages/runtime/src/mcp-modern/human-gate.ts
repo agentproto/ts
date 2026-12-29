@@ -406,7 +406,7 @@ export function buildPermissionElicitation(pending: PendingPermission): BuiltEli
  * can observe/respond to any session; a spawned session can only see sessions in its subtree.
  */
 export function isSessionInSubtreeScope(
-  registry: Pick<SessionsRegistry, "get">,
+  registry: { get(id: string): { parentSessionId?: string } | undefined },
   callerSessionId: string | undefined,
   targetSessionId: string,
 ): boolean {

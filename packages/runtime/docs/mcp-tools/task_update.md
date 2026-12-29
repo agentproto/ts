@@ -42,7 +42,10 @@ announced as `task:changed` with `change:"flagged"`.
 ## evidence
 
 With `status:"done"`: an already-PASSED completion policy standing in for the
-gate — `{ policyId }` is stamped verbatim, nothing re-runs.
+gate — `{ policyId }` is stamped verbatim, nothing re-runs. The refusal
+names the policy and reports `unknown` if it is unavailable to the caller,
+or `not_passed` with its current status and any gate exit code or error.
+A refused policy leaves the task and its revision as they were.
 
 ## artifacts
 

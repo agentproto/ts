@@ -1,7 +1,7 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import type { GateSpec } from "../../orchestration/supervisor.js"
 import { buildInflightView, INFLIGHT_DEFAULT_STALE_DAYS, type InflightSessionLookup } from "../../orchestration/task-views.js"
-import { parseTaskStatus } from "../../orchestration/task-ledger.js"
+import { isClosedTaskStatus, parseTaskStatus } from "../../orchestration/task-ledger.js"
 import type { TaskArtifactLink, TaskCaller, TaskCreateInput, TaskLedger, TaskUpdateInput, TaskWriteResult } from "../../orchestration/task-ledger.js"
 import { isJsonRecord, isStringRecord } from "../http-json-guards.js"
 import { readJsonBody } from "../http-request-body.js"
@@ -11,7 +11,7 @@ import { readJsonBody } from "../http-request-body.js"
  * Returns `true` when it handled the request so the dispatcher skips the
  * 404 path.
  *
- *   GET   /tasks                → { boardId, tasks: TaskRecord[] }
+ *   GET   /tasks                → { boardId, tasks: TaskRecord[], closedExcluded, otherBoards }
  *         ?boardId=&status=&includeClosed=1
  *   GET   /tasks/inflight       → { boardId, inProgress, toResume, waiting, blocked, toDecide, toConfirm }
  *         ?boardId=&staleDays=    (read-only; same board visibility as GET /tasks)
@@ -115,10 +115,15 @@ export async function handleTasks(
       ...(status !== undefined ? { status } : {}),
       ...(includeClosed ? { includeClosed } : {}),
     }
-    json(200, {
-      boardId: ledger.resolveBoardId(caller, boardId ?? undefined),
-      tasks: ledger.list(filter, caller),
-    })
+    const resolvedBoard = ledger.resolveBoardId(caller, boardId ?? undefined)
+    let closedExcluded = 0
+    let otherBoards = 0
+    // This route acts as operator, so it can count all boards in the snapshot.
+    for (const task of ledger.snapshot()) {
+      if (task.boardId !== resolvedBoard) otherBoards++
+      else if (!includeClosed && status === undefined && isClosedTaskStatus(task.status)) closedExcluded++
+    }
+    json(200, { boardId: resolvedBoard, tasks: ledger.list(filter, caller), closedExcluded, otherBoards })
     return true
   }
 
