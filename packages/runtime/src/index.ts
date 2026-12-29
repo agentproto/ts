@@ -25,7 +25,8 @@ import { sweepSessionBrowser } from "./browser/mount.js"
 import { releaseSecretSession } from "./secret-session.js"
 import { installSecretsBrokerFromEnv } from "./secrets/agent-lane.js"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
+import { createGatewayTmpDirs } from "./lifecycle/gateway-tmp-dirs.js"
 import { readFile } from "node:fs/promises"
 import { hostname, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -2644,6 +2645,7 @@ export async function createGateway(
   // default paths. Tests pass `persist: false` so their fakes never reach
   // the real ~/.agentproto/ — see `CreateGatewayOptions.persist`.
   const persist = opts.persist ?? true
+  const gatewayTmp = createGatewayTmpDirs() // throwaway dirs of a persist:false gateway, removed in stop()
   const tunnels = new TunnelRegistry({
     workspace,
     ...(persist
@@ -4144,9 +4146,7 @@ export async function createGateway(
   // gateway — the same hermetic-tests guarantee `taskLedger` gets from its
   // own `persist` switch, expressed here as a homeDir choice instead of an
   // internal no-op flag (this module has no in-memory-only mode).
-  const approvalsHomeDir = persist
-    ? undefined
-    : mkdtempSync(join(tmpdir(), "agentproto-approvals-"))
+  const approvalsHomeDir = persist ? undefined : gatewayTmp.make("agentproto-approvals-")
   const permissionTelegramCfg = daemonConfig.approvals
   const { telegramCardsOn: telegramApprovalCardsOn, humanTelegramIds: approvalsHumanTelegramIds } =
     telegramApprovalFacts(approvalWiring.facts)
@@ -4193,7 +4193,7 @@ export async function createGateway(
   let disposeFollowups: () => void = () => {}
   try {
     const ledger = createFollowupLedger({
-      ...(persist ? {} : { homeDir: mkdtempSync(join(tmpdir(), "agentproto-followups-")) }),
+      ...(persist ? {} : { homeDir: gatewayTmp.make("agentproto-followups-") }),
     })
     const projection = wireApprovalProjection({
       ledger,
@@ -6012,13 +6012,13 @@ export async function createGateway(
     : []
   reachTeller = createReachTeller({
     route: () => (reachOn ? reachPlan.adapters : reachFloorOnly), redirect: createPrincipalRedirect({ principal: () => readTellsPrincipal(), registry: sessions }),
-    dir: persist ? resolveReachTellDir() : join(mkdtempSync(join(tmpdir(), "agentproto-reach-")), "reach"),
+    dir: persist ? resolveReachTellDir() : join(gatewayTmp.make("agentproto-reach-"), "reach"),
   })
 
   // REACH connections: local CLI pairing, durable status and test cards.
   const reachConnect = createReachConnectOrchestrator({
     descriptors: createDefaultReachConnectDescriptors(),
-    store: createFileReachConnectionStore(persist ? {} : { dir: join(mkdtempSync(join(tmpdir(), "agentproto-reach-connect-")), "reach") }),
+    store: createFileReachConnectionStore(persist ? {} : { dir: join(gatewayTmp.make("agentproto-reach-connect-"), "reach") }),
     secrets: createKeychainReachSecretStore(),
     onError: err => console.warn(`reach connect: ${err instanceof Error ? err.message : String(err)}`),
   })
@@ -6041,7 +6041,7 @@ export async function createGateway(
   })
 
   const mrtrStateStore = createMrtrStateStore({
-    dir: persist ? defaultMrtrStateDir() : join(mkdtempSync(join(tmpdir(), "agentproto-mrtr-")), "mrtr"),
+    dir: persist ? defaultMrtrStateDir() : join(gatewayTmp.make("agentproto-mrtr-"), "mrtr"),
   })
   const mcpHumanGate = createHumanGate({
     sessions,
@@ -6056,7 +6056,7 @@ export async function createGateway(
   const mcpTaskProjector = createTaskProjector({
     sessions,
     ledger: createTurnTaskLedger({
-      dir: persist ? defaultTurnTaskLedgerDir() : join(mkdtempSync(join(tmpdir(), "agentproto-mcp-tasks-")), "tasks"),
+      dir: persist ? defaultTurnTaskLedgerDir() : join(gatewayTmp.make("agentproto-mcp-tasks-"), "tasks"),
     }),
     humanGate: mcpHumanGate,
     readFinalText: id => readLastAssistantTextSync(sessionEventsPath(id, sessions.transcriptBaseDir)),
@@ -6932,7 +6932,7 @@ export async function createGateway(
       await llmEndpoint?.shutdown()
       await remote.shutdown()
       await reachConnect.stop()
-      await http.stop()
+      await http.stop(); gatewayTmp.dispose()
     },
   }
 }
