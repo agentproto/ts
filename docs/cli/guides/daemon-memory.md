@@ -55,7 +55,7 @@ One line looks like this (wrapped here, one line in the log):
   handles=TCPSocketWrap:44,PipeWrap:43,Timeout:23,ProcessWrap:20,TCPServerWrap:3
   sessions=total:1030,live:14 policies=total:118 workflowRuns=total:501 eventsIndexCache=entries:2
   hosts=hosts:452,pollers:1,inFlight:0,snapshots:1,snapshotOutputs:2,snapshotBytes:27964,cachedBodies:1,cachedBodyBytes:27619,handshakeFailures:1
-  pairing=pairings:0,revoked:6,offers:0,loops:12,channels:0,online:0,localDevices:0
+  pairing=pairings:0,revoked:6,offers:0,loops:12,parked:11,channels:0,online:0,localDevices:0
 ```
 
 - The five memory fields and `afterMajorGc` are in MiB (1024 x 1024 bytes,
@@ -74,7 +74,7 @@ One line looks like this (wrapped here, one line in the log):
 | `workflowRuns` | Workflow runs held by the runner. |
 | `eventsIndexCache` | Cached `events.jsonl` indexes. |
 | `hosts` | The host registry: hosts, pollers, in-flight forwards, snapshots (count, outputs, bytes), cached session bodies (count, bytes), handshake failures. Only when the daemon runs a host registry. |
-| `pairing` | The pairing registry: pairings, revoked, offers, loops, channels, online, local devices. Only when the daemon runs a pairing registry. |
+| `pairing` | The pairing registry: pairings, revoked, offers, loops (total loops), parked (loops currently parked at the broker waiting for a client, separate from `online`), channels, online, local devices. Only when the daemon runs a pairing registry. |
 
 A probe that fails prints `<name>=error` instead of breaking the line.
 

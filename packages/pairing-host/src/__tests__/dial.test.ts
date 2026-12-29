@@ -35,6 +35,18 @@ describe("dialRendezvous abort during CONNECTING", () => {
     }
   })
 
+  it("rejects with a distinct timeout error when the WS handshake stalls", async () => {
+    const url = await silentServer()
+    const ac = new AbortController()
+    await expect(
+      dialRendezvous(url, ac.signal, { handshakeTimeoutMs: 25 }),
+    ).rejects.toMatchObject({
+      name: "RendezvousDialTimeoutError",
+      code: "ETIMEDOUT",
+      message: expect.stringContaining("timed out after 25ms"),
+    })
+  })
+
   it("rejects when the signal is already aborted", async () => {
     const url = await silentServer()
     const ac = new AbortController()

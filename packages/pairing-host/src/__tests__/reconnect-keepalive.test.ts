@@ -88,8 +88,9 @@ describe("registry.reconnect", () => {
     registries.push(registry)
     // No pairing persisted: reconnect is a no-op that must not throw.
     const r = await registry.reconnect?.()
-    expect(r).toEqual({ restarted: 0, skippedOnline: 0 })
+    expect(r).toEqual({ restarted: 0, skippedOnline: 0, parked: 0 })
     expect(dials).toBe(0)
+    expect(registry.memoryStats?.()["parked"]).toBe(0)
   })
 })
 
@@ -104,6 +105,7 @@ describe("registry.reconnect with a persisted pairing", () => {
     const dir = mkdtempSync(join(tmpdir(), "pair-rc2-"))
     const rv = new FakeRendezvous()
     let dials = 0
+    const logs: string[] = []
     const registry = createPairingRegistry({
       loadIdentity: async () => identity,
       pairingsPath: join(dir, "pairings.json"),
@@ -125,6 +127,7 @@ describe("registry.reconnect with a persisted pairing", () => {
       handshakeTimeoutMs: 5_000,
       reconnectMinMs: 20,
       reconnectMaxMs: 100,
+      log: line => logs.push(line),
     })
     registries.push(registry)
     const offer = await registry.createOffer({ ttlMs: 60_000 })
@@ -137,14 +140,18 @@ describe("registry.reconnect with a persisted pairing", () => {
 
     const before = dials
     const r = await registry.reconnect?.()
-    expect(r).toEqual({ restarted: 1, skippedOnline: 0 })
+    expect(r).toEqual({ restarted: 1, skippedOnline: 0, parked: 2 })
+    expect(registry.memoryStats?.()).toMatchObject({ loops: 2, parked: 2, online: 0 })
+    expect(logs.at(-1)).toContain("re-dialed 1 pairing(s), 0 already online, 2 loop(s) parked")
     await vi.waitFor(() => expect(dials).toBeGreaterThan(before))
 
     // A client can still reach the daemon through the re-dialed loops.
     const client = await reconnect(rv, paired.pairRoot, paired.daemon, "phone")
     await client.ready()
     await vi.waitFor(() => expect(registry.isOnline(pending!.fingerprint)).toBe(true))
-    expect(await registry.reconnect?.()).toEqual({ restarted: 0, skippedOnline: 1 })
+    expect(await registry.reconnect?.()).toEqual({ restarted: 0, skippedOnline: 1, parked: 1 })
+    expect(registry.memoryStats?.()).toMatchObject({ parked: 1, online: 1 })
+    expect(logs.at(-1)).toContain("re-dialed 0 pairing(s), 1 already online, 1 loop(s) parked")
     await client.close().catch(() => {})
   })
 })
