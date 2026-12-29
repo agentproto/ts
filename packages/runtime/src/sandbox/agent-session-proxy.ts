@@ -114,12 +114,12 @@ export type BoxLiveness = "alive" | "dead" | "unresponsive" | "inconclusive"
 /** Probe the box daemon's `/health` over the same origin as `mcpUrl`. Any
  *  HTTP answer that is not 2xx is definitive: the provider's edge answering
  *  502/404 is exactly "VM up (or gone), daemon not listening". */
-export async function probeBoxDaemonHealth(mcpUrl: string): Promise<BoxLiveness> {
+export async function probeBoxDaemonHealth(mcpUrl: string, headers?: Record<string, string>): Promise<BoxLiveness> {
   const url = new URL(mcpUrl)
   url.pathname = "/health"
   url.search = ""
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(WATCHDOG_PROBE_TIMEOUT_MS) })
+    const res = await fetch(url, { ...(headers ? { headers } : {}), redirect: "manual", signal: AbortSignal.timeout(WATCHDOG_PROBE_TIMEOUT_MS) })
     await res.body?.cancel().catch(() => undefined)
     return res.ok ? "alive" : "dead"
   } catch (err) {
@@ -463,7 +463,7 @@ async function probeBoxSession(
   headers?: Record<string, string>,
 ): Promise<SandboxReattachProbe> {
   const get = async (url: string): Promise<Response> =>
-    fetch(url, { ...(headers ? { headers } : {}), signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+    fetch(url, { ...(headers ? { headers } : {}), redirect: "manual", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
   try {
     const res = await get(boxSessionUrl(mcpUrl, remoteSessionId, ""))
     if (res.status === 404) return { state: "gone" }
@@ -503,7 +503,7 @@ async function openBoxEventStream(
   headers?: Record<string, string>,
 ): Promise<ReadableStream<Uint8Array>> {
   const url = buildEventsStreamUrl(mcpUrl, remoteSessionId, since)
-  const res = await fetch(url, { headers: { ...headers, accept: "text/event-stream" }, signal })
+  const res = await fetch(url, { headers: { ...headers, accept: "text/event-stream" }, redirect: "manual", signal })
   if (!res.ok || !res.body) {
     throw new Error(`sandbox proxy: GET ${url} returned ${res.status}`)
   }
@@ -1295,7 +1295,7 @@ export function createSandboxAgentSessionProxy(
   let watchdogBoxState: Awaited<ReturnType<typeof observeSandboxState>> | undefined
   const disconnectListeners: Array<(err: Error) => void> = []
   if (opts.watchdog) {
-    const probe = opts.watchdog.probe ?? (() => probeBoxDaemonHealth(host.mcpUrl))
+    const probe = opts.watchdog.probe ?? (() => probeBoxDaemonHealth(host.mcpUrl, host.authHeaders))
     const threshold = opts.watchdog.failureThreshold ?? DEFAULT_WATCHDOG_FAILURE_THRESHOLD
     const unresponsiveThreshold =
       opts.watchdog.unresponsiveThreshold ?? DEFAULT_WATCHDOG_UNRESPONSIVE_THRESHOLD

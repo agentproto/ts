@@ -138,7 +138,7 @@ export async function connectBoxToolClient(
   )
   const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
     ...(opts?.headers && Object.keys(opts.headers).length > 0
-      ? { requestInit: { headers: opts.headers } }
+      ? { requestInit: { headers: opts.headers, redirect: "manual" } }
       : {}),
   })
   await client.connect(transport)
@@ -279,12 +279,16 @@ export function buildEntryUrl(url: string, token: string): string {
  */
 export type ServeGateProbe = (url: string) => Promise<boolean | undefined>
 
-async function defaultGateProbe(url: string): Promise<boolean | undefined> {
+async function defaultGateProbe(
+  url: string,
+  edge: Record<string, string> = {},
+): Promise<boolean | undefined> {
   try {
     const res = await fetch(new URL("/__agentproto/tool-call", url), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { ...edge, "content-type": "application/json" },
       body: "{}",
+      redirect: "manual",
       signal: AbortSignal.timeout(5_000),
     })
     return res.status === 401
@@ -647,9 +651,24 @@ export type StartSandboxAppServeResult =
  *  timeout. */
 export type ServeReadinessProbe = (url: string) => Promise<boolean>
 
-async function defaultProbe(url: string): Promise<boolean> {
+/** Header names an exposed port's public edge may require when the box's
+ *  public traffic is closed. Only these are sent to a served-app URL: the
+ *  daemon's own credentials (bearer, cookie) never are. */
+const EDGE_ACCESS_HEADERS = ["e2b-traffic-access-token"]
+
+export function edgeAccessHeaders(
+  authHeaders: Record<string, string> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(authHeaders ?? {})) {
+    if (EDGE_ACCESS_HEADERS.includes(k.toLowerCase())) out[k] = v
+  }
+  return out
+}
+
+async function defaultProbe(url: string, headers: Record<string, string> = {}): Promise<boolean> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(2_000) })
+    const res = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(2_000) })
     return res.ok
   } catch {
     return false
@@ -923,7 +942,7 @@ export async function startSandboxAppServe(
     }
     const pid = await launchServeProcess(client, req.dir, port, url)
     const ready = await pollServeReady(url, {
-      ...(opts?.probe ? { probe: opts.probe } : {}),
+      probe: opts?.probe ?? (u => defaultProbe(u, edgeAccessHeaders(host.authHeaders))),
       ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
       ...(opts?.intervalMs !== undefined ? { intervalMs: opts.intervalMs } : {}),
     })
@@ -943,7 +962,7 @@ export async function startSandboxAppServe(
       // other than 401 means the public URL is open. No answer while not
       // ready means nothing is listening yet (the pre-launch check already
       // guarantees the CLI enforces the token); that is not an open server.
-      const protectedGate = await (opts?.gateProbe ?? defaultGateProbe)(url)
+      const protectedGate = await (opts?.gateProbe ?? (u => defaultGateProbe(u, edgeAccessHeaders(host.authHeaders))))(url)
       if (protectedGate === false || (ready && protectedGate !== true)) {
         await stopServeProcess(client, pid)
         return {
