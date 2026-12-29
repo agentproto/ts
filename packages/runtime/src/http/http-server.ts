@@ -4530,7 +4530,7 @@ export async function startHttpServer(
             credential?: unknown
             source?: unknown
             label?: unknown
-            credentialRef?: unknown
+            credentialRef?: unknown; overwriteExisting?: unknown
             routes?: unknown
           } | null
           try {
@@ -4542,9 +4542,8 @@ export async function startHttpServer(
                 ...(typeof body?.credential === "string" ? { credential: body.credential } : {}),
                 ...(typeof body?.source === "string" ? { source: body.source } : {}),
                 ...(typeof body?.label === "string" ? { label: body.label } : {}),
-                ...(typeof body?.credentialRef === "string"
-                  ? { credentialRef: body.credentialRef }
-                  : {}),
+                ...(typeof body?.credentialRef === "string" ? { credentialRef: body.credentialRef } : {}),
+                ...(body?.overwriteExisting === true ? { overwriteExisting: true } : {}),
                 ...(Array.isArray(body?.routes)
                   ? { routes: body.routes.filter((r): r is string => typeof r === "string") }
                   : {}),
