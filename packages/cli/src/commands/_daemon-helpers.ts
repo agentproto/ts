@@ -18,7 +18,7 @@ import { readDaemonRegistry } from "@agentproto/runtime"
 import type { SessionSpeed } from "@agentproto/runtime"
 import { agentprotoHome, agentprotoHomeFor } from "@agentproto/runtime/agentproto-home"
 import { operatorCredentialHeaders, sessionTokenHeaders } from "@agentproto/runtime/operator-credential"
-import { DEFAULT_DAEMON_PORT, checkDaemonWriteHome, parseDaemonPort, resolveDaemonPort } from "../daemon-target.js"
+import { DEFAULT_DAEMON_PORT, InvalidDaemonTargetError, checkDaemonWriteHome, parseDaemonPort, resolveDaemonPort } from "../daemon-target.js"
 
 /** Where a daemon's own entry lives, as the help messages say it. */
 export const DAEMON_ENTRY_PATH = "$AGENTPROTO_HOME/daemons/<port>.json, else ~/.agentproto/daemons/<port>.json"
@@ -176,7 +176,7 @@ export async function discoverDaemon(): Promise<DaemonDiscoveryReport> {
   const envPortRaw = process.env.AGENTPROTO_DAEMON_PORT
   if (envPortRaw !== undefined && envPortRaw.trim() !== "") {
     const port = parseDaemonPort(envPortRaw)
-    if (port === undefined) throw new Error(`invalid AGENTPROTO_DAEMON_PORT "${envPortRaw}"`)
+    if (port === undefined) throw new InvalidDaemonTargetError(`invalid AGENTPROTO_DAEMON_PORT "${envPortRaw}" (must be 1–65535)`)
     const url = `http://127.0.0.1:${port}`
     const token = await explicitTargetToken(url)
     return {

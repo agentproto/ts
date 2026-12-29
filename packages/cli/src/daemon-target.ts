@@ -23,6 +23,11 @@ import { agentprotoHomeFor } from "@agentproto/runtime/agentproto-home"
 /** config.json's documented default daemon port. */
 export const DEFAULT_DAEMON_PORT = 18790
 
+/** A port the user named (flag or AGENTPROTO_DAEMON_PORT) that is not a valid port. The CLI prints its message without a stack. */
+export class InvalidDaemonTargetError extends Error {
+  override readonly name = "InvalidDaemonTargetError"
+}
+
 export type DaemonPortSource = "flag" | "env" | "config" | "default"
 export type DaemonTargetSource = DaemonPortSource | "url"
 
@@ -64,13 +69,13 @@ export function resolveDaemonPort(input: {
   const env = input.env ?? process.env
   if (input.flagPort !== undefined && input.flagPort !== "") {
     const port = parseDaemonPort(input.flagPort)
-    if (port === undefined) throw new Error(`invalid --port "${String(input.flagPort)}"`)
+    if (port === undefined) throw new InvalidDaemonTargetError(`invalid --port "${String(input.flagPort)}" (must be 1–65535)`)
     return { port, source: "flag", explicit: true }
   }
   const rawEnv = env.AGENTPROTO_DAEMON_PORT
   if (rawEnv !== undefined && rawEnv.trim() !== "") {
     const port = parseDaemonPort(rawEnv)
-    if (port === undefined) throw new Error(`invalid AGENTPROTO_DAEMON_PORT "${rawEnv}"`)
+    if (port === undefined) throw new InvalidDaemonTargetError(`invalid AGENTPROTO_DAEMON_PORT "${rawEnv}" (must be 1–65535)`)
     return { port, source: "env", explicit: true }
   }
   if (typeof input.configPort === "number" && Number.isInteger(input.configPort) && input.configPort > 0 && input.configPort <= 65535) {
@@ -248,5 +253,34 @@ export async function checkDaemonWriteHome(
     daemonHome,
     callerHome,
     message: foreignDaemonRefusal(verb, targetUrl, callerHome, daemonHome),
+  }
+}
+
+/** What a forwarding path returns for a refused call: an MCP error result carrying the refusal text. */
+export function refusedToolResult(message: string): { isError: true; content: { type: "text"; text: string }[] } {
+  return { isError: true, content: [{ type: "text", text: message }] }
+}
+
+/**
+ * The foreign-home check for a path that forwards tool calls to a daemon
+ * (`mcp-bridge`, `app serve` / `app dev`, `mcp-app`). One guard per target:
+ * it resolves to the refusal text, or undefined when the call may go on.
+ * The verdict is kept for a short while so a burst of calls probes `/health`
+ * once. These paths cannot tell a read from a write, so unless the caller
+ * says so (`readOnly`), every call is checked like a write.
+ */
+export function createForwardGuard(
+  targetUrl: string,
+  opts: WriteHomeCheckOptions & { verb?: string; ttlMs?: number } = {},
+): (readOnly?: boolean) => Promise<string | undefined> {
+  const { verb = "tool call", ttlMs = 30_000, ...check } = opts
+  let cached: { at: number; message: string | undefined } | undefined
+  return async (readOnly = false) => {
+    if (readOnly) return undefined
+    const now = Date.now()
+    if (cached !== undefined && now - cached.at < ttlMs) return cached.message
+    const verdict = await checkDaemonWriteHome(targetUrl, check, verb)
+    cached = { at: now, message: verdict.ok ? undefined : verdict.message }
+    return cached.message
   }
 }

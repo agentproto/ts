@@ -79,7 +79,7 @@ import { expandHome } from "./commands/skill-install/pack-resolve.js"
 import { STAGEBOARD_JS_PATH, serveStageboard } from "./stageboard/serve.js"
 import { DEFAULT_BRIDGE_POLICY, gateBridge, parseAllowOrigins, publicUrlOrigin, type BridgeOriginPolicy } from "./app-serve-origin.js"
 import { enforceAccess, isLoopbackHost as isLoopbackHostName, resolveAccessToken, type ResolvedAccessToken } from "./app-serve-auth.js"
-import { resolveDaemonTarget } from "./daemon-target.js"
+import { createForwardGuard, refusedToolResult, resolveDaemonTarget } from "./daemon-target.js"
 
 // ── installed-app registry (shared with daemon's ~/.agentproto/apps.json) ──
 
@@ -303,6 +303,16 @@ export function createDaemonMcpClientGetter(
           ...(opts?.authToken ? { requestInit: { headers: { Authorization: `Bearer ${opts.authToken}` } } } : {}),
         })
         await client.connect(transport)
+        // `app serve` / `app dev` forward tool calls to the local daemon: refuse them when it serves another home.
+        // A remote target (bearer token) is named explicitly by the caller and is not checked.
+        if (!opts?.authToken) {
+          const guard = createForwardGuard(daemonMcpUrl, { verb: clientName.replace(/^agentproto-/, "").replace("-", " ") })
+          const callTool = client.callTool.bind(client) as (...a: unknown[]) => Promise<unknown>
+          ;(client as unknown as { callTool: typeof callTool }).callTool = async (...a) => {
+            const refusal = await guard()
+            return refusal !== undefined ? refusedToolResult(refusal) : callTool(...a)
+          }
+        }
         return client
       })().catch((err) => {
         clientPromise = null

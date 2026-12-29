@@ -37,6 +37,9 @@ import {
   resolveDaemonTargetSync,
   checkDaemonWriteHome,
   daemonTargetExplicit,
+  createForwardGuard,
+  refusedToolResult,
+  InvalidDaemonTargetError,
   foreignDaemonRefusal,
 } from "../daemon-target.js"
 
@@ -175,6 +178,30 @@ describe("checkDaemonWriteHome", () => {
       expect(result.ok).toBe(false)
     }
     expect(resolveDaemonPort({ env: { AGENTPROTO_PORT: "19999" }, configPort: 19003 })).toMatchObject({ port: 19003, source: "config" })
+  })
+
+  it("a forwarding guard refuses a foreign home once per burst, lets reads and explicit targets through", async () => {
+    const base = await healthServer({ status: "ok", home: "/home/main/.agentproto" })
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    const env = { HOME: "/tmp/fresh" }
+    const guard = createForwardGuard(`${base}/mcp`, { env, callerHome: "/tmp/fresh/.agentproto", verb: "mcp-bridge" })
+    expect(await guard(true)).toBeUndefined()
+    expect(fetchSpy).not.toHaveBeenCalled()
+    const first = await guard()
+    expect(first).toContain("refusing")
+    expect(first).toContain("/home/main/.agentproto")
+    expect(await guard()).toBe(first)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(refusedToolResult(first!)).toMatchObject({ isError: true, content: [{ type: "text", text: first }] })
+    const explicit = createForwardGuard(`${base}/mcp`, { env, callerHome: "/tmp/fresh/.agentproto", explicit: true })
+    expect(await explicit()).toBeUndefined()
+    const same = createForwardGuard(`${base}/mcp`, { env, callerHome: "/home/main/.agentproto" })
+    expect(await same()).toBeUndefined()
+  })
+
+  it("an invalid AGENTPROTO_DAEMON_PORT is a plain validation error, not a crash", () => {
+    expect(() => resolveDaemonPort({ env: { AGENTPROTO_DAEMON_PORT: "abc" } })).toThrow(InvalidDaemonTargetError)
+    expect(() => resolveDaemonPort({ env: { AGENTPROTO_DAEMON_PORT: "abc" } })).toThrow(/AGENTPROTO_DAEMON_PORT "abc"/)
   })
 
   it("derives the caller home from the passed env when no explicit callerHome is given", async () => {

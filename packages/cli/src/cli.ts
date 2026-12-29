@@ -568,7 +568,8 @@ main(process.argv.slice(2)).then(
   },
   (err: unknown) => {
     const removed = err instanceof Error && err.name === "HarnessRemovedError"
-    const msg = err instanceof Error ? (removed ? err.message : err.stack ?? err.message) : String(err)
+    const plain = removed || (err instanceof Error && err.name === "InvalidDaemonTargetError")
+    const msg = err instanceof Error ? (plain ? err.message : err.stack ?? err.message) : String(err)
     process.stderr.write(`agentproto: ${msg}\n`)
     process.exitCode = 1
   }
