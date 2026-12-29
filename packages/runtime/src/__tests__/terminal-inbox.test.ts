@@ -29,7 +29,7 @@ function ptyHarness(): {
   const failEnter = { on: false }
   const handlers: Array<(chunk: string) => void> = []
   const factory: PtyFactory = () => ({
-    pid: 4242,
+    pid: 987_654_242,
     write: (d: string) => {
       if (failEnter.on && d === "\r") throw new Error("pty closed")
       writes.push(d)

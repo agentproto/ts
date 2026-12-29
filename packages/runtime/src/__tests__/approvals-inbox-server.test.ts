@@ -38,7 +38,7 @@ function holdSession(requestId: string, extra: Record<string, unknown>): AgentSe
   let release: (() => void) | null = null
   return {
     sessionId: `acp-${requestId}`,
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       yield { kind: "agent-prompt", toolCallId: requestId, toolName: "Bash", text: `Allow "Bash" with ${SECRET}?`, options: OPTIONS, ...extra }
       await new Promise<void>(r => { release = r })

@@ -94,7 +94,7 @@ async function replay(name: string, over: { announce?: boolean; title?: string; 
   const lines: string[] = []
   const session: AgentSessionLike = {
     sessionId: "sess-1",
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       await arm.send("t1", { type: "text", text: "go" })
       yield* (arm.events() as AsyncIterable<never>)

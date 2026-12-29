@@ -1319,10 +1319,10 @@ describe("createSessionsRegistry", () => {
       const desc = reg.spawnAgent({
         workspaceSlug: "default",
         cwd: "/tmp",
-        agentSession: fakeAgent(4242),
+        agentSession: fakeAgent(987_654_242),
         adapterSlug: "fake",
       })
-      expect(desc.pid).toBe(4242)
+      expect(desc.pid).toBe(987_654_242)
       reg.shutdown()
     })
 
@@ -1357,7 +1357,7 @@ describe("createSessionsRegistry", () => {
       const desc = reg.spawnAgent({
         workspaceSlug: "default",
         cwd: "/tmp",
-        agentSession: fakeAgent(4242),
+        agentSession: fakeAgent(987_654_242),
         adapterSlug: "fake",
       })
       const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {
@@ -1398,7 +1398,7 @@ describe("createSessionsRegistry", () => {
       const desc = reg.spawnAgent({
         workspaceSlug: "default",
         cwd: "/tmp",
-        agentSession: fakeAgent(4242),
+        agentSession: fakeAgent(987_654_242),
         adapterSlug: "fake",
       })
       const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {

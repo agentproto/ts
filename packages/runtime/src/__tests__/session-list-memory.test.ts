@@ -48,13 +48,13 @@ describe("session_list withMemory", () => {
     const desc = registry.spawnAgent({
       workspaceSlug: "default",
       cwd: "/tmp",
-      agentSession: fakeAgentSession(4242),
+      agentSession: fakeAgentSession(987_654_242),
       adapterSlug: "claude-code",
     })
 
     // This runs a REAL `ps` (session-tools.ts wires the default executor —
     // there's no seam to inject one through the MCP surface, that's covered
-    // in process-memory.test.ts). pid 4242 is almost certainly not a real
+    // in process-memory.test.ts). pid 987654242 is no real
     // process on the test box, so `ps` legitimately won't report it — this
     // test only pins the WIRING (the tool passes withMemory through and
     // never throws), not real ps output.
@@ -75,7 +75,7 @@ describe("session_list withMemory", () => {
     registry.spawnAgent({
       workspaceSlug: "default",
       cwd: "/tmp",
-      agentSession: fakeAgentSession(4242),
+      agentSession: fakeAgentSession(987_654_242),
       adapterSlug: "claude-code",
     })
 

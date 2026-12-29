@@ -78,7 +78,7 @@ interface PtyCaptured {
   exitCb: ((evt: { exitCode: number; signal?: number }) => void) | null
 }
 
-function makeFakePtyFactory(captured: PtyCaptured, pid = 9999): PtyFactory {
+function makeFakePtyFactory(captured: PtyCaptured, pid = 987_659_999): PtyFactory {
   return (): PtyProcess => ({
     pid,
     write: () => {},

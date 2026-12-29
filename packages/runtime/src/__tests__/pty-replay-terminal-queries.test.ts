@@ -83,7 +83,7 @@ describe("attachPty replay", () => {
   function setup() {
     let emit: (data: string) => void = () => {}
     const factory: PtyFactory = (): PtyProcess => ({
-      pid: 4242,
+      pid: 987_654_242,
       write: () => {},
       resize: () => {},
       kill: () => {},

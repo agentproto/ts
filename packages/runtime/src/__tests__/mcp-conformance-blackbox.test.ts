@@ -315,7 +315,7 @@ function parkingAgent(extra: Json = {}) {
   let release: (() => void) | null = null
   const agent: AgentSessionLike = {
     sessionId: "parking",
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       yield {
         kind: "agent-prompt",

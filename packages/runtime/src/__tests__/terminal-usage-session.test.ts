@@ -17,7 +17,7 @@ import type { TerminalUsageReader } from "../accounts/terminal-usage.js"
 function ptyHarness(): { factory: PtyFactory; exit: () => void } {
   let onExit: ((e: { exitCode: number; signal?: number }) => void) | undefined
   const factory: PtyFactory = () => ({
-    pid: 4242,
+    pid: 987_654_242,
     write: () => {},
     resize: () => {},
     kill: () => {},

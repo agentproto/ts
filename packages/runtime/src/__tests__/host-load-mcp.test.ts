@@ -52,7 +52,7 @@ async function harness() {
   await client.connect(clientTransport)
   const session: AgentSessionLike = {
     sessionId: "acp-1",
-    pid: 4242,
+    pid: 987_654_242,
     async *send(): AsyncIterable<AgentStreamEvent> {
       await new Promise(() => {})
     },

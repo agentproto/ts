@@ -60,7 +60,7 @@ function noopHeartbeat(): HeartbeatRunner {
  *  `adapterSlug` — the route rejects the request before anything talks to
  *  the PTY, so a stub process is all the registry needs. */
 const fakePtyFactory: PtyFactory = () => ({
-  pid: 4242,
+  pid: 987_654_242,
   write: () => {},
   resize: () => {},
   kill: () => {},

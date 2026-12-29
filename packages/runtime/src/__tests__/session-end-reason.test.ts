@@ -205,7 +205,7 @@ describe("kill(id, signal, 'operator-completed') on an already-terminal session"
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
       cwd: "/tmp",
-      agentSession: { sessionId: "s", pid: 9999, async *send() {}, async cancel() {}, async close() {} },
+      agentSession: { sessionId: "s", pid: 987_659_999, async *send() {}, async cancel() {}, async close() {} },
       adapterSlug: "claude-code",
     })
     const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {
@@ -236,7 +236,7 @@ describe("kill(id, signal, 'operator-completed') on an already-terminal session"
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
       cwd: "/tmp",
-      agentSession: { sessionId: "s", pid: 9999, async *send() {}, async cancel() {}, async close() {} },
+      agentSession: { sessionId: "s", pid: 987_659_999, async *send() {}, async cancel() {}, async close() {} },
       adapterSlug: "claude-code",
     })
     const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {
@@ -958,7 +958,7 @@ describe("provider-limit classification", () => {
       let sawError = false
       const fakeAgent: AgentSessionLike = {
         sessionId: "acp-limit-then-gone",
-        pid: 4242,
+        pid: 987_654_242,
         async *send(): AsyncIterable<AgentStreamEvent> {
           yield {
             kind: "error",

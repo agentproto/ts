@@ -80,7 +80,7 @@ function ptyHarness(): {
     const handlers: Array<(chunk: string) => void> = []
     spawned.push({ feed: chunk => handlers.forEach(h => h(chunk)) })
     return {
-      pid: 4242,
+      pid: 987_654_242,
       write: () => {},
       resize: () => {},
       kill: () => {},

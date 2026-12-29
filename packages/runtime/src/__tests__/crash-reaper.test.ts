@@ -38,7 +38,7 @@ function row(over: Partial<SessionDescriptor> & { id: string }): SessionDescript
     kind: "agent-cli",
     workspaceSlug: "default",
     command: "claude (agent)",
-    pid: 4242,
+    pid: 987_654_242,
     processAlive: false,
     status: "running",
     startedAt: "2026-07-23T00:00:00Z",
@@ -218,7 +218,7 @@ describe("runCrashDetectPass — candidate selection", () => {
 function liveAgentSession(sessionId: string, closed: { value: boolean }): AgentSessionLike {
   return {
     sessionId,
-    pid: 4242,
+    pid: 987_654_242,
     async *send() {
       yield { kind: "turn-end", reason: "completed" }
     },
@@ -264,7 +264,7 @@ describe("registry.markCrashed — the crash action", () => {
       agentSession: liveAgentSession("acp-1", closed),
       adapterSlug: "claude-code",
     })
-    expect(desc.pid).toBe(4242)
+    expect(desc.pid).toBe(987_654_242)
 
     // Observe the appended banner via attach() (backfill + live subscribe).
     const lines: Array<{ line: string; stream: string }> = []
@@ -283,7 +283,7 @@ describe("registry.markCrashed — the crash action", () => {
     expect(after.status).toBe("error")
     expect(after.endedReason).toBe("crashed")
     expect(after.crashedAt).toBeTruthy()
-    expect(after.lastError).toContain("4242")
+    expect(after.lastError).toContain("987654242")
     expect(after.lastError).toContain("crashed")
     expect(reg.list().find(s => s.id === desc.id)).toBeDefined()
     // adapterSessionId/cwd intact ⇒ still lazy-resumable.
@@ -292,7 +292,7 @@ describe("registry.markCrashed — the crash action", () => {
     expect(closed.value).toBe(true)
 
     expect(lines.some(l => l.stream === "stderr" && l.line.includes("[crashed]"))).toBe(true)
-    expect(lines.some(l => l.line.includes("4242"))).toBe(true)
+    expect(lines.some(l => l.line.includes("987654242"))).toBe(true)
 
     expect(exited).toHaveBeenCalledTimes(1)
     expect(exited).toHaveBeenCalledWith(

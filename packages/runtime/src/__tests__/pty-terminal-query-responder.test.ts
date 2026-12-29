@@ -193,7 +193,7 @@ describe("PTY sessions answer terminal queries", () => {
     const written: string[] = []
     const resizes: unknown[][] = []
     const factory: PtyFactory = (): PtyProcess => ({
-      pid: 4242,
+      pid: 987_654_242,
       write: data => {
         written.push(data)
       },

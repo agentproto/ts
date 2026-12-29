@@ -87,7 +87,7 @@ async function buildApp(): Promise<void> {
 
 const quietSession = (): AgentSessionLike => ({
   sessionId: "acp-quiet",
-  pid: 4243,
+  pid: 987_654_243,
   async *send() { await new Promise<void>(() => {}) },
   respondPermission: () => true,
   async cancel() {},

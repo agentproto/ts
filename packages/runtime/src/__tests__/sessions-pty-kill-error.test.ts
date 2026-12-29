@@ -10,7 +10,7 @@ function registryWithFailingPtyKill() {
   return createSessionsRegistry({
     persist: false,
     spawnPty: () => ({
-      pid: 4242,
+      pid: 987_654_242,
       write: () => {},
       resize: () => {},
       kill: () => {

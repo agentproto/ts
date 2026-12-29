@@ -43,7 +43,7 @@ function row(over: Partial<SessionDescriptor> & { id: string }): SessionDescript
     kind: "agent-cli",
     workspaceSlug: "default",
     command: "claude (agent)",
-    pid: 4242,
+    pid: 987_654_242,
     status: "running",
     busy: true,
     startedAt: TEN_MIN_AGO,

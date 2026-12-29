@@ -29,7 +29,7 @@ import type {
  *  exact bytes the tool layer forwards to stdin. */
 function makeCapturingPtyFactory(writes: string[]): PtyFactory {
   return (): PtyProcess => ({
-    pid: 7777,
+    pid: 987_657_777,
     write: (data: string) => { writes.push(data) },
     resize: () => {},
     kill: () => {},

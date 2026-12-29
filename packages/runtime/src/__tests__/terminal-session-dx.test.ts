@@ -38,7 +38,7 @@ afterAll(() => {
  *  feed bytes into the ring buffer as if the child process wrote them. */
 function makeFeedablePtyFactory(sink: { feed?: (chunk: string) => void }): PtyFactory {
   return (): PtyProcess => ({
-    pid: 7777,
+    pid: 987_657_777,
     write: () => {},
     resize: () => {},
     kill: () => {},

@@ -45,7 +45,7 @@ class MockRegistry extends LlmEndpointRegistry {
     this.onExitCb = opts.onExit
     const self = this
     return {
-      pid: 4242,
+      pid: 987_654_242,
       async stop(): Promise<void> {
         self.stopCalls++
       },
@@ -211,7 +211,7 @@ describe("LlmEndpointRegistry", () => {
     const desc = await reg.start({ port: 18091 })
 
     expect(desc.status).toBe("running")
-    expect(desc.pid).toBe(4242)
+    expect(desc.pid).toBe(987_654_242)
     expect(desc.port).toBe(18091)
     expect(desc.baseUrl).toBe("http://127.0.0.1:18091")
     expect(desc.startedAt).toBeTruthy()
@@ -284,7 +284,7 @@ describe("LlmEndpointRegistry", () => {
 
     const s = await reg.status()
     expect(s.running).toBe(true)
-    expect(s.pid).toBe(4242)
+    expect(s.pid).toBe(987_654_242)
     expect(s.port).toBe(18096)
     expect(s.baseUrl).toBe("http://127.0.0.1:18096")
     expect(s.healthy).toBe(true)

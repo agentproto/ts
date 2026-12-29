@@ -57,8 +57,8 @@ async function harness() {
     table: async () => [
       proc(1, 0, "/sbin/init", 100),
       proc(100, 1, "node daemon.js", 5000),
-      proc(4242, 100, "claude", 2000),
-      proc(4243, 4242, "node /r/node_modules/vitest/dist/workers/forks.js", 8000),
+      proc(987_654_242, 100, "claude", 2000),
+      proc(987_654_243, 987_654_242, "node /r/node_modules/vitest/dist/workers/forks.js", 8000),
       proc(4300, 100, "claude", 1000),
     ],
     host: async () => HOST,
@@ -76,7 +76,7 @@ async function harness() {
   const big = registry.spawnAgent({
     workspaceSlug: "default",
     cwd: "/tmp",
-    agentSession: fakeAgentSession(4242),
+    agentSession: fakeAgentSession(987_654_242),
     adapterSlug: "claude-code",
     label: "big-one",
   })
@@ -140,7 +140,7 @@ describe("session_list stats", () => {
       stats?: { rssBytes: number; procCount: number; pid: number; processes?: unknown }
     }>
     const row = rows.find(r => r.id === h.big.id)!
-    expect(row.stats).toMatchObject({ pid: 4242, procCount: 2, rssBytes: 10_000 * 1024 })
+    expect(row.stats).toMatchObject({ pid: 987_654_242, procCount: 2, rssBytes: 10_000 * 1024 })
     expect(row.stats!.processes).toBeUndefined()
     await h.close()
   })
@@ -187,7 +187,7 @@ describe("session_stats", () => {
     const h = await harness()
     const res = await h.client.callTool({ name: "session_stats", arguments: { detail: "full" } })
     const report = JSON.parse(textOf(res)) as { sessions: Array<{ processes?: Array<{ pid: number }> }> }
-    expect(report.sessions[0]!.processes!.map(p => p.pid)).toEqual([4243, 4242])
+    expect(report.sessions[0]!.processes!.map(p => p.pid)).toEqual([987_654_243, 987_654_242])
     await h.close()
   })
 
