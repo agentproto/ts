@@ -279,7 +279,10 @@ describe("a run started by one session and retried by another, whose tool calls 
     expect(await waitFor(() => (existsSync(join(files, "ready")) ? readFileSync(join(files, "ready"), "utf8") : undefined))).toBe("token")
     beforeCall?.(s)
     await writeFile(join(files, "go"), "")
-    const answer = JSON.parse(await waitFor(() => (existsSync(join(files, "answer.json")) ? readFileSync(join(files, "answer.json"), "utf8") : undefined))) as { isError?: boolean; content: Array<{ text: string }> }
+    // The app script writes answer.json with a plain writeFileSync, so the file can exist while still empty or half-written: keep polling until it parses.
+    const answer = await waitFor(() => {
+      try { return JSON.parse(readFileSync(join(files, "answer.json"), "utf8")) as { isError?: boolean; content: Array<{ text: string }> } } catch { return undefined }
+    })
     await new Promise(r => setTimeout(r, 300))
     return { isError: answer.isError === true, text: answer.content.map(c => c.text).join("\n"), ran: existsSync(out) }
   }
