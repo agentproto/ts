@@ -57,3 +57,21 @@ describe("app install flag validation", () => {
     expect((await stderrOf(["./some-dir", "--sha256", "abc"])).code).toBe(2)
   })
 })
+
+describe("daemonInstallNotice", () => {
+  it("names the daemon that answers and says HOME does not pick it", async () => {
+    const { daemonInstallNotice } = await import("../commands/app.js")
+    const text = daemonInstallNotice("http://127.0.0.1:18790/mcp")
+    expect(text).toContain("http://127.0.0.1:18790/mcp")
+    expect(text).toContain("its own registry")
+    expect(text).toContain("daemon.port")
+  })
+
+  it("is said only from a home of its own", async () => {
+    const { homeLooksIsolated } = await import("../commands/app.js")
+    expect(homeLooksIsolated({ HOME: "/home/a" }, "/home/a")).toBe(false)
+    expect(homeLooksIsolated({ HOME: "/work/fresh-home" }, "/home/a")).toBe(true)
+    expect(homeLooksIsolated({ HOME: "/home/a", AGENTPROTO_HOME: "/x/ap" }, "/home/a")).toBe(true)
+    expect(homeLooksIsolated({ HOME: "/home/a", AGENTPROTO_HOME: " " }, "/home/a")).toBe(false)
+  })
+})

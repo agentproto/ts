@@ -32,7 +32,7 @@
 
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, rm, writeFile, chmod } from "node:fs/promises"
+import { access, mkdir, mkdtemp, rm, writeFile, chmod } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { parseArgs } from "node:util"
@@ -173,6 +173,20 @@ export async function loginClaudeSubscription(): Promise<number> {
   return runConfig(["set", "defaults.harnesses.claude-code.auth.source", CLAUDE_CODE_OAUTH_SOURCE])
 }
 
+/** True when `dir` holds a command named `bin` (`bin`, or `bin.cmd` / `bin.exe` on Windows). */
+async function commandFileExists(dir: string, bin: string): Promise<boolean> {
+  const names = process.platform === "win32" ? [`${bin}.cmd`, `${bin}.exe`, bin] : [bin]
+  for (const name of names) {
+    try {
+      await access(join(dir, name))
+      return true
+    } catch {
+      // try the next spelling
+    }
+  }
+  return false
+}
+
 async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boolean, offerLogin: boolean): Promise<number> {
   const companion = COMPANION_CLIS[slug]
   let missing = companion && !await binOnPath(companion.bin) ? companion : undefined
@@ -181,11 +195,25 @@ async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boo
     process.stdout.write(`agentproto install: ${dryRun ? "would run" : "running"} npm ${missing.npmArgs.join(" ")}\n`)
     if (dryRun) return 0
     const code = await spawnNpmInherit(missing.npmArgs)
-    if (code !== 0) return code
+    if (code !== 0) {
+      process.stderr.write(`agentproto install: npm failed (exit ${code}). Run it yourself: ${missing.install}\n`)
+      return code
+    }
     const prefix = npmGlobalPrefixForCli()
     if (await binOnPath(missing.bin)) missing = undefined
     else if (!prefix) installedIn = "npm's global directory (see `npm prefix -g`)" // CLI run from npx or a checkout
-    else installedIn = process.platform === "win32" ? prefix : join(prefix, "bin")
+    else {
+      installedIn = process.platform === "win32" ? prefix : join(prefix, "bin")
+      // npm can end with success and still leave no command behind. Say so
+      // instead of announcing an install that did not happen.
+      if (!await commandFileExists(installedIn, missing.bin)) {
+        process.stderr.write(
+          `agentproto install: npm finished, but \`${missing.bin}\` is not in ${installedIn}, so nothing was installed. ` +
+            `Run it yourself and read what npm prints: ${missing.install}\n`,
+        )
+        return 1
+      }
+    }
   }
 
   if (showNext && !dryRun) {
