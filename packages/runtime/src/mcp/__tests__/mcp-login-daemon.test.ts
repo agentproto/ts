@@ -58,6 +58,10 @@ afterEach(async () => {
 
 describe("connecting an imported OAuth MCP through the daemon", () => {
   it("tells the agent who to ask, then connects, lists and calls", async () => {
+    // Never tried: the status already says who to ask, before any connection attempt.
+    const fresh = (await registry.listAliases()).find(a => a.alias === "shop")!
+    expect(fresh.status).toBe("pending")
+    expect(fresh.authRequired?.action).toMatch(/mcp_login_start/)
     // Not connected: the failure carries the alias and the sentence to follow.
     const before = await registry.listTools("shop")
     expect(before.ok).toBe(false)

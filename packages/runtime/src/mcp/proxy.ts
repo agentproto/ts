@@ -56,6 +56,7 @@ import {
   type ImportedMcpEntry,
 } from "./imports.js"
 import type { DiscoveredMcp } from "./discovery.js"
+import { mcpOAuthRef } from "./oauth.js"
 import { authRequiredHint, looksLikeAuthFailure, type AuthRequiredHint } from "./auth-required.js"
 import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
 
@@ -98,6 +99,24 @@ export interface ProxyToolDescriptor {
   /** Opaque metadata from the upstream tool listing. Carries client-side
    *  hints such as `x-client-resolve`. */
   _meta?: Record<string, unknown>
+}
+
+/** True for a remote import set to sign in with OAuth that holds no token yet
+ *  (never connected, or its login was erased): no connection attempt is needed
+ *  to know the person has to connect it. Unreadable store = unknown = false. */
+async function lacksOAuthLogin(entry: ImportedMcpEntry): Promise<boolean> {
+  if (entry.auth?.type !== "oauth" || !isRemote(entry) || !entry.snapshot.url) return false
+  const read = getMcpCredentialDeps().resolveMcpSecret
+  if (!read) return false
+  try {
+    const raw = await read(mcpOAuthRef(entry.id))
+    if (!raw) return true
+    const state = JSON.parse(raw) as { serverOrigin?: string; tokens?: { access_token?: string; refresh_token?: string } }
+    if (state.serverOrigin !== new URL(entry.snapshot.url).origin) return true
+    return !state.tokens?.access_token && !state.tokens?.refresh_token
+  } catch {
+    return false
+  }
 }
 
 function isRemote(entry: Pick<ImportedMcpEntry, "snapshot">): boolean {
@@ -571,6 +590,13 @@ export class McpProxyRegistry {
         return this.boundedRefresh(c)
       })
     )
+    const neverConnected = new Map(
+      await Promise.all(
+        Array.from(this.clients.values()).map(
+          async c => [c.entry.id, !c.client && !c.lastError && (await lacksOAuthLogin(c.entry))] as const
+        )
+      )
+    )
     return Array.from(this.clients.values()).map(c => ({
       alias: c.entry.alias,
       importId: c.entry.id,
@@ -583,7 +609,8 @@ export class McpProxyRegistry {
           : "pending",
       toolCount: c.tools?.filter(t => importAllows(c.entry, t.name)).length ?? 0,
       ...(c.lastError ? { lastError: c.lastError } : {}),
-      ...(!c.client && c.lastError && isRemote(c.entry) && looksLikeAuthFailure(c.lastError)
+      ...((!c.client && c.lastError && isRemote(c.entry) && looksLikeAuthFailure(c.lastError)) ||
+      neverConnected.get(c.entry.id)
         ? { authRequired: authRequiredHint(c.entry.alias) }
         : {}),
       ...(c.entry.resolve ? { resolve: c.entry.resolve } : {}),
