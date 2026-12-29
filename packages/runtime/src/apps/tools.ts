@@ -51,8 +51,7 @@ import { ensureAppUiBuilt } from "./ui-build.js"
 import { gatewayToolRefusal } from "../tools/tool-deny-gate.js"; import { grantsOfCaller, type CallerRefusals } from "../tools/inherit-deny.js"; import { dispatchDaemonToolFor, type DaemonToolHint } from "./daemon-tool-door.js"
 import type { ToolLists } from "../tools/tool-subset.js"
 import { noAdapterError, resolveAgentModelRef, resolveAgentSpawnAdapter, type ModelRoleResolver } from "./agent-harness.js"
-import { isHostChosenModel } from "./host-chosen-model.js"
-import { appRunChoosesHarness, listPresentAgents, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
+import { appRunChoosesHarness, runOnPresentAgent, type PresentAgent, type PresentAgentDeps, type PresentAgentStart } from "./present-agent.js"
 import { loadAgent } from "@agentproto/agent"
 import type { AgentHandle, ToolRef } from "@agentproto/agent"
 import type { WorkflowHandle } from "@agentproto/workflow"
@@ -242,18 +241,6 @@ function resolveOwningApp(
   return appRegistry.listApps().find(a => a.workflows.some(w => w.id === workflowId))
 }
 
-/** The first connected harness whose adapter is installed here and reads no model from the AGENT.md, as `app_run` skips the others. A step names only a harness, so a profile or preset setting of the candidate cannot ride along. */
-async function firstUsableHarness(resolveAgentAdapter: AgentAdapterResolver | undefined, deps: PresentAgentDeps | undefined): Promise<string | undefined> {
-  for (const candidate of await listPresentAgents(deps)) {
-    if (resolveAgentAdapter !== undefined) {
-      const adapter = await resolveAgentAdapter(candidate.harness)
-      if (!adapter || adapter.agentManifestOption !== undefined) continue
-    }
-    return candidate.harness
-  }
-  return undefined
-}
-
 /**
  * Build `compileWorkflow`'s `agentRefs` map for a workflow bundled by an
  * installed app — every agent id the app bundles resolves to a spawn adapter
@@ -292,7 +279,7 @@ export async function resolveAgentRefsForWorkflow(
   workflowId: string,
   resolveRole?: ModelRoleResolver,
   resolveAgentAdapter?: AgentAdapterResolver,
-  opts?: { workflowPath?: string; steps?: WorkflowHandle["steps"]; presentAgents?: PresentAgentDeps },
+  opts?: { workflowPath?: string; steps?: WorkflowHandle["steps"] },
 ): Promise<Record<string, AgentRefResolution> | undefined> {
   const app = resolveOwningApp(appRegistry, workflowId, opts?.workflowPath)
   if (!app) return undefined
@@ -319,11 +306,7 @@ export async function resolveAgentRefsForWorkflow(
       // error sends the reader to edit a file that is not there.
       throw new Error(agentManifestReadError(app, agent.id, agent.path, err))
     }
-    // `model: auto` with no `metadata.harness` leaves the harness to this machine:
-    // a workflow step takes the first one connected here, as `app_run` does.
-    const adapter =
-      resolveAgentSpawnAdapter(loaded.model, loaded.metadata) ??
-      (isHostChosenModel(loaded.handle.model) ? await firstUsableHarness(resolveAgentAdapter, opts?.presentAgents) : undefined)
+    const adapter = resolveAgentSpawnAdapter(loaded.model, loaded.metadata)
     if (adapter === undefined) throw new Error(noAdapterError(agent.id))
     let adapterCaps = caps.get(adapter)
     if (adapterCaps === undefined) {
