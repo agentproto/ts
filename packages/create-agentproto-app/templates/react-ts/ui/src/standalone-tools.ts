@@ -7,21 +7,21 @@
 
 import type { StandaloneToolHandler } from "@agentproto/sdk/client"
 
+let previewRun = 0
+
 export const standaloneTools: Readonly<Record<string, StandaloneToolHandler>> = {
-  app_run: () => ({
-    appRunId: "standalone-run",
-    sessions: [{ sessionId: "standalone-session" }],
-  }),
+  app_run: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const id = `preview-${++previewRun}`
+    return {
+      appRunId: id,
+      sessions: [{ sessionId: id }],
+    }
+  },
   session_recap: () => ({
-    lastOutputText: "(standalone mock) open this app from the daemon to get a real reply",
+    lastOutputText: "This is a preview reply. Open the app through agentproto to ask your signed-in agent.",
   }),
   app_status: () => ({
     sessions: [{ activity: { state: "succeeded" } }],
-  }),
-  app_data_list: (args) => ({
-    items: [
-      `(standalone mock) key=${typeof args.key === "string" ? args.key : "default"}`,
-      "replace standaloneTools with real app data once wired up",
-    ],
   }),
 }

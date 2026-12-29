@@ -105,8 +105,8 @@ before you've run a build.
   daemon tool id to `tools:` — it's an allowlist, not just a hint.
 - **`.agentproto/workflows/<slug>-flow/WORKFLOW.md`** — replace the single
   placeholder step with the app's real pipeline.
-- **`ui/src/router.tsx`** — add routes the same way `dashboard.tsx` /
-  `about.tsx` are wired in; keep `createHashHistory()` (see below).
+- **`ui/src/router.tsx`** — add routes the same way `dashboard.tsx` is
+  wired in; keep `createHashHistory()` (see below).
 - **`ui/src/standalone-tools.ts`** — mock any new tool you call from a route
   so `vite dev` keeps rendering without a daemon.
 
