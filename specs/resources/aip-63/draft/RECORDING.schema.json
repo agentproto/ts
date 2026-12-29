@@ -186,7 +186,7 @@
         },
         "url": {
           "type": "string",
-          "description": "Page URL at capture time, with fragment and any userinfo removed (R7)."
+          "description": "Page URL at capture time, with fragment and any userinfo removed, and no query when R7 requires it."
         },
         "tabId": { "type": "string", "minLength": 1 },
         "w": { "type": "integer", "minimum": 1, "description": "Pixel width of the stored JPEG. It MAY be smaller than the viewport (R5)." },
@@ -227,7 +227,7 @@
         },
         "url": {
           "type": "string",
-          "description": "Page URL when the action started, with fragment and any userinfo removed."
+          "description": "Page URL when the action started, with fragment and any userinfo removed, and no query when R7 requires it."
         },
         "tabId": { "type": "string", "minLength": 1 },
         "callerSessionId": { "type": "string", "minLength": 1, "description": "Caller session (AIP-63 L15) that made this call." },

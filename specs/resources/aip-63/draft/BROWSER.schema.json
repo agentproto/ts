@@ -71,6 +71,24 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "required": ["implements"],
+        "properties": {
+          "implements": { "contains": { "required": ["tool"], "properties": { "tool": { "const": "browser.sign_in_with" } } } }
+        }
+      },
+      "then": {
+        "properties": {
+          "browser": {
+            "required": ["capabilities"],
+            "properties": {
+              "capabilities": { "required": ["trustedInput"], "properties": { "trustedInput": { "const": true } } }
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -373,10 +391,88 @@
         "source": { "type": "string", "enum": ["native", "synced"], "description": "native: the user logged in in this profile. synced: material copied in under a grant." },
         "syncedFrom": { "type": "string", "minLength": 1, "description": "profileRef the material came from (source synced)." },
         "syncedAt": { "type": "string", "format": "date-time" },
-        "grantIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+        "grantIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "signIn": { "$ref": "#/$defs/signIn" }
       },
       "if": { "properties": { "source": { "const": "synced" } }, "required": ["source"] },
       "then": { "required": ["syncedFrom"] }
+    },
+    "signIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How this account signs in (C18). It authorizes nothing and holds no secret.",
+      "required": ["url", "method", "autonomy", "state", "recordedBy"],
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^https://[^/?#@*\\s]+(/[^?#*\\s]*)?$",
+          "description": "Sign-in page: https origin and exact path. No query, fragment, userinfo or wildcard."
+        },
+        "workUrl": {
+          "type": "string",
+          "pattern": "^https://[^/?#@*\\s]+(/[^?#*\\s]*)?$",
+          "description": "Where work starts once signed in, when it differs."
+        },
+        "group": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Operator label that separates accounts of the same site, for example one per company." },
+        "default": { "type": "boolean", "description": "The account to use for this site in this group when the caller names none." },
+        "method": { "enum": ["provider", "password", "passkey", "email_link"] },
+        "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "providerAccount": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Address to choose at the provider." },
+        "presentation": { "enum": ["popup", "redirect", "browser_dialog"], "description": "Observed by the host." },
+        "termsCheckbox": { "type": "boolean", "description": "The site asks to tick its terms even to sign in." },
+        "secretRef": { "type": "string", "minLength": 1, "maxLength": 200, "description": "AIP-19 name. Never a value." },
+        "challenge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": { "enum": ["none", "sms", "totp", "email", "push", "passkey", "unknown"] },
+            "hint": { "type": "string", "maxLength": 80, "not": { "pattern": "[0-9]([^0-9A-Za-z]*[0-9]){4}" }, "description": "Where it arrives, in plain words. Never a full number: no 5 digits in a row, even with separators." },
+            "lastSeenAt": { "type": "string", "format": "date-time" }
+          }
+        },
+        "autonomy": { "enum": ["alone", "approval"], "description": "Whether the operator expects an agent to ask first. Advisory, not enforced (C18)." },
+        "roles": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "Agent roles expected to use the record. Absent: all. Advisory, not enforced (C18)." },
+        "state": { "enum": ["proposed", "observed", "reconnect", "challenge", "blocked", "retired"] },
+        "stateReason": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "A T10 reason, or changed_outside_host (C19)." },
+        "lastSignIn": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["at", "finalOrigin", "accountSeen"],
+          "properties": {
+            "at": { "type": "string", "format": "date-time" },
+            "by": { "type": "string", "minLength": 1, "description": "Caller session." },
+            "finalOrigin": { "type": "string", "pattern": "^https://[^/?#@*\\s]+$" },
+            "accountSeen": { "type": "boolean" },
+            "accountShown": { "type": "boolean", "description": "The page showed the expected address. Supporting evidence only." },
+            "recordingId": { "type": "string", "minLength": 1 }
+          }
+        },
+        "recordedBy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["at", "how"],
+          "properties": {
+            "at": { "type": "string", "format": "date-time" },
+            "by": { "type": "string", "minLength": 1 },
+            "how": { "enum": ["proposed", "observed", "approved"] }
+          }
+        },
+        "notes": { "type": "string", "maxLength": 500, "description": "Free text for people. C18 applies." }
+      },
+      "allOf": [
+        { "if": { "properties": { "method": { "const": "provider" } } },
+          "then": { "required": ["provider", "providerAccount"] },
+          "else": { "not": { "required": ["provider"] } } },
+        { "if": { "required": ["secretRef"] },
+          "then": { "properties": { "method": { "const": "password" } } } },
+        { "if": { "properties": { "state": { "const": "observed" } } },
+          "then": { "required": ["lastSignIn"], "properties": { "recordedBy": { "properties": { "how": { "enum": ["observed", "approved"] } } } } } },
+        { "if": { "properties": { "state": { "const": "observed" }, "method": { "const": "provider" } } },
+          "then": { "properties": { "lastSignIn": { "properties": { "accountSeen": { "const": true } } } } } },
+        { "if": { "properties": { "state": { "const": "proposed" } } },
+          "then": { "properties": { "recordedBy": { "properties": { "how": { "const": "proposed" } } } } } }
+      ]
     },
     "ledgerRecord": {
       "type": "object",
