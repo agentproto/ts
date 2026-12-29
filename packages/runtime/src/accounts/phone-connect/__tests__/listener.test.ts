@@ -56,6 +56,33 @@ describe("phone-connect listener", () => {
     expect((await get(l.port)).status).toBe(404)
   })
 
+  it("asks at every request whether the door is still open", async () => {
+    let live = true
+    const l = await listener({ isLive: () => live })
+    expect((await get(l.port)).status).toBe(200)
+    live = false
+    expect((await get(l.port)).status).toBe(404)
+  })
+
+  it("answers the challenge it was given, on the public host, even before the door is open, and forgets it", async () => {
+    const l = await listener({ isLive: () => false })
+    l.setChallenge({ path: "/check-abc", answer: "only-me" })
+    expect(await get(l.port, { path: "/check-abc" })).toMatchObject({ status: 200, body: "only-me" })
+    expect((await get(l.port, { path: "/check-abd" })).status).toBe(404)
+    expect((await get(l.port, { path: "/check-abc", host: "other.test" })).status).toBe(404)
+    expect((await get(l.port)).status).toBe(404)
+    l.setChallenge(null)
+    expect((await get(l.port, { path: "/check-abc" })).status).toBe(404)
+  })
+
+  it("does not let requests for another Host use up the ceiling", async () => {
+    const l = await listener({ maxRequestsPerMinute: 2 })
+    for (let i = 0; i < 5; i++) expect((await get(l.port, { host: "evil.test" })).status).toBe(404)
+    expect((await get(l.port)).status).toBe(200)
+    expect((await get(l.port)).status).toBe(200)
+    expect((await get(l.port)).status).toBe(429)
+  })
+
   it("answers 404 on every unknown route, 405 on the page with another method", async () => {
     const l = await listener()
     for (const path of ["/mcp", "/health", "/healthz", "/auth/logins", "/sessions", "/api/state", "/.env", "/index.html", "/%2e%2e/", "/..%2f", "//", "http://127.0.0.1/", "*"]) {
@@ -107,7 +134,7 @@ describe("phone-connect listener", () => {
     expect((await get(l.port)).body).not.toContain(nonce) // a new nonce each time
   })
 
-  it("answers 429 over the ceiling, before looking at the host", async () => {
+  it("answers 429 over the ceiling", async () => {
     const l = await listener({ maxRequestsPerMinute: 3 })
     const statuses: number[] = []
     for (let i = 0; i < 5; i++) statuses.push((await get(l.port)).status)

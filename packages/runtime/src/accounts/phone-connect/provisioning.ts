@@ -22,7 +22,8 @@
  *   nothing else. See docs/design/phone-connect-provisioning.md.
  *
  * The authorization lives in memory only. It is never written to a file, never
- * logged, and never part of an error message.
+ * logged, and never part of an error message. No call follows a redirect: the
+ * proof and the authorization go to the configured service and nowhere else.
  */
 
 import { createHash } from "node:crypto"
@@ -87,6 +88,7 @@ export async function exchangeProvisioningAuthorization(input: ExchangeInput): P
   const possession = await input.sign(`${input.openingId}.${proofDigest(input.proof)}`)
   const res = await fetchImpl(url, {
     method: "POST",
+    redirect: "error",
     headers: { accept: "application/json", "content-type": "application/json" },
     signal: AbortSignal.timeout(input.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     body: JSON.stringify({
@@ -118,6 +120,7 @@ export async function revokeProvisioningAuthorization(
   try {
     const res = await fetchImpl(`${base(provisionerUrl)}/v1/authorizations/current`, {
       method: "DELETE",
+      redirect: "error",
       headers: { authorization: `Bearer ${auth.token}`, accept: "application/json" },
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     })

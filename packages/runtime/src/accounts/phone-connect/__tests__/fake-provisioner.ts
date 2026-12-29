@@ -4,6 +4,7 @@
  * as executable checks. Nothing here proves a live tunnel.
  */
 import { createHash, randomBytes } from "node:crypto"
+import { request } from "node:http"
 
 import type { FetchLike } from "../../../remote-providers/cloudflare-api.js"
 
@@ -26,6 +27,20 @@ interface Reservation {
   expiresAt: number
 }
 
+/** What the edge and the connector do with a request for a door: forward it to the target, with the public host. */
+function edge(target: string, url: URL): ReturnType<FetchLike> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: new URL(target).port, path: url.pathname, headers: { host: url.host }, setHost: false }, res => {
+      let body = ""
+      res.on("data", (c: Buffer) => (body += c.toString()))
+      res.on("end", () => resolve({ status: res.statusCode!, ok: res.statusCode === 200, headers: { get: () => null }, json: async () => JSON.parse(body) as unknown, text: async () => body }))
+    })
+    req.on("error", () => resolve(reply(502, { error: "bad_gateway" })))
+    req.on("timeout", reject)
+    req.end()
+  })
+}
+
 export class FakeProvisioner {
   private t = 1_000_000
   constructor(private readonly clockFn?: () => number) {}
@@ -39,6 +54,8 @@ export class FakeProvisioner {
   /** Telegram proofs the service accepts: proof -> { bot, owner installation }. */
   readonly validProofs = new Map<string, { botId: string; installationId: string }>()
   offline = false
+  /** A misconfigured service: what the edge forwards to, instead of what the PUT asked for. */
+  forwardTo: string | undefined
   /** The `leaseSeconds` of each PUT, as the client sent it (undefined when absent). */
   readonly leasesAsked: Array<number | undefined> = []
   /** The contract: revoking an authorization deletes its reservation. False = a service that does not, yet. */
@@ -49,6 +66,9 @@ export class FakeProvisioner {
   fetch: FetchLike = async (input, init) => {
     if (this.offline) throw new TypeError("fetch failed")
     const url = new URL(input)
+    // the public address of a door: the edge, not the service
+    const door = [...this.reservations.values()].find(r => r.hostname === url.hostname)
+    if (door) return edge(this.forwardTo ?? door.service!, url)
     const method = init?.method ?? "GET"
     const auth = init?.headers?.authorization
     this.requests.push({ method, path: url.pathname, ...(auth ? { auth } : {}) })

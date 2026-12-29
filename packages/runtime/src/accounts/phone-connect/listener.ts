@@ -11,7 +11,11 @@
  *   holds no reference to the daemon and forwards nothing to it, so the daemon
  *   is out of reach through this port even when the daemon accepts calls
  *   without a token in some local modes.
- * - A global request ceiling answers 429 before anything else is done.
+ * - Whether the door is still open is asked at every request, not left to a
+ *   timer: a timer runs late after a pause of the machine.
+ * - A global request ceiling answers 429. Only requests for the public host count.
+ * - While the door opens it answers one more path, drawn for that opening: how the
+ *   door checks that its public address really leads here.
  */
 
 import { randomBytes } from "node:crypto"
@@ -27,6 +31,8 @@ export interface GateListenerOptions {
   readonly renderPage: (nonce: string) => string
   /** Whether the page loads Telegram's client library (it goes in the CSP). Default true. */
   readonly telegramScript?: boolean
+  /** Asked at every request: false = the page is a 404. Default: always true. */
+  readonly isLive?: () => boolean
   /** Requests answered per minute, all callers together. Default 240. */
   readonly maxRequestsPerMinute?: number
   /** A port to ask for. Default: any free one. */
@@ -38,7 +44,15 @@ export interface GateListener {
   readonly port: number
   /** The exact public host to answer (`host`, no port, no scheme), or null to answer nothing. */
   setPublicHost(host: string | null): void
+  /** The one path to answer, on the public host, before the door is open. Null = none. */
+  setChallenge(challenge: GateChallenge | null): void
   close(): Promise<void>
+}
+
+/** A random path and the random answer that only this listener knows. */
+export interface GateChallenge {
+  readonly path: string
+  readonly answer: string
 }
 
 /** The only routes: the page. */
@@ -50,18 +64,25 @@ export async function startGateListener(opts: GateListenerOptions): Promise<Gate
   const refused = new Set(opts.daemonPorts)
   if (opts.port !== undefined && refused.has(opts.port)) throw new Error("phone-connect: the door cannot use a port of the daemon")
   let publicHost: string | null = null
+  let challenge: GateChallenge | null = null
   let windowStart = now()
   let inWindow = 0
 
   const handle = (req: IncomingMessage, res: ServerResponse): void => {
+    const host = req.headers.host
+    if (publicHost === null || host === undefined || host.toLowerCase() !== publicHost) return reply(res, 404, "not_found")
+    if (challenge !== null && req.method === "GET" && req.url === challenge.path) {
+      res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store", connection: "close" })
+      res.end(challenge.answer)
+      return
+    }
+    if (opts.isLive && !opts.isLive()) return reply(res, 404, "not_found")
     const t = now()
     if (t - windowStart >= 60_000) {
       windowStart = t
       inWindow = 0
     }
     if (++inWindow > limit) return reply(res, 429, "rate_limited")
-    const host = req.headers.host
-    if (publicHost === null || host === undefined || host.toLowerCase() !== publicHost) return reply(res, 404, "not_found")
     const url = req.url ?? ""
     if (!url.startsWith("/")) return reply(res, 404, "not_found")
     const path = url.split("?", 1)[0]!
@@ -111,9 +132,13 @@ export async function startGateListener(opts: GateListenerOptions): Promise<Gate
     setPublicHost(host) {
       publicHost = host === null ? null : host.toLowerCase()
     },
+    setChallenge(c) {
+      challenge = c
+    },
     close: () =>
       (closing ??= new Promise<void>(resolve => {
         publicHost = null
+        challenge = null
         server.close(() => resolve())
         server.closeAllConnections()
       })),

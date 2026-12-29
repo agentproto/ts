@@ -26,7 +26,8 @@ installation and one tunnel, a lease, and the client lifecycle around them.
 
 - `listener.ts`: a loopback HTTP server on a machine-chosen port that is never a
   daemon port. It answers only the exact public `Host`; every other route is a
-  404; it forwards nothing, so the daemon is out of reach through it even when
+  404, and so is the page once the opening is over, checked at every request; it
+  forwards nothing, so the daemon is out of reach through it even when
   the daemon accepts calls without a token. Global request ceiling, no
   upgrade/CONNECT.
 - `address.ts`: the address of one opening on a `cloudflare-provisioned` tunnel,
@@ -39,6 +40,9 @@ installation and one tunnel, a lease, and the client lifecycle around them.
   when the service keeps refusing deletions, the door stays closed until the end
   of the lease. A quick (`trycloudflare.com`) tunnel is never built, not as a
   fallback either, and an address outside the configured root is refused.
+- `connector-record.ts`: the pid and identity of the running connector, so that
+  the next start stops one left by a killed daemon. A process whose identity
+  does not match is never touched.
 - `provisioning.ts`: the client of the authorization exchange below.
 - `test-page.ts`: the trial page. No form, no input; it opens the real official
   sign-in pages of a request prepared locally with
@@ -92,11 +96,56 @@ DELETE {provisionerUrl}/v1/authorizations/current      (Bearer <authorization>)
   written since by another authorization of the same installation is left alone.
   The client cannot recall a call the service has accepted. Without these two
   rules, such a call can leave a reservation behind until its lease ends.
-- The service cannot inspect the loopback port on the person's machine; the
-  local launcher fixes the target (loopback, never the daemon's port).
+- Target: the machine asks for a target (loopback, a port of its own, never the
+  daemon's), but the connector forwards to what the **service's configuration**
+  says. Nothing on the machine fixes it. So the door checks before it says it is
+  open: it asks its public address for a random path, and only its own listener
+  knows the answer. A second wrong answer, or none within a minute, closes it.
+  Until that check fails (a few seconds), a misconfigured service does expose
+  what it points at; the service rules below are what prevents it.
 - No administration secret is in the archive or on the machine. The only
   credentials on the machine are the authorization and the connector token of
   its single tunnel, both in memory or in the connector's environment.
+
+### Required of the service before a first live deployment
+
+None of this is code in this repository. Items marked (client) also need a
+change on the machine's side, which is not made yet.
+
+Authorization:
+
+- A proof is accepted once. An installation has one live authorization at a
+  time: a new one ends the previous one.
+- The possession signature covers a version, the service's address, the
+  installation, the bot and an expiry, besides the opening and the proof's
+  digest, so it is worth nothing elsewhere or later. (client: today it covers
+  the opening and the digest only)
+- The answer gives a duration besides the end time, so that a machine whose
+  clock is wrong still computes a right lease. (client: today it reads the time)
+- The installation's key can be rotated and withdrawn; withdrawing it ends its
+  authorizations.
+
+Tunnel:
+
+- `DELETE` removes only what this authorization wrote last. If another
+  authorization has written since, it changes nothing. This holds in the grace
+  period too.
+- A target other than `http://127.0.0.1:<port>` is refused. The `Host` header is
+  not rewritten, and anything but the door's hostname gets a 404.
+- Every opening gets a new tunnel and a new connector token; or the token is
+  changed and the existing connections are cut. An old connector must never
+  serve a new opening.
+- The end of a reservation, asked for or by its lease, also removes its DNS
+  records.
+
+Operation:
+
+- Rate limits per installation, per bot and per network address, on the exchange
+  first of all.
+- Documented error codes, stable, without internal detail. A redirect is never
+  an answer: the client refuses it.
+- Logs without a proof, a signature, an authorization, a connector token or a
+  full public address.
 
 ## Infrastructure facts for the first deployment
 
@@ -117,7 +166,7 @@ Recommendations from the infrastructure side, not enforced by this code:
 - **Egress of hosted machines.** The controller expresses rules as `{host, port}` over TCP only
   (64 at most). The connector is therefore started with `--protocol http2` (TCP 7844; UDP/QUIC is not
   expressible). Rules: `region1.v2.argotunnel.com:7844`, `region2.v2.argotunnel.com:7844`, the
-  provisioner host `:443`, and the door root's hosts `:443` for probes; plus the DoH resolvers
+  provisioner host `:443`, and the door root's hosts `:443` for the opening check and the probes; plus the DoH resolvers
   `cloudflare-dns.com:443` and `dns.google:443` if the DNS gate is kept. Which layer applies the rule
   is not readable from the controller code: confirm on a fresh machine that outbound TCP 7844 works and
   UDP is refused.

@@ -18,8 +18,14 @@
  * - **Closed on every exit.** Success, cancel, removal (`close(reason)`), the
  *   end of the lease, a connector that stays down ({@link networkLossMs}), a
  *   pause of the machine (a gap in the heartbeat), from the gesture on.
- * - **A bounded target.** The connector may only be pointed at the loopback
- *   address and a port that is not a port of the daemon.
+ * - **A bounded target, checked.** What is asked of the service is the loopback
+ *   address and a port that is not a port of the daemon. What the connector really
+ *   forwards to is the service's configuration, not ours: with
+ *   {@link GateAddressOptions.challenge}, the door is not open until its public
+ *   address has led back here.
+ * - **No redirect.** No call to the service follows one.
+ * - **No connector left behind.** One that outlived a killed daemon is stopped at
+ *   the next start ({@link ./connector-record.ts}).
  *
  * The authorization is held in memory and passed to the provider as its bearer;
  * it is revoked when the door closes.
@@ -47,6 +53,8 @@ import { TunnelStartAbortedError } from "../../remote-providers/types.js"
 import type { TunnelProvider } from "../../remote-providers/registry.js"
 import { defaultFetch, type ProvisioningAuthorization } from "./provisioning.js"
 import type { FetchLike } from "../../remote-providers/cloudflare-api.js"
+import { defaultPublicDns } from "../../remote-providers/dns-resolver.js"
+import { recordConnector, stopLeftConnector } from "./connector-record.js"
 import { createSerial } from "./serial.js"
 
 /** The key of the dedicated tunnel. The service namespaces it by installation. */
@@ -108,6 +116,11 @@ export interface GateAddressOptions {
   readonly requestTimeoutMs?: number
   /** Called first thing when the door closes (the listener closes with it). */
   readonly onClosing?: (reason: CloseReason) => void
+  /**
+   * Called with the public host once the connector runs. The path is then asked through the public address, and the
+   * opening fails unless the answer comes back. Without it, nothing checks where the service sends the requests.
+   */
+  readonly challenge?: (host: string) => { readonly path: string; readonly answer: string }
   /** Called with a reason code only: no URL, no token, no host. */
   readonly onEvent?: (event: { type: "opened" | "closed" | "released" | "release_pending" | "release_abandoned"; reason?: CloseReason }) => void
   /** Provider dependencies (connector spawn, fetch, DNS). Tests only. */
@@ -160,6 +173,11 @@ interface Lease {
   cancelRetry?: () => void
 }
 
+/** How long the public address may take to lead here, how long one request may take, and the pause between two. */
+const CHECK_MS = 60_000
+const CHECK_REQUEST_MS = 10_000
+const CHECK_PAUSE_MS = 2_000
+
 /** What {@link within} gives when the time ran out. */
 const TIMED_OUT = Symbol("timed out")
 
@@ -167,7 +185,7 @@ export type GatePhase = "closed" | "opening" | "open" | "closing"
 
 export interface GateAddressState {
   readonly phase: GatePhase
-  /** Changes at every opening. A page or a request tied to an older one is no longer valid. */
+  /** Changes at every opening. A page or a request tied to an older one is no longer valid. For the private link only: never in the public page or a log. */
   readonly operationId?: string
   readonly publicUrl?: string
   readonly expiresAt?: number
@@ -228,6 +246,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     }
   }
 
+  stopLeftConnector(opts.workspace)
   const serial = createSerial()
   /** The latest gesture, over or not. */
   let op: Operation | undefined
@@ -286,7 +305,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
   const fetchFor = (o: Operation, l: Lease): FetchLike => {
     const base = opts.providerDeps?.fetch ?? defaultFetch
     return async (url, init) => {
-      if (init?.method === "DELETE") return base(url, { ...init, ...(l.deletion ? { signal: l.deletion.signal } : {}) })
+      if (init?.method === "DELETE") return base(url, { redirect: "error", ...init, ...(l.deletion ? { signal: l.deletion.signal } : {}) })
       if (o.closing) throw new GateOpenAbortedError()
       const late = new AbortController()
       let answered = false
@@ -297,7 +316,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
       })
       const signal = AbortSignal.any([l.cutStart.signal, late.signal, ...(init?.signal ? [init.signal] : [])])
       try {
-        return await base(url, { ...init, signal })
+        return await base(url, { redirect: "error", ...init, signal })
       } finally {
         answered = true
       }
@@ -315,6 +334,11 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
           // the door is TCP only: `protocol` comes after the spread so nothing can put it back to QUIC
           protocol: "http2",
           fetch: fetchFor(o, l),
+          closedEnv: true,
+          onSpawn: proc => {
+            deps?.onSpawn?.(proc)
+            recordConnector(opts.workspace, proc)
+          },
           // the wait for public DNS (up to a minute) ends with the operation
           dnsSleep: ms => whileLive(o, sleep(ms)),
           dnsRetrySleep: deps?.dnsRetrySleep ?? sleep,
@@ -428,6 +452,40 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     }
   }
 
+  /** What the public address answers. Undefined = it cannot be reached yet (no DNS, or an error of the edge). */
+  const ask = async (host: string, path: string, signal: AbortSignal): Promise<string | undefined> => {
+    const deps = opts.providerDeps
+    let get = deps?.probeFetch ?? deps?.fetch ?? defaultFetch
+    if (deps?.publicDns !== false) {
+      // like the health probes: the system resolver may have cached the absence of a new name
+      const dns = deps?.publicDns ?? defaultPublicDns()
+      const found = await dns.resolve(host)
+      if (found.kind === "no-answer") return undefined
+      const address = found.kind === "answer" ? found.addresses[0] : undefined
+      if (address) get = dns.pinnedFetch(host, address)
+    }
+    const res = await get(`https://${host}${path}`, { method: "GET", redirect: "error", signal })
+    return res.status >= 500 ? undefined : await res.text()
+  }
+
+  /** Fails unless the public address leads to whoever gave the challenge. */
+  const checkAddress = async (o: Operation, host: string): Promise<void> => {
+    if (!opts.challenge) return
+    const { path, answer } = opts.challenge(host)
+    const until = clock.now() + CHECK_MS
+    // A second wrong answer is enough: the address leads somewhere else, and it is public.
+    for (let wrong = 0; ; ) {
+      const cut = new AbortController()
+      const signal = AbortSignal.any([o.ended.signal, cut.signal])
+      const got = await whileLive(o, within(ask(host, path, signal), CHECK_REQUEST_MS).catch(() => undefined))
+      cut.abort()
+      if (got === answer) return
+      if (typeof got === "string") wrong++
+      if (wrong >= 2 || clock.now() >= until) throw new Error("phone-connect: the public address does not lead to this door")
+      await whileLive(o, new Promise<void>(r => void clock.after(CHECK_PAUSE_MS, r)))
+    }
+  }
+
   const startAddress = async (o: Operation, target: { host: string; port: number }): Promise<OpenedAddress> => {
     if (o.closing) throw new GateOpenAbortedError()
     released = undefined
@@ -489,6 +547,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     if (url.protocol !== "https:" || !hosts.every(h => hostOk(h, opts.root)) || !hostOk(url.hostname, opts.root)) {
       throw new Error("phone-connect: the service returned an address outside the door's domain")
     }
+    await checkAddress(o, url.hostname.toLowerCase())
     if (clock.now() >= deadline - 1_000) throw new Error("phone-connect: the address took longer than its lease to be made")
     const late = overdue(o)
     if (late) void end(o, late)
@@ -519,7 +578,7 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
         void end(op, reason)
       }
       const t = clock.now()
-      const o: Operation = { id: randomBytes(12).toString("base64url"), startedAt: t, lastBeat: t, ended: new AbortController(), closed: false, timers: [] }
+      const o: Operation = { id: randomBytes(16).toString("base64url"), startedAt: t, lastBeat: t, ended: new AbortController(), closed: false, timers: [] }
       op = o
       arm(o)
       return (o.promise = run(o, target))
@@ -528,13 +587,14 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
       if (op) await end(op, reason)
     },
     state() {
-      const over = !op || op.closed
+      // the timers may be late: past its end the door is closed, whether they ran or not
+      const over = !op || op.closed || (!op.closing && overdue(op) !== undefined)
       const phase: GatePhase = over ? "closed" : op!.closing ? "closing" : op!.opened ? "open" : "opening"
       const remote = slot ? (slot.abandoned ? "abandoned" : "pending") : released
       return {
         phase,
-        ...(op && !op.closing ? { operationId: op.id } : {}),
-        ...(op?.opened && !op.closing ? { publicUrl: op.opened.publicUrl, expiresAt: op.opened.expiresAt } : {}),
+        ...(op && !op.closing && !over ? { operationId: op.id } : {}),
+        ...(op?.opened && !op.closing && !over ? { publicUrl: op.opened.publicUrl, expiresAt: op.opened.expiresAt } : {}),
         ...(over && remote ? { remote } : {}),
       }
     },
