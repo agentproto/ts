@@ -606,7 +606,7 @@ async function dispatchAllowlistedAppTool(
       const result = await deps.callImportedTool(
         rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
-        deps.caller?.sessionId, deps.unidentifiedCaller,
+        deps.caller?.sessionId, ...((deps.unidentifiedCaller === undefined ? [] : [deps.unidentifiedCaller]) as [string?]), // the 5th argument only for an owner opening, so every other call keeps its four
       )
       return textResult(result)
     }

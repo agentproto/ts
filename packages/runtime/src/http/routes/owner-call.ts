@@ -89,7 +89,7 @@ function stableFailure(result: unknown): { kind: "failed"; body: unknown } | { k
 /** The audit word for an imported call that did not run or failed: a fixed word, never the server's text. */
 function importedFailureReason(result: unknown): string {
   const text = String((result as { content?: Array<{ text?: unknown }> }).content?.[0]?.text ?? "")
-  if (text.includes("nothing was sent")) return text.includes("cannot ask") ? "imported_guard_needs_approval" : "imported_guard_refused"
+  if (text.includes("nothing was sent") || text.includes("nothing was run")) return text.includes("cannot ask") ? "imported_guard_needs_approval" : "imported_guard_refused"
   return text.includes("x-client-resolve") ? "imported_client_resolve_refused" : "imported_call_failed"
 }
 

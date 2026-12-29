@@ -205,6 +205,8 @@ describe("owner opening: imported tools the operator agreed to", () => {
       const pending = engine.list({ status: "pending" })
       if (want === "ran") expect(r).toBe("ran")
       if (want === "refused") { expect(ran()).toHaveLength(0); expect(pending.length).toBe(0); expect(r).not.toBe("still waiting") }
+      // A refusal by a rule, `deny` included, is audited as the guard's refusal, not as a failed call.
+      if (want === "refused") expect(audit.some(e => e.route === "call" && !e.ok && e.tool === "imported:media/list" && e.reason === (name.endsWith("deny") ? "imported_guard_refused" : "imported_guard_needs_approval"))).toBe(true)
     })
   }, 20000)
   it("a `bypass` line, reserved to the owner, does not serve the key", async () => {
