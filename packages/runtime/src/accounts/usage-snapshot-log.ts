@@ -170,6 +170,45 @@ const dirtyBaseDirs = new Set<string>()
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const persistChains = new Map<string, Promise<void>>()
 
+/** Idle time after the last read before the in-memory entries are released. */
+export const USAGE_SNAPSHOT_CACHE_IDLE_MS = 30_000
+let idleMs = USAGE_SNAPSHOT_CACHE_IDLE_MS
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+let activeReads = 0
+let readGeneration = 0
+
+/** Override the idle release delay (tests); `undefined` restores the default. */
+export function setUsageSnapshotCacheIdleMs(limit?: number): void {
+  idleMs = limit === undefined ? USAGE_SNAPSHOT_CACHE_IDLE_MS : Math.max(0, Math.floor(limit))
+}
+
+function scheduleIdleRelease(): void {
+  if (idleTimer) clearTimeout(idleTimer)
+  idleTimer = undefined
+  if (cache.size === 0 && loadedBaseDirs.size === 0) return
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined
+    void releaseIdleCache()
+  }, idleMs)
+  idleTimer.unref?.()
+}
+
+/** Free the parsed entries once nothing has read them for `idleMs`. The
+ *  persisted file keeps them: the next read reloads it and re-reads only the
+ *  appended tails. Pending writes finish first, and a read that starts
+ *  meanwhile cancels the release, so no entry is lost or written back empty. */
+async function releaseIdleCache(): Promise<void> {
+  if (activeReads > 0 || loadPromises.size > 0) return scheduleIdleRelease()
+  const generation = readGeneration
+  await flushUsageSnapshotCache()
+  await Promise.all([...persistChains.values()])
+  if (activeReads > 0 || generation !== readGeneration || dirtyBaseDirs.size > 0 || loadPromises.size > 0) {
+    return scheduleIdleRelease()
+  }
+  cache.clear()
+  loadedBaseDirs.clear()
+}
+
 /** Drop the in-memory incremental cache. The persisted cache on disk is NOT
  *  deleted, so the next read in this process behaves like a fresh process:
  *  it reloads the persisted entries (and validates each against its file).
@@ -179,6 +218,8 @@ export function resetUsageSnapshotCache(): void {
   loadedBaseDirs.clear()
   loadPromises.clear()
   dirtyBaseDirs.clear()
+  if (idleTimer) clearTimeout(idleTimer)
+  idleTimer = undefined
   for (const timer of persistTimers.values()) clearTimeout(timer)
   persistTimers.clear()
 }
@@ -245,10 +286,19 @@ export async function readUsageSnapshots(
 ): Promise<UsageSnapshotRecord[]> {
   const base = resolvedBaseDir(baseDir)
   const path = sessionEventsPath(sessionId, base)
-  return withPathLock(path, async () => {
-    await ensurePersistedCacheLoaded(base)
-    return readIncremental(path, base)
-  })
+  activeReads++
+  readGeneration++
+  if (idleTimer) clearTimeout(idleTimer)
+  idleTimer = undefined
+  try {
+    return await withPathLock(path, async () => {
+      await ensurePersistedCacheLoaded(base)
+      return readIncremental(path, base)
+    })
+  } finally {
+    activeReads--
+    scheduleIdleRelease()
+  }
 }
 
 /** Flush any pending persisted cache writes now (best-effort, never throws).
