@@ -204,6 +204,18 @@ describe("resolveAgentRefsForWorkflow resolves only its own workflow's agents", 
     expect(refs?.helper?.access).toEqual({ profileRef: "work" })
     expect(refs?.helper?.turnRetry).toEqual(retry)
 
+    // Claude Code installed but reading its model from the AGENT.md (which says auto) is skipped too, by both paths.
+    const claudeReadsManifest = async (slug: string) =>
+      slug === "claude-code"
+        ? { startSession: fakeStartSession(), commandPreview: "claude", agentManifestOption: "agent" }
+        : slug === "codex"
+          ? { startSession: fakeStartSession(), commandPreview: "codex" }
+          : null
+    const skipping = { ...machine, discover: () => [{ endpoint: "anthropic", method: "oauth-bearer", origin: "claude-code", hint: "login" } as const, { endpoint: "openai", method: "oauth-bearer", origin: "codex", hint: "login" } as const], listPresets: async () => [], listProfiles: async () => [] }
+    const second = await runOnPresentAgent("helper", claudeReadsManifest as never, skipping, async agent => ({ ok: true, sessionId: agent.harness }))
+    expect(second).toMatchObject({ ok: true, harness: "codex" })
+    expect((await resolveAgentRefsForWorkflow(appRegistry, handle.id, undefined, claudeReadsManifest as never, { workflowPath, steps: handle.steps, presentAgents: skipping }))?.helper?.adapter).toBe("codex")
+
     // Nothing usable: both paths say the same thing.
     const none = async () => null
     const failed = await runOnPresentAgent("helper", none as never, machine, async () => ({ ok: true, sessionId: "x" }))
