@@ -25,9 +25,9 @@ interface SessionRecap {
 }
 
 const exampleQuestions = [
-  "What can you help me with?",
+  "What can you do?",
   "Explain APIs in plain English.",
-  "Give me three ideas for a small app.",
+  "Suggest a small app.",
 ]
 
 export function DashboardRoute() {
