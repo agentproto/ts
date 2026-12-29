@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { Server } from "node:net"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 
 import { runAppServe } from "../app-serve.js"
 
@@ -66,6 +66,26 @@ describe("app serve in an E2B sandbox", () => {
 
     expect(stderr).toContain(`https://${port}-iabc123xyz.e2b.app/?t=<token>`)
     expect(stderr).toMatch(/token.*\.token/)
+  })
+
+  it("repeats --access-token-file and --allow-origin, and names the file actually used", async () => {
+    vi.stubEnv("E2B_SANDBOX_ID", "iabc123xyz")
+    const tokenFile = relative(process.cwd(), join(dir, "my.token"))
+
+    const { stderr } = await serve(["--access-token-file", tokenFile, "--allow-origin", "https://a.example.com"])
+
+    expect(stderr).toContain(`--access-token-file ${join(dir, "my.token")} --allow-origin https://a.example.com`)
+    expect(stderr).toContain(`access token (${join(dir, "my.token")})`)
+  })
+
+  it("names the env var when the token comes from it", async () => {
+    vi.stubEnv("E2B_SANDBOX_ID", "iabc123xyz")
+    vi.stubEnv("AGENTPROTO_APP_SERVE_TOKEN", "a-token-from-the-environment")
+
+    const { stderr } = await serve()
+
+    expect(stderr).toContain("access token ($AGENTPROTO_APP_SERVE_TOKEN)")
+    expect(stderr).not.toContain("a-token-from-the-environment")
   })
 
   it("says nothing about e2b outside a sandbox", async () => {

@@ -180,6 +180,18 @@ describe("quickTunnelProvider — ready only once the public URL answers", () =>
     await rejected
   })
 
+  it("fails when cloudflared dies as the probe succeeds", async () => {
+    const pub = fakePublic([200])
+    const answer = pub.dns.pinnedFetch
+    pub.dns.pinnedFetch = (hostname, address) => async (url, init) => {
+      lastProc!.signalCode = "SIGKILL"
+      return answer(hostname, address)(url, init)
+    }
+    const provider = quickTunnelProvider({ ...FAST, publicDns: pub.dns })
+
+    await expect(start(provider)).rejects.toThrow("cloudflared exited")
+  })
+
   it("a stop() during the probe aborts the start", async () => {
     const pub = fakePublic([530])
     const provider = quickTunnelProvider({ publicDns: pub.dns, probeTimeoutMs: 5_000, probeDelayMs: 1 })

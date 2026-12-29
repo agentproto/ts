@@ -1134,6 +1134,27 @@ function reportAccess(access: ResolvedAccessToken, listenHost: string): void {
   }
 }
 
+/**
+ * What the suggested re-run command repeats. The token file is resolved the way
+ * `resolveAccessToken` resolves it. `--insecure-no-auth` is left out on purpose:
+ * the command listens beyond loopback, where it would open the tool calls.
+ */
+function rerunArgs(
+  target: readonly string[],
+  tokenFileFlag: string | undefined,
+  allowOrigin: readonly string[] | undefined,
+): Pick<E2bHintInput, "serveArgs" | "tokenFile"> {
+  const tokenFile = tokenFileFlag === undefined ? undefined : resolve(process.cwd(), expandHome(tokenFileFlag))
+  return {
+    ...(tokenFile !== undefined ? { tokenFile } : {}),
+    serveArgs: [
+      ...target,
+      ...(tokenFile !== undefined ? ["--access-token-file", tokenFile] : []),
+      ...(allowOrigin ?? []).flatMap(origin => ["--allow-origin", origin]),
+    ],
+  }
+}
+
 /** Inside an E2B sandbox, say how the server is reached from outside it. */
 function reportE2b(port: number, reach: Omit<E2bHintInput, "port">): void {
   const hint = e2bHint({ port, ...reach })
@@ -1298,12 +1319,13 @@ async function runAppServeRemote(
   return reportListeningRemote(bound.port, runJson, appId, resourceUri, remote.url, {
     listenHost,
     access,
-    ...(looseString(values["access-token-file"]) !== undefined
-      ? { tokenFile: looseString(values["access-token-file"])! }
-      : {}),
     defaultTokenFile: defaultAccessTokenFile(`remote:${remote.url}:${appId}`),
     // The remote URL and its credential are not repeated: they may be secret.
-    serveArgs: ["--remote-mcp-url", "<url>", "--remote-app-id", appId],
+    ...rerunArgs(
+      ["--remote-mcp-url", "<url>", "--remote-app-id", appId],
+      looseString(values["access-token-file"]),
+      values["allow-origin"],
+    ),
   })
 }
 
@@ -1534,18 +1556,15 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
       })
     })
 
-  const tokenFileFlag = values["access-token-file"]
-  const allowOrigin = (values["allow-origin"] as string[] | undefined) ?? []
   const reach: Omit<E2bHintInput, "port"> = {
     listenHost,
     access,
-    ...(typeof tokenFileFlag === "string" ? { tokenFile: tokenFileFlag } : {}),
     defaultTokenFile: defaultAccessTokenFile(appDir),
-    serveArgs: [
-      ...(typeof values.app === "string" ? ["--app", values.app] : [appDir]),
-      ...(typeof tokenFileFlag === "string" ? ["--access-token-file", tokenFileFlag] : []),
-      ...allowOrigin.flatMap(origin => ["--allow-origin", origin]),
-    ],
+    ...rerunArgs(
+      typeof values.app === "string" ? ["--app", values.app] : [appDir],
+      typeof values["access-token-file"] === "string" ? values["access-token-file"] : undefined,
+      values["allow-origin"] as string[] | undefined,
+    ),
   }
 
   // Port resolution order: explicit --port > declared ui.port > auto (0).

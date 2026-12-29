@@ -250,8 +250,9 @@ export function quickTunnelProvider(deps: QuickTunnelDeps = {}): RemoteProvider 
       })
       // `stop()` during the probe already killed the child and cleaned up.
       if (stopped) throw new TunnelStartAbortedError()
-      if (!answered.ok) {
-        const reason = exited() ? "cloudflared exited" : answered.reason
+      // A child that died as the probe succeeded leaves nothing to report.
+      if (!answered.ok || exited()) {
+        const reason = answered.ok || exited() ? "cloudflared exited" : answered.reason
         await teardown()
         throw new Error(`quick tunnel ${match} never answered publicly: ${reason}`)
       }
