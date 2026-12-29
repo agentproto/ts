@@ -200,6 +200,15 @@ export function upsertSessionFollow(deps: SessionFollowDeps, raw: unknown): Upse
   if (!deps.hasSession(follower)) {
     return { ok: false, status: 404, error: "session_not_found", message: `follower session "${follower}" not found` }
   }
+  const unknownSessions = (sel.sessionIds ?? []).filter(id => !deps.hasSession(id))
+  if (unknownSessions.length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: "unknown_sessions",
+      message: `selector.sessionIds contains unknown sessions: ${unknownSessions.map(id => JSON.stringify(id)).join(", ")}`,
+    }
+  }
   // Safe default: a supervisor following its OWN child must be woken when the
   // child finishes a turn. An explicit event list without `turn-end` (only
   // exited/crashed/awaiting-input) would never wake it for a normal finish.
@@ -299,7 +308,7 @@ export function registerSessionFollowTools(server: McpServer, opts: RegisterSess
     "session_follow",
     "Wake a session (follower, default: you) when OTHER sessions end a turn, await input, " +
       "exit/crash, or open/merge a PR — no polling. `selector` picks sessions or a task board " +
-      "(`boardId`). Details: tool_help {name:\"session_follow\"}.",
+      "(`boardId`). Unknown `selector.sessionIds` are rejected with `unknown_sessions`. Details: tool_help {name:\"session_follow\"}.",
     {
       follower: z.string().optional().describe("Session to wake. Defaults to the calling session."),
       key: z.string().optional().describe("Stable key: re-posting it updates the follow in place."),

@@ -12,7 +12,7 @@ import { readJsonBody } from "../http-request-body.js"
  *   GET    /follows[?follower=] → { follows: SessionFollow[] }
  *   DELETE /follows/:idOrKey[?follower=] → { ok: true, id } (a key is per follower)
  *
- * Errors: 400 `invalid_input` | `invalid_selector` | `no_follower`,
+ * Errors: 400 `invalid_input` | `invalid_selector` | `no_follower` | `unknown_sessions` (lists unknown selector session IDs),
  * 404 `session_not_found` (unknown follower on POST), 404 `follow_not_found`.
  */
 export async function handleFollows(
