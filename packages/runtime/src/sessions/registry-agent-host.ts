@@ -29,6 +29,7 @@ import type {
   AgentSessionHost,
   AgentStep,
   AgentStepAccess,
+  AgentStepAuth,
   AgentTurnRetryRef,
 } from "@agentproto/workflow-runtime"
 import { SandboxSpecSchema } from "@agentproto/sandbox"
@@ -44,6 +45,7 @@ import type { RoutinePolicy } from "@agentproto/run"
 import { AuthResolutionError, normalizeSkillsOption, resolveAuthSpec, resolveSpawnDefaults } from "../config/spawn-defaults.js"
 import { loadConfig } from "../config/config.js"
 import { getProviderKey } from "../accounts/providers-store.js"
+import { resolveStepAuth } from "./step-auth.js"
 import { loadImportedSkills, resolveSessionSkills, type ImportedSkillsConfig, type ResolvedSessionSkill } from "../skill-imports.js"
 import type { EffortLevel } from "../config/session-config.js"
 import {
@@ -309,6 +311,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       options?: Record<string, boolean | number | string>
       harness?: AgentHarness
       access?: AgentStepAccess
+      auth?: AgentStepAuth
       route?: string
       agentTools?: readonly string[]
       agentWarnings?: readonly string[]
@@ -412,6 +415,8 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
           ...(opts.harness?.effort !== undefined ? { effort: opts.harness.effort } : {}),
           ...(opts.harness?.role !== undefined ? { role: opts.harness.role } : {}),
           ...(opts.access !== undefined ? { access: opts.access } : {}),
+          // An empty `auth` only means "the configured defaults" to this host's own resolution; a spawn would read it as an explicit credential.
+          ...(opts.auth !== undefined && Object.keys(opts.auth).length > 0 ? { auth: opts.auth } : {}),
           ...(opts.route !== undefined ? { route: { gateway: opts.route } } : {}),
           ...(opts.harness?.skills !== undefined ? { skills: [...opts.harness.skills] } : {}),
           // AGENT.md text — `spawnAgentSession` re-decides the path on the
@@ -482,7 +487,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       }
       accessAuth = auth
     }
-    const effectiveRoute =
+    let effectiveRoute: { gateway: string } | undefined =
       opts.route !== undefined
         ? { gateway: opts.route }
         : accessAuth?.resolvedRouteGateway !== undefined
@@ -494,7 +499,25 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
     // the descriptor would claim a route the adapter never used.
     let authSpec = accessAuth?.authSpec
     let authEcho = accessAuth?.authEcho
-    if (!accessAuth && effectiveRoute !== undefined) {
+    // The login or key the host chose for the step (`model: auto`): resolved as `agent_start.auth` is, or the step fails.
+    if (!accessAuth && opts.auth !== undefined) {
+      if (!resolved.authDescriptor) {
+        throw new Error(`agent step auth cannot be applied: adapter '${adapter}' presents no billing-auth descriptor`)
+      }
+      const chosen = await resolveStepAuth({
+        adapter,
+        descriptor: resolved.authDescriptor,
+        auth: opts.auth,
+        ...(effectiveRoute !== undefined ? { routeGateway: effectiveRoute.gateway } : {}),
+        ...(opts.harness?.model !== undefined ? { model: opts.harness.model } : {}),
+        ...(resolved.defaultModel !== undefined ? { defaultModel: resolved.defaultModel } : {}),
+      })
+      authSpec = chosen?.spec
+      authEcho = chosen?.echo
+      // A model-derived gateway is part of the step's billing rail: persisted on the descriptor like `spawnAgentSession` does.
+      if (effectiveRoute === undefined && chosen?.gateway !== undefined) effectiveRoute = { gateway: chosen.gateway }
+    }
+    if (!accessAuth && opts.auth === undefined && effectiveRoute !== undefined) {
       if (!resolved.authDescriptor) {
         throw new Error(
           `agent step route "${effectiveRoute.gateway}" cannot be applied: adapter '${adapter}' presents no billing-auth descriptor`,
