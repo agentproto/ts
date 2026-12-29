@@ -1,9 +1,10 @@
 name: Desktop app build
 
-# Compile the Tauri desktop app on macOS, Linux and Windows for every pull
-# request that touches it. Release installers are built separately by
-# desktop-release.yml; this workflow only checks that the app compiles, with
-# no signing, bundling or publishing.
+# Build the Tauri desktop app and its installers on macOS, Linux and Windows
+# for every pull request that touches it, keeping them as short-lived workflow
+# artifacts to try without making a release. Release installers are published
+# separately by desktop-release.yml; this workflow does no signing or
+# publishing.
 on:
   pull_request:
     branches: [main]
@@ -25,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-22.04, windows-latest]
+        os: [macos-15-intel, ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -58,9 +59,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build frontend
-        run: pnpm --filter agentproto-desktop build
+      - name: Build installers
+        run: pnpm --filter agentproto-desktop exec tauri build --no-sign --ci
 
-      - name: Build Rust app
-        working-directory: packages/desktop/src-tauri
-        run: cargo build --locked
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-installers-${{ matrix.os }}
+          path: packages/desktop/src-tauri/target/release/bundle/
+          retention-days: 3
+          if-no-files-found: error
