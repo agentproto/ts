@@ -17,26 +17,37 @@
  *   machine can no longer reach it.
  * - **Closed on every exit.** Success, cancel, removal (`close(reason)`), the
  *   end of the lease, a connector that stays down ({@link networkLossMs}), a
- *   pause of the machine (a gap in the heartbeat). Closing stops the connector,
- *   cancels any start in progress, then deletes the reservation; when the
- *   service cannot be reached the deletion is retried until the lease would have
- *   ended anyway, and the service's own expiry does the rest.
+ *   pause of the machine (a gap in the heartbeat), from the gesture on.
  * - **A bounded target.** The connector may only be pointed at the loopback
  *   address and a port that is not a port of the daemon.
  *
  * The authorization is held in memory and passed to the provider as its bearer;
  * it is revoked when the door closes.
+ *
+ * How it is built: two objects and one queue.
+ *
+ * - An {@link Operation} is one gesture. It ends once, for one reason, at once: from then on nothing of a start is
+ *   sent, and whoever waited for it is told.
+ * - A {@link Lease} is an authorization and everything made with it. There is one slot for it, occupied until the
+ *   release is over, and no opening asks for anything while it is occupied.
+ * - Everything that touches the tunnel's key runs in the queue, one job at a time. The wait between two attempts to
+ *   release is outside it. {@link releasePass} is the only way a lease ends, and a release is never cancelled.
+ *
+ * A call the service has already accepted cannot be recalled from here. What closes that gap is in the contract
+ * (docs/design/phone-connect-provisioning.md): the service checks the authorization in the transaction that writes,
+ * and revoking an authorization deletes its reservation.
  */
 
 import { randomBytes } from "node:crypto"
 
-import { CLOUDFLARE_PROVISIONED_SLUG, cloudflareProvisionedTunnelProvider } from "../../remote-providers/cloudflare-provisioned.js"
+import { CLOUDFLARE_PROVISIONED_SLUG, cloudflareProvisionedTunnelProvider, ProvisionerError } from "../../remote-providers/cloudflare-provisioned.js"
 import type { CloudflareProvisionedDeps } from "../../remote-providers/cloudflare-provisioned.js"
-import type { TunnelHealth, TunnelIdentity } from "../../remote-providers/types.js"
+import type { ProviderStartResult, TunnelHealth, TunnelIdentity } from "../../remote-providers/types.js"
 import { TunnelStartAbortedError } from "../../remote-providers/types.js"
 import type { TunnelProvider } from "../../remote-providers/registry.js"
 import { defaultFetch, type ProvisioningAuthorization } from "./provisioning.js"
 import type { FetchLike } from "../../remote-providers/cloudflare-api.js"
+import { createSerial } from "./serial.js"
 
 /** The key of the dedicated tunnel. The service namespaces it by installation. */
 export const GATE_TUNNEL_KEY = "phone-connect"
@@ -91,9 +102,9 @@ export interface GateAddressOptions {
   readonly wakeGapMs?: number
   /** Delay between attempts to delete the reservation when the service is unreachable. Default 15 s. */
   readonly releaseRetryMs?: number
-  /** One attempt to delete the reservation gives up after this long. Default 20 s. */
+  /** Each step of a release (stop, end of the start, deletion, revocation) is waited for this long. Default 20 s. */
   readonly releaseTimeoutMs?: number
-  /** Each call of the provider to the service gives up after this long. Default 30 s. */
+  /** Each call of an opening to the service gives up after this long. Default 30 s. */
   readonly requestTimeoutMs?: number
   /** Called first thing when the door closes (the listener closes with it). */
   readonly onClosing?: (reason: CloseReason) => void
@@ -105,11 +116,52 @@ export interface GateAddressOptions {
   readonly buildProvider?: (creds: Record<string, string>) => TunnelProvider
 }
 
-interface Controllers {
-  readonly start: AbortController
-  readonly release: AbortController
-  phase: "start" | "release"
+/** One gesture, from the call of `open` to the end of its close. Its identity is what tells an old one from the current one. */
+interface Operation {
+  readonly id: string
+  readonly startedAt: number
+  /** Aborted when the operation ends: it frees whoever waits for a step of the opening. */
+  readonly ended: AbortController
+  /** Set as soon as the operation ends: resolved when its close is over. */
+  closing?: Promise<void>
+  closed: boolean
+  opened?: OpenedAddress
+  promise?: Promise<OpenedAddress>
+  /** Cancels of its timers. */
+  readonly timers: Array<() => void>
+  cancelLoss?: () => void
+  lastBeat: number
 }
+
+/** An authorization, and what was made with it, from the moment it is received until it is released. */
+interface Lease {
+  readonly owner: Operation
+  readonly auth: ProvisioningAuthorization
+  readonly identity: TunnelIdentity
+  readonly deadline: number
+  /** Unset when nothing was started with the authorization. */
+  provider?: TunnelProvider
+  /** Settles, without failing, when the start is over. */
+  start: Promise<void>
+  /** When the start was over. Only a deletion sent after that counts. */
+  startEndedAt?: number
+  readonly cutStart: AbortController
+  /** A call of the start was cut: the service may still act on it, so one more deletion follows after a delay. */
+  cut: boolean
+  /** A call that writes got no answer: only a confirmed revocation, or the authorization's end, rules out that it lands later. */
+  unanswered: boolean
+  /** The signal of the deletion being sent. A new one for each attempt. */
+  deletion?: AbortController
+  stopAsked: boolean
+  deleted: boolean
+  /** The lease ended before the deletion was confirmed. */
+  abandoned: boolean
+  announcedPending: boolean
+  cancelRetry?: () => void
+}
+
+/** What {@link within} gives when the time ran out. */
+const TIMED_OUT = Symbol("timed out")
 
 export type GatePhase = "closed" | "opening" | "open" | "closing"
 
@@ -176,282 +228,316 @@ export function createGateAddress(opts: GateAddressOptions): GateAddress {
     }
   }
 
-  let phase: GatePhase = "closed"
-  let operationId: string | undefined
-  let opening: Promise<OpenedAddress> | undefined
-  /** The start itself, before any error handling: what a close waits for once a reservation may exist. */
-  let rawStart: Promise<OpenedAddress> | undefined
-  /** A deletion of an earlier opening's reservation still being retried. It never outlives the next opening. */
-  let pendingRelease: { cancel: () => void; attempt: Promise<void> } | undefined
-  let closing: Promise<void> | undefined
-  let provider: TunnelProvider | undefined
-  let auth: ProvisioningAuthorization | undefined
-  let identity: TunnelIdentity | undefined
-  let controller: Controllers | undefined
-  let opened: OpenedAddress | undefined
-  let remote: GateAddressState["remote"]
-  let cancels: Array<() => void> = []
-  let lossCancel: (() => void) | undefined
+  const serial = createSerial()
+  /** The latest gesture, over or not. */
+  let op: Operation | undefined
+  /** The one slot. */
+  let slot: Lease | undefined
+  /** How the last lease ended. */
+  let released: "released" | "abandoned" | undefined
 
-  const clearTimers = (): void => {
-    for (const c of cancels) c()
-    cancels = []
-    lossCancel?.()
-    lossCancel = undefined
-  }
-
-  /**
-   * The provider's calls to the service: each bounded in time. While the door starts they answer to `start`, which
-   * is cut when a close gives up waiting for the start; the cleanup that follows answers to `release`, a fresh
-   * signal, so it is never born aborted.
-   */
-  const boundedFetch = (base: FetchLike, c: Controllers): FetchLike => (url, init) =>
-    base(url, { ...init, signal: AbortSignal.any([c.phase === "start" ? c.start.signal : c.release.signal, AbortSignal.timeout(requestTimeoutMs)]) })
-
-  const buildProvider = (token: string, c: Controllers): TunnelProvider => {
-    const creds = { provisionerUrl: opts.provisionerUrl, apiKey: token }
-    const base = opts.providerDeps?.fetch ?? defaultFetch
-    const p = opts.buildProvider
-      ? opts.buildProvider(creds)
-      : // the door is TCP only: `protocol` comes after the spread so nothing can put it back to QUIC
-        cloudflareProvisionedTunnelProvider(creds, { ...opts.providerDeps, protocol: "http2", fetch: boundedFetch(base, c) })
-    // Never anything but the provisioned tunnel: not quick, not a fallback.
-    if (p.slug !== CLOUDFLARE_PROVISIONED_SLUG) throw new Error("phone-connect: the door only uses the cloudflare-provisioned tunnel")
-    return p
-  }
-
-  /**
-   * Ends the cleanup of an earlier opening and waits for it to be over (it revokes its own authorization, once, at
-   * its end), so nothing of that opening is still sent when the next opening's PUT is. Calls are all bounded in time,
-   * so the wait is too. A request the service already accepted cannot be recalled from here: the service's lease,
-   * and a fence on DELETE, are what bound that.
-   */
-  const cancelPendingRelease = async (): Promise<void> => {
-    const r = pendingRelease
-    if (!r) return
-    r.cancel()
-    await new Promise<void>(resolve => {
-      const stop = clock.after(requestTimeoutMs + releaseTimeoutMs, resolve)
-      void r.attempt.then(() => (stop(), resolve()))
+  /** Waits for `p` for at most `ms`. */
+  const within = <T>(p: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> =>
+    new Promise((resolve, reject) => {
+      const stop = clock.after(ms, () => resolve(TIMED_OUT))
+      p.then(resolve, reject).finally(stop)
     })
-    if (pendingRelease === r) pendingRelease = undefined
-  }
 
-  /**
-   * One cleanup for an opening: delete the reservation (retrying while the lease could still run), wait for a start
-   * that outlived the close and sweep what it made, then revoke the authorization, once. It is the only holder of
-   * the old authorization and stays registered in `pendingRelease` until all of that is over.
-   * `early` says where things stand once the close can move on.
-   */
-  const runCleanup = (p: TunnelProvider, id: TunnelIdentity, a: ProvisioningAuthorization, deadline: number, c: Controllers, late?: Promise<unknown>) => {
-    let cancelled = false
-    let cancelSleep = (): void => {}
-    let settleEarly!: (r: "released" | "pending") => void
-    const early = new Promise<"released" | "pending">(r => (settleEarly = r))
-    const attempt = (): Promise<boolean> =>
-      new Promise<boolean>(resolve => {
-        const stop = clock.after(releaseTimeoutMs, () => resolve(false))
-        Promise.resolve(p.destroy?.(id)).then(
-          () => (stop(), resolve(true)),
-          () => (stop(), resolve(false)),
-        )
-      })
-    const me: NonNullable<typeof pendingRelease> = {
-      cancel: () => {
-        cancelled = true
-        c.release.abort()
-        cancelSleep()
-      },
-      attempt: Promise.resolve(),
-    }
-    me.attempt = (async () => {
-      let ok = await attempt()
-      if (!ok) {
-        emit({ type: "release_pending" })
-        settleEarly("pending")
-      } else if (late) settleEarly("pending")
-      while (!ok && !cancelled && clock.now() < deadline) {
-        await new Promise<void>(resolve => {
-          const t = clock.after(retryMs, resolve)
-          cancelSleep = () => (t(), resolve())
-        })
-        if (cancelled) break
-        ok = await attempt()
-      }
-      if (late) {
-        await late.catch(() => {})
-        // what the late start made, deleted while the authorization is still good
-        if (!cancelled) ok = (await attempt()) || ok
-        else void attempt()
-      }
-      await Promise.resolve(opts.revoke?.(a)).catch(() => {})
-      if (!cancelled) {
-        remote = ok ? "released" : "abandoned"
-        emit({ type: ok ? "released" : "release_abandoned" })
-      }
-      settleEarly(ok ? "released" : "pending")
-    })().finally(() => {
-      if (pendingRelease === me) pendingRelease = undefined
+  /** One step of a release: bounded, whatever the dependency does. */
+  const step = <T>(f: () => Promise<T> | undefined): Promise<T | undefined | typeof TIMED_OUT> => within((async () => f())(), releaseTimeoutMs)
+
+  /** Waits for `p`, or fails as soon as the operation ends. */
+  const whileLive = <T>(o: Operation, p: Promise<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const over = (): void => reject(new GateOpenAbortedError())
+      if (o.ended.signal.aborted) over()
+      o.ended.signal.addEventListener("abort", over, { once: true })
+      p.then(resolve, reject)
     })
-    pendingRelease = me
-    return early
+
+  /** Why an operation nobody ended yet should be over: timers run late after a pause. */
+  const overdue = (o: Operation): CloseReason | undefined => {
+    const t = clock.now()
+    if (t - o.lastBeat > wakeGapMs) return "wake"
+    return o.opened && t >= o.opened.expiresAt ? "lease_expired" : undefined
   }
 
-  const doClose = async (reason: CloseReason): Promise<void> => {
-    clearTimers()
-    const p = provider
-    const id = identity
-    const a = auth
-    const deadline = opened?.expiresAt ?? clock.now() + leaseMs
-    // The operation ends here; anything tied to it stops being valid.
-    operationId = undefined
-    opened = undefined
+  /** Ends an operation, once: the first reason wins. Everything up to `ended.abort()` is synchronous. */
+  const end = (o: Operation, reason: CloseReason): Promise<void> => {
+    if (o.closing) return o.closing
+    // queued before anyone is told: an opening asked for by `onClosing` comes after this close
+    o.closing = serial(async () => {
+      if (slot?.owner === o) await releasePass(slot)
+      o.closed = true
+      emit({ type: "closed", reason })
+    })
+    for (const cancel of o.timers) cancel()
+    o.cancelLoss?.()
     try {
       opts.onClosing?.(reason)
     } catch {
       /* the listener closing must not keep the tunnel open */
     }
-    const inflight = rawStart
-    const ctl = controller
-    let late: Promise<unknown> | undefined
-    if (p) {
-      await p.stop().catch(() => {})
-      // A start still waiting on the service may create the reservation after the stop: let it settle first, so the
-      // deletion below is the last word. The wait is bounded; a start that outlasts it is cut and swept by the cleanup.
-      if (inflight) {
-        let settled = false
-        const done = inflight.then(() => {}, () => {}).finally(() => (settled = true))
-        await new Promise<void>(resolve => {
-          const stop = clock.after(releaseTimeoutMs, resolve)
-          void done.then(() => (stop(), resolve()))
+    o.ended.abort()
+    return o.closing
+  }
+
+  /** The provider's calls. A deletion belongs to the release; anything else to the opening, and stops with it. */
+  const fetchFor = (o: Operation, l: Lease): FetchLike => {
+    const base = opts.providerDeps?.fetch ?? defaultFetch
+    return async (url, init) => {
+      if (init?.method === "DELETE") return base(url, { ...init, ...(l.deletion ? { signal: l.deletion.signal } : {}) })
+      if (o.closing) throw new GateOpenAbortedError()
+      const late = new AbortController()
+      let answered = false
+      // The timer is not cancelled by the answer: it also bounds the reading of the body.
+      clock.after(requestTimeoutMs, () => {
+        if (!answered && init?.method === "PUT") l.cut = true
+        late.abort(new Error("phone-connect: the service did not answer in time"))
+      })
+      const signal = AbortSignal.any([l.cutStart.signal, late.signal, ...(init?.signal ? [init.signal] : [])])
+      try {
+        return await base(url, { ...init, signal })
+      } finally {
+        answered = true
+      }
+    }
+  }
+
+  const buildProvider = (o: Operation, l: Lease): TunnelProvider => {
+    const creds = { provisionerUrl: opts.provisionerUrl, apiKey: l.auth.token }
+    const deps = opts.providerDeps
+    const sleep = deps?.dnsSleep ?? ((ms: number) => new Promise<void>(r => void clock.after(ms, r)))
+    const p = opts.buildProvider
+      ? opts.buildProvider(creds)
+      : cloudflareProvisionedTunnelProvider(creds, {
+          ...deps,
+          // the door is TCP only: `protocol` comes after the spread so nothing can put it back to QUIC
+          protocol: "http2",
+          fetch: fetchFor(o, l),
+          // the wait for public DNS (up to a minute) ends with the operation
+          dnsSleep: ms => whileLive(o, sleep(ms)),
+          dnsRetrySleep: deps?.dnsRetrySleep ?? sleep,
         })
-        if (!settled) {
-          ctl?.start.abort()
-          late = done
+    // Never anything but the provisioned tunnel: not quick, not a fallback.
+    if (p.slug !== CLOUDFLARE_PROVISIONED_SLUG) throw new Error("phone-connect: the door only uses the cloudflare-provisioned tunnel")
+    return p
+  }
+
+  /** Whether the service answered a call that failed. A 5xx may come from in front of it, with the call still running. */
+  const wasAnswered = (err: unknown): boolean =>
+    (err instanceof ProvisionerError && err.status < 500) || err instanceof TunnelStartAbortedError || err instanceof GateOpenAbortedError
+
+  /** Revokes, for at most one step. True when the service confirmed it. */
+  const revoke = async (auth: ProvisioningAuthorization): Promise<boolean> => {
+    if (!opts.revoke) return false
+    const r = await step(() => opts.revoke?.(auth)).catch(() => false)
+    return r !== false && r !== TIMED_OUT
+  }
+
+  /** One deletion, with a signal of its own. True when the service confirmed it. */
+  const deleteReservation = async (l: Lease, p: TunnelProvider): Promise<boolean> => {
+    const sent = (l.deletion = new AbortController())
+    try {
+      if ((await step(() => p.destroy?.(l.identity))) !== TIMED_OUT) return true
+      l.unanswered = true
+      sent.abort(new Error("phone-connect: the deletion was not answered in time"))
+    } catch (err) {
+      if (!wasAnswered(err)) l.unanswered = true
+    }
+    return false
+  }
+
+  /**
+   * The only way a lease ends. Runs in the queue; every step is bounded in time and one that was confirmed is not
+   * done again. If the slot cannot be freed yet, the next pass is scheduled.
+   */
+  const releasePass = async (l: Lease): Promise<void> => {
+    l.cancelRetry?.()
+    const p = l.provider
+    if (p) {
+      if (!l.stopAsked) {
+        l.stopAsked = true
+        // a connector that does not exit loses its reservation all the same
+        await step(() => p.stop()).catch(() => {})
+      }
+      if (l.startEndedAt === undefined && !l.cutStart.signal.aborted) {
+        await step(() => l.start)
+        if (l.startEndedAt === undefined) {
+          l.cut = true
+          l.cutStart.abort(new Error("phone-connect: the opening was cancelled"))
         }
       }
-      if (ctl) ctl.phase = "release"
+      if (!l.deleted && !l.abandoned) {
+        const counts = l.startEndedAt !== undefined && clock.now() >= l.startEndedAt + (l.cut ? retryMs : 0)
+        if ((await deleteReservation(l, p)) && counts) l.deleted = true
+        else if (clock.now() >= l.deadline) {
+          l.abandoned = true
+          emit({ type: "release_abandoned" })
+        }
+      }
     }
-    provider = undefined
-    controller = undefined
-    identity = undefined
-    auth = undefined
-    if (p && id && a && ctl) remote = await runCleanup(p, id, a, Math.max(deadline, clock.now()), ctl, late)
-    else if (a) await Promise.resolve(opts.revoke?.(a)).catch(() => {})
-    phase = "closed"
-    emit({ type: "closed", reason })
-  }
-
-  const close = (reason: CloseReason): Promise<void> => {
-    if (closing) return closing
-    if (phase === "closed") return Promise.resolve()
-    phase = "closing"
-    closing = doClose(reason).finally(() => {
-      closing = undefined
+    if (!p || l.deleted || l.abandoned) {
+      const revoked = await revoke(l.auth)
+      if (revoked || !l.unanswered || clock.now() >= l.auth.expiresAt) {
+        slot = undefined
+        if (p) released = l.abandoned ? "abandoned" : "released"
+        if (l.deleted) emit({ type: "released" })
+        return
+      }
+    }
+    if (!l.announcedPending && !l.abandoned) {
+      l.announcedPending = true
+      emit({ type: "release_pending" })
+    }
+    l.cancelRetry = clock.after(retryMs, () => {
+      void serial(async () => {
+        if (slot === l) await releasePass(l)
+      })
     })
-    return closing
   }
 
-  const start = async (target: { host: string; port: number }, myOp: string): Promise<OpenedAddress> => {
-    const current = (): boolean => operationId === myOp
-    await cancelPendingRelease()
-    if (!current()) throw new GateOpenAbortedError()
-    const a = await opts.authorize()
-    if (!current()) {
-      await Promise.resolve(opts.revoke?.(a)).catch(() => {})
-      throw new GateOpenAbortedError()
+  /** Frees the slot for a new opening, or refuses it: the opening sends nothing while an earlier lease is not over. */
+  const freeSlot = async (o: Operation): Promise<void> => {
+    if (o.closing || !slot) return
+    await releasePass(slot)
+    if (slot) throw new Error("phone-connect: the previous address is still being released, try again")
+  }
+
+  const arm = (o: Operation): void => {
+    o.timers.push(
+      clock.after(leaseMs, () => void end(o, "lease_expired")),
+      clock.every(heartbeatMs, () => {
+        const reason = overdue(o)
+        o.lastBeat = clock.now()
+        if (reason) void end(o, reason)
+      }),
+    )
+  }
+
+  const authorize = async (o: Operation): Promise<ProvisioningAuthorization> => {
+    const asked = (async () => opts.authorize())()
+    try {
+      const a = await whileLive(o, within(asked, requestTimeoutMs))
+      if (a === TIMED_OUT) throw new Error("phone-connect: no provisioning authorization in time")
+      return a
+    } catch (err) {
+      // it may still come, with nobody left to use it
+      void asked.then(revoke).catch(() => {})
+      throw err
     }
-    const startedAt = clock.now()
-    const deadline = Math.min(startedAt + leaseMs, a.expiresAt)
-    const lease = deadline - startedAt
-    if (lease < 60_000) {
-      await Promise.resolve(opts.revoke?.(a)).catch(() => {})
-      throw new Error("phone-connect: the provisioning authorization is too short")
+  }
+
+  const startAddress = async (o: Operation, target: { host: string; port: number }): Promise<OpenedAddress> => {
+    if (o.closing) throw new GateOpenAbortedError()
+    released = undefined
+    const auth = await authorize(o)
+    const now = clock.now()
+    const deadline = Math.min(o.startedAt + leaseMs, auth.expiresAt)
+    const l: Lease = {
+      owner: o,
+      auth,
+      identity: { key: GATE_TUNNEL_KEY, hostnames: [], root: opts.root, leaseSeconds: Math.floor((deadline - now) / 1000) },
+      deadline,
+      start: Promise.resolve(),
+      cutStart: new AbortController(),
+      cut: false,
+      unanswered: false,
+      stopAsked: false,
+      deleted: false,
+      abandoned: false,
+      announcedPending: false,
     }
-    auth = a
-    identity = { key: GATE_TUNNEL_KEY, hostnames: [], root: opts.root, leaseSeconds: Math.floor(lease / 1000) }
-    controller = { start: new AbortController(), release: new AbortController(), phase: "start" }
-    provider = buildProvider(a.token, controller)
-    const p = provider
-    const result = await p
-      .start({
+    // From here the authorization has an owner: whatever happens next, the end of the operation releases it.
+    slot = l
+    if (o.closing) throw new GateOpenAbortedError()
+    if (deadline - now < 60_000) throw new Error("phone-connect: the provisioning authorization is too short")
+    o.timers.push(clock.after(deadline - now, () => void end(o, "lease_expired")))
+    const p = buildProvider(o, l)
+    l.provider = p
+    const starting: Promise<ProviderStartResult> = (async () =>
+      p.start({
         target,
         workspace: opts.workspace,
-        tunnel: identity,
+        tunnel: l.identity,
         onHealth: (h: TunnelHealth) => {
-          if (!current()) return
+          if (o.closing) return
           if (h.state === "error") {
-            lossCancel ??= clock.after(lossMs, () => void close("network_lost"))
+            o.cancelLoss ??= clock.after(lossMs, () => void end(o, "network_lost"))
           } else if (h.state === "active") {
-            lossCancel?.()
-            lossCancel = undefined
+            o.cancelLoss?.()
+            delete o.cancelLoss
           }
         },
+      }))()
+    l.start = starting
+      .then(
+        () => {
+          // a connector that came up after the stop was asked is stopped by the one who made it
+          if (l.stopAsked) void p.stop().catch(() => {})
+        },
+        (err: unknown) => {
+          if (!wasAnswered(err)) l.unanswered = true
+        },
+      )
+      .then(() => {
+        l.startEndedAt = clock.now()
       })
-      .catch((err: unknown) => {
-        throw err instanceof TunnelStartAbortedError ? new GateOpenAbortedError() : err
-      })
-    if (!current()) throw new GateOpenAbortedError()
+    const result = await whileLive(o, starting)
     const hosts = result.hostnames ?? [new URL(result.publicUrl).hostname]
     const url = new URL(result.publicUrl)
     if (url.protocol !== "https:" || !hosts.every(h => hostOk(h, opts.root)) || !hostOk(url.hostname, opts.root)) {
       throw new Error("phone-connect: the service returned an address outside the door's domain")
     }
     if (clock.now() >= deadline - 1_000) throw new Error("phone-connect: the address took longer than its lease to be made")
-    const expiresAt = deadline
-    opened = { operationId: myOp, publicUrl: `https://${url.hostname}`, host: url.hostname.toLowerCase(), expiresAt }
-    phase = "open"
-    let last = clock.now()
-    cancels.push(
-      clock.after(Math.max(0, deadline - clock.now()), () => void close("lease_expired")),
-      clock.every(heartbeatMs, () => {
-        const t = clock.now()
-        const gap = t - last
-        last = t
-        if (gap > wakeGapMs) void close("wake")
-      }),
-    )
+    const late = overdue(o)
+    if (late) void end(o, late)
+    if (o.closing) throw new GateOpenAbortedError()
+    o.opened = { operationId: o.id, publicUrl: `https://${url.hostname}`, host: url.hostname.toLowerCase(), expiresAt: deadline }
     emit({ type: "opened" })
-    return opened
+    return o.opened
+  }
+
+  const run = async (o: Operation, target: { host: string; port: number }): Promise<OpenedAddress> => {
+    try {
+      await whileLive(o, serial(() => freeSlot(o)))
+      return await whileLive(o, serial(() => startAddress(o, target)))
+    } catch (err) {
+      // a failure is told once the door is closed; an operation ended from outside is told at once
+      if (!o.closing) await end(o, "start_failed")
+      throw err
+    }
   }
 
   return {
     async open(target) {
       assertGateTarget(target, opts.daemonPorts)
-      for (;;) {
-        if (closing) await closing
-        if (opening) return opening
-        if (phase === "open" && opened) return opened
-        if (phase !== "closed") continue
-        break
+      // a loop: `onClosing` may have opened a new one already
+      while (op && !op.closing) {
+        const reason = overdue(op)
+        if (!reason) return op.promise!
+        void end(op, reason)
       }
-      phase = "opening"
-      remote = undefined
-      const myOp = randomBytes(12).toString("base64url")
-      operationId = myOp
-      const raw = start(target, myOp)
-      rawStart = raw
-      const run = raw
-        .catch(async (err: unknown) => {
-          if (operationId === myOp) await close("start_failed")
-          throw err
-        })
-        .finally(() => {
-          opening = undefined
-          if (rawStart === raw) rawStart = undefined
-        })
-      opening = run
-      return run
+      const t = clock.now()
+      const o: Operation = { id: randomBytes(12).toString("base64url"), startedAt: t, lastBeat: t, ended: new AbortController(), closed: false, timers: [] }
+      op = o
+      arm(o)
+      return (o.promise = run(o, target))
     },
-    close,
+    async close(reason) {
+      if (op) await end(op, reason)
+    },
     state() {
+      const over = !op || op.closed
+      const phase: GatePhase = over ? "closed" : op!.closing ? "closing" : op!.opened ? "open" : "opening"
+      const remote = slot ? (slot.abandoned ? "abandoned" : "pending") : released
       return {
         phase,
-        ...(operationId ? { operationId } : {}),
-        ...(opened ? { publicUrl: opened.publicUrl, expiresAt: opened.expiresAt } : {}),
-        ...(remote ? { remote } : {}),
+        ...(op && !op.closing ? { operationId: op.id } : {}),
+        ...(op?.opened && !op.closing ? { publicUrl: op.opened.publicUrl, expiresAt: op.opened.expiresAt } : {}),
+        ...(over && remote ? { remote } : {}),
       }
     },
-    isCurrent: id => phase === "open" && operationId === id,
+    isCurrent: id => op?.id === id && op.opened !== undefined && !op.closing && !overdue(op),
   }
 }

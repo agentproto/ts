@@ -103,6 +103,15 @@ describe("gate address", () => {
     await a.close("cancelled")
   })
 
+  it("stays on TCP whatever the provider deps say", async () => {
+    const w = world()
+    const a = createGateAddress({ ...w.opts, buildProvider: undefined, providerDeps: { ...w.opts.providerDeps!, protocol: "quic" } })
+    await a.open(target)
+    expect(w.sp.requests[0]!.args).toContain("http2")
+    expect(w.sp.requests[0]!.args).not.toContain("quic")
+    await a.close("cancelled")
+  })
+
   it("starts closed and does nothing by itself, restart included", async () => {
     const w = world()
     const a = createGateAddress(w.opts)
@@ -212,6 +221,7 @@ describe("gate address", () => {
       const put = () => prov.fetch(`${PROVISIONER}/v1/tunnels/phone-connect`, { method: "PUT", headers: { authorization: `Bearer ${a.token}` }, body: JSON.stringify({ service: null, hostnames: [] }) })
       expect((await put()).status).toBe(200)
       expect(await revokeProvisioningAuthorization(PROVISIONER, a, prov.fetch)).toBe(true)
+      expect(prov.reservations.size).toBe(0) // its reservation went with it
       expect((await put()).status).toBe(401)
     })
 
@@ -385,6 +395,7 @@ describe("gate address", () => {
       await a.close("cancelled")
       release({ token: "pca_late", expiresAt: w.clock.now() + 35 * 60_000 })
       expect(await failed).toBeInstanceOf(GateOpenAbortedError)
+      await flush()
       expect(w.sp.procs).toHaveLength(0)
       expect(w.prov.requests.filter(r => r.path.startsWith("/v1/tunnels"))).toHaveLength(0)
       expect(w.revoked.map(r => r.token)).toEqual(["pca_late"])
@@ -452,7 +463,7 @@ describe("gate address", () => {
     })
   })
 
-  describe("review findings", () => {
+  describe("lease and deletion bounds", () => {
     it("a deletion still being retried for an earlier opening never touches the next opening's reservation", async () => {
       const w = world()
       const a = createGateAddress(w.opts)
@@ -467,7 +478,8 @@ describe("gate address", () => {
       expect(w.prov.reservations.size).toBe(1) // the new reservation is still there
       expect(a.state()).toMatchObject({ phase: "open", operationId: second.operationId })
       expect(a.state().remote).toBeUndefined()
-      expect(w.events.filter(e => e.type === "released" || e.type === "release_abandoned")).toHaveLength(0)
+      // told once, before the new opening, and never during it
+      expect(w.events.map(e => e.type)).toEqual(["opened", "release_pending", "closed", "released", "opened"])
       await a.close("success")
       expect(w.prov.reservations.size).toBe(0)
     })
@@ -492,7 +504,7 @@ describe("gate address", () => {
       const started = w.clock.now()
       const opening = a.open(target)
       await flush()
-      w.clock.t += 5 * 60_000 // the service is slow
+      await w.clock.run(5 * 60_000) // the service is slow
       unblock()
       const o = await opening
       expect(o.expiresAt).toBe(started + GATE_LEASE_MS)
@@ -529,230 +541,6 @@ describe("gate address", () => {
       await closing
       expect(done).toBe(true)
       expect(a.state()).toMatchObject({ phase: "closed", remote: "pending" })
-    })
-  })
-
-  describe("second review", () => {
-    it("a start that never answers does not wedge the close, and is swept if it ever lands", async () => {
-      const w = world()
-      let land!: () => void
-      const late = new Promise<void>(r => (land = r))
-      const a = createGateAddress({
-        ...w.opts,
-        buildProvider: undefined,
-        providerDeps: {
-          // ignores its signal: the worst case
-          fetch: async (url, init) => {
-            if (init?.method === "PUT") await late
-            return w.prov.fetch(url, init)
-          },
-          spawner: w.sp.spawner,
-          healthIntervalMs: 0,
-          publicDns: false,
-        },
-      })
-      const failed = a.open(target).catch(e => e)
-      await flush()
-      let done = false
-      const closing = a.close("cancelled").then(() => (done = true))
-      await flush()
-      expect(done).toBe(false)
-      await w.clock.run(21_000)
-      await closing
-      expect(a.state().phase).toBe("closed")
-      land()
-      await failed
-      await flush()
-      await a.close("cancelled")
-      expect(w.prov.reservations.size).toBe(0)
-    })
-
-    it("the old authorization is revoked, and the old deletion aborted, before the next opening asks for anything", async () => {
-      const w = world()
-      const signals: AbortSignal[] = []
-      const a = createGateAddress({
-        ...w.opts,
-        buildProvider: undefined,
-        providerDeps: {
-          fetch: async (url, init) => {
-            if (init?.method === "DELETE" && url.includes("/v1/tunnels/")) {
-              signals.push(init.signal!)
-              return new Promise((_r, rej) => init.signal!.addEventListener("abort", () => rej(init.signal!.reason)))
-            }
-            return w.prov.fetch(url, init)
-          },
-          spawner: w.sp.spawner,
-          healthIntervalMs: 0,
-          publicDns: false,
-        },
-        releaseTimeoutMs: 5_000,
-      })
-      await a.open(target)
-      const closing = a.close("network_lost") // the first deletion hangs: it ends by its timeout
-      await flush()
-      await w.clock.run(6_000)
-      await closing
-      expect(a.state().remote).toBe("pending")
-      await w.clock.run(16_000) // a retry is now hanging
-      expect(signals.length).toBeGreaterThan(1)
-      const hanging = signals.at(-1)!
-      expect(hanging.aborted).toBe(false)
-      w.prov.requests.length = 0
-      const reopening = a.open(target)
-      await flush()
-      expect(hanging.aborted).toBe(true)
-      await reopening.catch(() => {})
-      const order = w.prov.requests.map(r => `${r.method} ${r.path}`)
-      expect(order.indexOf("DELETE /v1/authorizations/current")).toBeGreaterThanOrEqual(0)
-      expect(order.indexOf("DELETE /v1/authorizations/current")).toBeLessThan(order.indexOf("POST /v1/authorizations"))
-    })
-
-    it("refuses an address that took longer to make than its lease", async () => {
-      const w = world()
-      let unblock!: () => void
-      const gate = new Promise<void>(r => (unblock = r))
-      const a = createGateAddress({
-        ...w.opts,
-        authorize: async () => ({ ...(await w.opts.authorize()), expiresAt: w.clock.now() + 90_000 }),
-        buildProvider: creds =>
-          cloudflareProvisionedTunnelProvider(creds, {
-            fetch: async (url, init) => {
-              if (init?.method === "PUT") await gate
-              return w.prov.fetch(url, init)
-            },
-            spawner: w.sp.spawner,
-            healthIntervalMs: 0,
-            publicDns: false,
-          }),
-      })
-      const opening = a.open(target).catch(e => e)
-      await flush()
-      w.clock.t += 120_000
-      unblock()
-      expect(await opening).toBeInstanceOf(Error)
-      expect(a.state().phase).toBe("closed")
-      expect(w.prov.reservations.size).toBe(0)
-    })
-  })
-
-  describe("third review", () => {
-    it("a start that lands after the wait is swept with the authorization still valid, which is revoked only after", async () => {
-      const w = world()
-      let land!: () => void
-      const late = new Promise<void>(r => (land = r))
-      const a = createGateAddress({
-        ...w.opts,
-        buildProvider: undefined,
-        providerDeps: {
-          fetch: async (url, init) => {
-            if (init?.method === "PUT") await late // ignores its signal
-            return w.prov.fetch(url, init)
-          },
-          spawner: w.sp.spawner,
-          healthIntervalMs: 0,
-          publicDns: false,
-        },
-      })
-      const failed = a.open(target).catch(e => e)
-      await flush()
-      const closing = a.close("cancelled")
-      await flush()
-      await w.clock.run(21_000)
-      await closing
-      expect(w.revoked).toHaveLength(0) // still valid: the late start has not landed
-      land()
-      await failed
-      await flush()
-      expect(w.prov.reservations.size).toBe(0)
-      expect(w.revoked).toHaveLength(1)
-      const order = w.prov.requests.map(r => `${r.method} ${r.path}`)
-      expect(order.indexOf("DELETE /v1/authorizations/current")).toBeGreaterThan(order.lastIndexOf("PUT /v1/tunnels/phone-connect"))
-    })
-  })
-
-  describe("fourth review", () => {
-    /** A fetch that, like the real one, refuses a call whose signal is already aborted. */
-    const honoring = (inner: FetchLike, hold?: { put?: Promise<void>; deleteFails?: () => boolean }): FetchLike => async (url, init) => {
-      if (init?.signal?.aborted) throw init.signal.reason ?? new Error("aborted")
-      if (init?.method === "PUT" && hold?.put) await hold.put
-      if (init?.method === "DELETE" && url.includes("/v1/tunnels/") && hold?.deleteFails?.()) throw new TypeError("fetch failed")
-      return inner(url, init)
-    }
-
-    it("the cleanup after a start that outlasted the wait is sent with a live signal, and sweeps what lands", async () => {
-      const w = world()
-      let land!: () => void
-      const put = new Promise<void>(r => (land = r))
-      const a = createGateAddress({
-        ...w.opts,
-        buildProvider: undefined,
-        providerDeps: { fetch: honoring(w.prov.fetch, { put }), spawner: w.sp.spawner, healthIntervalMs: 0, publicDns: false },
-      })
-      const failed = a.open(target).catch(e => e)
-      await flush()
-      const closing = a.close("cancelled")
-      await flush()
-      await w.clock.run(21_000)
-      await closing
-      // the first deletion reached the service (it was not born aborted)
-      expect(w.prov.requests.some(r => r.method === "DELETE" && r.path === "/v1/tunnels/phone-connect")).toBe(true)
-      expect(w.revoked).toHaveLength(0)
-      land() // the aborted PUT: the real fetch has already given up on it
-      await failed
-      await flush()
-      expect(w.revoked).toHaveLength(1)
-      expect(w.prov.reservations.size).toBe(0)
-    })
-
-    it("the late start stays tracked through failing retries, and the next opening waits for it", async () => {
-      const w = world()
-      let land!: () => void
-      const put = new Promise<void>(r => (land = r))
-      let failDelete = true
-      const a = createGateAddress({
-        ...w.opts,
-        buildProvider: undefined,
-        providerDeps: { fetch: async (u, i) => honoring(w.prov.fetch, { put, deleteFails: () => failDelete })(u, i), spawner: w.sp.spawner, healthIntervalMs: 0, publicDns: false },
-      })
-      const failed = a.open(target).catch(e => e)
-      await flush()
-      const closing = a.close("cancelled")
-      await flush()
-      await w.clock.run(21_000)
-      await closing
-      expect(a.state().remote).toBe("pending")
-      await w.clock.run(45_000) // retries keep failing
-      const reopening = a.open(target).catch(e => e)
-      await flush()
-      // nothing of the new opening has been sent while the old cleanup is not over
-      expect(w.prov.requests.filter(r => r.method === "POST" && r.path === "/v1/authorizations")).toHaveLength(1)
-      failDelete = false
-      land()
-      await w.clock.run(60_000)
-      await failed
-      await reopening
-      await flush()
-      expect(w.revoked.length).toBeGreaterThanOrEqual(1)
-      await a.close("cancelled")
-      expect(w.prov.reservations.size).toBe(0)
-    })
-
-    it("the revocation of an old authorization happens once", async () => {
-      const w = world()
-      const a = createGateAddress(w.opts)
-      await a.open(target)
-      await a.close("success")
-      expect(w.revoked).toHaveLength(1)
-      expect(w.prov.requests.filter(r => r.path === "/v1/authorizations/current")).toHaveLength(1)
-    })
-
-    it("the connector stays on TCP whatever the provider deps say", async () => {
-      const w = world()
-      const a = createGateAddress({ ...w.opts, buildProvider: undefined, providerDeps: { ...w.opts.providerDeps!, protocol: "quic" } })
-      await a.open(target)
-      expect(w.sp.requests[0]!.args).toContain("http2")
-      expect(w.sp.requests[0]!.args).not.toContain("quic")
-      await a.close("cancelled")
     })
   })
 })

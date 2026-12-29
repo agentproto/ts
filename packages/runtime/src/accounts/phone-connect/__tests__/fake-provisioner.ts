@@ -19,6 +19,8 @@ const reply = (status: number, body: unknown) => ({
 
 interface Reservation {
   installation: string
+  /** The authorization that wrote it last. */
+  token: string
   hostname: string
   service: string | null
   expiresAt: number
@@ -39,8 +41,10 @@ export class FakeProvisioner {
   offline = false
   /** The `leaseSeconds` of each PUT, as the client sent it (undefined when absent). */
   readonly leasesAsked: Array<number | undefined> = []
-  /** Delay-free failure switches. */
-  failDelete = false
+  /** The contract: revoking an authorization deletes its reservation. False = a service that does not, yet. */
+  revokeFrees = true
+  /** Called when a deletion removes a reservation, with the authorization that asked and the one that wrote it. */
+  onDeleted: ((by: string, writtenBy: string) => void) | undefined
 
   fetch: FetchLike = async (input, init) => {
     if (this.offline) throw new TypeError("fetch failed")
@@ -71,6 +75,8 @@ export class FakeProvisioner {
     if (url.pathname === "/v1/authorizations/current" && method === "DELETE") {
       if (!t) return reply(401, { error: "unauthorized" })
       t.revoked = true
+      // only the reservation this authorization wrote, never one a later opening wrote for the same installation
+      if (this.revokeFrees && this.reservations.get(t.installation)?.token === bearer) this.reservations.delete(t.installation)
       return reply(204, null)
     }
 
@@ -85,12 +91,15 @@ export class FakeProvisioner {
         this.leasesAsked.push(b.leaseSeconds)
         const lease = Math.min(b.leaseSeconds ?? 1800, 1800) * 1000
         const hostname = `d${createHash("sha256").update(t.installation).digest("hex").slice(0, 12)}.${ROOT}`
-        this.reservations.set(t.installation, { installation: t.installation, hostname, service: b.service, expiresAt: this.now + lease })
+        this.reservations.set(t.installation, { installation: t.installation, token: bearer, hostname, service: b.service, expiresAt: this.now + lease })
         return reply(200, { tunnelId: `tun-${t.installation}`, hostnames: [hostname], token: "connector-secret" })
       }
       if (method === "DELETE") {
         if (!mayDelete) return reply(401, { error: "unauthorized" })
-        if (key !== "phone-connect" || !this.reservations.delete(t.installation)) return reply(404, { error: "not_found" })
+        const r = this.reservations.get(t.installation)
+        if (key !== "phone-connect" || !r) return reply(404, { error: "not_found" })
+        this.reservations.delete(t.installation)
+        this.onDeleted?.(bearer, r.token)
         return reply(204, null)
       }
     }

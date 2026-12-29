@@ -1,6 +1,6 @@
 # Phone-connect door: address, provisioning authorization, trial page
 
-Status: delivery 1 (code + contract + tests against a stand-in service). The real
+Status: delivery 1, 2026-12-29 (code + contract + tests against a stand-in service). The real
 provisioning service and its zone are infrastructure and are **not** part of this
 change; what remains to plug in is listed at the end.
 
@@ -32,9 +32,12 @@ installation and one tunnel, a lease, and the client lifecycle around them.
 - `address.ts`: the address of one opening on a `cloudflare-provisioned` tunnel,
   opened by a gesture, bounded to 30 minutes, closed on success, cancel,
   withdrawal, lease end, connector down for 60 s, or a pause of the machine.
-  Closing stops the connector, cancels starts in progress, deletes the
-  reservation (retried while the lease could still run) and revokes the
-  authorization. A quick (`trycloudflare.com`) tunnel is never built, not as a
+  Closing stops the connector, lets a start in progress end (then cuts it),
+  deletes the reservation (retried while the lease could still run) and revokes
+  the authorization. A new gesture waits for that release; when it cannot be
+  finished at once the gesture is refused ("try again") and sends nothing. So
+  when the service keeps refusing deletions, the door stays closed until the end
+  of the lease. A quick (`trycloudflare.com`) tunnel is never built, not as a
   fallback either, and an address outside the configured root is refused.
 - `provisioning.ts`: the client of the authorization exchange below.
 - `test-page.ts`: the trial page. No form, no input; it opens the real official
@@ -81,6 +84,14 @@ DELETE {provisionerUrl}/v1/authorizations/current      (Bearer <authorization>)
   deletes the reservation by itself when the lease passes without a new PUT, so
   a machine that lost its network leaves nothing behind. The authorization may
   still `DELETE` its own reservation for a grace period after it ends.
+- Check and write together: the service checks the authorization in the same
+  transaction as the write (`PUT` or `DELETE`). A call that was already on its
+  way when its authorization was revoked, or ended, changes nothing.
+- Revocation frees: revoking an authorization deletes its reservation in the same
+  operation. "Its" means the reservation this authorization wrote last; one
+  written since by another authorization of the same installation is left alone.
+  The client cannot recall a call the service has accepted. Without these two
+  rules, such a call can leave a reservation behind until its lease ends.
 - The service cannot inspect the loopback port on the person's machine; the
   local launcher fixes the target (loopback, never the daemon's port).
 - No administration secret is in the archive or on the machine. The only

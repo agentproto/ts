@@ -33,101 +33,71 @@ export interface PhoneConnectGate {
   state(): GateAddressState
 }
 
-export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConnectGate {
-  let listener: GateListener | undefined
-  let opening: { promise: Promise<OpenedGate>; generation: number } | undefined
-  let opened: OpenedGate | undefined
-  /** Bumped by every close: an opening that began before it must not go on. */
-  let generation = 0
-  let closingGate: Promise<void> | undefined
-  const closings = new Set<Promise<void>>()
-  const closeListener = (l: GateListener | undefined): void => {
-    if (!l) return
-    const c = l.close().finally(() => closings.delete(c))
-    closings.add(c)
-  }
+/** One gesture. It owns its port, from the moment it is asked for. */
+interface Opening {
+  readonly listener: Promise<GateListener>
+  promise?: Promise<OpenedGate>
+  opened?: OpenedGate
+  /** Set as soon as the opening is over: resolved when its port is closed. */
+  portClosed?: Promise<void>
+}
 
-  // The address closes first on every exit; its hook takes the port down with it.
+export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConnectGate {
+  let current: Opening | undefined
+
+  /** The opening is over and its port goes, whether it is open or still being opened. */
+  const takeDown = (o: Opening): Promise<void> => (o.portClosed ??= o.listener.then(l => l.close()).catch(() => {}))
+
+  // The port goes with the address on every exit. An address operation only exists for the current opening.
   const address: GateAddress = createGateAddress({
     ...opts,
     onClosing: () => {
-      generation++
-      const l = listener
-      listener = undefined
-      opened = undefined
-      closeListener(l)
+      if (current) void takeDown(current)
     },
   })
 
-  const gate: PhoneConnectGate = {
-    open(): Promise<OpenedGate> {
-      const myGeneration = generation
-      // A gesture during a close waits for the close to finish: nothing of the old door is shared.
-      if (closingGate) return closingGate.then(() => (generation === myGeneration ? gate.open() : Promise.reject(new Error("phone-connect: the door was closed while opening"))))
-      if (opened && address.isCurrent(opened.operationId)) return Promise.resolve(opened)
-      if (opening) {
-        // An opening that began before a close is over: wait for it to unwind, then open anew, unless closed again since.
-        if (opening.generation === generation) return opening.promise
-        const again = (): Promise<OpenedGate> =>
-          generation === myGeneration ? gate.open() : Promise.reject(new Error("phone-connect: the door was closed while opening"))
-        return opening.promise.then(again, again)
+  const close = async (reason: CloseReason): Promise<void> => {
+    const port = current && takeDown(current)
+    await Promise.all([address.close(reason), port])
+  }
+
+  const run = async (o: Opening, resumeMarker: string): Promise<OpenedGate> => {
+    try {
+      const l = await o.listener
+      if (o.portClosed) throw new Error("phone-connect: the door was closed while opening")
+      const a = await address.open({ host: "127.0.0.1", port: l.port })
+      // Closed while the address was being made: do not serve.
+      if (o.portClosed || !address.isCurrent(a.operationId)) throw new Error("phone-connect: the door was closed while opening")
+      l.setPublicHost(a.host)
+      return (o.opened = { operationId: a.operationId, publicUrl: a.publicUrl, expiresAt: a.expiresAt, resumeMarker })
+    } catch (err) {
+      if (!o.portClosed) await address.close("start_failed")
+      await takeDown(o)
+      throw err
+    }
+  }
+
+  return {
+    async open() {
+      if (current?.promise && !current.portClosed) {
+        if (!current.opened || address.isCurrent(current.opened.operationId)) return current.promise
+        // over, and its timers have not run yet
+        void close("lease_expired")
       }
-      const run = (async (): Promise<OpenedGate> => {
-        const request = prepareTestRequest(opts.page)
-        const telegramScript = opts.telegramScript !== false
-        const l = await startGateListener({
+      const request = prepareTestRequest(opts.page)
+      const telegramScript = opts.telegramScript !== false
+      const o: Opening = {
+        listener: startGateListener({
           daemonPorts: opts.daemonPorts,
           renderPage: nonce => renderTestPage(request, { nonce, telegramScript }),
           telegramScript,
           ...(opts.maxRequestsPerMinute ? { maxRequestsPerMinute: opts.maxRequestsPerMinute } : {}),
-        })
-        // A close that landed while the port was being opened: do not go on.
-        if (generation !== myGeneration) {
-          await l.close()
-          throw new Error("phone-connect: the door was closed while opening")
-        }
-        listener = l
-        try {
-          const a = await address.open({ host: "127.0.0.1", port: l.port })
-          // Closed while the address was being made: do not serve.
-          if (listener !== l) {
-            await address.close("cancelled")
-            throw new Error("phone-connect: the door was closed while opening")
-          }
-          l.setPublicHost(a.host)
-          opened = { operationId: a.operationId, publicUrl: a.publicUrl, expiresAt: a.expiresAt, resumeMarker: request.resumeMarker }
-          return opened
-        } catch (err) {
-          if (listener === l) listener = undefined
-          await l.close()
-          throw err
-        }
-      })().finally(() => {
-        if (opening?.promise === run) opening = undefined
-      })
-      opening = { promise: run, generation: myGeneration }
-      return run
+        }),
+      }
+      current = o
+      return (o.promise = run(o, request.resumeMarker))
     },
-    close(reason) {
-      generation++
-      const run = doClose(reason).finally(() => {
-        if (closingGate === run) closingGate = undefined
-      })
-      closingGate = run
-      return run
-    },
+    close,
     state: () => address.state(),
   }
-
-  async function doClose(reason: CloseReason): Promise<void> {
-    await address.close(reason)
-    const l = listener
-    listener = undefined
-    opened = undefined
-    closeListener(l)
-    // An opening still starting its port finishes by closing it; the door is closed once that is done.
-    await opening?.promise.catch(() => {})
-    await Promise.all([...closings])
-  }
-  return gate
 }
