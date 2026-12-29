@@ -1,0 +1,88 @@
+import { type IncomingMessage, type ServerResponse } from "node:http"
+import {
+  LoginOperationError,
+  loginOperations,
+  type LoginOperationErrorCode,
+  type LoginOperations,
+} from "@agentproto/auth"
+import { readJsonBody } from "../http-request-body.js"
+import type { ProviderCredentialGuards } from "./provider-credentials.js"
+
+const STATUS: Readonly<Record<LoginOperationErrorCode, number>> = {
+  unknown_target: 404,
+  not_found: 404,
+  invalid_target: 400,
+  headless_unsupported: 422,
+  login_exists: 409,
+  login_in_progress: 409,
+  too_many_logins: 429,
+}
+
+/**
+ * Log an account in on this machine without a terminal: the daemon runs the
+ * vendor's own login CLI and the client polls the operation. Returns `true`
+ * when it handled the request.
+ *
+ *   GET    /auth/logins        → { logins }
+ *   POST   /auth/logins        { target, codexHome?, replace? } → 202 { login }
+ *   GET    /auth/logins/:id    → { login }
+ *   DELETE /auth/logins/:id    → { login }  (stop waiting)
+ *
+ * `target` is an auth profile id or a parent (`codex`, …). `login.prompt` holds
+ * the link and one-time code while the person has to act, so reads take the
+ * token too, and every response is `no-store`. Reserved to the operator: a
+ * session that could start a login could make this machine work on an account
+ * the operator did not choose.
+ */
+export async function handleLoginRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  guards: ProviderCredentialGuards,
+  operations: LoginOperations = loginOperations,
+): Promise<boolean> {
+  const match = /^\/auth\/logins(?:\/([^/]+))?$/.exec(path)
+  if (!match) return false
+  const id = match[1]
+  const json = (status: number, body: unknown): true => {
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
+    res.end(JSON.stringify(body))
+    return true
+  }
+
+  if (req.method === "GET" ? guards.refuseToken() : guards.refuseWrite("/auth/logins")) return true
+  if (guards.isSessionPrincipal()) {
+    return json(403, { error: "operator_only", message: "logins are reserved to the operator; this call came from a session" })
+  }
+
+  try {
+    if (id === undefined && req.method === "GET") return json(200, { logins: operations.list() })
+    if (id === undefined && req.method === "POST") {
+      const body = (await readJsonBody(req).catch(() => null)) as Record<string, unknown> | null
+      const { target, codexHome, replace } = body ?? {}
+      if (typeof target !== "string" || target === "" || (codexHome !== undefined && typeof codexHome !== "string")) {
+        return json(400, {
+          error: "invalid_body",
+          message: "body must be { target: string, codexHome?: string, replace?: boolean }",
+        })
+      }
+      const login = await operations.start(target, {
+        ...(codexHome !== undefined ? { codexHome } : {}),
+        replace: replace === true,
+      })
+      return json(202, { login })
+    }
+    if (id !== undefined && req.method === "GET") return json(200, { login: operations.get(id) })
+    if (id !== undefined && req.method === "DELETE") return json(200, { login: operations.cancel(id) })
+    return json(405, { error: "method_not_allowed" })
+  } catch (err) {
+    if (err instanceof LoginOperationError) {
+      return json(STATUS[err.code], {
+        error: err.code,
+        message: err.message,
+        ...(err.operationId !== undefined ? { loginId: err.operationId } : {}),
+      })
+    }
+    return json(500, { error: "login_failed", message: err instanceof Error ? err.message : String(err) })
+  }
+}

@@ -24,7 +24,10 @@ const execFileMock = vi.hoisted(() =>
     cb(null, { stdout: "" }),
   ),
 )
-vi.mock("node:child_process", () => ({ execFile: execFileMock }))
+vi.mock("node:child_process", async importOriginal => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  execFile: execFileMock,
+}))
 
 import { runAuth } from "../commands/auth.js"
 import { readHost } from "../util/credentials.js"

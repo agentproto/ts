@@ -1,0 +1,260 @@
+/**
+ * A login followed without a terminal: the steps a client sees, what is never
+ * shown, and when an existing login is left alone. No real login program runs;
+ * the last block runs small node scripts to exercise the real process handling.
+ */
+
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { LoginOperations, loginEnv, type LoginChild } from "../login-operation.js"
+import { addAuthProfile } from "../profile-store.js"
+import {
+  isHeadlessHost,
+  registerReauthAdapter,
+  unregisterReauthAdapter,
+  type HeadlessLoginPlan,
+  type ParentAccountInfo,
+  type ReauthAdapter,
+} from "../reauth.js"
+
+const LIFETIME = 60_000
+let home: string
+let prevHome: string | undefined
+let parent: ParentAccountInfo
+let children: FakeChild[]
+let ops: LoginOperations
+
+class FakeChild implements LoginChild {
+  signals: string[] = []
+  print: (text: string) => void = () => {}
+  end: Parameters<LoginChild["onEnd"]>[0] = () => {}
+  onOutput(l: (text: string) => void) {
+    this.print = l
+  }
+  onEnd(l: Parameters<LoginChild["onEnd"]>[0]) {
+    this.end = l
+  }
+  kill(signal: string) {
+    this.signals.push(signal)
+  }
+}
+
+const plan = (over: Partial<HeadlessLoginPlan> = {}): HeadlessLoginPlan => ({
+  command: "fake-cli",
+  args: ["login"],
+  description: "fake-cli login",
+  lifetimeMs: LIFETIME,
+  readPrompt: o => {
+    const m = /go to (https:\S+) code (\S+)\n/.exec(o)
+    return m ? { url: m[1]!, userCode: m[2]!, instructions: "enter it" } : undefined
+  },
+  readFailure: o => (o.includes("404") ? { code: "device_code_disabled", message: "turn it on" } : undefined),
+  ...over,
+})
+
+function adapter(over: Partial<ReauthAdapter> = {}): ReauthAdapter {
+  return {
+    source: "codex",
+    aliases: ["openai"],
+    displayName: "Codex",
+    inspect: async () => ({ ...parent }),
+    plan: () => ({ kind: "manual", instructions: "" }),
+    headless: () => plan(),
+    verify: async () => ({ status: "verified", checked: ["stored"], notChecked: ["accepted"], problems: [], sideEffects: [], parent }),
+    ...over,
+  }
+}
+
+const settle = () => new Promise(r => setImmediate(r))
+
+beforeEach(() => {
+  prevHome = process.env.HOME
+  home = mkdtempSync(join(tmpdir(), "login-op-"))
+  process.env.HOME = home
+  parent = { loggedIn: false }
+  children = []
+  ops = new LoginOperations({
+    spawn: () => {
+      const c = new FakeChild()
+      children.push(c)
+      return c
+    },
+  })
+  registerReauthAdapter(adapter())
+})
+afterEach(() => {
+  unregisterReauthAdapter("codex")
+  vi.useRealTimers()
+  if (prevHome === undefined) delete process.env.HOME
+  else process.env.HOME = prevHome
+  rmSync(home, { recursive: true, force: true })
+})
+
+describe("steps", () => {
+  it("starting, waiting with the link and code, then succeeded with the account and without the code", async () => {
+    const { id, state } = await ops.start("openai")
+    expect(state).toBe("starting")
+    children[0]!.print("go to https://login.example.test ")
+    expect(ops.get(id).state).toBe("starting")
+    children[0]!.print("code \u001b[94mFAKE-CODE1\u001b[0m\n")
+    const waiting = ops.get(id)
+    expect(waiting).toMatchObject({ state: "waiting", prompt: { url: "https://login.example.test", userCode: "FAKE-CODE1" } })
+    expect(Date.parse(waiting.expiresAt!) - Date.now()).toBeGreaterThan(LIFETIME - 5_000)
+
+    parent = { loggedIn: true, id: "acct_1", fingerprint: "digest" }
+    children[0]!.end({ exitCode: 0 })
+    await settle()
+    const done = ops.get(id)
+    expect(done).toMatchObject({
+      state: "succeeded",
+      result: { account: { id: "acct_1" }, loginExpiresAt: null, checked: ["stored"], notChecked: ["accepted"] },
+    })
+    expect(JSON.stringify(done)).not.toMatch(/FAKE-CODE1|digest/)
+  })
+
+  it("a refused device code is named, and the program's own output is not relayed", async () => {
+    const { id } = await ops.start("codex")
+    children[0]!.print("error 404 secret-looking-text")
+    children[0]!.end({ exitCode: 1 })
+    expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "device_code_disabled", message: "turn it on" } })
+    expect(JSON.stringify(ops.list())).not.toContain("secret-looking-text")
+  })
+
+  it("an unknown failure gives the exit code, not the output", async () => {
+    const { id } = await ops.start("codex")
+    children[0]!.print("weird secret-looking-text")
+    children[0]!.end({ exitCode: 7 })
+    expect(ops.get(id).error).toMatchObject({ code: "login_failed", message: expect.stringContaining("exit code 7") })
+    expect(ops.get(id).error!.message).not.toContain("secret-looking-text")
+  })
+
+  it("a login that finishes but does not verify is failed, with the reason", async () => {
+    registerReauthAdapter(
+      adapter({
+        verify: async () => ({ status: "failed", checked: [], notChecked: [], problems: ["a different account"], sideEffects: [] }),
+      }),
+    )
+    const { id } = await ops.start("codex")
+    children[0]!.end({ exitCode: 0 })
+    await settle()
+    expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "verification_failed", message: "a different account" } })
+  })
+
+  it("cancel stops the program and drops the code; what it prints or returns afterwards changes nothing", async () => {
+    const { id } = await ops.start("codex")
+    children[0]!.print("go to https://login.example.test code FAKE-CODE1\n")
+    expect(ops.cancel(id)).toMatchObject({ state: "cancelled" })
+    expect(ops.get(id).prompt).toBeUndefined()
+    expect(children[0]!.signals).toEqual(["SIGTERM"])
+    children[0]!.print("go to https://login.example.test code FAKE-CODE2\n")
+    children[0]!.end({ exitCode: 0 })
+    await settle()
+    expect(ops.get(id).state).toBe("cancelled")
+  })
+
+  it("expires when nobody completes it, and stops the program for good", async () => {
+    vi.useFakeTimers()
+    const { id } = await ops.start("codex")
+    children[0]!.print("go to https://login.example.test code FAKE-CODE1\n")
+    vi.advanceTimersByTime(LIFETIME + 15_000)
+    expect(ops.get(id)).toMatchObject({ state: "expired", error: { code: "expired" } })
+    vi.advanceTimersByTime(5_000)
+    expect(children[0]!.signals).toEqual(["SIGTERM", "SIGKILL"])
+  })
+})
+
+describe("what start refuses", () => {
+  it("an existing login is left alone unless replacing it is asked for", async () => {
+    parent = { loggedIn: true, id: "acct_1" }
+    await expect(ops.start("codex")).rejects.toMatchObject({ code: "login_exists" })
+    expect(children).toHaveLength(0)
+    await expect(ops.start("codex", { replace: true })).resolves.toMatchObject({ state: "starting" })
+  })
+
+  it("two logins at the same place, even started together; another Codex home is independent", async () => {
+    const [a, b] = await Promise.allSettled([ops.start("codex"), ops.start("codex")])
+    expect(a.status).toBe("fulfilled")
+    expect(b).toMatchObject({ status: "rejected", reason: { code: "login_in_progress" } })
+    await expect(ops.start("codex", { codexHome: join(home, "other") })).resolves.toMatchObject({ codexHome: join(home, "other") })
+  })
+
+  it("a cancelled login still blocks its place until its program is gone", async () => {
+    const { id } = await ops.start("codex")
+    ops.cancel(id)
+    await expect(ops.start("codex")).rejects.toMatchObject({ code: "login_in_progress" })
+    children[0]!.end({ exitCode: null })
+    await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
+  })
+
+  it("an unknown name, a stored key, a source without a headless login, a home that does not apply", async () => {
+    await addAuthProfile({ id: "key", endpoint: "openai", method: "api-key", credentialRef: "slot" })
+    await addAuthProfile({ id: "work", endpoint: "openai", method: "oauth-bearer", source: "codex", codexHome: "/h/work" })
+    await expect(ops.start("nope")).rejects.toMatchObject({ code: "unknown_target" })
+    await expect(ops.start("key")).rejects.toMatchObject({ code: "unknown_target" })
+    await expect(ops.start("work", { codexHome: "/h/x" })).rejects.toMatchObject({ code: "invalid_target" })
+    await expect(ops.start("work")).resolves.toMatchObject({ profile: "work", codexHome: "/h/work" })
+    registerReauthAdapter(adapter({ headless: undefined }))
+    await expect(ops.start("codex")).rejects.toMatchObject({ code: "headless_unsupported" })
+    expect(() => ops.get("login_nope")).toThrow(/no login operation/)
+  })
+})
+
+describe.skipIf(process.platform === "win32")("with a real process", () => {
+  const node = (script: string, over: Partial<HeadlessLoginPlan> = {}) =>
+    registerReauthAdapter(adapter({ headless: () => plan({ command: process.execPath, args: ["-e", script], ...over }) }))
+  const until = (id: string, state: string) => vi.waitFor(() => expect(real.get(id).state).toBe(state), { timeout: 10_000 })
+  let real: LoginOperations
+  beforeEach(() => {
+    real = new LoginOperations()
+  })
+
+  it("creates the login directory owner-only and does not pass provider keys on", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "FAKE-KEY")
+    const dir = join(home, "new", "codex")
+    node('process.exit(process.env.OPENAI_API_KEY ? 3 : process.env.CODEX_HOME ? 0 : 4)', { env: { CODEX_HOME: dir }, ensureDir: dir })
+    const { id } = await real.start("codex")
+    await until(id, "succeeded")
+    expect(statSync(dir).mode & 0o777).toBe(0o700)
+    vi.unstubAllEnvs()
+  })
+
+  it("cancel also stops the program behind a launcher", async () => {
+    const pidFile = join(home, "pid")
+    const inner = `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); console.log("go to https://x.test code A-1"); setInterval(()=>{},1e3)`
+    node(`require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(inner)}], { stdio: "inherit" })`)
+    const { id } = await real.start("codex")
+    await until(id, "waiting")
+    expect(existsSync(pidFile)).toBe(true)
+    const pid = Number((await import("node:fs")).readFileSync(pidFile, "utf8"))
+    real.cancel(id)
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 })
+  })
+
+  it("a program that is not installed is said so", async () => {
+    registerReauthAdapter(adapter({ headless: () => plan({ command: "agentproto-no-such-program" }) }))
+    const { id } = await real.start("codex")
+    await until(id, "failed")
+    expect(real.get(id).error!.code).toBe("program_missing")
+  })
+})
+
+describe("environment", () => {
+  it("only known-harmless variables reach the login program", () => {
+    expect(loginEnv({ PATH: "/bin", LC_ALL: "C", https_proxy: "p", OPENAI_API_KEY: "k", AGENTPROTO_TOKEN: "t", X: undefined })).toEqual({
+      PATH: "/bin",
+      LC_ALL: "C",
+      https_proxy: "p",
+    })
+  })
+
+  it("headless: SSH anywhere, Linux without a display; never a desktop", () => {
+    expect(isHeadlessHost({ platform: "linux", env: {} })).toBe(true)
+    expect(isHeadlessHost({ platform: "darwin", env: { SSH_CONNECTION: "x" } })).toBe(true)
+    expect(isHeadlessHost({ platform: "linux", env: { DISPLAY: ":0" } })).toBe(false)
+    expect(isHeadlessHost({ platform: "linux", env: { WSL_DISTRO_NAME: "Ubuntu" } })).toBe(false)
+    expect(isHeadlessHost({ platform: "darwin", env: {} })).toBe(false)
+    expect(isHeadlessHost({ platform: "win32", env: {} })).toBe(false)
+  })
+})

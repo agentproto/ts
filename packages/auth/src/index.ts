@@ -118,6 +118,7 @@ export {
   AuthReauthRequiredError,
   deriveAuthState,
   findReauthAdapter,
+  isHeadlessHost,
   listReauthAdapters,
   profileAuthStatus,
   reauthCommand,
@@ -125,6 +126,10 @@ export {
   registerReauthAdapter,
   unregisterReauthAdapter,
   type AuthState,
+  type HeadlessLoginPlan,
+  type LoginFailure,
+  type LoginFailureCode,
+  type LoginPrompt,
   type ParentAccountInfo,
   type ProfileAuthStatus,
   type ReauthAdapter,
@@ -134,6 +139,18 @@ export {
   type ReauthTarget,
   type ReauthVerification,
 } from "./reauth.js"
+export {
+  LoginOperationError,
+  LoginOperations,
+  loginOperations,
+  resolveReauthTarget,
+  type LoginChild,
+  type LoginOperationErrorCode,
+  type LoginOperationResult,
+  type LoginOperationState,
+  type LoginOperationView,
+  type LoginOperationsDeps,
+} from "./login-operation.js"
 export {
   authProfilesPath,
   loadAuthProfiles,

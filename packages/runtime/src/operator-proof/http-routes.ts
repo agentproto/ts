@@ -34,6 +34,8 @@ export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
   { method: "POST", path: /^\/auth\/profiles$/, label: "POST /auth/profiles", act: "host_exec_and_auth" },
   { method: "PATCH", path: /^\/auth\/profiles\/[^/]+$/, label: "PATCH /auth/profiles/:id", act: "host_exec_and_auth" },
   { method: "DELETE", path: /^\/auth\/profiles\/[^/]+$/, label: "DELETE /auth/profiles/:id", act: "host_exec_and_auth" },
+  { method: "POST", path: /^\/auth\/logins$/, label: "POST /auth/logins", act: "host_exec_and_auth" },
+  { method: "DELETE", path: /^\/auth\/logins\/[^/]+$/, label: "DELETE /auth/logins/:id", act: "host_exec_and_auth" },
   { method: "POST", path: /^\/cron(?:\/.*)?$/, label: "POST /cron/*", act: "host_exec_and_auth" },
   { method: "PATCH", path: /^\/cron(?:\/.*)?$/, label: "PATCH /cron/*", act: "host_exec_and_auth" },
   { method: "DELETE", path: /^\/cron(?:\/.*)?$/, label: "DELETE /cron/*", act: "host_exec_and_auth" },

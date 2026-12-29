@@ -127,6 +127,9 @@ export interface ParentAccountInfo {
 export interface ReauthTarget {
   source: string
   profile?: AuthProfile
+  /** Codex only, without a profile: the login home to log in to (a workspace
+   *  that has no profile yet). A profile's own `codexHome` wins. */
+  codexHome?: string
 }
 
 /** How the interactive login is run. The login stays interactive: it is run
@@ -139,9 +142,57 @@ export type ReauthLoginPlan =
       description: string
       /** Extra env for the command (e.g. a per-profile login home). Paths only. */
       env?: Record<string, string>
+      /** Directory the command needs to exist, created owner-only when missing. */
+      ensureDir?: string
     }
   /** The provider's CLI cannot be driven from here: say what to run instead. */
   | { kind: "manual"; instructions: string }
+
+/** What the person has to do now, read from the vendor CLI's own output. */
+export interface LoginPrompt {
+  /** The provider's own page (https). */
+  url: string
+  /** The one-time code to type on that page. */
+  userCode?: string
+  /** One sentence for the person. */
+  instructions: string
+}
+
+export type LoginFailureCode =
+  /** the account or workspace does not allow signing in with a device code */
+  | "device_code_disabled"
+  /** the code was not approved in time */
+  | "expired"
+  /** the vendor CLI could not reach the provider */
+  | "network"
+  /** the vendor CLI is not installed or not on PATH */
+  | "program_missing"
+  /** the vendor CLI stopped for a reason that is not recognised */
+  | "login_failed"
+  /** the login finished but is not the one that was asked for, or not usable */
+  | "verification_failed"
+
+export interface LoginFailure {
+  code: LoginFailureCode
+  /** Written here, never the vendor CLI's raw output. */
+  message: string
+}
+
+/** A login the vendor CLI can do without a terminal or a local browser. */
+export interface HeadlessLoginPlan {
+  command: string
+  args: string[]
+  /** Paths only, as in {@link ReauthLoginPlan}. */
+  env?: Record<string, string>
+  ensureDir?: string
+  description: string
+  /** How long the provider keeps the prompt valid. */
+  lifetimeMs: number
+  /** Reads the prompt out of everything printed so far (escape codes removed). */
+  readPrompt(output: string): LoginPrompt | undefined
+  /** Names a known failure. Undefined ⇒ `login_failed`. */
+  readFailure?(output: string): LoginFailure | undefined
+}
 
 export interface ReauthVerification {
   /** `verified`: nothing failed and `checked` is non-empty. `unverified`: the
@@ -171,8 +222,13 @@ export interface ReauthAdapter {
   scopeNote?: string
   /** Read-only: the parent behind `target`, its login presence and expiry. */
   inspect(target: ReauthTarget): Promise<ParentAccountInfo>
-  /** The login to run for the parent. `before` is {@link inspect}'s answer. */
-  plan(target: ReauthTarget, before: ParentAccountInfo): ReauthLoginPlan
+  /** The login to run for the parent. `before` is {@link inspect}'s answer.
+   *  `headless`: no browser can open on this host, so prefer a login that does
+   *  not need one, when the vendor CLI has it. */
+  plan(target: ReauthTarget, before: ParentAccountInfo, opts?: { headless?: boolean }): ReauthLoginPlan
+  /** The same login followed without a terminal (see `login-operation.ts`).
+   *  Omitted ⇒ this source can only be logged in from a terminal. */
+  headless?(target: ReauthTarget, before: ParentAccountInfo): HeadlessLoginPlan
   /** After the login ran (or, for `manual`, after the operator says it did). */
   verify(target: ReauthTarget, before: ParentAccountInfo): Promise<ReauthVerification>
   /** The profiles this one re-login actually fixes, beyond the target's own
@@ -215,6 +271,19 @@ export function findReauthAdapter(name: string | undefined): ReauthAdapter | und
   return (
     adapters.get(name) ?? listReauthAdapters().find(a => a.aliases?.includes(name))
   )
+}
+
+/**
+ * True when a browser opened here would not reach the person: an SSH session,
+ * or a Linux host without a display. A desktop, WSL included, is not headless.
+ */
+export function isHeadlessHost(
+  opts: { env?: Record<string, string | undefined>; platform?: NodeJS.Platform } = {},
+): boolean {
+  const env = opts.env ?? process.env
+  if (env.SSH_CONNECTION || env.SSH_TTY) return true
+  if ((opts.platform ?? process.platform) !== "linux") return false
+  return !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.WSL_DISTRO_NAME
 }
 
 export interface ProfileAuthStatus {

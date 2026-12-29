@@ -1,0 +1,465 @@
+/**
+ * A login followed without a terminal.
+ *
+ * `agentproto auth reauth` runs a vendor's login CLI attached to a terminal.
+ * This runs the same CLI, unmodified, with its output captured, and turns it
+ * into an operation with steps a client can poll: a link and a code to show,
+ * a wait, then succeeded, expired, cancelled or failed. The per-vendor part is
+ * the {@link ReauthAdapter}'s `headless` plan; the check of the resulting login
+ * is the adapter's own `verify`, shared with the terminal flow.
+ *
+ * What leaves this module:
+ *  - never the CLI's raw output, only the link and code read out of it while
+ *    they are useful, and messages written here or by the adapter;
+ *  - never a token: the vendor CLI stores its login itself, and nothing here
+ *    reads that store except through the adapter's `inspect`.
+ * Operations live in memory only: a daemon restart forgets them.
+ */
+
+import { spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { mkdir } from "node:fs/promises"
+import { stripVTControlCharacters } from "node:util"
+import { getAuthProfile } from "./profile-store.js"
+import {
+  findReauthAdapter,
+  listReauthAdapters,
+  type HeadlessLoginPlan,
+  type LoginFailure,
+  type LoginPrompt,
+  type ParentAccountInfo,
+  type ReauthAdapter,
+  type ReauthTarget,
+} from "./reauth.js"
+
+export type LoginOperationState =
+  /** the vendor CLI is starting; nothing to show yet */
+  | "starting"
+  /** `prompt` says what the person has to do */
+  | "waiting"
+  /** the vendor CLI is done; the stored login is being checked */
+  | "verifying"
+  | "succeeded"
+  | "expired"
+  | "cancelled"
+  | "failed"
+
+export interface LoginOperationResult {
+  /** Who is connected, as far as the provider's login says it. */
+  account: { id?: string; label?: string }
+  /** Expiry of the stored login, ISO-8601; null when none is recorded. */
+  loginExpiresAt: string | null
+  checked: string[]
+  notChecked: string[]
+  sideEffects: string[]
+}
+
+/** The operation as any client sees it. Carries no token. */
+export interface LoginOperationView {
+  id: string
+  source: string
+  displayName: string
+  /** The profile being logged in again, when the target was one. */
+  profile?: string
+  /** The Codex login home, when the target has its own. */
+  codexHome?: string
+  state: LoginOperationState
+  /** Present only while `waiting`. */
+  prompt?: LoginPrompt
+  startedAt: string
+  updatedAt: string
+  /** When the prompt stops being valid. */
+  expiresAt?: string
+  error?: LoginFailure
+  result?: LoginOperationResult
+}
+
+export type LoginOperationErrorCode =
+  | "unknown_target"
+  | "invalid_target"
+  | "headless_unsupported"
+  | "login_exists"
+  | "login_in_progress"
+  | "too_many_logins"
+  | "not_found"
+
+/** A login that could not be started, or an operation that does not exist. */
+export class LoginOperationError extends Error {
+  constructor(
+    readonly code: LoginOperationErrorCode,
+    message: string,
+    /** The operation already running for the same login, for `login_in_progress`. */
+    readonly operationId?: string,
+  ) {
+    super(message)
+  }
+}
+
+/** The slice of a child process the engine needs. */
+export interface LoginChild {
+  onOutput(listener: (text: string) => void): void
+  /** Once, when the process and its output are finished, or it never started. */
+  onEnd(listener: (end: { exitCode: number | null } | { error: NodeJS.ErrnoException }) => void): void
+  kill(signal: "SIGTERM" | "SIGKILL"): void
+}
+
+export interface LoginOperationsDeps {
+  spawn?: (plan: HeadlessLoginPlan) => LoginChild
+  now?: () => number
+}
+
+const MAX_ACTIVE = 5
+const MAX_KEPT = 20
+const KEEP_FINISHED_MS = 60 * 60_000
+const MAX_OUTPUT_CHARS = 64 * 1024
+/** The vendor CLI gives up by itself at the end of the lifetime: let it say so first. */
+const LIFETIME_GRACE_MS = 15_000
+const KILL_AFTER_MS = 5_000
+
+const FINAL: ReadonlySet<LoginOperationState> = new Set(["succeeded", "expired", "cancelled", "failed"])
+
+interface Operation {
+  view: LoginOperationView
+  adapter: ReauthAdapter
+  target: ReauthTarget
+  before: ParentAccountInfo
+  output: string
+  child?: LoginChild
+  timer?: NodeJS.Timeout
+}
+
+/** Two operations on the same key would write the same stored login. */
+const locationKey = (t: ReauthTarget) => `${t.source}\u0000${codexHomeOf(t) ?? ""}`
+const codexHomeOf = (t: ReauthTarget) => (t.profile ? t.profile.codexHome : t.codexHome)
+
+/**
+ * `name` as a profile id, else as a parent (source or alias).
+ * `codexHome` logs in to a Codex home that has no profile yet.
+ */
+export async function resolveReauthTarget(
+  name: string,
+  opts: { codexHome?: string } = {},
+): Promise<{ adapter: ReauthAdapter; target: ReauthTarget }> {
+  const known = () => listReauthAdapters().map(a => a.source).join(", ")
+  const profile = await getAuthProfile(name)
+  const adapter = findReauthAdapter(profile ? profile.source : name)
+  if (!adapter) {
+    throw new LoginOperationError(
+      "unknown_target",
+      profile === undefined
+        ? `no auth profile or parent named "${name}". Parents: ${known()}. Profiles: agentproto auth profile list.`
+        : profile.source === undefined
+          ? `profile "${profile.id}" holds a stored key, not a login: there is nothing to log in again. ` +
+            `Replace the key (agentproto auth profile rm ${profile.id}, then create it again).`
+          : `profile "${profile.id}" has source "${profile.source}", which has no re-login adapter. Known: ${known()}.`,
+    )
+  }
+  if (opts.codexHome !== undefined && (profile || adapter.source !== "codex")) {
+    throw new LoginOperationError(
+      "invalid_target",
+      profile
+        ? `profile "${profile.id}" already says where its login lives: do not pass a Codex home with it.`
+        : `a Codex home only applies to the "codex" parent, not to "${adapter.source}".`,
+    )
+  }
+  return {
+    adapter,
+    target: {
+      source: adapter.source,
+      ...(profile ? { profile } : {}),
+      ...(opts.codexHome !== undefined ? { codexHome: opts.codexHome } : {}),
+    },
+  }
+}
+
+export class LoginOperations {
+  private readonly operations = new Map<string, Operation>()
+  /** Location key → operation id, held until its process is really gone. */
+  private readonly running = new Map<string, string>()
+  private readonly now: () => number
+  private readonly spawn: (plan: HeadlessLoginPlan) => LoginChild
+
+  constructor(deps: LoginOperationsDeps = {}) {
+    this.now = deps.now ?? Date.now
+    this.spawn = deps.spawn ?? spawnLogin
+  }
+
+  /**
+   * Start a login. A usable login already stored at that place is replaced
+   * only with `replace: true`.
+   */
+  async start(
+    name: string,
+    opts: { codexHome?: string; replace?: boolean } = {},
+  ): Promise<LoginOperationView> {
+    const { adapter, target } = await resolveReauthTarget(name, opts)
+    if (!adapter.headless) {
+      throw new LoginOperationError(
+        "headless_unsupported",
+        `${adapter.displayName} can only be logged in from a terminal: agentproto auth reauth ${name}`,
+      )
+    }
+    const key = locationKey(target)
+    const busy = this.running.get(key)
+    if (busy !== undefined) {
+      throw new LoginOperationError("login_in_progress", `a ${adapter.displayName} login is already in progress there`, busy)
+    }
+    if (this.running.size >= MAX_ACTIVE) {
+      throw new LoginOperationError("too_many_logins", `${MAX_ACTIVE} logins are already in progress: finish or cancel one first`)
+    }
+    const id = `login_${randomUUID()}`
+    // Reserved before the first await, so two starts cannot both pass.
+    this.running.set(key, id)
+    let op: Operation
+    let plan: HeadlessLoginPlan
+    try {
+      const before = await adapter.inspect(target)
+      if (before.loggedIn && opts.replace !== true) {
+        throw new LoginOperationError(
+          "login_exists",
+          `a ${adapter.displayName} login is already stored there. Ask for it to be replaced to log in again.`,
+        )
+      }
+      plan = adapter.headless(target, before)
+      if (plan.ensureDir !== undefined) await mkdir(plan.ensureDir, { recursive: true, mode: 0o700 })
+      const at = new Date(this.now()).toISOString()
+      op = {
+        view: {
+          id,
+          source: adapter.source,
+          displayName: adapter.displayName,
+          ...(target.profile ? { profile: target.profile.id } : {}),
+          ...(codexHomeOf(target) !== undefined ? { codexHome: codexHomeOf(target)! } : {}),
+          state: "starting",
+          startedAt: at,
+          updatedAt: at,
+        },
+        adapter,
+        target,
+        before,
+        output: "",
+      }
+      op.child = this.spawn(plan)
+    } catch (err) {
+      this.running.delete(key)
+      throw err
+    }
+    this.prune()
+    this.operations.set(id, op)
+    op.timer = setTimeout(() => {
+      this.finish(op, "expired", { error: { code: "expired", message: "The login was not completed in time. Start again." } })
+    }, plan.lifetimeMs + LIFETIME_GRACE_MS)
+    op.timer.unref()
+    op.child.onOutput(text => this.onOutput(op, plan, text))
+    op.child.onEnd(end => {
+      this.running.delete(key)
+      void this.onEnd(op, plan, end)
+    })
+    return this.viewOf(op)
+  }
+
+  get(id: string): LoginOperationView {
+    return this.viewOf(this.find(id))
+  }
+
+  /** Newest first. */
+  list(): LoginOperationView[] {
+    this.prune()
+    return [...this.operations.values()].map(op => this.viewOf(op)).reverse()
+  }
+
+  /** Stop waiting. No effect on an operation that is being checked or is over. */
+  cancel(id: string): LoginOperationView {
+    const op = this.find(id)
+    if (op.view.state === "starting" || op.view.state === "waiting") this.finish(op, "cancelled")
+    return this.viewOf(op)
+  }
+
+  private find(id: string): Operation {
+    const op = this.operations.get(id)
+    if (!op) throw new LoginOperationError("not_found", `no login operation "${id}" (they are forgotten when the daemon restarts)`)
+    return op
+  }
+
+  private viewOf(op: Operation): LoginOperationView {
+    return structuredClone(op.view)
+  }
+
+  private update(op: Operation, patch: Partial<LoginOperationView>): void {
+    op.view = { ...op.view, ...patch, updatedAt: new Date(this.now()).toISOString() }
+  }
+
+  private onOutput(op: Operation, plan: HeadlessLoginPlan, text: string): void {
+    if (FINAL.has(op.view.state)) return
+    op.output = (op.output + text).slice(-MAX_OUTPUT_CHARS)
+    if (op.view.state !== "starting") return
+    const prompt = plan.readPrompt(stripVTControlCharacters(op.output))
+    if (prompt) {
+      this.update(op, { state: "waiting", prompt, expiresAt: new Date(this.now() + plan.lifetimeMs).toISOString() })
+    }
+  }
+
+  private async onEnd(
+    op: Operation,
+    plan: HeadlessLoginPlan,
+    end: { exitCode: number | null } | { error: NodeJS.ErrnoException },
+  ): Promise<void> {
+    delete op.child
+    if (FINAL.has(op.view.state)) return
+    if ("error" in end) {
+      this.finish(op, "failed", {
+        error:
+          end.error.code === "ENOENT"
+            ? { code: "program_missing", message: `\`${plan.command}\` is not installed on this machine, or not on the PATH of this process.` }
+            : { code: "login_failed", message: `\`${plan.command}\` could not be started (${end.error.code ?? "unknown error"}).` },
+      })
+      return
+    }
+    if (end.exitCode !== 0) {
+      const error = plan.readFailure?.(stripVTControlCharacters(op.output)) ?? {
+        code: "login_failed" as const,
+        message:
+          `\`${plan.description}\` stopped (exit code ${end.exitCode ?? "none"}) for a reason agentproto does not recognise. ` +
+          "Run it in a terminal on this machine to read its message.",
+      }
+      this.finish(op, error.code === "expired" ? "expired" : "failed", { error })
+      return
+    }
+    const { prompt: _done, ...rest } = op.view
+    op.view = rest
+    op.output = ""
+    this.update(op, { state: "verifying" })
+    try {
+      const verification = await op.adapter.verify(op.target, op.before)
+      const restored = await op.adapter.restore?.({
+        target: op.target,
+        before: op.before,
+        ...(verification.parent ? { after: verification.parent } : {}),
+      })
+      if (verification.status === "failed") {
+        this.finish(op, "failed", { error: { code: "verification_failed", message: verification.problems.join("; ") } })
+        return
+      }
+      const after = verification.parent
+      this.finish(op, "succeeded", {
+        result: {
+          account: {
+            ...(after?.id !== undefined ? { id: after.id } : {}),
+            ...(after?.label !== undefined ? { label: after.label } : {}),
+          },
+          loginExpiresAt: after?.expiresAtMs !== undefined ? new Date(after.expiresAtMs).toISOString() : null,
+          checked: verification.checked,
+          notChecked: verification.notChecked,
+          sideEffects: [...verification.sideEffects, ...(restored === undefined ? [] : [restored].flat())],
+        },
+      })
+    } catch {
+      this.finish(op, "failed", {
+        error: { code: "verification_failed", message: "the login finished but the stored login could not be checked" },
+      })
+    }
+  }
+
+  /** Final step: drops the prompt and the output, and stops the process if it still runs. */
+  private finish(
+    op: Operation,
+    state: "succeeded" | "expired" | "cancelled" | "failed",
+    patch: Pick<LoginOperationView, "error" | "result"> = {},
+  ): void {
+    if (op.timer) clearTimeout(op.timer)
+    const { prompt: _prompt, expiresAt: _expiresAt, ...rest } = op.view
+    op.view = rest
+    op.output = ""
+    this.update(op, { state, ...patch })
+    const child = op.child
+    if (!child) return
+    child.kill("SIGTERM")
+    setTimeout(() => {
+      if (op.child) child.kill("SIGKILL")
+    }, KILL_AFTER_MS).unref()
+  }
+
+  private prune(): void {
+    const limit = this.now() - KEEP_FINISHED_MS
+    const finished = [...this.operations.values()].filter(op => FINAL.has(op.view.state))
+    const excess = this.operations.size - MAX_KEPT
+    finished.forEach((op, i) => {
+      if (i < excess || Date.parse(op.view.updatedAt) < limit) this.operations.delete(op.view.id)
+    })
+  }
+}
+
+/**
+ * What the vendor CLI gets of this process's environment. An allowlist: the
+ * daemon's own holds provider keys, and one of them (`OPENAI_API_KEY`, …) could
+ * also change what the login does.
+ */
+const ENV_ALLOWED = new Set(
+  (
+    "PATH HOME USER LOGNAME SHELL LANG LANGUAGE TZ TERM TMPDIR TMP TEMP " +
+    "XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS " +
+    "HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS CODEX_CA_CERTIFICATE " +
+    "CODEX_HOME SYSTEMROOT WINDIR COMSPEC PATHEXT USERPROFILE HOMEDRIVE HOMEPATH APPDATA LOCALAPPDATA PROGRAMDATA"
+  ).split(" "),
+)
+
+export function loginEnv(env: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      (e): e is [string, string] => e[1] !== undefined && (ENV_ALLOWED.has(e[0].toUpperCase()) || e[0].startsWith("LC_")),
+    ),
+  )
+}
+
+const liveGroups = new Set<() => void>()
+let exitHook = false
+
+function spawnLogin(plan: HeadlessLoginPlan): LoginChild {
+  const posix = process.platform !== "win32"
+  // Its own process group: vendor CLIs are often a launcher around the real program, and both must stop together.
+  const child = spawn(plan.command, plan.args, {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...loginEnv(process.env), ...plan.env },
+    detached: posix,
+    windowsHide: true,
+  })
+  const kill = (signal: "SIGTERM" | "SIGKILL") => {
+    if (child.pid === undefined) return
+    try {
+      if (posix) process.kill(-child.pid, signal)
+      else child.kill(signal)
+    } catch {
+      // already gone
+    }
+  }
+  const stop = () => kill("SIGKILL")
+  liveGroups.add(stop)
+  if (!exitHook) {
+    exitHook = true
+    process.once("exit", () => liveGroups.forEach(s => s()))
+  }
+  let failed: NodeJS.ErrnoException | undefined
+  return {
+    onOutput(listener) {
+      for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", listener)
+    },
+    onEnd(listener) {
+      let ended = false
+      const end = (e: Parameters<typeof listener>[0]) => {
+        if (ended) return
+        ended = true
+        liveGroups.delete(stop)
+        listener(e)
+      }
+      child.on("error", err => {
+        failed = err
+        if (child.pid === undefined) end({ error: err })
+      })
+      child.on("close", code => end(failed ? { error: failed } : { exitCode: code }))
+    },
+    kill,
+  }
+}
+
+/** The operations of this process (the daemon's, for its HTTP routes). */
+export const loginOperations = new LoginOperations()

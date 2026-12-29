@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto"
 import {
   deriveAuthState,
+  type HeadlessLoginPlan,
   type ParentAccountInfo,
   type ReauthAdapter,
   type ReauthLoginPlan,
@@ -39,8 +40,12 @@ export interface LoginDocumentSource {
    *  profile being inspected, for a source whose login location is per-profile. */
   read(target?: ReauthTarget): Promise<unknown | undefined>
   /** The vendor CLI invocation that logs in again, or manual instructions;
-   *  a function when it depends on the profile. */
-  login: ReauthLoginPlan | ((target: ReauthTarget) => ReauthLoginPlan)
+   *  a function when it depends on the profile or on the host having a browser. */
+  login: ReauthLoginPlan | ((target: ReauthTarget, opts: { headless: boolean }) => ReauthLoginPlan)
+  /** The same login without a terminal, when the vendor CLI has one. */
+  headless?: (target: ReauthTarget) => HeadlessLoginPlan
+  /** The account id the target pins, when it pins one: the login must be for it. */
+  expectedAccountId?: (target: ReauthTarget) => string | undefined
   /** The CLI renews the access token itself (see `ParentAccountInfo.selfRefreshing`). */
   selfRefreshing?: boolean
   /** Said when the document carries no account identity to compare. */
@@ -72,7 +77,13 @@ export function asRecord(v: unknown): Record<string, unknown> {
 }
 
 export function parseJsonDocument(raw: unknown): unknown {
-  return typeof raw === "string" ? JSON.parse(raw) : raw
+  if (typeof raw !== "string") return raw
+  try {
+    return JSON.parse(raw)
+  } catch {
+    // The parser's own message quotes the text around the error, here a token.
+    throw new Error("not valid JSON")
+  }
 }
 
 export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () => number = Date.now): ReauthAdapter {
@@ -109,7 +120,9 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
     ...(spec.aliases ? { aliases: spec.aliases } : {}),
     displayName: spec.displayName,
     inspect,
-    plan: target => (typeof spec.login === "function" ? spec.login(target) : spec.login),
+    plan: (target, _before, opts) =>
+      typeof spec.login === "function" ? spec.login(target, { headless: opts?.headless === true }) : spec.login,
+    ...(spec.headless ? { headless: (target: ReauthTarget) => spec.headless!(target) } : {}),
     async verify(target, before): Promise<ReauthVerification> {
       const after = await inspect(target)
       const checked: string[] = []
@@ -138,6 +151,11 @@ export function createLoginDocumentAdapter(spec: LoginDocumentSource, now: () =>
           else problems.push("the login is for a different account than the one stored before")
         } else {
           notChecked.push(`which account was meant: ${spec.identityNote}`)
+        }
+        const expected = spec.expectedAccountId?.(target)
+        if (expected !== undefined) {
+          if (after.id === expected) checked.push("the login is for the workspace this profile pins")
+          else problems.push("the login is for a different workspace than the one this profile pins")
         }
       }
       notChecked.push("that the provider accepts the new login: it was not exercised against the provider")
