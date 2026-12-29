@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+case "$1" in
+    remove|purge) ;;
+    *) exit 0 ;;
+esac
+
+# The autostart library writes under ~/.config. Read and remove each user's
+# entry as that user, and leave an AppImage registration in place.
+getent passwd | while IFS=: read -r user password uid gid gecos home shell; do
+    [ "${home#/}" != "$home" ] && [ "$home" != / ] && [ -d "$home" ] || continue
+    runuser -u "$user" -- sh -eu -c '
+        entry="$1/.config/autostart/sh.agentproto.desktop"
+        if grep -Eq "^Exec=/usr/bin/agentproto-desktop[[:blank:]]*$" "$entry" 2>/dev/null; then
+            rm -f -- "$entry"
+        fi
+    ' sh "$home"
+done

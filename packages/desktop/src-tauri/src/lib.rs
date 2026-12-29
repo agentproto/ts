@@ -13,12 +13,14 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem};
 use tauri::{AppHandle, Manager, RunEvent, Wry};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
+#[cfg(not(windows))]
+use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 use state::{TrayState, View};
 
+const LOGIN_ENTRY: &str = "sh.agentproto.desktop";
 const TRAY_ID: &str = "agentproto";
 /// How often the icon looks at the daemon. It only looks.
 const POLL: Duration = Duration::from_secs(5);
@@ -69,9 +71,39 @@ fn build_menu(app: &AppHandle, v: &View, login_on: bool) -> tauri::Result<Menu<W
     b.separator().item(&quit).build()
 }
 
+#[cfg(windows)]
+fn windows_login_entry() -> std::io::Result<auto_launch::AutoLaunch> {
+    Ok(auto_launch::AutoLaunch::new(
+        LOGIN_ENTRY,
+        &std::env::current_exe()?.to_string_lossy(),
+        auto_launch::WindowsEnableMode::CurrentUser,
+        &[] as &[&str],
+    ))
+}
+
+fn icon_login_enabled(_app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    return windows_login_entry().is_ok_and(|entry| entry.is_enabled().unwrap_or(false));
+    #[cfg(not(windows))]
+    _app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+fn set_icon_login(_app: &AppHandle, enabled: bool) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    let entry = windows_login_entry()?;
+    #[cfg(not(windows))]
+    let entry = _app.autolaunch();
+    if enabled {
+        entry.enable()?;
+    } else {
+        entry.disable()?;
+    }
+    Ok(())
+}
+
 fn login_on(app: &AppHandle, v: &View) -> bool {
     // `None`: this install has no daemon switch, so the box is the icon's alone.
-    v.autostart.unwrap_or(true) && app.autolaunch().is_enabled().unwrap_or(false)
+    v.autostart.unwrap_or(true) && icon_login_enabled(app)
 }
 
 /// Probe, then redraw the icon and menu if anything changed.
@@ -196,7 +228,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                 if v.autostart.is_some() {
                     run_verb(&app, &["autostart", if on { "on" } else { "off" }]);
                 }
-                let _ = if on { app.autolaunch().enable() } else { app.autolaunch().disable() };
+                let _ = set_icon_login(&app, on);
             }
             _ => {}
         }
@@ -245,16 +277,25 @@ fn no_tray_fallback(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // First, so a second launch exits before it builds a second icon.
         .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_dialog::init());
+    #[cfg(not(windows))]
+    let builder = builder.plugin(tauri_plugin_autostart::Builder::new().app_name(LOGIN_ENTRY).build());
+
+    builder
         .manage(Shared { starting_since: Mutex::new(None), last: Mutex::new(None) })
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            // Exercise the installed executable's login registration without a tray host.
+            if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--enable-tray-login")) {
+                set_icon_login(app.handle(), true)?;
+                std::process::exit(0);
+            }
 
             let handle = app.handle().clone();
             if !tray_host_present() {
