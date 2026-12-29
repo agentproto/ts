@@ -12,7 +12,7 @@ import { resolveSpawnBrowserSkillsAndMemory, resolveSpawnBillingAuth, composeSpa
 import { deviceTargetFromSpec, worktreeSetupLogPath, provisionBoundsOf, findWorktreeLabelCwdCollision, cleanAgentLines, accessSlotOf, composedPreamble, workflowOwnerMeta, spawnAdmissionOutcome } from "./session-spawn/spawn-helpers.js"
 export { type SpawnClaim, gcSpawnClaims, cleanAgentLines, deviceContractLine, type SandboxOrchestratorForward, narrowSandboxOrchestratorForward } from "./session-spawn/spawn-helpers.js"
 import type { SpawnContext } from "./session-spawn/spawn-context.js"
-import { AccessProfileAuthResult, adapterNotResolvedRefusal, resolveAccessProfileAuth, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
+import { AccessProfileAuthResult, adapterNotResolvedRefusal, spawnFailureMessage, resolveAccessProfileAuth, BuildOrchestratorMcp } from "./session-spawn/profile-auth.js"
 import { delegationReachFor, shouldInjectDaemonSelfMount, buildDaemonSelfMountEntry, stampDaemonCallerSessionId, stripSessionTokenHeaders, withSessionToken, mountImports, importFiltersSkipReason, importMountsForToolFilters, resolveMcpCredentialHeaders } from "./session-spawn/mcp-mounts.js"
 import { bootSandboxAgentSession } from "./session-spawn/sandbox-boot.js"
 import { rungRowCleanup } from "./session-spawn/rung-rows.js"
@@ -2318,7 +2318,7 @@ async function spawnAgentSessionOnce(
   } catch (err) {
     ctx.unstageSpawningCaller()
     // A boot that threw before `spawnAgent` adopted the placeholder settles it too.
-    const failureMessage = `agent_start: spawn failed — ${err instanceof Error ? err.message : String(err)}`
+    const failureMessage = await spawnFailureMessage(err, { adapter: ctx.input.adapter, model: ctx.input.model ?? resolved?.defaultModel, ...(ctx.listCatalogModels ? { listCatalogModels: ctx.listCatalogModels } : {}), ...(ctx.listAgentAdapters ? { listAgentAdapters: ctx.listAgentAdapters } : {}) })
     let neverWentLive = registry.get(mintedSessionId) === undefined
     if (ctx.sandboxPendingId !== undefined) {
       registry.settlePendingAgent(ctx.sandboxPendingId, { ok: false, message: failureMessage })

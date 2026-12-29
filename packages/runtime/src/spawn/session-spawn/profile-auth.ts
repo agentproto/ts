@@ -1,7 +1,7 @@
 /** Per-profile auth resolution for a spawn (extracted from session-spawn.ts, behaviour unchanged). */
 
 import type { AcpMcpServer } from "@agentproto/acp"
-import type { AgentAdapterLister } from "../../http/http-adapter-types.js"
+import type { AgentAdapterLister, CatalogModelsLister } from "../../http/http-adapter-types.js"
 import type { OrchestratorScope } from "../../orchestration/orchestrator-gateway.js"
 import { resolveAuthSpec, AuthResolutionError, resolveSubscriptionCredential, SubscriptionSourceError, modelIdPrefixProvider, subscriptionSurfaceFor, type ResolvedAuthSpec, type AuthEcho, type AdapterAuthDescriptor, type CredentialSource } from "../../config/spawn-defaults.js"
 import { eligibleProfilesForRoute, spawnEligibilityManifest } from "../../eligibility-manifest.js"
@@ -9,7 +9,9 @@ import { profileAllowsModelId, profileModelAllowlistMessage } from "../../accoun
 import { resolveClaudeCodeOauthToken, verifyLocalLoginPresent } from "../../accounts/claude-code-oauth-source.js"
 import { resolveCodexProfileLogin } from "../../accounts/codex-profile-login.js"
 import { resolveProfileSubaccount, type ResolvedProfileSubaccount } from "../../accounts/subaccount-resolution.js"
-import { serviceableModelRoutes } from "../../catalog-models.js"
+import { serviceableModelRoutes, suggestModelSlugs, type CatalogRoute } from "../../catalog-models.js"
+import { formatModelRef, tryParseModelRef } from "@agentproto/model-catalog/route-identity"
+import { normalizeRouterPrefixedId } from "../../router-routes.js"
 import { authProfileAsHarnessHint, gatewayAsHarnessHint, removedHarnessMessage } from "../../harness-slug-hint.js"
 import type { CatalogProvider } from "@agentproto/model-catalog"
 import { getAuthProfile, listAuthProfiles, KeychainStore, type AuthMethod, type AdapterAuthManifest, type AuthProfile, type SubaccountPin } from "@agentproto/auth"
@@ -273,6 +275,122 @@ export async function adapterNotResolvedRefusal(
         ? `agent_start: harness "${adapter}" could not be resolved. ${gatewayHint}`
         : `agent_start: harness "${adapter}" could not be resolved. ${genericHint}`,
   }
+}
+
+/** Catalog routes whose canonical ref matches `model` (router-prefixed ids
+ *  are normalized the same way `buildCatalogModels` resolves them). */
+function catalogRoutesForModel(
+  catalog: { vendors: Array<{ products: Array<{ routes: CatalogRoute[] }> }> },
+  model: string,
+): CatalogRoute[] {
+  let canonical = model
+  try {
+    const parsed = tryParseModelRef(normalizeRouterPrefixedId(model))
+    if (parsed) canonical = formatModelRef(parsed)
+  } catch {
+    // Unparseable ids match only literally (usually nothing).
+  }
+  const out: CatalogRoute[] = []
+  for (const vendor of catalog.vendors) {
+    for (const product of vendor.products) {
+      for (const route of product.routes) {
+        if (route.ref === model || route.ref === canonical) out.push(route)
+      }
+    }
+  }
+  return out
+}
+
+export interface ModelNotFoundClarificationInput {
+  adapter: string
+  model: string
+  listCatalogModels?: CatalogModelsLister
+  listAgentAdapters?: AgentAdapterLister
+}
+
+/**
+ * Rewrite a driver's bare `model not found: <model>` refusal into a message
+ * that names the missing piece — an access profile for the model's route, an
+ * unknown model id, or no usable stored profile — and lists the profile/harness
+ * names that CAN serve it (names only; never a credential or fingerprint).
+ * Returns undefined when no catalog is wired; callers then keep the raw text.
+ */
+export async function modelNotFoundClarification(
+  input: ModelNotFoundClarificationInput,
+): Promise<string | undefined> {
+  const { adapter, model, listCatalogModels, listAgentAdapters } = input
+  if (!listCatalogModels) return undefined
+  const [adapterCatalog, globalCatalog] = await Promise.all([
+    listCatalogModels({ adapter }).catch(() => undefined),
+    listCatalogModels({}).catch(() => undefined),
+  ])
+  if (!adapterCatalog) return undefined
+  const adapterRows = catalogRoutesForModel(adapterCatalog, model)
+  const globalRows = globalCatalog ? catalogRoutesForModel(globalCatalog, model) : adapterRows
+  const installed = async (): Promise<string[]> => {
+    const entries = await listAgentAdapters?.().catch(() => undefined)
+    return entries ? [...new Set(entries.map(e => e.slug))].sort() : []
+  }
+  if (adapterRows.length === 0) {
+    if (globalRows.length > 0) {
+      const harnesses = [...new Set(globalRows.flatMap(r => r.adapters))].sort()
+      const harnessHint = harnesses.length > 0 ? harnesses.join(", ") : (await installed()).join(", ")
+      return (
+        `agent_start: model "${model}" is not served by harness "${adapter}".` +
+        (harnessHint ? ` Harnesses that can serve it: ${harnessHint}.` : "")
+      )
+    }
+    const suggestions = suggestModelSlugs(model)
+    return (
+      `agent_start: unknown model "${model}" — no installed harness or access profile in the model catalog serves it.` +
+      (suggestions.length > 0 ? ` Did you mean: ${suggestions.map(s => `"${s}"`).join(", ")}?` : "")
+    )
+  }
+  const eligibleProfiles = [...new Set(adapterRows.flatMap(r => r.eligibleProfiles))].sort()
+  const harnesses = [...new Set(globalRows.flatMap(r => r.adapters))].sort()
+  const harnessHint =
+    harnesses.length > 0
+      ? ` Harnesses that can serve it: ${harnesses.join(", ")}.`
+      : ""
+  if (eligibleProfiles.length > 0) {
+    return (
+      `agent_start: model "${model}" with harness "${adapter}" requires an access profile — ` +
+      `the model's route has no credential without one. ` +
+      `Access profile(s) that can serve it: ${eligibleProfiles.join(", ")}.${harnessHint}`
+    )
+  }
+  const routes = [...new Set(adapterRows.map(r => r.route))].sort()
+  const route = routes[0] ?? "<route>"
+  return (
+    `agent_start: no usable access profile can serve model "${model}" with harness "${adapter}"` +
+    (routes.length > 0 ? ` (route "${routes.join('", "')}")` : "") +
+    `.${harnessHint} Create or name an access profile for route "${route}" ` +
+    `(e.g. \`agentproto auth profile create <id> ${route} --method api-key\`).`
+  )
+}
+
+/** `spawnAgentSession`'s catch-line formatter: keeps the generic failure
+ *  wording, except a driver's bare `model not found` refusal is rewritten by
+ *  {@link modelNotFoundClarification} so the caller learns what is missing. */
+export async function spawnFailureMessage(
+  err: unknown,
+  opts: {
+    adapter: string
+    model?: string | undefined
+    listCatalogModels?: CatalogModelsLister
+    listAgentAdapters?: AgentAdapterLister
+  },
+): Promise<string> {
+  const raw = err instanceof Error ? err.message : String(err)
+  const base = `agent_start: spawn failed — ${raw}`
+  if (!opts.model || !/\b(model not found|unknown model)\b/i.test(raw)) return base
+  const clarified = await modelNotFoundClarification({
+    adapter: opts.adapter,
+    model: opts.model,
+    ...(opts.listCatalogModels ? { listCatalogModels: opts.listCatalogModels } : {}),
+    ...(opts.listAgentAdapters ? { listAgentAdapters: opts.listAgentAdapters } : {}),
+  }).catch(() => undefined)
+  return clarified ?? base
 }
 
 /**
