@@ -20,6 +20,10 @@ use tauri_plugin_opener::OpenerExt;
 
 use state::{TrayState, View};
 
+// The Linux launcher appends the desktop entry extension.
+#[cfg(target_os = "linux")]
+const LOGIN_ENTRY: &str = "sh.agentproto";
+#[cfg(not(target_os = "linux"))]
 const LOGIN_ENTRY: &str = "sh.agentproto.desktop";
 const TRAY_ID: &str = "agentproto";
 /// How often the icon looks at the daemon. It only looks.
