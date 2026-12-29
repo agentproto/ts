@@ -52,8 +52,14 @@ selects another v2 endpoint.
 - **Lifetime.** A persistent Daytona sandbox pauses after 300 s by default. The
   provider sets `lifetimeSeconds` (default 14400, action `pause`) and re-arms
   it from `extendTimeout()` and `keepAlive` connects.
-- **Attach (`expose: "private"`).** Uses `ports.previewLink`; the token is sent
-  in `X-Daytona-Preview-Token` (returned as `authHeaders`).
+- **Attach (`expose: "private"`, at `boot` or `connect`).** Flips the port to
+  private (`ports.expose(port, { public: false })`; `previewLink` alone leaves
+  a public port public and returns no token), then uses `previewLink`: the token
+  is sent in `X-Daytona-Preview-Token` (returned as `authHeaders`). An empty
+  token is refused. Attaching therefore ends the public URL of that sandbox.
+- **Boot hooks.** `opts.signal` is checked between phases (a cancelled boot
+  throws `SandboxBootCancelledError` and deletes the sandbox it created);
+  `opts.log` gets one line per phase.
 - **Seams.** `exec` (`sandbox_exec`), `readFile`, `writeFile`, `expose(port)`,
   `extraPorts`, `probe`, `pause(id)`, `remove(id)`, `connectForExec`. A command
   timeout is a server-side kill (`executionTimeoutSeconds`), not just a wait

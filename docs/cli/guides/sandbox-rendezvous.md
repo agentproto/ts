@@ -333,8 +333,9 @@ What it does, and what it deliberately does not:
   pauses it. The provider replaces that with `config.lifetimeSeconds`
   (default 14400, action `pause`, so a lapse is resumable, not destructive) and
   re-arms it on `keepAlive` attaches and `extendTimeout`.
-- **Attach.** `expose: "private"` uses `ports.previewLink`: the token travels
-  in the `X-Daytona-Preview-Token` header (reported as `authHeaders`).
+- **Attach.** `expose: "private"` first makes the port private, then uses
+  `ports.previewLink`: the token travels in the `X-Daytona-Preview-Token`
+  header (reported as `authHeaders`). The sandbox's public URL stops working.
 - **Exec, files, ports.** `sandbox_exec` (`exec`), `readFile` / `writeFile`,
   `expose(port)` and `extraPorts` are implemented. A `sandbox_exec` timeout kills the
   process in the sandbox. `sandbox_exec` on an existing sandbox starts it if
