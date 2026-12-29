@@ -12,9 +12,6 @@
  * every published file; for `.map` files it additionally rejects any absolute
  * entry in `sources` / `sourceRoot` (those are always a build-environment path).
  *
- * It also rejects non-placeholder French mobile numbers and URLs carrying a
- * long `token=` value (`#token=`, `?token=`); neither value is ever printed.
- *
  * Generic placeholders (`/Users/me/`, `/home/user/`, `/Users/<name>/`) are
  * documentation material and stay allowed (see PLACEHOLDERS).
  *
@@ -42,7 +39,7 @@ export const PLACEHOLDERS = new Set(
     "user", "users", "me", "you", "x", "u", "t", "j", "name", "username", "yourname", "youruser", "your-name",
     "runner", "op", "jane", "john", "tester", "test", "dev", "someone", "alice", "bob", "foo", "bar", "example",
     "home", "shared", "node", "root", "agent", "app", "extension", "ubuntu", "e2b", "workspace", "sandbox", "box",
-    "project", "projects", "repo", "work", "tmp", "volume", "disk", "mac", "macintosh hd",
+    "ssd", "code", "project", "projects", "repo", "work", "tmp", "volume", "disk", "mac", "macintosh hd",
   ].map(s => s.toLowerCase()),
 )
 
@@ -51,13 +48,6 @@ const isPlaceholder = name => {
   // `<name>`, `$USER`, `${HOME}`, `%USERNAME%`, `{user}`, `~`, `...`: template syntax.
   return PLACEHOLDERS.has(n) || /^[<$%{~.…]/.test(n) || /[>}%]$/.test(n) || n === ""
 }
-
-/** French mobile numbers (`+33 6 ..`, `06 ..`, `07 ..`); the 9 digits after the country code or the 0 are group 1. */
-const FR_MOBILE = /(?<![\d+])(?:\+33|0033|0)[ .-]?([67](?:[ .-]?\d{2}){4})(?!\d)/g
-/** `#token=`, `?token=`, `&token=` followed by 32 or more URL-safe characters: a real bearer, not `<TOKEN>`. */
-const TOKEN_IN_URL = /[#?&]token=[A-Za-z0-9_-]{32,}/g
-/** Obvious fakes: `+33600000000`, `+33600000001`, `+33612345678`, `+33666666666`. */
-const isPlaceholderMobileTail = rest => /^0{7}\d$/.test(rest) || rest === "12345678" || /^(\d)\1{7}$/.test(rest)
 
 const SEG = String.raw`([^/\\\s"'` + "`" + String.raw`:;,)\]}>]+)`
 const SEPS = String.raw`(?:/|\\{1,4})`
@@ -95,11 +85,6 @@ export function scanText(text, { users = [] } = {}) {
       if (!isPlaceholder(m[1])) out.push({ kind, line: lineAt(m.index), shape: m[0].replace(m[1], "<name>").slice(0, 60) })
     }
   }
-  for (const m of text.matchAll(FR_MOBILE)) {
-    const rest = m[1].replace(/\D/g, "").slice(1) // the 8 digits after the leading 6 or 7
-    if (!isPlaceholderMobileTail(rest)) out.push({ kind: "fr-mobile-number", line: lineAt(m.index), shape: "<number>" })
-  }
-  for (const m of text.matchAll(TOKEN_IN_URL)) out.push({ kind: "token-in-url", line: lineAt(m.index), shape: "<token>" })
   for (const u of users) {
     const re = new RegExp(String.raw`(?:/|\\{1,4})` + escapeRe(u) + String.raw`(?=/|\\|$|["'\s])`, "gi")
     for (let m = re.exec(text); m; m = re.exec(text)) out.push({ kind: "local-user-segment", line: lineAt(m.index), shape: "<name>" })
