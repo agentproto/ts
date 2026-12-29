@@ -7574,6 +7574,10 @@
           "description": "Optional explicit keychain slot; omit to derive from endpoint+method. Ignored for a source-backed profile.",
           "type": "string"
         },
+        "overwriteExisting": {
+          "description": "Replace a credential already stored at the slot. Default false: a create that finds the slot occupied fails without changing it.",
+          "type": "boolean"
+        },
         "routes": {
           "description": "Additional billing routes this one credential also serves, beyond `endpoint` (e.g. [\"opencode-go\"] for a key billed on both the opencode-go and opencode routes).",
           "type": "array",

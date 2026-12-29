@@ -177,6 +177,7 @@ Flags:
 | `--credential-file <path>` | Read the credential from a file. |
 | `--credential-env <VAR>` | Read the credential from an environment variable. |
 | `--credential-ref <slot>` | Reference an existing keychain slot directly. |
+| `--overwrite-credential` | Replace a credential already stored at the slot. Without it, a create that finds the slot occupied fails and changes nothing. |
 | `--json` | Emit the created profile as JSON. |
 
 The credential itself is **never** a command-line argument — pipe it on
