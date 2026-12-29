@@ -59,12 +59,20 @@ describe("daytonaSandboxProvider", () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  /** `/health` fails until `process.start` has run, then succeeds. */
+  function daemonUpAfterStart(sandbox: ReturnType<typeof fakeSandbox>): void {
+    fetchMock.mockImplementation(async () => {
+      if (sandbox.process.start.mock.calls.length === 0) throw new Error("down")
+      return { ok: true }
+    })
+  }
+
   describe("boot", () => {
     it("creates a persistent sandbox with its own lifetime and starts the daemon", async () => {
       const sandbox = fakeSandbox()
       const client = fakeClient(sandbox)
-      // first probe: down; after the daemon start: up
-      fetchMock.mockRejectedValueOnce(new Error("down")).mockResolvedValue({ ok: true })
+      // /health is down until the daemon has been started
+      daemonUpAfterStart(sandbox)
       const created = vi.fn()
       const provider = createDaytonaSandboxProvider({ makeClient: () => client })
 
@@ -226,7 +234,7 @@ describe("daytonaSandboxProvider", () => {
 
     it("starts a stopped sandbox and restarts the daemon, whose processes did not survive", async () => {
       const sandbox = fakeSandbox({ state: "stopped" })
-      fetchMock.mockRejectedValueOnce(new Error("down")).mockResolvedValue({ ok: true })
+      daemonUpAfterStart(sandbox)
       const provider = createDaytonaSandboxProvider({ makeClient: () => fakeClient(sandbox) })
       await provider.connect!("sbx_1", { provider: "daytona", config: { pollIntervalMs: 1, healthProbeTimeoutMs: 1 } }, { env: { K: "v" } })
       expect(sandbox.start).toHaveBeenCalled()
