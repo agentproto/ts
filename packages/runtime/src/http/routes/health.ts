@@ -58,10 +58,13 @@ export function buildHealthBody(
 /** What an anonymous request that is not proven local may read: liveness and the version, nothing about the host. */
 export function buildMinimalHealthBody(
   meta: RuntimeHttpServerOptions["meta"],
-  ctx: HealthRouteContext,
+  _ctx: HealthRouteContext,
 ): Record<string, unknown> {
-  const full = buildHealthBody(meta, ctx)
-  return { status: full["status"], version: meta.version ?? null }
+  const registryHealth = daemonRegistryHealth()
+  return {
+    status: registryHealth["status"] ?? "ok",
+    version: meta.version ?? null,
+  }
 }
 
 /** Write the `GET /health` response; `detailed: false` (a request neither loopback nor token-authenticated) gets the minimal body. */
