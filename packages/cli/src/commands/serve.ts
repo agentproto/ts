@@ -34,6 +34,7 @@
  * memory). The token is the only access control today.
  */
 
+import { clearStopMarker, writeCliJson } from "./daemon/contract.js"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { parseArgs } from "node:util"
 import { resolveEffortOption } from "./_effort-option.js"
@@ -248,6 +249,10 @@ export async function runServe(args: readonly string[]): Promise<number> {
   dropDesktopCommandGuardEnv()
   const nodeRefusal = guardDaemonNode()
   if (nodeRefusal !== null) return nodeRefusal
+  // A daemon that boots is not "stopped on purpose" any more, and a GUI shell
+  // finds this CLI through `cli.json`: both best effort.
+  await clearStopMarker()
+  await writeCliJson()
   // Install the process-level crash guard as early as possible. An uncaught
   // exception logs its stack; the known-benign best-effort socket-option
   // failures (undici calling an unsupported setTypeOfService) keep the daemon

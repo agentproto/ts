@@ -159,7 +159,7 @@ export type LinuxExecFn = (
 
 const DEFAULT_EXEC_TIMEOUT_MS = 15_000
 
-function execCommand(
+export function execCommand(
   cmd: string,
   args: readonly string[],
   opts?: { timeoutMs?: number },
@@ -196,7 +196,7 @@ function execCommand(
  *  user manager. */
 export type SystemdFn = (args: readonly string[]) => Promise<ExecCmdResult>
 
-function systemctlUser(args: readonly string[]): Promise<ExecCmdResult> {
+export function systemctlUser(args: readonly string[]): Promise<ExecCmdResult> {
   return execCommand("systemctl", ["--user", ...args])
 }
 
@@ -308,7 +308,7 @@ async function probeLinuxHealth(): Promise<LinuxHealthSummary> {
   }
 }
 
-async function readPidfile(pidPath: string): Promise<number | null> {
+export async function readPidfile(pidPath: string): Promise<number | null> {
   try {
     const raw = await fs.readFile(pidPath, "utf8")
     const pid = Number.parseInt(raw.trim(), 10)
@@ -318,7 +318,7 @@ async function readPidfile(pidPath: string): Promise<number | null> {
   }
 }
 
-function defaultIsAlive(pid: number): boolean {
+export function defaultIsAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true

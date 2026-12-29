@@ -1,0 +1,117 @@
+/**
+ * Real-machine wiring of the daemon contract (`contract.ts`, `autostart.ts`):
+ * picks the backend for the host and feeds it the real launchctl, systemctl
+ * and schtasks. Kept apart so the contract itself stays testable with fakes.
+ */
+
+import { promises as fs } from "node:fs"
+import { homedir, platform as osPlatform } from "node:os"
+import { loadConfig } from "@agentproto/runtime/config"
+import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
+import { isPidAlive } from "../_daemon-helpers.js"
+import { findInstalledAppDir } from "../../app-serve.js"
+import { controlCenterAppId } from "../../onboarding/steps/first-run.js"
+import { fetchHealth, launchctl, launchdPlistPath, parseLaunchdJobPid, LAUNCHD_LABEL } from "../daemon.js"
+import {
+  detectLinuxDaemonMode,
+  execCommand,
+  linuxPidfilePath,
+  readPidfile,
+  SYSTEMD_UNIT_NAME,
+  systemctlUser,
+} from "./linux.js"
+import {
+  detectWinDaemonMode,
+  readHomeRuntimePid,
+  schtasks,
+  SCHTASKS_TASK_NAME,
+  winStartupScriptPath,
+} from "./windows.js"
+import {
+  launchdBackend,
+  runAutostart,
+  systemdBackend,
+  winBackend,
+  type AutostartBackend,
+} from "./autostart.js"
+import { collectDaemonStatus, type DaemonStatusDocument, hasStopMarker } from "./contract.js"
+
+export function realBackend(platform: NodeJS.Platform = osPlatform()): AutostartBackend | null {
+  if (platform === "darwin") {
+    return launchdBackend({
+      launchctl,
+      label: LAUNCHD_LABEL,
+      uid: process.getuid?.() ?? 0,
+      plistExists: () => fs.access(launchdPlistPath()).then(() => true, () => false),
+      parsePid: parseLaunchdJobPid,
+    })
+  }
+  if (platform === "linux") {
+    return systemdBackend({
+      systemctl: args => systemctlUser(args),
+      unit: SYSTEMD_UNIT_NAME,
+      usable: async () => (await detectLinuxDaemonMode()) === "systemd",
+      pidfileAlive: async () => {
+        const pid = await readPidfile(linuxPidfilePath())
+        return pid !== null && (await isPidAlive(pid)) ? pid : null
+      },
+    })
+  }
+  if (platform === "win32") {
+    return winBackend({
+      schtasks,
+      taskName: SCHTASKS_TASK_NAME,
+      taskMode: async () => (await detectWinDaemonMode()) === "schtasks",
+      startupInstalled: () => fs.access(winStartupScriptPath(homedir())).then(() => true, () => false),
+    })
+  }
+  return null
+}
+
+export async function runDaemonAutostart(args: readonly string[]): Promise<number> {
+  const backend = realBackend()
+  if (!backend) {
+    process.stderr.write(`agentproto daemon autostart: ${osPlatform()} is not supported.\n`)
+    return 2
+  }
+  return runAutostart(args, backend)
+}
+
+/** `daemon status --json`: always exit 0 once the document is printed; the state is in the document. */
+export async function runDaemonStatusJson(): Promise<number> {
+  const backend = realBackend()
+  const platform = osPlatform()
+  const doc: DaemonStatusDocument = await collectDaemonStatus({
+    platform,
+    config: async () => {
+      const cfg = await loadConfig()
+      return { port: cfg.daemon?.port ?? 18790, bind: cfg.daemon?.bind ?? "127.0.0.1" }
+    },
+    health: async () => {
+      const h = await fetchHealth()
+      return h ? { version: h.version, pid: h.pid } : null
+    },
+    probeService: async () =>
+      backend
+        ? backend.probe()
+        : { manager: "none", installed: false, managerPid: null, autostart: null },
+    runtimePid: () => readHomeRuntimePid(homedir()),
+    isAlive: pid => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch (err) {
+        return (err as NodeJS.ErrnoException).code === "EPERM"
+      }
+    },
+    stoppedByUser: () => hasStopMarker(agentprotoHome()),
+    uiAppId: () => controlCenterAppId(id => findInstalledAppDir(id) !== undefined),
+    cli: {
+      node: process.execPath,
+      entry: process.argv[1] ?? null,
+      version: typeof __CLI_VERSION__ === "string" ? __CLI_VERSION__ : "0.0.0-dev",
+    },
+  })
+  process.stdout.write(JSON.stringify(doc, null, 2) + "\n")
+  return 0
+}

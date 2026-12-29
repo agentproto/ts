@@ -557,7 +557,7 @@ export function readWinExecutionPolicy(): Promise<string | null> {
   })
 }
 
-function schtasks(args: string[]): Promise<LaunchctlResult> {
+export function schtasks(args: string[]): Promise<LaunchctlResult> {
   return new Promise(resolve => {
     const child = spawn("schtasks", args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
     let stdout = ""
@@ -1290,7 +1290,7 @@ async function taskkillTree(pid: number): Promise<number> {
 /** The `pid` field of the serve daemon's home runtime.json — `null` when
  *  missing/malformed/absent-pid. Keep the read bounded: one JSON parse,
  *  never a config load (this must work even when the daemon is wedged). */
-async function readHomeRuntimePid(home: string = homedir()): Promise<number | null> {
+export async function readHomeRuntimePid(home: string = homedir()): Promise<number | null> {
   try {
     const raw = await fs.readFile(
       join(home, ".agentproto", "runtime.json"),

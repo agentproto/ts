@@ -72,6 +72,8 @@ import {
 } from "@agentproto/runtime/config"
 
 import { discoverDaemon, httpGetJson, isPidAlive } from "./_daemon-helpers.js"
+import { clearStopMarker, writeCliJson, writeStopMarker } from "./daemon/contract.js"
+import { realBackend, runDaemonAutostart, runDaemonStatusJson } from "./daemon/contract-wiring.js"
 import { renderServiceTarget } from "../registry/install-source.js"
 import {
   extractPlistNodeBinary,
@@ -91,7 +93,10 @@ Usage:
   agentproto daemon restart               kill + relaunch the service (from another HOME: only stop this HOME's daemon)
   agentproto daemon stop                  stop the daemon (the registered service when this
                                           HOME owns it; otherwise only this HOME's daemon, by pid)
-  agentproto daemon status                installed? running? /health reachable?
+  agentproto daemon status [--json]       installed? running? /health reachable?
+                                          --json: one JSON document (state, version, pid, port,
+                                          service, autostart, interface address) for other programs
+  agentproto daemon autostart on|off      launch at logon or not; never starts or stops the daemon
                                           stop, restart and uninstall never act on the registered
                                           service from another HOME; within its HOME, a port
                                           mismatch still refuses unless --force-service is passed
@@ -127,6 +132,8 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
     return 2
   }
   const sub = args[0]
+  if (sub === "autostart") return runDaemonAutostart(args.slice(1))
+  if (sub === "status" && args.includes("--json")) return runDaemonStatusJson()
   const guarded = sub === "stop" || sub === "restart" || sub === "uninstall"
   const forceService = guarded && args.includes("--force-service")
   const rest = guarded ? args.slice(1).filter(a => a !== "--force-service") : args.slice(1)
@@ -159,15 +166,33 @@ export async function runDaemon(args: readonly string[]): Promise<number> {
   }
   const win = osPlatform() === "win32"
   const linux = osPlatform() === "linux"
+  // The stop-on-purpose marker: the Windows supervisor manages its own copy
+  // inside runWin*; here the other platforms. `stop` writes it, the verbs
+  // that launch the daemon clear it.
+  if (!win && sub === "stop") await writeStopMarker()
+  if (!win && (sub === "start" || sub === "restart" || (sub === "install" && !rest.includes("--dry-run")))) {
+    await clearStopMarker()
+  }
   switch (sub) {
-    case "install":
-      return win ? runWinInstall(rest) : linux ? runLinuxInstall(rest) : runInstall(rest)
+    case "install": {
+      const code = win ? await runWinInstall(rest) : linux ? await runLinuxInstall(rest) : await runInstall(rest)
+      if (code === 0 && !rest.includes("--dry-run")) await writeCliJson()
+      return code
+    }
     case "uninstall":
       return win ? runWinUninstall() : linux ? runLinuxUninstall() : runUninstall()
     case "start":
-      return win ? runWinStart() : linux ? runLinuxStart() : runStart()
+      // A disabled launchd job / scheduled task refuses to load: lift the
+      // logon setting for the call, then put it back.
+      return (realBackend()?.withEnabled(() =>
+        win ? runWinStart() : linux ? runLinuxStart() : runStart(),
+      )) ?? 2
     case "restart":
-      return win ? runWinRestart() : linux ? runLinuxRestart() : runRestartDetached()
+      return win
+        ? (realBackend()?.withEnabled(() => runWinRestart()) ?? runWinRestart())
+        : linux
+          ? runLinuxRestart()
+          : runRestartDetached()
     case "stop":
       return win ? runWinStop() : linux ? runLinuxStop() : runStop()
     case "status":
@@ -1813,6 +1838,12 @@ export async function runRestartLauncher(
   })
 }
 
+/** macOS: run the restart with the launchd job loadable even when autostart is off. */
+function withLaunchdAutostartLifted<T>(fn: () => Promise<T>): Promise<T> {
+  const backend = realBackend("darwin")
+  return backend ? backend.withEnabled(fn) : fn()
+}
+
 export interface RestartWorkerDeps {
   /** Injectable restart body; defaults to the real {@link runRestart}. */
   runRestart?: () => Promise<number>
@@ -1898,7 +1929,7 @@ export async function runRestartWorker(
     const captured = captureProcessOutput()
     let code: number
     try {
-      code = await (deps.runRestart ?? (() => runRestart()))()
+      code = await (deps.runRestart ?? (() => withLaunchdAutostartLifted(() => runRestart())))()
     } catch (err) {
       captured.stderr.push(
         `agentproto daemon restart: detached worker failed: ${
@@ -2559,7 +2590,7 @@ interface LaunchctlResult {
 /** Runner shape shared by `launchctl` and its test doubles. */
 type LaunchctlFn = (args: string[]) => Promise<LaunchctlResult>
 
-function launchctl(args: string[]): Promise<LaunchctlResult> {
+export function launchctl(args: string[]): Promise<LaunchctlResult> {
   return new Promise(resolve => {
     const child = spawn("launchctl", args, { stdio: ["ignore", "pipe", "pipe"] })
     let stdout = ""
