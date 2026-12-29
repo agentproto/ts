@@ -82,3 +82,18 @@ describe("durable delivery in the real gateway", { timeout: 60_000 }, () => {
     expect((seen.resumption as { state: string } | undefined)?.state).toBe("resumed")
   })
 })
+
+describe("throwaway dirs of a persist:false gateway", () => {
+  it("exist while the gateway lives and are gone after stop(); a neighbour dir survives", async () => {
+    const neighbour = await mkdtemp(join(tmpdir(), "agentproto-approvals-neighbour-"))
+    const own = gateway.approvals.homeDir
+    try {
+      expect(existsSync(own)).toBe(true)
+      await gateway.stop()
+      expect(existsSync(own)).toBe(false)
+      expect(existsSync(neighbour)).toBe(true)
+    } finally {
+      await rm(neighbour, { recursive: true, force: true })
+    }
+  })
+})
