@@ -29,8 +29,8 @@ task) — a human `approval:decided` on any of them then moves it on its own:
 approved → `in_progress`, denied → `cancelled` (`closedReason:"denied"`). The
 owner is never released while waiting, even across a restart.
 
-Field detail cut from the schema lives here; each schema field description ends
-with a pointer like `Details: tool_help {name:"task_update", topic:"artifacts"}`.
+Use `tool_help {name:"task_update", topic:"evidence"}` or
+`tool_help {name:"task_update", topic:"artifacts"}` for field details.
 
 ## hold
 
