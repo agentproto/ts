@@ -141,6 +141,20 @@ describe("computeHostHealth", () => {
       )
     const pressure = (availGb: number, swapPct: number) => mem(availGb * GB, swapPct)
 
+    it("a host with NO swap reaches CRIT on low RAM alone (swap 0 bytes is no cushion)", () => {
+      const h = computeHostHealth(
+        withReport({
+          memory: { ...HEALTHY.memory, availableBytes: 0.2 * GB },
+          swap: { totalBytes: 0, usedBytes: 0, freeBytes: 0, percent: 0 },
+        }),
+      )
+      expect(check(h, "memory-pressure").status).toBe("CRIT")
+      const ok = computeHostHealth(
+        withReport({ swap: { totalBytes: 0, usedBytes: 0, freeBytes: 0, percent: 0 } }),
+      )
+      expect(check(ok, "memory-pressure").status).toBe("OK")
+    })
+
     it("swap 91% with 59% RAM available is WARN, not CRIT (the 15:30 UTC false alarm)", () => {
       const h = pressure(59, 91)
       expect(check(h, "swap").status).toBe("WARN")

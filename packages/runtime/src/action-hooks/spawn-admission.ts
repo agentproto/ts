@@ -1,9 +1,10 @@
 /**
  * Parity layer of the `builtin:spawn-admission` policy.
  *
- * Today this produces `allow`, `reuse` and `deny` for the spawn decisions
- * that `spawnAgentSession` already makes. `defer` (capacity) is added later
- * behind an opt-in. The claim map in `session-spawn.ts` stays the atomic
+ * This produces `allow`, `reuse` and `deny` for the spawn decisions that
+ * `spawnAgentSession` already makes, and `defer` for host capacity (low free
+ * memory or the live-session cap), only when the opt-in memory guard
+ * (`host/memory-guard.ts`) is armed. The claim map in `session-spawn.ts` stays the atomic
  * guard; this function only evaluates the facts the caller already has and
  * reads no registry, clock or claim map.
  */
@@ -18,11 +19,39 @@ export type SpawnAdmissionCheck =
   | { stage: "worktree-policy"; reject?: { message: string } }
   | { stage: "worktree-collision-sync"; collisionSessionId?: string }
   | { stage: "worktree-collision-async"; collisionSessionId?: string; label: string; cwd: string }
+  | { stage: "capacity"; deferred?: SpawnDeferral }
 
-export interface SpawnAdmission { decision: AdmissionDecision; dedupeSource?: SpawnDedupeSource }
+/** The facts of a capacity deferral, handed back to the caller verbatim. */
+export interface SpawnDeferral {
+  code: "capacity_low_memory" | "capacity_live_sessions"
+  message: string
+  retryAfterMs: number
+  details: Record<string, unknown>
+}
+
+export interface SpawnAdmission {
+  decision: AdmissionDecision
+  dedupeSource?: SpawnDedupeSource
+  /** Set with a `defer` decision. */
+  deferral?: SpawnDeferral
+}
+
+let deferralSeq = 0
 
 export function evaluateSpawnAdmission(check: SpawnAdmissionCheck): SpawnAdmission {
   switch (check.stage) {
+    case "capacity": {
+      if (!check.deferred) return { decision: { outcome: "allow" } }
+      return {
+        decision: {
+          outcome: "defer",
+          queueEntryId: `capacity-${++deferralSeq}`,
+          retryAfterMs: check.deferred.retryAfterMs,
+          code: check.deferred.code,
+        },
+        deferral: check.deferred,
+      }
+    }
     case "claim": {
       if (!check.existing) return { decision: { outcome: "allow" } }
       if (check.existing.ok) {

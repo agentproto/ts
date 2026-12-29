@@ -10218,7 +10218,7 @@ export function createSessionsRegistry(opts?: {
       layerStewardOutcome(rt, input)
       return true
     },
-    reapIdle(id, idleMs = 0, endedReason: SessionEndReason = "idle-reaped") {
+    reapIdle(id, idleMs = 0, endedReason: SessionEndReason = "idle-reaped", reapOpts) {
       const rt = sessions.get(id)
       if (!rt) return false
       // Only a LIVE agent-cli row is reapable. A PTY/command/terminal/browser
@@ -10239,7 +10239,7 @@ export function createSessionsRegistry(opts?: {
       // `killedMidTurn` mirror below would remain honest if this were ever
       // relaxed.
       const midTurn = rt.desc.busy === true
-      if (sessionMustNotReap(rt.desc, opts, busyDescendants(id).get(id)?.length ?? 0)) return false
+      if (reapOpts?.allowWorking !== true && sessionMustNotReap(rt.desc, opts, busyDescendants(id).get(id)?.length ?? 0)) return false
       // Read `busy` before the flip so `killedMidTurn` stays honest.
       rt.desc.killedMidTurn = midTurn
       rt.desc.status = "killed"
@@ -10288,7 +10288,7 @@ export function createSessionsRegistry(opts?: {
       // one may carry a child — SIGTERM it best-effort, same as kill().
       sweeper.killChild(rt, "SIGTERM")
       schedulePersist()
-      const banner = isProviderBoxSession(rt.desc)
+      const banner = endedReason === "memory-guard-stopped" ? "── stopped by the memory guard (free memory critically low); history kept. Re-prompt to resume it in place. ──" : isProviderBoxSession(rt.desc)
         ? "── reaped after being idle past the sandbox threshold; its box was torn " +
           "down (paused instead when its work was not checkpointed). Re-prompt to " +
           "continue on the paused box, or a fresh one restored from the last checkpoint. ──"

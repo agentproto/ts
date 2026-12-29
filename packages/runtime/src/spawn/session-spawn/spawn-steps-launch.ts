@@ -35,6 +35,7 @@ import { memoryProjectionEnabled, memoryStoreAt as defaultMemoryStoreAt, resolve
 import { DEFAULT_MEMORY_DIGEST_MAX_CHARS, buildMemoryDigest, buildNativeMemoryProjection, decideMemoryInject, sessionAnchorTags, type NativeMemoryProjection } from "../../memory/digest.js"
 import { sessionMemoryScope } from "../../permissions/caller-scope.js"
 import { nativeToolsRefusal } from "../../tools/native-tools/enforce.js"
+import { admitSpawnCapacity } from "../capacity-gate.js"
 import { additionalReadPathsForAgentsMd, IMPLICIT_SPAWN_CLAIM_WINDOW_MS, claimsFor, gcSpawnClaims, deviceContractLine, spawnAdmissionOutcome } from "./spawn-helpers.js"
 import type { SpawnAgentSessionResult } from "../session-spawn.js"
 import type { SpawnContext } from "./spawn-context.js"
@@ -1365,7 +1366,13 @@ export async function claimSpawnIdempotency(ctx: SpawnContext): Promise<SpawnAge
     if (!result.ok && !registry.get(mintedSessionId)) void releaseSecretSession(mintedSessionId)
     return result
   }
-  ctx.finish = finish
+  // Opt-in host capacity gate: after validation and the claim above, so retries and dedupe hits are never deferred.
+  const capacity = admitSpawnCapacity(registry)
+  if (!capacity.ok) return finish(capacity.result)
+  ctx.finish = result => {
+    if (!result.ok) capacity.release()
+    return finish(result)
+  }
   // A sandbox spawn registers a `starting` row BEFORE booting the box, so a
   // slow (or wedged) boot is visible in `session_list` instead of looking
   // like the spawn never arrived. Cleared once `registry.spawnAgent` adopts

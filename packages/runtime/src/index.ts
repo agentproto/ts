@@ -201,7 +201,7 @@ import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
-import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"
+import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"; import { startMemoryGuard } from "./host/memory-guard-wiring.js"
 import { resolveMessagingDefaults } from "./config/messaging-defaults.js"
 import { valueScanRedactor } from "@agentproto/processor"
 import { resolveHumanGate, resolveModernEra, resolveNoCallerIdentity, resolveSkillsExtension, resolveEventsExtension, resolveEventsStream, resolveHumanGateSurfaces, resolveTaskSettings } from "./mcp/config.js"
@@ -4170,7 +4170,7 @@ export async function createGateway(
 
   // Supervisor crash-notification: opt-in per child (`notifyParentOnCrash`), a `[child-crashed]` notice into
   // the live parent that never interrupts a busy one. Full contract: supervisor-notify.ts.
-  wireSupervisorNotify({ registry: sessions, sessionEvents })
+  wireSupervisorNotify({ registry: sessions, sessionEvents }); const stopMemoryGuard = startMemoryGuard({ registry: sessions }) // opt-in, off unless AGENTPROTO_MEMORY_GUARD_* (host/memory-guard.ts)
   wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id), isOwner: (channel, actorId) => approvalsEngine.isOwnerDecision(channel, actorId), revive: { sessions, resolveAgentAdapter: opts.resolveAgentAdapter, get daemonMcpUrl() { return daemonMcpUrl } }, resumption: { engine: approvalsEngine } })
   wireRefusalFeedback({ sessionEvents, approvals: approvalsEngine, sessions }) // a refusal that says why becomes a memory proposal (`memory.captureRefusals`)
   // Follow-up ledger (followups/): durable commitments and waits owned by an
@@ -6829,7 +6829,7 @@ export async function createGateway(
       if (retentionBootTimer) clearTimeout(retentionBootTimer)
       if (retentionTimer) clearInterval(retentionTimer)
       // Stop the crash-detect sweep before sessions shut down (crash-detect PR-1).
-      if (crashDetectTimer) clearInterval(crashDetectTimer)
+      if (crashDetectTimer) clearInterval(crashDetectTimer); stopMemoryGuard()
       // Stop the turn-liveness watchdog sweep before sessions shut down
       // (turn-liveness-watchdog chantier).
       if (turnStallTimer) clearInterval(turnStallTimer)

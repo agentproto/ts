@@ -888,7 +888,7 @@ export type SpawnAgentSessionResult =
         | "model_wallet_ineligible"
         | "model_adapter_incompatible"
         | "gateway_base_url_unsupported"
-        | "agent_spawn_failed"
+        | "agent_spawn_failed" | "capacity_deferred"
         | "sandbox_provider_not_found"
         | "sandbox_boot_failed"
         | "sandbox_boot_cancelled"

@@ -313,7 +313,7 @@ import {
   httpHarnessOf,
   invalidSpawnHttpField,
   parseSkillsField,
-  spawnFailureStatus,
+  spawnFailureStatus, spawnFailureHeaders,
   withHttpCaller,
 } from "./http-spawn-args.js"
 
@@ -5802,7 +5802,7 @@ async function handleSessions(
   ledgerPathOverride?: string,
 ): Promise<boolean> {
   const json = (status: number, body: unknown): void => {
-    res.writeHead(status, { "content-type": "application/json" })
+    res.writeHead(status, { "content-type": "application/json", ...spawnFailureHeaders(status, body) })
     res.end(JSON.stringify(body))
   }
 

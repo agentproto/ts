@@ -532,6 +532,8 @@ export function spawnFailureStatus(code: string): number {
   ) {
     return 409
   }
+  // Host memory/capacity guard: not a failure of the request, retry later (details.retryAfterMs).
+  if (code === "capacity_deferred") return 503
   if (code === "delegation_denied") return 403
   // The box booted but cannot do what the spawn needs from where it sits: not
   // a caller mistake, and a different placement may work.
@@ -1063,4 +1065,11 @@ function parseNotifyUrlField(raw: unknown): string | undefined {
 function parseNotifySecretField(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length === 0) return undefined
   return decodeWhsecSecret(raw) !== null ? raw : undefined
+}
+
+/** Extra response headers for a spawn failure body: `Retry-After` (whole seconds) for a capacity deferral. */
+export function spawnFailureHeaders(status: number, body: unknown): Record<string, string> {
+  const ms = (body as { error?: unknown; retryAfterMs?: unknown } | null)
+  if (status !== 503 || ms?.error !== "capacity_deferred" || typeof ms.retryAfterMs !== "number") return {}
+  return { "retry-after": String(Math.max(1, Math.ceil(ms.retryAfterMs / 1000))) }
 }

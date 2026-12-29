@@ -296,7 +296,9 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
 
   if (total > 0 && report.swap) {
     const availPct = (report.memory.availableBytes / total) * 100
-    const swapPct = report.swap.percent
+    // A host with no swap has no cushion at all: the swap leg of the rule is met (the shim's rule agrees),
+    // otherwise memory-pressure could never reach CRIT there.
+    const swapPct = report.swap.totalBytes > 0 ? report.swap.percent : 100
     const exhausted = swapPct >= th.critSwapPercent && availPct <= th.critMemAvailablePercent
     checks.push({
       id: "memory-pressure",

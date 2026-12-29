@@ -1230,7 +1230,7 @@ export function registerAgentTools(
       // callers can branch on them as HTTP callers do (`spawnFailureStatus`).
       const text =
         result.code === "orchestrator_max_depth_exceeded" ||
-        result.code === "orchestrator_child_quota_exceeded" ||
+        result.code === "orchestrator_child_quota_exceeded" || result.code === "capacity_deferred" ||
         result.code === "role_spawn_denied" ||
         result.code === "cloud_spawn_refused" ||
         result.code === "resume_conversation_unavailable" || result.code === "resume_cwd_missing" ||

@@ -26,6 +26,10 @@ export const SESSION_END_REASONS = [
   // idle reaper; like `idle-reaped` it leaves the row lazy-resumable and is
   // excluded from eager resume-on-boot (which gates on `daemon-restart`).
   "guard-reaped",
+  // The in-daemon memory guard stopped a WORKING child because free memory
+  // reached the critical stage (`host/memory-guard.ts`). Opt-in; the row stays
+  // lazy-resumable with its history, and the supervisor is told why.
+  "memory-guard-stopped",
   "crashed",
   // Operator-issued kill (HTTP /sessions/:id/kill, agent_kill MCP tool).
   // `operator-stopped` is also the default when the operator's kill omitted
@@ -167,4 +171,6 @@ export const DELIBERATE_END_REASONS: ReadonlySet<string> = new Set([
   "restarted",
   // The host guard's periodic reap (`POST /sessions/:id/reap`).
   "guard-reaped",
+  // Stopped by the memory guard: only an explicit prompt may resume it.
+  "memory-guard-stopped",
 ])
