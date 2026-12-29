@@ -402,7 +402,10 @@ describe("e2bSandboxProvider.connect", () => {
     const booted = await e2bSandboxProvider.connectForExec!("sbx_abc", spec, { env: {} })
     expect(sandboxConnectMock).toHaveBeenCalledWith(
       "sbx_abc",
-      expect.objectContaining({ apiKey: process.env.E2B_API_KEY }),
+      expect.objectContaining({
+        apiKey: process.env.E2B_API_KEY,
+        timeoutMs: 45 * 60_000,
+      }),
     )
     expect(sandbox.commands.run).not.toHaveBeenCalled()
     expect(sandbox.kill).not.toHaveBeenCalled()
@@ -468,6 +471,49 @@ describe("e2bSandboxProvider.connect", () => {
     const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
     expect(booted.token).toBe("stored-token")
     expect(sandbox.commands.run).not.toHaveBeenCalled()
+  })
+
+  it("reattach leaves a daemon without a stored token running with a warning", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => {
+          throw Object.assign(new Error("not found"), { name: "FileNotFoundError" })
+        }),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockResolvedValue({ ok: true })
+    const log = vi.fn()
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, {
+      env: {},
+      reattach: true,
+      log,
+    })
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+    expect(booted.token).toBeUndefined()
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("leaving it running"))
+  })
+
+  it("a transient 502 on the auth-gate probe does not kill a healthy daemon", async () => {
+    const sandbox = fakeSandbox({
+      files: {
+        read: vi.fn(async () => "stored-token"),
+        write: vi.fn(async () => ({})),
+      },
+    })
+    sandboxConnectMock.mockResolvedValue(sandbox)
+    fetchMock.mockImplementation(async (url: unknown) => {
+      if (String(url).endsWith("/sessions")) return { ok: false, status: 502 }
+      return { ok: true }
+    })
+    const { e2bSandboxProvider } = await import("../provider.js")
+    const booted = await e2bSandboxProvider.connect!("sbx_abc", spec, { env: {} })
+    expect(sandbox.commands.run).not.toHaveBeenCalled()
+    expect(sandbox.kill).not.toHaveBeenCalled()
+    expect(booted.token).toBe("stored-token")
   })
 
   it("refuses a stored token the running daemon rejects instead of killing it", async () => {

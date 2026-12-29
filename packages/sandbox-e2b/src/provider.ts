@@ -795,7 +795,7 @@ async function writeDaemonAuthToken(
   env: Record<string, string>,
 ): Promise<void> {
   const result = await sandbox.commands.run(
-    `umask 077; node -e 'const fs=require("fs"),path=require("path");const p=process.env.AGENTPROTO_DAEMON_CONFIG;let j={};try{j=JSON.parse(fs.readFileSync(p,"utf8"))}catch{};j.daemon=Object.assign({},j.daemon,{authToken:process.env.AGENTPROTO_DAEMON_AUTH_TOKEN});fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});fs.writeFileSync(p,JSON.stringify(j,null,2),{mode:0o600});fs.writeFileSync(process.env.AGENTPROTO_DAEMON_TOKEN_FILE,process.env.AGENTPROTO_DAEMON_AUTH_TOKEN,{mode:0o600})'`,
+    `umask 077; node -e 'const fs=require("fs"),path=require("path");const p=process.env.AGENTPROTO_DAEMON_CONFIG;let j={};if(fs.existsSync(p)){let raw="";try{raw=fs.readFileSync(p,"utf8")}catch(e){console.error("config unreadable: "+e.message);process.exit(3)}if(raw.trim()!==""){try{j=JSON.parse(raw)}catch(e){console.error("config invalid JSON: "+e.message);process.exit(3)}}};j.daemon=Object.assign({},j.daemon,{authToken:process.env.AGENTPROTO_DAEMON_AUTH_TOKEN});fs.mkdirSync(path.dirname(p),{recursive:true,mode:0o700});fs.writeFileSync(p,JSON.stringify(j,null,2),{mode:0o600});fs.chmodSync(p,0o600);fs.writeFileSync(process.env.AGENTPROTO_DAEMON_TOKEN_FILE,process.env.AGENTPROTO_DAEMON_AUTH_TOKEN,{mode:0o600});fs.chmodSync(process.env.AGENTPROTO_DAEMON_TOKEN_FILE,0o600)'`,
     {
       envs: {
         ...env,
@@ -822,7 +822,8 @@ async function verifyDaemonAuth(
     })
     await noAuth.body?.cancel?.().catch(() => undefined)
     if (typeof noAuth.status !== "number") return "unknown"
-    if (noAuth.status !== 401) return "ungated"
+    if (noAuth.status >= 200 && noAuth.status < 300) return "ungated"
+    if (noAuth.status !== 401) return "unknown"
     const authed = await fetch(`https://${host}/sessions`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
@@ -844,7 +845,8 @@ async function ensureDaemonHealthy(
   config: E2bSandboxConfig,
   env: Record<string, string>,
   updateCli: boolean,
-): Promise<string> {
+  behavior: { reattach?: boolean; log?: (line: string) => void } = {},
+): Promise<string | undefined> {
   const healthUrl = `https://${host}/health`
   const healthProbeTimeoutMs = config.healthProbeTimeoutMs ?? HEALTH_PROBE_TIMEOUT_MS
   const daemonReadyTimeoutMs = config.daemonReadyTimeoutMs ?? DAEMON_READY_TIMEOUT_MS
@@ -869,14 +871,24 @@ async function ensureDaemonHealthy(
         throw new Error("@agentproto/sandbox-e2b: the stored daemon auth token does not match the running daemon; daemon left untouched")
       }
       if (gate === "ungated") {
-        await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
-        alreadyUp = false
+        if (behavior.reattach) {
+          behavior.log?.("@agentproto/sandbox-e2b: reattach found an ungated daemon; leaving it running so its sessions survive")
+          token = read.token
+        } else {
+          await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
+          alreadyUp = false
+        }
       } else {
         token = read.token
       }
     } else {
       // Missing token file: a template-autostarted or pre-auth daemon is not
-      // gated, so replace it with an auth-gated one.
+      // gated, so replace it with an auth-gated one unless this is a reattach
+      // (killing it would cut the sessions still running inside).
+      if (behavior.reattach) {
+        behavior.log?.("@agentproto/sandbox-e2b: reattach found a daemon without a stored auth token; leaving it running so its sessions survive")
+        return undefined
+      }
       await sandbox.commands.run(`pkill -f '[a]gentproto serve' || true`, { envs: env })
       alreadyUp = false
     }
@@ -1362,6 +1374,7 @@ export const e2bSandboxProvider: SandboxProvider = {
           config,
           env,
           resolveUpdateCli(config, template),
+          { ...(opts.log ? { log: opts.log } : {}) },
         )
         return toBootedSandbox(
           sandbox,
@@ -1474,6 +1487,10 @@ export const e2bSandboxProvider: SandboxProvider = {
         config,
         env,
         resolveUpdateCli(config, template),
+        {
+          ...(opts.reattach ? { reattach: true } : {}),
+          ...(opts.log ? { log: opts.log } : {}),
+        },
       )
       return finishConnect(sandbox, host, opts, spec, arm.lifetimeMs, daemonToken)
     } catch (err) {
@@ -1491,15 +1508,18 @@ export const e2bSandboxProvider: SandboxProvider = {
     void opts
     const config = readE2bConfig(spec)
     const port = config.port ?? DEFAULT_PORT
+    const lifetimeMs = config.connectTimeoutMs ?? config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS
     let sandbox
     try {
-      sandbox = await Sandbox.connect(sandboxId, { apiKey: process.env.E2B_API_KEY })
+      sandbox = await Sandbox.connect(sandboxId, {
+        apiKey: process.env.E2B_API_KEY,
+        timeoutMs: lifetimeMs,
+      })
     } catch (err) {
       if (err instanceof SandboxNotFoundError) throw new SandboxBoxGoneError(sandboxId, err)
       throw err
     }
     const host = sandbox.getHost(port)
-    const lifetimeMs = config.connectTimeoutMs ?? config.timeoutMs ?? DEFAULT_SANDBOX_TIMEOUT_MS
     const base = toBootedSandbox(sandbox, host, undefined, spec.extraPorts, lifetimeMs)
     return { ...base, stop: async () => {} }
   },
@@ -1649,7 +1669,7 @@ function finishConnect(
   opts: SandboxBootOpts,
   spec: SandboxSpec,
   lifetimeMs: number,
-  daemonToken: string,
+  daemonToken: string | undefined,
 ): BootedSandbox {
   // `opts.expose === "private"` (only ever set by `attachSandbox`, see
   // @agentproto/runtime) surfaces e2b's own "restricted public traffic"

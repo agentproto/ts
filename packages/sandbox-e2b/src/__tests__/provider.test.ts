@@ -296,6 +296,8 @@ describe("e2bSandboxProvider.boot", () => {
       expect(tokenCall?.[1]?.envs?.AGENTPROTO_DAEMON_TOKEN_FILE).toBe(
         "/home/user/.agentproto/daemon-auth-token",
       )
+      expect(tokenCall?.[0]).toContain("chmodSync(p,0o600)")
+      expect(tokenCall?.[0]).toContain("process.exit(3)")
       const serveCall = calls.find(c => c[0].includes("agentproto serve"))
       expect(serveCall?.[0]).not.toContain("--auth-token")
       expect(String(serveCall?.[0])).not.toContain(booted.token)

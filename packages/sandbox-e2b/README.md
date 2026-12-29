@@ -155,8 +155,12 @@ workspace; the token is never in argv) and returned as `BootedSandbox.token`.
 An already-running daemon is checked: a token read error or a mismatched token
 leaves it untouched and fails clearly; a missing token or an open auth gate
 replaces it with a gated one. `connectForExec` (one-shot `sandbox exec`) opens
-the box without probing or restarting the daemon, and its `stop()` never tears
-the box down.
+the box with the full connect timeout (`timeoutMs`), without probing or
+restarting the daemon, and its `stop()` never tears the box down. During the
+boot-time reattach pass (`reattach: true`) a missing token or an open auth gate
+leaves the running daemon untouched with a warning so its sessions survive.
+The auth gate is only considered open on a 2xx response (a 5xx or missing
+response is unknown and kills nothing).
 
 ## Paused retention
 
