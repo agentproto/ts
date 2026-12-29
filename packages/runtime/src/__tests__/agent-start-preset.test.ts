@@ -31,6 +31,7 @@ function parseToolJson(result: unknown): any {
 
 async function setup(
   startSession: (...args: any[]) => Promise<AgentSessionLike>,
+  opts: { listAgentAdapters?: () => Promise<Array<{ slug: string }>> } = {},
 ) {
   const registry = createSessionsRegistry({ persist: false })
   const resolveAgentAdapter: AgentAdapterResolver = async () => ({
@@ -39,7 +40,11 @@ async function setup(
   })
 
   const server = new McpServer({ name: "agent-start-preset-server", version: "0.0.0" })
-  registerAgentTools(server, { registry, resolveAgentAdapter })
+  registerAgentTools(server, {
+    registry,
+    resolveAgentAdapter,
+    ...(opts.listAgentAdapters ? { listAgentAdapters: opts.listAgentAdapters as never } : {}),
+  })
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
@@ -155,6 +160,27 @@ describe("agent_start — presetId resolution", () => {
     })) as { isError?: boolean; content?: Array<{ type: string; text?: string }> }
     expect(res.isError).toBe(true)
     expect(res.content?.[0]?.text).toContain("harness is required")
+    expect(startSession).not.toHaveBeenCalled()
+  })
+
+  it("names the installed harnesses when the missing harness leaves the caller guessing", async () => {
+    await saveUserPreset({ id: "axes-only", label: "Axes only", effort: "low" })
+    const startSession = fakeStartSession()
+    const listAgentAdapters = vi.fn(async () => [
+      { slug: "hermes" },
+      { slug: "claude-code" },
+    ])
+    const { client } = await setup(startSession, { listAgentAdapters })
+
+    const res = (await client.callTool({
+      name: "agent_start",
+      arguments: { presetId: "axes-only", cwd: "/tmp" },
+    })) as { isError?: boolean; content?: Array<{ type: string; text?: string }> }
+    expect(res.isError).toBe(true)
+    const text = res.content?.[0]?.text ?? ""
+    expect(text).toContain("harness is required")
+    expect(text).toContain("claude-code")
+    expect(text).toContain("hermes")
     expect(startSession).not.toHaveBeenCalled()
   })
 })

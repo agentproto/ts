@@ -158,3 +158,19 @@ export function gatewayAsHarnessHint(slug: string): string | undefined {
     `route: {gateway: '${slug}'}.`
   )
 }
+
+/**
+ * `agent_start` with no `harness`/`adapter`/`presetId`: name the installed
+ * harnesses so the caller can pick one without a separate `adapter_list`.
+ * Omitted lister (or an empty/failed listing) keeps the plain refusal.
+ */
+export async function missingHarnessMessage(
+  listAgentAdapters?: () => Promise<Array<{ slug: string }>>,
+): Promise<string> {
+  const installed = await listAgentAdapters?.().catch(() => undefined)
+  const hint =
+    installed && installed.length > 0
+      ? ` Installed harnesses: ${installed.map(a => a.slug).sort().join(", ")}.`
+      : ""
+  return `agent_start: harness is required unless the selected preset provides one.${hint}`
+}

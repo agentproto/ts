@@ -43,7 +43,7 @@ import type {
 import { adapterHintFields } from "./http/http-adapter-types.js"
 import { agentStartInputShape, mcpBool } from "./spawn/agent-start-schema.js"
 import { ROLE_ALIAS_DEPRECATION } from "./agent-ref.js"
-import { removedHarnessMessage } from "./harness-slug-hint.js"
+import { missingHarnessMessage, removedHarnessMessage } from "./harness-slug-hint.js"
 import { adapterDeprecation, conflictingHarnessAlias, patchListResult, resolveHarnessAlias } from "./harness-alias.js"
 import { HARNESS_CAPABILITIES_DESCRIPTION, handleHarnessCapabilities, harnessCapabilitiesShape } from "./tools/harness-capabilities.js"
 import { CLOUD_ADAPTER_PLACEHOLDER } from "@agentproto/cloud-agent"
@@ -841,10 +841,7 @@ export function registerAgentTools(
       // foreign harness is still refused there, by name
       // (`cloud_spawn_refused`, naming the vendor's allowed harnesses).
       if (!adapter && !input.cloud) {
-        return {
-          content: [{ type: "text", text: "agent_start: harness is required unless the selected preset provides one." }],
-          isError: true,
-        }
+        return { content: [{ type: "text", text: await missingHarnessMessage(listAgentAdapters) }], isError: true }
       }
       const { presetId: _presetId, posture: rawPosture, succeeds: rawSucceeds, full: _full, fields: _fields, parent: declaredParent, labelAddressing: spawnLabelAddressing, exclusiveLabel, ...spawnInput } = input
       // Declared parent (`agent_start.parent`): for a caller the daemon cannot
