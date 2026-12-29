@@ -222,6 +222,8 @@ describe("renderWinDaemonScript", () => {
         HOME: "ignored",
         "BAD-KEY": "x",
         MULTILINE: "a\nb",
+        QUOTED: 'say "hi"',
+        PERCENT: "%USERPROFILE%",
       },
     )
     const lines = body.split("\n")
@@ -230,6 +232,19 @@ describe("renderWinDaemonScript", () => {
     expect(body).not.toContain("HOME=")
     expect(body).not.toContain("BAD-KEY")
     expect(body).not.toContain("MULTILINE")
+    expect(body).not.toContain("QUOTED")
+    expect(body).not.toContain("PERCENT")
+  })
+})
+
+describe("winTaskDefinitionUsesSupervisor", () => {
+  it("matches the hidden WScript action, not a profile path containing wscript", () => {
+    expect(winTaskDefinitionUsesSupervisor(
+      '<Task><Command>wscript.exe</Command><Arguments>//B //Nologo "agentproto-daemon.vbs"</Arguments></Task>',
+    )).toBe(true)
+    expect(winTaskDefinitionUsesSupervisor(
+      '<Task><Actions><Exec><Command>C:\\Users\\wscriptuser\\.agentproto\\agentproto-daemon.cmd</Command></Exec></Actions></Task>',
+    )).toBe(false)
   })
 })
 

@@ -62,9 +62,11 @@ Logs (stdout + stderr) go to `~/.agentproto/daemon.log`.
   (`WshShell.Run(..., 0, True)`), so neither cmd, node nor console
   children open a visible console window. The `.cmd` captures the same
   `node cli.mjs serve …` argv snapshot the macOS plist does, the same
-  captured PATH, and `daemon.env` variables, and merges stdout+stderr
-  into `~/.agentproto/daemon.log` (rotated in place by `serve`, bounded
-  to 20 MiB × 4 files). `install` then starts the task once.
+  captured PATH, and `daemon.env` variables (values containing `"` or
+  `%` are omitted on Windows because cmd cannot preserve them literally
+  in a `set` line), and merges stdout+stderr into
+  `~/.agentproto/daemon.log` (rotated in place by `serve`, bounded to
+  20 MiB × 4 files). `install` then starts the task once.
 
   The supervisor is **crash-only** like launchd's `SuccessfulExit=false`
   and systemd's `Restart=on-failure`: a clean exit 0 stays settled,

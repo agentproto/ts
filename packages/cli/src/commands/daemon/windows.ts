@@ -343,10 +343,12 @@ async function clearWinStopMarker(home: string): Promise<void> {
 }
 
 /** True when a Task Scheduler XML definition runs the hidden WScript
- *  supervisor rather than a visible `.cmd` / old launcher. */
+ *  supervisor rather than a visible `.cmd` / old launcher. Match `wscript.exe`
+ *  (not a bare `wscript` substring, which a user profile path can contain)
+ *  or the generated supervisor filename. */
 export function winTaskDefinitionUsesSupervisor(xml: string): boolean {
   const text = xml.replace(/\u0000/g, "").toLowerCase()
-  return text.includes("wscript") || text.includes("agentproto-daemon.vbs")
+  return text.includes("wscript.exe") || text.includes("agentproto-daemon.vbs")
 }
 
 async function findWinStartupScript(home: string, appData?: string): Promise<string | undefined> {
@@ -463,7 +465,9 @@ export function renderWinDaemonScript(
   path?: string,
   /** Extra `daemon.env` variables (same filtering as the plist/unit: PATH and
    *  HOME are always inherited, keys must be valid env names, values are
-   *  single-line). */
+   *  single-line). Windows-only: values containing `"` or `%` are also dropped
+   *  because cmd `set "K=V"` cannot preserve them literally (embedded quotes
+   *  are not un-doubled, and `%VAR%` is expanded at runtime). */
   env?: Record<string, string>,
 ): string {
   const q = (a: string): string =>
@@ -476,8 +480,8 @@ export function renderWinDaemonScript(
     .filter(([key, value]) =>
       key !== "PATH" && key !== "HOME" &&
       /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) &&
-      typeof value === "string" && !/[\r\n]/.test(value))
-    .map(([key, value]) => `set "${key}=${value.replace(/"/g, '""')}"\n`)
+      typeof value === "string" && !/[\r\n"%]/.test(value))
+    .map(([key, value]) => `set "${key}=${value}"\n`)
     .join("")
   return `@echo off\nchcp 65001 > nul\n${cdLine}\n${pathLine}${envLines}${argv.map(q).join(" ")} >> "${logPath}" 2>&1\n`
 }
