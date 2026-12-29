@@ -193,7 +193,7 @@ export function ensureSpawnHelperExecutable(
 
 /** Rewrite node-pty's opaque spawn failure into a one-step-diagnosable
  *  message. A bare `posix_spawnp failed.` names neither errno nor cause; when
- *  the prebuilt spawn-helper is the culprit (present but non-executable) we
+ *  the prebuilt spawn-helper is the culprit (missing or non-executable) we
  *  name the exact path + fix, and we always attach the command + cwd. */
 export function describeSpawnFailure(
   raw: unknown,
@@ -202,13 +202,17 @@ export function describeSpawnFailure(
   const rawMessage = raw instanceof Error ? raw.message : String(raw)
   let hint = ""
   if (/posix_spawn/i.test(rawMessage) && ctx.nodePtyDir) {
-    for (const helper of spawnHelperCandidates(ctx.nodePtyDir)) {
+    const candidates = spawnHelperCandidates(ctx.nodePtyDir)
+    for (const helper of candidates) {
       if (existsSync(helper) && !isExecutable(helper)) {
         hint =
           ` — node-pty's spawn-helper at ${helper} is not executable; ` +
           `run \`chmod +x "${helper}"\` (pnpm can drop the exec bit on prebuilt binaries)`
         break
       }
+    }
+    if (!hint && !candidates.some(helper => existsSync(helper))) {
+      hint = ` — node-pty's spawn-helper is missing (expected at ${candidates.join(" or ")})`
     }
   }
   const where = ctx.cwd ? ` (cwd ${ctx.cwd})` : ""
@@ -227,22 +231,37 @@ function resolveNodePtyDir(): string | null {
   }
 }
 
+export type NodePtyLoadFailure = { state: "not_installed" | "broken"; error: string }
+export type NodePtyStatus = { state: "ok" } | NodePtyLoadFailure
+export type NodePtyLoadResult = { state: "ok"; factory: PtyFactory } | NodePtyLoadFailure
+
+export function describeNodePtyLoadFailure(failure: NodePtyLoadFailure): string {
+  return failure.state === "not_installed"
+    ? "node-pty not installed"
+    : `node-pty failed to load: ${failure.error}`
+}
+
 export async function loadNodePtyFactory(
   log: (message: string) => void = message => console.warn(message),
-): Promise<PtyFactory | null> {
+  importNodePty: () => Promise<unknown> = () => import("node-pty"),
+): Promise<NodePtyLoadResult> {
   try {
-    const nodePtyMod = await import("node-pty")
+    const nodePtyMod = await importNodePty() as Partial<typeof import("node-pty")> & {
+      default?: Partial<typeof import("node-pty")>
+    }
     // node-pty is CJS — `import()` wraps the module under `.default` in ESM.
-    const nodePty = (nodePtyMod as any).default ?? nodePtyMod
-    if (typeof nodePty.spawn !== "function") return null
+    const spawn = (nodePtyMod?.default ?? nodePtyMod)?.spawn
+    if (typeof spawn !== "function") {
+      throw new Error("node-pty does not export a callable spawn function")
+    }
     const nodePtyDir = resolveNodePtyDir()
     // Restore the exec bit up front, once, so the very first PTY spawn doesn't
     // hit the opaque `posix_spawnp failed.` a stripped helper would cause.
     if (nodePtyDir) ensureSpawnHelperExecutable(nodePtyDir, log)
-    return (opts) => {
+    const factory: PtyFactory = opts => {
       let pty
       try {
-        pty = nodePty.spawn(opts.command, opts.args, {
+        pty = spawn(opts.command, opts.args, {
           name: "xterm-256color",
           cols: opts.cols,
           rows: opts.rows,
@@ -262,7 +281,16 @@ export async function loadNodePtyFactory(
       }
       return wrapNodePtyProcess(pty, { log })
     }
-  } catch {
-    return null
+    return { state: "ok", factory }
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err)
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    // A missing binding or transitive dependency is a broken installation.
+    const state = (code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND") &&
+      /^Cannot find (?:package|module) ['"]node-pty['"]/.test(error)
+      ? "not_installed"
+      : "broken"
+    log(`[pty-factory] node-pty ${state === "not_installed" ? "not installed" : "failed to load"}: ${error}`)
+    return { state, error }
   }
 }

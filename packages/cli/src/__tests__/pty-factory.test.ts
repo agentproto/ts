@@ -26,6 +26,7 @@ import { dirname, join } from "node:path"
 import {
   describeSpawnFailure,
   ensureSpawnHelperExecutable,
+  loadNodePtyFactory,
   spawnHelperCandidates,
   wrapNodePtyProcess,
   type NodePtyProcess,
@@ -145,6 +146,17 @@ describe("describeSpawnFailure", () => {
         nodePtyDir: dir,
       })
       expect(msg).not.toContain("chmod +x")
+    })
+  })
+
+  it("names the expected paths when the spawn-helper is missing", () => {
+    withFixture(dir => {
+      const msg = describeSpawnFailure(new Error("posix_spawnp failed."), {
+        command: "/bin/cat",
+        nodePtyDir: dir,
+      })
+      expect(msg).toContain("spawn-helper is missing")
+      for (const helper of spawnHelperCandidates(dir)) expect(msg).toContain(helper)
     })
   })
 
@@ -276,5 +288,25 @@ describe("wrapNodePtyProcess", () => {
       expect(exits).toEqual([{ exitCode: 0, signal: 0 }])
       expect(logs).toEqual([])
     }
+  })
+})
+
+describe("loadNodePtyFactory", () => {
+  it.each([
+    ["ERR_DLOPEN_FAILED", "incompatible architecture", "broken"],
+    ["ERR_MODULE_NOT_FOUND", "Cannot find package 'node-pty' imported from /cli.js", "not_installed"],
+    ["MODULE_NOT_FOUND", "Cannot find module '../build/Release/pty.node'", "broken"],
+  ])("logs and classifies %s: %s", async (code, message, state) => {
+    const logs: string[] = []
+    const result = await loadNodePtyFactory(log => logs.push(log), async () => {
+      throw Object.assign(new Error(message), { code })
+    })
+    expect(result).toEqual({ state, error: message })
+    expect(logs.join("\n")).toContain(message)
+  })
+
+  it("reports a module without a callable spawn export as broken", async () => {
+    const result = await loadNodePtyFactory(() => {}, async () => ({}))
+    expect(result).toEqual({ state: "broken", error: "node-pty does not export a callable spawn function" })
   })
 })

@@ -44,7 +44,7 @@
   },
   "packages/cli": {
     "asUnknownAs": 12,
-    "explicitAny": 4
+    "explicitAny": 3
   },
   "packages/collect-cli": {
     "asUnknownAs": 1

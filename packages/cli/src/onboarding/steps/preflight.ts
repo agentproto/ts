@@ -3,6 +3,7 @@
  * freshness, and a usable `~/.agentproto`.
  */
 
+import { describeNodePtyLoadFailure, type NodePtyStatus } from "../../util/pty-factory.js"
 import { constants } from "node:fs"
 import { join } from "node:path"
 import { compareVersions } from "@agentproto/runtime/release-check"
@@ -111,14 +112,18 @@ function checkCliSource(ctx: StepContext): StepCheck | null {
  * so this is informational (`warn`), never a failure.
  */
 async function checkTerminalSessions(ctx: StepContext): Promise<StepCheck> {
-  const available = await ctx.sources.ptyAvailable().catch(() => false)
+  const status = await ctx.sources.ptyStatus().catch((err: unknown): NodePtyStatus => ({
+    state: "broken",
+    error: err instanceof Error ? err.message : String(err),
+  }))
+  const available = status.state === "ok"
   return available
     ? { id: "preflight.terminal", title: "Terminal sessions", status: "ok", detail: "available (node-pty)", data: { available } }
     : {
         id: "preflight.terminal",
         title: "Terminal sessions",
         status: "warn",
-        detail: "unavailable (node-pty not built) - agent sessions are unaffected",
+        detail: `unavailable (${describeNodePtyLoadFailure(status)}) - agent sessions are unaffected`,
         fix: "only if you need PTY terminals: npm i -g --allow-scripts=node-pty @agentproto/cli",
         data: { available },
       }

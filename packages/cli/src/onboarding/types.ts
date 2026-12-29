@@ -16,6 +16,7 @@ import type { AuthProfile } from "@agentproto/auth"
 import type { AgentCliHandle } from "@agentproto/harness"
 import type { AgentDetection, InstallState } from "../commands/install-mcp.js"
 import type { SkillFanOutTarget } from "../commands/install-skill.js"
+import type { NodePtyStatus } from "../util/pty-factory.js"
 import type { CliInstallSource } from "../registry/install-source.js"
 
 export type StepStatus = "ok" | "warn" | "missing" | "broken" | "skipped"
@@ -276,7 +277,7 @@ export interface StepSources {
   /** Whether `node-pty` (an optional native dependency) loads here. Without
    *  it PTY-backed terminal sessions are disabled; agent-cli/ACP sessions are
    *  unaffected. */
-  ptyAvailable(): Promise<boolean>
+  ptyStatus(): Promise<NodePtyStatus>
   /** Resolve a global `@agentproto/adapter-<slug>` package the way the
    *  daemon's manifest loader does — `createRequire(import.meta.url).resolve(
    *  '<pkg>/package.json')`. Pass `fromNode` to resolve as if from the global

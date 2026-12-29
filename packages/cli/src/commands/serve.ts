@@ -760,7 +760,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // When node-pty is missing, the factory is null and both paths
   // gracefully degrade — PTY routes return 501 / the tunnel rejects
   // pty:true spawns.
-  const spawnPty = await loadNodePtyFactory()
+  const ptyStatus = await loadNodePtyFactory()
+  const spawnPty = ptyStatus.state === "ok" ? ptyStatus.factory : null
 
   // ── browser adapter resolver + lister (powers MCP start_browser / browser_adapter_list) ──
   const { resolveBrowserAdapter, listBrowserAdapters } = defaultBrowserAdapterResolution()
@@ -1210,7 +1211,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
     url: gateway.url,
     bind: opts.bind,
     workspace: gateway.workspace,
-    ptyEnabled: spawnPty != null,
+    ptyStatus,
     allowedOrigins: opts.allowedOrigins,
     strictOrigins: opts.strictOrigins === true,
     connect: opts.connect,

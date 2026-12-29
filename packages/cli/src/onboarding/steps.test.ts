@@ -150,13 +150,16 @@ describe("preflight", () => {
     expect(c.data).toMatchObject({ source: "workspace", entry: "/code/agentproto/packages/cli/dist/cli.mjs" })
   })
 
-  it("node-pty missing reports terminal sessions unavailable as a warn, never a failure", async () => {
+  it.each([
+    ["not_installed", "Cannot find package 'node-pty'", "node-pty not installed"],
+    ["broken", "incompatible architecture", "node-pty failed to load: incompatible architecture"],
+  ] as const)("reports node-pty %s as a warning", async (state, error, detail) => {
     const checks = await preflightStep.detect(
-      createFakeContext({ sources: { ptyAvailable: async () => false } }),
+      createFakeContext({ sources: { ptyStatus: async () => ({ state, error }) } }),
     )
     const c = byId(checks, "preflight.terminal")
     expect(c.status).toBe("warn")
-    expect(c.detail).toContain("unavailable (node-pty not built)")
+    expect(c.detail).toContain(detail)
     expect(c.data).toMatchObject({ available: false })
     expect(preflightStep.stopIf?.(checks)).toBeNull()
   })
