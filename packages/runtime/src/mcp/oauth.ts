@@ -119,7 +119,7 @@ export interface McpOAuthSecretIO {
 export class McpOAuthLoginRequiredError extends Error {
   constructor(alias: string, reason?: string) {
     super(
-      `oauth login required for import "${alias}"${reason ? ` (${reason})` : ""} — run: agentproto mcp login ${alias}`
+      `oauth login required for import "${alias}"${reason ? ` (${reason})` : ""} — ask the person to connect it (mcp_login_start {"alias":"${alias}"}) or run: agentproto mcp login ${alias}`
     )
     this.name = "McpOAuthLoginRequiredError"
   }
@@ -315,7 +315,8 @@ export function createDaemonOAuthProvider(
   })
 }
 
-function fromCredentialDeps(): McpOAuthSecretIO | undefined {
+/** The keychain seam the daemon registered, as an OAuth secret store. */
+export function fromCredentialDeps(): McpOAuthSecretIO | undefined {
   const deps = getMcpCredentialDeps()
   if (!deps.resolveMcpSecret || !deps.storeMcpSecret) return undefined
   return { read: deps.resolveMcpSecret, write: deps.storeMcpSecret }
@@ -347,6 +348,9 @@ export interface McpOAuthLoginOptions {
    * The URL's code/state are validated like a loopback hit and never logged.
    */
   manualCallback?: (signal: AbortSignal) => Promise<string>
+  /** Ends the login early (the listener closes, no code exchange happens):
+   *  the call rejects with `oauth: login cancelled`. */
+  signal?: AbortSignal
 }
 
 export interface McpOAuthLoginResult {
@@ -533,6 +537,15 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     let code: string
     try {
       const paths = [callback.result]
+      if (opts.signal) {
+        const aborted = new Promise<never>((_, reject) => {
+          const fail = (): void => reject(new Error("oauth: login cancelled"))
+          if (opts.signal!.aborted) fail()
+          else opts.signal!.addEventListener("abort", fail, { once: true })
+        })
+        aborted.catch(() => {})
+        paths.push(aborted)
+      }
       if (opts.manualCallback) {
         const pasted = opts
           .manualCallback(manual.signal)

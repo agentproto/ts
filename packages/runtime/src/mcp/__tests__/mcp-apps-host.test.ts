@@ -254,6 +254,23 @@ describe("McpAppsHostService status mapping", () => {
     expect(index).toMatchObject({ status: "auth_required", source: "user", tools: [] })
   })
 
+  it("auth_required on an imported server carries the alias and the action sentence", async () => {
+    const { host } = makeHost({
+      resolve: async alias => ({ alias, source: "imported", origin: "x", config: fixtureConfig("/unauth") }),
+    })
+    const index = await host.uiIndex("s1", "locked")
+    expect(index.status).toBe("auth_required")
+    expect(index.authRequired).toMatchObject({ alias: "locked" })
+    expect(index.authRequired!.action).toMatch(/Ask the person to connect "locked".*mcp_login_start/)
+    const read = await host.readUi("s1", "locked", "ui://x")
+    expect(read).toMatchObject({ status: "auth_required", authRequired: { alias: "locked" } })
+    // A server the session got from its own config is not an import: nothing to start.
+    const own = makeHost({
+      resolve: async alias => ({ alias, source: "user", origin: "x", config: fixtureConfig("/unauth") }),
+    })
+    expect((await own.host.uiIndex("s1", "locked")).authRequired).toBeUndefined()
+  })
+
   it("unreachable: nothing listens, or the config can't open a transport", async () => {
     const closed = createServer()
     await new Promise<void>(resolve => closed.listen(0, "127.0.0.1", resolve))

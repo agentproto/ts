@@ -4133,7 +4133,7 @@ export async function startHttpServer(
             },
             presentsDaemonToken: () => (opts.token ? presentsPerBootToken(req) : isLoopback(req) && req.headers.origin === undefined),
             refuseWrite: label => refuseUnlessAuthorizedWrite(req, res, label),
-            isSessionPrincipal: () => isSessionPrincipal(req),
+            isSessionPrincipal: () => isSessionPrincipal(req), mcpProxy: opts.mcpProxy,
           })
         )
           return

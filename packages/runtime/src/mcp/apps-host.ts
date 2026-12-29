@@ -24,6 +24,7 @@ import { SseError } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import type { McpClientPool, PooledMcpClient } from "./client-pool.js"
 import type { McpServerConfigSource, ResolvedMcpServer } from "./app-resolve.js"
+import { authRequiredHint, type AuthRequiredHint } from "./auth-required.js"
 
 export type McpAppServerStatus =
   | "ok"
@@ -42,6 +43,8 @@ export interface McpAppUiIndex {
   notAppVisibleTools: string[]
   error?: string
   source?: McpServerConfigSource
+  /** With `status: "auth_required"` on an imported server: who to ask and how. */
+  authRequired?: AuthRequiredHint
 }
 
 export interface McpAppUiCsp {
@@ -64,6 +67,7 @@ export interface McpAppUi {
 export interface McpAppUiReadError {
   error: string
   status: McpAppServerStatus
+  authRequired?: AuthRequiredHint
 }
 
 /** Durable record of an iframe-initiated call, appended to the session's
@@ -120,7 +124,11 @@ export class McpAppsHostService {
   ): Promise<McpAppUi | McpAppUiReadError> {
     const { index, client } = await this.connect(sessionId, server)
     if (index.status !== "ok" || !client) {
-      return { error: index.error ?? `server "${server}" is ${index.status}`, status: index.status }
+      return {
+        error: index.error ?? `server "${server}" is ${index.status}`,
+        status: index.status,
+        ...(index.authRequired ? { authRequired: index.authRequired } : {}),
+      }
     }
     if (!index.tools.some(t => t.resourceUri === resourceUri)) {
       return {
@@ -148,7 +156,11 @@ export class McpAppsHostService {
       }
     } catch (err) {
       const { status, error } = classifyMcpError(err)
-      return { error, status }
+      return {
+        error,
+        status,
+        ...(status === "auth_required" && index.source === "imported" ? { authRequired: authRequiredHint(server) } : {}),
+      }
     }
   }
 
@@ -164,7 +176,8 @@ export class McpAppsHostService {
     if (index.status !== "ok" || !client) {
       return errorResult(
         `mcp_app_tool_call: server "${server}" is ${index.status}` +
-          (index.error ? `: ${index.error}` : "")
+          (index.error ? `: ${index.error}` : "") +
+          (index.authRequired ? `. ${index.authRequired.action}` : "")
       )
     }
     const exists = index.allToolNames.includes(tool)
@@ -225,6 +238,7 @@ export class McpAppsHostService {
         notAppVisibleTools: [],
         error,
         ...(source ? { source } : {}),
+        ...(status === "auth_required" && source === "imported" ? { authRequired: authRequiredHint(server) } : {}),
       }
       this.negative.set(key, { at: now, value: index })
       this.resolved.delete(key)

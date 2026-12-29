@@ -105,6 +105,9 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   routine_set_enabled: "host_exec_and_auth", // switches a routine on: it installs a host cron job
   workflow_run_file: "host_exec_and_auth",
   mcp_import: "host_exec_and_auth",
+  mcp_login_start: "host_exec_and_auth",
+  mcp_login_complete: "host_exec_and_auth",
+  mcp_login_cancel: "host_exec_and_auth",
   app_install: "host_exec_and_auth",
   app_provision: "host_exec_and_auth",
   app_install_plan_apply: "host_exec_and_auth",
