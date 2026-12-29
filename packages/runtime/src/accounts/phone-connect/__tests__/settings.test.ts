@@ -190,12 +190,50 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
 
     it("an allow is not applied again over a closure that lands right after its write: it reports the loss and the setting stays closed", async () => {
       const path = tmp()
+      let closed = false
       const out = await allowPhoneConnect({ telegramId: "1", botId: "7" }, {
         path,
-        afterSave: async () => { await revokePhoneConnect({ all: true }, { path }) },
+        // The closure lands ONCE: an allow that tried again would find the file closed and open it again.
+        afterSave: async () => { if (closed) return; closed = true; await revokePhoneConnect({ all: true }, { path }) },
       })
       expect(out).toMatchObject({ ok: false })
       expect(await phoneConnectStatus(path)).toMatchObject({ state: "off" })
+    })
+
+    it("a revoke on a closed setting is not reported done when its write was abandoned: the account is withdrawn from the lists on the retry", async () => {
+      const path = tmp()
+      writeFileSync(path, JSON.stringify({ accounts: { phoneConnect: { enabled: false, telegramIds: ["1", "2"], telegramBotIds: ["7"] } } }))
+      let first = true
+      const out = await revokePhoneConnect({ telegramId: "1" }, {
+        path,
+        beforeCommit: () => {
+          if (!first) return
+          first = false
+          const cfg = JSON.parse(readFileSync(path, "utf8"))
+          cfg.titler = { model: "theirs" }
+          writeFileSync(path, JSON.stringify(cfg))
+        },
+      })
+      expect(out).toMatchObject({ ok: true })
+      expect(JSON.parse(readFileSync(path, "utf8")).accounts.phoneConnect.telegramIds).toEqual(["2"])
+    })
+
+    it("revoke --all on a closed setting is not reported done when its write was abandoned: the lists are emptied on the retry", async () => {
+      const path = tmp()
+      writeFileSync(path, JSON.stringify({ accounts: { phoneConnect: { enabled: false, telegramIds: ["1", "2"], telegramBotIds: ["7"] } } }))
+      let first = true
+      const out = await revokePhoneConnect({ all: true }, {
+        path,
+        beforeCommit: () => {
+          if (!first) return
+          first = false
+          const cfg = JSON.parse(readFileSync(path, "utf8"))
+          cfg.titler = { model: "theirs" }
+          writeFileSync(path, JSON.stringify(cfg))
+        },
+      })
+      expect(out).toMatchObject({ ok: true })
+      expect(JSON.parse(readFileSync(path, "utf8")).accounts.phoneConnect.telegramIds).toEqual([])
     })
 
     it("a closure that lands while a revoke is being written is kept: the revoke is applied on top of it", async () => {

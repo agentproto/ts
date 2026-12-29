@@ -182,8 +182,13 @@ const REVOKE_ATTEMPTS = 8
 /**
  * One write point, no lock file: the change is computed from the bytes read and committed only if the file still holds exactly those bytes
  * (checked right before the rename, whoever the other writer is: this command, `config set`, an editor). Nothing to steal, to expire or to
- * clean up. What stays: a writer that changes the file in the instant between that check and the rename (microseconds); the read-back that
- * follows sees it, and a revoke applies itself again, an allow reports the write as lost.
+ * clean up. A write whose commit was refused is NEVER reported as done, even when the file now reads like what we meant (a closed setting
+ * that still holds the account): a revoke applies itself again on what is there, an allow reports the write as lost.
+ * Two cases remain, until a lock shared by every writer of the configuration exists (required before 2b):
+ *  (a) a writer that changes the file between the check and the rename (microseconds) is overwritten, a closure included; the read-back then
+ *      sees our own value;
+ *  (b) a writer like `config set` that read the file before our revoke and writes after it puts the revoked account back; the window lasts
+ *      as long as its own work, and nothing here can see it.
  */
 async function update(action: "allow" | "revoke", telegramUserId: string | undefined, change: (config: Config) => PhoneConnectChange, opts: PhoneConnectWriteOptions): Promise<PhoneConnectWrite> {
   const record = (ok: boolean, reason?: FailureCode) => opts.audit?.record({ action, ok, ...(ok || reason === undefined ? {} : { reason }), ...(telegramUserId !== undefined && ID_RE.test(telegramUserId) ? { telegramUserId } : {}) })
@@ -201,12 +206,14 @@ async function update(action: "allow" | "revoke", telegramUserId: string | undef
     }
     const out = change(before.config)
     if (!out.ok) return fail(out.reason, out.code)
+    let committed = false
     const unchanged = (): boolean => {
       try {
-        return readFileSync(target, "utf8") === before.raw
+        committed = readFileSync(target, "utf8") === before.raw
       } catch (err) {
-        return before.raw === null && (err as NodeJS.ErrnoException).code === "ENOENT"
+        committed = before.raw === null && (err as NodeJS.ErrnoException).code === "ENOENT"
       }
+      return committed
     }
     try {
       await opts.beforeCommit?.()
@@ -221,14 +228,15 @@ async function update(action: "allow" | "revoke", telegramUserId: string | undef
     } catch {
       return fail("the configuration could not be read back", "internal_error")
     }
-    // What is on disk now is what we meant (an abandoned commit leaves the other writer's file, which differs unless it is the same change).
-    if (JSON.stringify(after) === JSON.stringify(out.setting)) {
+    // Done only if the commit was accepted AND what is on disk reads as meant. An abandoned commit leaves the other writer's file, which can read the
+    // same (closed is closed) while still holding the account: comparing the state alone would call that a success.
+    if (committed && JSON.stringify(after) === JSON.stringify(out.setting)) {
       record(true)
       return { ok: true, setting: out.setting }
     }
     if (attempt < attempts) await new Promise(resolve => setTimeout(resolve, 10 * attempt))
   }
-  return fail("the write was lost (the file changed while it was written); run `status` and try again", "write_lost")
+  return fail(action === "revoke" ? "the write was lost (the file changed while it was written); the account may still have access: run `status` and try again" : "the write was lost (the file changed while it was written); run `status` and try again", "write_lost")
 }
 
 /** The local command's write (and an authorized host's). Not a tool: no agent tool is wired to it, and `config_set` refuses the key. */
