@@ -61,6 +61,9 @@ export class ProvisioningAuthorizationError extends Error {
   }
 }
 
+/** The global fetch, without a cast. */
+const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init)
+
 function base(url: string): string {
   const u = new URL(url)
   const loopback = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]"
@@ -74,7 +77,7 @@ export function proofDigest(proof: string): string {
 }
 
 export async function exchangeProvisioningAuthorization(input: ExchangeInput): Promise<ProvisioningAuthorization> {
-  const fetchImpl = input.fetch ?? (globalThis.fetch as unknown as FetchLike)
+  const fetchImpl = input.fetch ?? defaultFetch
   const now = input.now ?? Date.now
   const url = `${base(input.provisionerUrl)}/v1/authorizations`
   const possession = await input.sign(`${input.openingId}.${proofDigest(input.proof)}`)
@@ -105,7 +108,7 @@ export async function exchangeProvisioningAuthorization(input: ExchangeInput): P
 export async function revokeProvisioningAuthorization(
   provisionerUrl: string,
   auth: ProvisioningAuthorization,
-  fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = defaultFetch,
 ): Promise<boolean> {
   try {
     const res = await fetchImpl(`${base(provisionerUrl)}/v1/authorizations/current`, {
