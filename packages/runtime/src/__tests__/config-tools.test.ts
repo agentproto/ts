@@ -801,6 +801,25 @@ describe("config_set and apps.ownerOpening", () => {
   })
 })
 
+describe("config_set and accounts.phoneConnect", () => {
+  it("refuses the key, every field under it and the parent that would rewrite it, and writes nothing", async () => {
+    const deps = makeDeps({})
+    for (const key of ["accounts.phoneConnect", "accounts.phoneConnect.enabled", "accounts.phoneConnect.telegramIds", "accounts.phoneConnect.telegramIds.0", "accounts.phoneConnect.telegramBotIds"]) {
+      for (const attempt of [{ value: true }, { value: { enabled: true, telegramIds: ["1"] } }, { unset: true }]) {
+        expect(await configSet({ key, ...attempt }, deps), `${key} ${JSON.stringify(attempt)}`).toMatchObject({ ok: false })
+      }
+    }
+    expect(await configSet({ key: "accounts.phoneConnect", value: { enabled: true } }, deps)).toMatchObject({ ok: false, error: "not_writable" })
+    expect(await configSet({ key: "accounts", value: { phoneConnect: { enabled: true, telegramIds: ["1"], telegramBotIds: ["2"] } } }, deps)).toMatchObject({ ok: false })
+    expect(await loadConfig(configPath)).toEqual({}) // no file was created
+  })
+
+  it("is a key of its own, apart from apps.ownerOpening", async () => {
+    const { findConfigKey } = await import("../config/config-schema.js")
+    expect(findConfigKey("accounts.phoneConnect")).toMatchObject({ writable: false, path: "accounts.phoneConnect" })
+  })
+})
+
 describe("config_set and apps.isolated", () => {
   it("refuses the key, the parent that would rewrite it and a deeper path, and keeps a wrong hand-edited value readable", async () => {
     const deps = makeDeps({})

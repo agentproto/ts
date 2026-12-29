@@ -1238,6 +1238,8 @@ export interface AgentprotoConfig {
   /** Operator-side settings for installed apps. Never read from an app
    *  manifest: an app cannot grant itself anything here. */
   apps?: AppsConfig
+  /** `accounts.phoneConnect`: validated by its own reader (`readPhoneConnectSetting`), never here; `config_set` never writes it. */
+  accounts?: { phoneConnect?: unknown; [unknown: string]: unknown }
   /** Unknown keys preserved across save round-trips. */
   [unknown: string]: unknown
 }
