@@ -55,13 +55,23 @@ export function buildHealthBody(
   }
 }
 
-/** Write the `GET /health` response. */
+/** What an anonymous request that is not proven local may read: liveness and the version, nothing about the host. */
+export function buildMinimalHealthBody(
+  meta: RuntimeHttpServerOptions["meta"],
+  ctx: HealthRouteContext,
+): Record<string, unknown> {
+  const full = buildHealthBody(meta, ctx)
+  return { status: full["status"], version: meta.version ?? null }
+}
+
+/** Write the `GET /health` response; `detailed: false` (a request neither loopback nor token-authenticated) gets the minimal body. */
 export function handleHealth(
   _req: IncomingMessage,
   res: ServerResponse,
   meta: RuntimeHttpServerOptions["meta"],
   ctx: HealthRouteContext,
+  detailed = true,
 ): void {
   res.writeHead(200, { "content-type": "application/json" })
-  res.end(JSON.stringify(buildHealthBody(meta, ctx)))
+  res.end(JSON.stringify(detailed ? buildHealthBody(meta, ctx) : buildMinimalHealthBody(meta, ctx)))
 }

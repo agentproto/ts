@@ -2381,7 +2381,13 @@ export async function startHttpServer(
         }
 
         if (path === "/health" && req.method === "GET") {
-          handleHealth(req, res, opts.meta, { startedAt, instanceId })
+          // Detail (workspace, PATH, pid, ...) only for a request proven local or one that presents a valid token.
+          const auth = readAuth()
+          const detailed =
+            isLoopback(req) ||
+            presentsPerBootToken(req) ||
+            (auth.mode === "bearer" && bearerTokenMatches(auth, bearerFromHeader(req.headers.authorization)))
+          handleHealth(req, res, opts.meta, { startedAt, instanceId }, detailed)
           return
         }
         if (path === "/events" && req.method === "GET") {
