@@ -56,6 +56,7 @@ import {
   type ImportedMcpEntry,
 } from "./imports.js"
 import type { DiscoveredMcp } from "./discovery.js"
+import { authRequiredHint, looksLikeAuthFailure, type AuthRequiredHint } from "./auth-required.js"
 import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
 
 interface ProxyClient {
@@ -99,6 +100,10 @@ export interface ProxyToolDescriptor {
   _meta?: Record<string, unknown>
 }
 
+function isRemote(entry: Pick<ImportedMcpEntry, "snapshot">): boolean {
+  return entry.snapshot.type === "http" || entry.snapshot.type === "sse"
+}
+
 export interface ProxyAliasSummary {
   alias: string
   importId: string
@@ -114,6 +119,8 @@ export interface ProxyAliasSummary {
   stale?: { reason: string }
   /** Header/env KEY names held behind secret refs (never values). */
   secretRefKeys?: { headers?: string[]; env?: string[] }
+  /** Set when the server wants a sign-in: who to ask, and the sentence to follow. */
+  authRequired?: AuthRequiredHint
 }
 
 export interface CallResult {
@@ -576,6 +583,9 @@ export class McpProxyRegistry {
           : "pending",
       toolCount: c.tools?.filter(t => importAllows(c.entry, t.name)).length ?? 0,
       ...(c.lastError ? { lastError: c.lastError } : {}),
+      ...(!c.client && c.lastError && isRemote(c.entry) && looksLikeAuthFailure(c.lastError)
+        ? { authRequired: authRequiredHint(c.entry.alias) }
+        : {}),
       ...(c.entry.resolve ? { resolve: c.entry.resolve } : {}),
       ...(c.stale ? { stale: c.stale } : {}),
       ...(secretRefKeys(c.entry) ? { secretRefKeys: secretRefKeys(c.entry) } : {}),

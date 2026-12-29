@@ -1,0 +1,274 @@
+/**
+ * Connecting an imported OAuth MCP without a terminal: the real
+ * `loginMcpOAuth` runs against a fake OAuth server, driven only by calls and
+ * a fake "browser" fetch: no TTY, no stdin, no real account.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { ImportedMcpEntry, ImportedMcpsConfig } from "../imports.js"
+import {
+  McpLoginError,
+  McpLoginSessions,
+  type McpLoginProxy,
+  type McpLoginStarted,
+  type McpLoginView,
+} from "../login-session.js"
+import { mcpOAuthRef, type McpOAuthSecretIO } from "../oauth.js"
+import { browserApproves, startFakeOAuthServer, type FakeOAuthServer } from "./fake-oauth-server.js"
+
+function memoryIO(): McpOAuthSecretIO & { data: Map<string, string> } {
+  const data = new Map<string, string>()
+  return { data, read: async ref => data.get(ref), write: async (ref, value) => void data.set(ref, value) }
+}
+
+function entryFor(alias: string, url: string, over: Partial<ImportedMcpEntry> = {}): ImportedMcpEntry {
+  return {
+    id: `manual:test:${alias}`,
+    alias,
+    addedAt: "2026-01-01T00:00:00.000Z",
+    snapshot: { id: `manual:test:${alias}`, source: "workspace", scope: "manual", name: alias, type: "http", url },
+    resolve: "snapshot",
+    ...over,
+  }
+}
+
+const errorOf = async (p: Promise<unknown>): Promise<McpLoginError> => {
+  try {
+    await p
+  } catch (e) {
+    return e as McpLoginError
+  }
+  throw new Error("expected a rejection")
+}
+
+describe("McpLoginSessions", () => {
+  let shop: FakeOAuthServer
+  let other: FakeOAuthServer
+  let io: ReturnType<typeof memoryIO>
+  let entries: ImportedMcpEntry[]
+  let marked: Array<{ id: string; scope: string | undefined }>
+  let clock: number
+  let seen: string[]
+  let proxy: McpLoginProxy & { invalidated: string[] }
+  let logSpies: Array<ReturnType<typeof vi.spyOn>>
+
+  const make = (over: { ttlMs?: number } = {}): McpLoginSessions =>
+    new McpLoginSessions({
+      load: async () => ({ version: 1, imports: entries }) as ImportedMcpsConfig,
+      markOAuth: async (id, scope) => void marked.push({ id, scope }),
+      io: () => io,
+      now: () => clock,
+      callbackPort: 40_000 + Math.floor(Math.random() * 20_000),
+      ...over,
+    })
+
+  beforeEach(async () => {
+    shop = await startFakeOAuthServer()
+    other = await startFakeOAuthServer({ tool: "list_orders" })
+    io = memoryIO()
+    entries = [entryFor("shop", shop.url), entryFor("orders", other.url)]
+    marked = []
+    clock = 1_000_000
+    seen = []
+    proxy = {
+      invalidated: [],
+      invalidate: async id => void proxy.invalidated.push(id),
+      listTools: async alias => ({ ok: true, tools: [{ name: alias === "shop" ? "search_catalog" : "list_orders" }] }),
+    }
+    logSpies = (["log", "info", "warn", "error", "debug"] as const).map(m =>
+      vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void seen.push(args.map(String).join(" ")))
+    )
+  })
+
+  afterEach(async () => {
+    for (const s of logSpies) s.mockRestore()
+    await shop.close()
+    await other.close()
+  })
+
+  /** Nothing a caller sees or the process logs may hold a code, a state or a token. */
+  const expectNoSecrets = (server: FakeOAuthServer, authorizationUrl: string, ...views: unknown[]): void => {
+    const state = new URL(authorizationUrl).searchParams.get("state")!
+    const text = JSON.stringify(views) + seen.join("\n")
+    expect(state.length).toBeGreaterThan(10)
+    expect(text).not.toContain(state)
+    for (const secret of [...server.codes, ...server.issued]) expect(text).not.toContain(secret)
+  }
+
+  it("connects through the loopback return, with no terminal", async () => {
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" }, { proxy })
+    expect(started.status).toBe("pending")
+    expect(started.authorizationUrl).toMatch(new RegExp(`^${shop.origin}/authorize\\?`))
+    expect(started.loginId).not.toContain(new URL(started.authorizationUrl).searchParams.get("state")!)
+    const back = await browserApproves(started.authorizationUrl)
+    expect(back).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback\?/)
+    const hit = fetch(back)
+    const done = await sessions.complete({ loginId: started.loginId, waitMs: 10_000 })
+    expect(done).toMatchObject({ alias: "shop", status: "connected", tools: ["search_catalog"], grantedScope: "catalog.read" })
+    expect((await hit).status).toBe(200)
+    expect(marked).toEqual([{ id: "manual:test:shop", scope: undefined }])
+    expect(proxy.invalidated).toEqual(["manual:test:shop"])
+    expect(JSON.parse(io.data.get(mcpOAuthRef("manual:test:shop"))!).tokens.access_token).toMatch(/^at-/)
+    const { authorizationUrl: _link, instruction: _text, ...startedView } = started
+    expectNoSecrets(shop, started.authorizationUrl, startedView, done)
+  })
+
+  it("connects through the pasted address, once", async () => {
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" }, { proxy })
+    const pasted = await browserApproves(started.authorizationUrl)
+    const done = await sessions.complete({ loginId: started.loginId, callbackUrl: pasted, waitMs: 10_000 })
+    expect(done.status).toBe("connected")
+    const replay = await errorOf(sessions.complete({ loginId: started.loginId, callbackUrl: pasted }))
+    expect(replay.code).toBe("already_finished")
+    expect(replay.message).not.toContain("code-")
+    expectNoSecrets(shop, started.authorizationUrl, done, replay.message)
+  })
+
+  it("refuses a second paste while the first is being used", async () => {
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" })
+    const pasted = await browserApproves(started.authorizationUrl)
+    const first = sessions.complete({ loginId: started.loginId, callbackUrl: pasted, waitMs: 10_000 })
+    const second = await errorOf(sessions.complete({ loginId: started.loginId, callbackUrl: pasted }))
+    expect(["callback_already_submitted", "already_finished"]).toContain(second.code)
+    expect((await first).status).toBe("connected")
+  })
+
+  it("fails on a wrong state, and no token is stored", async () => {
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" })
+    const pasted = new URL(await browserApproves(started.authorizationUrl))
+    pasted.searchParams.set("state", "not-the-state")
+    const done = await sessions.complete({ loginId: started.loginId, callbackUrl: pasted.toString(), waitMs: 10_000 })
+    expect(done.status).toBe("failed")
+    expect(done.message).toMatch(/state/)
+    expect(done.message).not.toContain(shop.codes[0]!)
+    expect(marked).toEqual([])
+    expect(JSON.parse(io.data.get(mcpOAuthRef("manual:test:shop"))!).tokens).toBeUndefined()
+    expect(shop.issued).toEqual([])
+  })
+
+  it("fails on an address that is not a callback", async () => {
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" })
+    const done = await sessions.complete({ loginId: started.loginId, callbackUrl: "not a url", waitMs: 10_000 })
+    expect(done.status).toBe("failed")
+  })
+
+  it("reports a person's refusal as denied", async () => {
+    const refusing = await startFakeOAuthServer({ deny: true })
+    entries.push(entryFor("refused", refusing.url))
+    try {
+      const sessions = make()
+      const started = await sessions.start({ alias: "refused" })
+      const back = await browserApproves(started.authorizationUrl)
+      void fetch(back).catch(() => {})
+      const done = await sessions.complete({ loginId: started.loginId, waitMs: 10_000 })
+      expect(done.status).toBe("denied")
+      expect(marked).toEqual([])
+    } finally {
+      await refusing.close()
+    }
+  })
+
+  it("expires by itself, and the link stops working", async () => {
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" })
+    const back = await browserApproves(started.authorizationUrl)
+    clock += 11 * 60_000
+    const done = await sessions.complete({ loginId: started.loginId, waitMs: 5_000 })
+    expect(done.status).toBe("expired")
+    await expect(fetch(back)).rejects.toThrow()
+    const late = await errorOf(sessions.complete({ loginId: started.loginId, callbackUrl: back }))
+    expect(late.code).toBe("already_finished")
+    expect(shop.issued).toEqual([])
+  })
+
+  it("is cancellable, and cancelling twice is harmless", async () => {
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" })
+    const back = await browserApproves(started.authorizationUrl)
+    expect((await sessions.cancel(started.loginId)).status).toBe("cancelled")
+    expect((await sessions.cancel(started.loginId)).status).toBe("cancelled")
+    await expect(fetch(back)).rejects.toThrow()
+    // A new connection for the same import can start afterwards.
+    expect((await sessions.start({ alias: "shop" })).status).toBe("pending")
+  })
+
+  it("keeps two simultaneous connections apart", async () => {
+    const sessions = make()
+    const a = await sessions.start({ alias: "shop" }, { proxy })
+    const b = await sessions.start({ alias: "orders" }, { proxy })
+    expect(a.loginId).not.toBe(b.loginId)
+    expect(new URL(a.authorizationUrl).searchParams.get("state")).not.toBe(new URL(b.authorizationUrl).searchParams.get("state"))
+    const backA = await browserApproves(a.authorizationUrl)
+    const backB = await browserApproves(b.authorizationUrl)
+    // A's address pasted into B's connection ends B and leaves A alone.
+    const mixed = await sessions.complete({ loginId: b.loginId, callbackUrl: backA, waitMs: 10_000 })
+    expect(mixed.status).toBe("failed")
+    const doneA = await sessions.complete({ loginId: a.loginId, callbackUrl: backA, waitMs: 10_000 })
+    expect(doneA).toMatchObject({ alias: "shop", status: "connected", tools: ["search_catalog"] })
+    expect(marked).toEqual([{ id: "manual:test:shop", scope: undefined }])
+    expect(backB).toContain("/callback?")
+  })
+
+  it("refuses a second connection for an import that has one open, naming the first", async () => {
+    const sessions = make()
+    const first = await sessions.start({ alias: "shop" })
+    const err = await errorOf(sessions.start({ alias: "shop" }))
+    expect(err.code).toBe("login_in_progress")
+    expect(err.loginId).toBe(first.loginId)
+    expect(err.message).not.toContain("authorize")
+  })
+
+  it("connects both when each gets its own approval", async () => {
+    const sessions = make()
+    const a = await sessions.start({ alias: "shop" }, { proxy })
+    const b = await sessions.start({ alias: "orders" }, { proxy })
+    const [doneB, doneA] = await Promise.all([
+      browserApproves(b.authorizationUrl).then(back => sessions.complete({ loginId: b.loginId, callbackUrl: back, waitMs: 10_000 })),
+      browserApproves(a.authorizationUrl).then(back => sessions.complete({ loginId: a.loginId, callbackUrl: back, waitMs: 10_000 })),
+    ])
+    expect(doneA).toMatchObject({ alias: "shop", status: "connected", tools: ["search_catalog"] })
+    expect(doneB).toMatchObject({ alias: "orders", status: "connected", tools: ["list_orders"] })
+  })
+
+  it("answers pending while the person has not acted", async () => {
+    const sessions = make()
+    const started = await sessions.start({ alias: "shop" })
+    const view: McpLoginView = await sessions.complete({ loginId: started.loginId, waitMs: 50 })
+    expect(view.status).toBe("pending")
+    expect(JSON.stringify(view)).not.toContain("authorize")
+  })
+
+  it("refuses what it cannot connect", async () => {
+    const sessions = make()
+    expect((await errorOf(sessions.start({ alias: "nope" }))).code).toBe("unknown_import")
+    expect((await errorOf(sessions.start({ alias: "" }))).code).toBe("invalid_input")
+    entries.push(entryFor("local", "x", { snapshot: { id: "l", source: "workspace", scope: "m", name: "l", type: "stdio", command: "x" } }))
+    expect((await errorOf(sessions.start({ alias: "local" }))).code).toBe("not_remote")
+    expect((await errorOf(sessions.complete({ loginId: "missing" }))).code).toBe("unknown_login")
+    expect((await errorOf(sessions.cancel("missing"))).code).toBe("unknown_login")
+    const noStore = new McpLoginSessions({ load: async () => ({ version: 1, imports: entries }), io: () => undefined })
+    expect((await errorOf(noStore.start({ alias: "shop" }))).code).toBe("no_secret_store")
+  })
+
+  it("reports a server that cannot be reached as a failed start, leaving nothing open", async () => {
+    entries.push(entryFor("dead", "http://127.0.0.1:9/mcp"))
+    const sessions = make()
+    const err = await errorOf(sessions.start({ alias: "dead" }))
+    expect(err.code).toBe("start_failed")
+    expect(sessions.list()).toEqual([])
+  })
+
+  it("keeps the authorization link out of every later answer", async () => {
+    const sessions = make()
+    const started: McpLoginStarted = await sessions.start({ alias: "shop" }, { proxy })
+    const back = await browserApproves(started.authorizationUrl)
+    const done = await sessions.complete({ loginId: started.loginId, callbackUrl: back, waitMs: 10_000 })
+    expect(JSON.stringify([done, sessions.list()])).not.toContain(started.authorizationUrl)
+    expect(JSON.stringify([done, sessions.list()])).not.toContain("127.0.0.1")
+  })
+})

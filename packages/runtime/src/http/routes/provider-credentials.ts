@@ -3,6 +3,8 @@ import { completeModel } from "../../accounts/model-complete.js"
 import { injectProviderKeysIntoEnv } from "../../accounts/providers-store.js"
 import { readJsonBody } from "../http-request-body.js"
 import { handleLoginRoutes } from "./logins.js"
+import { handleMcpLoginRoutes } from "./mcp-login.js"
+import type { McpLoginProxy } from "../../mcp/login-session.js"
 
 /** Auth guards supplied by the server; each returns true once it has written a refusal. */
 export interface ProviderCredentialGuards {
@@ -15,6 +17,8 @@ export interface ProviderCredentialGuards {
   presentsDaemonToken(): boolean
   /** The call comes from a session of this daemon, not from the operator. */
   isSessionPrincipal(): boolean
+  /** The MCP proxy a finished MCP connection refreshes (`/mcps/login…`). */
+  mcpProxy?: McpLoginProxy | undefined
 }
 
 const MODEL_COMPLETE_STATUS: Readonly<Record<string, number>> = {
@@ -39,6 +43,7 @@ const MODEL_COMPLETE_STATUS: Readonly<Record<string, number>> = {
  *   POST /model/complete    one-shot model completion, same operation as the
  *                           `model_complete` MCP tool: no session, spends tokens
  *   /auth/logins…           log an account in without a terminal, see `logins.ts`
+ *   /mcps/login…            connect an imported OAuth MCP server without a terminal, see `mcp-login.ts`
  */
 export async function handleProviderCredentialRoutes(
   req: IncomingMessage,
@@ -52,6 +57,7 @@ export async function handleProviderCredentialRoutes(
   }
 
   if (await handleLoginRoutes(req, res, path, guards)) return true
+  if (await handleMcpLoginRoutes(req, res, path, guards, { proxy: guards.mcpProxy })) return true
 
   if (path === "/providers/reload" && req.method === "POST") {
     if (guards.refuseToken()) return true

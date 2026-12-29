@@ -8,6 +8,7 @@
 import { createSessionMessage } from "../messaging/session-message.js"
 import type { SessionsRegistry } from "../sessions/contract.js"
 import type { CronJob } from "./cron-scheduler.js"
+import { isLiveSession } from "../orchestration/lineage-handover.js"
 
 /** `notifyTo`: a session id, or `label:<label>` (resolved at send time to the
  *  live session carrying that label). */
@@ -32,7 +33,7 @@ export interface CronNoticeDeps {
 
 export function createCronNotices(deps: CronNoticeDeps): {
   notifyAutoPause: (job: CronJob, reason: string) => void
-  notifyRunFailure: (job: CronJob, error: string) => void
+  notifyRunFailure: (job: CronJob, error: string) => boolean
 } {
   /** `notifyTo` resolved now: an id as is, `label:<l>` to the live session. */
   const notifyToSession = (job: CronJob): string | undefined => {
@@ -58,9 +59,9 @@ export function createCronNotices(deps: CronNoticeDeps): {
     correlationId: string,
     text: string,
     data: Record<string, unknown>,
-  ): void => {
+  ): boolean => {
     const to = jobAddressee(job)
-    if (!to) return
+    if (!to) return false
     try {
       const msg = createSessionMessage({
         to,
@@ -75,6 +76,10 @@ export function createCronNotices(deps: CronNoticeDeps): {
     } catch {
       /* oversized data / bad message: best effort */
     }
+    // Sent either way (a resumed session still finds it), but only a live
+    // addressee counts as having heard it.
+    const desc = deps.registry.get(to)
+    return desc !== undefined && isLiveSession(desc)
   }
 
   return {
@@ -87,15 +92,18 @@ export function createCronNotices(deps: CronNoticeDeps): {
         { pausedReason: reason },
       ),
     /**
-     * `notify: "onFailure"` on a `tool` job: tell the owner or creator that a
-     * run failed (called once per run, so after the last retry). Without it a
-     * failing tool job is only visible in `cron_list` and the `cron:failed` event.
+     * `notify: "onFailure"` on a `tool` or `command` job: tell the owner or
+     * creator that a run failed (called once per run, so after the last retry).
+     * Without it a failing job is only visible in `cron_list` and the
+     * `cron:failed` event. Returns `false` when the job asked to be told and
+     * nobody live could be (no `notifyTo`, owner or creator session, or an ended one), so the caller
+     * can hand the failure to the operator channel; `true` otherwise.
      */
     notifyRunFailure: (job, error) => {
-      if (job.notify !== "onFailure" || job.action.kind !== "tool") return
+      if (job.notify !== "onFailure" || (job.action.kind !== "tool" && job.action.kind !== "command")) return true
       // A job whose output belongs to an isolated app: say that it failed, not what the tool said.
       const kept = deps.keepOutput?.(job.id) === true
-      sendJobNotice(
+      return sendJobNotice(
         job,
         `cron-failed:${job.id}`,
         `Cron job ${job.label ?? job.id} failed${kept ? "; the text is kept with the app" : `: ${error}`}`,

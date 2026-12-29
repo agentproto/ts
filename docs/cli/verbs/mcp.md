@@ -163,7 +163,33 @@ import never receives tokens.
 
 The daemon refreshes tokens on its own and never starts an interactive flow:
 when credentials are missing or revoked it fails with
-`oauth login required … run: agentproto mcp login <alias>`.
+`oauth login required … ask the person to connect it (mcp_login_start …) or run: agentproto mcp login <alias>`.
+
+### Connecting without a terminal
+
+An agent (or any client of the daemon) can do the same consent in two calls.
+The import must already exist; `--url` creation stays a CLI thing.
+
+- `mcp_login_start {alias, scope?}` (or `POST /mcps/login`) returns
+  `{loginId, authorizationUrl, instruction, expiresAt}`. The person opens the
+  link and approves; an agent never does it for them.
+- `mcp_login_complete {loginId, callbackUrl?, waitMs?}` (or
+  `POST /mcps/login/:id/complete`) waits for the loopback return and answers
+  `{status}`: `pending`, `connected` (with the server's `tools`), `denied`,
+  `failed`, `expired` or `cancelled`. When the person's browser is on another
+  device, pass the address it ended on as `callbackUrl`.
+- `mcp_login_cancel {loginId}` (or `DELETE /mcps/login/:id`) ends it.
+
+A session expires after 10 minutes (the link stops working), settles once (a
+second paste or a replayed address is refused), is independent of every other
+session, and there is one per import at a time. Answers and logs never hold the
+authorization code, the `state` or a token; the authorization link itself
+does carry the `state`, so give it only to the person who will approve. The
+routes need the daemon token and refuse a session; sessions use the tools.
+
+When an imported server is not connected, `mcp_imported_status` shows
+`authRequired: {alias, action}` and the MCP app host's `auth_required` carries
+the same pair: `action` is the sentence the agent relays to the person.
 
 `logout` forgets the stored OAuth state (the keychain item) for the named
 import; the import entry itself is left in place.

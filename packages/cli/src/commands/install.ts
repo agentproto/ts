@@ -192,7 +192,12 @@ async function commandFileExists(dir: string, bin: string): Promise<boolean> {
   return false
 }
 
-async function finishHarnessInstall(slug: string, dryRun: boolean, showNext: boolean, offerLogin: boolean): Promise<number> {
+async function finishHarnessInstall(
+  slug: string,
+  dryRun: boolean,
+  showNext: boolean,
+  offerLogin: boolean,
+): Promise<number> {
   const companion = COMPANION_CLIS[slug]
   let missing = companion && !await binOnPath(companion.bin) ? companion : undefined
   let installedIn: string | undefined
@@ -315,6 +320,12 @@ export async function runInstall(
     return 2
   }
 
+  // Probe the harness CLI once, before a misleading "misplaced package"
+  // warning can fire: when it is missing, `finishHarnessInstall` installs it
+  // right after, and the check failing is expected until then.
+  const companion = COMPANION_CLIS[slug]
+  const companionMissing = companion !== undefined && !(await binOnPath(companion.bin))
+
   // Bootstrap the adapter package itself. `resolveAdapter` requires the
   // `@agentproto/adapter-<slug>` package to be importable from this
   // process's module graph; on a fresh machine it isn't, so the verb used
@@ -381,8 +392,17 @@ export async function runInstall(
     process.platform === "win32" ? undefined : findPinnedPackage(adapter.handle.bin ?? "", adapter.handle.bin_args ?? [])
   // The exact package answers, but the adapter's own check does not see it: it looks
   // in another npm prefix, or on a PATH without this one. Installing again changes nothing.
-  const warnMisplaced = (checked: { ok: boolean; message: string }, pin: { name: string; version: string }) => {
+  // When the harness CLI is still missing, the failure may just be that: the
+  // warning waits until `finishHarnessInstall` has installed it, and the check
+  // is run again then (see `deferredMisplaced`), so a real misplacement is
+  // still reported.
+  let deferredMisplaced: { name: string; version: string } | undefined
+  const warnMisplaced = (checked: { ok: boolean; message: string }, pin: { name: string; version: string }, defer = true) => {
     if (checked.ok || !adapter.handle.version_check) return
+    if (defer && companionMissing) {
+      deferredMisplaced = pin
+      return
+    }
     process.stderr.write(
       `agentproto: ${pin.name}@${pin.version} is installed and starts, but the version check of '${slug}' does not find it (${checked.message}). ` +
         `Its directory is probably not on your PATH, or npm uses another prefix.\n`
@@ -497,6 +517,10 @@ export async function runInstall(
   }
 
   const finished = await finishHarnessInstall(slug, values["dry-run"] === true, showNext, !values["skip-setup"])
+  if (finished === 0 && deferredMisplaced && values["dry-run"] !== true) {
+    // The harness CLI is installed now: a check that still fails is a real misplacement.
+    warnMisplaced(await runVersionCheck(adapter.handle.version_check), deferredMisplaced, false)
+  }
   return finished === 0 && incomplete ? 1 : finished
 }
 

@@ -276,6 +276,8 @@ export const APP_DOORS: Readonly<Record<string, Door>> = {
   mcp_app_ui_read: { public: "reads a screen of a server a session mounted, not an app of this daemon" },
   mcp_imported_list: { public: "lists imported MCP servers, not apps" }, mcp_imported_remove: { public: "removes an imported MCP server, not an app" },
   mcp_imported_status: { public: "reads the state of imported MCP servers, not apps" }, mcp_imported_tool_list: { public: "lists the tools of an imported MCP server, not of an app" },
+  mcp_login_start: { public: "connects an imported MCP server, not an app" }, mcp_login_complete: { public: "finishes the connection of an imported MCP server, not an app" },
+  mcp_login_cancel: { public: "cancels the connection of an imported MCP server, not an app" },
   mcp_imported_call: { public: "calls an imported MCP server; anything it calls back is a request of its own, judged where it arrives" },
   created_tool_call: { public: "runs a tool the operator created; anything it calls back is a request of its own, judged where it arrives" },
   desktop_conversation_ask: { public: "`app` names a desktop chat client, not an installed app" },

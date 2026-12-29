@@ -428,6 +428,10 @@ describe("the scaffolded app on a machine with only a ChatGPT or Claude login", 
     // app_status takes an appRunId (never an appId); the app id goes to app_run only.
     expect(dashboard).toContain('"app_status",\n    { appRunId: started?.appRunId }')
     expect(dashboard).not.toMatch(/app_status", \{ appId/)
+    // A failed agent run reads as its error sentence in an alert paragraph, not raw JSON.
+    expect(dashboard).toContain("started?.errors?.map")
+    expect(dashboard).toMatch(/<p[^>]*role="alert"[^>]*>\{[^}]*\.error/)
+    expect(dashboard).not.toContain("JSON.stringify(started.errors")
     const appMd = await readFile(join(target, ".agentproto", "APP.md"), "utf8")
     expect(appMd).toMatch(/- app_run\n/)
     expect(appMd).toMatch(/- session_recap\n/)
