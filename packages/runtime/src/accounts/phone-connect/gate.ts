@@ -37,15 +37,24 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
   let listener: GateListener | undefined
   let opening: Promise<OpenedGate> | undefined
   let opened: OpenedGate | undefined
+  /** Bumped by every close: an opening that began before it must not go on. */
+  let generation = 0
+  const closings = new Set<Promise<void>>()
+  const closeListener = (l: GateListener | undefined): void => {
+    if (!l) return
+    const c = l.close().finally(() => closings.delete(c))
+    closings.add(c)
+  }
 
   // The address closes first on every exit; its hook takes the port down with it.
   const address: GateAddress = createGateAddress({
     ...opts,
     onClosing: () => {
+      generation++
       const l = listener
       listener = undefined
       opened = undefined
-      void l?.close()
+      closeListener(l)
     },
   })
 
@@ -53,6 +62,7 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
     open() {
       if (opened && address.isCurrent(opened.operationId)) return Promise.resolve(opened)
       if (opening) return opening
+      const myGeneration = generation
       const run = (async (): Promise<OpenedGate> => {
         const request = prepareTestRequest(opts.page)
         const telegramScript = opts.telegramScript !== false
@@ -62,6 +72,11 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
           telegramScript,
           ...(opts.maxRequestsPerMinute ? { maxRequestsPerMinute: opts.maxRequestsPerMinute } : {}),
         })
+        // A close that landed while the port was being opened: do not go on.
+        if (generation !== myGeneration) {
+          await l.close()
+          throw new Error("phone-connect: the door was closed while opening")
+        }
         listener = l
         try {
           const a = await address.open({ host: "127.0.0.1", port: l.port })
@@ -82,11 +97,13 @@ export function createPhoneConnectGate(opts: PhoneConnectGateOptions): PhoneConn
       return run
     },
     async close(reason) {
+      generation++
       await address.close(reason)
       const l = listener
       listener = undefined
       opened = undefined
-      await l?.close()
+      closeListener(l)
+      await Promise.all([...closings])
     },
     state: () => address.state(),
   }

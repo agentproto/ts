@@ -159,6 +159,25 @@ describe("phone-connect door", () => {
     expect(sp.procs.every(p => p.killed)).toBe(true)
   })
 
+  it("a close that lands while the port is being opened leaves nothing open", async () => {
+    const { gate, prov, sp } = setup()
+    const opening = gate.open().catch(e => e)
+    await gate.close("cancelled") // before the listener is up
+    expect(await opening).toBeInstanceOf(Error)
+    await flush()
+    expect(gate.state().phase).toBe("closed")
+    expect(prov.requests).toHaveLength(0)
+    expect(sp.procs).toHaveLength(0)
+  })
+
+  it("close resolves only once the port is down", async () => {
+    const { gate, prov, sp } = setup()
+    const o = await gate.open()
+    const port = doorPort(sp, prov)
+    await gate.close("withdrawn")
+    await expect(viaEdge(port, new URL(o.publicUrl).host)).rejects.toMatchObject({ code: "ECONNREFUSED" })
+  })
+
   it("keeps no authorization, connector token or full link in what it reports", async () => {
     const { gate, events } = setup()
     const logged: string[] = []

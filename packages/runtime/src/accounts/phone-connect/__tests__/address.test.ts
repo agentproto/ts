@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import type { FetchLike } from "../../../remote-providers/cloudflare-api.js"
 import { cloudflareProvisionedTunnelProvider } from "../../../remote-providers/cloudflare-provisioned.js"
 import type { TunnelHealth } from "../../../remote-providers/types.js"
 import { quickTunnelProvider } from "../../../remote-providers/quick.js"
@@ -218,6 +219,16 @@ describe("gate address", () => {
       expect(new Set(w.revoked.map(r => r.token)).size).toBe(2)
     })
 
+    it("gives up on a provisioner that does not answer", async () => {
+      const hung: FetchLike = (_url, init) => new Promise((_res, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal!.reason)))
+      await expect(
+        exchangeProvisioningAuthorization({ provisionerUrl: PROVISIONER, botId: BOT, installationId: "i", openingId: "o", proof: "p", sign: signFor("i"), fetch: hung, timeoutMs: 20 }),
+      ).rejects.toBeDefined()
+      expect(await revokeProvisioningAuthorization(PROVISIONER, { token: "t", expiresAt: 1 }, async () => {
+        throw new Error("down")
+      })).toBe(false)
+    })
+
     it("refuses an authorization too short for a useful lease, and an insecure provisioner URL", async () => {
       const w = world()
       const a = createGateAddress({ ...w.opts, authorize: async () => ({ token: "pca_x", expiresAt: w.clock.now() + 10_000 }) })
@@ -393,8 +404,13 @@ describe("gate address", () => {
       const failed = a.open(target).catch(e => e)
       await flush()
       const closing = a.close("cancelled")
+      await flush()
+      // the deletion waits for the start in flight: it must be the last word, not race the PUT
+      expect(w.prov.requests.filter(r => r.method === "DELETE" && r.path.startsWith("/v1/tunnels"))).toHaveLength(0)
       unblock()
       await closing
+      const tunnelCalls = w.prov.requests.filter(r => r.path.startsWith("/v1/tunnels")).map(r => r.method)
+      expect(tunnelCalls).toEqual(["PUT", "DELETE"])
       expect(await failed).toBeInstanceOf(GateOpenAbortedError)
       expect(w.sp.procs.filter(p => !p.killed)).toHaveLength(0)
       expect(w.prov.reservations.size).toBe(0)
@@ -425,6 +441,86 @@ describe("gate address", () => {
       await expect(a.open(target)).rejects.toBeInstanceOf(ProvisioningAuthorizationError)
       expect(a.state().phase).toBe("closed")
       await expect(a.open(target)).rejects.toBeInstanceOf(ProvisioningAuthorizationError) // can try again
+    })
+  })
+
+  describe("review findings", () => {
+    it("a deletion still being retried for an earlier opening never touches the next opening's reservation", async () => {
+      const w = world()
+      const a = createGateAddress(w.opts)
+      await a.open(target)
+      w.prov.offline = true
+      await a.close("network_lost")
+      expect(a.state().remote).toBe("pending")
+      w.prov.offline = false
+      const second = await a.open(target) // before the retry fires
+      expect(w.revoked).toHaveLength(1) // the old authorization stopped at the new opening
+      await w.clock.run(60_000)
+      expect(w.prov.reservations.size).toBe(1) // the new reservation is still there
+      expect(a.state()).toMatchObject({ phase: "open", operationId: second.operationId })
+      expect(a.state().remote).toBeUndefined()
+      expect(w.events.filter(e => e.type === "released" || e.type === "release_abandoned")).toHaveLength(0)
+      await a.close("success")
+      expect(w.prov.reservations.size).toBe(0)
+    })
+
+    it("the lease ends at 30 minutes from the start of the opening (or the authorization's end), however long the tunnel took", async () => {
+      const w = world()
+      let unblock!: () => void
+      const gate = new Promise<void>(r => (unblock = r))
+      const a = createGateAddress({
+        ...w.opts,
+        buildProvider: creds =>
+          cloudflareProvisionedTunnelProvider(creds, {
+            fetch: async (url, init) => {
+              if (init?.method === "PUT") await gate
+              return w.prov.fetch(url, init)
+            },
+            spawner: w.sp.spawner,
+            healthIntervalMs: 0,
+            publicDns: false,
+          }),
+      })
+      const started = w.clock.now()
+      const opening = a.open(target)
+      await flush()
+      w.clock.t += 5 * 60_000 // the service is slow
+      unblock()
+      const o = await opening
+      expect(o.expiresAt).toBe(started + GATE_LEASE_MS)
+      expect(w.prov.leasesAsked).toEqual([1800])
+      await a.close("cancelled")
+      // an authorization that ends sooner bounds the lease
+      const b = createGateAddress({ ...w.opts, authorize: async () => ({ ...(await w.opts.authorize()), expiresAt: w.clock.now() + 10 * 60_000 }) })
+      const t0 = w.clock.now()
+      const ob = await b.open(target)
+      expect(ob.expiresAt).toBe(t0 + 10 * 60_000)
+      expect(w.prov.leasesAsked.at(-1)).toBe(600)
+      await b.close("cancelled")
+    })
+
+    it("a deletion that hangs does not hold the close forever", async () => {
+      const w = world()
+      const hang = new Promise<never>(() => {})
+      const a = createGateAddress({
+        ...w.opts,
+        buildProvider: creds =>
+          cloudflareProvisionedTunnelProvider(creds, {
+            fetch: async (url, init) => (init?.method === "DELETE" && url.includes("/v1/tunnels/") ? hang : w.prov.fetch(url, init)),
+            spawner: w.sp.spawner,
+            healthIntervalMs: 0,
+            publicDns: false,
+          }),
+      })
+      await a.open(target)
+      let done = false
+      const closing = a.close("cancelled").then(() => (done = true))
+      await flush()
+      expect(done).toBe(false)
+      await w.clock.run(21_000)
+      await closing
+      expect(done).toBe(true)
+      expect(a.state()).toMatchObject({ phase: "closed", remote: "pending" })
     })
   })
 })

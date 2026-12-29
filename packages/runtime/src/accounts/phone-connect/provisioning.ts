@@ -48,6 +48,8 @@ export interface ExchangeInput {
   readonly sign: (payload: string) => Promise<string>
   readonly fetch?: FetchLike
   readonly now?: () => number
+  /** The exchange gives up after this long. Default 15 s. */
+  readonly timeoutMs?: number
 }
 
 export class ProvisioningAuthorizationError extends Error {
@@ -62,6 +64,8 @@ export class ProvisioningAuthorizationError extends Error {
 }
 
 /** The global fetch, without a cast. */
+const DEFAULT_TIMEOUT_MS = 15_000
+
 const defaultFetch: FetchLike = (url, init) => globalThis.fetch(url, init)
 
 function base(url: string): string {
@@ -84,6 +88,7 @@ export async function exchangeProvisioningAuthorization(input: ExchangeInput): P
   const res = await fetchImpl(url, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
+    signal: AbortSignal.timeout(input.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     body: JSON.stringify({
       botId: input.botId,
       installationId: input.installationId,
@@ -114,6 +119,7 @@ export async function revokeProvisioningAuthorization(
     const res = await fetchImpl(`${base(provisionerUrl)}/v1/authorizations/current`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${auth.token}`, accept: "application/json" },
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     })
     return res.ok || res.status === 404 || res.status === 401
   } catch {
