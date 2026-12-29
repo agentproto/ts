@@ -10239,8 +10239,6 @@ export function createSessionsRegistry(opts?: {
       // `killedMidTurn` mirror below would remain honest if this were ever
       // relaxed.
       const midTurn = rt.desc.busy === true
-      // `allowWorking` is the memory guard's critical stage only: it stops a working row on purpose
-      // (resumable, history kept); every other caller keeps the never-reap-work rule above.
       if (reapOpts?.allowWorking !== true && sessionMustNotReap(rt.desc, opts, busyDescendants(id).get(id)?.length ?? 0)) return false
       // Read `busy` before the flip so `killedMidTurn` stays honest.
       rt.desc.killedMidTurn = midTurn
@@ -10290,10 +10288,7 @@ export function createSessionsRegistry(opts?: {
       // one may carry a child — SIGTERM it best-effort, same as kill().
       sweeper.killChild(rt, "SIGTERM")
       schedulePersist()
-      const banner = endedReason === "memory-guard-stopped"
-        ? "── stopped by the memory guard because free memory was critically low; the session " +
-          "and its history are kept. Re-prompt to resume it in place. ──"
-        : isProviderBoxSession(rt.desc)
+      const banner = endedReason === "memory-guard-stopped" ? "── stopped by the memory guard (free memory critically low); history kept. Re-prompt to resume it in place. ──" : isProviderBoxSession(rt.desc)
         ? "── reaped after being idle past the sandbox threshold; its box was torn " +
           "down (paused instead when its work was not checkpointed). Re-prompt to " +
           "continue on the paused box, or a fresh one restored from the last checkpoint. ──"
