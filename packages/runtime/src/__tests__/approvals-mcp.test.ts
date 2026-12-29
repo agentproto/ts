@@ -96,6 +96,46 @@ describe("Approvals MCP: model-visible tools", () => {
     expect(nulled.status).toBe("pending")
   })
 
+  it("accepts a free-form preview with a warning naming { summary, sections }, and changes neither preview nor payload hash", async () => {
+    client = await connectClient()
+    const preview = {
+      category: "notice",
+      resume: "A short invented summary.",
+      messages: [{ agency: "Northwind Studio", subject: "Hello", body: "Line one\\nLine two" }],
+    }
+    const payload = { to: "hello@northwind.example", amount: 10 }
+    const requested = parse(
+      await client.callTool({ name: "approval_request", arguments: { kind: "send", title: "Send notice", preview, payload } }),
+    )
+    expect(requested.status).toBe("pending")
+    expect(String(requested.warning)).toContain("{ summary, sections }")
+    expect(String(requested.warning)).toContain("title")
+    expect(String(requested.warning)).toContain("text")
+    const got = parse(await client.callTool({ name: "approval_get", arguments: { id: requested.id } }))
+    expect(got.preview).toEqual(preview)
+    expect(got.payload).toEqual(payload)
+    expect(got.payloadHash).toBe(requested.payloadHash)
+    expect(got.contentSha256).toBe(requested.payloadHash)
+    expect(got.warning).toBeUndefined()
+  })
+
+  it("gives no warning for a preview following { summary, sections }", async () => {
+    client = await connectClient()
+    const requested = parse(
+      await client.callTool({
+        name: "approval_request",
+        arguments: {
+          kind: "send",
+          title: "Send notice",
+          preview: { summary: "Send the notice", sections: [{ title: "To", text: "hello@northwind.example" }] },
+          payload: { to: "hello@northwind.example" },
+        },
+      }),
+    )
+    expect(requested.status).toBe("pending")
+    expect(requested.warning).toBeUndefined()
+  })
+
   it("approval_request -> approval_get -> approval_consume, end to end (operator caller)", async () => {
     client = await connectClient()
 

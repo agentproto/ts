@@ -296,6 +296,51 @@ describe("createSandboxAgentSessionHost", () => {
     expect(detachBox).toHaveBeenCalledTimes(1)
   })
 
+  it("a retained box whose provider exposes no pause() fails stop() loudly instead of no-oping", async () => {
+    process.env[FAKE_SLUG] = "or-key-123"
+    const stopBox = vi.fn(async () => {})
+    const provider = fakeProvider({
+      boot: vi.fn(async () => ({
+        mcpUrl: "https://sandbox-123.e2b.dev/mcp",
+        sandboxId: "sbx_123",
+        stop: stopBox,
+      })),
+    })
+    const host = await createSandboxAgentSessionHost({
+      provider,
+      spec: { provider: "e2b", config: { retain: true } },
+      secrets: { slugs: [FAKE_SLUG] },
+    })
+    await expect(host.stop()).rejects.toThrow(/retained.*no pause\(\)/)
+    expect(stopBox).not.toHaveBeenCalled()
+  })
+
+  it("a retained daemon-connect failure with no pause() falls back to stop and reports stopped", async () => {
+    process.env[FAKE_SLUG] = "or-key-123"
+    connectDaemonAgentSessionHostMock.mockImplementation(async () => {
+      throw new Error("could not reach the daemon")
+    })
+    const stopBox = vi.fn(async () => {})
+    const released = vi.fn()
+    const provider = fakeProvider({
+      boot: vi.fn(async () => ({
+        mcpUrl: "https://sandbox-123.e2b.dev/mcp",
+        sandboxId: "sbx_123",
+        stop: stopBox,
+      })),
+    })
+    await expect(
+      createSandboxAgentSessionHost({
+        provider,
+        spec: { provider: "e2b", config: { retain: true } },
+        onRetainedSandboxReleased: released,
+        secrets: { slugs: [FAKE_SLUG] },
+      }),
+    ).rejects.toMatchObject({ name: "SandboxHostBootFailedError", cleanedUp: "stopped" })
+    expect(stopBox).toHaveBeenCalledTimes(1)
+    expect(released).toHaveBeenCalledWith("sbx_123")
+  })
+
   it("omits pause() entirely when the booted sandbox doesn't support it", async () => {
     process.env[FAKE_SLUG] = "or-key-123"
     const provider = fakeProvider()
@@ -305,6 +350,51 @@ describe("createSandboxAgentSessionHost", () => {
       secrets: { slugs: [FAKE_SLUG] },
     })
     expect(host.pause).toBeUndefined()
+  })
+
+  it("stop({ force: true }) bypasses the retained pause guard and calls the provider stop", async () => {
+    process.env[FAKE_SLUG] = "or-key-123"
+    const stopBox = vi.fn(async () => {})
+    const provider = fakeProvider({
+      boot: vi.fn(async () => ({
+        mcpUrl: "https://sandbox-123.e2b.dev/mcp",
+        sandboxId: "sbx_123",
+        stop: stopBox,
+      })),
+    })
+    const host = await createSandboxAgentSessionHost({
+      provider,
+      spec: { provider: "e2b", config: { retain: true } },
+      secrets: { slugs: [FAKE_SLUG] },
+    })
+    await host.stop({ force: true })
+    expect(stopBox).toHaveBeenCalledTimes(1)
+  })
+
+  it("a retained connect-failure cleanup whose fallback stop fails reports cleanedUp failed and keeps the marker", async () => {
+    process.env[FAKE_SLUG] = "or-key-123"
+    connectDaemonAgentSessionHostMock.mockImplementation(async () => {
+      throw new Error("could not reach the daemon")
+    })
+    const stopBox = vi.fn(async () => { throw new Error("provider stop refused") })
+    const released = vi.fn()
+    const provider = fakeProvider({
+      boot: vi.fn(async () => ({
+        mcpUrl: "https://sandbox-123.e2b.dev/mcp",
+        sandboxId: "sbx_123",
+        stop: stopBox,
+      })),
+    })
+    await expect(
+      createSandboxAgentSessionHost({
+        provider,
+        spec: { provider: "e2b", config: { retain: true } },
+        onRetainedSandboxReleased: released,
+        secrets: { slugs: [FAKE_SLUG] },
+      }),
+    ).rejects.toMatchObject({ name: "SandboxHostBootFailedError", cleanedUp: "failed" })
+    expect(stopBox).toHaveBeenCalledTimes(1)
+    expect(released).not.toHaveBeenCalled()
   })
 
   it("forwards expose() and ports from the booted sandbox when present", async () => {

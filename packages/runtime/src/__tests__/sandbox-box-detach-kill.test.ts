@@ -15,7 +15,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSandboxAgentSessionProxy } from "../sandbox/agent-session-proxy.js"
@@ -173,6 +173,35 @@ describe("sandbox box teardown on kill", () => {
 
     expect(host.stop).toHaveBeenCalledTimes(1)
     expect(host.pause).not.toHaveBeenCalled()
+    reg.shutdown()
+  })
+
+  it("agent_kill PAUSES a retained box instead of destroying it", async () => {
+    recordSandboxBoot({ sandboxId: "sbx_keep", provider: "e2b", state: "booted", sessionId: "sess_keep" })
+    mkdirSync(`${process.env.AGENTPROTO_SANDBOX_LEDGER}.retained/box-sbx_keep`, { recursive: true })
+    const host = makeHost()
+    const reg = registry()
+    const desc = reg.spawnAgent({
+      workspaceSlug: "default",
+      cwd: "/home/user",
+      agentSession: createSandboxAgentSessionProxy({
+        host,
+        remoteSessionId: "remote_keep",
+        lifecyclePolicy: { teardown: "kill" },
+        ledger: { sandboxId: "sbx_keep", provider: "e2b", sessionId: "sess_keep" },
+      }),
+      adapterSlug: "claude-code",
+      remote: true,
+      sandboxId: "sbx_keep",
+      sandboxProvider: "e2b",
+      sandboxTeardown: "kill",
+    })
+
+    expect(reg.kill(desc.id)).toBe(true)
+    await flush()
+
+    expect(host.pause).toHaveBeenCalledTimes(1)
+    expect(host.stop).not.toHaveBeenCalled()
     reg.shutdown()
   })
 

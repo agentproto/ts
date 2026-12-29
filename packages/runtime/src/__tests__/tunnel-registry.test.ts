@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { TunnelRegistry, type TunnelDescriptor } from "../tunnels/registry.js"
@@ -138,17 +138,45 @@ describe("TunnelRegistry", () => {
     )
   })
 
-  it("create marks descriptor as error when provider start() throws", async () => {
+  it("create leaves no ghost descriptor when provider start() throws", async () => {
     const mock = makeMockProvider({ failStart: true })
-    const { reg } = makeRegistry(tmp, mock)
+    const { reg, persistPath } = makeRegistry(tmp, mock)
 
     await expect(reg.create({ targetPort: 9999 })).rejects.toThrow("mock start failure")
 
-    // The errored descriptor should still be in the registry
-    const list = reg.list()
-    expect(list).toHaveLength(1)
-    expect(list[0]?.status).toBe("error")
-    expect(list[0]?.lastError).toContain("mock start failure")
+    // A create that fails to start is rolled back: nothing is registered or persisted.
+    expect(reg.list()).toHaveLength(0)
+    expect(existsSync(persistPath)).toBe(true)
+    const persisted = JSON.parse(readFileSync(persistPath, "utf8")) as { tunnels?: unknown[] }
+    expect(persisted.tunnels ?? []).toHaveLength(0)
+  })
+
+  it("create keeps the error descriptor when a remote-state provider fails so purge can clean it up", async () => {
+    const mock = makeMockProvider({ failStart: true })
+    const { reg } = makeRegistry(tmp, mock)
+
+    await expect(
+      reg.create({ targetPort: 4001, provider: "cloudflare-managed", hostname: "app.example.test", public: true }),
+    ).rejects.toThrow("mock start failure")
+
+    expect(reg.list()).toHaveLength(1)
+    expect(reg.list()[0]).toMatchObject({
+      provider: "cloudflare-managed",
+      status: "error",
+      lastError: expect.stringContaining("mock start failure"),
+    })
+  })
+
+  it("create notifies change listeners when it rolls back a failed start", async () => {
+    const mock = makeMockProvider({ failStart: true })
+    const { reg } = makeRegistry(tmp, mock)
+    const seen: number[] = []
+    reg.onChange(() => seen.push(reg.list().length))
+
+    await expect(reg.create({ targetPort: 4002 })).rejects.toThrow("mock start failure")
+
+    expect(seen.length).toBeGreaterThanOrEqual(2)
+    expect(seen.at(-1)).toBe(0)
   })
 
   // ── list ─────────────────────────────────────────────────────────────────────

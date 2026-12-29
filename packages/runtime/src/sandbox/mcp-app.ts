@@ -44,6 +44,7 @@ import { randomBytes } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { McpAppUiCsp } from "@agentproto/mcp-app-host/csp"
 import { canonName, splitHost } from "../http/host-label.js"
+import { isLocalNetworkHost, LOCAL_HOST_SUFFIX } from "../http/local-network-host.js"
 import { buildSandboxCspHeader, toOrigin } from "@agentproto/mcp-app-host/csp"
 
 export type McpAppSandboxMode = "subdomain" | "port" | "off"
@@ -97,8 +98,6 @@ export type SandboxHostKind =
 
 const TOKEN = /^[0-9a-f]{32}$/
 const SANDBOX_SUFFIX = ".sandbox.localhost"
-/** Local-network name suffixes (matched against `.host`). */
-const LOCAL_SUFFIX = /\.(localhost|local|internal|localdomain|lan|home|corp|home\.arpa|intranet|private)$/
 const LOOPBACK_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"])
 const DEFAULT_TTL_MS = 15 * 60 * 1000
 const DEFAULT_MAX_VIEWS = 256
@@ -116,27 +115,6 @@ function originOf(value: string | undefined): URL | null {
   } catch {
     return null
   }
-}
-
-/** Loopback, unspecified, private, link-local, CGNAT and ULA addresses (host
- *  already canonicalised by the URL parser, IPv6 still bracketed). */
-function isLocalAddress(host: string): boolean {
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const [a, b] = host.split(".").map(Number) as [number, number]
-    return (
-      a === 127 || a === 0 || a === 10 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 198 && (b === 18 || b === 19))
-    )
-  }
-  // Every IPv6 literal (loopback, mapped, compatible, NAT64, 6to4, ULA,
-  // link-local, …) is dropped: there is no legitimate reason for a view to
-  // name one, and enumerating the local ranges is how holes appear.
-  if (host.startsWith("[")) return true
-  return false
 }
 
 export interface McpAppSandbox {
@@ -264,7 +242,7 @@ export function createMcpAppSandbox(
     const base = canonName(wildcard ? bare.slice(2) : bare)
     // Wildcard hosts: anything wildcarding a local suffix, or covering the page's own host.
     if (wildcard) {
-      if (LOCAL_SUFFIX.test(`.${base}`)) return true
+      if (LOCAL_HOST_SUFFIX.test(`.${base}`)) return true
       return pageHosts.some((h) => h === base || h.endsWith(`.${base}`))
     }
     let host = ""
@@ -274,10 +252,7 @@ export function createMcpAppSandbox(
     } catch {
       return true // fail closed: drop what the URL parser refuses
     }
-    if (host === "localhost" || LOCAL_SUFFIX.test(`.${host}`)) return true
-    if (!host.includes(".") && !host.startsWith("[")) return true // single-label LAN names (`mac-studio`)
-    if (isLocalAddress(host)) return true
-    return pageHosts.includes(host)
+    return isLocalNetworkHost(host) || pageHosts.includes(host)
   }
 
   function viewUrl(token: string, requestHost: string | undefined): RegisteredView | null {

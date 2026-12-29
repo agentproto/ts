@@ -282,6 +282,10 @@ with the session key may run is decided by the host for each tool (see
 the small writes the app opens with `ui.remote.open`, and a short list of host
 reads. Anything else is refused with the code `host_only`.
 
+Set the optional `launcher` object to enable the dedicated service integration.
+Its hostname is reserved at runtime startup. See the
+[owner launcher operations guide](../../operations/owner-launcher.md).
+
 ### `daemon: object`
 
 Defaults for `agentproto daemon` and `agentproto serve`:

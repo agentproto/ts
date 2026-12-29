@@ -56,10 +56,12 @@ export function PreviewDetails({ model, mode, labels }: { model: PreviewModel; m
         <dl className="apui-sections">
           {model.sections.map((s, i) => (
             <div className="apui-section" key={`${i}:${s.title}`}>
-              <dt>
-                <SafeText value={s.title} max={10_000} labels={labels} />
-                {s.titleCut ? <span className="apui-muted"> {label(labels, "preview.shortened")}</span> : null}
-              </dt>
+              {s.title !== "" ? (
+                <dt>
+                  <SafeText value={s.title} max={10_000} labels={labels} />
+                  {s.titleCut ? <span className="apui-muted"> {label(labels, "preview.shortened")}</span> : null}
+                </dt>
+              ) : null}
               <dd>
                 <SafeText value={s.text} max={10_000} multiline labels={labels} />
                 {s.textCut ? <span className="apui-muted"> {label(labels, "preview.shortened")}</span> : null}

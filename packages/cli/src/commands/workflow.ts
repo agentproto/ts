@@ -63,6 +63,10 @@ Usage:
                             [--force] [--json]
   agentproto workflow status <runId> [--json]
   agentproto workflow list [--json]
+  agentproto workflow definitions [--scope workspace|app|created]
+                            [--limit <n>] [--cursor <token>] [--full] [--compact]
+                            [--json]
+  agentproto workflow definition <ref> [--validate] [--full] [--json]
   agentproto workflow cancel <runId> [--json]
   agentproto workflow resolve <runId> (--approve | --reject)
                             [--approval-id <id>] [--who <name>] [--note <text>]
@@ -92,6 +96,14 @@ run-file:
   same runner as \`start\`. Poll with \`status\`.
   Rides /mcp as the \`workflow_run_file\` tool (no REST twin exists).
 
+definitions / definition:
+  Read the WORKFLOW.md definitions the daemon knows (not runs): registered
+  workspaces, installed apps and the daemon home. \`definitions\` lists them
+  with qualified refs (\`ws:<slug>/<id>\`, \`app:<appId>/<id>\`, \`created:<id>\`);
+  \`definition <ref>\` reads one, with \`--validate\` building it from its
+  manifest (a failure is reported as a loadError, not an error exit).
+  Read-only; absolute paths only with \`--full\`.
+
 cancel:
   Requires the explicit <runId>. In-flight steps finish; no NEW stages start.
 
@@ -114,6 +126,8 @@ Examples:
   agentproto workflow run-file WORKFLOW.md --input-json '{"pr": 42}'
   agentproto workflow status wf_a1b2c3
   agentproto workflow list
+  agentproto workflow definitions --scope app
+  agentproto workflow definition ws:main/review --validate
   agentproto workflow cancel wf_a1b2c3
   agentproto workflow resolve wf_a1b2c3 --approve --who jeremy
 `
@@ -135,6 +149,12 @@ export async function runWorkflow(args: readonly string[]): Promise<number> {
     case "list":
     case "ls":
       return runList(rest)
+    case "definitions":
+    case "defs":
+      return runDefinitions(rest)
+    case "definition":
+    case "def":
+      return runDefinition(rest)
     case "cancel":
       return runCancel(rest)
     case "resolve":
@@ -145,7 +165,7 @@ export async function runWorkflow(args: readonly string[]): Promise<number> {
     default:
       process.stderr.write(
         `agentproto workflow: unknown subcommand "${sub}"\n` +
-          `  Known: start | run-file | status | list | cancel | resolve\n`,
+          `  Known: start | run-file | status | list | definitions | definition | cancel | resolve\n`,
       )
       return 2
   }
@@ -490,6 +510,181 @@ async function runList(args: readonly string[]): Promise<number> {
         "\n",
     )
   }
+  return 0
+}
+
+// ── definitions / definition ─────────────────────────────────────────
+
+interface WorkflowDefinitionRow {
+  ref?: string
+  id: string
+  scope: string
+  owner?: string
+  status: string
+  addressable?: boolean
+  name?: string
+  description?: string
+  version?: string
+  error?: string
+  shadowed?: string[]
+  path?: string
+}
+
+interface WorkflowDefinitionListBody {
+  items?: WorkflowDefinitionRow[]
+  nextCursor?: string
+  total?: number
+}
+
+interface WorkflowDefinitionGetBody {
+  definition: WorkflowDefinitionRow
+  inputs?: unknown
+  outputs?: unknown
+  steps?: Array<{ id?: unknown; kind?: unknown }>
+  triggers?: unknown
+  routines?: unknown
+  warnings?: unknown
+  loadError?: string
+}
+
+async function runDefinitions(args: readonly string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: [...args],
+    allowPositionals: false,
+    strict: true,
+    options: {
+      scope: { type: "string" },
+      limit: { type: "string" },
+      cursor: { type: "string" },
+      full: { type: "boolean", default: false },
+      compact: { type: "boolean" },
+      json: { type: "boolean", default: false },
+    },
+  })
+  const fail = (msg: string): number => {
+    process.stderr.write(`agentproto workflow definitions: ${msg}\n`)
+    return 2
+  }
+  if (values.scope !== undefined && !["workspace", "app", "created"].includes(values.scope)) {
+    return fail("--scope must be workspace, app or created")
+  }
+  if (values.limit !== undefined) {
+    const limit = Number(values.limit)
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      return fail("--limit must be an integer from 1 to 200")
+    }
+  }
+  const daemon = await withDaemon("agentproto workflow definitions")
+  if (!daemon.ok) return daemon.code
+  const params = new URLSearchParams()
+  if (values.scope !== undefined) params.set("scope", values.scope)
+  if (values.limit !== undefined) params.set("limit", values.limit)
+  if (values.cursor !== undefined) params.set("cursor", values.cursor)
+  if (values.full === true) params.set("full", "true")
+  if (values.compact !== undefined) params.set("compact", String(values.compact))
+  const qs = params.toString()
+  let body: WorkflowDefinitionListBody
+  try {
+    body = await httpGetJson<WorkflowDefinitionListBody>(
+      `${daemon.endpoint.url}/workflow-definitions${qs ? `?${qs}` : ""}`,
+    )
+  } catch (err) {
+    process.stderr.write(
+      `agentproto workflow definitions: ${describeDaemonError(
+        err instanceof Error ? err.message : String(err),
+      )}\n`,
+    )
+    return 1
+  }
+  if (values.json) {
+    process.stdout.write(JSON.stringify(body, null, 2) + "\n")
+    return 0
+  }
+  const items = body.items ?? []
+  if (items.length === 0) {
+    process.stdout.write("No workflow definitions.\n")
+    return 0
+  }
+  process.stdout.write(
+    `${items.length} workflow definition(s)${body.total !== undefined ? ` of ${body.total}` : ""}:\n\n`,
+  )
+  for (const d of items) {
+    process.stdout.write(
+      `  ${d.ref ?? d.id}\n` +
+        `    Scope:    ${d.scope}${d.owner ? ` (${d.owner})` : ""}\n` +
+        `    Status:   ${d.status}${d.error ? ` — ${d.error}` : ""}\n` +
+        (d.description ? `    ${d.description}\n` : "") +
+        (d.path ? `    Path:     ${d.path}\n` : "") +
+        (d.shadowed?.length ? `    Shadowed: ${d.shadowed.join(", ")}\n` : "") +
+        "\n",
+    )
+  }
+  if (body.nextCursor) {
+    process.stdout.write(`Next page: --cursor ${body.nextCursor}\n`)
+  }
+  return 0
+}
+
+async function runDefinition(args: readonly string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    strict: true,
+    options: {
+      validate: { type: "boolean", default: false },
+      full: { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
+    },
+  })
+  const ref = positionals[0]
+  if (!ref) {
+    process.stderr.write(
+      "agentproto workflow definition: missing <ref> (a bare id or ws:<slug>/<id>, app:<appId>/<id>, created:<id>).\n" +
+        "  Try: agentproto workflow definitions\n",
+    )
+    return 2
+  }
+  const daemon = await withDaemon("agentproto workflow definition")
+  if (!daemon.ok) return daemon.code
+  const params = new URLSearchParams()
+  if (values.validate === true) params.set("validate", "true")
+  if (values.full === true) params.set("full", "true")
+  const qs = params.toString()
+  let body: WorkflowDefinitionGetBody
+  try {
+    body = await httpGetJson<WorkflowDefinitionGetBody>(
+      `${daemon.endpoint.url}/workflow-definitions/${encodeURIComponent(ref)}${qs ? `?${qs}` : ""}`,
+    )
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/HTTP 404/.test(msg)) {
+      process.stderr.write(
+        `agentproto workflow definition: no definition "${ref}".\n  Try: agentproto workflow definitions\n`,
+      )
+      return 3
+    }
+    process.stderr.write(`agentproto workflow definition: ${describeDaemonError(msg)}\n`)
+    return 1
+  }
+  if (values.json) {
+    process.stdout.write(JSON.stringify(body, null, 2) + "\n")
+    return 0
+  }
+  const d = body.definition
+  let out =
+    `Workflow definition ${d.ref ?? d.id}\n` +
+    `  Status:  ${d.status}${d.error ? ` (${d.error})` : ""}\n` +
+    `  Scope:   ${d.scope}${d.owner ? ` (${d.owner})` : ""}\n`
+  if (d.name) out += `  Name:    ${d.name}\n`
+  if (d.version) out += `  Version: ${d.version}\n`
+  if (d.description) out += `  Description: ${d.description}\n`
+  if (d.path) out += `  Path:    ${d.path}\n`
+  if (d.shadowed?.length) out += `  Shadowed: ${d.shadowed.join(", ")}\n`
+  if (body.steps?.length) {
+    out += `  Steps:   ${body.steps.map(s => `${String(s.id)} (${String(s.kind)})`).join(", ")}\n`
+  }
+  if (body.loadError) out += `  Load error: ${body.loadError}\n`
+  process.stdout.write(out)
   return 0
 }
 

@@ -76,6 +76,8 @@ export function registerTunnelTools(
     expiresAt: t.expiresAt,
     warning: t.warning,
     status: t.status,
+    retryAt: t.retryAt,
+    retryAttempt: t.retryAttempt,
     health: t.health?.state,
     hostname: t.hostname,
     hostnames: t.hostnames,

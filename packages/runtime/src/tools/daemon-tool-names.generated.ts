@@ -115,6 +115,7 @@ const DAEMON_TOOL_NAME_LIST = [
   "bundle_delete",
   "bundle_list",
   "bundle_update",
+  "capabilities_catalog",
   "capabilities_inventory",
   "capability_discover",
   "catalog_diff",

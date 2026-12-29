@@ -1,5 +1,9 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
+import { DurableProofBindings } from "../proof-bindings.js"
 import { createOwnerOpening, KEY_TTL_MS, CODE_TTL_MS, type OwnerAuditEntry, type OwnerOpening, type OwnerOpeningRegistry } from "../service.js"
 import type { OwnerOpeningSetting } from "../settings.js"
 import { newTestTelegramKeys, proofFields, signProof } from "../../../__tests__/helpers/telegram-ed25519-fixture.js"
@@ -30,7 +34,7 @@ const on = (over: Partial<Extract<OwnerOpeningSetting, { state: "on" }>> = {}): 
 })
 
 let seq = 0
-function rig(): Rig {
+function rig(proofBindingsPath?: string): Rig {
   const audit: OwnerAuditEntry[] = []
   const setting: Rig["setting"] = { value: on() }
   const apps: Rig["apps"] = new Map([[A, {}], [B, {}]])
@@ -47,6 +51,7 @@ function rig(): Rig {
     now: () => clock.ms,
     audit: e => audit.push(e),
     telegramPublicKey: keys.publicKey,
+    proofBindingsPath,
   })
   return {
     svc, audit, setting, apps, clock, isolation,
@@ -138,6 +143,22 @@ describe("owner opening: proof to code", () => {
     expect([x.ok, y.ok].filter(Boolean)).toHaveLength(1)
     const lost = x.ok ? y : x
     expect(lost).toEqual({ ok: false, error: "proof_bound" })
+  })
+
+  it("reuses space only at expiry in a full durable binding store", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-proof-bindings-"))
+    try {
+      const path = join(dir, "bindings.sqlite")
+      const first = new DurableProofBindings(path, 1)
+      expect(first.bind("proof-a", A, 2000, 1000)).toBe("bound")
+
+      const restarted = new DurableProofBindings(path, 1)
+      expect(restarted.bind("proof-b", B, 3000, 1999)).toBe("full")
+      expect(restarted.bind("proof-a", B, 2000, 1999)).toBe("other_app")
+      expect(restarted.bind("proof-b", B, 3000, 2000)).toBe("bound")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it("does not bind a proof that was refused", async () => {
@@ -269,5 +290,135 @@ describe("owner opening: the audit", () => {
     expect(text).not.toContain(proof)
     // The reason is a fixed word.
     for (const e of r.audit) if (e.reason) expect(e.reason).toMatch(/^[a-z_]+$/)
+  })
+})
+
+describe("owner launcher grants", () => {
+  const C = "@acme/calendar"
+  const launcher = { appId: A, origin: "https://launcher.example.com", credentialFile: "/launcher.key", allowedApps: [A, B, C] }
+
+  it("preserves app and launcher proof bindings across restarts while discarding grants and codes", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-proof-bindings-"))
+    try {
+      const path = join(dir, "bindings.sqlite")
+      const first = rig(path)
+      first.setting.value = on({ launcher })
+      const appProof = first.proof()
+      const launcherProof = first.proof()
+      const exchange = await first.svc.exchange(appProof, A, undefined)
+      const launched = await first.svc.startLauncher(launcherProof, launcher, undefined)
+      if (!exchange.ok || !launched.ok) throw new Error("Initial exchange failed")
+
+      const restarted = rig(path)
+      restarted.setting.value = on({ launcher })
+      expect(await restarted.svc.exchange(appProof, A, undefined)).toMatchObject({ ok: true, appId: A })
+      expect(await restarted.svc.exchange(appProof, B, undefined)).toEqual({ ok: false, error: "proof_bound" })
+      expect(await restarted.svc.startLauncher(appProof, launcher, undefined)).toEqual({ ok: false, error: "proof_bound" })
+      expect(await restarted.svc.startLauncher(launcherProof, launcher, undefined)).toEqual({ ok: false, error: "proof_bound" })
+      expect(await restarted.svc.exchange(launcherProof, A, undefined)).toEqual({ ok: false, error: "proof_bound" })
+      expect(await restarted.svc.redeem(exchange.code, A, undefined)).toEqual({ ok: false, error: "code_invalid" })
+      expect(await restarted.svc.launch(launched.grant, B, launcher, undefined)).toEqual({ ok: false, error: "launcher_grant_invalid" })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses both exchange modes when the binding store is unreadable", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentproto-proof-bindings-"))
+    try {
+      const path = join(dir, "bindings.sqlite")
+      await writeFile(path, "invalid state", { mode: 0o600 })
+      const r = rig(path)
+      r.setting.value = on({ launcher })
+      expect(await r.svc.exchange(r.proof(), A, undefined)).toEqual({ ok: false, error: "busy" })
+      expect(await r.svc.startLauncher(r.proof(), launcher, undefined)).toEqual({ ok: false, error: "busy" })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  async function start(r: Rig) {
+    r.setting.value = on({ launcher })
+    r.apps.set(C, {})
+    const result = await r.svc.startLauncher(r.proof(), launcher, undefined)
+    if (!result.ok) throw new Error(result.error)
+    return result
+  }
+
+  it("opens three allowed apps using ordinary single-use codes and audits each launch", async () => {
+    const r = rig()
+    const { grant } = await start(r)
+    for (const appId of [A, B, C]) {
+      const result = await r.svc.launch(grant, appId, launcher, undefined)
+      if (!result.ok) throw new Error(result.error)
+      expect(result).toMatchObject({ appId, expiresAtMs: r.clock.ms + CODE_TTL_MS })
+      expect(await r.svc.redeem(result.code, appId, undefined)).toMatchObject({ ok: true })
+      expect(await r.svc.redeem(result.code, appId, undefined)).toEqual({ ok: false, error: "code_invalid" })
+    }
+    expect(r.audit.filter(event => event.route === "launch").map(event => event.appId)).toEqual([A, B, C])
+  })
+
+  it("binds exchanges atomically, rejects replay and refuses either direction across modes", async () => {
+    const r = rig()
+    r.setting.value = on({ launcher })
+    const normal = r.proof()
+    await r.svc.exchange(normal, A, undefined)
+    expect(await r.svc.startLauncher(normal, launcher, undefined)).toEqual({ ok: false, error: "proof_bound" })
+
+    const launchProof = r.proof()
+    const [first, second, ordinary] = await Promise.all([
+      r.svc.startLauncher(launchProof, launcher, undefined),
+      r.svc.startLauncher(launchProof, launcher, undefined),
+      r.svc.exchange(launchProof, A, undefined),
+    ])
+    expect(first.ok).toBe(true)
+    expect(second).toEqual({ ok: false, error: "proof_bound" })
+    expect(ordinary).toEqual({ ok: false, error: "proof_bound" })
+  })
+
+  it("rechecks the owner, bot and allowed list, and expires with the proof", async () => {
+    const r = rig()
+    const { grant, expiresAtMs } = await start(r)
+    for (const changed of [on({ launcher, telegramIds: [] }), on({ launcher, telegramBotIds: [] }),
+      on({ launcher: { ...launcher, allowedApps: [A] } })]) {
+      r.setting.value = changed
+      expect(await r.svc.launch(grant, B, launcher, undefined)).toEqual({ ok: false, error: "launcher_target_denied" })
+    }
+    r.setting.value = on({ launcher })
+    r.clock.ms = expiresAtMs
+    expect(await r.svc.launch(grant, B, launcher, undefined)).toEqual({ ok: false, error: "launcher_grant_invalid" })
+  })
+
+  it("refuses a launcher-bound proof in both modes at the exact expiration instant", async () => {
+    const r = rig()
+    r.setting.value = on({ launcher })
+    const signed = r.proof()
+    const result = await r.svc.startLauncher(signed, launcher, undefined)
+    if (!result.ok) throw new Error(result.error)
+    r.clock.ms = result.expiresAtMs
+    expect(await r.svc.exchange(signed, A, undefined)).toEqual({ ok: false, error: "proof_invalid" })
+    expect(await r.svc.startLauncher(signed, launcher, undefined)).toEqual({ ok: false, error: "proof_invalid" })
+  })
+
+  it("rechecks launcher authorization for an already issued app key", async () => {
+    const r = rig()
+    const { grant } = await start(r)
+    const result = await r.svc.launch(grant, B, launcher, undefined)
+    if (!result.ok) throw new Error(result.error)
+    const key = await r.svc.redeem(result.code, B, undefined)
+    if (!key.ok) throw new Error(key.error)
+    expect(await r.svc.checkKey(key.key, B)).toMatchObject({ ok: true })
+    r.setting.value = on({ launcher: { ...launcher, allowedApps: [A] } })
+    expect(await r.svc.checkKey(key.key, B)).toMatchObject({ ok: false, error: "owner_access_withdrawn" })
+  })
+
+  it("enforces the session count atomically and the owner rate across grants", async () => {
+    const r = rig()
+    for (const expected of [10, 10, 0]) {
+      const { grant } = await start(r)
+      const results = await Promise.all(Array.from({ length: 11 }, () => r.svc.launch(grant, B, launcher, undefined)))
+      expect(results.filter(result => result.ok)).toHaveLength(expected)
+      expect(results.filter(result => !result.ok).every(result => result.error === "launcher_limit")).toBe(true)
+    }
   })
 })

@@ -9,7 +9,7 @@
  * the notice or the test output.
  */
 
-import { mkdtempSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it, expect, vi } from "vitest"
@@ -150,6 +150,56 @@ describe("file fallback (real fs, temp HOME)", () => {
       await expect(readLinuxToken("svc", "acct", deps)).resolves.toBe("b")
     } finally {
       rmSync(deps.home!, { recursive: true, force: true })
+    }
+  })
+
+  it("replaces a pre-existing 0644 file safely (new 0600 file, old content never rewritten in place) and tightens the directory to 0700", async () => {
+    const deps = noKeyringDeps()
+    try {
+      const file = linuxFile("svc", "acct", deps)
+      const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs")
+      mkdirSync(linuxFileDir(deps), { recursive: true, mode: 0o755 })
+      chmodSync(linuxFileDir(deps), 0o755)
+      writeFileSync(file, JSON.stringify({ v: "old-permissive-value" }), { mode: 0o644 })
+      chmodSync(file, 0o644)
+      const oldInode = statSync(file).ino
+
+      await writeLinuxToken("svc", "acct", "new-secret", deps)
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      expect(statSync(linuxFileDir(deps)).mode & 0o777).toBe(0o700)
+      expect(statSync(file).ino).not.toBe(oldInode)
+      await expect(readLinuxToken("svc", "acct", deps)).resolves.toBe("new-secret")
+    } finally {
+      rmSync(deps.home!, { recursive: true, force: true })
+    }
+  })
+
+  it("uses a forced backend explicitly and never falls back when it is unavailable", async () => {
+    const home = tempHome()
+    const keyring = fakeKeyring()
+    const deps: LinuxTokenDeps = { ...keyring.deps, home, notice: () => {} }
+    try {
+      // A live Secret Service exists, but the frozen backend is the file.
+      await writeLinuxToken("svc", "acct", "file-secret", { ...deps, backend: "file" })
+      const file = linuxFile("svc", "acct", deps)
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      await expect(readLinuxToken("svc", "acct", { ...deps, backend: "file" })).resolves.toBe("file-secret")
+      await expect(readLinuxToken("svc", "acct", deps)).resolves.toBeUndefined()
+      await expect(deleteLinuxToken("svc", "acct", { ...deps, backend: "file" })).resolves.toBe(true)
+      expect(existsSync(file)).toBe(false)
+
+      // No Secret Service, frozen backend libsecret: refuse, no file fallback.
+      const noKeyring = noKeyringDeps()
+      try {
+        await expect(
+          writeLinuxToken("svc2", "acct2", "libsecret-required", { ...noKeyring, backend: "libsecret" }),
+        ).rejects.toThrow()
+        expect(existsSync(linuxFile("svc2", "acct2", noKeyring))).toBe(false)
+      } finally {
+        rmSync(noKeyring.home!, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true })
     }
   })
 

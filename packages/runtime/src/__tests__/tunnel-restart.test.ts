@@ -219,6 +219,42 @@ describe("reusing a live cloudflared after an abrupt daemon restart", () => {
     expect(kills).toEqual([])
   })
 
+  it.each(["stop", "delete", "restart"] as const)(
+    "%s at the adoption boundary leaves the current descriptor intact",
+    async action => {
+      const persistPath = join(tmp, "adoption-boundary.json")
+      const orphanPid = 987654321
+      writeTunnels(persistPath, [provisionedFixture({ pid: orphanPid })])
+      const rec: Rec = { starts: [], stops: 0 }
+      const kills: number[] = []
+      let operation: Promise<unknown> | undefined
+      const reg = makeRegistry(rec, {
+        isProcessAlive: pid => pid === orphanPid,
+        isConnectorProcess: pid => pid === orphanPid,
+        killProcess: pid => void kills.push(pid),
+        onLog: line => {
+          if (!line.includes("reusing running connector")) return
+          if (action === "delete") operation = reg.delete("tun_legacy")
+          else if (action === "stop") operation = reg.stop("tun_legacy")
+          else operation = reg.stop("tun_legacy").then(() => reg.start("tun_legacy"))
+        },
+      }, persistPath)
+
+      await reg.restoreOnBoot()
+      expect(operation).toBeDefined()
+      await operation
+      expect(kills).toEqual([orphanPid])
+      expect(rec.starts).toHaveLength(action === "restart" ? 1 : 0)
+      if (action === "delete") expect(reg.get("tun_legacy")).toBeUndefined()
+      else if (action === "stop") {
+        expect(reg.get("tun_legacy")).toMatchObject({ status: "stopped", pid: null })
+        expect(reg.get("tun_legacy")?.url).toBeUndefined()
+      } else {
+        expect(reg.get("tun_legacy")).toMatchObject({ status: "active", pid: 4242 })
+      }
+    },
+  )
+
   it("spawns a fresh connector when the persisted pid is gone", async () => {
     const persistPath = join(tmp, "stale-pid.json")
     writeTunnels(persistPath, [provisionedFixture({ pid: 987654321 })])

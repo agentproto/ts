@@ -197,6 +197,73 @@ describe("agentproto workflow", () => {
     })
   })
 
+  describe("definitions", () => {
+    it("GETs /workflow-definitions with the query and renders rows", async () => {
+      httpGetJson.mockResolvedValue({
+        items: [
+          { ref: "ws:main/review", id: "review", scope: "workspace", owner: "main", status: "ok", description: "review description." },
+          { ref: "ws:main/broken", id: "broken", scope: "workspace", owner: "main", status: "error", error: "bad manifest" },
+        ],
+        total: 2,
+      })
+      const code = await runWorkflow(["definitions", "--scope", "workspace", "--limit", "2", "--full", "--json"])
+      expect(code).toBe(0)
+      expect(httpGetJson).toHaveBeenCalledWith(
+        "http://127.0.0.1:18790/workflow-definitions?scope=workspace&limit=2&full=true",
+      )
+      const out = JSON.parse(stdoutChunks.join(""))
+      expect(out.items).toHaveLength(2)
+    })
+
+    it("renders plain rows and requires a valid --scope and --limit", async () => {
+      httpGetJson.mockResolvedValue({ items: [{ ref: "ws:main/review", id: "review", scope: "workspace", status: "ok" }] })
+      expect(await runWorkflow(["definitions"])).toBe(0)
+      expect(stdoutChunks.join("")).toContain("ws:main/review")
+      expect(await runWorkflow(["definitions", "--scope", "nope"])).toBe(2)
+      expect(await runWorkflow(["definitions", "--limit", "0"])).toBe(2)
+      expect(stderrChunks.join("")).toContain("--scope")
+    })
+
+    it("prints an empty list and exits 1 on a daemon error", async () => {
+      httpGetJson.mockResolvedValue({ items: [] })
+      expect(await runWorkflow(["definitions"])).toBe(0)
+      expect(stdoutChunks.join("")).toContain("No workflow definitions.")
+      httpGetJson.mockRejectedValue(new Error("HTTP 500: boom"))
+      expect(await runWorkflow(["definitions"])).toBe(1)
+    })
+  })
+
+  describe("definition", () => {
+    it("requires <ref> and GETs the encoded ref with validate/full", async () => {
+      expect(await runWorkflow(["definition"])).toBe(2)
+      httpGetJson.mockResolvedValue({
+        definition: { ref: "app:my-app/review", id: "review", scope: "app", owner: "my-app", status: "ok" },
+        steps: [{ id: "first", kind: "tool" }],
+      })
+      const code = await runWorkflow(["definition", "app:my-app/review", "--validate", "--full"])
+      expect(code).toBe(0)
+      expect(httpGetJson).toHaveBeenCalledWith(
+        "http://127.0.0.1:18790/workflow-definitions/app%3Amy-app%2Freview?validate=true&full=true",
+      )
+      const out = stdoutChunks.join("")
+      expect(out).toContain("Workflow definition app:my-app/review")
+      expect(out).toContain("first (tool)")
+    })
+
+    it("renders loadError as a line and exits 3 on 404", async () => {
+      httpGetJson.mockResolvedValue({
+        definition: { id: "gate", scope: "workspace", status: "ok" },
+        steps: [{ id: "approve", kind: "gate" }],
+        loadError: "gate step needs a command",
+      })
+      expect(await runWorkflow(["definition", "gate", "--validate"])).toBe(0)
+      expect(stdoutChunks.join("")).toContain("Load error: gate step needs a command")
+      httpGetJson.mockRejectedValue(new Error('HTTP 404: {"error":"not_found"}'))
+      expect(await runWorkflow(["definition", "nope"])).toBe(3)
+      expect(stderrChunks.join("")).toContain('no definition "nope"')
+    })
+  })
+
   describe("cancel", () => {
     it("requires <runId> (no implicit target)", async () => {
       expect(await runWorkflow(["cancel"])).toBe(2)

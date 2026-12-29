@@ -596,6 +596,51 @@ describe("reaction runner", () => {
     expect(notDue?.nextAttemptAt).toBe(c.now() + 60_000)
   })
 
+  it("boot reconciliation reaps dead receipts older than 30 days", async () => {
+    const c = clock(Date.UTC(2026, 11, 28))
+    const file = join(tmp(), "receipts.json")
+    const oldKey = keyOf("exit:old-dead")
+    const oldRow: ReactionReceipt = {
+      receiptKey: oldKey,
+      sessionId: "sess-1",
+      event: EVENT,
+      occurrenceId: "exit:old-dead",
+      bindingId: "bind-1",
+      actionId: "session:clerk-pass",
+      configRevision: "clerk-pass-v1",
+      status: "dead",
+      attempt: 1,
+      maxAttempts: 3,
+      lastError: "command exited with code 1",
+      createdAt: c.now() - 31 * 24 * 60 * 60 * 1000,
+      completedAt: c.now() - 31 * 24 * 60 * 60 * 1000,
+      reactionDepth: 0,
+      redaction: "url-v1",
+    }
+    const youngKey = keyOf("exit:young-dead")
+    const youngRow: ReactionReceipt = {
+      ...oldRow,
+      receiptKey: youngKey,
+      occurrenceId: "exit:young-dead",
+      createdAt: c.now() - 1_000,
+      completedAt: c.now() - 1_000,
+    }
+    writeFileSync(file, JSON.stringify({ [oldKey]: oldRow, [youngKey]: youngRow }) + "\n")
+    const store = openStore(file, c)
+    const runner = createReactionRunner({
+      bus: createSessionEventBus(),
+      store,
+      bindings: [],
+      nowMs: c.now,
+      log: () => {},
+    })
+
+    await runner.reconcileOnBoot()
+
+    expect(store.get(oldKey)).toBeUndefined()
+    expect(store.get(youngKey)?.status).toBe("dead")
+  })
+
   it("leaves receipts of an unknown binding untouched and logs it once", async () => {
     const c = clock()
     const file = join(tmp(), "receipts.json")

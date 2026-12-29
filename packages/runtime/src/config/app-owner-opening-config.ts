@@ -20,9 +20,10 @@ export const APPS_OWNER_OPENING_CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     section: "advanced",
     label: "Owner opening of apps from a messaging client",
     help:
-      'Object { enabled, telegramIds, telegramBotIds, closedApps }. When enabled is true, an account listed in telegramIds (digits) that opens ' +
+      'Object { enabled, telegramIds, telegramBotIds, closedApps, launcher }. When enabled is true, an account listed in telegramIds (digits) that opens ' +
       "an installed app from the Telegram bot named in telegramBotIds (digits, not secret) reaches that app's screen: its reads, plus the small writes the app opens itself with ui.remote.open; " +
       "closedApps lists app ids that are never opened this way. Off by default: absent, enabled not true or an empty list refuses every opening. " +
+      "The optional launcher reserves a dedicated HTTPS hostname at startup. See the owner launcher operations guide. " +
       "Kept apart from approvals.humanTelegramIds. Read again at every check, so removing an id or switching it off acts at once on pages already open. " +
       "A value that is wrong or unreadable closes the opening. Owner-only: hand-edit this file; config_set never writes it, so an agent cannot widen who reads the apps.",
     default: {},

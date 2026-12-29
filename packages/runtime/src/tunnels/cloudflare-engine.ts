@@ -37,3 +37,4 @@ export {
   type ManagedZoneConfig,
   type TokenResolver,
 } from "../remote-providers/cloudflare-managed-config.js"
+export { CLOUDFLARED_MISSING } from "../remote-providers/cloudflared-runner.js"
