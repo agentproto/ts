@@ -164,22 +164,56 @@ running.
 ```text
 ─ agentproto · gateway up · http://127.0.0.1:18790 ─
   workspace    ~/code/my-project
+  bind         127.0.0.1
   pty          enabled (node-pty)
   origins      localhost:* only (default)
+  auth         open — loopback only
+  identity     shadow (observe only · no refusals)
   endpoints    /mcp · /sessions · /events · /sessions/:id/pty (WS) · /sessions/:id/terminal/input · /sessions/:id (PATCH)
   mode         tunnel → wss://example.com/api/v1/agentproto/tunnel
 ```
 
 Each line is a quick sanity check:
 
+- `bind` — the resolved bind address this daemon actually listens on,
+  not the URL shown in the header.
 - `pty` — whether `node-pty` was loadable. Without it, PTY-backed
   session routes return 501. Install with `npm i -g node-pty`.
 - `origins` — `STRICT` when `daemon.strictOrigins=true`. Empty
   strict allowlist is highlighted red (everything 401s except
   Bearer-token requests).
+- `auth` — `bearer (daemon.authToken)` when `daemon.authToken` or
+  `--auth-token` set a gateway token. Otherwise `open — loopback only`
+  on a loopback bind, or red `EXPOSED` on a non-loopback bind
+  (`0.0.0.0`, `::`, a LAN address) with no token set.
+- `identity` — the resolved `defaults.identity.sessionTokens` mode:
+  `shadow` (`observe only · no refusals`, the default), `enforce`, or
+  `off`. `shadow` counts caller identity at `GET /identity` without
+  refusing anything; it is not a delivery mode.
 - `mode` — `local-only` or `tunnel → <url>`. When `tunnel.e2e` is
   set, a `· e2e` tag is appended (the encryption is negotiated per
   reconnect; see [End-to-end encryption](#end-to-end-encryption-tunnele2e-opt-in)).
+
+### Shadow, observe and delivery
+
+The banner's `identity` line reports one of three independent
+observation switches, not a "delivery shadow" mode:
+
+- **Sentinel routing shadow** (`sentinel.routing.mode: "shadow"`,
+  default) logs and stamps the provider the router picks, but does not
+  change the provider a sentinel uses or how its events are delivered.
+- **Identity shadow** (`defaults.identity.sessionTokens: "shadow"`,
+  default) mints per-session tokens and counts verified, claimed,
+  mismatching, invalid and anonymous callers at `GET /identity`; it
+  refuses nothing.
+- **Spawn gate observe** (`defaults.spawn.delegationGate`,
+  `profileGate`, `stdioMountGate`, all default `observe`) counts and
+  warns on what enforcement would refuse; it changes no spawn decision
+  and no delivery.
+
+Delivery urgency is governed separately by `delivery.apply.types` (see
+[`session-follow.md`](../guides/session-follow.md#delivery-apply-wakefyidrop-per-event-type)),
+which is itself shadow by default unless a type is opted in.
 
 ## When to use `serve` vs `daemon install`
 

@@ -158,7 +158,8 @@ through a public URL, `agentpush` is hosted and durable, `session` is
 in-process. Today the choice is the fixed chain above. The signal router
 (agentproto/ts#2663) turns it into a visible rule table, in **shadow mode**:
 it decides, logs and stamps its decision, but the provider actually used does
-not change.
+not change. Delivery urgency and target are unaffected too: this is a routing
+observation mode, not a delivery shadow.
 
 - **The stamp.** A sentinel created by `sentinel_watch` or `POST /sentinels`
   carries `route` in `sentinel_list` and `agentproto sentinel status <id> --json`:

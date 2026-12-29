@@ -182,7 +182,9 @@ is ready; a `next-ready` rule that skips its first provider records
 `fallbackFrom` and a warning.
 
 **Shadow only in this release.** The router decides, logs and explains; it
-never changes the provider a sentinel is created on. `sentinel_watch` and
+never changes the provider a sentinel is created on, and it never changes
+delivery (urgency, target, or whether an event is delivered). It is a routing
+observation mode, not a "delivery shadow". `sentinel_watch` and
 `POST /sentinels` still use the legacy selection described under
 [Providers](#providers), stamp the router's decision on the sentinel as
 `route` (`rule`, `reason`, `routed`, `legacy`, `applied: false`), and append
