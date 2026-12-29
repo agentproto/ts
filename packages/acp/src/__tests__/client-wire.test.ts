@@ -84,6 +84,30 @@ afterEach(() => {
 })
 
 describe("createAcpClient on the raw ACP v1 wire", () => {
+  it("keeps a harness notice (a hook message) out of the reply text", async () => {
+    const agent = startRawAgent()
+    const client = await createAcpClient(agent.streams)
+    expect((await agent.next(isCall("initialize"))).params).toMatchObject({
+      clientCapabilities: { session: { notices: {} } },
+    })
+    const session = await client.newSession({ cwd: "/tmp" })
+    const turn = collect(session.prompt({ messages: text("go") as never }))
+    const prompt = await agent.next(isCall("session/prompt"))
+    const chunk = (value: string) =>
+      agent.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: value } })
+    await chunk("All done.")
+    await agent.update({ sessionUpdate: "notice", severity: "info", title: "Stop says: check the tests" })
+    await agent.update({ sessionUpdate: "notice", severity: "warning", title: "Model fallback", description: "Retried." })
+    await agent.send({ id: prompt.id, result: { stopReason: "end_turn" } })
+
+    const events = await turn
+    expect(events.flatMap(e => (e.kind === "text-delta" ? [e.text] : []))).toEqual(["All done."])
+    expect(events.filter(e => e.kind === "notice")).toEqual([
+      { kind: "notice", sessionId: SESSION_ID, text: "Stop says: check the tests" },
+      { kind: "notice", sessionId: SESSION_ID, text: "Model fallback: Retried." },
+    ])
+  })
+
   it("initializes with protocol version 1 and opens or resumes a session", async () => {
     const agent = startRawAgent()
     const client = await createAcpClient(agent.streams)

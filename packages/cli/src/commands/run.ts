@@ -324,6 +324,9 @@ function logToStderr(ev: StreamEvent): void {
     case "thought":
       process.stderr.write(`\x1b[2m[thought] ${ev.text}\x1b[0m\n`)
       break
+    case "notice":
+      process.stderr.write(`\x1b[2m[notice] ${ev.text}\x1b[0m\n`)
+      break
     case "turn-end":
       process.stderr.write(`\x1b[2m[turn-end: ${ev.reason}]\x1b[0m\n`)
       break
@@ -346,6 +349,9 @@ function printPretty(ev: StreamEvent): void {
       break
     case "thought":
       process.stderr.write(`\x1b[2m[thought] ${ev.text}\x1b[0m\n`)
+      break
+    case "notice":
+      process.stderr.write(`\x1b[2m[notice] ${ev.text}\x1b[0m\n`)
       break
     case "tool-call":
       process.stderr.write(
