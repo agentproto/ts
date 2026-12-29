@@ -65,16 +65,6 @@
       "file": "aip-53/draft/APP.schema.json",
       "field": "$defs.setupStep.oneOf.1.properties.guide",
       "reason": "prompt step guide: ordered plain-text instructions a host shows beside a field it serves itself; pending upstream spec PR"
-    },
-    {
-      "file": "aip-49/draft/ASSET.schema.json",
-      "field": "$defs.convertEdge.properties.rate.oneOf.0.properties.ratio",
-      "reason": "Fixed conversion ratios use exact positive decimal strings. Pending agentproto/agentproto#278."
-    },
-    {
-      "file": "aip-74/draft/BILLING.schema.json",
-      "field": "$defs.conversion.properties.rate.oneOf.0.properties.ratio",
-      "reason": "Fixed conversion ratios use exact positive decimal strings. Pending agentproto/agentproto#278."
     }
   ]
 }
