@@ -494,11 +494,11 @@ function toSource(row: SourceRow, baseDir: string | undefined): ConversationSour
  * the cold sessions only the on-disk sidecars still know. A registry row wins
  * over a sidecar of the same id.
  */
-export function conversationRows(
+export async function conversationRows(
   registry: Pick<SessionsRegistry, "list" | "transcriptBaseDir">,
-): SessionDescriptor[] {
-  const rows = new Map<string, SessionDescriptor>()
-  for (const row of coldSessionRows(registry.transcriptBaseDir)) rows.set(row.id, row)
+): Promise<SessionDescriptor[]> {
+  const cold = await coldSessionRows(registry.transcriptBaseDir)
+  const rows = new Map(cold.map(row => [row.id, row]))
   for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
   return [...rows.values()]
 }

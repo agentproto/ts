@@ -2,7 +2,7 @@ import { readFileSync, renameSync } from "node:fs"
 
 import { isRetired } from "../automation/session-retirement.js"
 import { isLiveSession } from "../orchestration/lineage-handover.js"
-import { coldSessionDescriptor, isForgottenSession, markSessionForgotten } from "./cold-list.js"
+import { coldSessionDescriptor, hasColdSession, isForgottenSession, markSessionForgotten } from "./cold-list.js"
 import { isReviewOrWorkflowSession } from "./list-filters.js"
 import type { SessionDescriptor } from "./types.js"
 
@@ -115,6 +115,11 @@ export function createColdHistory<T>({ persist, transcriptBaseDir, sessions, sou
     return record
   }
 
+  async function hasSessionForHistory(id: string): Promise<boolean> {
+    if (sessions.has(id) || history.has(id)) return true
+    return persist && !forgottenHistory.has(id) && hasColdSession(id, transcriptBaseDir)
+  }
+
   function restoreHistory(id: string, legacy = false): T | undefined {
     const row = history.get(id) ?? (legacy ? readLegacyHistory(id) : undefined)
     if (!row) return undefined
@@ -129,5 +134,5 @@ export function createColdHistory<T>({ persist, transcriptBaseDir, sessions, sou
     forgottenHistory.add(id)
   }
 
-  return { history, forgetHistory, restoreSnapshot, readHistory, readLegacyHistory, restoreHistory }
+  return { history, forgetHistory, restoreSnapshot, readHistory, readLegacyHistory, hasSessionForHistory, restoreHistory }
 }

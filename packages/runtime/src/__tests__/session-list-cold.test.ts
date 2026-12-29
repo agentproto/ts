@@ -7,7 +7,7 @@
  * at a temp dir, and the cold cache is reset per test.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -17,7 +17,7 @@ import { createMcpServer } from "@agentproto/mcp-server"
 
 import { registerSessionTools } from "../session-tools.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
-import { resetColdSessionCache } from "../sessions/cold-list.js"
+import { listSessionHistory, resetColdSessionCache } from "../sessions/cold-list.js"
 import type { SessionIndexEntry } from "../sessions/index-store.js"
 
 let tmp: string
@@ -95,6 +95,24 @@ const coldEntry = (id: string, over: Partial<SessionIndexEntry> = {}): SessionIn
 })
 
 describe("session_list — cold history", () => {
+  it("checks legacy rows without synchronous registry lookups, even on a cache hit", async () => {
+    const { reg, close } = await build()
+    const get = vi.spyOn(reg, "get")
+    try {
+      writeSidecar(coldEntry("sess_legacy"))
+      expect((await listSessionHistory(reg)).map(row => row.id)).toEqual(["sess_legacy"])
+
+      // The cached descriptor still exists, but lookup by its old id now fails.
+      writeFileSync(join(transcriptDir, "sess_legacy", "index.json"), JSON.stringify(coldEntry("sess_other")))
+      expect(await listSessionHistory(reg)).toEqual([])
+      expect(get).not.toHaveBeenCalled()
+    } finally {
+      get.mockRestore()
+      await close()
+      await reg.shutdown()
+    }
+  })
+
   it("includeCold merges disk-only sessions, flagged cold, newest-first", async () => {
     const { client, reg, close } = await build()
     reg.spawnAgent({ id: "sess_live", workspaceSlug: "default", cwd: tmp, adapterSlug: "claude-code", agentSession: makeAgent(), label: "live one" })

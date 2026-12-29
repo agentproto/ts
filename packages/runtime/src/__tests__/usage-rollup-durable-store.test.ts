@@ -25,10 +25,10 @@ import type { SessionsRegistry } from "../sessions/types.js"
 
 vi.mock("../sessions/index-store.js", async importOriginal => {
   const orig = await importOriginal<typeof import("../sessions/index-store.js")>()
-  return { ...orig, readAllSessionIndexes: vi.fn(orig.readAllSessionIndexes) }
+  return { ...orig, readAllSessionIndexesAsync: vi.fn(orig.readAllSessionIndexesAsync) }
 })
 
-const scan = vi.mocked(indexStore.readAllSessionIndexes)
+const scan = vi.mocked(indexStore.readAllSessionIndexesAsync)
 
 /** A registry holding `rows`, reading snapshots off `baseDir`. */
 function registryStub(rows: unknown[], baseDir: string): SessionsRegistry {

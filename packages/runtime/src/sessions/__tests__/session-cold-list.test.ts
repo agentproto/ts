@@ -5,8 +5,9 @@
  * pointed at a temp dir, never the real `~/.agentproto`.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -14,10 +15,13 @@ import {
   COLD_TTL_MS,
   coldSessionDescriptor,
   coldSessionRows,
+  isForgottenSession,
   resetColdSessionCache,
   sessionDescriptorFromIndexEntry,
 } from "../cold-list.js"
-import type { SessionIndexEntry } from "../index-store.js"
+import { readAllSessionIndexes, type SessionIndexEntry } from "../index-store.js"
+
+vi.mock("node:fs/promises", { spy: true })
 
 let baseDir: string
 
@@ -40,6 +44,9 @@ beforeEach(() => {
 
 afterEach(() => {
   resetColdSessionCache()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.mocked(readdir).mockClear()
   rmSync(baseDir, { recursive: true, force: true })
 })
 
@@ -113,35 +120,35 @@ describe("sessionDescriptorFromIndexEntry", () => {
 })
 
 describe("coldSessionRows — the TTL-cached scan", () => {
-  it("reads every sidecar under the base dir, newest activity first", () => {
+  it("reads every sidecar under the base dir, newest activity first", async () => {
     writeSidecar("sess_old", entry({ id: "sess_old", lastActivityAt: "2026-05-01T09:00:00.000Z" }))
     writeSidecar("sess_new", entry({ id: "sess_new", lastActivityAt: "2026-05-02T09:00:00.000Z" }))
-    expect(coldSessionRows(baseDir).map(s => s.id)).toEqual(["sess_new", "sess_old"])
+    expect((await coldSessionRows(baseDir)).map(s => s.id)).toEqual(["sess_new", "sess_old"])
   })
 
-  it("recovers a session with no sidecar from its transcript tail", () => {
+  it("recovers a session with no sidecar from its transcript tail", async () => {
     writeEvents("sess_derived", [
       { seq: 1, ts: "2026-05-03T10:00:00.000Z", kind: "user-prompt", text: "hello" },
     ])
-    const rows = coldSessionRows(baseDir)
+    const rows = await coldSessionRows(baseDir)
     expect(rows.map(s => s.id)).toEqual(["sess_derived"])
     expect(rows[0]!.cold).toBe(true)
   })
 
-  it("returns [] for a base dir that does not exist", () => {
-    expect(coldSessionRows(join(baseDir, "nope"))).toEqual([])
+  it("returns [] for a base dir that does not exist", async () => {
+    expect(await coldSessionRows(join(baseDir, "nope"))).toEqual([])
   })
 
-  it("serves the cached scan inside the TTL window and re-reads after a reset", () => {
+  it("serves the cached scan inside the TTL window and re-reads at expiry", async () => {
     writeSidecar("sess_a", entry({ id: "sess_a", lastActivityAt: "2026-05-01T09:00:00.000Z" }))
-    expect(coldSessionRows(baseDir, 1_000).map(s => s.id)).toEqual(["sess_a"])
+    expect((await coldSessionRows(baseDir, 1_000)).map(s => s.id)).toEqual(["sess_a"])
 
     // Inside the window: the new sidecar is invisible (still cached) …
     writeSidecar("sess_b", entry({ id: "sess_b", lastActivityAt: "2026-05-02T09:00:00.000Z" }))
-    expect(coldSessionRows(baseDir, 1_000 + COLD_TTL_MS - 1).map(s => s.id)).toEqual(["sess_a"])
+    expect((await coldSessionRows(baseDir, 1_000 + COLD_TTL_MS - 1)).map(s => s.id)).toEqual(["sess_a"])
 
     // … and a fresh scan picks it up.
-    expect(coldSessionRows(baseDir, 1_000 + COLD_TTL_MS).map(s => s.id)).toEqual(["sess_b", "sess_a"])
+    expect((await coldSessionRows(baseDir, 1_000 + COLD_TTL_MS)).map(s => s.id)).toEqual(["sess_b", "sess_a"])
 
     // A different base dir never reuses another dir's cache.
     const other = mkdtempSync(join(tmpdir(), "session-cold-other-"))
@@ -151,12 +158,93 @@ describe("coldSessionRows — the TTL-cached scan", () => {
         join(other, "sess_c", "index.json"),
         JSON.stringify({ ...entry(), id: "sess_c" }),
       )
-      expect(coldSessionRows(baseDir, 1_000 + COLD_TTL_MS).map(s => s.id)).toEqual(["sess_b", "sess_a"])
-      expect(coldSessionRows(other, 1_000 + COLD_TTL_MS).map(s => s.id)).toEqual(["sess_c"])
+      expect((await coldSessionRows(baseDir, 1_000 + COLD_TTL_MS)).map(s => s.id)).toEqual(["sess_b", "sess_a"])
+      expect((await coldSessionRows(other, 1_000 + COLD_TTL_MS)).map(s => s.id)).toEqual(["sess_c"])
     } finally {
       rmSync(other, { recursive: true, force: true })
     }
   })
+
+  it("matches the synchronous scan for ties, legacy transcripts, and forgotten rows", async () => {
+    for (const id of ["sess_z", "sess_a", "sess_forgotten"]) {
+      writeSidecar(id, entry({ id, archived: id === "sess_z" }))
+    }
+    writeFileSync(join(baseDir, "sess_forgotten", ".forgotten"), "")
+    writeEvents("sess_legacy", [{ kind: "user-prompt", text: "legacy" }])
+    writeEvents("sess_corrupt", [{ kind: "user-prompt", text: "recover" }])
+    writeFileSync(join(baseDir, "sess_corrupt", "index.json"), "{")
+    mkdirSync(join(baseDir, "sess_empty"))
+    writeFileSync(join(baseDir, "unrelated.txt"), "")
+
+    const expected = readAllSessionIndexes(baseDir)
+      .filter(row => !isForgottenSession(row.id, baseDir))
+      .map(sessionDescriptorFromIndexEntry)
+    expect(await coldSessionRows(baseDir)).toEqual(expected)
+  })
+
+  it("shares one scan between concurrent callers", async () => {
+    writeSidecar("sess_a", entry({ id: "sess_a" }))
+    const [first, second] = await Promise.all([coldSessionRows(baseDir), coldSessionRows(baseDir)])
+    expect(readdir).toHaveBeenCalledTimes(1)
+    expect(first).toHaveLength(1)
+    expect(second).toBe(first)
+  })
+
+  it("does not cache a scan invalidated while it was in flight", async () => {
+    writeSidecar("sess_a", entry({ id: "sess_a" }))
+    const pending = coldSessionRows(baseDir)
+    resetColdSessionCache()
+    await pending
+
+    writeSidecar("sess_b", entry({ id: "sess_b" }))
+    expect(await coldSessionRows(baseDir)).toHaveLength(2)
+    expect(readdir).toHaveBeenCalledTimes(2)
+  })
+
+  it("releases the cached rows at the TTL without a later lookup", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const now = Date.now()
+    writeSidecar("sess_a", entry({ id: "sess_a" }))
+    const first = await coldSessionRows(baseDir, now)
+    writeSidecar("sess_b", entry({ id: "sess_b" }))
+
+    vi.advanceTimersByTime(COLD_TTL_MS - 1)
+    expect(await coldSessionRows(baseDir, now)).toBe(first)
+    vi.advanceTimersByTime(1)
+    // Keep the lookup clock fixed so only the expiry timer can evict the rows.
+    expect((await coldSessionRows(baseDir, now)).map(row => row.id)).toContain("sess_b")
+  })
+
+  it("yields between batches while scanning 20,000 directories", async () => {
+    for (let i = 0; i < 20_000; i++) {
+      const id = `sess_${i}`
+      writeSidecar(id, entry({ id }))
+    }
+    const immediate = vi.spyOn(globalThis, "setImmediate")
+    const period = 50
+    let expected = performance.now() + period
+    let maxDelay = 0
+    let finishTick: (() => void) | undefined
+    const timer = setInterval(() => {
+      const now = performance.now()
+      maxDelay = Math.max(maxDelay, now - expected)
+      expected = now + period
+      finishTick?.()
+    }, period)
+    try {
+      const rows = await coldSessionRows(baseDir)
+      const yields = immediate.mock.calls.length
+      await new Promise<void>(resolve => { finishTick = resolve })
+      if (process.env.MEASURE_COLD_SCAN === "1") {
+        console.info(`Maximum 50 ms timer delay: ${maxDelay.toFixed(1)} ms`)
+      }
+      expect(rows).toHaveLength(20_000)
+      // Check the batch boundaries, since wall-clock timing depends on CI load.
+      expect(yields).toBeGreaterThanOrEqual(Math.ceil(20_000 / 64) - 1)
+    } finally {
+      clearInterval(timer)
+    }
+  }, 60_000)
 })
 
 describe("coldSessionDescriptor — the single-id rescue", () => {

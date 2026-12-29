@@ -136,7 +136,7 @@ export async function collectTranscriptSnapshots(
     // Disk-only rows: cached per `COLD_TTL_MS` by `coldSessionRows`, whose own
     // filter already drops `.forgotten` sidecars (a forgotten session must not
     // spend again). Same `agent-cli` rule as the registry side.
-    durable = coldSessionRows(registry.transcriptBaseDir).filter(
+    durable = (await coldSessionRows(registry.transcriptBaseDir)).filter(
       desc => desc.kind === "agent-cli" && !liveIds.has(desc.id),
     )
   }

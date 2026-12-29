@@ -105,7 +105,7 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
       ...(input.since !== undefined ? { seqSince: input.since } : {}),
     })
     if (argsError) return fail(argsError)
-    const rows = conversationRows(registry)
+    const rows = await conversationRows(registry)
     let sources
     let sessionId: string | undefined
     if (input.label !== undefined) {

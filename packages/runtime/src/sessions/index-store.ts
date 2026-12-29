@@ -24,8 +24,8 @@
  * registry owns the scheduling, this module owns the shape and the disk.
  */
 
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync, type Dirent } from "node:fs"
-import { readFile, readdir } from "node:fs/promises"
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync, type Dirent, type Stats } from "node:fs"
+import { access, open, readFile, readdir, stat, type FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 import { defaultTranscriptBaseDir, sessionEventsPath, sessionTranscriptDir } from "../transcripts/transcript-writer.js"
 import type { PendingPromptView, SessionAccessProfileEcho, SessionAuthEcho, SessionDescriptor } from "./types.js"
@@ -291,7 +291,33 @@ export function readTranscriptTail(eventsPath: string, maxBytes: number = INDEX_
   } finally {
     closeSync(fd)
   }
+  return parseTranscriptTail(tail, bytesRead)
+}
 
+async function readTranscriptTailAsync(eventsPath: string): Promise<TranscriptTail> {
+  const empty: TranscriptTail = { prompts: [], bytesRead: 0 }
+  let file: FileHandle
+  try {
+    file = await open(eventsPath, "r")
+  } catch {
+    return empty
+  }
+  let tail: Buffer
+  try {
+    const { size } = await file.stat()
+    const len = Math.min(size, INDEX_TAIL_BYTES)
+    if (len === 0) return empty
+    tail = Buffer.alloc(len)
+    await file.read(tail, 0, len, size - len)
+  } catch {
+    return empty
+  } finally {
+    await file.close()
+  }
+  return parseTranscriptTail(tail.toString("utf8"), tail.length)
+}
+
+function parseTranscriptTail(tail: string, bytesRead: number): TranscriptTail {
   const prompts: TranscriptPrompt[] = []
   let assistant = ""
   let lastOutputText: string | undefined
@@ -333,19 +359,35 @@ export function deriveIndexFromTranscript(sessionId: string, baseDir?: string): 
   const eventsPath = sessionEventsPath(sessionId, baseDir)
   if (!existsSync(eventsPath)) return undefined
   const tail = readTranscriptTail(eventsPath)
+  let metadata: Stats | undefined
+  try {
+    metadata = statSync(eventsPath)
+  } catch {
+    // Unreadable stat — fall through to the window timestamp.
+  }
+  return indexEntryFromTail(sessionId, tail, metadata)
+}
+
+export async function deriveIndexFromTranscriptAsync(sessionId: string, baseDir: string): Promise<SessionIndexEntry | undefined> {
+  const eventsPath = sessionEventsPath(sessionId, baseDir)
+  try {
+    await access(eventsPath)
+  } catch {
+    return undefined
+  }
+  const tail = await readTranscriptTailAsync(eventsPath)
+  const metadata = await stat(eventsPath).catch(() => undefined)
+  return indexEntryFromTail(sessionId, tail, metadata)
+}
+
+function indexEntryFromTail(sessionId: string, tail: TranscriptTail, metadata?: Stats): SessionIndexEntry {
   // `tail.firstTs` is the first record WITHIN the 256KB window, which for a
   // long-lived session is nowhere near its start — prefer the transcript
   // file's birthtime (created when the session's first record landed) and
   // only fall back to the window/mtime when the FS reports no birthtime.
-  let startedAt: string | undefined
-  try {
-    const stat = statSync(eventsPath)
-    if (stat.birthtimeMs > 0) startedAt = stat.birthtime.toISOString()
-    else startedAt = stat.mtime.toISOString()
-  } catch {
-    // unreadable stat — fall through to the window ts
-  }
-  startedAt = startedAt ?? tail.firstTs ?? new Date(0).toISOString()
+  const startedAt = metadata
+    ? (metadata.birthtimeMs > 0 ? metadata.birthtime : metadata.mtime).toISOString()
+    : tail.firstTs ?? new Date(0).toISOString()
   const lastPrompt = tail.prompts[tail.prompts.length - 1]
   return {
     id: sessionId,
@@ -382,8 +424,46 @@ export function readAllSessionIndexes(baseDir?: string): SessionIndexEntry[] {
     const derived = deriveIndexFromTranscript(id, dir)
     if (derived) out.push(derived)
   }
-  out.sort((a, b) => (b.lastActivityAt ?? b.startedAt).localeCompare(a.lastActivityAt ?? a.startedAt))
+  return out.sort(compareIndexActivity)
+}
+
+const INDEX_SCAN_BATCH = 64
+
+/** Daemon scan of the same sidecars and transcript tails, with bounded I/O
+ *  and a yield between batches. Keep directory order for equal timestamps. */
+export async function readAllSessionIndexesAsync(
+  baseDir: string,
+  include: (entry: SessionIndexEntry) => Promise<boolean>,
+): Promise<SessionIndexEntry[]> {
+  let entries: Dirent[]
+  try {
+    entries = await readdir(baseDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  const indexes = await mapSessionIndexBatches(entries, async ent => {
+    if (!ent.isDirectory()) return undefined
+    const index = (await readSessionIndexAsync(ent.name, baseDir))
+      ?? await deriveIndexFromTranscriptAsync(ent.name, baseDir)
+    if (index && await include(index)) return index
+    return undefined
+  })
+  return indexes.filter(index => index !== undefined).sort(compareIndexActivity)
+}
+
+/** Bound the number of concurrent index reads and preserve input order. */
+export async function mapSessionIndexBatches<T, R>(items: readonly T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = []
+  for (let i = 0; i < items.length; i += INDEX_SCAN_BATCH) {
+    if (i > 0) await new Promise<void>(resolve => setImmediate(resolve))
+    out.push(...await Promise.all(items.slice(i, i + INDEX_SCAN_BATCH).map(read)))
+  }
   return out
+}
+
+function compareIndexActivity(a: SessionIndexEntry, b: SessionIndexEntry): number {
+  return (b.lastActivityAt ?? b.startedAt).localeCompare(a.lastActivityAt ?? a.startedAt)
 }
 
 /** Case-insensitive query match: `id` by prefix, every other searchable field
@@ -412,7 +492,7 @@ export function searchSessionIndexes(
   return entries
     .filter(e => matchesSessionQuery(e, query))
     .filter(e => (opts.status ? e.status === opts.status : true))
-    .sort((a, b) => (b.lastActivityAt ?? b.startedAt).localeCompare(a.lastActivityAt ?? a.startedAt))
+    .sort(compareIndexActivity)
     .slice(0, Math.max(0, limit))
 }
 

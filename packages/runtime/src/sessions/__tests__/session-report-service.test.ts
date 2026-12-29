@@ -27,26 +27,26 @@ beforeEach(() => {
 })
 
 describe("collectSessionReportInputs", () => {
-  it("keeps only agent-cli sessions", () => {
+  it("keeps only agent-cli sessions", async () => {
     const registry = fakeRegistry([
       { id: "a", kind: "agent-cli", status: "exited", startedAt: "2026-07-24T00:00:00.000Z" },
       { id: "t", kind: "terminal", status: "exited", startedAt: "2026-07-24T00:00:00.000Z" },
       { id: "c", kind: "command", status: "exited", startedAt: "2026-07-24T00:00:00.000Z" },
     ])
-    const out = collectSessionReportInputs(registry)
+    const out = await collectSessionReportInputs(registry)
     expect(out.map(s => s.id)).toEqual(["a"])
   })
 
-  it("onlyIds restricts to the given subtree", () => {
+  it("onlyIds restricts to the given subtree", async () => {
     const registry = fakeRegistry([
       { id: "a", kind: "agent-cli", status: "exited", startedAt: "2026-07-24T00:00:00.000Z" },
       { id: "b", kind: "agent-cli", status: "exited", startedAt: "2026-07-24T00:00:00.000Z" },
     ])
-    const out = collectSessionReportInputs(registry, { onlyIds: new Set(["b"]) })
+    const out = await collectSessionReportInputs(registry, { onlyIds: new Set(["b"]) })
     expect(out.map(s => s.id)).toEqual(["b"])
   })
 
-  it("projects harness (falling back to adapterSlug), auth mode and PRs off the descriptor", () => {
+  it("projects harness (falling back to adapterSlug), auth mode and PRs off the descriptor", async () => {
     const registry = fakeRegistry([
       {
         id: "a",
@@ -64,7 +64,7 @@ describe("collectSessionReportInputs", () => {
         openedPrs: [{ adapter: "github", number: 7, url: "https://x/pull/7", openedAt: "2026-07-24T00:00:00.000Z" }],
       },
     ])
-    const [row] = collectSessionReportInputs(registry)
+    const [row] = await collectSessionReportInputs(registry)
     expect(row).toMatchObject({
       id: "a",
       harness: "claude-code",
@@ -78,22 +78,22 @@ describe("collectSessionReportInputs", () => {
     })
   })
 
-  it("harness wins over adapterSlug when both are present", () => {
+  it("harness wins over adapterSlug when both are present", async () => {
     const registry = fakeRegistry([
       { id: "a", kind: "agent-cli", status: "exited", startedAt: "2026-07-24T00:00:00.000Z", harness: "claude-code", adapterSlug: "legacy-slug" },
     ])
-    const [row] = collectSessionReportInputs(registry)
+    const [row] = await collectSessionReportInputs(registry)
     expect(row!.harness).toBe("claude-code")
   })
 })
 
 describe("buildSessionReportFromRegistry", () => {
-  it("collects then reduces in one call", () => {
+  it("collects then reduces in one call", async () => {
     const registry = fakeRegistry([
       { id: "a", kind: "agent-cli", status: "exited", startedAt: "2026-07-24T06:00:00.000Z", harness: "claude-code" },
       { id: "b", kind: "agent-cli", status: "exited", startedAt: "2026-07-20T00:00:00.000Z", harness: "claude-code" },
     ])
-    const report = buildSessionReportFromRegistry(registry, {
+    const report = await buildSessionReportFromRegistry(registry, {
       since: "5h",
       nowMs: Date.parse("2026-07-24T07:00:00.000Z"),
     })
