@@ -319,12 +319,18 @@ export class LoginOperations {
     }
     this.prune()
     this.operations.set(id, op)
-    op.timer = setTimeout(() => {
-      this.stop(op, "expired", { code: "expired", message: "The login was not completed in time. Start again." })
-    }, plan.lifetimeMs + LIFETIME_GRACE_MS)
-    op.timer.unref()
+    this.armDeadline(op)
     this.attach(op, plan)
     return this.viewOf(op)
+  }
+
+  /** (Re)starts the timer that ends the operation at its deadline. */
+  private armDeadline(op: Operation): void {
+    if (op.timer) clearTimeout(op.timer)
+    op.timer = setTimeout(() => {
+      this.stop(op, "expired", { code: "expired", message: "The login was not completed in time. Start again." })
+    }, Math.max(0, op.deadlineMs - this.now()))
+    op.timer.unref()
   }
 
   private attach(op: Operation, plan: HeadlessLoginPlan): void {
@@ -359,15 +365,18 @@ export class LoginOperations {
     op.view = rest
     op.output = ""
     this.update(op, { state: "starting", notice: RESTART_NOTICE })
+    // `onEnd` stopped the timer of the program that ended; the operation's own time keeps running.
+    this.armDeadline(op)
     op.retry = setTimeout(() => {
-      op.retry = undefined
       if (FINAL.has(op.view.state) || op.stopped) return
       try {
         op.child = this.spawn(plan)
       } catch {
+        // `op.retry` is still set: `finish` frees the location and the staged login.
         this.finish(op, "failed", { error })
         return
       }
+      op.retry = undefined
       this.attach(op, plan)
     }, delay)
     op.retry.unref()
@@ -479,7 +488,7 @@ export class LoginOperations {
     const prompt = plan.readPrompt(stripVTControlCharacters(op.output))
     if (prompt) {
       op.failures = 0
-      this.update(op, { state: "waiting", prompt, expiresAt: new Date(this.now() + plan.lifetimeMs).toISOString() })
+      this.update(op, { state: "waiting", prompt, expiresAt: new Date(Math.min(this.now() + plan.lifetimeMs, op.deadlineMs)).toISOString() })
     }
   }
 

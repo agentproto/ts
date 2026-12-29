@@ -548,13 +548,15 @@ describe("environment", () => {
 describe("a network failure under a waiting code", () => {
   const netPlan = () =>
     plan({ readFailure: o => (o.includes("net down") ? { code: "network", message: "no network" } : undefined) })
-  const withNetPlan = (retryDelayMs = 1, now?: () => number) => {
+  const withNetPlan = (retryDelayMs = 1, now?: () => number, failSpawnAt?: number) => {
+    let spawns = 0
     unregisterReauthAdapter("codex")
     registerReauthAdapter(adapter({ headless: () => netPlan() }))
     return new LoginOperations({
       retryDelayMs,
       ...(now ? { now } : {}),
       spawn: () => {
+        if (spawns++ === failSpawnAt) throw new Error("spawn failed")
         const c = new FakeChild()
         children.push(c)
         return c
@@ -647,6 +649,52 @@ describe("a network failure under a waiting code", () => {
     expect(ops.cancel(id).state).toBe("cancelled")
     await sleep(100)
     expect(children).toHaveLength(1)
+    await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
+  })
+
+  it("still expires at its own deadline when the restarted program never exits", async () => {
+    vi.useFakeTimers()
+    ops = withNetPlan(1_000)
+    const { id } = await ops.start("codex")
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(children).toHaveLength(2)
+    code(children[1]!, "NEW-CODE2")
+    const view = ops.get(id)
+    expect(Date.parse(view.expiresAt!)).toBeLessThanOrEqual(Date.now() + LIFETIME)
+    await vi.advanceTimersByTimeAsync(LIFETIME + 20_000)
+    expect(ops.get(id)).toMatchObject({ state: "expired" })
+    expect(children[1]!.signals).toContain("SIGTERM")
+    children[1]!.end({ exitCode: null }) // its place is free once the program is really gone
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
+  })
+
+  it("expires during the wait before a restart, and the restart never happens", async () => {
+    vi.useFakeTimers()
+    ops = withNetPlan(5_000)
+    const { id } = await ops.start("codex")
+    for (let i = 0; i < 6; i++) {
+      children[i]!.print("net down")
+      children[i]!.end({ exitCode: 1 })
+      await vi.advanceTimersByTimeAsync(5_000 * Math.min(2 ** i, 12))
+      if (ops.get(id).state === "failed" || ops.get(id).state === "expired") break
+    }
+    await vi.advanceTimersByTimeAsync(2 * LIFETIME)
+    expect(["failed", "expired"]).toContain(ops.get(id).state)
+    const n = children.length
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(children).toHaveLength(n)
+  })
+
+  it("frees the location when the program cannot be started again", async () => {
+    ops = withNetPlan(1, undefined, 1)
+    const { id } = await ops.start("codex")
+    children[0]!.print("net down")
+    children[0]!.end({ exitCode: 1 })
+    await sleep(30)
+    expect(ops.get(id)).toMatchObject({ state: "failed", error: { code: "network" } })
     await expect(ops.start("codex")).resolves.toMatchObject({ state: "starting" })
   })
 })
