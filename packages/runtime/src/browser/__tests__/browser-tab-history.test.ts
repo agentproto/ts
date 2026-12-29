@@ -342,7 +342,13 @@ describe("browser tab history", () => {
 
     // The daemon's own reader and relay view the newest tab as the session.
     clock = 2_000
-    for (const toolName of ["browser_screenshot", "browser_live_view"]) {
+    for (const toolName of [
+      "browser_screenshot",
+      "browser_live_view",
+      "browser_record_frame",
+      "browser_record_start",
+      "browser_get_dom",
+    ]) {
       await hook({ alias: "bureau", toolName, args: { tabId: "tab_2", instance: "chrome-a" }, result: {}, context: ctx })
     }
     expect(acted()).toEqual({ tab_1: null, tab_2: null })
@@ -363,5 +369,41 @@ describe("browser tab history", () => {
     clock = 5_000
     await hook({ alias: "bureau", toolName: "browser_navigate", args: { tabId: "tab_2" }, result: {}, context: ctx })
     expect(acted()).toEqual({ tab_1: 3_000, tab_2: 5_000 })
+  })
+
+  it("stamps an action that names no tab on the reported target, else the only open tab", async () => {
+    const history = createBrowserTabHistory({ persist: false })
+    const hook = withBrowserTabHistoryResultHook(history, call => call.result, {
+      resolveAlias: async () => "bureau",
+      now: () => 9_000,
+    })
+    const ctx = { callerSessionId: "sess_a" }
+    history.observeOpenTabs("sess_a", [{ targetId: "tab_1", instance: "chrome-a", openedAt: 1 }], 1_000)
+    const acted = () => history.list("sess_a").map(r => [r.targetId, r.lastActionAt])
+
+    await hook({ alias: "bureau", toolName: "browser_click", args: {}, result: {}, context: ctx })
+    expect(acted()).toEqual([["tab_1", 9_000]])
+
+    history.observeOpenTabs(
+      "sess_a",
+      [
+        { targetId: "tab_1", instance: "chrome-a", openedAt: 1 },
+        { targetId: "tab_2", instance: "chrome-a", openedAt: 2 },
+      ],
+      10_000,
+    )
+    // Two open tabs and no hint: unknown, nothing is stamped on either.
+    const before = acted()
+    await hook({ alias: "bureau", toolName: "browser_fill", args: {}, result: {}, context: ctx })
+    expect(acted()).toEqual(before)
+    // Bureau names the target in its answer.
+    await hook({
+      alias: "bureau",
+      toolName: "browser_navigate",
+      args: {},
+      result: { structuredContent: { targetId: "tab_2" } },
+      context: ctx,
+    })
+    expect(history.list("sess_a").find(r => r.targetId === "tab_2")?.lastActionAt).toBe(9_000)
   })
 })

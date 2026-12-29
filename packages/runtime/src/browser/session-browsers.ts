@@ -135,8 +135,9 @@ export interface SessionBrowserEntry {
   title: string | null
   live: { available: boolean }
   /** When the session last drove this tab with an action tool (click, fill,
-   *  navigate, ...), ISO time, or null when the daemon never saw it act. A
-   *  page opens the tab with the newest value first. */
+   *  navigate, ...), ISO time, or null when the daemon never saw it act. Always
+   *  null on closed entries. An action that names no tab counts for the
+   *  target Bureau reports, else the session's only open tab. */
   lastActionAt: string | null
   /** Daemon-relative thumbnail path, or null when there can be none. */
   thumbnail: string | null
@@ -391,6 +392,13 @@ const PASSIVE_BROWSER_TOOLS: ReadonlySet<string> = new Set([
   "browser_screencast_frame",
   "browser_screencast_start",
   "browser_screencast_stop",
+  // The names the result hook sees are Bureau's own (see proxy.ts MAPPINGS):
+  // the daemon's screencast tools are `browser_record_*` there.
+  "browser_record_start",
+  "browser_record_frame",
+  "browser_record_stop",
+  // Reading a tab's DOM or text does not drive it.
+  "browser_get_dom",
 ])
 
 export interface BrowserTabHistoryHookOptions {
@@ -431,15 +439,15 @@ export function withBrowserTabHistoryResultHook(
     else if (
       call.context?.callerSessionId &&
       call.toolName.startsWith("browser_") &&
-      !PASSIVE_BROWSER_TOOLS.has(call.toolName) &&
-      typeof call.args.tabId === "string" &&
-      call.args.tabId !== ""
+      !PASSIVE_BROWSER_TOOLS.has(call.toolName)
     ) {
       try {
         if (call.alias === (await resolveAlias()) && !isToolError(call.result)) {
-          history.noteAction(
-            call.context.callerSessionId,
-            call.args.tabId,
+          const sessionId = call.context.callerSessionId
+          const target = actedTabOf(history, sessionId, call.args, call.result)
+          if (target) history.noteAction(
+            sessionId,
+            target,
             typeof call.args.instance === "string" && call.args.instance !== "" ? call.args.instance : undefined,
             now(),
           )
@@ -450,6 +458,25 @@ export function withBrowserTabHistoryResultHook(
     }
     return next(call)
   }
+}
+
+/** The tab an action drove: its explicit `tabId`, else the target Bureau
+ *  reports in its answer, else the session's only open tab. With several open
+ *  tabs and neither hint the tab is unknown and nothing is stamped. */
+function actedTabOf(
+  history: BrowserTabHistory,
+  sessionId: string,
+  args: Record<string, unknown>,
+  result: unknown,
+): string | undefined {
+  if (typeof args.tabId === "string" && args.tabId !== "") return args.tabId
+  const reported = (result as { structuredContent?: { targetId?: unknown; tabId?: unknown } } | null)
+    ?.structuredContent
+  for (const id of [reported?.targetId, reported?.tabId]) {
+    if (typeof id === "string" && id !== "") return id
+  }
+  const open = history.list(sessionId).filter(record => record.closedAt === null)
+  return open.length === 1 ? open[0]!.targetId : undefined
 }
 
 function storedRecordingOf(recording: SessionBrowserRecording): BrowserTabHistoryRecording {

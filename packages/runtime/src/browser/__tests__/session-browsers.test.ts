@@ -419,6 +419,33 @@ describe("session browsers reader", () => {
     }
   })
 
+  it("overlays lastActionAt on open entries at answer time and resolves only open ids", async () => {
+    const history = createBrowserTabHistory({ persist: false })
+    const { reader } = makeReader(
+      () =>
+        tabList([
+          { targetId: "tab_a", instance: "chrome-a", openedAt: "2026-11-09T09:00:00Z" },
+          { targetId: "tab_b", instance: "chrome-a", openedAt: "2026-11-09T10:00:00Z" },
+        ]),
+      { history },
+    )
+    const first = await reader.list("sess_a")
+    expect(first.browsers.map(b => b.lastActionAt)).toEqual([null, null])
+
+    // The agent drives the older tab; the merged list is still cached (5 s),
+    // yet the next answer carries the stamp.
+    history.noteAction("sess_a", "tab_a", "chrome-a", Date.parse("2026-11-09T12:30:00Z"))
+    const second = await reader.list("sess_a")
+    expect(second.browsers.find(b => b.targetId === "tab_a")?.lastActionAt).toBe("2026-11-09T12:30:00.000Z")
+    expect(second.browsers.find(b => b.targetId === "tab_b")?.lastActionAt).toBeNull()
+
+    const idA = second.browsers.find(b => b.targetId === "tab_a")!.id
+    await expect(reader.resolveOpenTab("sess_a", idA)).resolves.toEqual({ targetId: "tab_a", instance: "chrome-a" })
+    await expect(reader.resolveOpenTab("sess_a", "short")).resolves.toBeUndefined()
+    await expect(reader.resolveOpenTab("sess_a", "x".repeat(70))).resolves.toBeUndefined()
+    await expect(reader.resolveOpenTab("sess_b", idA)).resolves.toBeUndefined()
+  })
+
   it("never fetches a recordings link whose callerSessionId names another session", async () => {
     bureau.recordings = { recordings: [recording({ recordingId: "rec_b" })] }
     const { reader } = makeReader(() => emptyTabs(), {
