@@ -129,7 +129,7 @@ describe("e2bDriver stamp command", () => {
     const run = vi.fn().mockResolvedValue({ stdout: "health=0\nwrite=1798545000\n" })
     getInfo.mockResolvedValue({ state: "running", endAt: new Date(Date.now() + 60_000) })
     connect.mockResolvedValue({ commands: { run } })
-    const p = await e2bDriver({ ...cfg, boxHoldPath: undefined, stampCommand: "stat -c %Y /data/history" } as never).probe("sbx1")
+    const p = await e2bDriver({ healthCommand: "true", historyCommand: "true", resumeTimeoutMs: 1000, stampCommand: "stat -c %Y /data/history" }).probe("sbx1")
     expect(p).toMatchObject({ health: true, lastWriteAt: 1_798_545_000_000 })
     expect(run.mock.calls[0]?.[0]).toContain("echo write=$( ( stat -c %Y /data/history ) 2>/dev/null | tail -n 1 )")
   })
@@ -138,7 +138,7 @@ describe("e2bDriver stamp command", () => {
     const run = vi.fn().mockResolvedValue({ stdout: "health=1\n" })
     getInfo.mockResolvedValue({ state: "running", endAt: new Date(Date.now() + 60_000) })
     connect.mockResolvedValue({ commands: { run } })
-    expect(await e2bDriver({ ...cfg, boxHoldPath: undefined } as never).probe("sbx1")).toMatchObject({ health: false, reason: "health-failing" })
+    expect(await e2bDriver({ healthCommand: "true", historyCommand: "true", resumeTimeoutMs: 1000 }).probe("sbx1")).toMatchObject({ health: false, reason: "health-failing" })
   })
 
   it("verifyBack returns the newest write of the disk that came back", async () => {

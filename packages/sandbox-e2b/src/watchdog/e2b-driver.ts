@@ -127,7 +127,7 @@ export function e2bDriver(cfg: E2bDriverConfig): BoxDriver {
             pausedByUs = true
             steps.push({ name: "pause", ok: true })
           } catch (e) {
-            steps.push({ name: "pause", ok: false, detail: `${msg(e)}${attempts > 1 ? ` (attempt ${n}/${attempts})` : ""}` })
+            steps.push({ name: "pause", ok: false, detail: msg(e) })
             // The provider may have paused the box by itself meanwhile: then resume it (the disk is then NOT ours to vouch for).
             const info = await withTimeout(Sandbox.getInfo(id), probeMs, "getInfo").catch(() => undefined)
             if (info?.state === "paused") break

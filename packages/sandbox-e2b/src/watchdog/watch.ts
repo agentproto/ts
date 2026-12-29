@@ -36,6 +36,8 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
   const templates: Messages = { ...DEFAULT_MESSAGES, ...deps.messages }
   const t0 = now()
   const stamp = (ms: number): string => new Date(ms).toISOString().slice(11, 16) + "Z"
+  /** With the date: a lost period can straddle midnight, so its ends must be unambiguous. */
+  const stampDated = (ms: number): string => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + "Z"
   const enqueue = (state: WatchState, kind: NoticeKind, vars: Record<string, string>): void => {
     const at = now()
     const message = render(templates[kind], { sandbox: sandboxId, time: stamp(at), detail: "", steps: "", downSince: "", downFor: "", cooldownUntil: "", lostFrom: "", lostTo: "", ...vars })
@@ -87,8 +89,8 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
             since: state.lastGoodAt ?? downSince,
           })
           const vars = { downFor: formatDuration(now() - downSince, templates), steps: describeSteps(report, templates) }
-          if (loss.kind === "lost") enqueue(state, "back-lost", { ...vars, lostFrom: stamp(loss.from), lostTo: stamp(loss.to) })
-          else if (loss.kind === "unsure") enqueue(state, "back-unsure", { ...vars, lostFrom: stamp(loss.since) })
+          if (loss.kind === "lost") enqueue(state, "back-lost", { ...vars, lostFrom: stampDated(loss.from), lostTo: stampDated(loss.to) })
+          else if (loss.kind === "unsure") enqueue(state, "back-unsure", { ...vars, lostFrom: stampDated(loss.since) })
           else enqueue(state, "back", vars)
           state.status = "up"
           state.badStreak = 0
@@ -113,10 +115,24 @@ export async function watchTick(deps: WatchDeps): Promise<{ reason: string; stat
           enqueue(state, "restart-failed", { steps: describeSteps({ ok: false, steps: [...report.steps, ...extra] }, templates), cooldownUntil: stamp((state.lastRestartAt ?? now()) + cfg.cooldownMs) })
         }
       } else if (a.type === "confirm-back") {
-        const check = await driver.verifyBack(sandboxId).catch(() => ({ health: false, history: false }))
+        const check = await driver.verifyBack(sandboxId).catch((): BackCheck => ({ health: false, history: false }))
         if (check.health && check.history) {
-          enqueue(state, "back", { downFor: formatDuration(now() - downSince, templates), steps: templates["recovered-alone"] })
+          // Nobody paused the box on purpose here (it came back by itself, or was restored by hand from a snapshot):
+          // A stamp older than the newest write seen while healthy is a loss; a box that reappeared after being missing
+          // (restored from a snapshot) without a stamp is only "possibly older"; one that never stopped being reachable
+          // by the provider kept its own disk.
+          const loss = assessLoss({
+            pausedByUs: false,
+            ...(check.lastWriteAt !== undefined ? { restoredWriteAt: check.lastWriteAt } : {}),
+            ...(state.lastWriteAt !== undefined ? { knownWriteAt: state.lastWriteAt } : {}),
+            since: state.lastGoodAt ?? downSince,
+          })
+          const vars = { downFor: formatDuration(now() - downSince, templates), steps: templates["recovered-alone"] }
+          if (loss.kind === "lost") enqueue(state, "back-lost", { ...vars, lostFrom: stampDated(loss.from), lostTo: stampDated(loss.to) })
+          else if (loss.kind === "unsure" && state.wasMissing) enqueue(state, "back-unsure", { ...vars, lostFrom: stampDated(loss.since) })
+          else enqueue(state, "back", vars)
           state.status = "up"
+          if (check.lastWriteAt !== undefined) state.lastWriteAt = check.lastWriteAt
           delete state.wasMissing
           delete state.downSince
         }

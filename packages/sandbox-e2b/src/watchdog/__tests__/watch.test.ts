@@ -164,10 +164,10 @@ describe("watchTick", () => {
     expect(t.sent.map(n => n.kind)).toEqual(["missing"])
   })
 
-  it("a box that was missing and comes back healthy is announced back (and the flag clears)", async () => {
+  it("a box that was missing and comes back healthy is announced back, as possibly older without a stamp (and the flag clears)", async () => {
     const t = setup({ probes: [{ at: 0, control: "ok", state: "missing" }, good] })
     await t.tick(); await t.tick(); await t.tick()
-    expect(t.sent.map(n => n.kind)).toEqual(["missing", "back"])
+    expect(t.sent.map(n => n.kind)).toEqual(["missing", "back-unsure"])
     expect(t.store.load("sbx1").wasMissing).toBeUndefined()
   })
 
@@ -234,7 +234,7 @@ describe("watchTick", () => {
     const t = frozenThenBack({ back: { health: true, history: true, lastWriteAt: Date.parse("2026-12-29T11:44:15Z") } })
     expect(await run4(t)).toEqual(["down", "back-lost"])
     expect(t.sent[1]!.message).toMatch(/older than the freeze/)
-    expect(t.sent[1]!.message).toMatch(/between 11:44Z and 11:47Z is lost/)
+    expect(t.sent[1]!.message).toMatch(/between 2026-12-29 11:44Z and 2026-12-29 11:47Z is lost/)
     expect(t.sent[1]!.message).not.toMatch(/history is present/)
   })
 
@@ -260,6 +260,29 @@ describe("watchTick", () => {
   it("without a stamp, a box the watchdog paused itself is a clean back", async () => {
     const t = setup({ probes: [good, bad, bad, bad] })
     expect(await run4(t)).toEqual(["down", "back"])
+  })
+
+  // --- a box that comes back without a restart of ours (by itself, or restored by hand) -------------------------------
+  const missingProbe: Probe = { at: 0, control: "ok", state: "missing" }
+  const stamped = (ms: number): Probe => ({ ...good, lastWriteAt: ms })
+
+  it("a restored box (reappeared after missing) whose disk is older than the last known write is a lost period, not a clean back", async () => {
+    const t = setup({ probes: [stamped(Date.parse("2026-12-29T11:47:18Z")), missingProbe, stamped(Date.parse("2026-12-29T11:47:18Z"))], back: { health: true, history: true, lastWriteAt: Date.parse("2026-12-29T11:30:00Z") } })
+    for (let i = 0; i < 3; i++) await t.tick()
+    expect(t.sent.map(n => n.kind)).toEqual(["missing", "back-lost"])
+    expect(t.sent[1]!.message).not.toMatch(/history is present/)
+  })
+
+  it("a restored box without a stamp is announced as possibly older", async () => {
+    const t = setup({ probes: [good, missingProbe, good] })
+    for (let i = 0; i < 3; i++) await t.tick()
+    expect(t.sent.map(n => n.kind)).toEqual(["missing", "back-unsure"])
+  })
+
+  it("a box that recovered by itself, untouched, keeps its disk: a plain back", async () => {
+    const t = setup({ probes: [good, bad, bad, bad, good], recover: async () => ({ ok: false, steps: [{ name: "pause", ok: false }] }) })
+    for (let i = 0; i < 5; i++) await t.tick()
+    expect(t.sent.map(n => n.kind)).toEqual(["down", "restart-failed", "back"])
   })
 
   // --- every text goes through the messages file ----------------------------------------------------------------
