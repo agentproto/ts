@@ -10,26 +10,26 @@
  */
 
 import { spawn } from "node:child_process"
+import { mkdirSync } from "node:fs"
 import { createInterface } from "node:readline/promises"
 import { parseArgs } from "node:util"
 import {
   deriveAuthState,
-  findReauthAdapter,
-  getAuthProfile,
+  isHeadlessHost,
   listAuthProfiles,
-  listReauthAdapters,
-  type AuthProfile,
+  LoginOperationError,
+  resolveReauthTarget,
   type ParentAccountInfo,
-  type ReauthAdapter,
   type ReauthLoginPlan,
   type ReauthVerification,
+  type StagedLogin,
 } from "@agentproto/auth"
 import { registerBuiltinReauthAdapters } from "./register.js"
 
 export const REAUTH_USAGE = `agentproto auth reauth — log a profile's parent account in again
 
 Usage:
-  agentproto auth reauth <profile|parent> [--check] [--json]
+  agentproto auth reauth <profile|parent> [--check] [--headless|--browser] [--json]
 
 <profile>  an auth profile id: the parent account behind its source is logged in
            again (a sub-account profile re-logs its PARENT: the login belongs to
@@ -47,6 +47,10 @@ accounts are not touched.
   --check   read-only: show the parent account, its expiry and state, and the
             login command that would run. Exits 1 when the login is expired or
             missing.
+  --headless  use the login that needs no browser on this machine, when the
+            provider has one (Codex: a code to enter from any device). The
+            default over SSH and on a Linux machine without a display.
+  --browser use the browser login even there.
   --json    machine-readable report on stdout (the login's own output goes to
             stderr).
 
@@ -74,6 +78,7 @@ function defaultRunLogin(
   plan: Extract<ReauthLoginPlan, { kind: "command" }>,
   opts: { json: boolean },
 ): Promise<number> {
+  if (plan.ensureDir !== undefined) mkdirSync(plan.ensureDir, { recursive: true, mode: 0o700 })
   return new Promise(resolve => {
     const child = spawn(plan.command, plan.args, {
       stdio: ["inherit", opts.json ? 2 : "inherit", "inherit"],
@@ -124,39 +129,17 @@ function describeParent(p: ReturnType<typeof publicParent>): string {
   return `${who}, ${p.expiresAt ? `session expires ${p.expiresAt}` : "no expiry known"} [${p.state}]${p.note ? ` (${p.note})` : ""}`
 }
 
-function resolveTarget(
-  arg: string,
-  profile: AuthProfile | undefined,
-): { adapter: ReauthAdapter; profile?: AuthProfile } | { error: string } {
-  if (profile) {
-    const adapter = findReauthAdapter(profile.source)
-    if (!adapter) {
-      return {
-        error:
-          profile.source === undefined
-            ? `profile "${profile.id}" holds a stored key, not a login: there is nothing to log in again. ` +
-              `Replace the key (agentproto auth profile rm ${profile.id}, then create it again).`
-            : `profile "${profile.id}" has source "${profile.source}", which has no re-login adapter. ` +
-              `Known: ${listReauthAdapters().map(a => a.source).join(", ")}.`,
-      }
-    }
-    return { adapter, profile }
-  }
-  const adapter = findReauthAdapter(arg)
-  if (adapter) return { adapter }
-  return {
-    error:
-      `no auth profile or parent named "${arg}". Parents: ${listReauthAdapters().map(a => a.source).join(", ")}. ` +
-      `Profiles: agentproto auth profile list.`,
-  }
-}
-
 export async function runAuthReauth(args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: [...args],
     strict: true,
     allowPositionals: true,
-    options: { check: { type: "boolean" }, json: { type: "boolean" } },
+    options: {
+      check: { type: "boolean" },
+      json: { type: "boolean" },
+      headless: { type: "boolean" },
+      browser: { type: "boolean" },
+    },
   })
   const json = values.json === true
   const arg = positionals[0]
@@ -164,20 +147,26 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
     err(`agentproto auth reauth: expected exactly one <profile|parent>.\n\n${REAUTH_USAGE}`)
     return 2
   }
+  if (values.headless && values.browser) {
+    err("agentproto auth reauth: --headless and --browser are opposites, pass one.\n")
+    return 2
+  }
   await registerBuiltinReauthAdapters()
   const deps = testDeps ?? {}
   const now = deps.now ?? Date.now
-  const profile = await getAuthProfile(arg)
-  const resolved = resolveTarget(arg, profile)
-  if ("error" in resolved) {
-    err(`agentproto auth reauth: ${resolved.error}\n`)
+  let resolved
+  try {
+    resolved = await resolveReauthTarget(arg)
+  } catch (e) {
+    if (!(e instanceof LoginOperationError)) throw e
+    err(`agentproto auth reauth: ${e.message}\n`)
     return 2
   }
-  const { adapter } = resolved
-  const target = { source: adapter.source, ...(resolved.profile ? { profile: resolved.profile } : {}) }
+  const { adapter, target } = resolved
+  const profile = target.profile
   const allProfiles = await listAuthProfiles()
   const affectedFor = async (info: ParentAccountInfo): Promise<string[]> => {
-    const own = resolved.profile ? [resolved.profile.id] : []
+    const own = profile ? [profile.id] : []
     if (adapter.affectedProfiles) {
       // A source with sub-accounts says exactly which profiles the re-logged-in
       // parent owns; never "every profile of the source".
@@ -189,8 +178,8 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
       .filter(
         p =>
           p.source === adapter.source &&
-          p.id !== resolved.profile?.id &&
-          p.codexHome === resolved.profile?.codexHome,
+          p.id !== profile?.id &&
+          p.codexHome === profile?.codexHome,
       )
       .map(p => p.id)
     return [...own, ...siblings]
@@ -198,7 +187,8 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
 
   const before = await adapter.inspect(target)
   const affected = await affectedFor(before)
-  const plan = adapter.plan(target, before)
+  const headless = values.headless === true || (values.browser !== true && isHeadlessHost())
+  const plan = adapter.plan(target, before, { headless })
   const beforePublic = publicParent(before, now())
   const planPublic =
     plan.kind === "command"
@@ -230,17 +220,32 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
   }
 
   const say = json ? err : out
-  say(`Re-login for ${adapter.displayName} (the parent account${resolved.profile ? ` behind profile "${resolved.profile.id}"` : ""}).\n`)
+  say(`Re-login for ${adapter.displayName} (the parent account${profile ? ` behind profile "${profile.id}"` : ""}).\n`)
   say(`Before: ${describeParent(beforePublic)}\n`)
 
   let ran: boolean
   let exitCode = 0
+  let staged: StagedLogin | undefined
   if (plan.kind === "command") {
+    try {
+      staged = await plan.stage?.()
+    } catch (e) {
+      err(`agentproto auth reauth: ${e instanceof Error ? e.message : String(e)}\n`)
+      return 1
+    }
+    if (staged) say("The login is made aside: what is stored now stays until the new one is checked.\n")
     say(`Running: ${planPublic.kind === "command" ? planPublic.command : ""}  (${plan.description})\n`)
-    exitCode = await (deps.runLogin ?? defaultRunLogin)(plan, { json })
+    exitCode = await (deps.runLogin ?? defaultRunLogin)(
+      staged ? { ...plan, env: { ...plan.env, ...staged.env } } : plan,
+      { json },
+    )
     ran = true
     if (exitCode !== 0) {
-      err(`agentproto auth reauth: the login command exited ${exitCode}; nothing was verified, the stored login may be unchanged.\n`)
+      await staged?.discard().catch(() => {})
+      err(
+        `agentproto auth reauth: the login command exited ${exitCode}; nothing was verified, the stored login ` +
+          `${staged ? "is" : "may be"} unchanged.\n`,
+      )
       if (json) out(JSON.stringify({ target: arg, source: adapter.source, ran, exitCode, verification: null, parent: { before: beforePublic } }, null, 2) + "\n")
       return 1
     }
@@ -254,7 +259,18 @@ export async function runAuthReauth(args: readonly string[]): Promise<number> {
     }
   }
 
-  const verification: ReauthVerification = await adapter.verify(target, before)
+  const verification: ReauthVerification = await adapter.verify(staged?.target ?? target, before)
+  if (staged) {
+    try {
+      if (verification.status !== "failed") verification.sideEffects.push(...(await staged.install({ replace: true })))
+    } catch (e) {
+      verification.status = "failed"
+      verification.problems.push(e instanceof LoginOperationError ? e.message : "the new login could not be put in place")
+    } finally {
+      await staged.discard().catch(() => {})
+    }
+    if (verification.status === "failed") verification.sideEffects.push("none: the new login was discarded, what was stored before is unchanged")
+  }
   const afterPublic = verification.parent ? publicParent(verification.parent, now()) : undefined
 
   // A login may move provider state that must stay as it was (opencode's own

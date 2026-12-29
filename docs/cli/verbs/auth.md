@@ -10,6 +10,10 @@ agentproto auth profile <create|list|rm|import|set-models|set-enabled|refresh-mo
                                            — named auth profiles (subscriptions / API keys)
 agentproto auth subaccounts list <profile|account> [--create [--prefix <p>]] [--json]
                                            — orgs / workspaces / projects of an account
+agentproto auth reauth <profile|parent> [--check] [--headless|--browser] [--json]
+                                           — log the account behind a profile in again
+agentproto auth connect <start|status|cancel> …
+                                           — the same login run by the daemon, without a terminal
 agentproto auth discover [--endpoint <e>] [--json]
                                            — scan this host for importable credentials
 ```
@@ -272,6 +276,64 @@ for its sub-accounts (for opencode, the orgs of every stored console login; a no
 (`<prefix>-<name>`, idempotent) with `--subaccount <kind>:<id>` and no stored
 secret where the provider resolves its own. `auth profile opencode-orgs` is a
 deprecated alias for `auth subaccounts list opencode-console`.
+
+## `reauth`
+
+```bash
+agentproto auth reauth work-codex            # a profile: logs its account in again
+agentproto auth reauth codex --check         # a parent: state and expiry, changes nothing
+agentproto auth reauth codex --headless      # Codex: a code to enter from any device
+```
+
+Runs the provider's own login in this terminal, then checks the stored login.
+Over SSH and on a Linux machine without a display, Codex is started with
+`codex login --device-auth`, which prints a link and a code instead of opening a
+browser. `--headless` and `--browser` force one or the other.
+
+## `connect`: log in without a terminal
+
+```bash
+agentproto auth connect start codex --codex-home ~/.codex-work --wait
+agentproto auth connect status
+agentproto auth connect cancel login_…
+```
+
+The daemon runs the same provider login on its machine and keeps track of it, so
+a script, a page or a bot can follow it. Steps: `starting`, `waiting` (with the
+link and the one-time code), `verifying`, then `succeeded`, `expired`,
+`cancelled` or `failed` (with a reason, for example `device_code_disabled` when
+the ChatGPT account or workspace does not allow device codes). Available today
+for Codex; other sources answer `headless_unsupported`.
+
+- One ChatGPT workspace per Codex directory: `--codex-home <dir>` logs in there
+  (created owner-only), then `auth profile create <id> openai --method
+  oauth-bearer --source codex --codex-home <dir>` points a profile at it. The
+  profile records the directory, never the login.
+- Anything already stored in `auth.json` (a login, an API key, a file that cannot
+  be read) is never replaced unless `--replace` is given.
+- `codex login` drops the stored login as soon as it starts. So it runs in a
+  directory of its own, and the new login takes the place of the old one only
+  once it is checked: cancelled, expired, failed or for another account, what was
+  stored before is unchanged. `auth reauth codex` works the same way. Whether
+  OpenAI ends the old login on its side when a new one is approved is not known.
+- Only `auth.json` is looked at. A Codex set to keep its login in the system
+  keyring (`cli_auth_credentials_store` in `config.toml`) is refused with the
+  reason; a login left in the keyring by an earlier setting is not detected.
+- A profile that pins a workspace fails the check when the login is for another.
+- The code is shown while it is useful, kept in memory only, and never logged.
+  The provider's program does not receive the daemon's provider keys.
+
+Over HTTP, with the daemon token itself, reads included. An allowed browser
+`Origin` is not enough here, unlike on other routes:
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /auth/logins` | `{ target, codexHome?, replace? }` | `202 { login }` |
+| `GET /auth/logins`, `GET /auth/logins/:id` | | `{ logins }`, `{ login }` |
+| `DELETE /auth/logins/:id` | | `{ login }`, waiting stopped |
+
+These routes are for the operator: a call from an agent session gets `403
+operator_only`.
 
 ## `discover`
 

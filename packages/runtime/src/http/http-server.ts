@@ -1439,6 +1439,12 @@ export async function startHttpServer(
     return token ? verifySessionToken(token) : undefined
   }
 
+  /** A valid session token, or a claim naming a session this daemon spawned. */
+  function isSessionPrincipal(req: IncomingMessage): boolean {
+    const desc = opts.sessions?.get(resolveCallerSessionId(req) ?? "")
+    return credentialSessionOf(req) !== undefined || (desc !== undefined && desc.kind !== "external")
+  }
+
   /** The routes that read the caller identity get it through this wrapper,
    *  which observes the request first (once). Each of them is also behind
    *  `enforceCallerIdentity`, see `IDENTITY_GATED_SESSION_ROUTES`. */
@@ -4111,14 +4117,7 @@ export async function startHttpServer(
             res.end(JSON.stringify({ error: "unauthorized", message: "the daemon bearer (or a local, non-browser call) is required" }))
             return
           }
-          const claimed = resolveCallerSessionId(req)
-          const sessionPrincipal =
-            credentialSessionOf(req) !== undefined ||
-            (claimed !== undefined && (() => {
-              const desc = opts.sessions?.get(claimed)
-              return desc !== undefined && desc.kind !== "external"
-            })())
-          if (sessionPrincipal) {
+          if (isSessionPrincipal(req)) {
             res.writeHead(403, { "content-type": "application/json" })
             res.end(JSON.stringify({ error: "operator_only", message: "heap diagnostics are reserved to the operator; this call came from a session" }))
             return
@@ -4135,16 +4134,17 @@ export async function startHttpServer(
           return
         }
 
-        // `/providers/reload` and `/model/complete` live in routes/provider-credentials.ts.
+        // `/providers/reload`, `/model/complete` and `/auth/logins` live in routes/provider-credentials.ts.
         if (
           await handleProviderCredentialRoutes(req, res, path, {
             refuseToken: () => {
               const gate = checkSessionsToken(req)
-              if (gate === "ok") return false
-              rejectUnauthorizedSession(req, res, gate)
-              return true
+              if (gate !== "ok") rejectUnauthorizedSession(req, res, gate)
+              return gate !== "ok"
             },
+            presentsDaemonToken: () => (opts.token ? presentsPerBootToken(req) : isLoopback(req) && req.headers.origin === undefined),
             refuseWrite: label => refuseUnlessAuthorizedWrite(req, res, label),
+            isSessionPrincipal: () => isSessionPrincipal(req),
           })
         )
           return

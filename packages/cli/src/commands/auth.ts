@@ -108,6 +108,7 @@ import {
 import { daemonFetch, discoverDaemon } from "./_daemon-helpers.js"
 import { harnessFlags } from "../util/harness-flag.js"
 import { describeExpiry, profileStatuses } from "../reauth/auth-status.js"
+import { runAuthConnect } from "../reauth/connect.js"
 import { runAuthReauth } from "../reauth/run.js"
 
 export async function runAuth(args: readonly string[]): Promise<number> {
@@ -138,6 +139,8 @@ export async function runAuth(args: readonly string[]): Promise<number> {
       return runAuthSubaccounts(rest)
     case "reauth":
       return runAuthReauth(rest)
+    case "connect":
+      return runAuthConnect(rest)
     case "discover":
       return runAuthDiscover(rest)
     case undefined:
@@ -197,10 +200,17 @@ Usage:
                           [--endpoint <e>] [--json]
                           — orgs / workspaces / projects of an account, each
                             usable as its own billing wallet
-  agentproto auth reauth <profile|parent> [--check] [--json]
+  agentproto auth reauth <profile|parent> [--check] [--headless|--browser] [--json]
                           — log the PARENT account behind a profile in again
                             (one login fixes every sub-account under it),
                             then verify it; --check only reports its state
+  agentproto auth connect <start|status|cancel> …
+                          — the same login run by the daemon, followed without
+                            a terminal (a link and a code to open anywhere)
+                          start <profile|parent> [--codex-home <dir>]
+                                [--replace] [--wait] [--json]
+                          status [<id>] [--json]
+                          cancel <id> [--json]
   agentproto auth discover [--endpoint <e>] [--json]
                           — scan this host for credentials you can import
 

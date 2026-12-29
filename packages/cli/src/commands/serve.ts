@@ -160,6 +160,7 @@ import {
 import { readHermesUsage } from "@agentproto/adapter-hermes"
 import { readOpenCodeUsage } from "@agentproto/adapter-opencode"
 import { registerBuiltinSubaccountProviders } from "../util/subaccount-providers.js"
+import { registerBuiltinReauthAdapters } from "../reauth/register.js"
 import { readClaudeCodeUsage } from "@agentproto/adapter-claude-code"
 import { driverSpec } from "@agentproto/driver"
 import {
@@ -793,6 +794,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // the runtime resolves a pinned profile through this registry and never
   // imports a provider itself, so the daemon must register them before any spawn.
   await registerBuiltinSubaccountProviders()
+  // Same registry pattern for the vendor logins the daemon can run itself (`/auth/logins`).
+  await registerBuiltinReauthAdapters()
   // Re-register persisted broker auth-providers (`agentproto auth cred set …`)
   // onto the module-level registry the broker looks up by id — an unregistered
   // id throws, so without this every `credentialRef` would fail. Non-fatal: a

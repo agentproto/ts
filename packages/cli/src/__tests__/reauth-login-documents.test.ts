@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { profileAuthStatus, registerReauthAdapter, unregisterReauthAdapter } from "@agentproto/auth"
 import { createClaudeCodeReauthAdapter, parseClaudeCodeLogin } from "../reauth/claude-code.js"
-import { createCodexReauthAdapter, parseCodexLogin } from "../reauth/codex.js"
+import { createCodexReauthAdapter, parseCodexLogin, readCodexDevicePrompt, readCodexLoginFailure } from "../reauth/codex.js"
 
 // verify() reads the wall clock, so fixtures are relative to it
 const NOW = Math.floor(Date.now() / 1000) * 1000
@@ -51,6 +51,12 @@ describe("inspect", () => {
     expect(info).toMatchObject({ loggedIn: true, expiresAtMs: NOW - HOUR })
     expect(info.selfRefreshing).toBeUndefined()
   })
+  it("codex: the workspace comes from the id token when the document has no account id", () => {
+    const { account_id: _none, ...tokens } = codexDoc().tokens
+    const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "ws_claim" } })).toString("base64url")
+    expect(parseCodexLogin({ tokens: { ...tokens, id_token: `h.${claims}.s` } }).accountId).toBe("ws_claim")
+  })
+
   it("codex: a refresh token makes the state unknown, with the expiry still shown", async () => {
     const a = createCodexReauthAdapter(async () => codexDoc({ exp: NOW - HOUR }))
     registerReauthAdapter(a)
@@ -170,5 +176,50 @@ describe("codex: a profile with its own login home", () => {
   it("without a codexHome the plan is unchanged (no env)", () => {
     const plan = createCodexReauthAdapter().plan({ source: "codex" }, { loggedIn: true })
     expect(plan).not.toHaveProperty("env")
+  })
+})
+
+describe("codex: signing in with a device code", () => {
+  // Shape of `codex login --device-auth`, with a fake code.
+  const PRINTED =
+    "\nWelcome to Codex [v0.0.0]\nOpenAI's command-line coding agent\n\n" +
+    "Follow these steps to sign in with ChatGPT using device code authorization:\n\n" +
+    "1. Open this link in your browser and sign in to your account\n   https://auth.openai.com/codex/device\n\n" +
+    "2. Enter this one-time code (expires in 15 minutes)\n   FAKE-C0DE1\n\nDevice codes are a common phishing target.\n"
+
+  it("reads the link and the code once both are printed", () => {
+    expect(readCodexDevicePrompt(PRINTED)).toMatchObject({ url: "https://auth.openai.com/codex/device", userCode: "FAKE-C0DE1" })
+    expect(readCodexDevicePrompt(PRINTED.slice(0, PRINTED.indexOf("2. Enter")))).toBeUndefined()
+  })
+  it("never relays an address that is not OpenAI's", () => {
+    for (const host of ["auth.example.test", "auth.openai.com.example.test", "notopenai.com"]) {
+      expect(readCodexDevicePrompt(PRINTED.replace("auth.openai.com", host))).toBeUndefined()
+    }
+  })
+  it("names a refused device code, a code nobody approved, and an unreachable provider", () => {
+    const code = (o: string) => readCodexLoginFailure(o)?.code
+    expect(code("Error: device code login is not enabled for this Codex server. Use the browser login or verify the server URL.")).toBe("device_code_disabled")
+    expect(code("device auth timed out after 15 minutes")).toBe("expired")
+    expect(code("error sending request for url")).toBe("network")
+    expect(code("something else")).toBeUndefined()
+  })
+  it("is what a machine without a browser runs, in the target's own home", () => {
+    const a = createCodexReauthAdapter()
+    const target = { source: "codex", codexHome: "/h/work" }
+    expect(a.plan(target, { loggedIn: false }, { headless: true })).toMatchObject({ args: ["login", "--device-auth"], env: { CODEX_HOME: "/h/work" }, ensureDir: "/h/work" })
+    expect(a.plan(target, { loggedIn: false }, { headless: false })).toMatchObject({ args: ["login"] })
+    expect(a.headless!(target, { loggedIn: false })).toMatchObject({ args: ["login", "--device-auth"], env: { CODEX_HOME: "/h/work" }, lifetimeMs: 900_000 })
+  })
+  it("a login for another workspace than the profile's fails, even as a first login", async () => {
+    const a = createCodexReauthAdapter(async () => codexDoc({ account_id: "ws_other" }))
+    const profile = { id: "p", endpoint: "openai", method: "oauth-bearer" as const, source: "codex", codexHome: "/h", subaccount: { kind: "workspace", id: "ws_mine" } }
+    const v = await a.verify({ source: "codex", profile }, { loggedIn: false })
+    expect(v.status).toBe("failed")
+    expect(v.problems.join()).toMatch(/different workspace/)
+  })
+  it("a damaged login file is reported without quoting it", async () => {
+    const info = await createCodexReauthAdapter(async () => '{"tokens":{"access_token":FAKE-SECRET').inspect({ source: "codex" })
+    expect(info).toMatchObject({ loggedIn: false })
+    expect(info.note).not.toContain("FAKE")
   })
 })

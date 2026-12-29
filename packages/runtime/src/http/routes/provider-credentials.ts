@@ -2,6 +2,7 @@ import { type IncomingMessage, type ServerResponse } from "node:http"
 import { completeModel } from "../../accounts/model-complete.js"
 import { injectProviderKeysIntoEnv } from "../../accounts/providers-store.js"
 import { readJsonBody } from "../http-request-body.js"
+import { handleLoginRoutes } from "./logins.js"
 
 /** Auth guards supplied by the server; each returns true once it has written a refusal. */
 export interface ProviderCredentialGuards {
@@ -9,6 +10,11 @@ export interface ProviderCredentialGuards {
   refuseToken(): boolean
   /** Token gate plus origin guard and a JSON content-type precondition. */
   refuseWrite(label: string): boolean
+  /** The request carries the per-boot token itself, not an allowed `Origin` or
+   *  another stand-in `refuseToken` takes. */
+  presentsDaemonToken(): boolean
+  /** The call comes from a session of this daemon, not from the operator. */
+  isSessionPrincipal(): boolean
 }
 
 const MODEL_COMPLETE_STATUS: Readonly<Record<string, number>> = {
@@ -32,6 +38,7 @@ const MODEL_COMPLETE_STATUS: Readonly<Record<string, number>> = {
  *                           (only vars not already set; never returns key material)
  *   POST /model/complete    one-shot model completion, same operation as the
  *                           `model_complete` MCP tool: no session, spends tokens
+ *   /auth/logins…           log an account in without a terminal, see `logins.ts`
  */
 export async function handleProviderCredentialRoutes(
   req: IncomingMessage,
@@ -43,6 +50,8 @@ export async function handleProviderCredentialRoutes(
     res.writeHead(status, { "content-type": "application/json" })
     res.end(JSON.stringify(body))
   }
+
+  if (await handleLoginRoutes(req, res, path, guards)) return true
 
   if (path === "/providers/reload" && req.method === "POST") {
     if (guards.refuseToken()) return true
