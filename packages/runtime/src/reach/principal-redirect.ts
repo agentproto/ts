@@ -82,7 +82,7 @@ export function createPrincipalRedirect(opts: PrincipalRedirectOptions): TellRed
         to: target.id,
         from: { relation: "system", sessionId: caller, ...(input.source.label ? { label: input.source.label } : {}) },
         text: renderRedirectedTell(input),
-        kind: "notice",
+        kind: "report",
         urgency: "next-turn",
         data: { reachTell: { fromSessionId: caller, dedupeKey: input.dedupeKey } },
       })
