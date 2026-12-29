@@ -662,7 +662,7 @@ importers:
         version: link:../../packages/tooling
       '@mastra/core':
         specifier: 1.91.0
-        version: 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+        version: 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       '@types/node':
         specifier: ^25.9.12
         version: 25.9.12
@@ -704,13 +704,13 @@ importers:
         version: 3.0.19
       '@mastra/core':
         specifier: 1.91.0
-        version: 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+        version: 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       '@mastra/libsql':
         specifier: ~1.35.1
-        version: 1.35.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(bufferutil@4.2.0)
+        version: 1.35.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(bufferutil@4.2.0)
       '@mastra/memory':
         specifier: 1.45.0
-        version: 1.45.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
+        version: 1.45.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
       '@modelcontextprotocol/sdk':
         specifier: '>=1.31.0 <2'
         version: 1.32.2(zod@4.6.7)
@@ -757,7 +757,7 @@ importers:
         version: link:../../packages/tooling
       '@mastra/core':
         specifier: 1.91.0
-        version: 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+        version: 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       '@types/node':
         specifier: ^25.9.12
         version: 25.9.12
@@ -812,10 +812,10 @@ importers:
         version: link:../../packages/provider-kit
       '@mastra/core':
         specifier: 1.91.0
-        version: 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+        version: 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       mastracode:
         specifier: 0.52.3
-        version: 0.52.3(@aws-sdk/credential-provider-node@3.973.2)(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(bufferutil@4.2.0)(express@5.3.0)(playwright-core@1.65.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(ws@8.23.1(bufferutil@4.2.0))
+        version: 0.52.3(@aws-sdk/credential-provider-node@3.973.3)(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.8.0)(bufferutil@4.2.0)(express@5.3.0)(playwright-core@1.65.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(ws@8.23.1(bufferutil@4.2.0))
     devDependencies:
       '@agentproto/tooling':
         specifier: workspace:*
@@ -1100,7 +1100,7 @@ importers:
         version: link:../../governance/core
       '@mastra/core':
         specifier: '*'
-        version: 1.87.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        version: 1.87.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1251,7 +1251,7 @@ importers:
         version: link:../tooling
       '@mastra/core':
         specifier: 1.86.0
-        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@types/node':
         specifier: ^25.9.12
         version: 25.9.12
@@ -1422,7 +1422,7 @@ importers:
         version: link:../tooling
       '@mastra/core':
         specifier: 1.86.0
-        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@types/node':
         specifier: ^25.9.12
         version: 25.9.12
@@ -1645,7 +1645,7 @@ importers:
         version: link:../tooling
       '@mastra/core':
         specifier: 1.86.0
-        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@types/node':
         specifier: ^25.9.12
         version: 25.9.12
@@ -1848,6 +1848,9 @@ importers:
       '@agentproto/sandbox-computer':
         specifier: workspace:*
         version: link:../sandbox-computer
+      '@agentproto/sandbox-daytona':
+        specifier: workspace:*
+        version: link:../sandbox-daytona
       '@agentproto/sandbox-e2b':
         specifier: workspace:*
         version: link:../sandbox-e2b
@@ -4841,6 +4844,31 @@ importers:
         specifier: '>=3.2.6 <4'
         version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.12)(happy-dom@21.0.4(bufferutil@4.2.0))(jiti@2.7.0)(jsdom@29.1.1)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/sandbox-daytona:
+    dependencies:
+      '@agentproto/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      '@daytona/sdk':
+        specifier: ^2.22.0
+        version: 2.22.0(@opentelemetry/api@1.10.0)(bufferutil@4.2.0)
+    devDependencies:
+      '@agentproto/tooling':
+        specifier: workspace:*
+        version: link:../tooling
+      '@types/node':
+        specifier: ^25.9.12
+        version: 25.9.12
+      tsup:
+        specifier: ^8.5.1
+        version: 8.5.1(patch_hash=eaa17720371a90f4627c5f8e72793b470a5d37dec6a5d2223380601a945aa843)(jiti@2.7.0)(postcss@8.5.34)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: '>=3.2.6 <4'
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.9.12)(happy-dom@21.0.4(bufferutil@4.2.0))(jiti@2.7.0)(jsdom@29.1.1)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/sandbox-e2b:
     dependencies:
       '@agentproto/sandbox':
@@ -4895,7 +4923,7 @@ importers:
         version: 2.16.0(@modelcontextprotocol/server@2.3.1)(zod@4.6.7)
       '@mastra/core':
         specifier: '>=1.0.0'
-        version: 1.87.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        version: 1.87.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@modelcontextprotocol/sdk':
         specifier: '>=1.31.0 <2'
         version: 1.32.2(zod@4.6.7)
@@ -5814,7 +5842,7 @@ importers:
         version: link:../tooling
       '@mastra/core':
         specifier: 1.86.0
-        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
+        version: 1.86.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)
       '@types/node':
         specifier: ^25.9.12
         version: 25.9.12
@@ -6550,8 +6578,20 @@ packages:
     resolution: {integrity: sha512-bjJsUt0g3UCwbn9bjv7MnoR15rszSm79yPCXn4DWWK0NuYUUqBU/srtNMR4WnpfR7TnfBRdYFoqSNx0pGCNWJg==}
     engines: {node: '>= 10'}
 
+  '@aws-sdk/checksums@3.1003.1':
+    resolution: {integrity: sha512-FOQsfz1EBR4ridNAYCPWoDKIjQ50gBw08HApYozqp6c9ZeBBjS9ZXGapxKhXZ+sDrB7npbI3tIXIAq4tSrt2Cg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-s3@3.1198.0':
+    resolution: {integrity: sha512-v2iMWqpRXBUw5JFGKW7FJ82Qel0imAe/5kFMbR/+/BCnWjQH9jl0Az1b7MGrB2Q57iPUhDFkKf4ljiywXa7R7A==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/core@3.982.2':
     resolution: {integrity: sha512-HfR8wRRXRAXC1/baKX3oLhTd9oky9ZRaDLSRFx8wufNH0eiOgLBbiaaJ6cInbNePQ5Udl4dlP8KqX7f4wScFQg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/core@3.982.3':
+    resolution: {integrity: sha512-tDGq5OBQOcVOsE+UkO1lCjgEe5x6iNtGPzm8xFG+QW8HuQ7Kz0uhtORkExqEG2descKWR7yiYExyun3nx5GJsg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-provider-cognito-identity@3.973.2':
@@ -6562,56 +6602,116 @@ packages:
     resolution: {integrity: sha512-GgRdYPoGrkkcNMs7PNdLuHpDsavV2MCk8EsVItNBIfjokkHVt1fQxNlXky+DvqRCJRUFwn4czcIqyLlbyKHBVA==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-env@3.972.92':
+    resolution: {integrity: sha512-VnpZgd5UeEeJzmbknaL0+kyBoBBiZr04eawaIUiYtFAF8Wz9BfNjS9u+sJ+Jrot2w/ONLUDVNRbztevKopm1GA==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-http@3.973.2':
     resolution: {integrity: sha512-6JhXZoHPcwtdS8e6F9Khlh+TIR/ZsqYLNUmlzXSNOTSHO5azJrn122OynhsDHHAdKT4tItU8MCmBygqDXzMTpA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-http@3.973.3':
+    resolution: {integrity: sha512-BurNmCQg39BjbOpg5KHAqBnhuYQf6STa+Q2eTqHpxmerlKH1OD2+XuZd/gLvy2BoYV5HBXyaZ9GmS1ieVFaeBg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-provider-ini@3.974.2':
     resolution: {integrity: sha512-3henlKD5rbOFFUR9S1ziuFHWMWm/S5uqm+cgfq6QBl2K0fOwdGRzjmQX/Kc1tExF/KZS+8Fw7jK/aWJfnuZmSw==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-ini@3.974.3':
+    resolution: {integrity: sha512-g4E7gHaai31Nzgl0C9PGf7PzZScmX9urNBTSY+vcYpYcoIOdgRxNdFdvACzgrOhxr9qKXToSy25aESaG51ZiqQ==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-login@3.973.2':
     resolution: {integrity: sha512-Ly90DZaPvokalBRksHvd14g+ZXzAOUV7q/aUEpKdtkhEWtr8v7N2wXy9RV1lGoiPirDui7H1BPp75sEN/O+VNA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-login@3.973.3':
+    resolution: {integrity: sha512-4AiDji/NjI3h0dNtzAbPbSAuCWa21FkcMJvxgrKqRTo1o2pG0zEngS1Mxr1vlCF9paeXJO1XawC1qXcL+FKLxQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-provider-node@3.973.2':
     resolution: {integrity: sha512-iChm8x0NFwCXSfYzCuA1IS33fnW4N3EZCuwItMy1pOCMwVH5OLCIxjO82btS45oQvMgnDObUsSf9s80Yox8XMQ==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-node@3.973.3':
+    resolution: {integrity: sha512-lxLKK2k/4DO+/uFp5+XRL05tHtGX+scA4mAfvALik7g6DsG1OKn/h/u9HrSwAZ8m9ldy+EK7C1hJGPqPMqbxEA==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-process@3.972.91':
     resolution: {integrity: sha512-vfehOZfYOy2w5u/YMaYUQQ685As9UBHSU34h3eksK7WBxdKvDQaqLpvzFt48GUK7RkJ/5454eDetJZcQ5sMR/Q==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-process@3.972.92':
+    resolution: {integrity: sha512-YMTqKjbeUdT0k31OjHVv5ZUPMRmFJShK5HIz8LcGh9SSumnGL12hyql+2iuTriXm2AxuWpJ+SAchpJBLGuU2oA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-provider-sso@3.974.2':
     resolution: {integrity: sha512-Fb10YytbqRnzhVVdpEMoojbcuoKpg479fxLrh97Tv84PdEyLtvkJZ5nhvI7VruKxra7sMknJIXMSabY/+YGF6g==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-sso@3.974.3':
+    resolution: {integrity: sha512-A04bMU3+Z9/fWwd/3wrrWrHc4QS6kEoCuvbFB1hLDM9KCQqyvKY5B7bCVuTvahMkBEx06GhpHNsEVX67wP257A==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-web-identity@3.973.2':
     resolution: {integrity: sha512-bZLZZxkuDh0hmBQPKl+1PQTCMV+FhAo7zKt3VNQ1aJuKb6NN5kZUJMVK/LQgo9KEtBbRj7b4ISky3PGqPcd6bA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-web-identity@3.973.3':
+    resolution: {integrity: sha512-x8IGqTJy6TC7uwwWbXBJqPsTmjEp/eUeiazaFmyeJJL3DjjQiZCKc1y0fYdl99w8vFP3krllJ3Iu8d6DzNO66Q==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-providers@3.1194.0':
     resolution: {integrity: sha512-AAKcSfneRyTNr7Dx3BKBOCe2Kqk8lDoBZvTdTGxvxPtacQNpJ2HcGpYr+0SpgwHrNjibo9HntLoJ2nCakJA7+Q==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/lib-storage@3.1198.0':
+    resolution: {integrity: sha512-oDFymPX2HIwS17RTXmNfbyeH7oohCI0RXgnQXhasVTZ109rUBvdXZGnx5KGa2+I1ERY+i3IMvqhv0TIYrsAbgQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/middleware-sdk-s3@3.972.100':
+    resolution: {integrity: sha512-s8JYFjuM7ri+X4blVVF/AlYx1l9n0ZGBvX8QvT35EIC9o7sVDD4XVhqFmwb10kBOJYbCfOpErXJfhywjctMiXg==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/nested-clients@3.998.10':
     resolution: {integrity: sha512-WMKqcts+bR+F6tWUuQD7k/B1W5swrHzB2sB0zrq+CqweUd6yLYsAPVHXXAeDZ43/yir0pJiWmmSZAb384JZ55g==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/nested-clients@3.998.11':
+    resolution: {integrity: sha512-7oFkggkgBTfPkK0/IZVm3shvnDSi3b9s6mC1JzbOC/FadtXPiMJIE7BmHtPxJM1gH9SGs9m/5Ij0tECElpO7fQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/signature-v4-multi-region@3.996.53':
     resolution: {integrity: sha512-Qsy2NibCVCoacZk3thQzWJ9OIsec64cCRhH+6vO/ugqty71Km/w+vnqX4dcJzj6ExaTmE4C1t6qei8Xg6I0W7w==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/signature-v4-multi-region@3.996.54':
+    resolution: {integrity: sha512-kz7GWoz2mX2xqyPHXwOmoiMEPVELTGVcUFpskcaRXySsJU+K6sgvTwl+ccMOrX8tWLXmILJLWrWn4xC+gzODNA==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/token-providers@3.1194.0':
     resolution: {integrity: sha512-Ic9ioN5UamzY7EfT8tK5RnVfKYFDcYcE0ttMZ6Y9CqYOKZGA+993d+8J34tVEEfqK2Ag7uFpkfTnlYp8UnsGmQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/token-providers@3.1198.0':
+    resolution: {integrity: sha512-EUkntpbgxb83nQvKxQ/2/nmc5XAtzIqwrM/Z9ooEmvAE9L+f83ZnLMqj/EehGvB8WpMBzTnyGKFeEZW8sjMz3A==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/types@3.975.2':
     resolution: {integrity: sha512-i5x3rnVFwM3ILVRDwCYDEFME/ij1peaqXyS0QiQprTMlUSkjIDp/YQ54KvUkKSjowovJstHVkqafog25RzfTTg==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/types@3.975.3':
+    resolution: {integrity: sha512-5VCYVVtc7P0MBVX9JAPB314YecMNIgX0nHvyJkHEgJxRyD5E++5IJC/l+712+IVwvttf7gNkYV75bTomHi1EQw==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/xml-builder@3.972.45':
     resolution: {integrity: sha512-sUQoJdm6x7UTNYZmHFG+gBiV7A66T+e4Olc1FupTmigT0wbARd/nmLZk0/KkC4qi9YXHE6RaALGiSZf0iETinQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/xml-builder@3.972.46':
+    resolution: {integrity: sha512-uAq1NuSWqA8kkSorsXqjr8wcknT75a/Vg3seBdQF3qB6OCdDuxbHNpS7juODNRCoVGAkjYrwBgxW5Y54ZcIRnQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws/lambda-invoke-store@0.3.0':
@@ -6927,6 +7027,24 @@ packages:
     resolution: {integrity: sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA==}
     engines: {node: '>=20.19.0'}
 
+  '@daytona/analytics-api-client@0.244.0':
+    resolution: {integrity: sha512-8aUqZc+lRU6J4uRzTYBXD25QBMCpnBvxs/XA4LtiA2guo4srUedC5b/4+5mtwp/fDkwM6e5KzHF9xpUYxpheFA==}
+
+  '@daytona/api-client@0.244.0':
+    resolution: {integrity: sha512-7RT+67IY8Mw11B2Lo9EO6VzVACMo+3Fbsx37gQFTweLt5e3J2E5+F/ry03ezZLdgVBXi2Cnl0vT2RxTYgmqpAA==}
+
+  '@daytona/sdk@2.22.0':
+    resolution: {integrity: sha512-rHgGCZlEJQcqlfsyr0lKvXokknx07SB+M8s0p9q9o3R+o1oghhFy4kcdyxl01/dKIzNULyzP8qrZs+Ilzc1Lgw==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+
+  '@daytona/toolbox-api-client@0.244.0':
+    resolution: {integrity: sha512-GgIFrJSVVbcGh+VtkY64oBynAv9FuYyT62N0+zJGIBaAJSXxnWILE0AegTWoK+sD554Q3yfcOIwrVaspuKzRaQ==}
+
   '@deepgram/captions@1.2.0':
     resolution: {integrity: sha512-8B1C/oTxTxyHlSFubAhNRgCbQ2SQ5wwvtlByn8sDYZvdDtdn/VE2yEPZ4BvUnrKWmsbTQY6/ooLV+9Ka2qmDSQ==}
     engines: {node: '>=18.0.0'}
@@ -7174,6 +7292,15 @@ packages:
       '@modelcontextprotocol/sdk':
         optional: true
 
+  '@grpc/grpc-js@1.14.7':
+    resolution: {integrity: sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ==}
+    engines: {node: '>=12.10.0'}
+
+  '@grpc/proto-loader@0.8.1':
+    resolution: {integrity: sha512-wtF6h+DY6M3YaDBPAmvuuA6jV8Sif9MjtOI5euKFWRgCDl5PeDpPsHR9u2l6St5ceY8AZgoNDww5+HvEsXFsGg==}
+    engines: {node: '>=6'}
+    hasBin: true
+
   '@hono/node-server@2.1.11':
     resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
     engines: {node: '>=20'}
@@ -7199,6 +7326,9 @@ packages:
 
   '@huggingface/xetchunk-wasm@0.2.0':
     resolution: {integrity: sha512-cmp7oAAWeCpZGrVQTP/LxDtJdzGMfpxwkEVsZsk5jZQ2FwP2njm8LnyobhnQvLpkSAcJJwUzFJC0PYS9ZsqeTg==}
+
+  '@iarna/toml@2.2.5':
+    resolution: {integrity: sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -7396,6 +7526,9 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
+
+  '@js-sdsl/ordered-map@4.4.2':
+    resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
 
   '@jsdevtools/ono@7.1.3':
     resolution: {integrity: sha512-4JQNk+3mVzK3xh2rqd6RB4J46qUR19azEHBneZyTZM+c456qOrbbM/5xcR8huNCCcbVt7+UmizG6GuUvPvKUYg==}
@@ -7802,6 +7935,10 @@ packages:
   '@octokit/types@18.0.0':
     resolution: {integrity: sha512-l6bAF43PNxkJp6g+W4PjoUSSkxHomXw2nOum5CTftJz1NlV3vu93NImgOYtLf6CbBUb5j+fiuzW0PPQ5JTSvZA==}
 
+  '@opentelemetry/api-config@0.302.0':
+    resolution: {integrity: sha512-IJboc3K8crc3KMNmDA4Q3G1KYsVwWU9qma+RjEORA8o0KQ17DnC6ARilFBEFEY+ur4IG6cFqJ5YgTkDRWgw85Q==}
+    engines: {node: '>=8.0.0'}
+
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
     engines: {node: '>=8.0.0'}
@@ -7813,6 +7950,174 @@ packages:
   '@opentelemetry/api@1.9.1':
     resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
     engines: {node: '>=8.0.0'}
+
+  '@opentelemetry/context-async-hooks@3.1.2':
+    resolution: {integrity: sha512-2TDXgwntFgi+A3/7eu7IBhBuxtyFSKiId+piSBGv6+MYxx1qMMYRslf2iwl8CiT0hOHnzo8XU9WeDI4xOxkgeg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.11.0'
+
+  '@opentelemetry/core@3.1.2':
+    resolution: {integrity: sha512-Vbur9GXZq8dev/3urTac9519yJjQohCOyWBl1F2wF8oLvBmHo13QYL5VmBJUaU2GVyoGzYwv/tupCv/34s79OQ==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/core@3.2.0':
+    resolution: {integrity: sha512-Hh6syhhRVNkgHAnFbW8Hcw/To9OfPkPhJpM6YHLloVZA9qNpnhTozadMFZf0yk6rEea05vymb4zWHnZfYEi+Qg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/exporter-logs-otlp-grpc@0.302.0':
+    resolution: {integrity: sha512-PLwQBwEqUSi5oPJoJbU0x/XNu+/o1+CODuu8X5/drCAEvtPuuLDsscyk+53U5+pHoVzgmonfWxWZ8sI7XZWT9Q==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-logs-otlp-http@0.302.0':
+    resolution: {integrity: sha512-V/7EpIpYWbLJEbfz7Hi4iPameXA3IuAhe9CEVQkguEpRqXDx7wrb5JXPUum/0dI+rin/KOcK82D0EX/zT5F9Qg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-logs-otlp-proto@0.302.0':
+    resolution: {integrity: sha512-gvdGBpr6rIa8JdWHcVihjDlmZ+sUYr1+yaMCo/9mHhTjYr7IonXg9uweytdna3BKDV59nvO6QEETmtK7LANCVg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-metrics-otlp-grpc@0.302.0':
+    resolution: {integrity: sha512-iYU55wYNICYF/dZDTFqv2IiyXcmC4yp3RhHi7LQB3ud7zjAn9m37R9kPMnhxS5GJJeTleK7cIUjx0oCEaEprgg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-metrics-otlp-http@0.302.0':
+    resolution: {integrity: sha512-S8nvqhgAz01pMvpVEAiRnA71ca6Q+jLEtURBRIJ65QfAHylK1cFatpKxeCUleyaG9aYUkCMNDmyI2vqB5jb9oA==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-metrics-otlp-proto@0.302.0':
+    resolution: {integrity: sha512-VGQFQXef0XSt/PDv1sW96g8o7GQVZVQW8STqvzRe4AJNZnw9FvNpDb6SXCItGH+uH1NajWSPOGUzs2WffGjxUg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-prometheus@0.302.0':
+    resolution: {integrity: sha512-L7eLd+K1P1sXZLGq58djszkCr0FnvTnoSTt7UfCQMbTRwJ3zuLrTHJgtLOopTdX8tJ710e74a4PXIfojVEY4YQ==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/exporter-trace-otlp-grpc@0.302.0':
+    resolution: {integrity: sha512-qPEkzrpJLLjeq4cMYFR5wQqUj2ug6xEtCj4mNPs0KYtTgNFwFuE89qedc6uAILeHEcluXcquT87d8doHJGNs0w==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-trace-otlp-http@0.302.0':
+    resolution: {integrity: sha512-JIhzcga7ERPg6mi2sV9adK8/QcGitnk8Of7HQMbAnKw4KsDJNOgCtpumSUKKVqbRDsmmGvuKtXVhUh9erdIJWw==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-trace-otlp-proto@0.302.0':
+    resolution: {integrity: sha512-/FYekXR/DNP1N+JN4xeZWND/fIbtlgRBwCgdYllmfgM4kBB9gJ94T7cLo//hYOEdh4r1cvFqRhthoIIGsPY0cQ==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/exporter-zipkin@3.1.2':
+    resolution: {integrity: sha512-9onISOIb37HaqqbuiUSxH6X4uq82k7L9iY0jmEQQxtVpVjkbDvfa86VtqavdaKUPkY/aii/CUKcqDpHeAObLJQ==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/instrumentation-http@0.302.0':
+    resolution: {integrity: sha512-EZ0rfJmDyWJrKqdwlhkgIo3zs2OQPp+LlWLE2jBjcOUHXjpKooviu3MszZCN36hxoKHSzpCHzJ3y7jxwKLsQPA==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/instrumentation@0.302.0':
+    resolution: {integrity: sha512-O0pLYfhVeFakXHMOmaoATv1y6DYAh/mblWbhlJVx4F2rqmBgYJp/cmzi7jaWp3i+2WSLfEJmY4cN0OL9lmSCBw==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/otlp-exporter-base@0.302.0':
+    resolution: {integrity: sha512-gZhzzeTkN5wc1yPclYCoRcPkqN9ro9ZBP/2GzfVSX3OR5LqmqurnfGCOPLiaPEPxQc3RkMlBQ8vhgDmhVT9SHA==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/otlp-grpc-exporter-base@0.302.0':
+    resolution: {integrity: sha512-P2H+pergCYl860JCs/5EIxPbCwwF9jyFeIAZqE/TgG9NzxBShmDRNBUwMWqVxk/0qgN/3UaQ+cyGewFCnM/VMw==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/otlp-transformer@0.302.0':
+    resolution: {integrity: sha512-xla6PaPPlqqAGeHWv7c+J1Rk94fgaXynBTbDLnahzoVknyJO12wZ3Kd31+9qHkhefv+bZxjuwOwUFVFutfUPKw==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/propagator-b3@3.1.2':
+    resolution: {integrity: sha512-+D3cxLi3SiBc3PokZ+qiZxW6WI3wm4/UjQRpELmyNmjER4jvtIDO1zsR3mHFRkyC8WuYrpWquYI5mpyRq4/fTw==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/resources@3.1.2':
+    resolution: {integrity: sha512-/ac9vd4ociBgZmFSJp/p6E5FR3FAf2/q0wHpybVZnw7o6Xm4HVNh83HUxvq8LzDftqREtMO8bkyl3bou6Hayiw==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/resources@3.2.0':
+    resolution: {integrity: sha512-eMWIdtAd3Yu41Tk+a4dUJT8lq9jkfNZcvDPyml2cuwKDUUNUdlHeuGwX/TnEH7dxpfagHgideFrLK2D0ly+rEg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/sdk-config@0.302.0':
+    resolution: {integrity: sha512-TxAIpXQk5Szc8FAfoHky5vpM7DO9P/FdJYy5tIALFyIp3Kf8OwUx1HfHdyiBsC9f1MNJLTGASHzkwDuVdRS7mg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.10.0
+
+  '@opentelemetry/sdk-logs@3.1.2':
+    resolution: {integrity: sha512-7v4vYf/zjc/FH42IhkDoc+cEkAGkkH+40TqOwPoA7zmWxYHFTXe4ForjdiI4jHT84SKoeIOhHLOh2HRVMhs2Ug==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/sdk-metrics@3.1.2':
+    resolution: {integrity: sha512-YtvERiB1MNAU3KXe0f5MEW1ShaVZz4avY8ugM0Tp2BQQ1H1MCMLy4cPmCig48mCsArrsxDxKkASZAw+vTHkGxQ==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/sdk-node@0.302.0':
+    resolution: {integrity: sha512-miSmRqTm7mp9PiAo6eIM02D/p+OHxbqTi9NTbaSgyMpb9ixoWJKMGaXjcppFHy89y+6H7yAQIXY+uqivwdlWJg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/sdk-trace@3.1.2':
+    resolution: {integrity: sha512-zRZ9ECT3aZnBlVW9cuvnHJzs1Vl6nMT3PeeJLzRapCrOJ/Y/MPkkSV0FYu/P3mXSmtf8MSWTxUiwLPppCiJscg==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
+
+  '@opentelemetry/sdk-trace@3.2.0':
+    resolution: {integrity: sha512-l8haEKX6004e121EPakzaiifhpvhU0skl4/HMh+8BNfN1AWuswSZXMgFLXdjEvAbDnqrwMAKbDD1oRPlEp86NA==}
+    engines: {node: '>=22.15.0'}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.10.0 <1.11.0'
 
   '@opentelemetry/semantic-conventions@1.45.0':
     resolution: {integrity: sha512-aOP45mbcOKbQVvFWfQmgoOPT8R2iwbbbgl83k4CujGV9BrJhFr3qG55MFpwFs4YLabpuW3HhzUY9eQxPlDqaZw==}
@@ -8171,6 +8476,10 @@ packages:
     resolution: {integrity: sha512-rCI4izVySauHo8TDsINIL/iaNoobsAG3jDJC+7+vDv7z1m5RCDaVR7kD5LbACVAG6f2Q62O6D5YOPYQsIUputw==}
     engines: {node: '>=18.0.0'}
 
+  '@smithy/core@3.44.0':
+    resolution: {integrity: sha512-rBz3OHHN1i3rJhfAcYBszUwypKCyMOaSjlssV8ZnIusjsM8qUk4/kqcIejrArQWImLPC3+b4Axi+e0qZYJEzyQ==}
+    engines: {node: '>=18.0.0'}
+
   '@smithy/credential-provider-imds@4.6.0':
     resolution: {integrity: sha512-cqIzl6UkKl2O/KvGhO0Ebgq72POAsYp6n65n5Zh2CtCCcCaMsaG0D8f58j0uI/M7YlYn9Lplc6e/jtQzCc/bOA==}
     engines: {node: '>=18.0.0'}
@@ -8191,13 +8500,24 @@ packages:
     resolution: {integrity: sha512-pUD4rYByPT0JzealoFbIO5XkyeJxYjrXCjMAdKL16pOKH4aVIY3PnD3RUfWrHv0/NLxQDV4r/uS6RVDdB3sANw==}
     engines: {node: '>=18.0.0'}
 
+  '@smithy/signature-v4@5.8.0':
+    resolution: {integrity: sha512-J4N6YJnf2Au5/AHrJOmICsDAXGyJ7iJbyIoypzefjaQwJ2/RPdl5kNEuv/+KsUSd71XnirRQZUcU1/qPaq1jfw==}
+    engines: {node: '>=18.0.0'}
+
   '@smithy/types@4.21.0':
     resolution: {integrity: sha512-4zXqqxCPZFUQ5ByaqaCrMCiaKo2aJ7df05sVEy+hdWMtDzNXIkPoy8S0ZpgYZSrBAii/3YtLAAkfq92lNeEd0g==}
+    engines: {node: '>=18.0.0'}
+
+  '@smithy/types@4.22.0':
+    resolution: {integrity: sha512-ZIa7cVLJjL65a9B7n8iQiDTWdFb9vFduXBb+Q4P7qc5JVoyuH2p1JcG2ajR88kbcdsHv3SUFsa0xZymIS5hjcg==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/util-utf8@4.5.2':
     resolution: {integrity: sha512-7wNWV7SugHpcMA7uzEawJNpE0GrasXM7a9E+1+Wm6NxVuDClESac/AKt+G7jMZNUz5vBLWqKlqVV7Sv7AtUr6Q==}
     engines: {node: '>=18.0.0'}
+
+  '@socket.io/component-emitter@3.1.2':
+    resolution: {integrity: sha512-9BCxFwvbGg/RsZK9tjXd8s4UcwR0MWeFQ1XEKIQVVvAGJyINdrqKMcTRyLoK8Rse1GjzLV9cwjWV1olXRWEXVA==}
 
   '@speed-highlight/core@1.2.24':
     resolution: {integrity: sha512-qeW2e1l78afw8VhRPfPQ1Gjj+KU5XFQ/OFV5ti6eTa9bruO7mJyZtA4vw0ofqmA3tKCkROE9xLk3VZoeRc98nw==}
@@ -8748,6 +9068,9 @@ packages:
     resolution: {integrity: sha512-nEh+kZOPY1w+gcCMobZ6ETUp9WfibndnosbpwB1iJk/8Gt5ZF2bhS6+B6bPYz424KtwsR6Rflc3tCz1/ghX2dQ==}
     engines: {node: '>=4.0'}
 
+  buffer@5.6.0:
+    resolution: {integrity: sha512-/gDYp/UtU0eA1ys8bOs9J6a+E/KWIY+DZ+Q2WESNUA0jFRsJOc0SNUO6xJ5SGA1xueg3NL65W6s+NY5l9cunuw==}
+
   bufferutil@4.2.0:
     resolution: {integrity: sha512-gyy58jET9kst2IGyBKb96a4Y2bPGTHXGyCd0/1eqIV3hr1Sz3VxtA8n7bXh8fLIuE2K6Z0Upax5a5Msx+HU1IQ==}
     engines: {node: '>=6.14.2'}
@@ -8757,6 +9080,10 @@ packages:
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
     peerDependencies:
       esbuild: '>=0.28.2 <0.29'
+
+  busboy@1.6.0:
+    resolution: {integrity: sha512-8SFQbg/0hQ9xy3UNTB0YEnsNBbWfhf7RtnzpL7TkBiTBRfrQ9Fxcnz7VJsleJpyp6rVLvXiuORqjlHi5q+PYuA==}
+    engines: {node: '>=10.16.0'}
 
   bytes@3.1.2:
     resolution: {integrity: sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==}
@@ -8848,6 +9175,9 @@ packages:
     engines: {node: '>=12.13.0'}
     hasBin: true
 
+  cjs-module-lexer@2.3.0:
+    resolution: {integrity: sha512-lmNyBzi6iYiqyrExTctfmjd8tInx+dHu9PBomTfH5RXS53c27JMFJgzNv5TyAnm3PgGf+MLy0+Ws41/HlVxdKQ==}
+
   cli-highlight@2.1.11:
     resolution: {integrity: sha512-9KDcoEVwyUXrjcJNvHD0NFc/hiwe/WPVYIleQh2O1N2Zro5gWJZ/K+3DGn8w8P/F6FxOgzyC5bxDyHIgCSPhGg==}
     engines: {node: '>=8.0.0', npm: '>=5.0.0'}
@@ -8859,6 +9189,10 @@ packages:
 
   cliui@7.0.4:
     resolution: {integrity: sha512-OcRE68cOsVMXp1Yvonl/fzkQOyjLSu/8bhPDfQt0e0/Eb283TKP20Fs2MqoPsr9SwA595rRCA+QMzYc9nBP+JQ==}
+
+  cliui@8.0.1:
+    resolution: {integrity: sha512-BSeNnyus75C4//NQ9gQt1/csTXyo/8Sb+afLAkzAptFuMsod9HFokGNudZpi/oQV73hnVK+sR+5PVRMd+Dr7YQ==}
+    engines: {node: '>=12'}
 
   cloudflare@5.2.0:
     resolution: {integrity: sha512-dVzqDpPFYR9ApEC9e+JJshFJZXcw4HzM8W+3DHzO5oy9+8rLC53G7x6fEf9A7/gSuSCxuvndzui5qJKftfIM9A==}
@@ -9123,6 +9457,13 @@ packages:
   end-of-stream@1.4.5:
     resolution: {integrity: sha512-ooEGc6HP26xXq/N+GCGOT0JKCLDGrq2bQUZrQ7gyrJiZANJ/8YDTxTpQBXGMn+WbIQXNVpyWymm7KYVICQnyOg==}
 
+  engine.io-client@6.6.9:
+    resolution: {integrity: sha512-SW56tqPLLcpG30Jgq0wWmVrV7RPNmREu7H4u0OAxU8XBcuZW8QAZdILWX/tJlX1QrfzhbSU5Zdk5QQEuwuTqOQ==}
+
+  engine.io-parser@5.2.3:
+    resolution: {integrity: sha512-HqD3yTBfnBxIrbnM1DoD6Pcq8NECnh8d4As1Qgh0z5Gg3jRRIqijury0CL3ghu/edArpUYiYqQiDUQBIs4np3Q==}
+    engines: {node: '>=10.0.0'}
+
   enquirer@2.4.1:
     resolution: {integrity: sha512-rRqJg/6gd538VHvR3PSrdRBb/1Vy2YfzHqzvbhGIQpDRKIa4FgV/54b5Q1xYSxOOwKvjXweS26E0Q+nAMwp2pQ==}
     engines: {node: '>=8.6'}
@@ -9148,6 +9489,9 @@ packages:
 
   es-module-lexer@1.7.0:
     resolution: {integrity: sha512-jEQoCwk8hyb2AZziIOLhDqpm5+2ww5uIE6lkO/6jcOCusfk6LhMHpXXfBLXTZ7Ydyt0j4VoUQv6uGNYbdW+kBA==}
+
+  es-module-lexer@3.0.6:
+    resolution: {integrity: sha512-dxejjGGOnn4W1HOwgTTXHJS6aFcjtxe78wgC5RqzukY/OtlU7xkXmWN0EwNfYvMO1obVaWVrghLsyqm8ego/qw==}
 
   es-object-atoms@1.1.2:
     resolution: {integrity: sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==}
@@ -9212,6 +9556,10 @@ packages:
   execa@9.6.1:
     resolution: {integrity: sha512-9Be3ZoN4LmYR90tUoVu2te2BsbzHfhJyfEiAVfz7N5/zv+jduIfLrV2xdQXOHbaD6KgpGdO9PRPM1Y4Q9QkPkA==}
     engines: {node: ^18.19.0 || >=20.5.0}
+
+  expand-tilde@2.0.2:
+    resolution: {integrity: sha512-A5EmesHW6rfnZ9ysHQjPdJRni0SRar0tjtG5MNtm9n5TUvsYU8oozprtRD4AqHxcZWWlVuAmQo2nWKfN9oyjTw==}
+    engines: {node: '>=0.10.0'}
 
   expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
@@ -9323,6 +9671,9 @@ packages:
   formdata-polyfill@4.0.10:
     resolution: {integrity: sha512-buewHzMvYL29jdeQTVILecSaZKnt/RJWjoZCF5OW60Z67/GmSLBkOFM7qh1PI3zFNtJbaZL5eQu1vLfazOwj4g==}
     engines: {node: '>=12.20.0'}
+
+  forwarded-parse@2.2.0:
+    resolution: {integrity: sha512-jYQDJm+NayL3VZVE+tydz/Ja3dy8xurckRr9R1mmVkpdOdQlTqJktv4ZVDThu2iZj3mLZL/qpL3CKfJe1eS7Cw==}
 
   forwarded@0.2.0:
     resolution: {integrity: sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==}
@@ -9455,6 +9806,10 @@ packages:
   highlight.js@10.7.3:
     resolution: {integrity: sha512-tzcUFauisWKNHaRkN4Wjl/ZA07gENAjFl3J/c480dprkGTg5EQstgaNFqBfUqCq54kZRIEcreTsAgF/m2quD7A==}
 
+  homedir-polyfill@1.0.3:
+    resolution: {integrity: sha512-eSmmWE5bZTK2Nou4g0AI3zZ9rswp7GRKoKXS1BLUkvPviOqs4YTN1djQIqrXy9k5gEtdLPy86JjRwsNM9tnDcA==}
+    engines: {node: '>=0.10.0'}
+
   hono-openapi@1.6.0:
     resolution: {integrity: sha512-KeJlG8IcpLk0jDFFbHUBrTs4v4fom1dCYpD5O3gPwJ1Sga63e6NOtT5Gmm0oVfNOLtwwHXcHBpk91MksLm0qZw==}
     peerDependencies:
@@ -9518,6 +9873,9 @@ packages:
     resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
     engines: {node: '>=0.10.0'}
 
+  ieee754@1.2.1:
+    resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
+
   ignore@5.3.2:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
     engines: {node: '>= 4'}
@@ -9525,6 +9883,10 @@ packages:
   ignore@7.0.17:
     resolution: {integrity: sha512-0c3zcBRlWmcKhcIQWckzkYncJRv5HHB8O32wO/FcWL8DDXWDJgiEF6SX9ThbTv5h/eZ+xJK+VvDjjQ+cQJhp3Q==}
     engines: {node: '>= 4'}
+
+  import-in-the-middle@3.7.2:
+    resolution: {integrity: sha512-tBo4Mp1GpNam7jDZqMTKPW0ahC5EtlitIRU5O6Bfbk+GXC7ac6cwlQu2j/f7cevrXEisZQ+VlPMsDtvVJd4xoQ==}
+    engines: {node: '>=18'}
 
   inherits@2.0.4:
     resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
@@ -9602,6 +9964,11 @@ packages:
 
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
+
+  isomorphic-ws@5.0.0:
+    resolution: {integrity: sha512-muId7Zzn9ywDsyXgTIafTry2sV3nySZeUDe6YedVd1Hvuuep5AsIlqK+XefWpYTyJG5e503F2xIuT2lcU6rCSw==}
+    peerDependencies:
+      ws: '>=8.21.0 <9'
 
   jiti@2.7.0:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
@@ -9731,6 +10098,9 @@ packages:
   locate-path@5.0.0:
     resolution: {integrity: sha512-t7hw9pI+WvuwNJXwk5zVHpyhIqzg2qTlklJOf0mVxGSbe3Fp2VieZcduNYjaLDoy6p9uGpQEGWG87WpMKlNq8g==}
     engines: {node: '>=8'}
+
+  lodash.camelcase@4.3.0:
+    resolution: {integrity: sha512-TwuEnCnxbc3rAvhf/LbG7tJUDzhqXyFnv3dtzLOPgCG/hODL7WFnsbwktkD7yUV0RrreP/l1PALq/YSg6VvjlA==}
 
   lodash.merge@4.6.2:
     resolution: {integrity: sha512-0KpjqXRVvrYyCsX1swR/XTK0va6VQkQM6MNo7PqW77ByjAhoARA8EfrP1N4+KlKj8YS0ZUCtRT/YUuhyYDujIQ==}
@@ -9981,6 +10351,9 @@ packages:
   mlly@1.8.2:
     resolution: {integrity: sha512-d+ObxMQFmbt10sretNDytwt85VrbkhhUA/JBGm1MPaWJ65Cl4wOgLaB1NYvJSZ0Ef03MMEU/0xpPMXUIQ29UfA==}
 
+  module-details-from-path@1.0.4:
+    resolution: {integrity: sha512-EGWKgxALGMgzvxYF1UyGTy0HXX/2vHLkw6+NvDKW2jypWbHpjQuj4UMcqQWXHERJhVGKikolT06G3bcKe4fi7w==}
+
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
     engines: {node: '>=4'}
@@ -10178,6 +10551,10 @@ packages:
   parse-ms@4.0.0:
     resolution: {integrity: sha512-TXfryirbmq34y8QBwgqCVLi+8oA3oWx2eAnSn62ITyEhEYaWRlVZ2DvMM9eZbMs/RfxPu/PK/aBLyGj4IrqMHw==}
     engines: {node: '>=18'}
+
+  parse-passwd@1.0.0:
+    resolution: {integrity: sha512-1Y1A//QUXEZK7YKz+rD9WydcE1+EuPr6ZBgKecAB8tmoW6UFv0NREVJe1p+jRxtThkcbbKkfwIbWJe/IeE6m2Q==}
+    engines: {node: '>=0.10.0'}
 
   parse5-htmlparser2-tree-adapter@6.0.1:
     resolution: {integrity: sha512-qPuWvbLgvDGilKc5BoicRovlT4MtYT6JfJyBOMDsKoiT+GiuP5qyrPCnR9HcPECIJJmZh5jRndyNThnhhb/vlA==}
@@ -10462,6 +10839,10 @@ packages:
     resolution: {integrity: sha512-VIMnQi/Z4HT2Fxuwg5KrY174U1VdUIASQVWXXyqtNRtxSr9IYkn1rsI6Tb6HsrHCmB7gVpNwX6JxPTHcH6IoTA==}
     engines: {node: '>=6'}
 
+  readable-stream@3.6.2:
+    resolution: {integrity: sha512-9u/sniCrY3D5WdsERHzHE4G2YCXqoG5FTHUiCC4SIbr6XcLZBY05ya9EKjYek9O5xOAwjGq+1JdGBAS7Q9ScoA==}
+    engines: {node: '>= 6'}
+
   readdirp@4.1.2:
     resolution: {integrity: sha512-GDhwkLfywWL2s6vEjyhri+eXmfH6j1L7JE27WhqLeYzoh/A3DBaYGEj2H/HFZCn/kMfim73FXxEJTw06WtxQwg==}
     engines: {node: '>= 14.18.0'}
@@ -10489,6 +10870,10 @@ packages:
   require-from-string@2.0.2:
     resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
     engines: {node: '>=0.10.0'}
+
+  require-in-the-middle@8.0.1:
+    resolution: {integrity: sha512-QT7FVMXfWOYFbeRBF6nu+I6tr2Tf3u0q8RIEjNob/heKY/nh7drD/k7eeMFmSQgnTtCzLDcCu/XEnpW2wk4xCQ==}
+    engines: {node: '>=9.3.0 || >=8.10.0 <9.0.0'}
 
   resolve-from@5.0.0:
     resolution: {integrity: sha512-qYg9KP24dD5qka9J47d0aVky0N+b4fTU89LN9iDnjB5waksiC49rvMB0PrUJQGoTmH50XPiqOvAjDfaijGxYZw==}
@@ -10602,6 +10987,10 @@ packages:
     resolution: {integrity: sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A==}
     engines: {node: '>=8'}
 
+  shell-quote@1.12.1:
+    resolution: {integrity: sha512-sQ6hnTp4V2/qmAV5HniaAkzIuAO6BmdVkf4V98XJEXNP8PMDf5OLyPBGyia3cXuL24QSD3moZ36UFV3FgUyPZA==}
+    engines: {node: '>= 0.4'}
+
   side-channel-list@1.0.1:
     resolution: {integrity: sha512-mjn/0bi/oUURjc5Xl7IaWi/OJJJumuoJFQJfDDyO46+hBWsfaVM65TBHq2eoZBhzl9EchxOijpkbRC8SVBQU0w==}
     engines: {node: '>= 0.4'}
@@ -10640,6 +11029,14 @@ packages:
     resolution: {integrity: sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==}
     engines: {node: '>= 18'}
 
+  socket.io-client@4.8.4:
+    resolution: {integrity: sha512-7wjKAvVXYOJsbmUgkWbnhPD4bFpkqrUR0++XOjpGFmqDqsqV1CI93VTraeExLxpjxEqrWgFoSRZu1ihjLWfkAA==}
+    engines: {node: '>=10.0.0'}
+
+  socket.io-parser@4.2.8:
+    resolution: {integrity: sha512-MaEK2iu9n/P98lbHyfUbP5nOHpHjH263/awehFrMBuWGFtyc9p+UkdNDZ0/lk+YAJQQC10832Kn3KG2DXyGvwg==}
+    engines: {node: '>=10.0.0'}
+
   sonic-boom@4.2.1:
     resolution: {integrity: sha512-w6AxtubXa2wTXAUsZMMWERrsIRAdrK0Sc+FUytWvYAhBJLyuI4llrMIC1DtlNSdI99EI86KZum2MMq3EAZlF9Q==}
 
@@ -10674,9 +11071,19 @@ packages:
   std-env@3.10.0:
     resolution: {integrity: sha512-5GS12FdOZNliM5mAOxFRg7Ir0pWz8MdpYm6AY6VPkGpbA7ZzmbzNcBJQ0GPvvyWgcY7QAhCgf9Uy89I03faLkg==}
 
+  stream-browserify@3.0.0:
+    resolution: {integrity: sha512-H73RAHsVBapbim0tU2JwwOiXUj+fikfiaoYAKHF3VJfA0pe2BCzkhAHBlLG6REzE+2WNZcxOXjK7lkso+9euLA==}
+
+  streamsearch@1.1.0:
+    resolution: {integrity: sha512-Mcc5wHehp9aXz1ax6bZUyY5afg9u2rv5cqQI3mRrYkGC8rW2hM02jWuwjtL++LS5qinSyhj2QfLyNsuc+VsExg==}
+    engines: {node: '>=10.0.0'}
+
   string-width@4.2.3:
     resolution: {integrity: sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==}
     engines: {node: '>=8'}
+
+  string_decoder@1.4.0:
+    resolution: {integrity: sha512-r8azg21Y67ckRmeG0hHol5CeDXMs4ZFkFT6eXMO39hX7khvJcopBcYTCeWZ0rQXkMoPh8lVdbjmsOMGL8krxRQ==}
 
   strip-ansi@6.0.1:
     resolution: {integrity: sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A==}
@@ -10942,6 +11349,9 @@ packages:
     peerDependencies:
       browserslist: '>=4.28.7 <5'
 
+  util-deprecate@1.0.2:
+    resolution: {integrity: sha512-EPD5q1uXyFxJpCrLnCc1nHnq3gOa6DZBocAIiI2TaSCA7VCJ1UJDMagCzIkXNsUYfD1daK//LTEQ8xiIbrHtcw==}
+
   uuid@11.1.1:
     resolution: {integrity: sha512-vIYxrBCC/N/K+Js3qSN88go7kIfNPssr/hHCesKCQNAjmgvYS2oqr69kIufEG+O4+PfezOH4EbIeHCfFov8ZgQ==}
     hasBin: true
@@ -11141,6 +11551,10 @@ packages:
   xmlchars@2.2.0:
     resolution: {integrity: sha512-JZnDKK8B0RCDw84FNdDAIpZK+JuJw+s7Lz8nksI7SIuU3UXJJslUthsi+uWBUYOwPFwW7W7PRLRfUKpxjtjFCw==}
 
+  xmlhttprequest-ssl@2.1.3:
+    resolution: {integrity: sha512-M6UMVO8dVCAxBudZ02FsKGXXxp//bKBqockRsXq81w4jfpvJuODR/6ZusSFeKma+5ozKgH3zeUKWyytaAP9eAA==}
+    engines: {node: '>=0.4.0'}
+
   xtend@4.0.2:
     resolution: {integrity: sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==}
     engines: {node: '>=0.4'}
@@ -11164,9 +11578,17 @@ packages:
     resolution: {integrity: sha512-y11nGElTIV+CT3Zv9t7VKl+Q3hTQoT9a1Qzezhhl6Rp21gJ/IVTW7Z3y9EWXhuUBC2Shnf+DX0antecpAwSP8w==}
     engines: {node: '>=10'}
 
+  yargs-parser@21.1.1:
+    resolution: {integrity: sha512-tVpsJW7DdjecAiFpbIB1e3qxIQsE6NoPc5/eTdrbbIC4h0LVsWhnoa3g+m2HclBIujHzsxZ4VJVA+GUuc2/LBw==}
+    engines: {node: '>=12'}
+
   yargs@16.2.2:
     resolution: {integrity: sha512-Nt9ZJjXTv5R8MHbqby/wXQ6Gi0Bb3TcYZkR1bzuL4yB2OxWPkXknz513gEF0GoA6tn00UpbPvERW8rzCuWCA6w==}
     engines: {node: '>=10'}
+
+  yargs@17.7.3:
+    resolution: {integrity: sha512-GZtjxm/J/4TSxuL3FNYjCmLktBTnIw/rVmKSIyKeYAZpmJB2ig9VauCC5xsa82GNKVKDAqpOn3KVzNt0zmrU0g==}
+    engines: {node: '>=12'}
 
   yoctocolors@2.2.0:
     resolution: {integrity: sha512-xYqdZFUK/VYazNl/oCDYN+3WloWQwMfZxBoiNt6qNyk+xfOdi598muWE42rNZFp1kNOiqW936q5RhUdnpqElSg==}
@@ -11197,19 +11619,21 @@ packages:
 
 snapshots:
 
-  '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(express@5.3.0)':
+  '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(express@5.3.0)':
     dependencies:
       uuid: 11.1.1
     optionalDependencies:
       '@bufbuild/protobuf': 2.17.0
+      '@grpc/grpc-js': 1.14.7
       express: 5.3.0
 
-  '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(express@5.3.0)':
+  '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(express@5.3.0)':
     dependencies:
       jose: 6.3.1
       uuid: 11.1.1
     optionalDependencies:
       '@bufbuild/protobuf': 2.17.0
+      '@grpc/grpc-js': 1.14.7
       express: 5.3.0
 
   '@agentclientprotocol/sdk@0.21.1(zod@4.6.7)':
@@ -11684,6 +12108,28 @@ snapshots:
       '@ast-grep/napi-win32-ia32-msvc': 0.45.3
       '@ast-grep/napi-win32-x64-msvc': 0.45.3
 
+  '@aws-sdk/checksums@3.1003.1':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-s3@3.1198.0':
+    dependencies:
+      '@aws-sdk/checksums': 3.1003.1
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/credential-provider-node': 3.973.3
+      '@aws-sdk/middleware-sdk-s3': 3.972.100
+      '@aws-sdk/signature-v4-multi-region': 3.996.54
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/core@3.982.2':
     dependencies:
       '@aws-sdk/types': 3.975.2
@@ -11692,6 +12138,17 @@ snapshots:
       '@smithy/core': 3.43.3
       '@smithy/signature-v4': 5.7.6
       '@smithy/types': 4.21.0
+      bowser: 2.15.1
+      tslib: 2.9.1
+
+  '@aws-sdk/core@3.982.3':
+    dependencies:
+      '@aws-sdk/types': 3.975.3
+      '@aws-sdk/xml-builder': 3.972.46
+      '@aws/lambda-invoke-store': 0.3.0
+      '@smithy/core': 3.44.0
+      '@smithy/signature-v4': 5.8.0
+      '@smithy/types': 4.22.0
       bowser: 2.15.1
       tslib: 2.9.1
 
@@ -11712,6 +12169,14 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/credential-provider-env@3.972.92':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/credential-provider-http@3.973.2':
     dependencies:
       '@aws-sdk/core': 3.982.2
@@ -11720,6 +12185,16 @@ snapshots:
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-http@3.973.3':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-ini@3.974.2':
@@ -11738,6 +12213,22 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/credential-provider-ini@3.974.3':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/credential-provider-env': 3.972.92
+      '@aws-sdk/credential-provider-http': 3.973.3
+      '@aws-sdk/credential-provider-login': 3.973.3
+      '@aws-sdk/credential-provider-process': 3.972.92
+      '@aws-sdk/credential-provider-sso': 3.974.3
+      '@aws-sdk/credential-provider-web-identity': 3.973.3
+      '@aws-sdk/nested-clients': 3.998.11
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/credential-provider-imds': 4.6.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/credential-provider-login@3.973.2':
     dependencies:
       '@aws-sdk/core': 3.982.2
@@ -11745,6 +12236,15 @@ snapshots:
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.43.3
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-login@3.973.3':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/nested-clients': 3.998.11
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-node@3.973.2':
@@ -11762,12 +12262,35 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/credential-provider-node@3.973.3':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/credential-provider-env': 3.972.92
+      '@aws-sdk/credential-provider-http': 3.973.3
+      '@aws-sdk/credential-provider-ini': 3.974.3
+      '@aws-sdk/credential-provider-process': 3.972.92
+      '@aws-sdk/credential-provider-sso': 3.974.3
+      '@aws-sdk/credential-provider-web-identity': 3.973.3
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/credential-provider-imds': 4.6.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/credential-provider-process@3.972.91':
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.43.3
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-process@3.972.92':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-sso@3.974.2':
@@ -11780,6 +12303,16 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/credential-provider-sso@3.974.3':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/nested-clients': 3.998.11
+      '@aws-sdk/token-providers': 3.1198.0
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/credential-provider-web-identity@3.973.2':
     dependencies:
       '@aws-sdk/core': 3.982.2
@@ -11787,6 +12320,15 @@ snapshots:
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.43.3
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-web-identity@3.973.3':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/nested-clients': 3.998.11
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-providers@3.1194.0':
@@ -11808,6 +12350,25 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/lib-storage@3.1198.0':
+    dependencies:
+      '@aws-sdk/client-s3': 3.1198.0
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      buffer: 5.6.0
+      events: 3.3.0
+      stream-browserify: 3.0.0
+      tslib: 2.9.1
+
+  '@aws-sdk/middleware-sdk-s3@3.972.100':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/signature-v4-multi-region': 3.996.54
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/nested-clients@3.998.10':
     dependencies:
       '@aws-sdk/core': 3.982.2
@@ -11819,11 +12380,29 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/nested-clients@3.998.11':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/signature-v4-multi-region': 3.996.54
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/signature-v4-multi-region@3.996.53':
     dependencies:
       '@aws-sdk/types': 3.975.2
       '@smithy/signature-v4': 5.7.6
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/signature-v4-multi-region@3.996.54':
+    dependencies:
+      '@aws-sdk/types': 3.975.3
+      '@smithy/signature-v4': 5.8.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/token-providers@3.1194.0':
@@ -11835,14 +12414,33 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/token-providers@3.1198.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.3
+      '@aws-sdk/nested-clients': 3.998.11
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/types@3.975.2':
     dependencies:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/types@3.975.3':
+    dependencies:
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/xml-builder@3.972.45':
     dependencies:
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/xml-builder@3.972.46':
+    dependencies:
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws/lambda-invoke-store@0.3.0': {}
@@ -12288,6 +12886,63 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.3': {}
 
+  '@daytona/analytics-api-client@0.244.0':
+    dependencies:
+      axios: 1.22.0
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+
+  '@daytona/api-client@0.244.0':
+    dependencies:
+      axios: 1.22.0
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+
+  '@daytona/sdk@2.22.0(@opentelemetry/api@1.10.0)(bufferutil@4.2.0)':
+    dependencies:
+      '@aws-sdk/client-s3': 3.1198.0
+      '@aws-sdk/lib-storage': 3.1198.0
+      '@daytona/analytics-api-client': 0.244.0
+      '@daytona/api-client': 0.244.0
+      '@daytona/toolbox-api-client': 0.244.0
+      '@iarna/toml': 2.2.5
+      '@opentelemetry/exporter-trace-otlp-http': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/instrumentation-http': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources': 3.2.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-node': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-trace': 3.2.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+      '@types/ws': 8.18.2
+      axios: 1.22.0
+      busboy: 1.6.0
+      expand-tilde: 2.0.2
+      form-data: 4.0.7
+      isomorphic-ws: 5.0.0(ws@8.23.1(bufferutil@4.2.0))
+      pathe: 2.0.3
+      shell-quote: 1.12.1
+      socket.io-client: 4.8.4(bufferutil@4.2.0)
+      tar: 8.1.5
+      tinyglobby: 0.2.17
+      tslib: 2.9.1
+      ws: 8.23.1(bufferutil@4.2.0)
+    optionalDependencies:
+      '@opentelemetry/api': 1.10.0
+    transitivePeerDependencies:
+      - bufferutil
+      - debug
+      - supports-color
+      - utf-8-validate
+
+  '@daytona/toolbox-api-client@0.244.0':
+    dependencies:
+      axios: 1.22.0
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+
   '@deepgram/captions@1.2.0':
     dependencies:
       dayjs: 1.11.23
@@ -12456,6 +13111,18 @@ snapshots:
       - supports-color
       - utf-8-validate
 
+  '@grpc/grpc-js@1.14.7':
+    dependencies:
+      '@grpc/proto-loader': 0.8.1
+      '@js-sdsl/ordered-map': 4.4.2
+
+  '@grpc/proto-loader@0.8.1':
+    dependencies:
+      lodash.camelcase: 4.3.0
+      long: 5.3.2
+      protobufjs: 7.6.6
+      yargs: 17.7.3
+
   '@hono/node-server@2.1.11(hono@4.13.28)':
     dependencies:
       hono: 4.13.28
@@ -12480,6 +13147,8 @@ snapshots:
     dependencies:
       '@huggingface/blake3-jit': 0.0.2
       gearhash-jit: 1.0.2
+
+  '@iarna/toml@2.2.5': {}
 
   '@img/colour@1.1.0': {}
 
@@ -12622,6 +13291,8 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
+  '@js-sdsl/ordered-map@4.4.2': {}
+
   '@jsdevtools/ono@7.1.3': {}
 
   '@libsql/client@0.18.0(bufferutil@4.2.0)':
@@ -12704,16 +13375,16 @@ snapshots:
       globby: 11.1.0
       read-yaml-file: 1.1.0
 
-  '@mastra/agent-browser@0.8.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
+  '@mastra/agent-browser@0.8.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       playwright-core: 1.65.2
       zod: 4.6.7
 
-  '@mastra/client-js@1.66.1(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)':
+  '@mastra/client-js@1.66.1(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)':
     dependencies:
       '@lukeed/uuid': 2.0.1
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       '@mastra/schema-compat': 1.4.4(zod@4.6.7)
       canonicalize: 1.0.8
       jose: 6.3.1
@@ -12733,7 +13404,7 @@ snapshots:
       - utf-8-validate
       - workflow
 
-  '@mastra/code-sdk@1.24.1(@aws-sdk/credential-provider-node@3.973.2)(@bufbuild/protobuf@2.17.0)(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(bufferutil@4.2.0)(express@5.3.0)(playwright-core@1.65.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(ws@8.23.1(bufferutil@4.2.0))':
+  '@mastra/code-sdk@1.24.1(@aws-sdk/credential-provider-node@3.973.3)(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.8.0)(bufferutil@4.2.0)(express@5.3.0)(playwright-core@1.65.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(ws@8.23.1(bufferutil@4.2.0))':
     dependencies:
       '@agentclientprotocol/sdk': 0.21.1(zod@4.6.7)
       '@ai-sdk/amazon-bedrock': 5.0.169(zod@4.6.7)
@@ -12743,25 +13414,25 @@ snapshots:
       '@ai-sdk/openai-compatible': 3.0.110(zod@4.6.7)
       '@ast-grep/napi': 0.42.3
       '@aws-sdk/credential-providers': 3.1194.0
-      '@mastra/agent-browser': 0.8.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
-      '@mastra/client-js': 1.66.1(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
-      '@mastra/duckdb': 1.19.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
+      '@mastra/agent-browser': 0.8.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/client-js': 1.66.1(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/duckdb': 1.19.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
       '@mastra/fastembed': 1.4.0
-      '@mastra/github-signals': 0.5.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
-      '@mastra/libsql': 1.35.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(bufferutil@4.2.0)
-      '@mastra/mcp': 2.13.2(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(zod@4.6.7)
-      '@mastra/memory': 1.45.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
-      '@mastra/observability': 1.25.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
-      '@mastra/parallel': 0.1.6(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
-      '@mastra/pg': 1.41.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
-      '@mastra/psychoscript': 0.2.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/github-signals': 0.5.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/libsql': 1.35.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(bufferutil@4.2.0)
+      '@mastra/mcp': 2.13.2(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(zod@4.6.7)
+      '@mastra/memory': 1.45.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
+      '@mastra/observability': 1.25.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/parallel': 0.1.6(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/pg': 1.41.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
+      '@mastra/psychoscript': 0.2.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
       '@mastra/schema-compat': 1.4.4(zod@4.6.7)
-      '@mastra/stagehand': 0.4.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(playwright-core@1.65.2)(zod@4.6.7)
-      '@mastra/tavily': 1.1.5(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/stagehand': 0.4.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(playwright-core@1.65.2)(zod@4.6.7)
+      '@mastra/tavily': 1.1.5(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
       '@mastra/voice-deepgram': 0.13.6(bufferutil@4.2.0)(zod@4.6.7)
       '@mastra/voice-mistral': 0.1.4(@opentelemetry/api@1.10.0)(bufferutil@4.2.0)(zod@4.6.7)
-      '@mastra/voice-openai': 0.13.6(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(ws@8.23.1(bufferutil@4.2.0))(zod@4.6.7)
+      '@mastra/voice-openai': 0.13.6(@aws-sdk/credential-provider-node@3.973.3)(@smithy/signature-v4@5.8.0)(ws@8.23.1(bufferutil@4.2.0))(zod@4.6.7)
       ai: 7.1.16(zod@4.6.7)
       execa: 9.6.1
       libsql: 0.5.29
@@ -12803,10 +13474,10 @@ snapshots:
       - workflow
       - ws
 
-  '@mastra/core@1.86.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
+  '@mastra/core@1.86.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
-      '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
+      '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(express@5.3.0)'
+      '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(express@5.3.0)'
       '@ai-sdk/provider-utils-v6': '@ai-sdk/provider-utils@4.0.66(zod@4.6.7)'
       '@ai-sdk/provider-utils-v7': '@ai-sdk/provider-utils@5.0.81(zod@4.6.7)'
       '@ai-sdk/provider-v5': '@ai-sdk/provider@2.0.5'
@@ -12857,10 +13528,10 @@ snapshots:
       - zod-openapi
       - zod-to-json-schema
 
-  '@mastra/core@1.87.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
+  '@mastra/core@1.87.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
-      '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
+      '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(express@5.3.0)'
+      '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(express@5.3.0)'
       '@ai-sdk/provider-utils-v6': '@ai-sdk/provider-utils@4.0.66(zod@4.6.7)'
       '@ai-sdk/provider-utils-v7': '@ai-sdk/provider-utils@5.0.81(zod@4.6.7)'
       '@ai-sdk/provider-v5': '@ai-sdk/provider@2.0.5'
@@ -12911,10 +13582,10 @@ snapshots:
       - zod-openapi
       - zod-to-json-schema
 
-  '@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)':
+  '@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)':
     dependencies:
-      '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
-      '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(express@5.3.0)'
+      '@a2a-js/sdk-v0_3': '@a2a-js/sdk@0.3.14(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(express@5.3.0)'
+      '@a2a-js/sdk-v1': '@a2a-js/sdk@1.0.1(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(express@5.3.0)'
       '@ai-sdk/provider-utils-v6': '@ai-sdk/provider-utils@4.0.69(zod@4.6.7)'
       '@ai-sdk/provider-utils-v7': '@ai-sdk/provider-utils@5.0.92(zod@4.6.7)'
       '@ai-sdk/provider-v5': '@ai-sdk/provider@2.0.5'
@@ -12958,10 +13629,10 @@ snapshots:
       - utf-8-validate
       - workflow
 
-  '@mastra/duckdb@1.19.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))':
+  '@mastra/duckdb@1.19.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))':
     dependencies:
       '@duckdb/node-api': 1.5.2-r.2
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
 
   '@mastra/fastembed@1.4.0':
     dependencies:
@@ -12969,22 +13640,22 @@ snapshots:
       '@huggingface/hub': 2.18.1
       onnxruntime-node: 1.30.0
 
-  '@mastra/github-signals@0.5.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
+  '@mastra/github-signals@0.5.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       zod: 4.6.7
 
-  '@mastra/libsql@1.35.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(bufferutil@4.2.0)':
+  '@mastra/libsql@1.35.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(bufferutil@4.2.0)':
     dependencies:
       '@libsql/client': 0.18.0(bufferutil@4.2.0)
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@mastra/mcp@2.13.2(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(zod@4.6.7)':
+  '@mastra/mcp@2.13.2(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(zod@4.6.7)':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       '@mastra/schema-compat': 1.4.4(zod@4.6.7)
       '@modelcontextprotocol/client': 2.5.0
       '@modelcontextprotocol/core': 2.4.0
@@ -12999,9 +13670,9 @@ snapshots:
       - react
       - react-dom
 
-  '@mastra/memory@1.45.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))':
+  '@mastra/memory@1.45.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       '@mastra/schema-compat': 1.4.4(zod@4.6.7)
       async-mutex: 0.5.0
       diff: 9.0.0
@@ -13013,20 +13684,20 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@mastra/observability@1.25.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
+  '@mastra/observability@1.25.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       zod: 4.6.7
 
-  '@mastra/parallel@0.1.6(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
+  '@mastra/parallel@0.1.6(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       parallel-web: 1.7.0
       zod: 4.6.7
 
-  '@mastra/pg@1.41.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))':
+  '@mastra/pg@1.41.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       async-mutex: 0.5.0
       pg: 8.23.1
       pg-connection-string: 2.14.1
@@ -13034,9 +13705,9 @@ snapshots:
     transitivePeerDependencies:
       - pg-native
 
-  '@mastra/psychoscript@0.2.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
+  '@mastra/psychoscript@0.2.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       zod: 4.6.7
 
   '@mastra/schema-compat@1.4.1(zod@4.6.7)':
@@ -13057,10 +13728,10 @@ snapshots:
       zod: 4.6.7
       zod-from-json-schema: 0.5.2
 
-  '@mastra/stagehand@0.4.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(playwright-core@1.65.2)(zod@4.6.7)':
+  '@mastra/stagehand@0.4.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(playwright-core@1.65.2)(zod@4.6.7)':
     dependencies:
       '@browserbasehq/stagehand': 3.7.5(playwright-core@1.65.2)(zod@4.6.7)
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
       - '@cfworker/json-schema'
@@ -13071,9 +13742,9 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@mastra/tavily@1.1.5(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
+  '@mastra/tavily@1.1.5(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
       '@tavily/core': 1.1.0(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
@@ -13101,9 +13772,9 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@mastra/voice-openai@0.13.6(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(ws@8.23.1(bufferutil@4.2.0))(zod@4.6.7)':
+  '@mastra/voice-openai@0.13.6(@aws-sdk/credential-provider-node@3.973.3)(@smithy/signature-v4@5.8.0)(ws@8.23.1(bufferutil@4.2.0))(zod@4.6.7)':
     dependencies:
-      openai: 6.49.0(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(ws@8.23.1(bufferutil@4.2.0))(zod@4.6.7)
+      openai: 6.49.0(@aws-sdk/credential-provider-node@3.973.3)(@smithy/signature-v4@5.8.0)(ws@8.23.1(bufferutil@4.2.0))(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -13285,11 +13956,232 @@ snapshots:
     dependencies:
       '@octokit/openapi-types': 29.0.1
 
+  '@opentelemetry/api-config@0.302.0': {}
+
   '@opentelemetry/api@1.10.0': {}
 
   '@opentelemetry/api@1.9.0': {}
 
   '@opentelemetry/api@1.9.1': {}
+
+  '@opentelemetry/context-async-hooks@3.1.2(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+
+  '@opentelemetry/core@3.1.2(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/core@3.2.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/exporter-logs-otlp-grpc@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-grpc-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-logs': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-logs-otlp-http@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-logs': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-logs-otlp-proto@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-logs': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-metrics-otlp-grpc@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/exporter-metrics-otlp-http': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-grpc-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-metrics-otlp-http@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-metrics': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-metrics-otlp-proto@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/exporter-metrics-otlp-http': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-prometheus@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-metrics': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/exporter-trace-otlp-grpc@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-grpc-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-trace': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-trace-otlp-http@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-trace': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-trace-otlp-proto@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-trace': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/exporter-zipkin@3.1.2(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-trace': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/instrumentation-http@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/api-config': 0.302.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/instrumentation': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+      forwarded-parse: 2.2.0
+    transitivePeerDependencies:
+      - supports-color
+
+  '@opentelemetry/instrumentation@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/api-config': 0.302.0
+      import-in-the-middle: 3.7.2
+      require-in-the-middle: 8.0.1
+    transitivePeerDependencies:
+      - supports-color
+
+  '@opentelemetry/otlp-exporter-base@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/otlp-grpc-exporter-base@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@grpc/grpc-js': 1.14.7
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-transformer': 0.302.0(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/otlp-transformer@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-logs': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-metrics': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-trace': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/propagator-b3@3.1.2(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/resources@3.1.2(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/resources@3.2.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.2.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/sdk-config@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/api-config': 0.302.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      yaml: 2.9.1
+
+  '@opentelemetry/sdk-logs@3.1.2(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/sdk-metrics@3.1.2(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources': 3.1.2(@opentelemetry/api@1.10.0)
+
+  '@opentelemetry/sdk-node@0.302.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/api-config': 0.302.0
+      '@opentelemetry/context-async-hooks': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-logs-otlp-grpc': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-logs-otlp-http': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-logs-otlp-proto': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-metrics-otlp-grpc': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-metrics-otlp-http': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-metrics-otlp-proto': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-prometheus': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-trace-otlp-grpc': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-trace-otlp-http': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-trace-otlp-proto': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/exporter-zipkin': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/instrumentation': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/otlp-grpc-exporter-base': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/propagator-b3': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-config': 0.302.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-logs': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-metrics': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/sdk-trace': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+    transitivePeerDependencies:
+      - supports-color
+
+  '@opentelemetry/sdk-trace@3.1.2(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources': 3.1.2(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/sdk-trace@3.2.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      '@opentelemetry/core': 3.2.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/resources': 3.2.0(@opentelemetry/api@1.10.0)
+      '@opentelemetry/semantic-conventions': 1.45.0
 
   '@opentelemetry/semantic-conventions@1.45.0': {}
 
@@ -13507,6 +14399,11 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@smithy/core@3.44.0':
+    dependencies:
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@smithy/credential-provider-imds@4.6.0':
     dependencies:
       '@smithy/core': 3.43.3
@@ -13536,7 +14433,17 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@smithy/signature-v4@5.8.0':
+    dependencies:
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@smithy/types@4.21.0':
+    dependencies:
+      tslib: 2.9.1
+
+  '@smithy/types@4.22.0':
     dependencies:
       tslib: 2.9.1
 
@@ -13544,6 +14451,8 @@ snapshots:
     dependencies:
       '@smithy/core': 3.42.0
       tslib: 2.9.1
+
+  '@socket.io/component-emitter@3.1.2': {}
 
   '@speed-highlight/core@1.2.24': {}
 
@@ -14024,6 +14933,11 @@ snapshots:
     dependencies:
       '@types/node': 25.9.12
 
+  buffer@5.6.0:
+    dependencies:
+      base64-js: 1.5.1
+      ieee754: 1.2.1
+
   bufferutil@4.2.0:
     dependencies:
       node-gyp-build: 4.8.4
@@ -14033,6 +14947,10 @@ snapshots:
     dependencies:
       esbuild: 0.28.2
       load-tsconfig: 0.2.5
+
+  busboy@1.6.0:
+    dependencies:
+      streamsearch: 1.1.0
 
   bytes@3.1.2: {}
 
@@ -14123,6 +15041,8 @@ snapshots:
       - supports-color
     optional: true
 
+  cjs-module-lexer@2.3.0: {}
+
   cli-highlight@2.1.11:
     dependencies:
       chalk: 4.1.2
@@ -14138,6 +15058,12 @@ snapshots:
     optional: true
 
   cliui@7.0.4:
+    dependencies:
+      string-width: 4.2.3
+      strip-ansi: 6.0.1
+      wrap-ansi: 7.0.0
+
+  cliui@8.0.1:
     dependencies:
       string-width: 4.2.3
       strip-ansi: 6.0.1
@@ -14388,6 +15314,20 @@ snapshots:
     dependencies:
       once: 1.4.0
 
+  engine.io-client@6.6.9(bufferutil@4.2.0):
+    dependencies:
+      '@socket.io/component-emitter': 3.1.2
+      debug: 4.4.3
+      engine.io-parser: 5.2.3
+      ws: 8.23.1(bufferutil@4.2.0)
+      xmlhttprequest-ssl: 2.1.3
+    transitivePeerDependencies:
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+
+  engine.io-parser@5.2.3: {}
+
   enquirer@2.4.1:
     dependencies:
       ansi-colors: 4.1.3
@@ -14404,6 +15344,8 @@ snapshots:
   es-errors@1.3.0: {}
 
   es-module-lexer@1.7.0: {}
+
+  es-module-lexer@3.0.6: {}
 
   es-object-atoms@1.1.2:
     dependencies:
@@ -14497,6 +15439,10 @@ snapshots:
       signal-exit: 4.1.0
       strip-final-newline: 4.0.0
       yoctocolors: 2.2.0
+
+  expand-tilde@2.0.2:
+    dependencies:
+      homedir-polyfill: 1.0.3
 
   expect-type@1.4.0: {}
 
@@ -14643,6 +15589,8 @@ snapshots:
   formdata-polyfill@4.0.10:
     dependencies:
       fetch-blob: 3.2.0
+
+  forwarded-parse@2.2.0: {}
 
   forwarded@0.2.0: {}
 
@@ -14802,6 +15750,10 @@ snapshots:
 
   highlight.js@10.7.3: {}
 
+  homedir-polyfill@1.0.3:
+    dependencies:
+      parse-passwd: 1.0.0
+
   hono-openapi@1.6.0(hono@4.13.28)(zod-to-json-schema@3.25.2(zod@4.6.7))(zod@4.6.7):
     dependencies:
       '@hono/standard-validator': 0.4.1(@standard-schema/spec@1.1.0)(hono@4.13.28)
@@ -14890,9 +15842,17 @@ snapshots:
     dependencies:
       safer-buffer: 2.1.2
 
+  ieee754@1.2.1: {}
+
   ignore@5.3.2: {}
 
   ignore@7.0.17: {}
+
+  import-in-the-middle@3.7.2:
+    dependencies:
+      cjs-module-lexer: 2.3.0
+      es-module-lexer: 3.0.6
+      module-details-from-path: 1.0.4
 
   inherits@2.0.4: {}
 
@@ -14941,6 +15901,10 @@ snapshots:
     optional: true
 
   isexe@2.0.0: {}
+
+  isomorphic-ws@5.0.0(ws@8.23.1(bufferutil@4.2.0)):
+    dependencies:
+      ws: 8.23.1(bufferutil@4.2.0)
 
   jiti@2.7.0:
     optional: true
@@ -15088,6 +16052,8 @@ snapshots:
     dependencies:
       p-locate: 4.1.0
 
+  lodash.camelcase@4.3.0: {}
+
   lodash.merge@4.6.2: {}
 
   lodash.startcase@4.4.0: {}
@@ -15121,7 +16087,7 @@ snapshots:
   marky@1.3.0:
     optional: true
 
-  mastracode@0.52.3(@aws-sdk/credential-provider-node@3.973.2)(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(bufferutil@4.2.0)(express@5.3.0)(playwright-core@1.65.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(ws@8.23.1(bufferutil@4.2.0)):
+  mastracode@0.52.3(@aws-sdk/credential-provider-node@3.973.3)(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.8.0)(bufferutil@4.2.0)(express@5.3.0)(playwright-core@1.65.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(ws@8.23.1(bufferutil@4.2.0)):
     dependencies:
       '@agentclientprotocol/sdk': 0.21.1(zod@4.6.7)
       '@ai-sdk/amazon-bedrock': 5.0.169(zod@4.6.7)
@@ -15131,20 +16097,20 @@ snapshots:
       '@ast-grep/napi': 0.42.3
       '@aws-sdk/credential-providers': 3.1194.0
       '@earendil-works/pi-tui': 0.80.6
-      '@mastra/agent-browser': 0.8.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
-      '@mastra/code-sdk': 1.24.1(@aws-sdk/credential-provider-node@3.973.2)(@bufbuild/protobuf@2.17.0)(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(bufferutil@4.2.0)(express@5.3.0)(playwright-core@1.65.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(ws@8.23.1(bufferutil@4.2.0))
-      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
-      '@mastra/duckdb': 1.19.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
+      '@mastra/agent-browser': 0.8.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/code-sdk': 1.24.1(@aws-sdk/credential-provider-node@3.973.3)(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.8.0)(bufferutil@4.2.0)(express@5.3.0)(playwright-core@1.65.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(ws@8.23.1(bufferutil@4.2.0))
+      '@mastra/core': 1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7)
+      '@mastra/duckdb': 1.19.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
       '@mastra/fastembed': 1.4.0
-      '@mastra/github-signals': 0.5.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
-      '@mastra/libsql': 1.35.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(bufferutil@4.2.0)
-      '@mastra/mcp': 2.13.2(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(zod@4.6.7)
-      '@mastra/memory': 1.45.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
-      '@mastra/observability': 1.25.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
-      '@mastra/pg': 1.41.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
+      '@mastra/github-signals': 0.5.4(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/libsql': 1.35.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(bufferutil@4.2.0)
+      '@mastra/mcp': 2.13.2(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tsx@4.23.15)(zod@4.6.7)
+      '@mastra/memory': 1.45.0(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
+      '@mastra/observability': 1.25.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/pg': 1.41.1(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))
       '@mastra/schema-compat': 1.4.4(zod@4.6.7)
-      '@mastra/stagehand': 0.4.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(playwright-core@1.65.2)(zod@4.6.7)
-      '@mastra/tavily': 1.1.5(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
+      '@mastra/stagehand': 0.4.3(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(playwright-core@1.65.2)(zod@4.6.7)
+      '@mastra/tavily': 1.1.5(@mastra/core@1.91.0(@bufbuild/protobuf@2.17.0)(@grpc/grpc-js@1.14.7)(@opentelemetry/api@1.10.0)(ai@7.1.16(zod@4.6.7))(bufferutil@4.2.0)(express@5.3.0)(zod@4.6.7))(zod@4.6.7)
       ai: 7.1.16(zod@4.6.7)
       chalk: 5.6.2
       execa: 9.6.1
@@ -15562,6 +16528,8 @@ snapshots:
       pkg-types: 1.3.1
       ufo: 1.6.4
 
+  module-details-from-path@1.0.4: {}
+
   mri@1.2.0: {}
 
   ms@2.1.3: {}
@@ -15675,10 +16643,10 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  openai@6.49.0(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(ws@8.23.1(bufferutil@4.2.0))(zod@4.6.7):
+  openai@6.49.0(@aws-sdk/credential-provider-node@3.973.3)(@smithy/signature-v4@5.8.0)(ws@8.23.1(bufferutil@4.2.0))(zod@4.6.7):
     optionalDependencies:
-      '@aws-sdk/credential-provider-node': 3.973.2
-      '@smithy/signature-v4': 5.7.6
+      '@aws-sdk/credential-provider-node': 3.973.3
+      '@smithy/signature-v4': 5.8.0
       ws: 8.23.1(bufferutil@4.2.0)
       zod: 4.6.7
 
@@ -15728,6 +16696,8 @@ snapshots:
   parallel-web@1.7.0: {}
 
   parse-ms@4.0.0: {}
+
+  parse-passwd@1.0.0: {}
 
   parse5-htmlparser2-tree-adapter@6.0.1:
     dependencies:
@@ -15987,6 +16957,12 @@ snapshots:
       pify: 4.0.1
       strip-bom: 3.0.0
 
+  readable-stream@3.6.2:
+    dependencies:
+      inherits: 2.0.4
+      string_decoder: 1.4.0
+      util-deprecate: 1.0.2
+
   readdirp@4.1.2: {}
 
   real-require@0.2.0: {}
@@ -16022,6 +16998,13 @@ snapshots:
   require-directory@2.1.1: {}
 
   require-from-string@2.0.2: {}
+
+  require-in-the-middle@8.0.1:
+    dependencies:
+      debug: 4.4.3
+      module-details-from-path: 1.0.4
+    transitivePeerDependencies:
+      - supports-color
 
   resolve-from@5.0.0: {}
 
@@ -16215,6 +17198,8 @@ snapshots:
 
   shebang-regex@3.0.0: {}
 
+  shell-quote@1.12.1: {}
+
   side-channel-list@1.0.1:
     dependencies:
       es-errors: 1.3.0
@@ -16255,6 +17240,24 @@ snapshots:
 
   smol-toml@1.9.1: {}
 
+  socket.io-client@4.8.4(bufferutil@4.2.0):
+    dependencies:
+      '@socket.io/component-emitter': 3.1.2
+      debug: 4.4.3
+      engine.io-client: 6.6.9(bufferutil@4.2.0)
+      socket.io-parser: 4.2.8
+    transitivePeerDependencies:
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+
+  socket.io-parser@4.2.8:
+    dependencies:
+      '@socket.io/component-emitter': 3.1.2
+      debug: 4.4.3
+    transitivePeerDependencies:
+      - supports-color
+
   sonic-boom@4.2.1:
     dependencies:
       atomic-sleep: 1.0.0
@@ -16282,11 +17285,22 @@ snapshots:
 
   std-env@3.10.0: {}
 
+  stream-browserify@3.0.0:
+    dependencies:
+      inherits: 2.0.4
+      readable-stream: 3.6.2
+
+  streamsearch@1.1.0: {}
+
   string-width@4.2.3:
     dependencies:
       emoji-regex: 8.0.0
       is-fullwidth-code-point: 3.0.0
       strip-ansi: 6.0.1
+
+  string_decoder@1.4.0:
+    dependencies:
+      safe-buffer: 5.2.1
 
   strip-ansi@6.0.1:
     dependencies:
@@ -16522,6 +17536,8 @@ snapshots:
       escalade: 3.2.0
       picocolors: 1.1.1
 
+  util-deprecate@1.0.2: {}
+
   uuid@11.1.1: {}
 
   vary@1.1.2: {}
@@ -16730,6 +17746,8 @@ snapshots:
 
   xmlchars@2.2.0: {}
 
+  xmlhttprequest-ssl@2.1.3: {}
+
   xtend@4.0.2: {}
 
   xxhash-wasm@1.1.0: {}
@@ -16742,6 +17760,8 @@ snapshots:
 
   yargs-parser@20.2.9: {}
 
+  yargs-parser@21.1.1: {}
+
   yargs@16.2.2:
     dependencies:
       cliui: 7.0.4
@@ -16751,6 +17771,16 @@ snapshots:
       string-width: 4.2.3
       y18n: 5.0.8
       yargs-parser: 20.2.9
+
+  yargs@17.7.3:
+    dependencies:
+      cliui: 8.0.1
+      escalade: 3.2.0
+      get-caller-file: 2.0.5
+      require-directory: 2.1.1
+      string-width: 4.2.3
+      y18n: 5.0.8
+      yargs-parser: 21.1.1
 
   yoctocolors@2.2.0: {}
 

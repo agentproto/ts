@@ -5,7 +5,7 @@
  * plumbing) be exercised without any cloud credentials: the same
  * `boot()` → `mcpUrl` → `connectDaemonAgentSessionHost` seam every other
  * provider goes through, just pointed at a child process instead of
- * e2b/modal/daytona.
+ * e2b/box/daytona.
  *
  * Spawns the `agentproto` binary already on PATH (the same CLI a developer
  * would use to run this daemon in the first place) — this package

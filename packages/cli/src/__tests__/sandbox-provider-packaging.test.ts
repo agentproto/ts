@@ -16,7 +16,7 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
 const tsup = readFileSync(join(root, "tsup.config.ts"), "utf8")
 
 describe("bundled sandbox providers are resolvable from the CLI package", () => {
-  for (const name of ["sandbox-e2b", "sandbox-box", "sandbox-computer"]) {
+  for (const name of ["sandbox-e2b", "sandbox-box", "sandbox-computer", "sandbox-daytona"]) {
     it(`@agentproto/${name} is a dependency and a tsup external`, () => {
       expect(pkg.dependencies[`@agentproto/${name}`]).toBeDefined()
       expect(tsup).toContain(`"@agentproto/${name}",`)

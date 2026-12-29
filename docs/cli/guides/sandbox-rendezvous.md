@@ -19,7 +19,8 @@ Providers are resolved from a small built-in catalog by slug:
 | Slug | What it runs | Package |
 |------|---------------|---------|
 | `local` | A real agentproto daemon in a fresh temp workspace on `127.0.0.1` — no cloud credentials needed. | built-in |
-| `box` | An ascii.dev [Box](https://ascii.dev) cloud computer, behind an always-on systemd unit. | `@agentproto/sandbox-box` |
+| `box` | A [boat](https://boat.dev) (formerly ascii.dev Box) cloud sandbox, behind an always-on systemd unit. The slug, package and `BOX_API_KEY` keep their Box names. | `@agentproto/sandbox-box` |
+| `daytona` | A persistent [Daytona](https://www.daytona.io) sandbox, daemon reached through a preview URL; pause/resume, `sandbox_exec`, file transfer and exposed ports. See [Daytona](#daytona). | `@agentproto/sandbox-daytona` |
 | `e2b` | An e2b Firecracker microVM (`agentproto-workstation` template). | `@agentproto/sandbox-e2b` |
 | `instabox` | An InstaBox VM (the `universal` template), behind an always-on systemd unit on the account's public edge. | `@agentproto/sandbox-instabox` |
 
@@ -29,8 +30,8 @@ The `e2b` provider's default template is declared in
 template's recorded `baked` block proves the image carries the requested pin.
 {/* sync-templates:end */}
 
-(`modal` and `daytona` are catalog placeholders — AIP-36 day-1 provider ids
-with no published package yet.)
+(`modal` is a catalog placeholder — an AIP-36 day-1 provider id with no
+published package yet.)
 
 Discover what's configured with the `list_sandbox_providers` MCP tool — it
 reports each provider's status (`supported` / `available` / `ready`),
@@ -42,11 +43,11 @@ Configure a provider that needs credentials with `setup_sandbox_provider`
 `~/.agentproto/sandbox-creds/<slug>.json` (mode 0600) and is what flips
 `list_sandbox_providers`' status to `ready`.
 
-**That stored credential is not the whole story.** The `box`, `e2b` and
+**That stored credential is not the whole story.** The `box`, `daytona`, `e2b` and
 `instabox`
 providers read their API key straight from **this process's own
 environment** (`process.env.BOX_API_KEY`, `process.env.E2B_API_KEY`,
-`process.env.INSTABOX_API_KEY`) when
+`process.env.DAYTONA_API_KEY`, `process.env.INSTABOX_API_KEY`) when
 they actually call the provider's API — the creds-store value only gates
 readiness in `list_sandbox_providers`/`setup_sandbox_provider`. So whichever
 process is doing the boot or the attach — the daemon for `agent_start`, or
@@ -86,7 +87,7 @@ agentproto sandbox attach <provider> <sandboxId> [--config-json <json>] [--json]
 ```
 
 This is a completely different primitive: connect to a box that **already
-exists** — booted by a prior `agent_start`, by the ascii.dev/e2b dashboard,
+exists** — booted by a prior `agent_start`, by the boat/e2b dashboard,
 or by anything else — without tearing it down or taking it over. It's a
 pure local shell over `@agentproto/runtime`'s `attachSandbox` — **no daemon
 required on this machine**, since the whole point is reaching a *remote*
@@ -230,7 +231,7 @@ Configure credentials once, then attach whenever you need to reach the box:
 # 1. Register the Box provider's credentials (writes
 #    ~/.agentproto/sandbox-creds/box.json — this only gates readiness).
 #    Via the setup_sandbox_provider MCP tool:
-#      { "provider": "box", "apiKey": "<your ascii.dev Box API key>" }
+#      { "provider": "box", "apiKey": "<your boat (Box) API key>" }
 
 # 2. The provider's API key must ALSO be in the shell's own env — both the
 #    daemon (for agent_start) and this shell (for `sandbox attach`) read it
@@ -307,7 +308,54 @@ const { url } = await exposePort(host, 3210)
 ```
 
 Providers that do not support port exposure (Box, local) do not implement
-`expose()`. Calling `exposePort()` on them throws `SandboxPortExposureUnsupportedError`.
+`expose()` (e2b and Daytona do). Calling `exposePort()` on them throws `SandboxPortExposureUnsupportedError`.
+
+## Daytona
+
+`provider: "daytona"` boots a **persistent** Daytona sandbox through the
+`v2` client of `@daytona/sdk` 2.x (Daytona Cloud) and needs `DAYTONA_API_KEY`
+(a project API key from the Daytona dashboard, or `setup_sandbox_provider`
+with `{ provider: "daytona", apiKey }`).
+
+What it does, and what it deliberately does not:
+
+- **Daemon.** `npm i -g @agentproto/cli` inside the sandbox, then
+  `agentproto serve` as a detached `process.start` handle, exposed through a
+  Daytona preview URL (`ports.expose(port, { public: true })`). The image must
+  provide Node.js and npm: set `config.image` when the platform default does
+  not. There is no init system behind the daemon, so every `connect()`
+  re-probes `/health` and restarts it when it is down.
+- **Pause / resume.** Sandboxes are created `persistent: true`, the only mode
+  where Daytona offers `pause()` / `resume()`. A pause keeps memory and running
+  processes (the daemon survives); a sandbox that was `stop`ped keeps its disk
+  but boots fresh processes, so the daemon is started again on connect.
+- **Lifetime.** Daytona gives a persistent sandbox a 300 s lifetime that then
+  pauses it. The provider replaces that with `config.lifetimeSeconds`
+  (default 14400, action `pause`, so a lapse is resumable, not destructive) and
+  re-arms it on `keepAlive` attaches and `extendTimeout`.
+- **Attach.** `expose: "private"` first makes the port private, then uses
+  `ports.previewLink`: the token travels in the `X-Daytona-Preview-Token`
+  header (reported as `authHeaders`). The sandbox's public URL stops working.
+- **Exec, files, ports.** `sandbox_exec` (`exec`), `readFile` / `writeFile`,
+  `expose(port)` and `extraPorts` are implemented. A `sandbox_exec` timeout kills the
+  process in the sandbox. `sandbox_exec` on an existing sandbox starts it if
+  needed but exposes no port. Teardown is `delete`;
+  `remove` / `probe` / `pause` work without waking the sandbox.
+- **Not done.** No `autoResume` (Daytona's `wakeOnRequest` is left off), no
+  `retain` / `protectFromExpiry`, no snapshots or volumes, no egress allow-list,
+  no shared sessions. `config.region`, `cpu`, `memoryMib` and `diskMib` are
+  forwarded as given and are not validated against the account's limits.
+
+Config keys (all optional): `image`, `region`, `cpu`, `memoryMib`, `diskMib`,
+`labels`, `port`, `workspace`, `lifetimeSeconds`, `readyTimeoutSeconds`,
+`updateCliOnBoot`, `cliVersion`, `installPackages`, `setupCommands`.
+
+To run the real-account test (it skips without a valid key):
+
+```sh
+DAYTONA_API_KEY=... OPENROUTER_API_KEY=... \
+  pnpm --filter @agentproto/sandbox-daytona test integration.daytona
+```
 
 ## See also
 
@@ -316,6 +364,6 @@ Providers that do not support port exposure (Box, local) do not implement
   `agent_start` (boot-and-drive)
 - [`verbs/tunnel.md`](../verbs/tunnel.md) — named Cloudflare tunnels as a
   non-daemon-fronted exposure alternative
-- [ascii.dev Box docs — long-running tasks](https://docs.ascii.dev/box/long-running-tasks)
-  and [billing](https://docs.ascii.dev/box/billing) — authoritative source
+- [boat docs — long-running tasks](https://docs.boat.dev/long-running-tasks)
+  and [billing](https://docs.boat.dev/billing) — authoritative source
   for current TTL/billing behavior

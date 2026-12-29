@@ -1,5 +1,6 @@
 /**
  * Runtime credential probe for the Box integration suite: can BOX_API_KEY
+ * (or boat's alias BOAT_API_KEY)
  * actually authenticate against the Box control plane? A key that is present
  * but dead (invalid / expired) is strictly worse than no key — the old
  * presence-only gate opened the suite, which then failed on every local run.
@@ -27,7 +28,7 @@ export const TEST_OVERRIDE: { value: CredentialProbe | null } = { value: null }
 let cached: CredentialProbe | null = null
 
 const CHILD_SCRIPT = `
-const key = process.env.BOX_API_KEY
+const key = process.env.BOX_API_KEY || process.env.BOAT_API_KEY
 if (!key) {
   console.log(JSON.stringify({ status: 401, body: "" }))
 } else {
@@ -70,8 +71,8 @@ export function classifyBoxResponse(status: number, body: string): CredentialPro
 export function probeBoxCredential(): CredentialProbe {
   if (TEST_OVERRIDE.value) return TEST_OVERRIDE.value
   if (cached) return cached
-  if (!process.env.BOX_API_KEY) {
-    cached = { supported: false, reason: "BOX_API_KEY not set" }
+  if (!(process.env.BOX_API_KEY || process.env.BOAT_API_KEY)) {
+    cached = { supported: false, reason: "BOX_API_KEY (or BOAT_API_KEY) not set" }
     return cached
   }
   try {

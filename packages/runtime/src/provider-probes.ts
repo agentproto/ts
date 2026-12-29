@@ -13,7 +13,7 @@
  * on a bare import's resolution path from this module, so 13 of 27 discovered
  * adapters were physically on disk yet unimportable: 156
  * `ERR_MODULE_NOT_FOUND` loads in five seconds (13 packages x 2 families x 6
- * requests), plus `@agentproto/sandbox-modal` / `-daytona` on every sandbox
+ * requests), plus `@agentproto/sandbox-modal` (a placeholder) on every sandbox
  * registration. Each miss enters Node 22's async ESM loader, whose error path
  * leaves an unreclaimed MessagePort behind — the ~77k native async handles /
  * 100-165% CPU-with-idle-JS finding that motivated this patch.

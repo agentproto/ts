@@ -4,7 +4,7 @@
  * brief: a coding-agent step running INSIDE a Box sandbox via the exact same
  * `createSandboxAgentSessionHost` seam a workflow would use.
  *
- * Skips locally (no BOX_API_KEY) — the orchestrator runs this with real keys.
+ * Skips locally (no BOX_API_KEY / BOAT_API_KEY) — the orchestrator runs this with real keys.
  */
 import { describe, it, expect } from "vitest"
 import { createSandboxAgentSessionHost } from "@agentproto/sandbox"
@@ -21,7 +21,7 @@ if (!boxCredential.supported) {
 }
 
 describe.skipIf(
-  !process.env.BOX_API_KEY || !boxCredential.supported,
+  !(process.env.BOX_API_KEY || process.env.BOAT_API_KEY) || !boxCredential.supported,
 )("box sandbox agent host (integration)", () => {
   it(
     "boots a Box and completes one hermes/openrouter turn",
