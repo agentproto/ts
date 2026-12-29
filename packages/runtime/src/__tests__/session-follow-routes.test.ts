@@ -179,6 +179,38 @@ describe("session-follow HTTP routes + MCP tools", () => {
     expect(notObject.status).toBe(400)
   })
 
+  it("rejects all unknown selector session IDs before creating or replacing a follow", async () => {
+    const key = "checked-targets"
+    const valid = await call("POST", "/follows", {
+      follower: followerId, key, selector: { sessionIds: [followerId] },
+    })
+    expect(valid.status).toBe(201)
+    const before = await call("GET", "/follows")
+
+    for (const candidateKey of [key, "bad-targets"]) {
+      const bad = await call("POST", "/follows", {
+        follower: followerId,
+        key: candidateKey,
+        selector: { sessionIds: [followerId, "sess_unknown_one", "sess_unknown_two"], all: true },
+      })
+      expect(bad.status).toBe(400)
+      expect(bad.json).toMatchObject({
+        error: "unknown_sessions",
+        message: expect.stringMatching(/sess_unknown_one.*sess_unknown_two/),
+      })
+      expect(bad.json.message).not.toContain(followerId)
+    }
+    expect((await call("GET", "/follows")).json.follows).toEqual(before.json.follows)
+  })
+
+  it("accepts a board-only follow before the board has tasks", async () => {
+    const result = await call("POST", "/follows", {
+      follower: followerId, selector: { boardId: "future-board" }, events: ["task-changed"],
+    })
+    expect(result.status).toBe(201)
+    expect(result.json.selector).toMatchObject({ boardId: "future-board" })
+  })
+
   it("DELETE removes by key or id; unknown is 404", async () => {
     const made = await call("POST", "/follows", { follower: followerId, selector: { cwdPrefix: "/x" } })
     expect(made.status).toBe(201)

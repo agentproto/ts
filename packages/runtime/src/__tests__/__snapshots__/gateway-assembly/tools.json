@@ -15985,7 +15985,7 @@
   },
   {
     "name": "session_follow",
-    "description": "Wake a session (follower, default: you) when OTHER sessions end a turn, await input, exit/crash, or open/merge a PR — no polling. `selector` picks sessions or a task board (`boardId`). Details: tool_help {name:\"session_follow\"}.",
+    "description": "Wake a session (follower, default: you) when OTHER sessions end a turn, await input, exit/crash, or open/merge a PR — no polling. `selector` picks sessions or a task board (`boardId`). Unknown `selector.sessionIds` are rejected with `unknown_sessions`. Details: tool_help {name:\"session_follow\"}.",
     "inputSchema": {
       "type": "object",
       "properties": {
