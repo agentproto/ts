@@ -415,6 +415,10 @@ export interface SessionAccessProfileEcho {
   method: AuthMethod
   /** The sub-account (org / workspace / project) the profile is pinned to. */
   subaccount?: { kind: string; id: string; name?: string }
+  /** `true`: the adapter's CLI uses, and renews, the stored login of this
+   *  profile itself. `false`: it uses another login, its own. Absent: it was
+   *  handed the credential. */
+  ownLogin?: boolean
 }
 
 /**

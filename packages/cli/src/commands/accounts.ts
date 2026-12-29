@@ -307,7 +307,7 @@ async function runHealth(args: readonly string[]): Promise<number> {
     const account = row.account
     if (account?.status === "login_required") {
       process.stdout.write(
-        `${row.profileRef}: login ${account.loginProblem}${slots}: agentproto auth reauth ${row.profileRef}\n`,
+        `${row.profileRef}: login ${account.loginProblem}${slots}: agentproto auth reauth ${row.profileRef}${account.loginProblem === "rejected" ? " (an API key: replace it)" : ""}\n`,
       )
     } else if (row.state === "ok") {
       const ends = account?.status === "expiring" ? `, login ends ${account.loginExpiresAt}` : ""

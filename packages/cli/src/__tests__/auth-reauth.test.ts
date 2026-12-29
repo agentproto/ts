@@ -252,6 +252,15 @@ describe("agentproto auth reauth", () => {
     })
   })
 
+  it("--check: a login that cannot be read is unknown, not expired", async () => {
+    parent = { loggedIn: false, undetermined: true, note: "locked" }
+    registerReauthAdapter(fakeAdapter())
+    const c = capture()
+    await runAuth(["reauth", "ws-a", "--check"])
+    expect(c.text()).toContain("login unreadable (locked)")
+    expect(c.text()).not.toContain("not logged in")
+  })
+
   describe("a source whose CLI cannot be driven", () => {
     const manual: ReauthLoginPlan = { kind: "manual", instructions: "Run `fake` and sign in." }
     beforeEach(async () => {

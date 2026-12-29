@@ -29,6 +29,8 @@ export class NothingStoredError extends Error {}
 
 /** `security` exits with this when the item does not exist (errSecItemNotFound). */
 const KEYCHAIN_ITEM_NOT_FOUND = 44
+/** A locked keychain can leave `security` waiting for a person. */
+const KEYCHAIN_TIMEOUT_MS = 15_000
 
 export async function resolveSourceSpec(
   source: CredentialSourceSpec | CredentialSourceSpec[],
@@ -81,19 +83,18 @@ async function resolveKeychain(source: {
   if (process.platform !== "darwin") {
     throw new NothingStoredError("keychain source is macOS-only")
   }
-  const { execFileSync } = await import("node:child_process")
+  const { execFile } = await import("node:child_process")
   const args = ["find-generic-password", "-w", "-s", source.keychain]
   if (source.account) args.push("-a", source.account)
-  let raw: string
-  try {
-    raw = execFileSync("security", args, { encoding: "utf8" }).trim()
-  } catch (err) {
-    if ((err as { status?: unknown }).status === KEYCHAIN_ITEM_NOT_FOUND) {
-      throw new NothingStoredError(`keychain item '${source.keychain}' not found`)
-    }
-    // Not the command's own message, only that it could not answer.
-    throw new Error(`keychain item '${source.keychain}' could not be read`)
-  }
+  // Never synchronous: this runs in the daemon, whose every session would wait.
+  const raw = await new Promise<string>((resolve, reject) => {
+    execFile("security", args, { encoding: "utf8", timeout: KEYCHAIN_TIMEOUT_MS, killSignal: "SIGKILL" }, (err, stdout) => {
+      if (!err) resolve(stdout.trim())
+      else if (err.code === KEYCHAIN_ITEM_NOT_FOUND) reject(new NothingStoredError(`keychain item '${source.keychain}' not found`))
+      // Not the command's own message, only that it could not answer.
+      else reject(new Error(`keychain item '${source.keychain}' could not be read`))
+    })
+  })
   if (!raw) throw new Error(`keychain item '${source.keychain}' is empty`)
   return source.jsonPath ? extractJsonPath(raw, source.jsonPath) : raw
 }

@@ -111,7 +111,9 @@ Each account has one state, login and quota together (`account.status` in
 (`expired`, `missing`, or `rejected` when the provider refused it on a real
 turn); `unknown` when nothing says that it works, for example an API key not
 used since the daemon started, or a login that cannot be read right now (a
-locked keychain). Every enabled auth profile is listed.
+locked keychain). A refusal counts against the login the session was started
+with: an older session, or one that holds a copy of a login that renews itself (a
+sandbox, a confined session), does not make the stored login `rejected`. Every enabled auth profile is listed.
 
 When a state changes the daemon sends one `account.state` event on `/events`:
 `{ profileRef, previous, status, loginProblem?, loginExpiresAt?, until?,

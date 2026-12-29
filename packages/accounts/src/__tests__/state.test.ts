@@ -40,6 +40,12 @@ describe("accountState", () => {
     expect(accountState("a", { login: { state: "expiring", proven: true } }).status).toBe("expiring")
   })
 
+  it("the end of a token that renews itself is not shown as the end of the login", () => {
+    const expiresAt = "2026-11-16T00:00:00.000Z"
+    expect(accountState("a", { login: { state: "unknown", proven: true, expiresAt } })).toEqual({ profileRef: "a", status: "ok" })
+    expect(accountState("a", { login: { state: "ok", expiresAt } }).loginExpiresAt).toBe(expiresAt)
+  })
+
   it("a later return time is not a change; another reason to log in is", () => {
     const a = accountState("a", { health: spent })
     expect(accountStateChanged(a, { ...a, until: "2026-11-20T00:00:00.000Z" })).toBe(false)

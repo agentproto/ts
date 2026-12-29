@@ -12,6 +12,7 @@
  * through the same `account_state` row `opencode console switch` writes.
  */
 
+import { lstat } from "node:fs/promises"
 import {
   AuthReauthRequiredError,
   deriveAuthState,
@@ -26,6 +27,7 @@ import {
   OpencodeAccountExpiredError,
   listOpencodeConsoleOrgsForRow,
   locateOrgOwner,
+  opencodeDbPath,
   readAllOpencodeConsoleAccounts,
   resolveOpencodeConsoleOrg,
   sessionFingerprint,
@@ -69,7 +71,10 @@ export function createOpencodeReauthAdapter(deps: OpencodeConsoleDeps = {}): Rea
     try {
       read = await readAllOpencodeConsoleAccounts(deps, target.profile?.id)
     } catch (err) {
-      return { loggedIn: false, note: err instanceof Error ? err.message : String(err) }
+      const note = err instanceof Error ? err.message : String(err)
+      // Only a database that is not there is a missing login.
+      const absent = await lstat(deps.dbPath ?? opencodeDbPath()).then(() => false, e => (e as NodeJS.ErrnoException).code === "ENOENT")
+      return absent ? { loggedIn: false, note } : { loggedIn: false, occupied: true, undetermined: true, note }
     }
     const rows = read.accounts.filter(r => r.access_token)
     const shared = {

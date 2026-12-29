@@ -6432,6 +6432,20 @@ describe("resolveAccessProfileAuth — catalog_models eligibility parity (route-
     expect(checked).toBeGreaterThan(0)
   })
 
+  it("says whose login the CLI uses: another one, or none when it is handed the key", async () => {
+    const echo = async (profileRef: string, gateway: string, model: string) => {
+      const r = await resolveAccessProfileAuth({ adapter: "opencode", profileRef, authDescriptor: OPENCODE_LIKE, route: { gateway }, model })
+      if (!r.ok) throw new Error(r.message)
+      return r
+    }
+    const other = await echo("claude-team", "anthropic", "anthropic/claude-sonnet-4-5")
+    expect(other.warning).toBeDefined()
+    expect(other.accessProfileEcho.ownLogin).toBe(false)
+    expect((await echo("personal-anthropic", "anthropic", "anthropic/claude-sonnet-4-5")).accessProfileEcho).not.toHaveProperty("ownLogin")
+    authProfileState.profiles.own = { id: "own", endpoint: "anthropic", method: "oauth-bearer", source: "opencode" }
+    expect((await echo("own", "anthropic", "anthropic/claude-sonnet-4-5")).accessProfileEcho.ownLogin).toBe(true)
+  })
+
   it("a catalog-runnable external-subscription profile with NO local CLI login is refused auth_source_unresolved (legitimate, not ineligible)", async () => {
     // opencode's surfaces are EXTERNAL — the daemon injects nothing, it only
     // verifies opencode's own login file. The catalog does no I/O, so a

@@ -13,7 +13,8 @@ export type AccountLoginProblem = "expired" | "missing" | "rejected"
 export interface AccountLogin {
   /** `unknown`: nothing says (an API key, a login that cannot be read). */
   state: "ok" | "expiring" | "unknown" | AccountLoginProblem
-  /** ISO-8601 end of the login, when known. */
+  /** ISO-8601 end of the login, when known. Left out of the state when
+   *  `unknown`: it is then the end of a short token that renews itself. */
   expiresAt?: string
   /** The provider accepted this account on its last real use. */
   proven?: boolean
@@ -48,7 +49,7 @@ export function accountState(
   from: { health?: AccountHealthView; login?: AccountLogin },
 ): AccountState {
   const { health, login } = from
-  const expiry = login?.expiresAt !== undefined ? { loginExpiresAt: login.expiresAt } : {}
+  const expiry = login?.expiresAt !== undefined && login.state !== "unknown" ? { loginExpiresAt: login.expiresAt } : {}
   if (login?.state === "expired" || login?.state === "missing" || login?.state === "rejected") {
     return { profileRef, status: "login_required", loginProblem: login.state, ...expiry }
   }

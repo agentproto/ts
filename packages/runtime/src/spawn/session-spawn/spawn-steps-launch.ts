@@ -562,7 +562,7 @@ export async function resolveSpawnBillingAuth(ctx: SpawnContext): Promise<SpawnA
   
   let authEcho: AuthEcho | undefined
   let accessProfileEcho:
-    | { profileRef: string; label?: string; endpoint: string; method: AuthMethod; subaccount?: SubaccountPin }
+    | { profileRef: string; label?: string; endpoint: string; method: AuthMethod; subaccount?: SubaccountPin; ownLogin?: boolean }
     | undefined
   // Echo of the resolved billing route for a BY-MODEL ROUTER adapter (no
   // fixed `authDescriptor.provider` — hermes, pi, opencode) when the caller

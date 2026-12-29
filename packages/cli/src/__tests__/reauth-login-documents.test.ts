@@ -180,6 +180,12 @@ describe("claude: what its own program adds", () => {
     expect(info).toMatchObject({ loggedIn: true, selfRefreshing: true })
   })
 
+  it("no document and a program that does not answer: could not tell, unlike a program that says no", async () => {
+    expect(await silentClaude(async () => undefined).inspect(target)).toMatchObject({ loggedIn: false, occupied: true, undetermined: true })
+    const none = await createClaudeCodeReauthAdapter(async () => undefined, async () => parseClaudeAuthStatus('{"loggedIn":false}')).inspect(target)
+    expect(none.undetermined).toBeUndefined()
+  })
+
   it("a stored login its program does not accept is no login", async () => {
     const info = await createClaudeCodeReauthAdapter(async () => claudeDoc(), async () => parseClaudeAuthStatus('{"loggedIn":false}')).inspect(target)
     expect(info).toMatchObject({ loggedIn: false, occupied: true, note: expect.stringMatching(/not logged in/) })
