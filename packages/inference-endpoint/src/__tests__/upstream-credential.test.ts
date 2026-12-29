@@ -64,7 +64,7 @@ describe('resolveUpstreamCredential', () => {
 
     expect(cred).toEqual({ value: 'sk-ant-stored', method: 'api-key' });
     expect(authMock.getAuthProfile).toHaveBeenCalledWith('work-anthropic');
-    expect(authMock.read).toHaveBeenCalledWith({ path: 'agentproto:cred:work-anthropic' });
+    expect(authMock.read).toHaveBeenCalledWith({ path: 'agentproto:cred:work-anthropic', sharedFallback: true });
   });
 
   it('resolves an env-mapped oauth-bearer profile to {value, method:"oauth-bearer"}', async () => {
