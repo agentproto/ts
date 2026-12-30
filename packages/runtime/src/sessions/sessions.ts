@@ -19,7 +19,7 @@
  *   - CLI `agentproto sessions` (TUI navigation + attach)
  *   - acme-web Active tab (session cards + terminal viewer)
  */
-import { agentprotoHome } from "../agentproto-home.js"; import { isClosedSession } from "../apps/door/closed-session.js"
+import { agentprotoHome } from "../agentproto-home.js"; import { isClosedSession } from "../apps/door/closed-session.js"; import { agentIdentityOf } from "../agent-identity.js"
 import type {
   AcpMcpServer,
   AcpPermissionResolution,
@@ -298,6 +298,7 @@ import {
 import { basename, dirname, join, resolve } from "node:path"
 
 import { randomUUID } from "node:crypto"
+import { takeDriverRequestId, withDaemonRequestId } from "./request-ids.js"
 import { formatUncommittedRescueNotice } from "../sandbox/delivery.js"
 import type { SandboxCheckpointConfig, SandboxDeliveryRecord, SandboxDeliveryTarget } from "../sandbox/delivery.js"
 import type { SessionPlacement } from "../placement-ladder.js"
@@ -2202,7 +2203,7 @@ export function createSessionsRegistry(opts?: {
       if (pending.sessionId !== rt.desc.id) continue
       pendingPermissions.delete(id)
       try {
-        void rt.agentSession?.respondPermission?.(id, { cancelled: true })
+        void rt.agentSession?.respondPermission?.(takeDriverRequestId(rt, id), { cancelled: true })
       } catch {
         // driver already gone - the RPC is moot
       }
@@ -2277,7 +2278,7 @@ export function createSessionsRegistry(opts?: {
     delete rt.desc.awaitingInput
     rt.desc.awaitingQuestion = undefined
     refreshAwaitingPermission(rt)
-    await respond(id, { answers })
+    await respond(takeDriverRequestId(rt, id), { answers })
     const ts = new Date().toISOString()
     if (sessionEvents) {
       sessionEvents.emit({
@@ -2394,7 +2395,7 @@ export function createSessionsRegistry(opts?: {
       "optionId" in selected
         ? { optionId: selected.optionId, ...(input.feedback ? { feedback: input.feedback } : {}) }
         : selected
-    const okResolved = await respond(id, resolution)
+    const okResolved = await respond(takeDriverRequestId(rt, id), resolution)
     if (sessionEvents) {
       sessionEvents.emit({
         type: "session:permission-resolved",
@@ -3520,10 +3521,7 @@ export function createSessionsRegistry(opts?: {
         if (decision === "gate" && rule?.gate && evt.toolCallId) {
           // action:"gate" auto-resolves the held request itself, from a
           // shell command's exit code, instead of waiting on a human — but
-          // it still parks it in the pending-permissions inbox first (same
-          // as "hold") so a session that dies mid-gate gets cancelled
-          // cleanly by `cancelPendingPermissionsForSession` rather than
-          // leaking a driver RPC.
+          // it still parks it first (same as "hold"): one that dies is cancelled.
           registerPendingPermission(rt, evt)
           const toolCallId = evt.toolCallId
           const gate = rule.gate
@@ -6435,6 +6433,7 @@ export function createSessionsRegistry(opts?: {
         if (evt.kind === "turn-end" && evt.reason === "completed" && rt.interruptRequested) {
           evt = { ...evt, reason: "cancelled" }
         }
+        evt = withDaemonRequestId(rt, evt)
         transcriptWriter.recordEvent(rt.desc.id, evt)
         projectEvent(rt, evt)
         if (switchCandidate && !switchLearned && isModelSwitchAcknowledgement(evt)) {
@@ -7244,6 +7243,7 @@ export function createSessionsRegistry(opts?: {
     }
     const auto = rt.autonomousTurn
     if (auto) noteAutonomousTurnEvent(auto, evt)
+    evt = withDaemonRequestId(rt, evt)
     transcriptWriter.recordEvent(rt.desc.id, evt)
     projectEvent(rt, evt)
     if (!auto) return
@@ -11059,11 +11059,11 @@ export function createSessionsRegistry(opts?: {
       if (fromId === toId) {
         throw new Error(`setLineageSuccessor: a session cannot succeed itself ("${fromId}")`)
       }
+      const agentId = agentIdentityOf(from.desc)
+      if (agentId !== undefined) from.desc.succeededByAgentId = agentId
       from.desc.succeededBy = toId
-      to.desc.succeeds = fromId
-      schedulePersist()
-      stampReadLiveness(from.desc)
-      stampReadLiveness(to.desc)
+      to.desc.succeeds = fromId; schedulePersist()
+      stampReadLiveness(from.desc); stampReadLiveness(to.desc)
       return to.desc
     },
     reassignParent(id, newParentId) {

@@ -1146,7 +1146,7 @@ describe("whose answer and whose act count", () => {
     await configure({ bridge: bridge() })
     const { initDataRoot } = await import("../../apps/data-markers.js")
     initDataRoot(join(home, "app-data"))
-    const dir = await mkdtemp(join(home, "app-"))
+    const dir = await mkdtemp(join(workspace, "app-"))
     await defineApp({
       id: "@t/page", name: "@t/page", workflows: [],
       agents: [{ agent: defineAgent({ schema: "agent/v1", id: "worker", description: "Worker.", model: "claude-sonnet-5" }), body: "Work." }],
