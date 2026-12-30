@@ -129,6 +129,7 @@ describe("watcher", () => {
       readTable: async () => [],
       readHints: async () => new Map(),
       readTail: () => [...tail],
+      liveSessionIds: () => ["sess_a"],
       agentName: () => "worker",
       onCandidate: c => found.push(c),
       memory: createDenialMemory({ file, now: () => clock }),
@@ -172,6 +173,25 @@ describe("watcher", () => {
     s.fire()
     expect(s.found).toHaveLength(2)
   })
+  it("counts a failure that lands while the session is being identified, and a repeat of an identical failure", async () => {
+    const s = setup()
+    // The failing line arrives between the denial and the end of attribution (a slow process table).
+    const slow = createDenialWatcher({
+      livePids: () => new Map([[30, "sess_a"]]), isKnownSession: () => true, liveSessionIds: () => ["sess_a"],
+      readTable: async () => { s.tail.push("[tool-error] EPERM: same"); return [] }, readHints: async () => new Map(),
+      readTail: () => [...s.tail], onCandidate: c => s.found.push(c), memory: createDenialMemory({ file: s.file }),
+      after: (ms, fn) => { s.timers.push({ ms, fn, dead: false }); return { cancel: () => {} } },
+    })
+    await slow.handle(denial())
+    s.fire()
+    expect(s.found).toHaveLength(1)
+    // The same line again, for another program: still a new failure.
+    s.advance(0)
+    await slow.handle(denial({ accessing: ["du", 30, "/usr/bin/du"] }))
+    s.tail.push("[tool-error] EPERM: same")
+    s.fire()
+    expect(s.found).toHaveLength(2)
+  })
   it("stays quiet after a restart: a new watcher on the same file knows it was raised, and a muted one never raises", async () => {
     const s = setup()
     await s.w.handle(denial())
@@ -181,7 +201,7 @@ describe("watcher", () => {
     const again = setup()
     expect(again.file).not.toBe(s.file) // separate files: the first one is the restart's input below
     const mem = createDenialMemory({ file: s.file, now: s.now })
-    const key = mem.keyOf("worker", APPDATA, "find")
+    const key = s.w.keyOf(s.found[0]!)
     expect(mem.raisedWithin(key, 1000)).toBe(true)
     mem.recordRefusal(key); mem.recordRefusal(key)
     expect(mem.isMuted(key)).toBe(true)
@@ -275,5 +295,26 @@ describe("launchctl job attribution", () => {
       readLabels: async () => new Map([[700, "local.probe-job"]]), liveSessionIds: () => ["s1"], readTail: () => ["launchctl submit -l local.probe-job"],
     })
     expect(id).toBe("s1")
+  })
+})
+
+describe("memory file shapes", () => {
+  it("rebuilds each entry and loses only a bad one", () => {
+    const d = mkdtempSync(join(tmpdir(), "os-denials-"))
+    const f = join(d, "m.json")
+    writeFileSync(f, JSON.stringify({ a: null, b: { refused: 3 }, c: { raised: 9_000_000, refused: [1, "x", 2] }, d: [] }))
+    const m = createDenialMemory({ file: f, now: () => 9_000_100 })
+    expect(() => { m.isMuted("a"); m.isMuted("b"); m.recordRefusal("b"); m.markRaised("z") }).not.toThrow()
+    expect(m.raisedWithin("c", 1000)).toBe(true)
+    rmSync(d, { recursive: true, force: true })
+  })
+})
+
+describe("assembler ttl", () => {
+  it("drops an unfinished request older than ttl when a new one arrives", () => {
+    const a = createTccAssembler({ ttlMs: 100 })
+    a.feed(`AUTHREQ_CTX: msgID=1.1, function=x, service=${FILES}, preflight=no, query=1, client_dict=(null), daemon_dict=<private>`, 0)
+    a.feed(`AUTHREQ_CTX: msgID=2.1, function=x, service=${FILES}, preflight=no, query=1, client_dict=(null), daemon_dict=<private>`, 1000)
+    expect(a.size()).toBe(1)
   })
 })

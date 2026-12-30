@@ -11,7 +11,7 @@
  *  - a denial with no accessing program, which no session can be found from.
  *
  * A candidate still needs a session (`attribute.ts`) and a failing tool in
- * that session (`wiring.ts`) before anyone hears of it.
+ * that session (`watcher.ts`) before anyone hears of it.
  */
 
 import { basename } from "node:path"

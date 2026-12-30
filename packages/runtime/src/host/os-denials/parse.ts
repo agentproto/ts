@@ -85,12 +85,9 @@ export function createTccAssembler(opts: { maxPending?: number; ttlMs?: number }
   const slot = (id: string, at: number): Pending => {
     let p = pending.get(id)
     if (!p) {
-      if (pending.size >= maxPending) {
-        for (const [k, v] of pending) {
-          if (at - v.seenAt > ttlMs || pending.size >= maxPending) pending.delete(k)
-          if (pending.size < maxPending) break
-        }
-      }
+      // Unfinished requests older than ttlMs are dropped; if it is still full, the oldest go (insertion order).
+      for (const [k, v] of pending) if (at - v.seenAt > ttlMs) pending.delete(k)
+      while (pending.size >= maxPending) pending.delete(pending.keys().next().value as string)
       p = { seenAt: at }
       pending.set(id, p)
     }

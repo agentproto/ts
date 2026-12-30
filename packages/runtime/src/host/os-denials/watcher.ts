@@ -37,7 +37,10 @@ export interface DenialCandidate {
 export interface WatcherDeps extends AttributeDeps {
   /** Last lines of a session's output (the registry's `readOutputTail`). */
   readTail: (sessionId: string, lastN: number) => string[]
+  /** Shown to a person. */
   agentName?: (sessionId: string) => string | undefined
+  /** The stable agent identity the daemon attests (`agentIdentityOf`); what the 24 h / 30 days memory is keyed on. Absent: the session id. */
+  agentIdentity?: (sessionId: string) => string | undefined
   onCandidate: (c: DenialCandidate) => void
   /** Run `fn` after `ms`. Tests pass a manual clock. */
   after?: (ms: number, fn: () => void) => { cancel: () => void }
@@ -55,6 +58,16 @@ const ANSI_RE = /\x1b\[[0-9;]*m/g
 
 const failureLines = (lines: readonly string[]): string[] => lines.map(l => l.replace(ANSI_RE, "")).filter(l => BLOCKED_TOOL_RE.test(l))
 
+/** How many times each failing line appears: a repeat of an identical failure counts as new. */
+const countLines = (lines: readonly string[]): Map<string, number> => {
+  const m = new Map<string, number>()
+  for (const l of failureLines(lines)) m.set(l, (m.get(l) ?? 0) + 1)
+  return m
+}
+const hasMore = (now: ReadonlyMap<string, number>, before: ReadonlyMap<string, number>): boolean => {
+  for (const [l, n] of now) if (n > (before.get(l) ?? 0)) return true
+  return false
+}
 export interface DenialWatcher {
   handle(d: OsDenial): Promise<void>
   digest: DenialDigest
@@ -79,11 +92,15 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
     if (disposed) return
     const verdict = triageDenial(d)
     if (verdict.kind === "digest") { digest.count(verdict.reason); return }
+    // Before anything is awaited: the failing result may already be on its way, and attribution takes a while.
+    // Every live session is read (in memory, a few dozen lines each), the one it turns out to be is used below.
+    const baselines = new Map<string, Map<string, number>>()
+    for (const id of deps.liveSessionIds?.() ?? []) baselines.set(id, countLines(deps.readTail(id, TAIL_LINES)))
     const sessionId = await attributeToSession(d.accessing?.pid, deps)
     if (sessionId === undefined) { digest.count("no-session"); return }
     const program = programOfDenial(d)
     const agent = deps.agentName?.(sessionId)
-    const key = memory.keyOf(agent ?? sessionId, d.service, program)
+    const key = memory.keyOf(deps.agentIdentity?.(sessionId) ?? sessionId, d.service, program)
     if (memory.isMuted(key)) { digest.count("muted"); return }
     if (memory.raisedWithin(key, cooldownMs)) { digest.count("already-raised"); return }
     const open = checking.get(key)
@@ -91,8 +108,8 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
     if (checking.size >= maxInFlight) { digest.count("too-many-checks"); return }
     const state = { extra: 0 }
     checking.set(key, state)
-    const before = new Set(failureLines(deps.readTail(sessionId, TAIL_LINES)))
-    const seenNew = (): boolean => failureLines(deps.readTail(sessionId, TAIL_LINES)).some(l => !before.has(l))
+    const before = baselines.get(sessionId) ?? countLines(deps.readTail(sessionId, TAIL_LINES))
+    const seenNew = (): boolean => hasMore(countLines(deps.readTail(sessionId, TAIL_LINES)), before)
     const finish = (ok: boolean): void => {
       checking.delete(key)
       if (disposed) return
@@ -126,7 +143,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
   return {
     handle,
     digest,
-    keyOf: c => memory.keyOf(c.agent ?? c.sessionId, c.service, c.program),
+    keyOf: c => memory.keyOf(deps.agentIdentity?.(c.sessionId) ?? c.sessionId, c.service, c.program),
     inFlight: () => checking.size,
     dispose() {
       disposed = true

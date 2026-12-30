@@ -41,7 +41,17 @@ export function createDenialMemory(opts: { file?: string; now?: () => number } =
   let entries: Record<string, Entry> = {}
   try {
     const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
-    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) entries = raw as Record<string, Entry>
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+      // Each entry is rebuilt from what it should hold: a parseable file with any other shape loses only that entry.
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof v !== "object" || v === null || Array.isArray(v)) continue
+        const { raised, refused } = v as { raised?: unknown; refused?: unknown }
+        const e: Entry = {}
+        if (typeof raised === "number" && Number.isFinite(raised)) e.raised = raised
+        if (Array.isArray(refused)) e.refused = refused.filter((x): x is number => typeof x === "number" && Number.isFinite(x)).slice(-10)
+        if (e.raised !== undefined || (e.refused?.length ?? 0) > 0) entries[k] = e
+      }
+    }
   } catch {
     // no file yet, or unreadable: start empty
   }

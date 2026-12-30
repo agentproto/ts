@@ -22,7 +22,22 @@ privacy setting, on the Mac itself.
 - The session must also show a new "not permitted" tool result within 10
   seconds. The log names the program, never the file, so the failing tool is
   the proof that work was blocked.
-- One notice per (session, service, program) per 24 hours.
+- The tail of every live session is read the moment the denial arrives, before
+  the session is identified, and a failure counts when it appears more times
+  than before (so an identical repeat counts too). A tool result that landed
+  before the log line reached the daemon cannot be matched.
+- One notice per (agent, service, program) per 24 hours. The agent is its
+  attested identity (the operator label of a launched session); a session
+  without one is keyed by its own id. The same key is used for the owner's
+  refusals: refused twice, no notice for 30 days. Both survive a daemon
+  restart, in one private file (`os-denials.json` under the daemon home) that
+  holds hashed keys only.
+- A job started with `launchctl submit` hangs off launchd and carries no
+  session marker: it is traced by its label (`sh.agentproto.<session>.` in
+  front of it, or the one live session whose own output shows that label in a
+  `launchctl` command).
+- At start the last 5 minutes of the log are read once, for the daily digest
+  only. An old denial can no longer be matched with a tool result.
 - The notice shows a fixed label for the service and a file name only (no
   directory), reduced to a safe alphabet and bounded.
 
