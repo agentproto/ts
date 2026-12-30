@@ -8,6 +8,7 @@ type Row = ReturnType<NonNullable<Parameters<typeof resolveCodexThreadClaim>[1]>
 const codex: Row = { id: "sess_child", adapterSessionId: THREAD, harness: "codex", status: "running", pid: null }
 const sessions = (rows: Row[]) => ({
   list: (opts?: { includeArchived?: boolean }) => rows.filter((r) => opts?.includeArchived || !r.archived),
+  get: (id: string) => rows.find((r) => r.id === id),
 })
 
 describe("resolveCodexThreadClaim", () => {
@@ -37,8 +38,11 @@ describe("resolveCodexThreadClaim", () => {
     expect(claimOver(a, b, c)).toBe("sess_c")
     expect(claimOver(c, { ...b, ...gone }, { ...a, ...gone })).toBe("sess_c")
     expect(claimOver(a, { ...b, archived: true }, c)).toBe("sess_c")
-    // The middle row is deleted: nothing shows how it ended.
+    // A deleted row, in the middle or first: nothing shows how it ended.
     expect(claimOver(a, c)).toBe(EXTERNAL)
+    expect(claimOver(b, c)).toBe(EXTERNAL)
+    // The thread started in `b`: what `b` itself came from is another thread.
+    expect(claimOver({ ...a, adapterSessionId: "other" }, b, c)).toBe("sess_c")
   })
   it("stays external while a replaced session's process is still there, archived or not", () => {
     expect(claimOver(a, { ...b, ...alive }, c)).toBe(EXTERNAL)
@@ -52,6 +56,9 @@ describe("resolveCodexThreadClaim", () => {
     const from: Row = { ...a, succeededBy: "sess_right" }
     expect(claimOver(from, left, right)).toBe(EXTERNAL)
     expect(claimOver(from, { ...left, status: "killed" }, right)).toBe(EXTERNAL)
+    expect(claimOver(from, { ...left, ...gone, status: "killed", archived: true }, right)).toBe(EXTERNAL)
+    // The other branch is deleted, but the source still says it went on there.
+    expect(claimOver({ ...from, continuedTo: "sess_left" }, right)).toBe(EXTERNAL)
     // Neither a link elsewhere nor one back to the shared source hides the ended branch.
     for (const succeededBy of ["sess_elsewhere", "sess_a"]) {
       expect(claimOver(from, { ...left, status: "killed", succeededBy }, right)).toBe(EXTERNAL)
