@@ -12,6 +12,14 @@ import type { AddressInfo } from "node:net"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 
+export interface FakeOAuthServerCounts {
+  metadata: number
+  register: number
+  authorize: number
+  token: number
+  mcp: number
+}
+
 export interface FakeOAuthServer {
   url: string
   origin: string
@@ -19,6 +27,16 @@ export interface FakeOAuthServer {
   issued: string[]
   /** Every authorization code this server ever issued. */
   codes: string[]
+  /** Call count per endpoint group. */
+  counts: FakeOAuthServerCounts
+  /** Make refresh grants fail with `invalid_grant` (revoked refresh token). */
+  revokeRefreshTokens(): void
+  /** Make the token endpoint answer `status` for the next `times` calls, then recover. */
+  failTokenNext(status: number, times: number): void
+  /** Make the current access tokens invalid so /mcp answers 401 (revoked access token). */
+  revokeAccessTokens(): void
+  /** Make the current access tokens invalid so /mcp answers 401 (expired access token). */
+  expireAccessTokens(): void
   close(): Promise<void>
 }
 
@@ -38,13 +56,35 @@ export async function startFakeOAuthServer(
   const pending = new Map<string, { challenge: string; redirect: string }>()
   const valid = new Set<string>()
   const refreshes = new Set<string>()
-  const state: FakeOAuthServer = { url: "", origin: "", issued: [], codes: [], close: async () => {} }
+  let tokenFailures: { status: number; remaining: number } | undefined
+  const state: FakeOAuthServer = {
+    url: "",
+    origin: "",
+    issued: [],
+    codes: [],
+    counts: { metadata: 0, register: 0, authorize: 0, token: 0, mcp: 0 },
+    revokeRefreshTokens() {
+      refreshes.clear()
+    },
+    failTokenNext(status: number, times: number) {
+      tokenFailures = { status, remaining: times }
+    },
+    revokeAccessTokens() {
+      valid.clear()
+    },
+    expireAccessTokens() {
+      valid.clear()
+    },
+    close: async () => {},
+  }
   const server: Server = createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", state.origin)
     if (u.pathname === "/.well-known/oauth-protected-resource/mcp") {
+      state.counts.metadata++
       return json(res, 200, { resource: `${state.origin}/mcp`, authorization_servers: [state.origin] })
     }
     if (u.pathname === "/.well-known/oauth-authorization-server") {
+      state.counts.metadata++
       return json(res, 200, {
         issuer: state.origin,
         authorization_endpoint: `${state.origin}/authorize`,
@@ -57,10 +97,12 @@ export async function startFakeOAuthServer(
       })
     }
     if (u.pathname === "/register" && req.method === "POST") {
+      state.counts.register++
       const reg = JSON.parse(await readBody(req)) as Record<string, unknown>
       return json(res, 201, { ...reg, client_id: `client-${randomBytes(4).toString("hex")}` })
     }
     if (u.pathname === "/authorize") {
+      state.counts.authorize++
       const redirect = u.searchParams.get("redirect_uri") ?? ""
       const back = new URL(redirect)
       back.searchParams.set("state", u.searchParams.get("state") ?? "")
@@ -76,6 +118,14 @@ export async function startFakeOAuthServer(
       return
     }
     if (u.pathname === "/token" && req.method === "POST") {
+      state.counts.token++
+      if (tokenFailures && tokenFailures.remaining > 0) {
+        tokenFailures.remaining--
+        const status = tokenFailures.status
+        if (tokenFailures.remaining === 0) tokenFailures = undefined
+        res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error: "server_error" }))
+        return
+      }
       const form = new URLSearchParams(await readBody(req))
       const grant = form.get("grant_type")
       if (grant === "authorization_code") {
@@ -99,6 +149,7 @@ export async function startFakeOAuthServer(
       return json(res, 200, { access_token: access, token_type: "Bearer", refresh_token: refresh, expires_in: 3600, scope: "catalog.read" })
     }
     if (u.pathname === "/mcp") {
+      state.counts.mcp++
       const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1]
       if (!bearer || !valid.has(bearer)) {
         res
