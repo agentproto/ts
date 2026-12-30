@@ -487,6 +487,55 @@ describe("a data dir in an agentproto home", () => {
     }
   })
 
+  it.each(["the user's home", "the default home"])(
+    "refuses a write below a data root nested in the default home's keys when %s is a link",
+    async linked => {
+      const before = process.env["HOME"]
+      const root = await mkdtemp(join(tmpdir(), "location-linked-"))
+      try {
+        const user = join(root, "user")
+        const data = linked === "the default home" ? join(root, "data") : join(user, ".agentproto")
+        await mkdir(join(data, "keys", "daemon", "app-data"), { recursive: true })
+        if (linked === "the default home") {
+          await mkdir(user)
+          await symlink(data, join(user, ".agentproto"))
+          process.env["HOME"] = user
+        } else {
+          await symlink(user, join(root, "link"))
+          process.env["HOME"] = join(root, "link")
+        }
+        const own = join(process.env["HOME"], ".agentproto", "keys", "daemon")
+        process.env["AGENTPROTO_HOME"] = own
+        for (const at of [own, join(data, "keys", "daemon")]) {
+          expect(() => refuseProtectedPath(join(at, "app-data", "a", "file"))).toThrow("no tool writes there")
+        }
+      } finally {
+        if (before === undefined) delete process.env["HOME"]
+        else process.env["HOME"] = before
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it("refuses a write where a closed entry of the default home leads into another home's app-data", async () => {
+    const before = process.env["HOME"]
+    const user = await mkdtemp(join(tmpdir(), "location-user-"))
+    process.env["HOME"] = user
+    try {
+      await mkdir(join(home, "app-data", "s"), { recursive: true })
+      await mkdir(join(user, ".agentproto"))
+      await symlink(join(home, "app-data", "s"), join(user, ".agentproto", "sessions"))
+      for (const at of [join(home, "app-data", "s"), join(user, ".agentproto", "sessions")]) {
+        expect(() => refuseProtectedPath(join(at, "file"))).toThrow("no tool writes there")
+      }
+      expect(() => refuseProtectedPath(join(home, "app-data", "a", "file"))).not.toThrow()
+    } finally {
+      if (before === undefined) delete process.env["HOME"]
+      else process.env["HOME"] = before
+      await rm(user, { recursive: true, force: true })
+    }
+  })
+
   it("reports a default data root that holds where a closed entry of the home leads", async () => {
     await mkdir(join(home, "app-data", "s"), { recursive: true })
     await symlink(join(home, "app-data", "s"), join(home, "sessions"))
