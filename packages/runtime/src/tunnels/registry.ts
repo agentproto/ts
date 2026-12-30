@@ -334,6 +334,12 @@ export interface TunnelRegistryOptions {
   killProcess?: (pid: number, signal?: NodeJS.Signals) => void
   /** Boot autostart retry policy (delays, attempts, provisioned spacing). */
   bootRetry?: BootRetryOptions
+  /**
+   * Upper bound for a provider start/stop awaited by a cloudflare-token
+   * transition (default 2 s). Past it the transition gives up and keeps the
+   * pid instead of blocking the queue, shutdown and delete forever.
+   */
+  transitionTimeoutMs?: number
 }
 
 const TUNNELS_FILE_PATH = (): string =>
@@ -370,6 +376,9 @@ export class TunnelRegistry {
   private readonly keyLocks = new Map<string, Promise<unknown>>()
   /** One transition queue per cloudflare-token tunnel (start, stop, shutdown). */
   private readonly tokenTransitions = new Map<string, Promise<unknown>>()
+  /** In-flight cloudflare-token stop promises: a second stop shares the first. */
+  private readonly tokenStops = new Map<string, Promise<boolean>>()
+  private readonly transitionTimeoutMs: number
   private readonly bootRetry: BootRetryManager<TunnelEntry>
   private readonly provisionedSpacer: ProvisionedStartSpacer
 
@@ -387,6 +396,7 @@ export class TunnelRegistry {
       (opts.readProcessInfo ? pid => fingerprintProcess(pid, opts.readProcessInfo) : fingerprintProcess)
     this.after = opts.after
     this.now = opts.now
+    this.transitionTimeoutMs = opts.transitionTimeoutMs ?? 2_000
     this.killProcess = opts.killProcess ?? killPid
     const bootRetryConfig = resolveBootRetryOptions(opts.bootRetry)
     this.bootRetry = new BootRetryManager<TunnelEntry>({
@@ -663,6 +673,14 @@ export class TunnelRegistry {
     if (!changed) {
       const prep = this.prepareOrphanToken(entry)
       if (prep) await prep
+      if (
+        !this.ownsAttempt(entry, generation) ||
+        this.closed ||
+        entry.deleting ||
+        (this.isTokenProvider(provider) && desc.stoppedByOwner)
+      ) {
+        return { ...desc }
+      }
       if (this.adoptExistingProcess(entry)) return { ...desc }
     }
 
@@ -828,7 +846,7 @@ export class TunnelRegistry {
     let result: Awaited<ReturnType<RemoteProvider["start"]>>
     let unanswered = false
     try {
-      result = await provider.start({
+      const starting = provider.start({
         target,
         workspace: workspaceDir,
         onLog: line => this.onLog?.(redact(line)),
@@ -858,6 +876,9 @@ export class TunnelRegistry {
           this.schedulePersist()
         },
       })
+      result = this.isTokenProvider(desc.provider)
+        ? await this.withTransitionTimeout(starting, "tunnel start")
+        : await starting
     } catch (err) {
       await guard?.stop().catch(() => {
         // best-effort — the provider start already failed
@@ -884,9 +905,12 @@ export class TunnelRegistry {
     if (!isActive()) {
       // `shutdown()` may already have stopped this provider; third-party
       // providers must tolerate a repeat `stop()`.
-      await provider.stop().catch(() => {
-        // swallow — best-effort cleanup
-      })
+      const stopCleanup = provider.stop().catch(() => {})
+      if (this.isTokenProvider(desc.provider)) {
+        await this.withTransitionTimeout(stopCleanup, "tunnel stop").catch(() => {})
+      } else {
+        await stopCleanup
+      }
       try {
         await guard?.stop()
       } catch {
@@ -1068,6 +1092,16 @@ export class TunnelRegistry {
     entry.secrets = secrets
     const prep = this.prepareOrphanToken(entry)
     if (prep) await prep
+    // Re-check right before adopting: a stop, a close or a newer attempt that
+    // landed while preparing the orphan must win.
+    if (
+      !this.ownsAttempt(entry, generation) ||
+      this.closed ||
+      entry.deleting ||
+      (this.isTokenProvider(entry.desc.provider) && entry.desc.stoppedByOwner)
+    ) {
+      return
+    }
     if (this.adoptExistingProcess(entry)) return
     const built = await this.pickProviderForTest(entry.desc.provider, entry.desc)
     if (!this.ownsAttempt(entry, generation)) return
@@ -1234,6 +1268,16 @@ export class TunnelRegistry {
       entry.secrets = secrets
       const prep = this.prepareOrphanToken(entry)
       if (prep) await prep
+      // Re-check right before adopting: a stop, a close or a newer attempt
+      // that landed while preparing the orphan must win.
+      if (
+        !this.ownsAttempt(entry, generation) ||
+        this.closed ||
+        entry.deleting ||
+        (this.isTokenProvider(entry.desc.provider) && entry.desc.stoppedByOwner)
+      ) {
+        return { ...entry.desc }
+      }
       if (this.adoptExistingProcess(entry)) return { ...entry.desc }
       const provider = await this.pickProviderForTest(entry.desc.provider, entry.desc)
       if (!this.ownsAttempt(entry, generation)) return { ...entry.desc }
@@ -1275,53 +1319,178 @@ export class TunnelRegistry {
   async stop(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
-    if (this.isTokenProvider(entry.desc.provider)) {
-      return this.runTokenTransition(entry, () => this.stopTunnel(entry))
+    if (!this.isTokenProvider(entry.desc.provider)) return this.stopTunnel(entry)
+    const existing = this.tokenStops.get(entry.desc.id)
+    if (existing) return existing
+    // Owner stop request: record it and invalidate any in-flight start NOW,
+    // before waiting in the transition queue, so an abrupt daemon exit during
+    // the wait still leaves the tunnel stopped.
+    this.bootRetry.cancel(entry)
+    this.advanceGeneration(entry)
+    entry.desc.stoppedByOwner = true
+    this.schedulePersist()
+    let persistError: Error | undefined
+    try {
+      this.persistStateAtomic()
+    } catch (err) {
+      persistError = err instanceof Error ? err : new Error(String(err))
     }
-    return this.stopTunnel(entry)
+    const run = this.runTokenTransition(entry, () => this.stopTokenEntry(entry, persistError))
+    let tracked!: Promise<boolean>
+    tracked = run.finally(() => {
+      if (this.tokenStops.get(entry.desc.id) === tracked) this.tokenStops.delete(entry.desc.id)
+    })
+    this.tokenStops.set(entry.desc.id, tracked)
+    return tracked
   }
 
   private async stopTunnel(entry: TunnelEntry): Promise<boolean> {
-    const isToken = this.isTokenProvider(entry.desc.provider)
     const generation = this.advanceGeneration(entry)
     this.bootRetry.cancel(entry)
     this.reapOrphan(entry)
-    let persistError: Error | undefined
-    if (isToken) {
-      // Owner stop: remembered across boots and written atomically before any
-      // await, so a daemon shutdown during provider.stop() cannot lose it.
-      // Also records the stop for an entry that is already "stopped".
-      entry.desc.stoppedByOwner = true
-      this.schedulePersist()
-      try {
-        this.persistStateAtomic()
-      } catch (err) {
-        persistError = err instanceof Error ? err : new Error(String(err))
-      }
-    }
-    if (entry.desc.status === "stopped") {
-      if (persistError) throw new Error(`could not save the tunnel stop on disk: ${persistError.message}`)
-      return true
-    }
-
+    if (entry.desc.status === "stopped") return true
     const { provider, guard } = entry
     await provider.stop().catch(() => {})
     await guard?.stop().catch(() => {})
     if (this.ownsAttempt(entry, generation)) {
       entry.guard = undefined
       this.markStopped(entry.desc)
-      if (isToken) {
-        try {
-          this.persistStateAtomic()
-        } catch (err) {
-          if (!persistError) persistError = err instanceof Error ? err : new Error(String(err))
-        }
+    }
+    return true
+  }
+
+  private async stopTokenEntry(entry: TunnelEntry, requestPersistError?: Error): Promise<boolean> {
+    let persistError = requestPersistError
+    const rememberPersistError = (err: unknown) => {
+      if (!persistError) persistError = err instanceof Error ? err : new Error(String(err))
+    }
+    const unconfirmed: string[] = []
+    // 1. A surviving orphan from a previous run: signal it and confirm it died.
+    const orphanError = await this.stopTokenOrphan(entry)
+    if (orphanError) unconfirmed.push(orphanError)
+    // 2. Stop the provider process (if any), bounded so the queue cannot hang.
+    const hasPid = typeof entry.desc.pid === "number" && entry.desc.pid > 0
+    const needsStop = entry.desc.status !== "stopped" || hasPid
+    if (needsStop) {
+      try {
+        await this.withTransitionTimeout(entry.provider.stop(), "provider stop")
+      } catch (err) {
+        const pid = hasPid ? ` (pid ${entry.desc.pid})` : ""
+        unconfirmed.push(
+          `provider stop failed${pid}: ${err instanceof Error ? err.message : String(err)}`,
+        )
       }
+    }
+    try {
+      await entry.guard?.stop()
+    } catch {
+      // local guard teardown is best-effort
+    }
+    if (unconfirmed.length > 0) {
+      // Keep the pid and its fingerprint, and never claim the stop succeeded.
+      entry.desc.status = "error"
+      entry.desc.lastError = `tunnel stop not confirmed: ${unconfirmed.join("; ")}`
+      if (entry.orphanPid !== undefined) {
+        entry.desc.pid = entry.orphanPid
+        if (entry.orphanIdentity !== undefined) entry.desc.pidIdentity = entry.orphanIdentity
+      }
+      this.schedulePersist()
+      throw new Error(entry.desc.lastError)
+    }
+    if (!needsStop) {
+      if (persistError) throw new Error(`could not save the tunnel stop on disk: ${persistError.message}`)
+      return true
+    }
+    entry.guard = undefined
+    entry.orphanPid = undefined
+    entry.orphanIdentity = undefined
+    this.markStopped(entry.desc)
+    try {
+      this.persistStateAtomic()
+    } catch (err) {
+      rememberPersistError(err)
     }
     // The process was stopped whatever happened on disk; tell the owner when
     // the remembered stop could not be saved.
     if (persistError) throw new Error(`could not save the tunnel stop on disk: ${persistError.message}`)
     return true
+  }
+
+  /**
+   * Signal a token tunnel's surviving orphan and wait (bounded) until the
+   * process is really gone. Returns an error string when that cannot be
+   * confirmed; the orphan pid/fingerprint are then kept.
+   */
+  private async stopTokenOrphan(entry: TunnelEntry): Promise<string | undefined> {
+    const pid = entry.orphanPid
+    const identity = entry.orphanIdentity
+    if (pid === undefined || pid <= 0) return undefined
+    if (!this.isProcessAlive(pid)) {
+      entry.orphanPid = undefined
+      entry.orphanIdentity = undefined
+      return undefined
+    }
+    if (!this.ownsProcess(pid, entry.desc.provider, identity)) {
+      if (identity === undefined && !this.isConnectorProcess) {
+        entry.unidentifiedLivePid = pid
+        this.onLog?.(unidentifiedPidWarning(entry.desc.id, pid))
+        return `process ${pid} from a previous run cannot be identified and may still be up`
+      }
+      // The pid was reused by another process: nothing of ours to stop.
+      entry.orphanPid = undefined
+      entry.orphanIdentity = undefined
+      return undefined
+    }
+    try {
+      this.killProcess(pid, "SIGTERM")
+    } catch {
+      // may already be gone; the liveness check below decides
+    }
+    if (await this.waitUntilProcessDead(pid, this.transitionTimeoutMs)) {
+      entry.orphanPid = undefined
+      entry.orphanIdentity = undefined
+      return undefined
+    }
+    return `process ${pid} from a previous run is still alive after SIGTERM`
+  }
+
+  private async waitUntilProcessDead(pid: number, timeoutMs: number): Promise<boolean> {
+    if (!this.isProcessAlive(pid)) return true
+    const deadline = Date.now() + Math.max(0, timeoutMs)
+    const sleepMs = Math.max(2, Math.min(25, Math.floor(timeoutMs / 4) || 2))
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, sleepMs))
+      if (!this.isProcessAlive(pid)) return true
+    }
+    return !this.isProcessAlive(pid)
+  }
+
+  /** Reject after transitionTimeoutMs when a provider call never settles. */
+  private withTransitionTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
+    const ms = this.transitionTimeoutMs
+    if (!Number.isFinite(ms) || ms <= 0) return promise
+    return new Promise<T>((resolve, reject) => {
+      let settled = false
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        reject(new Error(`${what} timed out after ${ms}ms`))
+      }, ms)
+      promise.then(
+        value => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          resolve(value)
+        },
+        err => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          reject(err)
+        },
+      )
+    })
   }
 
   /**
@@ -1472,17 +1641,21 @@ export class TunnelRegistry {
     }
     await Promise.allSettled(
       entries.map(e => {
-        // A connector is alive by its process, never by the displayed status:
-        // a health-errored tunnel with a pid must still be stopped on exit.
-        const hasPid = typeof e.desc.pid === "number" && e.desc.pid > 0
+        const isToken = this.isTokenProvider(e.desc.provider)
+        // For cloudflare-token, a connector is alive by its process (a pid
+        // still named), never by the displayed status: a health-errored tunnel
+        // with a pid must still be stopped on exit. Other providers keep their
+        // previous rule unchanged.
+        const tokenHasPid =
+          isToken && typeof e.desc.pid === "number" && e.desc.pid > 0
         const involved =
           e.desc.status === "starting" ||
           e.desc.status === "active" ||
           e.orphanPid !== undefined ||
-          hasPid
+          tokenHasPid
         if (!involved) return Promise.resolve()
         const run = () => this.shutdownEntry(e)
-        return this.isTokenProvider(e.desc.provider) ? this.runTokenTransition(e, run) : run()
+        return isToken ? this.runTokenTransition(e, run) : run()
       }),
     )
     // Flush persist timer if scheduled
@@ -1495,24 +1668,61 @@ export class TunnelRegistry {
 
   private async shutdownEntry(e: TunnelEntry): Promise<void> {
     const running = e.desc.status === "starting" || e.desc.status === "active"
-    const hasPid = typeof e.desc.pid === "number" && e.desc.pid > 0
-    if (!running) {
-      this.reapOrphan(e)
-      if (!hasPid) return
-      // Health errored but the process may still be up: stop it too.
+    if (!this.isTokenProvider(e.desc.provider)) {
+      if (!running) {
+        this.reapOrphan(e)
+        return
+      }
+      try {
+        await e.provider.stop()
+      } catch {
+        // swallow
+      }
+      try {
+        await e.guard?.stop()
+      } catch {
+        // swallow
+      }
+      e.guard = undefined
+      this.markStopped(e.desc)
+      return
     }
-    try {
-      await e.provider.stop()
-    } catch {
-      // swallow
+    // cloudflare-token: judge liveness by the process, bound every wait and
+    // keep the pid when the stop cannot be confirmed.
+    const errors: string[] = []
+    const orphanError = await this.stopTokenOrphan(e)
+    if (orphanError) errors.push(orphanError)
+    const hasPid = typeof e.desc.pid === "number" && e.desc.pid > 0
+    if (running || hasPid) {
+      try {
+        await this.withTransitionTimeout(e.provider.stop(), "provider stop")
+      } catch (err) {
+        errors.push(
+          `provider stop failed${hasPid ? ` (pid ${e.desc.pid})` : ""}: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
     }
     try {
       await e.guard?.stop()
     } catch {
       // swallow
     }
-    e.guard = undefined
-    this.markStopped(e.desc)
+    if (errors.length > 0) {
+      e.desc.status = "error"
+      e.desc.lastError = `tunnel stop not confirmed: ${errors.join("; ")}`
+      if (e.orphanPid !== undefined) {
+        e.desc.pid = e.orphanPid
+        if (e.orphanIdentity !== undefined) e.desc.pidIdentity = e.orphanIdentity
+      }
+      this.schedulePersist()
+      return
+    }
+    if (running || hasPid) {
+      e.guard = undefined
+      e.orphanPid = undefined
+      e.orphanIdentity = undefined
+      this.markStopped(e.desc)
+    }
   }
 
   /**
@@ -1777,12 +1987,18 @@ export class TunnelRegistry {
       // now — the child process is gone. Mark them stopped (GHOST pattern).
       // Health is live state — never restore a stale probe result.
       const { health: _health, pidIdentity, retryAt: _retryAt, retryAttempt: _retryAttempt, ...persisted } = desc
-      // A descriptor is live by the process it still names (a pid not confirmed
-      // stopped), never by the displayed status: a health-errored connector
-      // still has to be adopted or reaped after a reload.
-      const orphanPid = typeof desc.pid === "number" && desc.pid > 0 ? desc.pid : undefined
-      const hasPid = orphanPid !== undefined
-      const wasLive = desc.status === "starting" || desc.status === "active" || hasPid
+      // A cloudflare-token descriptor is live by the process it still names
+      // (a pid not confirmed stopped), never by the displayed status: a
+      // health-errored connector still has to be adopted or reaped after a
+      // reload. Other providers keep their existing rule unchanged.
+      const tokenPid =
+        this.isTokenProvider(desc.provider) &&
+        typeof desc.pid === "number" &&
+        desc.pid > 0
+      const wasLive =
+        desc.status === "starting" || desc.status === "active" || tokenPid
+      const orphanPid =
+        wasLive && typeof desc.pid === "number" && desc.pid > 0 ? desc.pid : undefined
       const ghosted: TunnelDescriptor = {
         ...persisted,
         status: wasLive ? "stopped" : desc.status,
