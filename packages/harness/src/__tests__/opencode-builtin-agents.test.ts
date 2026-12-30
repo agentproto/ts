@@ -12,7 +12,7 @@ const agentsOf = (b: OpencodeBuiltinAgents) => ("agents" in b ? b.agents : {})
 const ask = (prior: string | undefined, keys: string[], files: Parameters<typeof withOpencodeAskLines>[2] = [], builtin = known()) => withOpencodeAskLines(prior, keys, files, builtin)
 const f = (file: string, value: B, global?: true) => ({ file, value, ...(global ? { global } : {}) })
 
-/** The rule lists `opencode debug agents` printed for OpenCode 2.6.7 (a clean config, HOME=/h), before the two trailing `browser` denies every agent ends with. */
+/** The rule lists `opencode debug agents` printed for OpenCode 2.7.0 (a clean config, HOME=/h), before the two trailing `browser` denies every agent ends with. */
 const MEASURED: Record<string, Array<[string, string, string]>> = {
   build: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["question", "*", "allow"]],
   compaction: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"]],
@@ -29,8 +29,9 @@ describe("the built-in agents of the pinned OpenCode, as measured", () => {
     const agents = agentsOf(known())
     expect(Object.keys(agents).sort()).toEqual(["build", "compaction", "explore", "general", "plan", "summary", "title"])
     expect(agents.plan).toMatchObject({ edit: { "*": "deny", "/h/.opencode/plan/*": "allow" } })
-    expect(agents.explore).toMatchObject({ "*": "deny", subagent: "deny" })
+    expect(agents.explore).toMatchObject({ "*": "deny", execute: "allow", subagent: "deny" })
     expect(agents.general).toMatchObject({ question: "deny" })
+    expect(agents.plan).toMatchObject({ opencode_api: "deny" })
   })
 
   it("the plan directory is the session's HOME, as OpenCode joins it (measured: a trailing slash and `..` are normalised, a symlink is kept, an unset HOME is the account's home)", () => {
@@ -83,7 +84,7 @@ describe("a built-in agent's refusal that held without our line holds with it", 
     expect(agent.summary!.permission).toEqual({ "*": "deny" })
     // explore: its own `*: deny` comes back first, then its allows as questions (an allow is asked, a deny stays)
     expect(Object.entries(agent.explore!.permission)[0]).toEqual(["*", "deny"])
-    expect(agent.explore!.permission).toMatchObject({ shell: "ask", webfetch: "ask", external_directory: "ask" })
+    expect(agent.explore!.permission).toMatchObject({ shell: "ask", webfetch: "ask", execute: "ask", external_directory: "ask" })
     // `subagent` stays refused by the restored `*: deny`: no entry of its own
     expect(agent.explore!.permission.subagent).toBeUndefined()
     expect(agent.plan!.permission).toEqual({ edit: { "*": "deny", "/h/.opencode/plan/*": "ask" }, opencode_api: "deny" })
