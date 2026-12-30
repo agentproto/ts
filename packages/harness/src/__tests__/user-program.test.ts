@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events"
 import type { ChildProcess } from "node:child_process"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { PassThrough } from "node:stream"
@@ -240,5 +240,28 @@ describe.skipIf(process.platform === "win32")("userProgram: which copy of the CL
 
   it("an empty install list still says what to do", async () => {
     await expect(installedProgram(PROGRAM, { PATH: "" }, { home, systemDirs: [] })).rejects.toThrow("is not installed")
+  })
+
+  it("on Windows, searches the .cmd of agentproto's npm prefix, and names the places it searched", async () => {
+    const host = { home, platform: "win32" as const, systemDirs: [] }
+    await expect(installedProgram(PROGRAM, { PATH: "" }, host)).rejects.toThrow(
+      "none was found on PATH or in ~/.local/bin, ~/.agentproto/npm. Install it with `irm ",
+    )
+    const path = `${install(".agentproto/npm", "2.1.355")}.cmd`
+    renameSync(path.slice(0, -".cmd".length), path)
+    await expect(installedProgram(PROGRAM, { PATH: "" }, host)).resolves.toMatchObject({ path })
+  })
+
+  it("the version check gets no credential", async () => {
+    const path = install(".local/bin", "2.1.355")
+    writeFileSync(path, '#!/bin/sh\n[ -n "$ANTHROPIC_API_KEY" ] && exit 1\necho 2.1.355\n')
+    vi.stubEnv("ANTHROPIC_API_KEY", "FAKE-KEY")
+    vi.stubEnv(ENV, path)
+    expect((await start({ auth: apiKey })).program).toMatchObject({ source: "operator", path })
+  })
+
+  it("a relative path named by the operator is refused", async () => {
+    vi.stubEnv(ENV, "./claude")
+    expect(await refusal()).toContain("Set it to an absolute path")
   })
 })

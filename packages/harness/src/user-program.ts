@@ -7,12 +7,14 @@
 import { execFile } from "node:child_process"
 import { statSync } from "node:fs"
 import { homedir } from "node:os"
-import { delimiter, isAbsolute, join, sep } from "node:path"
+import { delimiter, isAbsolute, join } from "node:path"
 import { RuntimeConfigError } from "./manifest/compose.js"
 import type { AgentCliProgram, AgentCliUserProgram } from "./types.js"
 import { windowsBatchShellOption } from "./win32-spawn.js"
 
 const VERSION_TIMEOUT_MS = 15_000
+/** All `--version` needs: the program is asked before it is chosen, and gets no credential. */
+const PROBE_ENV = ["PATH", "Path", "HOME", "USERPROFILE", "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "TMPDIR"]
 
 export interface UserProgramHost {
   home?: string
@@ -36,6 +38,13 @@ const isFile = (p: string): boolean => {
   }
 }
 
+/** The install directories searched under `$HOME`, relative to it. */
+const homeDirs = (program: AgentCliUserProgram, win32: boolean): string[] => [
+  ...(program.homeDirs ?? []),
+  // The prefix agentproto's own installer gives npm (`scripts/bootstrap/install.sh`).
+  win32 ? ".agentproto/npm" : ".agentproto/npm/bin",
+]
+
 /**
  * PATH first, then the usual install places: a daemon started by systemd or
  * launchd has a short PATH. A project's `node_modules/.bin` is not an install.
@@ -45,22 +54,21 @@ function candidates(program: AgentCliUserProgram, env: Record<string, string>, h
   const win32 = (host.platform ?? process.platform) === "win32"
   const names = win32 ? [`${program.bin}.exe`, `${program.bin}.cmd`] : [program.bin]
   const dirs = [
-    ...(env.PATH ?? env.Path ?? "").split(delimiter).filter(d => isAbsolute(d) && !d.split(sep).includes("node_modules")),
-    ...(program.homeDirs ?? []).map(d => join(home, d)),
-    // The prefix agentproto's own installer gives npm (`scripts/bootstrap/install.sh`).
-    join(home, ".agentproto", "npm", ...(win32 ? [] : ["bin"])),
+    ...(env.PATH ?? env.Path ?? "").split(delimiter).filter(d => isAbsolute(d) && !d.split(/[\\/]/).includes("node_modules")),
+    ...homeDirs(program, win32).map(d => join(home, d)),
     ...(host.systemDirs ?? (win32 ? [join(home, "AppData", "Roaming", "npm")] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"])),
   ]
   return [...new Set(dirs.flatMap(dir => names.map(name => join(dir, name))))].filter(isFile)
 }
 
-function probe(path: string, env: Record<string, string>): Promise<Probed> {
+function probe(path: string, env: Record<string, string>, platform?: NodeJS.Platform): Promise<Probed> {
+  const probeEnv = Object.fromEntries(PROBE_ENV.flatMap(name => (env[name] === undefined ? [] : [[name, env[name]]])))
   return new Promise(resolve => {
-    const shell = windowsBatchShellOption(path)
+    const shell = windowsBatchShellOption(path, platform ? { platform } : undefined)
     execFile(
       "shell" in shell ? `"${path}"` : path,
       ["--version"],
-      { env, timeout: VERSION_TIMEOUT_MS, windowsHide: true, ...shell },
+      { env: probeEnv, timeout: VERSION_TIMEOUT_MS, windowsHide: true, ...shell },
       (err, stdout) => {
         const version = /\d+\.\d+\.\d+/.exec(String(stdout))?.[0]
         if (version) return resolve({ path, version })
@@ -88,8 +96,12 @@ export async function operatorProgram(
   path: string,
   env: Record<string, string>,
 ): Promise<AgentCliProgram> {
-  const found = await probe(path, env)
   const unset = `unset ${program.env} and restart agentproto`
+  // A relative path would be checked from the daemon's directory and run from the session's.
+  if (/[\\/]/.test(path) && !isAbsolute(path)) {
+    throw refuse(`${program.env} is the relative path ${path}. Set it to an absolute path, or ${unset}.`)
+  }
+  const found = await probe(path, env)
   if (!found.version) {
     throw refuse(
       `${program.env} points to ${path}, which did not report a version (\`${path} --version\`: ${found.failure}). ` +
@@ -113,14 +125,15 @@ export async function installedProgram(
 ): Promise<AgentCliProgram> {
   const probed: Probed[] = []
   for (const path of candidates(program, env, host)) {
-    const found = await probe(path, env)
+    const found = await probe(path, env, host.platform)
     if (found.version && atLeast(found.version, program.minVersion)) {
       return { source: "user", path, version: found.version }
     }
     probed.push(found)
   }
   const why = `This session uses your own ${program.label} login, so it runs the \`${program.bin}\` program installed on this machine`
-  const install = (host.platform ?? process.platform) === "win32" ? program.install.win32 : program.install.posix
+  const win32 = (host.platform ?? process.platform) === "win32"
+  const install = win32 ? program.install.win32 : program.install.posix
   const old = probed.find(p => p.version)
   if (old) {
     throw refuse(
@@ -135,7 +148,7 @@ export async function installedProgram(
         `Reinstall it with \`${install}\`, then start the session again.`,
     )
   }
-  const places = [...(program.homeDirs ?? []), ".agentproto/npm/bin"].map(d => `~/${d}`).join(", ")
+  const places = homeDirs(program, win32).map(d => `~/${d}`).join(", ")
   throw refuse(
     `${program.label} is not installed. ${why}, and none was found on PATH or in ${places}. ` +
       `Install it with \`${install}\`, run \`${program.bin}\` once to sign in, then start the session again.`,
