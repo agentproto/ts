@@ -70,6 +70,8 @@ interface DayFileRead {
 }
 
 const fileCache = new Map<string, CachedJournalFile>()
+/** The newest read of each day file still running, so the next one waits for it. */
+const fileReads = new Map<string, Promise<DayFileRead>>()
 const CACHE_IDLE_MS = 60_000
 let idleTimer: ReturnType<typeof setTimeout> | undefined
 let activeReads = 0
@@ -251,7 +253,25 @@ async function canResume(file: FileHandle, cached: CachedJournalFile): Promise<b
   return end.equals(cached.prefixEnd)
 }
 
-async function readDayFile(path: string, generation: number): Promise<DayFileRead> {
+/**
+ * One read of a day file at a time. Readers that arrive together on a cold cache
+ * would each parse, and hold, their own copy of the whole file: hundreds of MB
+ * apiece on a journal of a million records. Taking turns, the first one fills the
+ * cache and the others get its records, plus whatever was appended meanwhile.
+ */
+function readDayFile(path: string, generation: number): Promise<DayFileRead> {
+  const running = fileReads.get(path)
+  // `loadDayFile` never rejects, so neither does the chain.
+  const read = running
+    ? running.then(() => loadDayFile(path, generation))
+    : loadDayFile(path, generation)
+  fileReads.set(path, read)
+  return read.finally(() => {
+    if (fileReads.get(path) === read) fileReads.delete(path)
+  })
+}
+
+async function loadDayFile(path: string, generation: number): Promise<DayFileRead> {
   const cached = fileCache.get(path)
   try {
     await using file = await open(path, "r")
