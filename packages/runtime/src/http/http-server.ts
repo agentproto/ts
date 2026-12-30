@@ -4227,9 +4227,8 @@ export async function startHttpServer(
         }
 
         if (path === "/mcps/discovered" && req.method === "GET") {
-          // No host wiring needed — the scanner reads
-          // ~/.claude.json + ~/.cursor/mcp.json + goose config
-          // directly. Always available; cheap (~5ms typical).
+          // No host wiring needed — the scanner reads supported local agent
+          // tool and editor configs directly. Always available; cheap (~5ms typical).
           try {
             const mcps = await discoverMcps()
             res.writeHead(200, { "content-type": "application/json" })

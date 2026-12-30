@@ -10,7 +10,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
   summary:
     "Find MCP servers already configured in other agent tools, import the ones the user wants into the daemon, then list their tools and call them through the daemon.",
   whenToUse: [
-    "The user has an MCP server set up in another tool (claude-code, cursor, goose) and you want to use it without asking them to configure it again.",
+    "The user has an MCP server set up in another supported local tool or editor and you want to use it without asking them to configure it again.",
     "List, call or remove the MCP servers the daemon already imported.",
     "Check which imported servers are connected and how many tools each exposes.",
   ],
@@ -38,7 +38,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
     mcp_discovered_list: {
       effect: "read",
       examples: [
-        { label: "List what other tools configured", args: {}, outcome: "Compact entries `{id, source, scope, name, type}` (plus `envNames` and `loaderEnv`, names only, when it sets variables) from claude-code, cursor and goose." },
+        { label: "List what other tools configured", args: {}, outcome: "Compact entries `{id, source, scope, name, type}` (plus `envNames` and `loaderEnv`, names only, when it sets variables) from supported local agent tools and editors." },
         { label: "Full entries", args: { full: true, limit: 20 }, outcome: "Adds command, args, env, headers and url; may contain secrets, so avoid logging it." },
       ],
       returns: "`mcps[].id`, to pass as `sourceMcpId` to `mcp_import`; `nextCursor` for more.",

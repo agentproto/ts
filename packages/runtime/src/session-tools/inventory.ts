@@ -299,7 +299,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
     id: "mcp_discovered_list",
     description:
       "Discover MCP servers already configured in the user's other agent " +
-      "tooling (claude-code, cursor, goose). Returns the union with source " +
+      "tooling and editors. Returns the union with source " +
       "attribution so the operator can suggest 'I see you have a chrome-devtools " +
       "MCP set up in claude — want me to use it?' instead of asking the user " +
       "to re-configure. Read-only — does not modify any host's config. " +
@@ -324,7 +324,7 @@ export function registerInventoryTools(ctx: SessionToolsContext): void {
     id: "mcp_imported_list",
     description:
       "Return the user's curated set of MCP servers — the ones they've " +
-      "imported from claude / cursor / workspace configs into the daemon. " +
+      "imported from discovered local tool and workspace configs into the daemon. " +
       "Use to know which MCPs the operator may freely call vs. ones still " +
       "showing up in `mcp_discovered_list` waiting on the user's blessing. " +
       "COMPACT BY DEFAULT: each entry carries id/alias/addedAt plus the " +
