@@ -14,6 +14,7 @@ import { join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { makeCredsStore } from "@agentproto/provider-kit"
+import { assertMayWriteBotToken } from "../operator-proof/owner-keys.js"
 
 export interface TelegramBotCreds {
   token: string
@@ -39,7 +40,10 @@ export function makeTelegramBotCredsStore(home?: string): TelegramBotCredsStore 
   })
   return {
     read: alias => store.read(alias),
-    write: (alias, creds) => store.write(alias, creds),
+    write: async (alias, creds) => {
+      assertMayWriteBotToken(alias)
+      await store.write(alias, creds)
+    },
     exists: alias => store.exists(alias),
   }
 }
