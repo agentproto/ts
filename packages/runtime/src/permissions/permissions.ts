@@ -484,6 +484,9 @@ function relationGrant(
       return { allow: true, rule: "operator" }
     case "system":
       return { allow: true, rule: "system" }
+    case "unknown":
+      // A label on a message's sender, never a link: nothing is granted by it.
+      return { allow: false, rule: "unproven" }
     case "sibling":
       return { allow: ctx.messaging?.allowSiblings === true, rule: "messaging.allowSiblings" }
     case "granted":
