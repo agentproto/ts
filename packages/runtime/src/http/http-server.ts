@@ -7833,11 +7833,11 @@ code { color: #9ad; }
       ...(str(b.contextProfile) !== undefined ? { contextProfile: str(b.contextProfile)! } : {}),
       ...(contextContinuityOverride !== undefined ? { contextContinuity: contextContinuityOverride } : {}),
       ...(str(b.mode) !== undefined ? { mode: str(b.mode)! } : {}),
-      ...(mcpServersOverride !== undefined ? { mcpServers: mcpServersOverride } : {}),
+      ...(mcpServersOverride !== undefined ? { mcpServers: mcpServersOverride } : {}), ...(b.maxCostUsd !== undefined ? { maxCostUsd: b.maxCostUsd as number } : {}),
     }
     try {
       const restarted = await restartAgentSession(registry, resolveAgentAdapter, prev, {
-        forceAgentResume: true,
+        forceAgentResume: true, renewCostCap: true,
         overrides,
         ...(listCatalogModels ? { listCatalogModels } : {}),
         ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}), ...(daemonMcpUrl ? { daemonMcpUrl } : {}),

@@ -80,6 +80,23 @@ describe("sessions restart keeps the billing route", () => {
     )
   })
 
+  it("sends the new cost cap as a number", async () => {
+    expect(await runSessions(["restart", "sess_old", "--max-cost-usd", "60"])).toBe(0)
+    expect(httpPostJson).toHaveBeenCalledWith(
+      "http://127.0.0.1:18790/sessions/sess_old/restart",
+      expect.objectContaining({ maxCostUsd: 60 }),
+      "tok",
+    )
+  })
+
+  it.each(["0", "-5", "abc", ""])("refuses --max-cost-usd=%s without calling the daemon", async value => {
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
+    expect(await runSessions(["restart", "sess_old", `--max-cost-usd=${value}`])).toBe(2)
+    expect(httpPostJson).not.toHaveBeenCalled()
+    expect(stderrSpy).toHaveBeenCalledWith(expect.stringContaining("invalid --max-cost-usd"))
+    stderrSpy.mockRestore()
+  })
+
   it("keeps a provider-native PTY on its terminal path even when it has an adapterSlug", async () => {
     httpGetJson.mockResolvedValue({
       id: "sess_tui",

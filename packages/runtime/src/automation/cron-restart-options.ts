@@ -9,7 +9,6 @@ export function cronRestartOptions(
 ): RestartAgentSessionOptions {
   return {
     forceAgentResume: true,
-    automated: true,
     ...(resolveSandboxProvider ? { resolveSandboxProvider } : {}),
     ...(daemonMcpUrl ? { daemonMcpUrl } : {}),
   }

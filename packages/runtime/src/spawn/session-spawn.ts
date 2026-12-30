@@ -6,6 +6,7 @@
  * re-drifting from) the same behaviour.
  */
 
+import { costCapFields, type CostCapFields } from "../sessions/cost-cap.js"
 import { resolveSpawnIntake, resolveSpawnCloudAndPresets, resolveSpawnCwd, resolveSpawnWorktreeAndAgent } from "./session-spawn/spawn-steps-intake.js"
 import { resolveSpawnRoleAndGates, resolveSpawnMcpMounts } from "./session-spawn/spawn-steps-gates.js"
 import { resolveSpawnBrowserSkillsAndMemory, resolveSpawnBillingAuth, composeSpawnPrompt, claimSpawnIdempotency } from "./session-spawn/spawn-steps-launch.js"
@@ -280,7 +281,7 @@ export interface SpawnAgentSessionDeps {
   probeDeviceInference?: (device: string, modelId: string) => Promise<DeviceProbeResult>
 }
 
-export interface SpawnAgentSessionInput extends CommandSandboxEcho {
+export interface SpawnAgentSessionInput extends CommandSandboxEcho, CostCapFields {
   /** Blind-secrets session for a LOCAL spawn: the agent gets fake tokens and a
    *  proxy, never the real values. See `secret-session.ts`. */
   secrets?: { mode: "blind"; allow?: string[]; spaces?: string[] | "default"; allowHosts?: string[]; envTemplate?: string }
@@ -573,7 +574,6 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho {
   notifyUrl?: string
   notifySecret?: string
   wait?: boolean
-  maxCostUsd?: number
   /** Windowed cost-budget cap (phase 4). DISTINCT from the scalar `maxCostUsd`
    *  session-kill: this is recorded on the descriptor/runtime and drives an
    *  auto-attached governance policy (`policy:failed` on windowed overage) — it
@@ -1410,7 +1410,7 @@ async function spawnAgentSessionOnce(
         meta: spawnDescriptorMeta(),
         ...(reactionStamp ? { origin: reactionStamp.origin } : ctx.input.origin ? { origin: ctx.input.origin } : {}),
         depth: recordedDepth,
-        ...(ctx.input.maxCostUsd !== undefined ? { maxCostUsd: ctx.input.maxCostUsd } : {}),
+        ...costCapFields(ctx.input),
         ...(ctx.input.costBudget !== undefined ? { costBudget: ctx.input.costBudget } : {}),
         contextContinuity: resolvedContextContinuity,
         ...(ctx.input.restartPolicy ? { restartPolicy: ctx.input.restartPolicy } : {}),
@@ -1766,7 +1766,7 @@ async function spawnAgentSessionOnce(
         ...(ctx.input.title ? { title: ctx.input.title } : {}),
         ...(ctx.input.model ? { model: ctx.input.model } : {}),
         ...(parentSessionId ? { parentSessionId } : {}), ...(ctx.launchedBySessionId ? { launchedBySessionId: ctx.launchedBySessionId } : {}),
-        ...(ctx.input.maxCostUsd !== undefined ? { maxCostUsd: ctx.input.maxCostUsd } : {}),
+        ...costCapFields(ctx.input),
         ...(ctx.input.costBudget !== undefined ? { costBudget: ctx.input.costBudget } : {}),
       })
       ctx.sandboxPendingId = pendingSandbox.id
@@ -2104,7 +2104,7 @@ async function spawnAgentSessionOnce(
       ...(reactionStamp ? { origin: reactionStamp.origin } : ctx.input.origin ? { origin: ctx.input.origin } : {}),
       depth: recordedDepth,
       ...(commandPreview ? { commandPreview } : {}),
-      ...(ctx.input.maxCostUsd !== undefined ? { maxCostUsd: ctx.input.maxCostUsd } : {}),
+      ...costCapFields(ctx.input),
       ...(ctx.input.costBudget !== undefined ? { costBudget: ctx.input.costBudget } : {}),
       contextContinuity: resolvedContextContinuity,
       ...(ctx.input.restartPolicy ? { restartPolicy: ctx.input.restartPolicy } : {}),

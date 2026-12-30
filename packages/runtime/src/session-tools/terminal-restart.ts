@@ -7,6 +7,7 @@ import { checkDrive } from "../permissions/drive-gate.js"
 import { decideRestartStrategy, augmentWithFsResume, describeResumePath, probeNativeTranscript, tokenizeCommand, RESUME_STRATEGIES } from "../lifecycle/resume-strategies.js"
 import { restartAgentSession, tryRestartInPlace, resolveResumeAuth, RestartOverrideError, SessionRestartError, sessionRestartErrorPayload, sessionRestartErrorStatus, type RestartOverrides } from "../lifecycle/restart-core.js"
 import { sessionRefSchema } from "../sessions/ref.js"
+import { mayRenewCostCap } from "../sessions/cost-cap.js"
 import { publicSessionDescriptor } from "../sessions/descriptor-public.js"
 import type { SessionToolsContext } from "./context.js"
 import { ptyNotConfigured, resolveSessionDesc, sessionRefQuery } from "./helpers.js"
@@ -165,6 +166,14 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
             "own /mcp mount is re-stamped with the NEW session's id at apply time, so a " +
             "copied self-mount URL never resurrects a dead caller identity."
         ),
+      maxCostUsd: z
+        .number()
+        .positive()
+        .optional()
+        .describe(
+          "New cost ceiling in USD for everything the session has spent, earlier restarts and continuations included. " +
+            "Must be above what it has spent so far. Raises the cap of a session stopped by `cost-cap-exceeded`; the conversation is resumed.",
+        ),
       preferNativeTerminal: z
         .boolean()
         .optional()
@@ -241,6 +250,8 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
         }
       }
 
+      const renewCostCap = mayRenewCostCap(restartCaller, prev)
+
       // ── Restart-with-override (step 6) ───────────────────────────
       // Fold the per-axis override inputs into the single overrides map — only
       // present fields. A restart carrying ANY override is a config change that
@@ -259,6 +270,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
         ...(input.harness !== undefined ? { harness: input.harness } : {}),
         ...(input.mode !== undefined ? { mode: input.mode } : {}),
         ...(input.mcpServers !== undefined ? { mcpServers: input.mcpServers } : {}),
+        ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
       }
       if (Object.keys(overrides).length > 0) {
         if (!prev.adapterSlug || !resolveAgentAdapter) {
@@ -273,6 +285,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
         try {
           const restarted = await restartAgentSession(registry, resolveAgentAdapter, prev, {
             forceAgentResume: true,
+            renewCostCap,
             overrides,
             ...(listCatalogModels ? { listCatalogModels } : {}),
             ...(opts.resolveSandboxProvider ? { resolveSandboxProvider: opts.resolveSandboxProvider } : {}),
@@ -322,6 +335,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
       // path (the sentinel), not a human asking for this session back.
       const inPlace = await tryRestartInPlace(registry, prev, {
         allowDeliberateEnd: true,
+        renewCostCap,
       })
       if (inPlace) {
         return {
@@ -607,6 +621,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
         // see session-restart-core.ts. Overrides take the forced-agent path
         // handled earlier, so a restart reaching HERE never carries any.
         const restarted = await restartAgentSession(registry, resolveAgentAdapter, prev, {
+          renewCostCap,
           ...(opts.resolveSandboxProvider ? { resolveSandboxProvider: opts.resolveSandboxProvider } : {}),
           ...(opts.daemonMcpUrl ? { daemonMcpUrl: opts.daemonMcpUrl } : {}),
         })

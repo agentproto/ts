@@ -20,7 +20,7 @@ import {
   type AgentStreamEvent,
   type SessionsRegistry,
 } from "../sessions/sessions.js"
-import { costCapBreach, costCapOnResume } from "../sessions/cost-cap.js"
+import { chainCostUsd, costCapBreach, costCapOnResume } from "../sessions/cost-cap.js"
 import { createSessionEventBus, type SessionEventBus } from "../sessions/event-bus.js"
 import { sentinelSessionInfo } from "../automation/session-retirement.js"
 import { cronRestartOptions } from "../automation/cron-restart-options.js"
@@ -230,7 +230,7 @@ describe("the cost cap across a restart", () => {
   it("explicit restart under a new id: same cap, counted from the restart", async () => {
     const r = boot([row("sess_old", capped)])
     // The resumed conversation reports its cumulative cost, old spend included.
-    const { desc } = await restartAgentSession(r, resolverOf([31, 60.4, 60.6]), r.get("sess_old")!)
+    const { desc } = await restartAgentSession(r, resolverOf([31, 60.4, 60.6]), r.get("sess_old")!, { renewCostCap: true })
     expect(desc).toMatchObject({ maxCostUsd: 30, costCapBaseUsd: 30.5 })
     await r.sendPrompt(desc.id, "one")
     await r.sendPrompt(desc.id, "two")
@@ -244,6 +244,7 @@ describe("the cost cap across a restart", () => {
     const { sameId } = await restartPreferInPlace(r, resolverOf([]), r.get("sess_old")!, {
       forceAgentResume: true,
       allowDeliberateEnd: true,
+      renewCostCap: true,
     })
     expect(sameId).toBe(true)
     expect(r.get("sess_old")).toMatchObject({ status: "running", maxCostUsd: 30, costCapBaseUsd: 30.5 })
@@ -271,18 +272,22 @@ describe("the cost cap across a restart", () => {
   })
 
   it("a restart after another end keeps counting from the same point", () => {
-    expect(costCapOnResume({ maxCostUsd: 30, costUsd: 12, endedReason: "crashed" }, true)).toEqual({ maxCostUsd: 30 })
+    expect(costCapOnResume({ maxCostUsd: 30, costUsd: 12, endedReason: "crashed" }, true)).toEqual({ maxCostUsd: 30, costResumedAtUsd: 12 })
     expect(costCapOnResume({ maxCostUsd: 30, costCapBaseUsd: 30.5, costUsd: 40, endedReason: "crashed" }, true)).toEqual({
       maxCostUsd: 30,
       costCapBaseUsd: 30.5,
+      costResumedAtUsd: 40,
     })
     expect(costCapOnResume({ costUsd: 12, endedReason: "crashed" }, true)).toEqual({})
   })
 
-  it("a meter that restarts from zero drops the baseline, so the cap does not grow", () => {
-    const desc = { maxCostUsd: 30, costCapBaseUsd: 30.5, costUsd: 2 }
+  it("a meter that starts again from zero keeps the old spend in the total", () => {
+    const desc = { maxCostUsd: 30, costCapBaseUsd: 30.5, costResumedAtUsd: 30.5, costUsd: 2 }
     expect(costCapBreach(desc)).toBeUndefined()
+    expect(chainCostUsd(desc)).toBe(32.5)
     desc.costUsd = 30.6
-    expect(costCapBreach(desc)).toContain("exceeds max $30")
+    expect(costCapBreach(desc)).toContain("spent $61.10 in total")
+    // Same without a renewal: a crash does not hand out a second allowance.
+    expect(costCapBreach({ maxCostUsd: 30, costResumedAtUsd: 20, costUsd: 11 })).toContain("spent $31.00 in total")
   })
 })

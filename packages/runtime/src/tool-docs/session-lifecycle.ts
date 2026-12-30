@@ -81,7 +81,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
           outcome: "The new session runs on that harness and model; `handoff` records `fromHarness`, `toHarness` and `at`.",
         },
       ],
-      returns: "`continuedTo`, the id to use from now on; the old session stays readable and is linked by `continuedFrom`.",
+      returns: "`continuedTo`, the id to use from now on; the old session stays readable and is linked by `continuedFrom`. `maxCostUsd` carries over with what was already spent; after a `cost-cap-exceeded` stop it is granted again to the operator or the parent, counted from there.",
       pitfalls: [
         "The old session is not closed by this tool; use `session_handoff` when the source should be replaced and close itself.",
         "An overridden `model` or `access.profileRef` is validated like `agent_start`; an ineligible one fails the spawn instead of landing on a wrong wallet.",
@@ -167,7 +167,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
           outcome: "An override forces ACP-level resume with auth re-resolved; the other axes carry over.",
         },
       ],
-      returns: "The new session's `id` (use it from now on), `resumedFrom`, `resumeVia`, and `resumeFallback: true` when the adapter rejected the old id and a fresh spawn was used. `maxCostUsd` carries over; after a `cost-cap-exceeded` stop it is granted again, counted from the cost at the restart.",
+      returns: "The new session's `id` (use it from now on), `resumedFrom`, `resumeVia`, and `resumeFallback: true` when the adapter rejected the old id and a fresh spawn was used. `maxCostUsd` carries over; after a `cost-cap-exceeded` stop it is granted again to the operator or the parent, counted from there, unless you pass a new `maxCostUsd`: that one is the ceiling for the total spent.",
       pitfalls: [
         "Retrying a previous id reuses its live ACP successor. Apply overrides to that successor directly.",
         "Generic `command` sessions have no resume path and return an error.",

@@ -164,6 +164,23 @@ describe("POST /sessions/:id/restart — typed failure payloads", () => {
     expect(body.sessionId).toBe(pty.id)
   })
 
+  it.each([true, "60", null, -1])("refuses maxCostUsd %j as 400 `override_invalid`", async maxCostUsd => {
+    const { registry, restart } = await boot(async () => ({ commandPreview: "fake-cli", startSession: async () => idleAgentSession() }))
+    const agent = registry.spawnAgent({
+      workspaceSlug: "default",
+      cwd: process.cwd(),
+      agentSession: idleAgentSession(),
+      adapterSlug: "fake-cli",
+      maxCostUsd: 30,
+    })
+
+    const res = await restart(agent.id, { maxCostUsd })
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as RestartFailureBody
+    expect(body.error?.code).toBe("override_invalid")
+    expect(body.message).toMatch(/positive number of dollars/)
+  })
+
   it("reports a failed adapter lookup as 500 `adapter_not_found`, with its reason", async () => {
     const { registry, restart } = await boot(async () => null)
     const agent = registry.spawnAgent({

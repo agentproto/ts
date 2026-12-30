@@ -14,6 +14,9 @@
  * the list is non-empty), delivers a compact in-band notice to the child's
  * parent. `notifyParentOnCrash` remains the legacy crash-only spelling.
  *
+ * A child stopped by its cost cap (`cost-cap-exceeded`) is always reported,
+ * opted in or not, with the total spent and how to raise the cap.
+ *
  * The delivery itself never interrupts a busy parent: `enqueuePrompt`/
  * `sendPrompt` reject a busy session unless `interrupt:true`, and
  * `interrupt` cancels the parent's in-flight turn — an automatic notice earns
@@ -31,6 +34,7 @@
 
 import type { SessionDescriptor } from "../sessions/types.js"
 import type { NotifyParentEvent } from "../sessions/notify-parent.js"
+import { formatCostCapNotice } from "../sessions/cost-cap.js"
 import { createSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import type {
   SessionAwaitingInputEvent,
@@ -232,8 +236,15 @@ export function wireSupervisorNotify(opts: {
     deliver(registry, parent, child, formatBlockedNotice(child, ev), "blocker")
   })
   const offExited = sessionEvents.on("session:exited", ev => {
-    if (!isUnexpectedDeath(ev)) return
     const child = registry.get(ev.sessionId)
+    // Always told, without an opt-in: the work stopped halfway and only the
+    // owner can decide to spend more.
+    if (child?.endedReason === "cost-cap-exceeded") {
+      const owner = liveParent(registry, child)
+      if (owner) deliver(registry, owner, child, formatCostCapNotice(child), "blocker")
+      return
+    }
+    if (!isUnexpectedDeath(ev)) return
     if (!child || !subscribedEvents(child).has("exited")) return
     const parent = liveParent(registry, child)
     if (!parent) return

@@ -6543,6 +6543,11 @@
             ]
           }
         },
+        "maxCostUsd": {
+          "description": "New cost ceiling in USD for everything the session has spent, earlier restarts and continuations included. Must be above what it has spent so far. Raises the cap of a session stopped by `cost-cap-exceeded`; the conversation is resumed.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
         "preferNativeTerminal": {
           "description": "Explicit opt-in to provider-native terminal resume (e.g. `claude --resume <id>` in a raw PTY) for a session that did NOT itself start as a PTY — an agent-cli/ACP session's isolated config dir was never TUI-onboarded (no theme/trust state), so the resumed terminal can otherwise block forever on the provider's first-run wizard with no one attached to answer it. Default false: an ACP-origin session always resumes at the ACP level instead. A session that WAS itself already a raw PTY still prefers native resume regardless of this flag.",
           "type": "boolean"

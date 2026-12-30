@@ -49,7 +49,7 @@ import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
 import { stampProcessAlive, stampReadLiveness } from "./liveness-stamps.js"
 import { createColdWakeGuard } from "./cold-wake.js"
-import { costCapBreach, costCapOnResume, resumeCostCapInPlace } from "./cost-cap.js"
+import { costCapBreach, costCapFields, resumeCostCapInPlace } from "./cost-cap.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
@@ -4171,7 +4171,7 @@ export function createSessionsRegistry(opts?: {
   const maybeResumeAgent = async (
     rt: SessionRuntime,
     resumedFrom: "daemon-restart" | "restarted" = "daemon-restart",
-    intent: { source?: string; force?: boolean } = {},
+    intent: { source?: string; force?: boolean; renewCostCap?: boolean } = {},
   ): Promise<void> => {
     // A RETIRED dead row is never revived by an automated path, and never by
     // anyone once it has a successor (`session_superseded`) — unless the
@@ -4334,7 +4334,7 @@ export function createSessionsRegistry(opts?: {
           // An explicit revival lifts a deliberate retirement — otherwise the
           // row would read as retired while alive.
           delete rt.desc.retiredAt
-          resumeCostCapInPlace(rt.desc, intent.force === true || !isAutomatedPromptSource(intent.source))
+          resumeCostCapInPlace(rt.desc, intent.renewCostCap === true)
           if (rt.desc.endedReason && DELIBERATE_END_REASONS.has(rt.desc.endedReason)) {
             delete rt.desc.endedReason
           }
@@ -6721,13 +6721,13 @@ export function createSessionsRegistry(opts?: {
         transcriptWriter.recordUsageSnapshot(rt.desc.id, usage, rt.desc)
 
         // ── Context-continuity policy evaluation ─────────────────────
-        await evaluateContextContinuity(rt, { generation })
-        if (opts?.quotaWatch && rt.desc.contextContinuity?.handoffAtQuotaRemaining !== undefined) {
+        const overBudget = costCapBreach(rt.desc) // over its cap: no checkpoint turn, no continuation
+        if (!overBudget) await evaluateContextContinuity(rt, { generation })
+        if (!overBudget && opts?.quotaWatch && rt.desc.contextContinuity?.handoffAtQuotaRemaining !== undefined) {
           await evaluateQuotaHandoff(rt)
         }
 
         // ── Cost cap (best-effort, turn-granular) ────────────────────
-        const overBudget = costCapBreach(rt.desc)
         if (overBudget) {
           appendLine(rt, overBudget, "stderr")
           rt.desc.status = "killed"
@@ -7729,7 +7729,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
-        ...costCapOnResume(input, false),
+        ...costCapFields(input),
       }
       // Seed the window from the catalog so the first turn doesn't show the
       // adapter's inferred size (see context-window.ts) — a no-op for models
@@ -7976,7 +7976,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
-        ...costCapOnResume(input, false),
+        ...costCapFields(input),
       }
       // Seed the window from the catalog so the first turn doesn't show the
       // adapter's inferred size (see context-window.ts) — a no-op for models
@@ -10357,7 +10357,7 @@ export function createSessionsRegistry(opts?: {
       try {
         await maybeResumeAgent(rt, "restarted", {
           source: "restart",
-          ...(opts?.force ? { force: true } : {}),
+          ...(opts?.force ? { force: true } : {}), ...(opts?.renewCostCap ? { renewCostCap: true } : {}),
         })
       } catch (err) {
         // Retired rows never revive: drop the landed schedule so the sweep

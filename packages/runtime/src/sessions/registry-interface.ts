@@ -1255,8 +1255,8 @@ export interface SessionsRegistry {
    *  abort the rest; the row simply stays dead until its next
    *  `session:exited`-triggered re-schedule. Returns true iff the session is
    *  live (`agentSession` bound) afterward; false for an unknown id or a
-   *  resume that didn't take. */
-  triggerResume(id: string, opts?: { force?: boolean }): Promise<boolean>
+   *  resume that didn't take. `renewCostCap`: see `cost-cap.ts`. */
+  triggerResume(id: string, opts?: { force?: boolean; renewCostCap?: boolean }): Promise<boolean>
   /** Execute the restart-scheduler's "box is gone" schedule for a dead box
    *  session — the FRESH-BOX move `session_restart` takes (`restartAgentSession`
    *  → `spawnOnFreshBox`), never an in-place revival. Driven by the sweep for
