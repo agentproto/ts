@@ -2,7 +2,7 @@
  * Opt-in HTTP request timing: route templating, sampling, line formatting,
  * the event-loop delay reader, and the `res.finish` wiring.
  */
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import {
   createEventLoopDelayReader,
@@ -10,6 +10,7 @@ import {
   createRequestTimingSampler,
   emitForwardedRequestDiagnostic,
   formatRequestTimingLine,
+  openRequestCounts,
   readRequestTimingConfig,
   routeTemplate,
   type RequestTimingOptions,
@@ -434,4 +435,43 @@ it.each([
     },
   )
   expect(lines).toEqual(logged ? ["[slow-request] route=/mcp duration_ms=1001.0"] : [])
+})
+
+it("counts a request as open until its response closes", async () => {
+  let during: Record<string, number> = {}
+  await withTimingServer(
+    { env: {}, slowRequests: true },
+    (_req, res) => {
+      during = openRequestCounts()
+      res.end()
+    },
+    async base => {
+      await (await fetch(`${base}/sessions/private-id?token=private`)).text()
+      await vi.waitFor(() => expect(openRequestCounts()).toEqual({}))
+    },
+  )
+  expect(during).toEqual({ "/sessions/:id": 1 })
+})
+
+it.each([
+  { ms: 1001, contentType: undefined, expected: ["[slow-request] route=/sessions duration_ms=1001.0 aborted=true"] },
+  { ms: 1000, contentType: undefined, expected: [] },
+  { ms: 1001, contentType: "text/event-stream", expected: [] },
+])("logs a slow request its client gave up on ($ms ms, $contentType)", async ({ ms, contentType, expected }) => {
+  let now = 0
+  const { lines } = await withTimingServer(
+    { env: {}, nowMs: () => now, slowRequests: true },
+    (_req, res) => {
+      now = ms
+      if (contentType) res.setHeader("Content-Type", contentType)
+      res.write("partial")
+    },
+    async base => {
+      const client = new AbortController()
+      await fetch(`${base}/sessions`, { signal: client.signal })
+      client.abort()
+      await vi.waitFor(() => expect(openRequestCounts()).toEqual({}))
+    },
+  )
+  expect(lines).toEqual(expected)
 })

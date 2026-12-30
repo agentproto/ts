@@ -356,6 +356,23 @@ interface PendingRequest {
   streaming?: boolean
 }
 
+/** Requests whose response is still open, whichever server of this process took them. */
+const openRequests = new Set<PendingRequest>()
+
+/** The route a log line may name: a tool's name only once it is known to be registered. */
+const loggedRoute = (entry: PendingRequest): string =>
+  entry.registeredMcpTool ? `mcp:${entry.registeredMcpTool}` : routeTemplate(entry.path)
+
+/** How many requests are open per route, most first: what the daemon was busy with when its heap climbed. */
+export function openRequestCounts(limit = 10): Record<string, number> {
+  const counts = new Map<string, number>()
+  for (const entry of openRequests) {
+    const route = loggedRoute(entry)
+    counts.set(route, (counts.get(route) ?? 0) + 1)
+  }
+  return Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]).slice(0, limit))
+}
+
 export interface RequestTimingOptions {
   /** Log every completed request over one second, even with sampling off. */
   slowRequests?: boolean
@@ -405,6 +422,13 @@ function trackResponseBytes(res: ServerResponse, add: (bytes: number) => void): 
   })
 }
 
+/** A response meant to stay open: its duration says nothing. */
+function isStream(req: IncomingMessage, res: ServerResponse, entry: PendingRequest): boolean {
+  const contentType = String(res.getHeader("content-type") ?? "").toLowerCase()
+  return entry.streaming === true || contentType.startsWith("multipart/x-mixed-replace")
+    || (req.method !== "POST" && contentType.startsWith("text/event-stream"))
+}
+
 export function createRequestTiming(options: RequestTimingOptions = {}): RequestTiming {
   const config = readRequestTimingConfig(options.env ?? process.env)
   const detailed = config.enabled && config.sampleRate > 0
@@ -430,6 +454,17 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
         responseBytes: 0,
       }
       pending.set(req, entry)
+      openRequests.add(entry)
+      res.once("close", () => {
+        openRequests.delete(entry)
+        // Closed without finishing: the client left. Its handler may still be
+        // running, so a slow one is worth a line too.
+        if (pending.get(req) !== entry) return
+        pending.delete(req)
+        const durationMs = nowMs() - entry.startedAt
+        if (!options.slowRequests || durationMs <= 1000 || isStream(req, res, entry)) return
+        log(`[slow-request] route=${loggedRoute(entry)} duration_ms=${formatMs(durationMs)} aborted=true`)
+      })
       if (sampled) trackResponseBytes(res, bytes => {
         entry.responseBytes += bytes
       })
@@ -439,13 +474,8 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
         pending.delete(req)
         const durationMs = nowMs() - current.startedAt
         if (options.slowRequests && durationMs > 1000) {
-          const contentType = String(res.getHeader("content-type") ?? "").toLowerCase()
-          if (current.streaming || contentType.startsWith("multipart/x-mixed-replace")
-            || (req.method !== "POST" && contentType.startsWith("text/event-stream"))) return
-          const route = current.registeredMcpTool
-            ? `mcp:${current.registeredMcpTool}`
-            : routeTemplate(current.path)
-          log(`[slow-request] route=${route} duration_ms=${formatMs(durationMs)}`)
+          if (isStream(req, res, current)) return
+          log(`[slow-request] route=${loggedRoute(current)} duration_ms=${formatMs(durationMs)}`)
           return
         }
         if (!sampled || !delayReader) return

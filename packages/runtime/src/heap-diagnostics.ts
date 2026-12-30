@@ -11,7 +11,8 @@
  *    long-lived structures (session registry, hosts, pairing loops, ...).
  *    A floor that climbs while the structure sizes stay flat points at a
  *    retainer nobody counts yet; a structure that climbs with it names the
- *    owner.
+ *    owner. A floor that rises by `HEAP_CLIMB_BYTES` since the last line gets
+ *    one at once: a heap can fill well inside one interval.
  *  - an on-demand heap snapshot (`writeHeapSnapshotGuarded`) for the
  *    operator-only `POST /debug/heap-snapshot` route. It refuses when free
  *    memory (capped by the cgroup v2 limit, if any) cannot hold it and writes under `~/.agentproto/heap-snapshots/`.
@@ -36,6 +37,9 @@ export const HEAP_LOG_INTERVAL_ENV = "AGENTPROTO_HEAP_LOG_INTERVAL_MS"
 /** Largest delay `setInterval` honours: Node turns anything above it into
  *  1 ms (with a `TimeoutOverflowWarning`), a hot loop for the `[heap]` line. */
 export const MAX_HEAP_LOG_INTERVAL_MS = 2 ** 31 - 1
+
+/** Rise of the post-GC floor since the last `[heap]` line that is logged without waiting for the next one. */
+export const HEAP_CLIMB_BYTES = 512 * 1024 * 1024
 
 /** Free memory a snapshot needs on top of the live heap: writing one costs
  *  roughly the heap again in native memory, plus headroom for the daemon. */
@@ -144,12 +148,17 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
   const log = opts.log ?? (line => console.log(line))
   let afterMajorGc: HeapReport["afterMajorGc"]
   let majorGcs = 0
+  const intervalMs = opts.intervalMs ?? DEFAULT_HEAP_LOG_INTERVAL_MS
+  /** The floor the last line showed; unset until the first line, as a boot only climbs. */
+  let loggedFloor: number | undefined
   const unobserve = (opts.observeGc ?? defaultObserveGc)(() => {
     majorGcs++
     afterMajorGc = { heapUsed: memoryUsage().heapUsed, at: now().toISOString() }
+    if (loggedFloor === undefined || !timer) return
+    const climb = afterMajorGc.heapUsed - loggedFloor
+    if (climb >= HEAP_CLIMB_BYTES) logReport(` climb=${mb(climb)}`)
   })
 
-  const intervalMs = opts.intervalMs ?? DEFAULT_HEAP_LOG_INTERVAL_MS
   const delay = intervalMs > 0 ? monitorEventLoopDelay({ resolution: 10 }) : undefined
   delay?.enable()
 
@@ -173,16 +182,19 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
     }
   }
 
+  const logReport = (suffix = ""): void => {
+    loggedFloor = afterMajorGc?.heapUsed
+    try {
+      log(formatHeapLine(report()) + suffix)
+      delay?.reset()
+    } catch (err) {
+      log(`[heap] report failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   let timer: ReturnType<typeof setInterval> | undefined
   if (intervalMs > 0) {
-    timer = setInterval(() => {
-      try {
-        log(formatHeapLine(report()))
-        delay?.reset()
-      } catch (err) {
-        log(`[heap] report failed: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }, intervalMs)
+    timer = setInterval(() => logReport(), intervalMs)
     timer.unref?.()
   }
 
