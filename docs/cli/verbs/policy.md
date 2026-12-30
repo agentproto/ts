@@ -66,6 +66,13 @@ same duration format as `--timeout` (`30s`, `5m`, ...; bare integer = ms).
 | `--timeout <duration>` | `900000` | With `--wait`: total wait ceiling. Accepts `500ms`, `30s`, `5m`, `2h`; bare integer = ms, but bare integers `<1000` are rejected as ambiguous. |
 | `--json` | `false` | Emit the `PolicyRunState` as JSON. |
 
+Accepting a commit (`policy ack`) and attaching with `--no-ack` take the owner's
+proof: run them in a terminal on the machine that runs the daemon (the CLI signs
+the call), or from a paired device. An agent session, or a program that does not
+prove who it is, is refused; the commit keeps waiting. The same holds for
+`commit.requireHumanAck: false` sent to `policy_attach` or `POST /policies`,
+chained `next` rules included.
+
 The commit flags (`--commit-path`, `--commit-message`, `--ack`, `--no-ack`)
 only apply with `--then commit`; passing them alongside `--then emit` exits `2`
 rather than silently ignoring them.

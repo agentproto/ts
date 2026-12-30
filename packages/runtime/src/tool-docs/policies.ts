@@ -17,7 +17,7 @@ export const policiesToolDoc = defineToolFamilyDoc({
   workflow: [
     "Call `policy_attach` with `sessionId` (or `sessionIds`), an optional `gate`, and `then`; keep the `policyId`.",
     "Wait for `policy:passed` or `policy:failed` on the event bus (`session_events_poll`), or read `policy_status`.",
-    "For `then: commit` with the default `requireHumanAck`, a human decides with `policy_ack` once status is awaiting-ack.",
+    "For `then: commit` with the default `requireHumanAck`, a human decides with `policy_ack` once status is awaiting-ack. Both `policy_ack` and attaching with `requireHumanAck: false` take the owner's proof: an agent session is refused.",
     "Use `policy_list` to find policies by session and `policy_cancel` to stop one.",
   ],
   cliCommands: [
@@ -128,7 +128,7 @@ export const policiesToolDoc = defineToolFamilyDoc({
       returns: "The policy's `status`, `sha` (once committed) and `error` after the ack.",
       humanGate: {
         when: "a `then: commit` policy has `commit.requireHumanAck` true (the default)",
-        action: "A human reviews the prepared commit and approves it (`agentproto policy ack <policyId> --approve`) or rejects it.",
+        action: "A human reviews the prepared commit and approves it (`agentproto policy ack <policyId> --approve`, on the daemon's machine, or a paired device) or rejects it. An agent session cannot: it reports that the commit is waiting.",
       },
       pitfalls: ["It is a no-op on any policy not parked in awaiting-ack.", "Not available to a session of an app."],
     },

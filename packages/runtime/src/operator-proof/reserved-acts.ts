@@ -49,6 +49,7 @@ import { callerProofs, resetCallerProofs, startedAt, type ClaimClass } from "./c
 import { anonymousOperatorProblem, anonymousOperatorSetting, type AnonymousOperatorSetting } from "./policy.js"
 import { callVerdict, refusalFor, refusalCounts, resetRefusalCounts, type OperatorProofRequired } from "./decision.js"
 import { currentCallerProof, currentClientKind } from "./context.js"
+import { unaskedCommitRefusal } from "./policy-commit.js"
 import { tokenlessAcceptancesReport } from "./origin-acceptance.js"
 import type { ClientKind } from "./client-kind.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
@@ -60,6 +61,7 @@ import { RESERVED_ACT_IDS, type ReservedAct } from "./acts.js"
 export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   approval_card_decide: "approval_card_decision", approval_card_list: "approval_card_decision", // the list hands out the decide tickets
   approval_cancel: "approval_card_decision",
+  policy_ack: "approval_card_decision", // accepts a prepared commit
   permissions_respond: "permission_answer",
   workflow_escalation_resolve: "permission_answer", // approves a parked step in the owner's place
   config_set: "config_write",
@@ -237,8 +239,8 @@ export function refusedToolResult(refusal: OperatorProofRequired): { isError: tr
   return { isError: true, content: [{ type: "text", text: JSON.stringify(refusal) }] }
 }
 
-/** The approval cards: a session's own token is not the owner's answer, so only the operator or a paired device passes. */
-const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set(["approval_card_decide", "approval_card_list"])
+/** The approval cards and a policy's commit: a session's own token is not the owner's answer, so only the operator or a paired device passes. */
+const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set(["approval_card_decide", "approval_card_list", "policy_ack"])
 
 /**
  * Count reserved-act calls on a server's tool registrations, and refuse the
@@ -266,7 +268,8 @@ export function withReservedActCounting(server: McpServer): McpServer {
               const act = gateActOf(name, args)
               const proof = currentCallerProof()
               observeReservedAct(act, proof, name, currentClientKind())
-              const refusal = await refusalFor(act, proof, OWNER_ONLY_TOOLS.has(name))
+              // `policy_attach` is judged by what it attaches.
+              const refusal = (await refusalFor(act, proof, OWNER_ONLY_TOOLS.has(name))) ?? (name === "policy_attach" ? await unaskedCommitRefusal(args[0]) : undefined)
               if (refusal) return refusedToolResult(refusal)
               return (handler as (...a: unknown[]) => unknown)(...args)
             }

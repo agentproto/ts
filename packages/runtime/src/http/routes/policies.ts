@@ -5,6 +5,7 @@ import { policyWatchesSession } from "../../orchestration/supervisor.js"
 import type { CompletionPolicySupervisor, AttachPolicyInput } from "../../orchestration/supervisor.js"
 import { clampInt } from "../http-session-streams.js"
 import { readJsonBody } from "../http-request-body.js"
+import { unaskedCommitRefusal } from "../../operator-proof/policy-commit.js"
 
 /**
  * /policies routes — attach, list, cancel, ack, and blocking-wait for
@@ -88,6 +89,11 @@ export async function handlePolicies(
         error: "missing_commit",
         message: 'then:"commit" requires a `commit` spec',
       })
+      return true
+    }
+    const refusal = await unaskedCommitRefusal(b)
+    if (refusal) {
+      json(403, refusal)
       return true
     }
     try {
