@@ -63,7 +63,7 @@ describe("the setting", () => {
 
   it("applies the acts it understands, and reports the ones it does not", () => {
     const p = parseAnonymousOperator({ refuse: ["permission_answer", "bogus", "unclassified", 3] })
-    expect([...p.refused]).toEqual(["permission_answer", "unclassified", "device_pairing"])
+    expect([...p.refused]).toEqual(["permission_answer", "unclassified"])
     expect(p.problems).toEqual(["2 unknown act(s) ignored"])
   })
 
