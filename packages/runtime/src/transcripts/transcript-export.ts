@@ -70,7 +70,7 @@ export interface ExportedMessage {
       | "child"
       | "parent"
       | "sibling"
-      | "granted"
+      | "granted" | "unknown"
       | "human"
       | "system"
       /** @deprecated legacy value written before `granted` replaced it */

@@ -6,6 +6,7 @@
 import type { SessionDescriptor } from "./contract.js"
 import { isAutomatedPromptSource } from "../automation/session-retirement.js"
 import { hasSessionWait } from "../automation/idle-reaper.js"
+import { UNKNOWN_ORIGIN_SOURCE } from "../messaging/turn-origin.js"
 
 declare module "./descriptor.js" {
   interface SessionDescriptor {
@@ -19,7 +20,7 @@ const WAIT_MS = 2 * 60 * 60_000
 
 /** A human prompt clears the previous turn's bounded wait. */
 export function noteTurnStart(desc: SessionDescriptor, messageTurn: boolean, promptSource?: string): void {
-  if (!messageTurn && !isAutomatedPromptSource(promptSource)) delete desc.humanValidationUntil
+  if (!messageTurn && !isAutomatedPromptSource(promptSource) && promptSource !== UNKNOWN_ORIGIN_SOURCE) delete desc.humanValidationUntil
 }
 
 /** The exact end marker grants two hours (never stacked past an active one). */

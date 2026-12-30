@@ -21,6 +21,7 @@ export type MessageRelation =
   | "parent"
   | "sibling"
   | "granted"
+  | "unknown"
   | "human"
   | "system"
   /** @deprecated legacy value written before `granted` replaced it. */

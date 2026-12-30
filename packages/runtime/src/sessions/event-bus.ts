@@ -783,7 +783,7 @@ export interface SessionMessageEvent {
     | "sibling"
     | "granted"
     | "human"
-    | "system"
+    | "system" | "unknown"
     /** @deprecated legacy value; the daemon emits `granted` for a stored `peer`. */
     | "peer"
   kind: "report" | "question" | "blocker" | "done" | "notice"

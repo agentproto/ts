@@ -97,7 +97,7 @@ import {
   type MessageKind,
   type MessageUrgency,
 } from "../messaging/session-message.js"
-import { messageRequestSender, promptAttribution } from "../messaging/turn-origin.js"
+import { messageRequestSender, promptAttribution, runWithLinkSender } from "../messaging/turn-origin.js"
 import { DELIVERY_LEDGER_FILE, appendLedgerLine } from "@agentproto/delivery/ledger-writer"
 import { type LedgerLine, type LedgerOutcome, type Level, shadowDeliveryGrant } from "@agentproto/delivery"
 import { sendMessageWithDeadRecipientRoute } from "../messaging/message-dead-route.js"
@@ -5300,7 +5300,7 @@ export async function startHttpServer(
             const { callerId: toolCallerId, toolLists, anonymousOperator } = resolveAppUiCaller(req, routeAppId, isLoopback(req), sessionRunning,
               !!linkAuth || deviceAuth.kind === "ok", resolveCallerSessionId, parseToolListQuery, id => opts.sessions?.get(id)?.toolRestrictions, credentialSessionOf(req), () => opts.appRegistry?.listApps() ?? [])
             const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined
-            await handleAppUiToolCall(
+            await runWithLinkSender(linkAuth?.claims, async () => handleAppUiToolCall(
               req,
               res,
               routeAppId,
@@ -5326,7 +5326,7 @@ export async function startHttpServer(
                 toolLists,
               },
               linkAuth?.claims, anonymousOperator, deviceAuth.kind === "ok", crossCall, opts.workflowRunner,
-            )
+            ))
             return
           }
           // AIP-53 link-token scoping: exchange a Telegram-gated link token

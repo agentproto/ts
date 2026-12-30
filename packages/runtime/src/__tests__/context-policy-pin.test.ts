@@ -110,6 +110,7 @@ describe("context behaviour pinned before the rework (Orchestrator profile)", ()
     await expect(reg.sendPrompt(id, "/compact", { source: "agent:" + id })).rejects.toThrow(
       /requires the operator/,
     )
+    await expect(reg.sendPrompt(id, "/compact", { source: "unknown" })).rejects.toThrow(/requires the operator/)
     await reg.sendPrompt(id, "/compact")
     expect(h.prompts.some(isCompact)).toBe(true)
   })

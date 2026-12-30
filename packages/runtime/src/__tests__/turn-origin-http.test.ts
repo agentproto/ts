@@ -1,6 +1,7 @@
 /**
  * A turn or a message that reaches a session through a request is the human's
- * only on a proven request (operator or paired-device proof). A live session
+ * only on a proven request (operator or paired-device proof, or a session link
+ * obtained with the owner key: `app-owner-link-sender-http.test.ts`). A live session
  * token attests the session; anything else is of unknown origin.
  */
 
@@ -155,8 +156,8 @@ async function promptRecord(): Promise<Record<string, any>> {
 
 describe("turnOrigin", () => {
   it("is the human only on a proof that names no session", () => {
-    expect(turnOrigin({ kind: "operator" })).toEqual({ kind: "human" })
-    expect(turnOrigin({ kind: "paired", origin: "paired:01234567" })).toEqual({ kind: "human" })
+    expect(turnOrigin({ kind: "operator" })).toEqual({ kind: "human", via: "operator" })
+    expect(turnOrigin({ kind: "paired", origin: "paired:01234567" })).toEqual({ kind: "human", via: "paired" })
     expect(turnOrigin({ kind: "operator" }, "sess_a")).toEqual({ kind: "session", sessionId: "sess_a", verified: false })
   })
 
@@ -168,6 +169,7 @@ describe("turnOrigin", () => {
   it("is unknown without proof, and on a failed proof", () => {
     expect(turnOrigin({ kind: "anonymous" })).toEqual({ kind: "unknown" })
     expect(turnOrigin({ kind: "scope" })).toEqual({ kind: "unknown" })
+    expect(turnOrigin({ kind: "app-device", deviceId: "d", appId: "a" })).toEqual({ kind: "unknown" })
     expect(turnOrigin({ kind: "invalid", of: "session-token" }, "sess_a")).toEqual({ kind: "unknown" })
   })
 })
@@ -208,6 +210,14 @@ describe.each(["?wait=false", ""])("POST /sessions/:id/prompt%s", query => {
     expect((await promptRecord()).source).toBe(`agent:${agentId}`)
     expect(target.sent[0]!.startsWith("<agentproto-message")).toBe(true)
     expect(target.sent[0]).not.toContain(forged)
+  })
+
+  it("keeps a paired device's prompt unattributed", async () => {
+    const url = `${base}/sessions/${target.id}/prompt${query}`
+    const body = JSON.stringify({ prompt: "from my device" })
+    const proof = operatorCredentialHeaders({ url, method: "POST", body, env: {}, origin: "paired:01234567" })
+    await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...proof }, body })
+    expect((await promptRecord()).source).toBeUndefined()
   })
 
   it("marks a bad token unknown", async () => {
@@ -262,6 +272,15 @@ describe("POST /sessions/:id/messages", () => {
     const r = await send("agent")
     expect(r.from).toMatchObject({ sessionId: agentId, label: "reporter" })
     expect(r.body.relation).not.toBe("human")
+  })
+
+  it("says when the human was established by a paired device", async () => {
+    const spy = vi.spyOn(registry, "sendMessage")
+    const url = `${base}/sessions/${target.id}/messages`
+    const body = JSON.stringify({ text: "note", kind: "notice" })
+    const proof = operatorCredentialHeaders({ url, method: "POST", body, env: {}, origin: "paired:01234567" })
+    await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...proof }, body })
+    expect(spy.mock.calls[0]![0].from).toEqual({ relation: "human", via: "paired" })
   })
 
   it("is of unknown origin without proof", async () => {

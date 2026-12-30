@@ -57,7 +57,7 @@ export const MESSAGE_KINDS: readonly MessageKind[] = ["report", "question", "blo
 export const MESSAGE_URGENCIES: readonly MessageUrgency[] = ["fyi", "next-turn", "steer", "interrupt"]
 
 export interface SessionMessageFrom {
-  /** Absent only for relation `human` | `system`. */
+  /** Absent only for relation `human` | `system` | `unknown`. */
   sessionId?: string
   /** Registry label at send time — display only, never identity. */
   label?: string
@@ -67,6 +67,8 @@ export interface SessionMessageFrom {
   agentSlug?: string
   adapter?: string
   relation: MessageRelation
+  /** Set on a `human` established by their device or account rather than at the operator's terminal. */
+  via?: "paired" | "telegram"
   /** True when this message came from a caller with no session identity
    *  (an identity-less MCP client let through by `mcp.noCallerIdentity:
    *  "accept"`). `label` is then the literal `claude-code`; the message is

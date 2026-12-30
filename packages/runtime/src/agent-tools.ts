@@ -106,7 +106,7 @@ import {
   type MessageKind,
   type MessageUrgency,
 } from "./messaging/session-message.js"
-import { buildPromptSenderEnvelope } from "./messaging/prompt-sender.js"; import { promptAttribution, requestTurnOrigin, turnSourceOf } from "./messaging/turn-origin.js"
+import { buildPromptSenderEnvelope } from "./messaging/prompt-sender.js"; import { promptAttribution, unnamedPromptCaller } from "./messaging/turn-origin.js"
 import type { Grant } from "@agentproto/policy"
 
 import {
@@ -1355,7 +1355,7 @@ export function registerAgentTools(
         // Session events: record WHO sent this prompt — the calling session
         // id, or the literal `"operator"` for a call with no caller session.
         // A duplicate sent nothing, so it must not be noted as a prompt.
-        if (!duplicate) registry.noteSessionPrompt(sessionId, promptCallerLabel(caller ?? turnSourceOf(requestTurnOrigin())), pending)
+        if (!duplicate) registry.noteSessionPrompt(sessionId, promptCallerLabel(caller ?? unnamedPromptCaller()), pending)
         const delivery = result.delivery ?? (result.queued ? "queued-mid-turn" : "delivered")
         const hintQueued = pending && input.interrupt === undefined && !duplicate
         return {

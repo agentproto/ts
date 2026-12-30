@@ -323,7 +323,7 @@ import {
 } from "../messaging/session-message.js"
 import { assertDecisionAllows, type Decision } from "../permissions/permissions.js"
 import { forgetSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
-import * as promptSender from "../messaging/prompt-sender.js"; import { initialPromptSource } from "../messaging/turn-origin.js"
+import * as promptSender from "../messaging/prompt-sender.js"; import { initialPromptSource, UNKNOWN_ORIGIN_SOURCE } from "../messaging/turn-origin.js"
 import { INTERRUPT_CALLER_LABELS, killChildIfSpawned } from "./process-signals.js"
 import * as queueBatch from "./queue-batch.js"
 import { createQueueBatchDelivery, type BatchRuntime } from "./queue-batch-delivery.js"
@@ -4981,11 +4981,11 @@ export function createSessionsRegistry(opts?: {
 
   /** Synchronous admission check for a compaction prompt: a session whose
    *  policy sets `compactRequiresOperator` takes it only from the operator
-   *  (a source-less prompt), never from a session — itself included. */
+   *  (a source-less prompt): never from a session, itself included, nor unproven. */
   function assertCompactionAllowed(rt: SessionRuntime, message: unknown, source: string | undefined, caller: string): void {
     if (!rt.desc.contextContinuity?.compactRequiresOperator) return
     if (!isCompactPrompt(message)) return
-    if (source === undefined || !source.startsWith("agent:")) return
+    if (source === undefined || !(source.startsWith("agent:") || source === UNKNOWN_ORIGIN_SOURCE)) return
     throw new Error(
       `${caller}: session "${rt.desc.id}" requires the operator's agreement to compact its context — a compaction prompt from ${source} is refused`,
     )

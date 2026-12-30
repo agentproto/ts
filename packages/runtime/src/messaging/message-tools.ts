@@ -43,6 +43,7 @@ import {
   inboxFilterOf,
   pendingChildrenOf,
 } from "./inbox-wait-adapter.js"
+import { humanOrUnknownFrom } from "./turn-origin.js"
 import {
   DECLARED_CC_ADDRESS,
   SHARED_CLAUDE_DESKTOP_ID,
@@ -676,7 +677,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         to: recipient.id,
         from: self
           ? { ...messageFrom(self, relation), ...(declared ? { declaredSender: declared } : {}) }
-          : { relation: "unknown", label: "claude-code", anonymous: true },
+          : { ...humanOrUnknownFrom(), label: "claude-code", anonymous: true },
         text: textPrefix + input.text,
         kind,
         urgency,
