@@ -227,6 +227,13 @@ export interface AcpClientOptions {
   /** Under `permissionHold`: `true` releases the request to the handler (answered as without the hold); `false` or a throw keeps it held. */
   permissionRelease?: (params: unknown) => Promise<boolean>
   /**
+   * Says whether a request that would go to `handlers.requestPermission` is refused at once, without reaching it:
+   * answered with the offered `reject_once` option, else `cancelled`. Called with the request and the session's mode as
+   * it is when the request comes (`undefined`: not known), so a mode switched mid-session counts. A held request
+   * (`permissionHold`, or `rulesLook` saying `true`) is not concerned, nor is one `permissionRelease` frees.
+   */
+  refusePermission?: (params: unknown, currentModeId: string | undefined) => boolean
+  /**
    * The tool's own name for a permission request (a title such as "Write new.txt" is not a name). It rides on the
    * held request's `agent-prompt` event as `resolvedToolName`; `undefined` (or no function): the event carries
    * `toolName` (the title) alone.
@@ -776,6 +783,7 @@ export async function createAcpClient(
       permissionHold: options.permissionHold ?? false,
       ...(options.rulesLook ? { rulesLook: options.rulesLook } : {}),
       ...(options.permissionRelease ? { permissionRelease: options.permissionRelease } : {}),
+      ...(options.refusePermission ? { refusePermission: options.refusePermission } : {}),
       ...(options.permissionToolName ? { permissionToolName: options.permissionToolName } : {}),
       ...(options.permissionDeclaredName ? { permissionDeclaredName: options.permissionDeclaredName } : {}),
       pendingPermissions,
@@ -1653,6 +1661,8 @@ interface PermissionHoldContext {
   rulesLook?: (params: unknown) => Promise<boolean>
   /** Under `permissionHold`: `true` releases the request to the handler (answered as without the hold); `false` or a throw keeps it held. */
   permissionRelease?: (params: unknown) => Promise<boolean>
+  /** See `AcpClientOptions.refusePermission`. */
+  refusePermission?: (params: unknown, currentModeId: string | undefined) => boolean
   permissionToolName?: (params: unknown) => string | undefined
   permissionDeclaredName?: (params: unknown) => string | undefined
   pendingPermissions: Map<string, HeldPermission>
@@ -1877,6 +1887,13 @@ function withAirTaskUpdatesRerouted(stream: Stream): Stream {
   }
 }
 
+/** "No" for this call only: the `reject_once` option, chosen by its kind, else `cancelled`. */
+function refuseOnce(options: RequestPermissionParams["options"]): RequestPermissionResponse {
+  const optionId = options?.find(o => o.kind === "reject_once")?.optionId
+  if (optionId === undefined) return { outcome: { outcome: "cancelled" } }
+  return { outcome: { outcome: "selected", optionId } }
+}
+
 function buildClientHandlers(
   partial: Partial<AcpClientHandlers>,
   sessions: Map<string, SessionState>,
@@ -1949,6 +1966,12 @@ function buildClientHandlers(
       // Hold by rules: only a request a rule speaks about is held; the others keep the answer they always had.
       if (hold.rulesLook && (await hold.rulesLook(params).catch(() => true))) {
         return holdPermissionRequest(params, sessions, hold) as never
+      }
+      // A request that takes no yes from the client. The mode is read now, not at connect time.
+      const mode = sessions.get(params.sessionId)?.currentModeId
+      if (hold.refusePermission?.(params, mode)) {
+        console.warn(`[acp] session ${params.sessionId}: permission request refused without asking (mode "${mode ?? "unknown"}")`)
+        return refuseOnce(params.options)
       }
       if (partial.requestPermission) return partial.requestPermission(params)
       throw new Error("AcpClient.requestPermission: no handler configured")
