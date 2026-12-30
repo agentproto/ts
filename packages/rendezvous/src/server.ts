@@ -25,9 +25,9 @@
  *   - **Early frames**: a socket that arrives first may send before its
  *     counterpart is parked (the client's sealed handshake hello). Those
  *     frames are buffered in order, under a small per-socket and global cap,
- *     and flushed on splice. Past a per-socket cap the parked socket is
- *     closed; when only the global cap is full its frame is dropped, along
- *     with that socket's held and later early frames, and it stays parked.
+ *     and flushed on splice. Past either cap, the frame is dropped along
+ *     with that socket's held and later early frames, and the socket stays
+ *     parked (as before this buffer existed).
  *   - **Per-IP rate limit**: token *attempts* are limited per source IP (keyed
  *     by the real socket address, never a client-supplied `X-Forwarded-For`).
  *   - **Concurrency guard** ("single-use"): a token that is currently parked or
@@ -63,8 +63,6 @@ export const RV_CLOSE = {
   /** Idle timeout after splice — distinct from parkTimeout so a client can
    *  tell "no counterpart ever arrived" from "the pair went quiet". */
   idleTimeout: 4411,
-  /** A parked socket queued more early frames than the broker holds for it. */
-  parkedBufferOverflow: 4412,
 } as const
 
 export interface RendezvousServerOptions {
@@ -92,7 +90,7 @@ export interface RendezvousStats {
   readonly active: number
   /** Total successful splices over the server's lifetime. */
   readonly totalSplices: number
-  /** Total connections refused (bad request, rate limit, token-in-use, park/idle timeout, parked-buffer overflow). */
+  /** Total connections refused (bad request, rate limit, token-in-use, park/idle timeout). */
   readonly refused: number
 }
 
@@ -132,9 +130,8 @@ interface ParkedFrame {
  *  well under 1 KiB (~800 B without close reports; < 8 KiB even with the
  *  maximum five reports), so two frames / 8 KiB per parked socket is the
  *  working bound. Across all parked sockets: 64 frames / 64 KiB. Past the
- *  per-socket cap the offender is closed with `parkedBufferOverflow`; past
- *  the global cap its frame (and its socket's held/later early frames) are
- *  dropped while it stays parked. */
+ *  per-socket or global cap, the frame and that socket's held/later early
+ *  frames are dropped while it stays parked, as before. */
 const MAX_PARKED_FRAMES = 2
 const MAX_PARKED_BYTES = 8 * 1024
 const MAX_PARKED_TOTAL_FRAMES = 64
@@ -152,8 +149,8 @@ interface Parked {
    *  handshake until a timeout. */
   buffered: ParkedFrame[]
   bufferedBytes: number
-  /** Set once the global parked-buffer cap refused a frame for this socket:
-   *  none of its earlier or later pre-splice frames are kept. */
+  /** Set once a parked-buffer cap refused a frame for this socket: none of
+   *  its earlier or later pre-splice frames are kept. */
   discarding: boolean
   stopBuffering: () => void
 }
@@ -300,24 +297,13 @@ export function createRendezvousServer(
     // first round trip and both peers sit out their timeouts.
     const onParkedMessage = (data: Buffer, isBinary: boolean): void => {
       if (entry.discarding) return
-      const perSocketOverflow =
-        entry.buffered.length + 1 > MAX_PARKED_FRAMES ||
-        entry.bufferedBytes + data.length > MAX_PARKED_BYTES
-      if (perSocketOverflow) {
-        waiting.delete(token)
-        clearTimeout(parkTimer)
-        entry.stopBuffering()
-        dropParkedBuffer(entry)
-        refused++
-        log(`[rendezvous] parked buffer overflow for ${side} token from ${ip}`)
-        closeWs(ws, RV_CLOSE.parkedBufferOverflow, "parked_buffer_overflow")
-        return
-      }
-      // The global totals already include this socket's held frames. Past the
-      // global cap the socket stays parked (as before): drop this frame and
-      // every held/later early frame of this socket so nothing partial or out
-      // of order can reach its counterpart.
+      // Global totals already include this socket's held frames. Past either
+      // the per-socket or the global cap the socket stays parked (as before):
+      // drop this frame and every held/later early frame of this socket so
+      // nothing partial or out of order can reach its counterpart.
       if (
+        entry.buffered.length + 1 > MAX_PARKED_FRAMES ||
+        entry.bufferedBytes + data.length > MAX_PARKED_BYTES ||
         parkedFrames + 1 > MAX_PARKED_TOTAL_FRAMES ||
         parkedBytes + data.length > MAX_PARKED_TOTAL_BYTES
       ) {

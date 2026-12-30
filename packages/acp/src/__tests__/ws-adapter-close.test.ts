@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest"
 import { wrapWebSocket, type WebSocketLike } from "../tunnel/ws-adapter.js"
 import { E2eError } from "../tunnel/e2e.js"
-import { connectSinkE2E } from "../tunnel/tunnel-e2e.js"
+import { acceptSinkE2E, connectSinkE2E } from "../tunnel/tunnel-e2e.js"
+import { createTunnelClient } from "../tunnel/client.js"
+import { createTunnelServer } from "../tunnel/server.js"
 
 function fakeSocket() {
   const handlers: Record<string, Array<(ev: never) => void>> = {}
   const ws = {
     readyState: 1,
-    send() {},
+    sent: [] as string[],
+    send(data: string) {
+      ws.sent.push(data)
+    },
     close(code?: number, reason?: string) {
       ws.closedWith = [code, reason]
     },
@@ -85,6 +90,14 @@ describe("wrapWebSocket early frames", () => {
     await Promise.resolve()
     expect(closeCalls).toBe(1)
 
+    let cancelledCalls = 0
+    const offCancelledClose = sink.onClose(() => {
+      cancelledCalls++
+    })
+    offCancelledClose()
+    await Promise.resolve()
+    expect(cancelledCalls).toBe(0)
+
     const held = fakeSocket()
     const sinkHeld = wrapWebSocket(held)
     held.fire("message", message("a"))
@@ -97,15 +110,84 @@ describe("wrapWebSocket early frames", () => {
     expect(got).toEqual([])
     await Promise.resolve()
     expect(got).toEqual(["a"])
+    // Frame 2 stayed held and is delivered to the next subscriber, once.
+    const next: string[] = []
+    sinkHeld.onFrame(f => next.push((f as { nonce: string }).nonce))
+    expect(next).toEqual([])
+    await Promise.resolve()
+    expect(next).toEqual(["b"])
+    await Promise.resolve()
+    expect(got).toEqual(["a"])
+    expect(next).toEqual(["b"])
 
     const cancelled = fakeSocket()
     const sinkCancelled = wrapWebSocket(cancelled)
     cancelled.fire("message", message("a"))
-    const none: string[] = []
-    const offCancelled = sinkCancelled.onFrame(f => none.push((f as { nonce: string }).nonce))
+    cancelled.fire("message", message("b"))
+    const before: string[] = []
+    const after: string[] = []
+    const offCancelled = sinkCancelled.onFrame(f => before.push((f as { nonce: string }).nonce))
     offCancelled()
+    sinkCancelled.onFrame(f => after.push((f as { nonce: string }).nonce))
     await Promise.resolve()
-    expect(none).toEqual([])
+    expect(before).toEqual([])
+    expect(after).toEqual(["a", "b"])
+  })
+
+  it("hands held frame 2 to the next subscriber when the first leaves on frame 1", async () => {
+    const ws = fakeSocket()
+    const sink = wrapWebSocket(ws)
+    ws.fire("message", message("a"))
+    ws.fire("message", message("b"))
+    const first: string[] = []
+    const second: string[] = []
+    const third: string[] = []
+    const offFirst = sink.onFrame(f => {
+      first.push((f as { nonce: string }).nonce)
+      offFirst()
+    })
+    sink.onFrame(f => second.push((f as { nonce: string }).nonce))
+    await Promise.resolve()
+    // Both were subscribed when frame 1 was delivered; frame 2 goes to the
+    // remaining subscriber only, once each.
+    expect(first).toEqual(["a"])
+    expect(second).toEqual(["a", "b"])
+    // A new subscriber gets neither delivered frame again.
+    sink.onFrame(f => third.push((f as { nonce: string }).nonce))
+    ws.fire("message", message("c"))
+    expect(first).toEqual(["a"])
+    expect(second).toEqual(["a", "b", "c"])
+    expect(third).toEqual(["c"])
+  })
+
+  it("delivers only one close when an error is followed by a close event", async () => {
+    const ws = fakeSocket()
+    const sink = wrapWebSocket(ws)
+    const reasons: Array<string | undefined> = []
+    sink.onClose(r => reasons.push(r))
+    ws.fire("error", { message: "boom" })
+    ws.fire("close", { code: 1006, reason: "" })
+    expect(reasons).toEqual(["boom"])
+    await Promise.resolve()
+    expect(reasons).toEqual(["boom"])
+
+    const lateWs = fakeSocket()
+    const lateSink = wrapWebSocket(lateWs)
+    lateWs.fire("error", { message: "boom" })
+    lateWs.fire("close", { code: 1006, reason: "" })
+    const lateReasons: Array<string | undefined> = []
+    lateSink.onClose(r => lateReasons.push(r))
+    await Promise.resolve()
+    expect(lateReasons).toEqual(["boom"])
+
+    const afterCloseWs = fakeSocket()
+    const afterCloseSink = wrapWebSocket(afterCloseWs)
+    afterCloseWs.fire("close", { code: 1006, reason: "" })
+    afterCloseWs.fire("error", { message: "late error" })
+    const afterCloseReasons: Array<string | undefined> = []
+    afterCloseSink.onClose(r => afterCloseReasons.push(r))
+    await Promise.resolve()
+    expect(afterCloseReasons).toEqual(["transport.closed (code=1006)"])
   })
 
   it("keeps held frames, then live frames, then the close", async () => {
@@ -126,6 +208,22 @@ describe("wrapWebSocket early frames", () => {
     expect(events).toEqual(["frame:a", "frame:b", "close:transport.closed (code=1006)"])
     await Promise.resolve()
     expect(closes).toBe(1)
+  })
+
+  it("delivers a close registered after the close event while a replay is pending", async () => {
+    const ws = fakeSocket()
+    const sink = wrapWebSocket(ws)
+    ws.fire("message", message("a"))
+    const frames: string[] = []
+    const closes: string[] = []
+    sink.onFrame(f => frames.push((f as { nonce: string }).nonce))
+    ws.fire("close", { code: 1006, reason: "" })
+    sink.onClose(r => closes.push(r ?? ""))
+    await Promise.resolve()
+    expect(frames).toEqual(["a"])
+    expect(closes).toEqual(["transport.closed (code=1006)"])
+    await Promise.resolve()
+    expect(closes).toHaveLength(1)
   })
 
   it("delivers an early close after a held frame even if onClose registered first", async () => {
@@ -155,7 +253,7 @@ describe("wrapWebSocket early frames", () => {
     expect((err as E2eError).message).toContain("transport closed during e2e negotiation")
   })
 
-  it("discards early frames past the bounds without closing the shared socket", () => {
+  it("discards early frames past the bounds without closing the shared socket", async () => {
     const ws = fakeSocket()
     const sink = wrapWebSocket(ws)
     const reasons: Array<string | undefined> = []
@@ -163,11 +261,14 @@ describe("wrapWebSocket early frames", () => {
     ws.fire("message", message("a"))
     ws.fire("message", message("b"))
     ws.fire("message", message("c"))
+    ws.fire("message", message("d"))
     expect(ws.closedWith).toBeUndefined()
     expect(reasons).toEqual([])
     expect(sink.isOpen).toBe(true)
     const got: string[] = []
     sink.onFrame(f => got.push((f as { nonce: string }).nonce))
+    expect(got).toEqual([])
+    await Promise.resolve()
     expect(got).toEqual([])
     ws.fire("message", message("live"))
     expect(got).toEqual(["live"])
@@ -176,8 +277,113 @@ describe("wrapWebSocket early frames", () => {
     const big = fakeSocket()
     const bigSink = wrapWebSocket(big)
     big.fire("message", { data: JSON.stringify({ t: "e2e", n: 1, d: "a".repeat(9 * 1024) }) })
+    const bigGot: string[] = []
+    bigSink.onFrame(f => bigGot.push(f.t))
+    await Promise.resolve()
+    expect(bigGot).toEqual([])
     expect(big.closedWith).toBeUndefined()
     expect(bigSink.isOpen).toBe(true)
+  })
+
+  it("runs connectSinkE2E and acceptSinkE2E normally with early legitimate frames", async () => {
+    const helloKeys = { sendKey: new Uint8Array(32), recvKey: new Uint8Array(32) }
+    const e2eFrame = (bytes: number[]): { data: string } => ({
+      data: JSON.stringify({ t: "e2e_handshake", d: Buffer.from(bytes).toString("base64") }),
+    })
+
+    const clientWs = fakeSocket()
+    const clientSink = wrapWebSocket(clientWs)
+    clientWs.fire("message", e2eFrame([1, 2, 3]))
+    let derivedReply: Uint8Array | null = null
+    const clientSinkE2E = await connectSinkE2E(
+      clientSink,
+      new Uint8Array([4, 5]),
+      async reply => {
+        derivedReply = reply
+        return helloKeys
+      },
+      { timeoutMs: 500 },
+    )
+    expect(clientSinkE2E).not.toBeNull()
+    expect(Array.from(derivedReply as unknown as Uint8Array)).toEqual([1, 2, 3])
+    expect(clientWs.sent.some(s => JSON.parse(s).t === "e2e_handshake")).toBe(true)
+
+    const hostWs = fakeSocket()
+    const hostSink = wrapWebSocket(hostWs)
+    hostWs.fire("message", e2eFrame([7, 8]))
+    let offered: Uint8Array | null = null
+    const accepted = await acceptSinkE2E(
+      hostSink,
+      async offer => {
+        offered = offer
+        return { reply: new Uint8Array([9]), keys: helloKeys }
+      },
+      { timeoutMs: 500 },
+    )
+    expect(accepted.e2e).toBe(true)
+    expect(Array.from(offered as unknown as Uint8Array)).toEqual([7, 8])
+    expect(
+      hostWs.sent.some(s => {
+        const frame = JSON.parse(s) as { t?: string; d?: string }
+        return frame.t === "e2e_handshake" && frame.d === Buffer.from([9]).toString("base64")
+      }),
+    ).toBe(true)
+  })
+
+  it("rejects acceptSinkE2E with its normal error on an early close", async () => {
+    const ws = fakeSocket()
+    const sink = wrapWebSocket(ws)
+    ws.fire("close", { code: 1006, reason: "" })
+    const err = await acceptSinkE2E(
+      sink,
+      async () => ({ reply: new Uint8Array([1]), keys: { sendKey: new Uint8Array(32), recvKey: new Uint8Array(32) } }),
+      { timeoutMs: 200 },
+    ).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(E2eError)
+    expect((err as E2eError).message).toContain("transport closed during e2e negotiation")
+  })
+
+  it("constructs a tunnel client/server on an early close or early frame without throwing", async () => {
+    const helloFrame = {
+      t: "hello",
+      version: "agentproto/tunnel/v1",
+      capabilities: { pty: false, wsForward: false, httpRequestChunks: true, httpResponseGzip: true },
+      label: "test",
+      daemon: { name: "agentproto", version: "test", platform: "test/test", nodeVersion: "test" },
+    }
+
+    const closedClientWs = fakeSocket()
+    const closedClientSink = wrapWebSocket(closedClientWs)
+    closedClientWs.fire("close", { code: 1006, reason: "" })
+    const closedClient = createTunnelClient({ sink: closedClientSink, helloTimeoutMs: 500 })
+    await expect(closedClient.ready()).rejects.toThrow("Tunnel closed before hello")
+    await Promise.resolve()
+    await closedClient.close()
+
+    const earlyClientWs = fakeSocket()
+    const earlyClientSink = wrapWebSocket(earlyClientWs)
+    earlyClientWs.fire("message", { data: JSON.stringify(helloFrame) })
+    const earlyClient = createTunnelClient({ sink: earlyClientSink, helloTimeoutMs: 500 })
+    await expect(earlyClient.ready()).resolves.toMatchObject({ t: "hello", label: "test" })
+    await earlyClient.close()
+
+    const closedServerWs = fakeSocket()
+    const closedServerSink = wrapWebSocket(closedServerWs)
+    closedServerWs.fire("close", { code: 1006, reason: "" })
+    let closedServer: ReturnType<typeof createTunnelServer> | null = null
+    expect(() => {
+      closedServer = createTunnelServer({ sink: closedServerSink, authorize: r => r, pty: false })
+    }).not.toThrow()
+    await Promise.resolve()
+    await closedServer!.close()
+
+    const earlyServerWs = fakeSocket()
+    const earlyServerSink = wrapWebSocket(earlyServerWs)
+    earlyServerWs.fire("message", { data: JSON.stringify({ t: "ping", nonce: "n1" }) })
+    const earlyServer = createTunnelServer({ sink: earlyServerSink, authorize: r => r, pty: false })
+    await Promise.resolve()
+    expect(earlyServerWs.sent.some(s => JSON.parse(s).t === "pong")).toBe(true)
+    await earlyServer.close()
   })
 })
 

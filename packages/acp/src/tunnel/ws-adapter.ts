@@ -39,16 +39,14 @@ const MAX_EARLY_BYTES = 8 * 1024
 export function wrapWebSocket(ws: WebSocketLike): FrameSink {
   const frameHandlers = new Set<(frame: TunnelFrame) => void>()
   const closeHandlers = new Set<(reason?: string) => void>()
-  /** Frames that arrived before anyone subscribed (a peer can talk the
-   *  instant the socket opens, before the caller finishes its setup). Replayed
-   *  in a microtask, in order, to the first `onFrame` subscriber only. */
-  const early: TunnelFrame[] = []
-  let earlyBytes = 0
+  /** Frames waiting for a subscriber, in arrival order: held early frames
+   *  first, then live frames that arrived while a replay was pending. */
+  const pending: TunnelFrame[] = []
+  let pendingBytes = 0
   let earlyOverflowed = false
   let everSubscribed = false
-  /** A replay microtask is pending: live frames wait behind the held ones. */
-  let replaying = false
-  const deferredLive: TunnelFrame[] = []
+  /** A drain microtask is pending. */
+  let draining = false
   let closePending = false
   let isOpen = ws.readyState === READY_OPEN
   /** Why WE closed the socket, when we did: the close event itself only
@@ -57,6 +55,10 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
   /** A close/error that happened before any `onClose` subscriber, kept so the
    *  first one still sees it. */
   let finalCloseReason: string | undefined
+
+  const deliver = (frame: TunnelFrame): void => {
+    for (const h of [...frameHandlers]) if (frameHandlers.has(h)) h(frame)
+  }
 
   const notifyCloseNow = (reason: string): void => {
     const handlers = [...closeHandlers]
@@ -69,12 +71,28 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     if (!isOpen) return
     isOpen = false
     finalCloseReason = reason
-    if (replaying) {
+    if (draining) {
       // Held frames, then live ones, then the close.
       closePending = true
       return
     }
     notifyCloseNow(reason)
+  }
+
+  const scheduleDrain = (): void => {
+    if (draining) return
+    draining = true
+    queueMicrotask(() => {
+      while (pending.length > 0) {
+        if (frameHandlers.size === 0) break
+        deliver(pending.shift()!)
+      }
+      draining = false
+      if (closePending && (pending.length === 0 || frameHandlers.size === 0)) {
+        closePending = false
+        if (finalCloseReason !== undefined) notifyCloseNow(finalCloseReason)
+      }
+    })
   }
 
   // The `ws` library delivers Buffer (a Uint8Array); the browser delivers
@@ -90,23 +108,21 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     if (!frame) return
     if (!everSubscribed) {
       if (earlyOverflowed) return
-      const nextBytes = earlyBytes + utf8Encode(text).length
-      if (early.length + 1 > MAX_EARLY_FRAMES || nextBytes > MAX_EARLY_BYTES) {
-        early.length = 0
-        earlyBytes = 0
+      const nextBytes = pendingBytes + utf8Encode(text).length
+      if (pending.length + 1 > MAX_EARLY_FRAMES || nextBytes > MAX_EARLY_BYTES) {
+        pending.length = 0
         earlyOverflowed = true
         return
       }
-      early.push(frame)
-      earlyBytes = nextBytes
+      pending.push(frame)
+      pendingBytes = nextBytes
       return
     }
-    if (replaying) {
-      deferredLive.push(frame)
+    if (draining) {
+      pending.push(frame)
       return
     }
-    if (frameHandlers.size === 0) return
-    for (const h of [...frameHandlers]) if (frameHandlers.has(h)) h(frame)
+    deliver(frame)
   }
 
   const onClose = (ev?: { code?: number; reason?: string }): void => {
@@ -157,33 +173,8 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     },
     onFrame(handler) {
       frameHandlers.add(handler)
-      if (!everSubscribed) {
-        everSubscribed = true
-        if (early.length > 0) {
-          const queued = early.splice(0)
-          earlyBytes = 0
-          replaying = true
-          queueMicrotask(() => {
-            // Held frames go to the first subscriber only, and it gets
-            // nothing more once it unsubscribes.
-            while (queued.length > 0 && frameHandlers.has(handler)) {
-              handler(queued.shift()!)
-            }
-            queued.length = 0
-            // Live frames that arrived during the replay follow in order;
-            // a re-entrant send lands at the tail and cannot overtake.
-            while (deferredLive.length > 0) {
-              const frame = deferredLive.shift()!
-              for (const h of [...frameHandlers]) if (frameHandlers.has(h)) h(frame)
-            }
-            replaying = false
-            if (closePending) {
-              closePending = false
-              if (finalCloseReason !== undefined) notifyCloseNow(finalCloseReason)
-            }
-          })
-        }
-      }
+      if (!everSubscribed) everSubscribed = true
+      if (pending.length > 0) scheduleDrain()
       return () => frameHandlers.delete(handler)
     },
     onClose(handler) {
@@ -191,7 +182,7 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
         closeHandlers.add(handler)
         return () => closeHandlers.delete(handler)
       }
-      if (replaying) {
+      if (draining) {
         closeHandlers.add(handler)
         closePending = true
         return () => closeHandlers.delete(handler)
@@ -204,7 +195,7 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
         if (!active) return
         const reason = finalCloseReason
         if (reason === undefined) return
-        if (replaying) {
+        if (draining) {
           wrapped = (r?: string) => {
             if (active) handler(r)
           }

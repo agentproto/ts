@@ -252,34 +252,51 @@ describe("rendezvous server — pre-splice frames", () => {
     fresh.close()
   })
 
-  it("closes a parked socket past the per-socket frame or byte cap", async () => {
+  it("drops frames past the per-socket frame or byte cap and leaves the socket parked", async () => {
     const { server, url } = await start()
     const frames = dial(url, "client", "tok-over-frames")
     await opened(frames)
+    let closed = false
+    frames.once("close", () => {
+      closed = true
+    })
     frames.send("one")
     frames.send("two")
+    await delay(10)
     frames.send("three")
-    expect(await closedCode(frames, 2000)).toBe(RV_CLOSE.parkedBufferOverflow)
-    // The overflowed socket's queued frames are gone: a fresh socket on the
-    // token starts empty.
-    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
-    const fresh = dial(url, "client", "tok-over-frames")
-    await opened(fresh)
-    fresh.send("fresh")
-    await delay(20)
+    frames.send("later")
+    await delay(30)
+    expect(closed).toBe(false)
+    expect(frames.readyState).toBe(WebSocket.OPEN)
+    expect(server.stats.parked).toBe(1)
     const daemon = dial(url, "daemon", "tok-over-frames")
     const got = collect(daemon)
     await opened(daemon)
+    frames.send("post")
     await vi.waitFor(() => expect(got.length).toBeGreaterThanOrEqual(1))
-    expect(got).toEqual(["fresh"])
+    expect(got).toEqual(["post"])
     daemon.close()
-    fresh.close()
+    frames.close()
 
     const bytes = dial(url, "client", "tok-over-bytes")
     await opened(bytes)
+    let bytesClosed = false
+    bytes.once("close", () => {
+      bytesClosed = true
+    })
     bytes.send(Buffer.alloc(8 * 1024 + 1, 0x61))
-    expect(await closedCode(bytes, 2000)).toBe(RV_CLOSE.parkedBufferOverflow)
-    expect(server.stats.refused).toBeGreaterThanOrEqual(2)
+    bytes.send("later")
+    await delay(30)
+    expect(bytesClosed).toBe(false)
+    expect(bytes.readyState).toBe(WebSocket.OPEN)
+    const bytesDaemon = dial(url, "daemon", "tok-over-bytes")
+    const bytesGot = collect(bytesDaemon)
+    await opened(bytesDaemon)
+    bytes.send("post")
+    await vi.waitFor(() => expect(bytesGot.length).toBeGreaterThanOrEqual(1))
+    expect(bytesGot).toEqual(["post"])
+    bytesDaemon.close()
+    bytes.close()
   })
 
   it("holds a second frame that lands exactly on the global byte cap", async () => {
@@ -355,6 +372,162 @@ describe("rendezvous server — pre-splice frames", () => {
     expect(got).toEqual(["post-1", "post-2"])
     daemon.close()
     for (const ws of sockets) ws.close()
+  })
+
+
+  it("releases parked buffers on every exit path, then admits exactly 64 global frames", async () => {
+    const { server, url } = await start({ parkTimeoutMs: 2_000 })
+    const sockets: WebSocket[] = []
+    const big = (ch: string): string => ch.repeat(4096)
+
+    // close
+    const byClose = dial(url, "client", "tok-churn-close")
+    await opened(byClose)
+    byClose.send(big("a"))
+    byClose.send(big("b"))
+    await delay(20)
+    byClose.close()
+    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
+
+    // error (abrupt client loss)
+    const byError = dial(url, "client", "tok-churn-error")
+    await opened(byError)
+    byError.send(big("a"))
+    byError.send(big("b"))
+    await delay(20)
+    byError.terminate()
+    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
+
+    // timeout
+    const byTimeout = dial(url, "client", "tok-churn-timeout")
+    await opened(byTimeout)
+    byTimeout.send(big("a"))
+    byTimeout.send(big("b"))
+    expect(await closedCode(byTimeout, 3_000)).toBe(RV_CLOSE.parkTimeout)
+    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
+
+    // splice
+    const bySplice = dial(url, "client", "tok-churn-splice")
+    await opened(bySplice)
+    bySplice.send(big("S"))
+    bySplice.send(big("T"))
+    await delay(20)
+    const spliceDaemon = dial(url, "daemon", "tok-churn-splice")
+    const spliceGot = collect(spliceDaemon)
+    await opened(spliceDaemon)
+    await vi.waitFor(() => expect(spliceGot.length).toBe(2))
+    expect(spliceGot).toEqual([big("S"), big("T")])
+    bySplice.send("after")
+    await vi.waitFor(() => expect(spliceGot.length).toBe(3))
+    expect(spliceGot[2]).toBe("after")
+    spliceDaemon.close()
+    bySplice.close()
+    await vi.waitFor(() => expect(server.stats.active).toBe(0))
+
+    // discard (past the per-socket cap)
+    const byDiscard = dial(url, "client", "tok-churn-discard")
+    await opened(byDiscard)
+    byDiscard.send(big("a"))
+    byDiscard.send(big("b"))
+    await delay(20)
+    byDiscard.send("over")
+    await delay(20)
+    expect(byDiscard.readyState).toBe(WebSocket.OPEN)
+    byDiscard.close()
+    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
+
+    // server close on a separate broker
+    const extra = createRendezvousServer({ parkTimeoutMs: 60_000 })
+    const { port: extraPort } = await extra.listen(0, "127.0.0.1")
+    const extraClient = dial(`ws://127.0.0.1:${extraPort}/v1`, "client", "tok-churn-server-close")
+    await opened(extraClient)
+    extraClient.send("x")
+    extraClient.send("y")
+    await delay(10)
+    const extraClosed = closedCode(extraClient, 2_000)
+    await extra.close()
+    expect(await extraClosed).toBe(1001)
+    expect(extra.stats.parked).toBe(0)
+
+    // Exact global byte cap after all those releases: 7 * 8192 = 57344, then
+    // a socket's two 4096 frames make exactly 65536 and both are held.
+    const fillBytes: WebSocket[] = []
+    for (let i = 0; i < 7; i++) {
+      const ws = dial(url, "client", `tok-churn-bfill-${i}`)
+      fillBytes.push(ws)
+      sockets.push(ws)
+      await opened(ws)
+      ws.send("f".repeat(8 * 1024))
+      await delay(10)
+    }
+    const exact = dial(url, "client", "tok-churn-exact")
+    sockets.push(exact)
+    await opened(exact)
+    exact.send("a".repeat(4096))
+    await delay(10)
+    exact.send("b".repeat(4096))
+    await delay(20)
+    // At the exact global byte cap, one more byte is dropped and the socket
+    // stays parked (also catches any undercount from a double release).
+    const overByte = dial(url, "client", "tok-churn-bover")
+    sockets.push(overByte)
+    await opened(overByte)
+    overByte.send("z")
+    await delay(20)
+    expect(overByte.readyState).toBe(WebSocket.OPEN)
+    const exactDaemon = dial(url, "daemon", "tok-churn-exact")
+    const exactGot = collect(exactDaemon)
+    await opened(exactDaemon)
+    await vi.waitFor(() => expect(exactGot.length).toBe(2))
+    expect(exactGot).toEqual(["a".repeat(4096), "b".repeat(4096)])
+    exactDaemon.close()
+    const overByteDaemon = dial(url, "daemon", "tok-churn-bover")
+    const overByteGot = collect(overByteDaemon)
+    await opened(overByteDaemon)
+    overByte.send("post")
+    await vi.waitFor(() => expect(overByteGot.length).toBe(1))
+    expect(overByteGot).toEqual(["post"])
+    overByteDaemon.close()
+    overByte.close()
+    for (const ws of fillBytes) ws.close()
+    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
+    await vi.waitFor(() => expect(server.stats.active).toBe(0))
+
+    // Exact global frame cap: 32 parked sockets * 2 tiny frames = 64 fit,
+    // the 65th is dropped and its socket stays parked.
+    const fillFrames: WebSocket[] = []
+    for (let i = 0; i < 32; i++) {
+      const ws = dial(url, "client", `tok-churn-ffill-${i}`)
+      fillFrames.push(ws)
+      sockets.push(ws)
+      await opened(ws)
+      ws.send("a")
+      ws.send("b")
+    }
+    await delay(80)
+    const over = dial(url, "client", "tok-churn-fover")
+    sockets.push(over)
+    await opened(over)
+    over.send("x")
+    await delay(30)
+    expect(over.readyState).toBe(WebSocket.OPEN)
+
+    const lastDaemon = dial(url, "daemon", "tok-churn-ffill-31")
+    const lastGot = collect(lastDaemon)
+    await opened(lastDaemon)
+    await vi.waitFor(() => expect(lastGot.length).toBe(2))
+    expect(lastGot).toEqual(["a", "b"])
+    lastDaemon.close()
+
+    const overDaemon = dial(url, "daemon", "tok-churn-fover")
+    const overGot = collect(overDaemon)
+    await opened(overDaemon)
+    over.send("post")
+    await vi.waitFor(() => expect(overGot.length).toBe(1))
+    expect(overGot).toEqual(["post"])
+    overDaemon.close()
+    for (const ws of fillFrames) ws.close()
+    over.close()
   })
 })
 
