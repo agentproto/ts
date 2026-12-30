@@ -398,7 +398,7 @@ export function createSeatHost(deps: SeatHostDeps): SeatHost {
             sessionId = state.sessionId
             baselineLines = readLines(sessionId).length
             try {
-              await registry.enqueuePrompt(sessionId, prompt, { queue: true, steer: false })
+              await registry.enqueuePrompt(sessionId, prompt, { queue: true, steer: false, source: "daemon:conversation" })
             } catch (err) {
               return { ok: false, class: "spawn", message: `could not send the next turn: ${clip(err instanceof Error ? err.message : String(err))}` }
             }

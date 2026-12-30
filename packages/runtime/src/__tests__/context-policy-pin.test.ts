@@ -5,6 +5,7 @@
  * not a statement of what the behaviour should be.
  */
 
+import { runWithProof } from "../operator-proof/context.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -58,6 +59,9 @@ function harness(used: number, size: number, usedAfterCompact = 1_000): Harness 
 }
 
 const isCompact = (p: string): boolean => p.startsWith("/compact")
+
+/** The operator, on a proven request. Without one a prompt is of unknown origin. */
+const asOperator = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
 
 describe("context behaviour pinned before the rework (Orchestrator profile)", () => {
   let tmp: string
@@ -113,7 +117,7 @@ describe("context behaviour pinned before the rework (Orchestrator profile)", ()
     await expect(reg.sendPrompt(id, "/compact", { source: "unknown" })).rejects.toThrow(/requires the operator/)
     const linked = { id: "m", to: id, from: { relation: "human" as const, via: "telegram" as const }, text: "/compact", verbatim: true as const }
     await expect(reg.sendPrompt(id, "/compact", { promptEnvelope: linked as never })).rejects.toThrow(/requires the operator/)
-    await reg.sendPrompt(id, "/compact")
+    await asOperator(() => reg.sendPrompt(id, "/compact"))
     expect(h.prompts.some(isCompact)).toBe(true)
   })
 

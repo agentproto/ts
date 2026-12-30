@@ -323,7 +323,7 @@ import {
 } from "../messaging/session-message.js"
 import { assertDecisionAllows, type Decision } from "../permissions/permissions.js"
 import { forgetSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
-import * as promptSender from "../messaging/prompt-sender.js"; import { initialPromptSource, UNKNOWN_ORIGIN_SOURCE } from "../messaging/turn-origin.js"
+import * as promptSender from "../messaging/prompt-sender.js"; import { initialPromptSource, sourcedPrompt } from "../messaging/turn-origin.js"
 import { INTERRUPT_CALLER_LABELS, killChildIfSpawned } from "./process-signals.js"
 import * as queueBatch from "./queue-batch.js"
 import { createQueueBatchDelivery, type BatchRuntime } from "./queue-batch-delivery.js"
@@ -4981,11 +4981,11 @@ export function createSessionsRegistry(opts?: {
 
   /** Synchronous admission check for a compaction prompt: a session whose
    *  policy sets `compactRequiresOperator` takes it only from the operator
-   *  (a source-less prompt): never a session, an unproven caller, a paired device or a link. */
+   *  (a source-less prompt) and the runtime: every other sender is refused. */
   function assertCompactionAllowed(rt: SessionRuntime, message: unknown, source: string | undefined, caller: string): void {
     if (!rt.desc.contextContinuity?.compactRequiresOperator) return
     if (!isCompactPrompt(message)) return
-    if (source === undefined || !(source.startsWith("agent:") || [UNKNOWN_ORIGIN_SOURCE, "paired", "telegram"].includes(source))) return
+    if (source === undefined || source === "user" || source === "http:chat" || source === HANDOFF_PROMPT_SOURCE || source.startsWith("runtime:")) return
     throw new Error(
       `${caller}: session "${rt.desc.id}" requires the operator's agreement to compact its context — a compaction prompt from ${source} is refused`,
     )
@@ -6129,7 +6129,7 @@ export function createSessionsRegistry(opts?: {
     // it must run before `busy` is taken — a throw inside the turn would mark
     // the session errored. No checkpoint, no compaction.
     if (compactionTurn) {
-      assertCompactionAllowed(rt, message, turnOpts?.promptSource ?? turnOpts?.promptEnvelope?.from.via, "runAgentTurn")
+      assertCompactionAllowed(rt, message, turnOpts?.promptEnvelope?.from.via ?? turnOpts?.promptSource, "runAgentTurn")
       // A handoff turn is opt-in (`compactHandoffTurn`), and the rescue never
       // asks: default `/compact` writes the checkpoint from the transcript
       // alone, with no billed model turn before the harness compacts in place.
@@ -8682,9 +8682,9 @@ export function createSessionsRegistry(opts?: {
       schedulePersist()
       return desc
     },
-    async sendPrompt(id, message, opts) {
+    async sendPrompt(id, message, opts) { opts = sourcedPrompt(opts)
       const rtPre = sessions.get(id) ?? restoreHistory(id)
-      if (rtPre) assertCompactionAllowed(rtPre, message, opts?.source ?? opts?.promptEnvelope?.from.via, "sendPrompt")
+      if (rtPre) assertCompactionAllowed(rtPre, message, opts?.promptEnvelope?.from.via ?? opts?.source, "sendPrompt")
       const internal = opts?.source === HANDOFF_PROMPT_SOURCE || opts?.source === "runtime:auto-compact"
       const park = (rt: SessionRuntime) => {
         const done = blockingPrompts.park(rt.desc, message, opts)
@@ -8726,7 +8726,7 @@ export function createSessionsRegistry(opts?: {
         ...(opts?.system ? { system: opts.system } : {}), ...promptSender.promptEnvelopeField(opts?.promptEnvelope),
       })
     },
-    async enqueuePrompt(id, message, opts) {
+    async enqueuePrompt(id, message, opts) { opts = sourcedPrompt(opts)
       const deliveredNow = (): EnqueuePromptResult => ({
         queued: false,
         delivery: "delivered",
@@ -8768,7 +8768,7 @@ export function createSessionsRegistry(opts?: {
       if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
         return duplicateResult()
       }
-      assertCompactionAllowed(rtPre, message, opts?.source ?? opts?.promptEnvelope?.from.via, "enqueuePrompt")
+      assertCompactionAllowed(rtPre, message, opts?.promptEnvelope?.from.via ?? opts?.source, "enqueuePrompt")
       // Compaction takes precedence even over an explicit interrupt.
       const interrupted = opts?.interrupt === true && rtPre.busy && !holdsPrompts(rtPre)
       if (interrupted) {

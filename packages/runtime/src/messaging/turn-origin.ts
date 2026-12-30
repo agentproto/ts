@@ -171,8 +171,21 @@ export function humanOrUnknownFrom(origin: TurnOrigin | undefined = requestTurnO
   return { relation: "human", ...(origin.via === "operator" ? {} : { via: origin.via }) }
 }
 
-/** `promptSource` of a spawn's opening prompt: the parent, else the request's own origin. */
+/**
+ * The admission rule of the registry: a prompt that names no sender is left
+ * without one only on a proven human request. A typed message or a sender
+ * envelope already says who it is from.
+ */
+export function sourcedPrompt<T extends { source?: string; envelope?: unknown; promptEnvelope?: unknown }>(opts: T | undefined): T | undefined {
+  if (opts?.source || opts?.envelope || opts?.promptEnvelope) return opts
+  const origin = requestTurnOrigin()
+  if (origin?.kind === "human") return opts
+  return { ...(opts as T), source: turnSourceOf(origin) ?? UNKNOWN_ORIGIN_SOURCE }
+}
+
+/** `promptSource` of a spawn's opening prompt: the parent, else the request's own origin, unknown without one. */
 export function initialPromptSource(parentSessionId: string | undefined): { promptSource?: string } {
-  const source = parentSessionId ? `agent:${parentSessionId}` : turnSourceOf(requestTurnOrigin())
+  if (parentSessionId) return { promptSource: `agent:${parentSessionId}` }
+  const source = sourcedPrompt<{ source?: string }>(undefined)?.source
   return source ? { promptSource: source } : {}
 }

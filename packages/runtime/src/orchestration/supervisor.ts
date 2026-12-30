@@ -1229,7 +1229,7 @@ export function createCompletionPolicySupervisor(opts: {
         })
 
         try {
-          await registry.sendPrompt(judgeId, fullPrompt)
+          await registry.sendPrompt(judgeId, fullPrompt, { source: "daemon:judge" })
         } catch (err) {
           return { passed: false, exitCode: 1, reason: `judge prompt failed: ${err instanceof Error ? err.message : String(err)}` }
         }

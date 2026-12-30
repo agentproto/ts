@@ -9,6 +9,7 @@
  * the cut reaches it.
  */
 
+import { runWithProof } from "../operator-proof/context.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -133,6 +134,9 @@ const policy = (over: Partial<ResolvedContextContinuityPolicy>): ResolvedContext
   ...over,
 })
 
+/** The operator, on a proven request. Without one a prompt is of unknown origin. */
+const asOperator = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
+
 describe("context-losing paths checkpoint first", () => {
   let tmp: string
   let reg: SessionsRegistry
@@ -251,7 +255,7 @@ describe("context-losing paths checkpoint first", () => {
     it("takes /compact from the operator, with a checkpoint first", async () => {
       const { id, harness } = spawn(40, { mode: "manual", compactRequiresOperator: true })
       await reg.sendPrompt(id, "Let's decide which database we use")
-      await reg.sendPrompt(id, "/compact") // source-less: HTTP / CLI / UI
+      await asOperator(() => reg.sendPrompt(id, "/compact")) // source-less: a proven request
       expect(harness.checkpointsAtCompact).toHaveLength(1)
     })
 
@@ -315,7 +319,7 @@ describe("context-losing paths checkpoint first", () => {
       expect(JSON.stringify(viaSession.content)).toContain("operator's agreement")
       expect(harness.prompts.some(p => p.startsWith("/compact"))).toBe(false)
 
-      const viaOperator = await call(undefined)
+      const viaOperator = await asOperator(() => call(undefined))
       expect(viaOperator.isError).toBeFalsy()
       expect(harness.checkpointsAtCompact).toHaveLength(1)
     })

@@ -2286,7 +2286,7 @@ async function spawnAgentSessionOnce(
     if (ctx.input.wait && ctx.effectivePrompt) {
       try {
         await registry.sendPrompt(desc.id, ctx.effectivePrompt, {
-          ...(initialSystemPrompt ? { system: initialSystemPrompt } : {}),
+          ...(desc.parentSessionId ? { source: `agent:${desc.parentSessionId}` } : {}), ...(initialSystemPrompt ? { system: initialSystemPrompt } : {}),
         })
       } catch (err) {
         // The row was adopted by `registry.spawnAgent` above. A failed first

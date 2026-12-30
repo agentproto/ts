@@ -1182,10 +1182,12 @@ describe("createDaemonReviewerHost — verdict recovery (missing/invalid verdict
       undefined,
       { recovery: RECOVERY },
     )
+    const enqueue = vi.spyOn(withModel.registry, "enqueuePrompt")
     const { done, verdictPath } = run(withModel.host, { timeoutMs: 120_000 })
     const res = await done
     expect(res.recovery).toMatchObject({ outcome: "followup" })
     expect(JSON.parse(await readFile(verdictPath, "utf8"))).toMatchObject({ decision: "approve" })
+    expect(enqueue.mock.calls.map(c => c[2])).toEqual([{ source: "daemon:review" }])
     withModel.registry.shutdown()
   })
 

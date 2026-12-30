@@ -21,6 +21,7 @@
  * and drains, in order, after the next turn that ends on its own.
  */
 
+import { operatorCalls } from "../../__tests__/helpers/operator-calls.js"
 import { describe, it, expect, vi } from "vitest"
 
 import {
@@ -90,7 +91,7 @@ async function settle(): Promise<void> {
 }
 
 function spawn() {
-  const reg = createSessionsRegistry({ persist: false })
+  const reg = operatorCalls(createSessionsRegistry({ persist: false }))
   const fake = multiTurnAgentSession()
   const desc = reg.spawnAgent({
     workspaceSlug: "default",

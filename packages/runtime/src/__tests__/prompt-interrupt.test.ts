@@ -13,6 +13,7 @@
  * resolving means the turn is already over.
  */
 
+import { operatorCalls } from "./helpers/operator-calls.js"
 import { describe, it, expect, vi } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -162,7 +163,7 @@ function asOperator(client: Client): Client {
 
 describe("enqueuePrompt({interrupt: true}) — registry", () => {
   it("cancels the in-flight turn, awaits it settling, then delivers the new prompt on the same live session", async () => {
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const { agent, events } = interruptibleAgentSession()
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
@@ -196,7 +197,7 @@ describe("enqueuePrompt({interrupt: true}) — registry", () => {
   })
 
   it("is a no-op on an idle session — behaves exactly like a normal prompt, no spurious cancel", async () => {
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const agent = instantAgentSession()
     const cancelSpy = vi.spyOn(agent, "cancel")
     const desc = reg.spawnAgent({
@@ -213,7 +214,7 @@ describe("enqueuePrompt({interrupt: true}) — registry", () => {
   })
 
   it("interrupt: false on a mid-turn session still throws the mid-turn error, byte-identical to today", async () => {
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const { agent } = interruptibleAgentSession()
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
@@ -238,7 +239,7 @@ describe("enqueuePrompt({interrupt: true}) — registry", () => {
   })
 
   it("interrupt omitted on a mid-turn session still throws the mid-turn error (default false)", async () => {
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const { agent } = interruptibleAgentSession()
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
@@ -257,7 +258,7 @@ describe("enqueuePrompt({interrupt: true}) — registry", () => {
   })
 
   it("an adapter that cannot cancel surfaces a clear error instead of hanging or silently rejecting as mid-turn", async () => {
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const agent = uncancelableAgentSession()
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
@@ -286,7 +287,7 @@ describe("enqueuePrompt({interrupt: true}) — registry", () => {
   it("rejects with a clear timeout error when a cancelled turn never actually settles", async () => {
     vi.useFakeTimers()
     try {
-      const reg = createSessionsRegistry({ persist: false })
+      const reg = operatorCalls(createSessionsRegistry({ persist: false }))
       const agent = neverSettlingAgentSession()
       const desc = reg.spawnAgent({
         workspaceSlug: "default",
@@ -318,7 +319,7 @@ describe("enqueuePrompt({interrupt: true}) — registry", () => {
   it("does not spuriously time out when a genuinely wedged mid-tool-call turn takes tens of seconds to settle", async () => {
     vi.useFakeTimers()
     try {
-      const reg = createSessionsRegistry({ persist: false })
+      const reg = operatorCalls(createSessionsRegistry({ persist: false }))
       // Longer than the OLD 30s bound this regression-tests against,
       // but comfortably inside INTERRUPT_SETTLE_TIMEOUT_MS.
       const settleDelayMs = 45_000
@@ -357,7 +358,7 @@ describe("sendPrompt({interrupt: true}) — the BLOCKING arm", () => {
   // had explicitly asked not to get. Both arms must now behave identically.
 
   it("cancels the in-flight turn, awaits it settling, then delivers the new prompt on the same session", async () => {
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const { agent, events } = interruptibleAgentSession()
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
@@ -388,7 +389,7 @@ describe("sendPrompt({interrupt: true}) — the BLOCKING arm", () => {
   })
 
   it("is a no-op on an idle session — no spurious cancel", async () => {
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const agent = instantAgentSession()
     const cancelSpy = vi.spyOn(agent, "cancel")
     const desc = reg.spawnAgent({
@@ -405,7 +406,7 @@ describe("sendPrompt({interrupt: true}) — the BLOCKING arm", () => {
   })
 
   it("interrupt omitted on a mid-turn session still throws the mid-turn error (default false)", async () => {
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const { agent } = interruptibleAgentSession()
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
@@ -426,7 +427,7 @@ describe("sendPrompt({interrupt: true}) — the BLOCKING arm", () => {
   it("names sendPrompt (not enqueuePrompt) when an adapter cannot cancel", async () => {
     // The interrupt helper is shared by both arms; a message naming the wrong
     // entry point would misdirect whoever is debugging it.
-    const reg = createSessionsRegistry({ persist: false })
+    const reg = operatorCalls(createSessionsRegistry({ persist: false }))
     const desc = reg.spawnAgent({
       workspaceSlug: "default",
       cwd: "/tmp",
@@ -446,7 +447,7 @@ describe("sendPrompt({interrupt: true}) — the BLOCKING arm", () => {
 
 describe("agent_prompt (MCP): interrupt", () => {
   it("redirects a mid-turn session to the new prompt instead of rejecting it", async () => {
-    const registry = createSessionsRegistry({ persist: false })
+    const registry = operatorCalls(createSessionsRegistry({ persist: false }))
     const { agent, events } = interruptibleAgentSession()
     const desc = registry.spawnAgent({
       workspaceSlug: "default",

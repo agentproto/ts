@@ -10,6 +10,7 @@
  *   - skip (no binding, routing-only mode).
  */
 
+import { PERSON_INBOUND_PROVIDERS } from "./inbound-adapters.js"
 import type { TransmitterBindingStore } from "./transmitter-bindings.js"
 import { SessionRetiredError } from "../sessions/contract.js"
 
@@ -33,6 +34,12 @@ export interface InboundMessage {
   messages?: unknown[]
 }
 
+/** `source` of a routed inbound message: the channel's name when a person writes through it. Never the routing key. */
+const inboundSource = (surface: string | undefined): string => {
+  if (!surface) return "inbound"
+  return (PERSON_INBOUND_PROVIDERS as readonly string[]).includes(surface) ? surface : `inbound:${surface}`
+}
+
 /** Deliver `text` as a new user turn on a live session. Same shape as
  *  `SessionsRegistry.enqueuePrompt` (sessions.ts) — the daemon wires that
  *  method in directly. */
@@ -42,7 +49,7 @@ export interface InboundMessage {
 export type InboundEnqueuePrompt = (
   sessionId: string,
   text: string,
-  opts?: { interrupt?: boolean; queue?: boolean },
+  opts?: { interrupt?: boolean; queue?: boolean; source?: string },
 ) => Promise<unknown> | void
 
 /** Whether `sessionId` is currently live enough to route into without a
@@ -129,7 +136,7 @@ export async function routeInboundMessage(
     // Queue when the session is mid-turn instead of rejecting — an
     // inbound message must never be dropped just because the bound
     // session is still working on its previous turn.
-    await deps.enqueuePrompt(sessionId, attributeInboundText(msg), { queue: true })
+    await deps.enqueuePrompt(sessionId, attributeInboundText(msg), { queue: true, source: inboundSource(msg.surface) })
     deps.bindings.upsert({
       alias: binding.alias,
       source: binding.source,
