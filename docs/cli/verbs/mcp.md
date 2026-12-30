@@ -79,22 +79,41 @@ when it has it on record, in `mcp-launch-approvals.json` in the agentproto home:
   recorded;
 - anything else, including an import from a paired device, from a workflow step
   or from an app's page, a server added with `agentproto mcp add` or one whose
-  command, args, cwd or env changed, asks the owner once, on an approval card.
+  command, args, cwd or env changed, asks the owner once, on an approval card (some starts are
+  only the owner's to ask: see below).
 
-The card is read on the approval page: a chat card offers only a link to it. It
-shows the whole start: the server, the command and its args, the cwd and the
+On Telegram the card is only a link to the approval page, never an Approve
+button. The link needs `approvals.uiBaseUrl`: without it the Telegram notice has
+no button, says the request cannot be decided from Telegram and names that
+setting, and the owner answers on another channel, such as the approval card of
+an MCP client that shows one. The card shows the whole start: the server, the
+command and its args, the cwd and the
 environment as `NAME=value`. The value of a variable named like a secret, or looking
 like one, shows as `(hidden)`, and the card says so. A line longer than 480 characters, or more
 than 1500 in all, is refused: import that server from your own terminal.
 
-Only you add or change a server whose environment changes what runs (`PATH`,
-`LD_*`, `DYLD_*`, `NODE_OPTIONS`, `npm_config_*`, `PIP_*`, `UV_*`, `PYTHONPATH`,
-`JAVA_TOOL_OPTIONS`, `GIT_SSH*`, `HOME`, `XDG_CONFIG_HOME` and the others of
-`LOADER_ENV_NAMES`, in any case), one that holds a value looking like a secret
-under an ordinary name, or one whose command line reads a hidden value back:
-nobody else is offered a card for it. Once on record, sessions may use it: a
-server you recorded and a session starts is the intended case. The files such a
-variable names are not bound, so a later change to them does not ask.
+Nobody, you included, is offered a card that would hide the value of a variable
+whose environment changes what runs (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`,
+`npm_config_*`, `PIP_*`, `UV_*`, `PYTHONPATH`, `JAVA_TOOL_OPTIONS`, `GIT_SSH*`,
+`HOME`, `XDG_CONFIG_HOME` and the others of `LOADER_ENV_NAMES`, in any case).
+Only your own start is offered a card that shows such a variable, that hides a
+secret-looking value under an ordinary name, or whose command line reads a
+hidden value back (the card names that variable; the spellings it recognises are
+a help, not a guarantee). Anyone else is refused. Your card shows a hidden
+value by its name only, so read the name. Once on record, sessions may use the
+server: one you recorded and a session starts is the intended case. The files
+such a variable names are not bound, so a later change to them does not ask.
+
+After you update, an existing server whose environment sets a variable that
+changes what runs (`PATH` and `HOME` are the likely ones) is not taken on its
+own: the daemon log names it, and sessions are refused until you import it again,
+or start it yourself and say yes. The same holds for one added later with
+`agentproto mcp add`: your own first start asks, a session's does not.
+
+Known limit: a server written with `agentproto mcp add` whose environment is too
+long for the card, or whose loader variable has a hidden value, cannot be
+accepted today: shorten it.
+
 `mcp_discovered_list` names the variables of each server and flags those that
 change what runs (`loaderEnv`), and the answer of an import does the same: check
 them before you import a server someone else wrote. The card is the only way to

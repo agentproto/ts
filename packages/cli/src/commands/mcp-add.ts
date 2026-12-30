@@ -385,7 +385,7 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   deps.print(`Saved to ${deps.file} (id ${id}). No .mcp.json written, workspaces.json untouched.`)
   const stored = [...Object.values(saved.secretRefs?.env ?? {}), ...Object.values(saved.secretRefs?.headers ?? {})]
   for (const ref of stored) deps.print(`  secret stored in the OS keychain: ${ref}`)
-  if (saved.snapshot.type === "stdio") deps.print("The daemon asks the owner once before it first starts this command.")
+  if (saved.snapshot.type === "stdio") deps.print("The daemon asks the owner once before it first starts this command (if its environment changes what runs, only the owner's own start asks).")
   return { entry: saved, tools: probe.tools }
 }
 

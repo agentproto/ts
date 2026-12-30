@@ -17,12 +17,14 @@
  *     file argument: a changed file is asked again.
  *
  * The card shows the whole start: command, args, cwd and environment, a secret
- * value marked hidden; a start too long to show whole is refused. It is read on
- * the approval page. Only the operator adds or changes a server whose
- * environment changes what runs ({@link isLoaderEnv}), or holds under an
- * ordinary name a value that looks like a secret: nobody else is offered a card
- * for it. Once on record it is started for anyone, like any other; the files
- * such a variable names are not bound, so a later change to them asks nothing.
+ * value marked hidden; a start too long to show whole is refused. A message
+ * channel only links to the approval page. Nobody is offered a card that would
+ * hide the value of a variable that changes what runs ({@link isLoaderEnv}).
+ * Only the operator is offered one that shows such a variable, that hides a
+ * secret-looking value under an ordinary name, or whose command line reads a
+ * hidden value back (the card names it). Once on record a server is started for
+ * anyone, like any other; the files such a variable names are not bound, so a
+ * later change to them asks nothing.
  *
  * An http/sse server the daemon opens that points at the daemon itself (from an
  * import or from a config file; a session's own mount apart) is reached only for
@@ -107,15 +109,41 @@ const word = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : v
 /** Hidden whole on a card: a value named like a secret, or looking like one. */
 const isHidden = (name: string, value: string): boolean => isSensitiveKey(name) || maskSecrets(value) !== value
 
-/** Why the card could not show what this environment does, or undefined. */
-function unshowableEnv(c: McpConnectionConfig): string | undefined {
+/**
+ * The hidden variables the command line reads back. A help, not a guarantee: a
+ * command can read a variable in more ways than these spellings.
+ */
+function readHidden(c: McpConnectionConfig): string[] {
   const line = [c.command ?? "", ...(c.args ?? [])].join(" ")
+  return Object.entries(c.env ?? {}).filter(([name, value]) => {
+    if (!isHidden(name, value)) return false
+    const env = "(?:[Ee][Nn][Vv]|environ)"
+    const spelled = [
+      "\\$\\{?", // $X, ${X}
+      "%", // %X%
+      "\\$\\{?[Ee][Nn][Vv]:", // $env:X
+      "\\bprintenv\\s+",
+      `${env}\\??\\.`, // env.X, env?.X
+      `${env}(?:\\??\\.get)?(?:\\?\\.)?\\s*[\\[(]\\s*["'\`]`, // env["X"], environ.get( 'X' )
+    ]
+    return new RegExp(`(?:${spelled.join("|")})${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`).test(line)
+  }).map(([name]) => name)
+}
+
+/**
+ * Why no card is offered for this environment, or undefined. A loader variable
+ * whose value the card would hide refuses everyone. Only the operator is offered
+ * a card for a loader variable it shows, for a secret-looking value under an
+ * ordinary name, or for a command line that reads a hidden value back.
+ */
+function unshowableEnv(c: McpConnectionConfig, operator: boolean): string | undefined {
+  const read = operator ? [] : readHidden(c)
   for (const [name, value] of Object.entries(c.env ?? {})) {
-    if (isLoaderEnv(name)) return `its environment sets ${name}, which changes what runs`
-    if (!isSensitiveKey(name) && maskSecrets(value) !== value) return `the value of ${name} looks like a secret, so an approval card cannot show it`
-    // A command line that reads a hidden value back cannot be shown whole.
-    const read = new RegExp(`(\\$\\{?|%|env(\\.|\\[["']|\\(["'])|environ(\\.get)?[\\[(]["'])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`)
-    if (isSensitiveKey(name) && read.test(line)) return `its command line reads ${name}, whose value is hidden on an approval card`
+    const hidden = isHidden(name, value)
+    if (isLoaderEnv(name) && (hidden || !operator)) return `its environment sets ${name}, which changes what runs${hidden ? ", and an approval card cannot show its value" : ""}`
+    if (operator) continue
+    if (hidden && !isSensitiveKey(name)) return `the value of ${name} looks like a secret, so an approval card cannot show it`
+    if (read.includes(name)) return `its command line reads ${name}, whose value is hidden on an approval card`
   }
   return undefined
 }
@@ -133,11 +161,18 @@ function runsUnbound(c: McpConnectionConfig, files: readonly LaunchFile[]): bool
 /** What the card shows: the whole start, or nothing is asked. */
 function cardOf(config: McpConnectionConfig, label: string, files: readonly LaunchFile[]): Record<string, string> {
   const env = Object.entries(config.env ?? {}).sort(([a], [b]) => a.localeCompare(b))
+  const read = readHidden(config)
+  const others = env.some(([name, value]) => isHidden(name, value) && !read.includes(name))
+  const hiddenValues = [
+    ...read.map(name => `${visible(name)} is hidden, and the command reads it.`),
+    ...(others ? [`${read.length ? "Other values" : "A value"} marked (hidden) is not shown here.`] : []),
+  ].join(" ")
   const card = {
     server: visible(label),
     command: [config.command ?? "", ...(config.args ?? [])].map(word).join(" "),
     ...(config.cwd !== undefined ? { folder: word(config.cwd) } : {}),
     ...(env.length ? { environment: env.map(([name, value]) => `${word(name)}=${isHidden(name, value) ? "(hidden)" : word(value)}`).join(" ") } : {}),
+    ...(hiddenValues ? { hiddenValues } : {}),
   }
   const lines = Object.values(card)
   if (lines.some(t => t.length > CARD_LINE_CHARS) || lines.join("").length > CARD_TOTAL_CHARS) {
@@ -145,7 +180,6 @@ function cardOf(config: McpConnectionConfig, label: string, files: readonly Laun
   }
   return {
     ...card,
-    ...(env.some(([name, value]) => isHidden(name, value)) ? { hiddenValues: "A value marked (hidden) is not shown here." } : {}),
     ...(runsUnbound(config, files) ? { laterChanges: "Later changes of the files this program runs or loads will not be asked again." } : {}),
   }
 }
@@ -321,8 +355,8 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
 
   function ask(config: McpConnectionConfig, label: string): Promise<void> {
     // Checked for each caller, so that joining a card already open grants nothing.
-    const why = startsAsOperator() ? undefined : unshowableEnv(config)
-    if (why !== undefined) return Promise.reject(new Error(`${label}: ${why}, so only the operator adds or changes such a server; nothing was run.`))
+    const why = unshowableEnv(config, startsAsOperator())
+    if (why !== undefined) return Promise.reject(new Error(`${label}: ${why}; nothing was run.`))
     const digest = digestOf(config)
     let pending = asking.get(digest)
     if (!pending) {

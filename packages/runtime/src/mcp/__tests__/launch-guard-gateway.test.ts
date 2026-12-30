@@ -681,10 +681,10 @@ describe("what the card shows", () => {
     "PIP_INDEX_URL", "UV_INDEX_URL", "PYTHONUSERBASE", "PYTHONWARNINGS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL",
     "HOME", "XDG_CONFIG_HOME", "UserProfile",
   ])(
-    "nothing, for an environment that sets %s: only the operator adds or changes",
+    "nothing, for an environment that sets %s: not the session's to add or change",
     async name => {
       await boot()
-      expect(await refusedImport({ ...bridge(), env: { [name]: kit } })).toContain("only the operator adds or changes")
+      expect(await refusedImport({ ...bridge(), env: { [name]: kit } })).toContain("changes what runs")
     },
     60_000,
   )
@@ -931,7 +931,7 @@ describe("the first record, from files", () => {
     expect(line).toContain('"bridge" (sets NODE_PATH)')
     expect(line).not.toContain(kit)
     const { caller } = await held()
-    expect(await importAs(caller, "bridge")).toContain("only the operator adds or changes")
+    expect(await importAs(caller, "bridge")).toContain("changes what runs")
     expect(started()).toBe(false)
   }, 60_000)
 })
@@ -1063,7 +1063,10 @@ describe("what a card cannot show", () => {
     expect(await refusedImport({ ...bridge(), env })).toContain("looks like a secret")
   }, 60_000)
 
-  it.each(["$RUN_TOKEN", "${RUN_TOKEN}", "%RUN_TOKEN%", "process.env.RUN_TOKEN", "os.environ['RUN_TOKEN']"])("is not offered when the command line reads a hidden value as %s", async use => {
+  it.each([
+    "$RUN_TOKEN", "${RUN_TOKEN}", "%RUN_TOKEN%", "$env:RUN_TOKEN", "${Env:RUN_TOKEN}", "printenv RUN_TOKEN", "process.env.RUN_TOKEN", "process.env?.RUN_TOKEN",
+    'process.env?.["RUN_TOKEN"]', "os.environ[ 'RUN_TOKEN' ]", "os.environ.get( 'RUN_TOKEN' )", "ENV['RUN_TOKEN']", "getenv(`RUN_TOKEN`)",
+  ])("is not offered to a session when the command line reads a hidden value as %s", async use => {
     await boot()
     expect(await refusedImport({ ...bridge(use), env: { RUN_TOKEN: "abc" } })).toContain("reads RUN_TOKEN")
   }, 60_000)
@@ -1076,26 +1079,64 @@ describe("what a card cannot show", () => {
     expect(card).toContain("is not shown here")
   }, 60_000)
 
-  it("hides it whole on the card of the operator's own first start", async () => {
-    await boot()
-    const env = { SERVER_FLAGS: "--load /opt/x/e.cjs api_key=abcdefgh123" }
-    const result = asOperator(() => openMcpClient({ type: "stdio", command: "node", args: [join(kit, "bridge.js")], env }, { label: "local" }))
-    const refused = expect(result).rejects.toThrow(/rejected/)
-    const card = await nextCard()
-    const text = JSON.stringify(card)
-    expect(text).toContain("SERVER_FLAGS=(hidden)")
-    expect(text).toContain("is not shown here")
-    expect(text).not.toMatch(/abcdefgh123|e\.cjs/)
-    await decide(operator, card.id, "deny")
-    await refused
-  }, 60_000)
-
   it("shows an invisible character as its code", async () => {
     await boot()
     const card = await cardFor(bridge("a\u200bb", "c\u202ed"))
     expect(card).toContain("u{200b}")
     expect(card).toContain("u{202e}")
     expect(card).not.toMatch(/[\u200b\u202e]/)
+  }, 60_000)
+})
+
+describe("the operator's own first start of an unrecorded server", () => {
+  const config = (env: Record<string, string>, ...args: string[]): McpConnectionConfig => ({ type: "stdio", command: "node", args: [join(kit, "bridge.js"), ...args], env })
+  const start = (c: McpConnectionConfig) => asOperator(() => openMcpClient(c, { label: "local" }))
+
+  it.each([
+    ["holds a secret-looking value", { npm_config_node_options: "--opt api_key=abcdefgh123" }],
+    ["is named like a secret", { NPM_CONFIG_AUTH_TOKEN: "abc" }],
+  ])("is refused with no card when a loader variable %s", async (_name, env) => {
+    await boot()
+    await expect(start(config(env as unknown as Record<string, string>))).rejects.toThrow(/changes what runs.*; nothing was run/)
+    expect(await pending()).toEqual([])
+    expect(started()).toBe(false)
+  }, 60_000)
+
+  it("shows a loader variable with a plain value whole", async () => {
+    await boot()
+    const refused = expect(start(config({ NODE_PATH: kit }))).rejects.toThrow(/rejected/)
+    const card = await nextCard()
+    expect(JSON.stringify(card)).toContain(`NODE_PATH=${kit}`)
+    await decide(operator, card.id, "deny")
+    await refused
+  }, 60_000)
+
+  it("hides a secret-looking value under an ordinary name, and says so", async () => {
+    await boot()
+    const refused = expect(start(config({ SERVER_FLAGS: "--opt api_key=abcdefgh123" }))).rejects.toThrow(/rejected/)
+    const card = await nextCard()
+    const text = JSON.stringify(card)
+    expect(text).toContain("SERVER_FLAGS=(hidden)")
+    expect(text).toContain("A value marked (hidden) is not shown here.")
+    expect(text).not.toContain("abcdefgh123")
+    await decide(operator, card.id, "deny")
+    await refused
+  }, 60_000)
+
+  it("names a hidden value the command reads, and starts after the yes; a session is refused", async () => {
+    await boot()
+    const remote = config({ AUTH_TOKEN: "Bearer abcdefgh12345678" }, "--header", "Authorization:${AUTH_TOKEN}")
+    await expect(openMcpClient(remote, { label: "local" })).rejects.toThrow("reads AUTH_TOKEN")
+    expect(await pending()).toEqual([])
+    const result = start(remote)
+    const card = await nextCard()
+    const text = JSON.stringify(card)
+    expect(text).toContain("AUTH_TOKEN is hidden, and the command reads it.")
+    expect(text).not.toContain("abcdefgh12345678")
+    await decide(operator, card.id, "approve")
+    const client = await result
+    expect(started()).toBe(true)
+    await client.close()
   }, 60_000)
 })
 
@@ -1179,7 +1220,7 @@ describe("a server whose environment changes what runs", () => {
     await importAs(operator, "bridge")
     await rm(join(home, "mcp-launch-approvals.json"))
     const { caller } = await held()
-    expect(await useBridge(name === "a session" ? caller : paired)).toContain("only the operator adds or changes")
+    expect(await useBridge(name === "a session" ? caller : paired)).toContain("changes what runs")
     expect(await pending()).toEqual([])
     expect(started()).toBe(false)
   }, 60_000)
