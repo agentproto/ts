@@ -62,7 +62,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { AccessWithdrawnError, recheckBeforeRunning, seamRefusal, unnamedImportRefusal, type AppCallSeams } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
+import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { AccessWithdrawnError, recheckBeforeRunning, seamRefusal, unnamedImportRefusal, blankIdentityRefusal, type AppCallSeams } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
@@ -657,8 +657,8 @@ export async function performAppToolCall(
    *  never supplies the scope map itself. */
   linkClaims?: Readonly<Record<string, string>>,
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult>> {
-  const installed = appRegistry.getApp(input.appId)
-  const reserved = pageOnlyRefusal(installed, input.tool, deps.pageCall && linkClaims === undefined); if (reserved !== undefined) return errorResult(reserved)
+  const blank = blankIdentityRefusal(input.tool, deps); if (blank !== undefined) return errorResult(blank)
+  const installed = appRegistry.getApp(input.appId); const reserved = pageOnlyRefusal(installed, input.tool, deps.pageCall && linkClaims === undefined); if (reserved !== undefined) return errorResult(reserved)
   // AIP-53 availability guard: the UI bridge is the app acting for the user,
   // and its allowlisted tools may write (an `app_data_*` call, a bundled
   // TOOL.md driver with the data dir in its env), so the app's roots must be
@@ -715,7 +715,7 @@ export async function performExposedToolCall(
   input: { appId: string; id: string; args?: Record<string, unknown> },
   deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller" | keyof AppCallSeams>, opts?: { yesGiven?: boolean },
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult> | CallToolResult> {
-  const out = await dispatchExposedEntry(appRegistry, input, deps, opts?.yesGiven)
+  const blank = blankIdentityRefusal(input.id, deps); if (blank !== undefined) return errorResult(blank); const out = await dispatchExposedEntry(appRegistry, input, deps, opts?.yesGiven)
   if (!("imported" in out)) return out.result
   return asCallToolResult(out.imported) ?? textResult(out.imported)
 }
@@ -812,7 +812,7 @@ export async function performBuiltinPanelToolCall(
   if (tools === undefined) {
     return errorResult(`app_tool_call: app "${input.appId}" is not installed or has no UI.`)
   }
-  const linkScope: AppLinkScope | undefined = linkClaims ? { toolScope: {}, claims: linkClaims } : undefined
+  const blank = blankIdentityRefusal(input.tool, deps); if (blank !== undefined) return errorResult(blank); const linkScope: AppLinkScope | undefined = linkClaims ? { toolScope: {}, claims: linkClaims } : undefined
   return dispatchAllowlistedAppTool(tools, input, deps, undefined, linkScope, undefined, undefined, appRegistry)
 }
 

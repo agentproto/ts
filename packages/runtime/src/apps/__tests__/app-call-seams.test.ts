@@ -33,7 +33,7 @@ import { inProcessTools } from "../../tools/guarded-call/in-process-tools.js"
 import { registerExposedAppTools } from "../exposed-tools.js"
 import { initDataRoot } from "../data-markers.js"
 import { createAppRegistry, type AppRegistry } from "../registry.js"
-import { performAppToolCall, performBuiltinPanelToolCall, registerAppTools, type AppToolCallDeps } from "../tools.js"
+import { performAppToolCall, performBuiltinPanelToolCall, performExposedToolCall, registerAppTools, type AppToolCallDeps } from "../tools.js"
 import { createSessionsRegistry } from "../../sessions/sessions.js"
 import type { AppToolApprovals } from "../tool-approval.js"
 
@@ -47,6 +47,13 @@ vi.mock("../data-bindings.js", async load => {
   const real = await load<typeof import("../data-bindings.js")>()
   return { ...real, resolveToolBindings: async (...args: Parameters<typeof real.resolveToolBindings>) => { const out = await real.resolveToolBindings(...args); during.bindings(); return out } }
 })
+
+/** The names registered in the process, held here so each test starts with none. */
+const registeredNames = vi.hoisted(() => new Map<string, string>())
+vi.mock("../../tool-jobs/exposed-targets.js", () => ({
+  rememberExposedTarget: (name: string, target: string) => void registeredNames.set(name, target),
+  exposedTargetOf: (name: string) => registeredNames.get(name),
+}))
 
 const APP = "@example/notes"
 const FRONT = "@example/front"
@@ -114,6 +121,7 @@ beforeEach(async () => {
   process.env.AGENTPROTO_HOME = join(dir, "home")
   initDataRoot(join(dir, "home", "app-data"))
   log = []
+  registeredNames.clear()
   during.secrets = () => {}
   during.bindings = () => {}
   rules = { sealed: { state: "absent" }, unsealed: { state: "absent" } }
@@ -489,7 +497,28 @@ describe("an exposed tool listed in `ui.tools` by its MCP name", () => {
     })
   })
 
+  describe.each([["a bundled entry", "notes_send"], ["an imported entry", "notes_sign"]])("an update renamed %s while the server still serves %s", (_what, name) => {
+    beforeEach(() => {
+      const app = apps.getApp(APP)!
+      apps.upsertApp({ ...app, exposes: { ...app.exposes!, tools: app.exposes!.tools!.map(t => ({ ...t, mcpName: `${t.mcpName}_v2` })) } } as never)
+    })
+
+    it.each(SEAMS)("is refused with %s", async (_seam, seams) => {
+      const out = await call(name, { dispatchTool: dispatch, ...seams })
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(imported).not.toHaveBeenCalled()
+      expect(ran()).toBe(0)
+      expect(text(out)).toContain("refused")
+    })
+
+    it("still runs with no seam, as before", async () => {
+      await call(name, { dispatchTool: dispatch })
+      expect(ran() + imported.mock.calls.length).toBe(1)
+    })
+  })
+
   it("is refused although no server registered it", async () => {
+    registeredNames.clear()
     const never = vi.fn(async () => ({}))
     await call("notes_send", { dispatchTool: never, recheckBeforeRun: passes })
     expect(never).not.toHaveBeenCalled()
@@ -573,5 +602,80 @@ describe("`app_module_call` listed in `ui.tools`", () => {
     await role("produce", {})
     expect(imported).toHaveBeenCalledOnce()
     expect(startFromFile).toHaveBeenCalledOnce()
+  })
+})
+
+describe("a blank caller identity under a seam", () => {
+  const OTHER_ID = "owner-page:42"
+  const BLANKS = ["", "   ", "\n\t"]
+  /** Every way a blank one can come with a seam: alone, or beside a valid other identity. */
+  const cases = BLANKS.flatMap(blank => [
+    { recheckBeforeRun: passes, importedCallSubject: blank },
+    { importedCallSubject: blank },
+    { importedCallSubject: blank, unidentifiedCaller: OTHER_ID },
+    { recheckBeforeRun: passes, unidentifiedCaller: blank },
+    { recheckBeforeRun: passes, unidentifiedCaller: blank, importedCallSubject: OTHER_ID },
+    { unidentifiedCaller: blank, importedCallSubject: OTHER_ID },
+  ])
+  const send = vi.fn(async (..._a: unknown[]) => ({ content: [] }))
+  const daemon = vi.fn(async () => ({}))
+  const deps = (): AppToolCallDeps => ({ callImportedTool: send, dispatchTool: daemon, exposedToolsMode: "all", approvals: as(yes()), caller: { sessionId: "sess_a", optIn: ["notes_send"] } })
+  const nothingRan = (out: unknown): void => {
+    expect(text(out)).toContain("blank caller identity")
+    expect(send).not.toHaveBeenCalled()
+    expect(daemon).not.toHaveBeenCalled()
+    expect(ran()).toBe(0)
+  }
+  beforeEach(() => {
+    send.mockClear()
+    daemon.mockClear()
+  })
+
+  it.each([
+    ["a bundled tool", "send"],
+    ["a tool that asks nothing", "peek"],
+    ["a daemon tool", "demo_ping"],
+    ["an imported tool", IMPORTED],
+    ["an exposed imported entry", "imported:media/peek"],
+  ])("refuses %s before anything, whichever identity is blank", async (_what, tool) => {
+    for (const seams of cases) nothingRan(await call(tool, { ...deps(), ...seams }))
+  })
+
+  it.each(["send", SIGN, "imported:media/peek"])("refuses %s on the exposed route too", async id => {
+    for (const seams of cases) nothingRan(await performExposedToolCall(apps, { appId: APP, id, args: {} }, { ...deps(), ...seams }))
+  })
+
+  it("refuses a builtin panel's daemon tool too", async () => {
+    for (const seams of cases) nothingRan(await performBuiltinPanelToolCall(["demo_ping"], { appId: "panel", tool: "demo_ping" }, { ...deps(), ...seams }, undefined, apps))
+  })
+
+  it("with no seam, a blank `unidentifiedCaller` is read as before", async () => {
+    await call(IMPORTED, { ...deps(), unidentifiedCaller: "" })
+    await call("peek", { ...deps(), unidentifiedCaller: "  " })
+    expect(send).toHaveBeenCalledOnce()
+    expect(ran()).toBe(1)
+  })
+})
+
+describe("`created_tool_call` listed in `ui.tools`", () => {
+  beforeEach(() => {
+    apps.upsertApp({ ...apps.getApp(APP)!, ui: { path: join(dir, "ui.html"), tools: ["created_tool_call"] } } as never)
+  })
+
+  it.each([
+    ["recheckBeforeRun", { recheckBeforeRun: passes }],
+    ["importedCallSubject", { importedCallSubject: "owner-page:42" }],
+    ["both", { recheckBeforeRun: passes, importedCallSubject: "owner-page:42" }],
+  ] as const)("is refused before dispatch with %s", async (_seam, seams) => {
+    const dispatch = vi.fn(async () => ({}))
+    const out = await call("created_tool_call", { dispatchTool: dispatch, ...seams })
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(text(out)).toContain("refused")
+  })
+
+  it("is dispatched as before with no seam", async () => {
+    const dispatch = vi.fn(async () => ({}))
+    await call("created_tool_call", { dispatchTool: dispatch })
+    expect(dispatch).toHaveBeenCalledOnce()
   })
 })

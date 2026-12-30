@@ -11,6 +11,7 @@
  */
 
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
+import { exposedTargetOf } from "../tool-jobs/exposed-targets.js"
 import { exposedToolNamesOf } from "../tools/exposed-tools-policy.js"
 import { LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"
 import type { AppRegistry } from "./registry.js"
@@ -45,21 +46,23 @@ export class AccessWithdrawnError extends Error {
 }
 
 /**
- * Why a call that carries a seam must not be handed to the daemon tool `tool`, or undefined. Three kinds of name reach an
+ * Why a call that carries a seam must not be handed to the daemon tool `tool`, or undefined. Four kinds of name reach an
  * import or an app tool again without the seams: the host tools that call an import by name, `app_module_call` (it runs a
- * module's tool itself; refused whatever the role, its arguments are not read), and the MCP name (`<prefix>_<name>`) an
- * installed app's `exposes.tools` entry is served under. The names come from the installed apps, not from what a server
- * has registered; without them nothing is handed over.
+ * module's tool itself; refused whatever the role, its arguments are not read), `created_tool_call` (it uses a yes itself,
+ * then runs the tool), and the MCP name (`<prefix>_<name>`) an installed app's `exposes.tools` entry is served under. The
+ * names come from the installed apps, without which nothing is handed over, and from every name registered in this
+ * process: a cached server can still serve one an app update has since renamed.
  */
 export function seamRefusal(tool: string, seams: AppCallSeams, apps: Pick<AppRegistry, "listApps"> | undefined): string | undefined {
   if (seams.recheckBeforeRun === undefined && seams.importedCallSubject === undefined) return undefined
   const refused = (why: string): string => `app_tool_call: tool "${tool}" ${why}; refused.`
   if (LINK_REFUSED_HOST_TOOLS.has(tool)) return refused("calls an import without this call's checks")
   if (tool === "app_module_call") return refused("runs a module's tool without this call's checks")
+  if (tool === "created_tool_call") return refused("uses a yes of its own and runs a tool without this call's checks")
   let exposed: boolean
   try {
     // A name a daemon tool already has is never served for an app: the daemon tool is what runs.
-    exposed = !(DAEMON_TOOL_NAMES as readonly string[]).includes(tool) && apps!.listApps().some(app => exposedToolNamesOf(app).includes(tool))
+    exposed = !(DAEMON_TOOL_NAMES as readonly string[]).includes(tool) && (exposedTargetOf(tool) !== undefined || apps!.listApps().some(app => exposedToolNamesOf(app).includes(tool)))
   } catch {
     return refused("cannot be told apart from an app's exposed tool")
   }
@@ -70,6 +73,17 @@ export function seamRefusal(tool: string, seams: AppCallSeams, apps: Pick<AppReg
 export function unnamedImportRefusal(tool: string, seams: AppCallSeams & { unidentifiedCaller?: string }): string | undefined {
   if (seams.recheckBeforeRun === undefined || (seams.unidentifiedCaller ?? seams.importedCallSubject) !== undefined) return undefined
   return `app_tool_call: imported tool "${tool}" needs the caller's identity along with its access re-check; refused.`
+}
+
+/**
+ * Why a call that carries a seam must not start at all: it names an identity that is blank. That is the caller's mistake,
+ * and going on would judge the call as someone else's: the proxy drops an empty string on the way to the imported-call
+ * guard, which then sees the operator. Without a seam `unidentifiedCaller` is read as it always was.
+ */
+export function blankIdentityRefusal(tool: string, seams: AppCallSeams & { unidentifiedCaller?: string }): string | undefined {
+  if (seams.recheckBeforeRun === undefined && seams.importedCallSubject === undefined) return undefined
+  const blank = [seams.importedCallSubject, seams.unidentifiedCaller].some(identity => identity !== undefined && identity.trim() === "")
+  return blank ? `app_tool_call: tool "${tool}" was called with a blank caller identity; refused.` : undefined
 }
 
 const stopped = (): Error => new Error("approval cancelled; tool was not executed")
