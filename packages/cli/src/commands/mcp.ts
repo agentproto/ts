@@ -1,5 +1,7 @@
 /**
- * `agentproto mcp <verb>` — imported-MCP maintenance.
+ * `agentproto mcp <verb>` — imported MCP servers.
+ *
+ *   add | list | remove         See `mcp-add.ts`.
  *
  *   migrate-secrets [--apply]   Move literal header/env values in
  *                               ~/.agentproto/imported-mcps.json behind
@@ -58,16 +60,28 @@ import {
   type ImportedMcpEntry,
   type ImportedMcpsConfig,
 } from "@agentproto/runtime/mcp-imports"
+import { runMcpServers } from "./mcp-add.js"
 
-const USAGE = `agentproto mcp — imported-MCP maintenance
+const USAGE = `agentproto mcp — imported MCP servers
 
 Usage:
+  agentproto mcp add <name> [--env KEY[=value]]... -- <command> <args...>
+  agentproto mcp add <name> --url <http(s)://…> [--header "Name: value"]... [--sse]
+  agentproto mcp list
+  agentproto mcp remove <name|id> [--force]
   agentproto mcp migrate-secrets [--apply]
   agentproto mcp mount-default <adapter> <importId...>
   agentproto mcp login <alias|importId> [--url <url>] [--scope "a b"] [--no-open]
                        [--timeout <duration>] [--manual|--paste]
                        [--client-metadata-url <https://…>] [--client-id <id>]
   agentproto mcp logout <alias|importId>
+
+add shows the exact command, starts the server and lists its tools, then saves
+the import in imported-mcps.json; nothing is saved if it does not start. It
+writes no .mcp.json and registers no workspace. --env KEY reads the value from
+your environment (keeps it out of the shell history); every --env and --header
+value is kept in the OS keychain, and a secret found in the server's arguments
+or in the URL is refused. Pin package versions (npx -y pkg@1.2.3).
 
 migrate-secrets lists the header/env values in imported-mcps.json that would
 move to the OS keychain (names only; dry-run by default). --apply stores them,
@@ -600,6 +614,7 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
     process.stdout.write(USAGE)
     return 0
   }
+  if (verb === "add" || verb === "list" || verb === "remove") return runMcpServers(verb, rest)
   if (verb === "login" || verb === "logout") return runLoginLogout(verb, rest)
   if (verb === "mount-default") {
     const [adapter, ...ids] = rest

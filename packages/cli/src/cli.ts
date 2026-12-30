@@ -272,6 +272,8 @@ Usage:
   agentproto llm       endpoints <list|test> [--json]
                      the LLM gateway's named local/LAN model endpoints
                      (~/.agentproto/llm-endpoints.json)
+  agentproto mcp       add <name> (-- <command> <args…> | --url <address>)   # import an MCP server
+  agentproto mcp       list | remove <name>
   agentproto mcp       migrate-secrets [--apply]   # move imported-MCP header/env secrets to the keychain (dry-run default)
   agentproto mcp       mount-default <adapter> <importId…>   # natively mount imported MCPs in every <adapter> spawn
   agentproto settings  export [--out <file>] [--include-secrets <id>...] [--passphrase-env <VAR>]

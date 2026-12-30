@@ -4221,7 +4221,7 @@ export async function startHttpServer(
             res.end(JSON.stringify({ error: "import_in_use", sessionIds }))
             return
           }
-          await saveImportedMcps(removeImport(cfg, id))
+          await withImportsLock(async () => saveImportedMcps(removeImport(await loadImportedMcps(), id)))
           res.writeHead(200, { "content-type": "application/json" })
           res.end(JSON.stringify({ ok: true, id }))
           return
