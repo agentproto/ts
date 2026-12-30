@@ -24,7 +24,8 @@ import { homedir } from "node:os"
 import { isAbsolute, resolve as resolvePath } from "node:path"
 import type { McpConnectionConfig } from "./client-pool.js"
 import type { McpCredentialDeps } from "./credential-deps.js"
-import { discoverMcps, type DiscoveredMcp } from "./discovery.js"
+import { discoverMcps, mcpSourcePaths, type DiscoveredMcp } from "./discovery/index.js"
+import { mcpPlatform } from "./discovery/paths.js"
 import {
   SECRET_REF_MARKER,
   type ImportedMcpEntry,
@@ -148,17 +149,14 @@ function sameIdentity(a: DiscoveredMcp, b: DiscoveredMcp): boolean {
 
 /**
  * Files whose mtime signals that a `live` entry's source changed.
- * claude-code / cursor / codex → the harness's global config; workspace →
- * the registered workspace's candidate `.mcp.json` files.
+ * Workspace entries point at the registered workspace's candidate files;
+ * every other source uses the registry's declared config locations.
  */
 export async function liveSourcePaths(
   entry: ImportedMcpEntry,
   home: string = homedir()
 ): Promise<string[]> {
   const src = entry.snapshot.source
-  if (src === "claude-code") return [resolvePath(home, ".claude.json")]
-  if (src === "cursor") return [resolvePath(home, ".cursor", "mcp.json")]
-  if (src === "codex") return [resolvePath(home, ".codex", "config.toml")]
   if (src === "workspace") {
     const slug = entry.snapshot.scope.replace(/^workspace:/, "")
     try {
@@ -174,7 +172,7 @@ export async function liveSourcePaths(
       return []
     }
   }
-  return []
+  return mcpSourcePaths(src, { home, platform: mcpPlatform(), env: {} })
 }
 
 export async function resolveImportConnection(
