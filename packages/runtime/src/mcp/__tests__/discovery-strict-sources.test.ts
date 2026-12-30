@@ -9,10 +9,10 @@ describe("launch-approval source parsing stays strict", () => {
       expect(arrayCmd?.type).toBe("unknown")
 
       const localType = parseMcpServerEntry({ source, scope: "global", name: "b", raw: { type: "local", command: "npx", args: ["-y", "x"] } })
-      expect(localType?.type).toBe("unknown")
+      expect(localType?.type).toBe("stdio")
 
       const remoteType = parseMcpServerEntry({ source, scope: "global", name: "c", raw: { type: "remote", url: "https://example.test/mcp" } })
-      expect(remoteType?.type).toBe("unknown")
+      expect(remoteType?.type).toBe("http")
 
       const serverUrl = parseMcpServerEntry({ source, scope: "global", name: "d", raw: { serverUrl: "https://example.test/mcp" } })
       expect(serverUrl?.url).toBeUndefined()
@@ -22,6 +22,19 @@ describe("launch-approval source parsing stays strict", () => {
     const ok = parseMcpServerEntry({ source: "opencode", scope: "global", name: "a", raw: { command: ["npx", "-y", "x"] } })
     expect(ok?.command).toBe("npx")
     expect(ok?.args).toEqual(["-y", "x"])
+  })
+
+  it("falls back to entry shape for non-stdio/http/sse declared types (main-compatible)", () => {
+    const cases = ["streamable_http", "streamablehttp", "remote", "local"] as const
+    for (const source of ["claude-code", "codex"]) {
+      for (const declared of cases) {
+        expect(parseMcpServerEntry({ source, scope: "global", name: "u", raw: { type: declared, url: "https://example.test/mcp" } })?.type).toBe("http")
+        expect(parseMcpServerEntry({ source, scope: "global", name: "c", raw: { type: declared, command: "npx" } })?.type).toBe("stdio")
+        expect(parseMcpServerEntry({ source, scope: "global", name: "n", raw: { type: declared } })?.type).toBe("unknown")
+      }
+    }
+    // case-sensitive like main: "SSE" is not "sse", so falls back to shape
+    expect(parseMcpServerEntry({ source: "claude-code", scope: "global", name: "s", raw: { type: "SSE", url: "https://example.test/mcp" } })?.type).toBe("http")
   })
 
   it("falls back to entry shape for unrecognized declared type", () => {

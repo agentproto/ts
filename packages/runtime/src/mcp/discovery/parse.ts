@@ -49,19 +49,9 @@ export interface RawMcpEntry {
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-function declaredType(entry: RawMcpEntry, url: string | undefined, command: string | undefined, strict: boolean): DiscoveredMcp["type"] {
-  const declared = typeof entry.type === "string" ? entry.type.toLowerCase() : null
+function declaredType(entry: RawMcpEntry, url: string | undefined, command: string | undefined): DiscoveredMcp["type"] {
+  const declared = typeof entry.type === "string" ? entry.type : null
   if (declared === "http" || declared === "sse" || declared === "stdio") return declared
-  if (declared !== null) {
-    if (declared === "local" || declared === "streamable_http" || declared === "streamablehttp") {
-      return strict ? "unknown" : (declared === "local" ? "stdio" : "http")
-    }
-    if (declared === "remote") return strict ? "unknown" : "http"
-    // Unrecognized declared type: fall back to entry shape.
-    if (url) return "http"
-    if (command) return "stdio"
-    return "unknown"
-  }
   if (url) return "http"
   if (command) return "stdio"
   return "unknown"
@@ -105,7 +95,7 @@ export function parseMcpServerEntry(args: {
         : !strict && typeof entry.httpUrl === "string"
           ? entry.httpUrl
           : undefined
-  const type = declaredType(entry, url, command, strict)
+  const type = declaredType(entry, url, command)
   const m: DiscoveredMcp = {
     id,
     source: args.source,
