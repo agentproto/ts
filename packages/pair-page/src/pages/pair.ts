@@ -31,7 +31,8 @@ import {
 } from "../lib/worker-client"
 import { CredentialNotKeptError, ensurePersistence, putVerified, requestPersistence, STORAGE_WARNING, type PersistenceState } from "../lib/storage"
 import { isTelegramWebview, stripTelegramParams } from "../lib/telegram"
-import { button, code, errorText, fingerprint, h, howToPair, linkButton, p, render, row, shell } from "../ui/dom"
+import { otherWaysLink } from "../lib/status-text"
+import { button, code, errorText, fingerprint, h, howToPair, linkButton, p, quietLink, render, row, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
 
 const OFFER_PREFIX = "agentproto://pair?"
@@ -165,7 +166,10 @@ export function startPairPage(root: HTMLElement): void {
     }
     const pairings = await pairStore().list()
     persistence = await ensurePersistence(navigator.storage)
-    if (persistence === "best-effort" && pairings.length > 0) clearResume(pageResumeStorage())
+    if (persistence === "best-effort" && pairings.length > 0) {
+      const storage = pageResumeStorage()
+      for (const c of pairings) clearResume(storage, c.id)
+    }
     const launch = new URLSearchParams(window.location.search).get("launch") === "1"
     // Home-screen launch with a single daemon: straight to it.
     if (launch && pairings.length === 1) {
@@ -228,6 +232,7 @@ export function startPairPage(root: HTMLElement): void {
       p(
         "Then confirm it in the Remote tab of agentproto config. Nothing is saved on this phone until then. This page can be reloaded or reopened; it will keep waiting.",
       ),
+      quietLink(otherWaysLink("en")),
     )
   }
 
@@ -281,7 +286,7 @@ export function startPairPage(root: HTMLElement): void {
       // credential was not kept): drop its pending record and the remembered
       // app path so nothing is left behind.
       await pendingStore().delete(credential.id).catch(() => {})
-      pairingFailed(pageResumeStorage())
+      pairingFailed(pageResumeStorage(), credential.id)
       show(errorView(err))
     }
   }
@@ -297,6 +302,7 @@ export function startPairPage(root: HTMLElement): void {
   const runPairing = (offer: string): void => {
     if (started) return
     started = true
+    let offerId: string | undefined
     void (async () => {
     try {
       // Ask the browser to keep this origin's data before anything is stored.
@@ -304,6 +310,7 @@ export function startPairPage(root: HTMLElement): void {
       void requestPersistence(navigator.storage)
       // No network: parse and validate what the QR says.
       const info = await inspectOffer(offer)
+      offerId = info.fingerprint
       if (mode.kind === "daemon" && info.fingerprint !== mode.fingerprint) {
         show(wrongAddressView(mode.fingerprint, info.fingerprint, offer))
         return
@@ -345,7 +352,7 @@ export function startPairPage(root: HTMLElement): void {
       show(waitingView(record))
       await waitForApproval(record)
     } catch (err) {
-      pairingFailed(pageResumeStorage())
+      if (offerId) pairingFailed(pageResumeStorage(), offerId)
       show(errorView(err))
     }
   })()

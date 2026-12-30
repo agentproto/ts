@@ -46,6 +46,8 @@ describe("resume path", () => {
     // Even with this daemon's path, a record tagged with another daemon's id is refused.
     const foreignId = stored(B, DEEP_A, NOW + 60_000)
     expect(consumeResume(foreignId, A, NOW)).toBeNull()
+    // Reading A's slot never drops B's record.
+    expect(consumeResume(foreign, B, NOW + 1_000)).toBe(`/d/${B}/apps/@agentproto/config/ui/`)
     // Even a record claiming this daemon's id must not carry another daemon's path.
     const wrongPath = stored(A, `/d/${B}/apps/@agentproto/config/ui/`, NOW + 60_000)
     expect(consumeResume(wrongPath, A, NOW)).toBeNull()
@@ -110,6 +112,20 @@ describe("resume path", () => {
     expect(consumeResume(storage, A, NOW + 1_000)).toBe(path)
   })
 
+  it("accepts percent-encoded spaces, braces and UTF-8 segments", () => {
+    for (const path of [
+      `/d/${A}/apps/my%20app/ui/`,
+      `/d/${A}/apps/a%7Bb%7D/ui/`,
+      `/d/${A}/apps/caf%C3%A9/ui/`,
+      `/d/${A}/apps/100%25/ui/`,
+    ]) {
+      expect(validResumePath(A, path), path).toBe(true)
+      const storage = memoryStorage()
+      expect(rememberResume(storage, A, path, NOW), path).toBe(true)
+      expect(consumeResume(storage, A, NOW + 1_000), path).toBe(path)
+    }
+  })
+
   it("refuses an encoded ? or # followed by dot segments", () => {
     for (const path of [
       `/d/${A}/apps/x%3F/../pair`,
@@ -153,13 +169,17 @@ describe("resume path", () => {
     }
   })
 
-  it("forgetting a daemon clears the slot too", async () => {
+  it("forgetting a daemon clears its slot but leaves another daemon's slot alone", async () => {
     const storage = memoryStorage()
-    rememberResume(storage, A, DEEP_A, NOW)
+    rememberResume(storage, B, `/d/${B}/apps/x/ui/`, NOW)
     const forget = vi.fn(async () => {})
     await forgetDaemonPairing(A, storage, forget)
     expect(forget).toHaveBeenCalledWith(A)
-    expect(consumeResume(storage, A, NOW + 1_000)).toBeNull()
+    // B's slot survived A's Forget.
+    expect(consumeResume(storage, B, NOW + 1_000)).toBe(`/d/${B}/apps/x/ui/`)
+    rememberResume(storage, A, DEEP_A, NOW)
+    await forgetDaemonPairing(A, storage, forget)
+    expect(consumeResume(storage, A, NOW + 2_000)).toBeNull()
   })
 
   it("survives missing or throwing storage and malformed records", () => {

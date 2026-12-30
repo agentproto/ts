@@ -72,7 +72,7 @@ describe("planStatusTargets", () => {
     expect(plan.requestedDeep).toBe(true)
     const storage = memoryStorage()
     rememberResume(storage, A, `/d/${A}/apps/other/ui/`, NOW)
-    const target = chooseOpenTarget(A, plan.requestedDeep, plan.next, storage, NOW + 1_000)
+    const target = chooseOpenTarget(A, plan, plan.next, storage, NOW + 1_000)
     expect(target).toBe(withSession)
     // The slot is cleared even though the stored path did not win.
     expect(consumeResume(storage, A, NOW + 2_000)).toBeNull()
@@ -81,7 +81,25 @@ describe("planStatusTargets", () => {
   it("uses the stored path only when no app was requested, and clears it", () => {
     const storage = memoryStorage()
     rememberResume(storage, A, DEEP, NOW)
-    expect(chooseOpenTarget(A, false, controlCenterUrl(A), storage, NOW + 1_000)).toBe(DEEP)
+    const plan = { requestedDeep: false, explicitTarget: false }
+    expect(chooseOpenTarget(A, plan, controlCenterUrl(A), storage, NOW + 1_000)).toBe(DEEP)
+    expect(consumeResume(storage, A, NOW + 2_000)).toBeNull()
+  })
+
+  it("opens the Control Center and clears the remembered app when next is explicitly the Control Center", () => {
+    const center = controlCenterUrl(A)
+    const plan = planStatusTargets(A, {
+      pathname: `/d/${A}`,
+      search: `?state=not_paired&next=${encodeURIComponent(center)}`,
+      deep: false,
+      origin: ORIGIN,
+    })
+    expect(plan.next).toBe(center)
+    expect(plan.requestedDeep).toBe(false)
+    expect(plan.explicitTarget).toBe(true)
+    const storage = memoryStorage()
+    rememberResume(storage, A, DEEP, NOW)
+    expect(chooseOpenTarget(A, plan, plan.next, storage, NOW + 1_000)).toBe(center)
     expect(consumeResume(storage, A, NOW + 2_000)).toBeNull()
   })
 
@@ -108,11 +126,15 @@ describe("planStatusTargets", () => {
     expect(consumeResume(storage, A, NOW + 1_000)).toBe(DEEP)
   })
 
-  it("clears the slot when a pairing is declined or fails", () => {
+  it("clears the slot when a pairing is declined or fails, without touching another daemon's slot", () => {
+    const B = "0123456789abcdef0123456789abcdef"
     const storage = memoryStorage()
     rememberResume(storage, A, DEEP, NOW)
-    pairingFailed(storage)
-    expect(consumeResume(storage, A, NOW + 1_000)).toBeNull()
+    pairingFailed(storage, B)
+    expect(consumeResume(storage, A, NOW + 1_000)).toBe(DEEP)
+    rememberResume(storage, A, DEEP, NOW)
+    pairingFailed(storage, A)
+    expect(consumeResume(storage, A, NOW + 2_000)).toBeNull()
   })
 
   it("refuses dot segments in next and in the direct deep path", () => {
@@ -134,7 +156,22 @@ describe("planStatusTargets", () => {
       expect(redirect.resumePath, bad).toBeNull()
       const direct = planStatusTargets(A, { pathname: bad, search: "", deep: true, origin: ORIGIN })
       expect(direct.next, bad).toBe(controlCenterUrl(A))
+      expect(direct.requestedDeep, bad).toBe(false)
+      expect(direct.resumePath, bad).toBeNull()
     }
+  })
+
+  it("accepts a long same-scope path for a paired browser (the 2048 cap is resume-only)", () => {
+    const long = `/d/${A}/apps/` + "a".repeat(2049 - `/d/${A}/apps/`.length)
+    expect(resolveNext(A, long, null, ORIGIN)).toBe(long)
+    const plan = planStatusTargets(A, {
+      pathname: `/d/${A}`,
+      search: `?state=not_paired&next=${encodeURIComponent(long)}`,
+      deep: false,
+      origin: ORIGIN,
+    })
+    expect(plan.next).toBe(long)
+    expect(plan.requestedDeep).toBe(true)
   })
 })
 
@@ -144,6 +181,26 @@ describe("resolveNext", () => {
       `/d/${A}/apps/%40scope%2Fname/ui/`,
       `/d/${A}/apps/@scope%2Fname/ui/`,
       `/d/${A}/apps/@agentproto/config/ui/`,
+    ]) {
+      expect(resolveNext(A, path, null, ORIGIN), path).toBe(path)
+    }
+  })
+
+  it("accepts paths with percent-encoded spaces, braces and UTF-8 segments", () => {
+    for (const path of [
+      `/d/${A}/apps/my%20app/ui/`,
+      `/d/${A}/apps/a%7Bb%7D/ui/`,
+      `/d/${A}/apps/caf%C3%A9/ui/`,
+      `/d/${A}/apps/100%25/ui/`,
+    ]) {
+      expect(resolveNext(A, path, null, ORIGIN), path).toBe(path)
+    }
+  })
+
+  it("ignores encoded # or ? followed by dots in the query string", () => {
+    for (const path of [
+      `/d/${A}/apps/x/ui/?p=%23/../b`,
+      `/d/${A}/apps/x/ui/?p=%3F/%2e%2e/%2e%2e/pair`,
     ]) {
       expect(resolveNext(A, path, null, ORIGIN), path).toBe(path)
     }

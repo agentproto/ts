@@ -89,11 +89,13 @@ function separatorBeforeDots(value: string): boolean {
 /**
  * Shared path check for the status page's hand-off (`resolveNext`) and the
  * resume slot: `candidate` must be a relative path inside this pairing's own
- * scope. Raw, percent-encoded and double-encoded dot segments are refused by
- * normalising `new URL(candidate, origin).pathname` (and its decoded form)
- * and checking it still starts with the pairing scope. Encoded slashes in app
- * ids (`%40scope%2Fname`) stay encoded and are allowed, as is an encoded
- * percent sign (`100%25.txt`).
+ * scope. Dot segments that would escape the scope — raw, percent-encoded or
+ * double-encoded — are refused by normalising `new URL(candidate, origin)`
+ * and checking its pathname (and its decoded form) still starts with the
+ * pairing scope. In-scope dot segments normalize inside the scope and are
+ * left to the browser. Only the path is checked, never the query or fragment.
+ * Encoded slashes in app ids (`%40scope%2Fname`) stay encoded and are allowed,
+ * as is an encoded percent sign (`100%25.txt`).
  */
 export function safePairingPath(
   id: string,
@@ -101,10 +103,10 @@ export function safePairingPath(
   origin: string = DEFAULT_ORIGIN,
 ): string | null {
   if (typeof candidate !== "string" || !isPairingId(id)) return null
-  if (candidate.length > MAX_RESUME_PATH) return null
   if (!candidate.startsWith("/") || candidate.startsWith("//")) return null
   if (candidate.includes("\\")) return null
-  if (encodedSeparatorBeforeDots(candidate)) return null
+  const pathPart = candidate.split(/[?#]/, 1)[0] ?? ""
+  if (encodedSeparatorBeforeDots(pathPart)) return null
   const scope = pairingScope(id)
   let base: URL
   try {
@@ -112,10 +114,14 @@ export function safePairingPath(
   } catch {
     return null
   }
-  let current = candidate
+  let current = pathPart
+  const seen = new Set<string>()
   // Check the normalised pathname, then decode and normalise again so
   // percent-encoded and double-encoded dot segments cannot escape the scope.
-  for (let depth = 0; depth < 4; depth++) {
+  // Stop once decoding reveals nothing new (URL re-encodes spaces, braces,
+  // UTF-8, etc., so comparing decoded strings — not the re-encoded path — is
+  // what converges).
+  for (let depth = 0; depth < 6; depth++) {
     if (encodedSeparatorBeforeDots(current)) return null
     let url: URL
     try {
@@ -128,7 +134,8 @@ export function safePairingPath(
     if (encodedSeparatorBeforeDots(url.pathname)) return null
     const decoded = decodePercentOnce(url.pathname)
     if (separatorBeforeDots(decoded)) return null
-    if (decoded === url.pathname) return candidate
+    if (decoded === url.pathname || seen.has(decoded)) return candidate
+    seen.add(decoded)
     current = decoded
   }
   return null
@@ -147,10 +154,25 @@ export function validResumePath(id: string, candidate: unknown, origin: string =
   return safePairingPath(id, candidate, origin) !== null
 }
 
-/** Remove the remembered path (forget, decline, hand-off, storage warning). */
-export function clearResume(storage: ResumeStorage | undefined): void {
+/** Remove the remembered path for `id` (or any record when `id` is omitted).
+ *  Never drops another daemon's slot when `id` is given. */
+export function clearResume(storage: ResumeStorage | undefined, id?: string): void {
   if (!storage) return
   try {
+    if (id !== undefined) {
+      const raw = storage.getItem(RESUME_KEY)
+      if (raw === null) return
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        parsed = null
+      }
+      if (typeof parsed === "object" && parsed !== null) {
+        const storedId = (parsed as { id?: unknown }).id
+        if (typeof storedId === "string" && storedId !== id) return
+      }
+    }
     storage.removeItem(RESUME_KEY)
   } catch {
     // Storage denied: nothing was remembered here anyway.
@@ -163,7 +185,7 @@ export async function forgetDaemonPairing(
   storage: ResumeStorage | undefined,
   forget: (id: string) => Promise<void>,
 ): Promise<void> {
-  clearResume(storage)
+  clearResume(storage, id)
   await forget(id)
 }
 
@@ -203,7 +225,6 @@ export function consumeResume(
   } catch {
     return null
   }
-  clearResume(storage)
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -213,6 +234,7 @@ export function consumeResume(
   if (typeof parsed !== "object" || parsed === null) return null
   const { id: storedId, path, expiresAt } = parsed as Partial<ResumeRecord>
   if (storedId !== id) return null
+  clearResume(storage, id)
   if (typeof expiresAt !== "number" || !(expiresAt > now) || expiresAt > now + RESUME_TTL_MS) return null
   if (!validResumePath(id, path)) return null
   return path

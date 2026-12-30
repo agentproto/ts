@@ -26,6 +26,23 @@ export interface SimplePairingText {
 /** Existing public phone-pairing guide on the docs site. */
 export const PAIRING_DOCS_URL = "https://agentproto.sh/docs/cli/guides/phone-pairing"
 
+export interface OtherWaysLink {
+  label: string
+  href: string
+  target: "_blank"
+  rel: "noopener noreferrer"
+}
+
+/** The quiet docs link shared by the not-paired screen and the waiting screen. */
+export function otherWaysLink(lang: Lang): OtherWaysLink {
+  return {
+    label: statusText(lang).simplePairing.otherWays,
+    href: PAIRING_DOCS_URL,
+    target: "_blank",
+    rel: "noopener noreferrer",
+  }
+}
+
 export interface StatusText {
   daemonFallback: string
   storageWarning: string

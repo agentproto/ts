@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { DeviceKind } from "../lib/device"
 import { detectLang } from "../lib/lang"
-import { notPairedCopy, PAIRING_DOCS_URL, pairingSteps, statusText } from "../lib/status-text"
+import { notPairedCopy, otherWaysLink, PAIRING_DOCS_URL, pairingSteps, statusText } from "../lib/status-text"
 import { telegramLanguage } from "../lib/telegram"
 
 describe("detectLang", () => {
@@ -127,6 +127,18 @@ describe("simple not_paired screen copy", () => {
     expect(notPairedCopy("fr", "phone", true).otherWays).toBe("Autres façons de relier")
     expect(notPairedCopy("en", "phone", true).otherWays).toBe("Other ways to connect")
     expect(PAIRING_DOCS_URL).toBe("https://agentproto.sh/docs/cli/guides/phone-pairing")
+    expect(otherWaysLink("en")).toEqual({
+      label: "Other ways to connect",
+      href: PAIRING_DOCS_URL,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    })
+    expect(otherWaysLink("fr")).toEqual({
+      label: "Autres façons de relier",
+      href: PAIRING_DOCS_URL,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    })
   })
 
   it("speaks to this device kind in step 1 and shares steps 2 and 3", () => {

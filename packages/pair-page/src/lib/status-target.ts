@@ -31,8 +31,11 @@ export function resolveNext(
 export interface StatusTargets {
   /** Where to hand off once the tunnel is open. */
   next: string
-  /** A specific app was requested: a direct deep path or a validated `next=`. */
+  /** The accepted target is a specific app (not the Control Center). */
   requestedDeep: boolean
+  /** A target was explicitly requested by the page (direct path or valid `next=`),
+   *  even when that target is the Control Center itself. */
+  explicitTarget: boolean
   /** Path to remember for resume (pathname only), or null. */
   resumePath: string | null
 }
@@ -42,9 +45,13 @@ export function planStatusTargets(
   input: { pathname: string; search: string; deep: boolean; origin?: string },
 ): StatusTargets {
   const params = new URLSearchParams(input.search)
+  const fromQuery = params.get("next")
   const here = input.deep ? input.pathname + input.search : null
-  const next = resolveNext(id, params.get("next"), here, input.origin)
-  const requestedDeep = input.deep || next !== controlCenterUrl(id)
+  const queryValid = fromQuery !== null && safePairingPath(id, fromQuery, input.origin) !== null
+  const hereValid = here !== null && safePairingPath(id, here, input.origin) !== null
+  const next = resolveNext(id, fromQuery, here, input.origin)
+  const requestedDeep = next !== controlCenterUrl(id)
+  const explicitTarget = queryValid || hereValid
   let resumePath: string | null = null
   if (requestedDeep && isPairingId(id)) {
     const origin = input.origin ?? "https://pair.invalid"
@@ -55,28 +62,29 @@ export function planStatusTargets(
       // Not a usable URL: nothing to remember.
     }
   }
-  return { next, requestedDeep, resumePath }
+  return { next, requestedDeep, explicitTarget, resumePath }
 }
 
 /**
  * Pick the target to open once the tunnel is open. A requested app (path or
- * validated `next=`) always wins, with its query/session intact; the stored
- * path is only a fallback when no app was requested. The slot is cleared in
- * both cases so no path is left behind.
+ * validated `next=`) always wins, with its query/session intact, and an
+ * explicit `next=` for the Control Center opens the Control Center instead of
+ * an older remembered app. The stored path is only a fallback when no target
+ * was requested. The slot for this daemon is cleared in every case.
  */
 export function chooseOpenTarget(
   id: string,
-  requestedDeep: boolean,
+  plan: Pick<StatusTargets, "requestedDeep" | "explicitTarget">,
   nextUrl: string,
   storage: ResumeStorage | undefined,
   now: number = Date.now(),
 ): string {
   let target = nextUrl
-  if (!requestedDeep) {
+  if (!plan.explicitTarget && !plan.requestedDeep) {
     const stored = consumeResume(storage, id, now)
     if (stored) target = stored
   }
-  clearResume(storage)
+  clearResume(storage, id)
   return target
 }
 
@@ -104,7 +112,8 @@ export function pairingCompletePath(id: string, _storage?: ResumeStorage, _now: 
   return statusPath(id)
 }
 
-/** A failed or declined pairing must not leave a remembered app path behind. */
-export function pairingFailed(storage: ResumeStorage | undefined): void {
-  clearResume(storage)
+/** A failed or declined pairing for `id` must not leave its remembered app
+ *  path behind (another daemon's slot is left alone). */
+export function pairingFailed(storage: ResumeStorage | undefined, id: string): void {
+  clearResume(storage, id)
 }

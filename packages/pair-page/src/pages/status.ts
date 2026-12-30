@@ -28,7 +28,7 @@ import { currentLang } from "../lib/lang"
 import { forgetDaemonPairing, pageResumeStorage } from "../lib/resume"
 import { createPoller } from "../lib/poll"
 import { chooseOpenTarget, planStatusTargets, rememberMissingTarget as rememberTarget } from "../lib/status-target"
-import { notPairedCopy, PAIRING_DOCS_URL, pairingSteps, statusText } from "../lib/status-text"
+import { notPairedCopy, otherWaysLink, pairingSteps, statusText } from "../lib/status-text"
 import { isTelegramWebview, telegramLanguage } from "../lib/telegram"
 import { button, code, errorText, fingerprint, linkButton, orderedSteps, p, quietLink, render, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
@@ -72,6 +72,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   let persistence: PersistenceState = "unknown"
   let nextUrl = controlCenterUrl(id)
   let requestedDeep = deep
+  let explicitTarget = false
   let resumePath: string | null = null
   let stopped = false
   const resumeStorage = pageResumeStorage()
@@ -181,7 +182,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
             orderedSteps(copy.steps),
             p(copy.once),
             button(copy.button, () => void recheck()),
-            quietLink(copy.otherWays, PAIRING_DOCS_URL),
+            quietLink(otherWaysLink(lang)),
           ),
         )
         return
@@ -249,7 +250,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
       // The page's own requested app wins over any stored path; the stored
       // path is only a fallback when no app was requested. Either way the
       // slot is cleared now so no path is left behind.
-      const target = chooseOpenTarget(id, requestedDeep, nextUrl, resumeStorage, Date.now())
+      const target = chooseOpenTarget(id, { requestedDeep, explicitTarget }, nextUrl, resumeStorage, Date.now())
       nextUrl = target
       // A browser that may erase the pairing: show the warning once per tab
       // session instead of passing straight through it.
@@ -305,6 +306,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   })
   nextUrl = plan.next
   requestedDeep = plan.requestedDeep
+  explicitTarget = plan.explicitTarget
   resumePath = plan.resumePath
   draw({ state: isPairState(hinted) ? hinted : "loading" })
   navigator.serviceWorker.addEventListener("message", onMessage)

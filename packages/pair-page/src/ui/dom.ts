@@ -6,7 +6,7 @@
 
 import { currentDeviceKind } from "../lib/device"
 import type { Lang } from "../lib/lang"
-import { pairingSteps } from "../lib/status-text"
+import { pairingSteps, type OtherWaysLink } from "../lib/status-text"
 
 export type Child = Node | string | null | undefined | false
 
@@ -125,9 +125,9 @@ export function externalLink(label: string, href: string): HTMLElement {
 }
 
 /** A small quiet link under the main button (e.g. the public pairing docs). */
-export function quietLink(label: string, href: string): HTMLElement {
-  const a = h("a", { class: "quiet-link", href }, label)
-  a.setAttribute("target", "_blank")
-  a.setAttribute("rel", "noopener noreferrer")
+export function quietLink(link: OtherWaysLink): HTMLElement {
+  const a = h("a", { class: "quiet-link", href: link.href }, link.label)
+  a.setAttribute("target", link.target)
+  a.setAttribute("rel", link.rel)
   return a
 }
