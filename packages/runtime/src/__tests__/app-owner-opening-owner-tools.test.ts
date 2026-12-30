@@ -1024,17 +1024,28 @@ describe("registry owner tool calls", () => {
     }
     const yes = (engine: ReturnType<typeof createApprovalsEngine>, id: string) =>
       engine.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { actorId: "owner", ipAddress: "127.0.0.1", userAgent: "test" })
-    /** Lets a call do its real I/O and moves the fake clock a second at a time until it answers. */
-    const finish = async <T,>(result: Promise<T>, settle: (ms: number) => Promise<unknown>): Promise<T> => {
+    /**
+     * Lets a call do its real I/O without moving the fake clock until it either answers or is waiting on a card (a card is pending and the call has
+     * armed its wait), within a real-time ceiling; only then moves the clock a second at a time until it answers.
+     */
+    const finish = async <T,>(result: Promise<T>, settle: (ms: number) => Promise<unknown>, engine: ReturnType<typeof createApprovalsEngine>, armed: number): Promise<T> => {
       let done = false
       void result.finally(() => { done = true }).catch(() => undefined)
+      const began = performance.now()
+      while (!done && !(engine.list({ status: "pending" }).length > 0 && vi.getTimerCount() > armed)) {
+        if (performance.now() - began > 20_000) throw new Error("the call neither answered nor began waiting on a card within 20 s of real time")
+        await new Promise(resolve => setImmediate(resolve))
+      }
       for (let i = 0; i < 90 && !done; i++) {
         await new Promise(resolve => setImmediate(resolve))
         await settle(1_000)
       }
       return result
     }
-    const asked = async (t: { run: () => ReturnType<typeof runOwnerCall>; settle: (ms: number) => Promise<unknown> }) => JSON.stringify(await finish(t.run(), t.settle))
+    const asked = async (t: { run: () => ReturnType<typeof runOwnerCall>; engine: ReturnType<typeof createApprovalsEngine>; settle: (ms: number) => Promise<unknown> }) => {
+      const armed = vi.getTimerCount()
+      return JSON.stringify(await finish(t.run(), t.settle, t.engine, armed))
+    }
 
     it("keeps the card for a yes given at five minutes: the same call then runs once, and a third asks again", async () => {
       await scene(async t => {
@@ -1065,7 +1076,7 @@ describe("registry owner tool calls", () => {
       await scene(async t => {
         const named = (host.appToolCallDeps as { approvalTimeoutMs?: number })
         named.approvalTimeoutMs = 5_000
-        const body = JSON.stringify(await finish(t.run(), t.settle))
+        const body = await asked(t)
         expect(body).toContain("approval-card")
         expect(body).toContain("will not run this call")
         expect(body).not.toContain("paired-browser")
