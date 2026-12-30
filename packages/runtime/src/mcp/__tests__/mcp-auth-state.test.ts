@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { openMcpClient } from "../client-pool.js"
 import { setMcpCredentialDeps } from "../credential-deps.js"
-import { loginMcpOAuth, type McpOAuthSecretIO } from "../oauth.js"
+import { loginMcpOAuth, wrapOAuthFetch, McpOAuthProvider, McpOAuthUnavailableError, McpOAuthTokensRefusedError, type McpOAuthSecretIO } from "../oauth.js"
 import { McpProxyRegistry } from "../proxy.js"
 import { IMPORTED_MCPS_PATH, saveImportedMcps, type ImportedMcpEntry } from "../imports.js"
 import { browserApproves, startFakeOAuthServer, type FakeOAuthServer } from "./fake-oauth-server.js"
@@ -330,5 +330,39 @@ describe("MCP OAuth auth-state truthfulness", () => {
     // recovered: refresh works again
     const ok = await reg.callTool("shop", "search_catalog", {})
     expect(ok.ok).toBe(true)
+  })
+
+  it("keeps the same-connection outage for two parallel refresh failures (direct)", async () => {
+    const failure = { current: undefined as Error | undefined }
+    const fetchFn = wrapOAuthFetch(
+      async () => new Response(JSON.stringify({ error: "server_error" }), { status: 503, headers: { "content-type": "application/json" } }),
+      "shop",
+      failure,
+    )
+    const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: "rt" }).toString()
+    const [r1, r2] = await Promise.allSettled([
+      fetchFn("https://auth.example/token", { method: "POST", body }),
+      fetchFn("https://auth.example/token", { method: "POST", body }),
+    ])
+    expect(r1.status).toBe("rejected")
+    expect(r2.status).toBe("rejected")
+    const provider = new McpOAuthProvider({
+      importId: "id",
+      alias: "shop",
+      serverUrl: "https://mcp.example/mcp",
+      io,
+      failure,
+    })
+    await expect(provider.redirectToAuthorization(new URL("https://auth.example/authorize"))).rejects.toBeInstanceOf(McpOAuthUnavailableError)
+    await expect(provider.redirectToAuthorization(new URL("https://auth.example/authorize"))).rejects.toBeInstanceOf(McpOAuthUnavailableError)
+
+    // after a success response, a later redirect is a normal refusal (no stale outage)
+    const okFetch = wrapOAuthFetch(
+      async () => new Response(JSON.stringify({ access_token: "a", token_type: "Bearer" }), { status: 200, headers: { "content-type": "application/json" } }),
+      "shop",
+      failure,
+    )
+    await okFetch("https://auth.example/token", { method: "POST", body })
+    await expect(provider.redirectToAuthorization(new URL("https://auth.example/authorize"))).rejects.toBeInstanceOf(McpOAuthTokensRefusedError)
   })
 })

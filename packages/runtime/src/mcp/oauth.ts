@@ -169,7 +169,6 @@ export function wrapOAuthFetch(base: typeof fetch, alias: string, failure?: OAut
         : rawBody instanceof URLSearchParams
           ? rawBody.toString()
           : ""
-    const isRefresh = method === "POST" && /(^|&)grant_type=refresh_token(&|$)/.test(body)
     const isTokenGrantPost = method === "POST" && /(^|&)grant_type=(refresh_token|authorization_code)(&|$)/.test(body)
     let res: Response
     try {
