@@ -237,6 +237,13 @@ describe("an approval", () => {
     expect(await statusOf(id)).toBe("approved")
   })
 
+  it("is approved by web click from a paired device's page", async () => {
+    const id = await openApproval()
+    const r = await post(`/approvals/${id}/decision`, { decision: "approve", actorId: "owner" }, paired, { authorization: `Bearer ${gw.token}`, origin: WEB_ORIGIN })
+    expect(r.status, JSON.stringify(r.body)).toBe(200)
+    expect(await statusOf(id)).toBe("approved")
+  })
+
   it("is approved through the Telegram channel", async () => {
     const id = await openApproval()
     const r = await post(`/approvals/${id}/decision/telegram`, { decision: "approve", telegramUserId: 1, from: { id: 1 } }, anonymous, { authorization: `Bearer ${TELEGRAM_SECRET}` })

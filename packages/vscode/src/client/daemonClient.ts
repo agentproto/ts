@@ -1995,7 +1995,7 @@ export class DaemonClient {
           ...init.headers,
           ...buildAuthHeaders(this.config.authHeaders, token),
           // Signed per send: the proof is bound to this one request.
-          ...(init.asOperator ? operatorCredentialHeaders({ url: `${this.url}${path}`, method: init.method, body: init.body }) : {}),
+          ...(init.asOperator ? operatorCredentialHeaders({ url: `${this.url}${path}`, method: init.method, body: init.body, path: join(agentprotoRoot(this.homeDir), "operator-credential") }) : {}),
         },
         body: init.body as BodyInit | undefined,
         signal: AbortSignal.timeout(init.timeoutMs),
@@ -2029,6 +2029,12 @@ export class DaemonClient {
 }
 
 // ── Token file helpers (no @agentproto/relay dep — hand-rolled, ~30 lines) ──
+
+/** The directory the daemon writes to: `$AGENTPROTO_HOME`, else `<home>/.agentproto`. */
+function agentprotoRoot(homeDir: string): string {
+  const own = process.env["AGENTPROTO_HOME"]
+  return own !== undefined && own.trim() !== "" ? resolve(own) : join(homeDir, ".agentproto")
+}
 
 /** The fields this client reads out of @agentproto/runtime's RuntimeMeta —
  *  the one shape behind BOTH `<workspace>/.agentproto/runtime.json` and
@@ -2088,9 +2094,7 @@ async function readPortRegistryToken(
   machine: MachineAddresses,
 ): Promise<string | undefined> {
   if (!port) return undefined
-  // The directory the daemon writes to: `$AGENTPROTO_HOME`, else `<home>/.agentproto`.
-  const own = process.env["AGENTPROTO_HOME"]
-  const root = own !== undefined && own.trim() !== "" ? resolve(own) : join(homeDir, ".agentproto")
+  const root = agentprotoRoot(homeDir)
   const meta = await readTokenMeta(join(root, "daemons", `${port}.json`))
   // An entry that names another port, or describes a daemon at another address, is not this daemon's.
   if (typeof meta?.port === "number" && String(meta.port) !== port) return undefined

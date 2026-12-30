@@ -20,16 +20,6 @@ the agent.
 
 Requires a running daemon ([`serve.md`](./serve.md) or [`daemon.md`](./daemon.md)).
 
-## Who may answer
-
-The daemon takes an answer from its owner: a Telegram tap, a paired device, or
-this CLI on the daemon's own machine (it proves itself with the operator
-credential). A CLI pointed at a daemon on another machine, a CLI run inside an
-agent session and any other local program are refused with
-`operator_proof_required`. A supervising agent session answers its child with
-the `permissions_respond` tool. See `defaults.identity.anonymousOperator` in
-the [config schema](../reference/config-schema.md).
-
 ## Starting a session that holds
 
 Permission-hold is opt-in at spawn time — the default is unchanged
@@ -60,9 +50,19 @@ mutating `approve`/`deny`/`answer` routes; `ls` is read-only. Override with
 
 ## Who may answer
 
+The daemon takes an answer from its owner: a Telegram tap, a paired device,
+an app opened from a Telegram link by an account of `approvals.humanTelegramIds`
+(for that link's session only), or this CLI on the daemon's own machine (it
+proves itself with the operator credential). A CLI pointed at a daemon on
+another machine, a CLI run inside an agent session and any other local program
+are refused with `operator_proof_required`, on every way to answer: the tools,
+`POST /permissions/:id`, the MCP 2026-07-28 form and a parked workflow step.
+This stops a caller that proves nothing, not a program running under your own
+system account. See `defaults.identity.anonymousOperator` in the
+[config schema](../reference/config-schema.md).
+
 A permission answer never signs an engine approval (AIP-7: agents never
-decide). The CLI and `POST /permissions/:id` are the operator's own surface,
-behind the daemon token. The MCP tools `permissions_respond` and
+decide). The MCP tools `permissions_respond` and
 `workflow_escalation_resolve` (approval form) are refused with `not_delegated`
 to an agent session that holds no delegation. An orchestrator answers only
 inside its own subtree, as a delegated answer: the harness request is

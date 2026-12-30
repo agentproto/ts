@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { openAnswering } from "./helpers/open-answering.js"
+import { afterEach, describe, expect, it, beforeEach } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
@@ -261,6 +262,9 @@ function spawnControllable(registry: SessionsRegistry, extra: Record<string, unk
 }
 
 describe("MCP Tasks extension e2e over /mcp (one turn = one task, AIP-78)", () => {
+  // What the form does, not who may use it: that is `operator-proof/__tests__/owner-answers-doors-gateway.test.ts`.
+  beforeEach(openAnswering)
+
   it("announces the extension in server/discover only when it is enabled", async () => {
     const on = await startRig()
     const off = await startRig({ tasks: false })

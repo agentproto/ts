@@ -404,7 +404,7 @@ import { createApprovalsEngine, type ApprovalsEngine } from "./approvals/engine.
 import { resolveApprovalOrigin } from "./approvals/origin.js"
 import type { ApprovalSurfaceRegistration } from "./approvals/registry.js"
 import { resolveApprovalSurfaces } from "./approvals/surfaces.js"
-import { approvalTrustOptions, telegramApprovalFacts, telegramApprovalSurfaces } from "./reach/telegram-approval-surfaces.js"
+import { openAnsweringWarning, refusedActs } from "./operator-proof/policy.js"; import { approvalTrustOptions, telegramApprovalFacts, telegramApprovalSurfaces } from "./reach/telegram-approval-surfaces.js"
 export type { ApprovalDecisionAdapter } from "./approvals/surfaces.js"
 import { createBureauApprovalBridge } from "./approvals/bureau-bridge.js"
 import { approvalAttachmentDir } from "@agentproto/reach"
@@ -6043,7 +6043,7 @@ export async function createGateway(
   const mrtrStateStore = createMrtrStateStore({
     dir: persist ? defaultMrtrStateDir() : join(gatewayTmp.make("agentproto-mrtr-"), "mrtr"),
   })
-  const mcpHumanGate = createHumanGate({
+  const leftOpen = openAnsweringWarning(await refusedActs()); if (leftOpen) console.warn(leftOpen); const mcpHumanGate = createHumanGate({
     sessions,
     stateStore: mrtrStateStore,
     approvals: approvalsEngine,
@@ -6200,7 +6200,7 @@ export async function createGateway(
     // Same dispatch pair registerAppTools gets above — the REST
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
-    appToolCallDeps: { dispatchTool, dispatchToolHint, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
+    appToolCallDeps: { linkOwner: { telegramIds: approvalsHumanTelegramIds, botAlias: telegramApprovalFacts(approvalWiring.facts).botAlias }, dispatchTool, dispatchToolHint, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
     sessionScreencast, browserTabHistory: browserTabs.history,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/

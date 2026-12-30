@@ -15,10 +15,12 @@
  * or a paired device passes: never a session, proven or claimed.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks"
+
 import { wouldBeRefused, type CallerProof } from "./caller.js"
 import type { ReservedAct } from "./acts.js"
 import { classifyClaim, type ClaimClass } from "./counts.js"
-import { refusedActs } from "./policy.js"
+import { parseAnonymousOperator, peekRefusedActs, readIdentityStrictSync, refusedActs } from "./policy.js"
 
 export interface CallVerdict {
   /** A host that closed this act would refuse this call. */
@@ -47,12 +49,14 @@ export interface OperatorProofRequired {
 const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
   approval_card_decision:
     " Only the owner answers an approval. Answer it from its Telegram buttons, a paired device, " +
-    "or the approval cards in Claude Desktop (`agentproto install mcp --approvals`).",
+    "or the approval cards in Claude Desktop (`agentproto install-mcp --approvals`).",
   permission_answer:
-    " Only the owner answers a permission request. Answer it from its Telegram buttons, a paired device, " +
+    " Only the owner answers a permission request or a parked workflow step. Answer a request from its Telegram buttons, a paired device, " +
     "or `agentproto permissions approve|deny <id>` in a terminal on the machine that runs the daemon " +
     "(a CLI pointed at a daemon on another machine is not proven). " +
     "From VS Code: update the agentproto extension, or use that command. " +
+    "From an app opened by a Telegram link: your Telegram id must be in `approvals.humanTelegramIds`. " +
+    "A workflow step: its approval card, or `agentproto workflow resolve <runId>` on that machine. " +
     "A supervising agent session answers its child with the `permissions_respond` tool.",
 }
 
@@ -80,12 +84,31 @@ export function resetRefusalCounts(): void {
   refusals.clear()
 }
 
+/** {@link refusalFor} for a caller that cannot wait, without counting: from the last read, else the file itself (unreadable: the default list). */
+export function wouldRefuseNow(act: ReservedAct, proof: CallerProof | undefined): boolean {
+  if (!proof || proof.kind === "operator" || proof.kind === "paired") return false
+  let refused = peekRefusedActs()
+  if (!refused) {
+    const read = readIdentityStrictSync()
+    refused = parseAnonymousOperator(read.state === "ok" ? read.identity?.anonymousOperator : undefined).refused
+  }
+  return refused.has(act) && proof.kind !== "session" && proof.kind !== "scope" && proof.kind !== "app" && callVerdict(proof).refuse
+}
+
+const linkOwner = new AsyncLocalStorage<true>()
+
+/** Run `fn` as the owner answering through an app link: only a permission request, and only what `fn` dispatches (`apps/link-owner-answer.ts`). */
+export function runAsLinkOwner<T>(fn: () => T): T {
+  return linkOwner.run(true, fn)
+}
+
 /**
  * The refusal this call gets, if any. `proof` is evaluated by the caller (for
  * an HTTP request, once the body was read). Counts the refusal.
  */
 export async function refusalFor(act: ReservedAct, proof: CallerProof | undefined): Promise<OperatorProofRequired | undefined> {
   if (!proof) return undefined
+  if (act === "permission_answer" && linkOwner.getStore() === true) return undefined
   if (!(await refusedActs()).has(act)) return undefined
   return refuseIf(act, proof)
 }

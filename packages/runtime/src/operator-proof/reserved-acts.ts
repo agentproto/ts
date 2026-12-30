@@ -61,6 +61,7 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   approval_card_decide: "approval_card_decision",
   approval_cancel: "approval_card_decision",
   permissions_respond: "permission_answer",
+  workflow_escalation_resolve: "permission_answer", // approves a parked step in the owner's place
   config_set: "config_write",
   tool_modes_set: "config_write",
   agent_set_posture: "config_write",

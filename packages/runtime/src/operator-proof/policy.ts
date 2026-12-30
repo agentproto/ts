@@ -236,6 +236,13 @@ export function peekRefusedActs(): ReadonlySet<ReservedAct> | undefined {
   return cached && now() - cached.at < READ_REUSE_MS ? cached.refused : undefined
 }
 
+/** One line for the daemon's start when an explicit setting leaves an answering act open; undefined otherwise. */
+export function openAnsweringWarning(refused: ReadonlySet<ReservedAct>): string | undefined {
+  const open = DEFAULT_REFUSED_ACTS.filter(a => !refused.has(a))
+  if (open.length === 0) return undefined
+  return `[identity] defaults.identity.anonymousOperator leaves ${open.join(" and ")} open: a local program without operator proof can answer in your place.`
+}
+
 /** The setting changed through this daemon: the next call reads it again, and a read already running is dropped. */
 export function noteAnonymousOperatorChange(): void {
   for (const fn of changeListeners) fn()

@@ -25,6 +25,7 @@ export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
   // A rules change answered at the terminal. The gate holds the body and hands it to the route whole, and the route judges the operator's proof once it has read it (`approvals/rules-change/confirm-route.ts`).
   { method: "POST", path: /^\/approvals\/rules\/request\/[^/]+\/decision$/, label: "POST /approvals/rules/request/:id/decision", act: "approval_card_decision" },
   { method: "POST", path: /^\/permissions\/[^/]+$/, label: "POST /permissions/:id", act: "permission_answer", ownerOnly: true },
+  { method: "POST", path: /^\/workflows\/([^/]+)\/escalation\/resolve$/, label: "POST /workflows/:id/escalation/resolve", act: "permission_answer", ownerOnly: true },
   { method: "PATCH", path: /^\/config$/, label: "PATCH /config", act: "config_write" },
   { method: "POST", path: /^\/sessions(?:\/(?:agent|chat|browser|terminal))?$/, label: "POST /sessions (launch)", act: "operator_launch" },
   { method: "POST", path: new RegExp(`^\\/sessions\\/[^/]+\\/${SESSION_DRIVE}$`), label: "POST /sessions/:id/<drive>", act: "session_drive" },

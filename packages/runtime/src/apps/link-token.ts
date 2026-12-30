@@ -160,6 +160,7 @@ export const RESERVED_LINK_CLAIM_NAMES: readonly string[] = Object.freeze([
   "appId",
   "authIp",
   "authUaHash",
+  "authBot",
   "ownerKeyRef",
   "ownerKeyBound",
 ])

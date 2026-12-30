@@ -12,7 +12,8 @@
  * overrides, a `caller` session, a `mutate` step and a `repeat` count. `docs/mcp/mcp-conformance-matrix.md` is generated
  * from the same blocks by `scripts/mcp-conformance-matrix.mjs`.
  */
-import { afterEach, describe, expect, it } from "vitest"
+import { openAnswering } from "./helpers/open-answering.js"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -583,6 +584,9 @@ async function replay(fixture: Fixture, c: ConformanceCase): Promise<{ reply: Re
 }
 
 describe("MCP 2026-07-28 black-box conformance replay over /mcp", () => {
+  // The wire shapes are replayed here; who may answer is `operator-proof/__tests__/owner-answers-doors-gateway.test.ts`.
+  beforeEach(openAnswering)
+
   for (const { fixture, cases } of DISCOVERED.replayed) {
     describe(fixture.file, () => {
       it("names the public page it was read from", () => {
