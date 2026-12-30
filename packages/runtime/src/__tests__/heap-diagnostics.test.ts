@@ -131,6 +131,52 @@ describe("startHeapMonitor", () => {
     expect(lines).toHaveLength(3)
   })
 
+  it("logs every ten seconds from half of the heap limit, until it is back under 40 %", () => {
+    vi.useFakeTimers()
+    const lines: string[] = []
+    let used = 1900
+    const monitor = startHeapMonitor({
+      intervalMs: 3_600_000,
+      log: l => lines.push(l),
+      memoryUsage: () => mem(used * MB),
+      activeResources: () => [],
+      heapStatistics: () => ({ used_heap_size: used * MB, heap_size_limit: 4000 * MB }),
+      observeGc: () => () => {},
+    })
+    const linesIn = (ms: number): number => {
+      const before = lines.length
+      vi.advanceTimersByTime(ms)
+      return lines.length - before
+    }
+    expect(linesIn(60_000)).toBe(0)
+    used = 2000
+    expect(linesIn(30_000)).toBe(3)
+    expect(lines[0]).toMatch(/^\[heap\] heapUsed=2000MB .* heapLimit=4000MB$/)
+    used = 1700 // garbage collected, still close
+    expect(linesIn(30_000)).toBe(3)
+    used = 1500
+    expect(linesIn(60_000)).toBe(0)
+    used = 1900
+    expect(linesIn(60_000)).toBe(0)
+    used = 3900
+    monitor.stop()
+    expect(linesIn(60_000)).toBe(0)
+  })
+
+  it("stays silent near the limit when the line is turned off", () => {
+    vi.useFakeTimers()
+    const lines: string[] = []
+    const monitor = startHeapMonitor({
+      intervalMs: 0,
+      log: l => lines.push(l),
+      heapStatistics: () => ({ used_heap_size: 9, heap_size_limit: 10 }),
+      observeGc: () => () => {},
+    })
+    vi.advanceTimersByTime(60_000)
+    expect(lines).toEqual([])
+    monitor.stop()
+  })
+
   // Only meaningful under --expose-gc.
   const gc = (globalThis as { gc?: () => void }).gc
   it.runIf(gc !== undefined)("observes real major GCs by default", async () => {
