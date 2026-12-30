@@ -94,8 +94,8 @@ export async function checkDataLocation(
   try {
     // The app writes everything below its dir, so a dir that contains them is refused too.
     // `state`: a state root or state dir, which the daemon writes and the app does not.
-    // `derived`: a path the daemon makes from its own home, which nobody named.
-    if (opts?.derived !== true) refuseProtectedPath(path, { subtree: true, appData: opts?.state !== true })
+    // `derived`: the path is one the daemon makes from its own home.
+    refuseProtectedPath(path, { subtree: true, appData: opts?.state !== true, derived: opts?.derived === true })
   } catch (err) {
     if (!(err instanceof ProtectedPathError)) throw err
     return { ok: false, rule: "access-records", message: `${what} is in a forbidden location: ${err.message}.` }

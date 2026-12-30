@@ -415,6 +415,49 @@ describe("a data dir in an agentproto home", () => {
     expect(await checkDataLocation(join(home, path), { state: true })).toEqual({ ok: true })
   })
 
+  /** What the boot audit says of the default data root, `<home>/app-data`. */
+  const audited = async (): Promise<number> => (await auditAppDataLocations(createAppRegistry())).length
+
+  it.each(["app-state", "runs", "keys"])("reports a default data root linked into %s", async name => {
+    await mkdir(join(home, name))
+    await symlink(join(home, name), join(home, "app-data"))
+    expect(await audited()).toBe(1)
+  })
+
+  it("reports a default data root linked into the default home, when the daemon's home is another", async () => {
+    const before = process.env["HOME"]
+    const user = await mkdtemp(join(tmpdir(), "location-user-"))
+    process.env["HOME"] = user
+    try {
+      await mkdir(join(user, ".agentproto", "keys"), { recursive: true })
+      await symlink(join(user, ".agentproto", "keys"), join(home, "app-data"))
+      expect(await audited()).toBe(1)
+    } finally {
+      if (before === undefined) delete process.env["HOME"]
+      else process.env["HOME"] = before
+      await rm(user, { recursive: true, force: true })
+    }
+  })
+
+  it("reports a default data root that holds where a closed entry of the home leads", async () => {
+    await mkdir(join(home, "app-data", "s"), { recursive: true })
+    await symlink(join(home, "app-data", "s"), join(home, "sessions"))
+    expect(await audited()).toBe(1)
+  })
+
+  it("does not report a plain default data root, nor one linked outside the home", async () => {
+    await mkdir(join(home, "app-data"))
+    expect(await audited()).toBe(0)
+    const outside = await mkdtemp(join(tmpdir(), "location-outside-"))
+    try {
+      await rm(join(home, "app-data"), { recursive: true })
+      await symlink(outside, join(home, "app-data"))
+      expect(await audited()).toBe(0)
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
   it("does not report the usual state root and state dirs at boot", async () => {
     const appRegistry = createAppRegistry()
     const listApps = () => [{ appId: "a", dir: join(tmpdir(), "a-code"), stateDir: join(home, "app-state", "a") }]

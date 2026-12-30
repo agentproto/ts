@@ -26,7 +26,8 @@ open folders are not written either, nor the older place of the second:
 An app without a state dir keeps its ledger at `<data dir>/state/events.jsonl`.
 That place is closed in the same way only below `app-data/` of a home, at any
 depth, not for a data dir anywhere else. So an app cannot keep a file of its own
-at those names. The event ledger is a history, never a proof of an approval.
+at those names: the name `events.jsonl` is closed at any depth from there down.
+The event ledger is a history, never a proof of an approval.
 
 An app's data dir is never in `runs/` or `app-state/`.
 

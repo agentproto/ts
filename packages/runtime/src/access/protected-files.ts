@@ -213,13 +213,13 @@ function found(home: string, open: (name: string) => boolean): string[] {
 }
 
 /** The named secrets of the homes, followed where they lead. */
-export function secretPaths(): string[] {
-  return homes().flatMap(home => [...SECRETS.map(name => join(home, name)), ...found(home, name => READABLE_FILES.has(name))])
+export function secretPaths(of: readonly string[] = homes()): string[] {
+  return of.flatMap(home => [...SECRETS.map(name => join(home, name)), ...found(home, name => READABLE_FILES.has(name))])
 }
 
 /** The named secrets and records of the homes. */
-export function protectedPaths(): string[] {
-  return [...new Set([...secretPaths(), ...homes().flatMap(home => [...RECORDS.map(name => join(home, name)), ...found(home, () => false)])])]
+export function protectedPaths(of: readonly string[] = homes()): string[] {
+  return [...new Set([...secretPaths(of), ...of.flatMap(home => [...RECORDS.map(name => join(home, name)), ...found(home, () => false)])])]
 }
 
 /**
@@ -332,27 +332,27 @@ const linkedEntries = (home: string): string[] => {
 }
 
 /** Whether `at` leads to a home or above one. */
-const reachesHome = (at: Map<string, string[]>): boolean => homes().some(home => atOrBelow(anchors(physical(home)), at))
+const reachesHome = (at: Map<string, string[]>, of: readonly string[]): boolean => of.some(home => atOrBelow(anchors(physical(home)), at))
 
 /**
  * `target` as the homes' own links name it: once for each link that leads to it
  * or above it. A link that leads to a home or above one is left out, as it would
  * close everything around that home.
  */
-function throughLinks(target: Map<string, string[]>): string[][] {
-  return homes().flatMap(home =>
+function throughLinks(target: Map<string, string[]>, of: readonly string[]): string[][] {
+  return of.flatMap(home =>
     linkedEntries(home).flatMap(name => {
       const at = anchors(resolved(join(home, name), []))
-      const rest = reachesHome(at) ? undefined : namesBelow(target, at)
+      const rest = reachesHome(at, of) ? undefined : namesBelow(target, at)
       return rest === undefined ? [] : [[fold(name), ...rest]]
     }),
   )
 }
 
 /** The names that lead to `target` from the innermost home it lies in, if it lies in one. */
-function inHome(target: Map<string, string[]>): string[] | undefined {
+function inHome(target: Map<string, string[]>, of: readonly string[]): string[] | undefined {
   let innermost: string[] | undefined
-  for (const home of homes()) {
+  for (const home of of) {
     const rest = namesBelow(target, anchors(physical(home)))
     if (rest !== undefined && (innermost === undefined || rest.length < innermost.length)) innermost = rest
   }
@@ -380,9 +380,11 @@ interface Act {
   readonly ownLedger?: boolean
   /** The path is to be an app's data dir. */
   readonly appData?: boolean
+  /** The path is one the daemon makes from its own home. */
+  readonly derived?: boolean
 }
 
-function refuse(path: string, held: readonly string[], act: Act, why: string): void {
+function refuse(path: string, held: readonly string[], act: Act, why: string, of: readonly string[] = homes()): void {
   // The ledger's own functions act on the ledger itself, never on where a link at its name leads.
   const ownLedger = act.ownLedger === true && !isLink(path)
   // As given, and with `..` applied on the text first: a caller may act on either.
@@ -395,9 +397,9 @@ function refuse(path: string, held: readonly string[], act: Act, why: string): v
       throw err
     }
     const target = anchors(real)
-    const rest = inHome(target)
+    const rest = inHome(target, of)
     // The home itself is judged by what it contains, below.
-    for (const view of [...(rest?.length ? [rest] : []), ...throughLinks(target)]) {
+    for (const view of [...(rest?.length ? [rest] : []), ...throughLinks(target, of)]) {
       if (closedByPlace(real, view, why, ownLedger)) throw new ProtectedPathError(path, why)
       // An app writes all it likes below its data dir: never where runs and ledgers are kept.
       if (act.appData === true && (view[0] === "runs" || view[0] === "app-state")) throw new ProtectedPathError(path, why)
@@ -405,11 +407,11 @@ function refuse(path: string, held: readonly string[], act: Act, why: string): v
     }
     // A folder that holds where a closed entry of a home leads is not taken whole.
     if (act.subtree === true) {
-      for (const home of homes()) {
+      for (const home of of) {
         for (const name of linkedEntries(home)) {
           const at = resolved(join(home, name), [])
           const led = anchors(at)
-          if (!reachesHome(led) && atOrBelow(led, target) && closedByPlace(at, [fold(name)], why, false)) throw new ProtectedPathError(path, why)
+          if (!reachesHome(led, of) && atOrBelow(led, target) && closedByPlace(at, [fold(name)], why, false)) throw new ProtectedPathError(path, why)
         }
       }
     }
@@ -428,10 +430,13 @@ function refuse(path: string, held: readonly string[], act: Act, why: string): v
  * folder that CONTAINS a protected file is refused too, as is one that holds a
  * link the way to such a file goes through. `ownLedger`: the caller is the app
  * ledger itself, at the path it resolved from the app's record. `appData`: the
- * path is to be an app's data dir.
+ * path is to be an app's data dir. `derived`: the daemon made it from its own
+ * home; while it is a plain folder nobody named another place, so it is judged
+ * against that home only and the default one is not looked into.
  */
 export function refuseProtectedPath(path: string, opts: Act = {}): void {
-  refuse(path, protectedPaths(), opts, NOT_WRITTEN)
+  const of = opts.derived === true && !isLink(path) ? [agentprotoHome()] : homes()
+  refuse(path, protectedPaths(of), opts, NOT_WRITTEN, of)
 }
 
 /** The same for reading or copying a secret. `subtree`: everything below `path` is read. */
