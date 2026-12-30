@@ -210,6 +210,7 @@ POST /^\/permissions\/([^/]+)$/
 POST /^\/permissions\/[^/]+$/
 POST /^\/policies\/([^/]+)\/ack$/
 POST /^\/policies\/([^/]+)\/cancel$/
+POST /^\/policies\/[^/]+\/ack$/
 POST /^\/reach\/connections\/([^/]+)\/test$/
 POST /^\/routine-defs\/(.+)\/enabled$/
 POST /^\/routine-defs\/(.+)\/trigger$/

@@ -4,7 +4,7 @@
  * answering the acknowledgement it skips.
  */
 
-import { currentCallerProof } from "./context.js"
+import { answeringProof } from "./judged-proof.js"
 import { refusalFor, type OperatorProofRequired } from "./decision.js"
 
 /** True when the rule, or one chained on it through `next`, commits without asking. */
@@ -18,7 +18,7 @@ function commitsWithoutAck(rule: unknown): boolean {
 /** The refusal attaching `rule` gets, if any. */
 export async function unaskedCommitRefusal(rule: unknown): Promise<OperatorProofRequired | undefined> {
   if (!commitsWithoutAck(rule)) return undefined
-  const refusal = await refusalFor("approval_card_decision", currentCallerProof(), true)
+  const refusal = await refusalFor("approval_card_decision", answeringProof(), true)
   return (
     refusal && {
       ...refusal,

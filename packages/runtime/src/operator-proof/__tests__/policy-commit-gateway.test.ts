@@ -164,3 +164,25 @@ describe("a policy that commits without acknowledgement", { timeout: 30_000 }, (
     expect((await http(anonymous, "/policies", rule(held.sessionId))).status).toBe(201)
   })
 })
+
+// A real firing: cron's finest grain is a minute, so this one test waits for it.
+describe("a job a session scheduled", { timeout: 130_000 }, () => {
+  it("does not answer for the owner when it fires", async () => {
+    const policy = await awaitingAck()
+    const who = provenSession((await park()).sessionId)
+    const target = (await park()).sessionId
+    const held = await park()
+    const schedule = (name: string, inputs: Json) => tool(who, "cron_create", { schedule: "* * * * *", recurring: false, action: { kind: "tool", tool: name, inputs } })
+    await schedule("policy_ack", { policyId: policy.policyId, approve: false })
+    await schedule("policy_attach", rule(target, false))
+    await schedule("permissions_respond", { sessionId: held.sessionId, decision: "deny" })
+    const fired = async (): Promise<number> => (JSON.stringify(await tool(operator, "cron_runs", {})).match(/operator_proof_required/g) ?? []).length
+    for (let i = 0; i < 90 && (await fired()) < 3; i++) await new Promise(r => setTimeout(r, 1000))
+    expect(await fired()).toBeGreaterThanOrEqual(3)
+    expect(await policy.status()).toBe("awaiting-ack")
+    expect((await policies()).map(p => p.policyId)).toEqual([policy.policyId])
+    // Not the pending list: the held request may end on its own while waiting for the minute.
+    const outcome = await Promise.race([held.outcome, new Promise(r => setTimeout(() => r("unanswered"), 200))])
+    expect(outcome).not.toMatchObject({ decision: "deny" })
+  })
+})

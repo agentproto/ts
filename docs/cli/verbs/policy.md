@@ -150,12 +150,9 @@ Resolves a commit parked in awaiting-ack. Exactly one of `--approve` or
 `--reject` is required — a host commit has no sensible default, so neither
 (or both) exits `2`.
 
-> **Operator gesture.** `ack` is not gated to an operator-only caller in this
-> verb, because there is no such check to add: a CLI process holding the
-> daemon's bearer token already has full daemon-wide trust, and code here
-> cannot tell a human's shell from a delegated agent's. The boundary is the
-> same *declared, not enforced* one the root `AGENTS.md` draws for `gh pr
-> merge` — a delegated session must not reach for it on its own initiative.
+> **Operator gesture.** `ack` takes the owner's proof: the CLI signs the call
+> when it runs in a terminal on the daemon's machine, and an agent session is
+> refused.
 
 ## Examples
 

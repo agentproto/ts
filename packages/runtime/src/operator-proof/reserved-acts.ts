@@ -50,6 +50,8 @@ import { anonymousOperatorProblem, anonymousOperatorSetting, type AnonymousOpera
 import { callVerdict, refusalFor, refusalCounts, resetRefusalCounts, type OperatorProofRequired } from "./decision.js"
 import { currentCallerProof, currentClientKind } from "./context.js"
 import { unaskedCommitRefusal } from "./policy-commit.js"
+import { answeringProof } from "./judged-proof.js"
+import { DEFAULT_REFUSED_ACTS } from "./acts.js"
 import { tokenlessAcceptancesReport } from "./origin-acceptance.js"
 import type { ClientKind } from "./client-kind.js"
 import { READ_ONLY_NATIVE_TOOLS } from "../permissions/default-action-declarations.js"
@@ -266,7 +268,7 @@ export function withReservedActCounting(server: McpServer): McpServer {
               const door = appDoorRefusal(name, args[0])
               if (door) return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: door.code, message: door.message }) }] }
               const act = gateActOf(name, args)
-              const proof = currentCallerProof()
+              const proof = DEFAULT_REFUSED_ACTS.includes(act) ? answeringProof() : currentCallerProof()
               observeReservedAct(act, proof, name, currentClientKind())
               // `policy_attach` is judged by what it attaches.
               const refusal = (await refusalFor(act, proof, OWNER_ONLY_TOOLS.has(name))) ?? (name === "policy_attach" ? await unaskedCommitRefusal(args[0]) : undefined)
