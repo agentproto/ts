@@ -25,7 +25,7 @@ export class OwnerProofRequiredError extends Error {
   constructor(readonly alias: string) {
     super(
       `the token of bot "${alias}" is used by the approval settings; storing it needs the operator proof. In a terminal on this machine: ` +
-        `\`agentproto call telegram_bot_token_set --input @bot.json\`, bot.json holding {"alias": "${alias}", "token": "..."} (\`agentproto operator-credential status\` says whether this machine has the proof).`,
+        `\`agentproto call telegram_bot_token_set --input @bot.json\`, bot.json holding {"alias": "${alias}", "token": "..."} (\`agentproto operator-credential status\` says whether this machine has the proof). Delete bot.json afterwards.`,
     )
     this.name = "OwnerProofRequiredError"
   }
