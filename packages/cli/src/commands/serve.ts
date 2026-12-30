@@ -79,7 +79,7 @@ import { resolveServeFrameAncestors } from "./serve-frame-ancestors.js"
 import { systemPromptCapsFor } from "./system-prompt-caps.js"
 import { guardDaemonNode } from "../node-version-guard.js"
 import { CONFIG_FILE_PATH, loadConfig } from "@agentproto/runtime/config"
-import { applyServeEnv, compareDaemonEnv } from "./daemon/environment.js"
+import { applyServeEnv, compareDaemonEnv, resolveServeDaemonConfig } from "./daemon/environment.js"
 import {
   loadWorkspacesConfig,
   findWorkspaceByPath,
@@ -344,7 +344,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
 
   // A service launcher supplies its configured values before exec. A
   // foreground invocation fills only the gaps in the caller's environment.
-  applyServeEnv(cfg)
+  const cfgDaemon = resolveServeDaemonConfig(cfg, values.profile)
+  applyServeEnv({ daemon: cfgDaemon })
   dropDesktopCommandGuardEnv()
 
   // Arguments, config and profile are valid: this serve is going to run. A
@@ -355,7 +356,6 @@ export async function runServe(args: readonly string[]): Promise<number> {
   await writeCliJson()
 
   const discovery = createIsolatedDiscovery()
-  const cfgDaemon = { ...(cfg.daemon ?? {}), ...(profile?.daemon ?? {}) }
   const cfgTunnel = { ...(cfg.tunnel ?? {}), ...(profile?.tunnel ?? {}) }
   const cfgFeatures = { ...(cfg.features ?? {}), ...(profile?.features ?? {}) }
 
@@ -1022,7 +1022,10 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // run the CLI that serves this daemon, by absolute path.
   setServingCli(servingCliCommand(process.execPath, resolveCliEntry(process.argv[1]) ?? undefined))
   const daemonDiagnostics = {
-    daemonEnvStatus: async () => compareDaemonEnv(await loadConfig(configPath), process.env),
+    daemonEnvStatus: async () => {
+      const current = await loadConfig(configPath)
+      return compareDaemonEnv({ daemon: resolveServeDaemonConfig(current, values.profile) }, process.env)
+    },
   }
   const bootOutcome = await bootGatewayIdempotent({
     healthUrl,

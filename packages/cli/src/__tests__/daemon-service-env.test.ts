@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { createAgentCliRuntime, type AgentCliDefinition } from "@agentproto/harness"
 import { loadConfig } from "@agentproto/runtime/config"
-import { compareDaemonEnv } from "../commands/daemon/environment.js"
+import { compareDaemonEnv, filterDaemonEnv, resolveServeDaemonConfig } from "../commands/daemon/environment.js"
 import { buildRuntimeStartOptions } from "../commands/serve/runtime-start-options.js"
 import { runServe } from "../commands/serve.js"
 import { daemonServiceEnv, paths, renderPlist, runDaemon, selfHealDaemonPath } from "../commands/daemon.js"
@@ -27,6 +27,30 @@ afterEach(() => {
 })
 
 describe("daemon.env", () => {
+  it("compares profile env settings again after the config changes", () => {
+    const cfg = {
+      activeProfile: "default",
+      daemon: { env: { EXAMPLE_FLAG: "base" } },
+      profiles: {
+        default: { daemon: { env: { EXAMPLE_FLAG: "default" } } },
+        explicit: { daemon: { env: { EXAMPLE_FLAG: "before" } } },
+      },
+    }
+    const running = { EXAMPLE_FLAG: "before" }
+    const status = (profile?: string) =>
+      compareDaemonEnv({ daemon: resolveServeDaemonConfig(cfg, profile) }, running)
+    expect(status("explicit").applied).toEqual(["EXAMPLE_FLAG"])
+    expect(status().stale).toEqual(["EXAMPLE_FLAG"])
+    cfg.profiles.explicit.daemon.env.EXAMPLE_FLAG = "after"
+    expect(status("explicit").stale).toEqual(["EXAMPLE_FLAG"])
+  })
+
+  it("only treats launcher-managed names as case-insensitive on Windows", () => {
+    const env = { PATH: "ignored", HOME: "ignored", Path: "custom", home: "custom" }
+    expect(filterDaemonEnv(env, "linux")).toEqual({ Path: "custom", home: "custom" })
+    expect(filterDaemonEnv(env, "win32")).toEqual({})
+  })
+
   it.runIf(process.platform === "darwin" || process.platform === "linux")(
     "is written into the plist by start/restart, then settles",
     async () => {

@@ -1,15 +1,20 @@
 import type { AgentprotoConfig } from "@agentproto/runtime/config"
 
+export function resolveServeDaemonConfig(cfg: AgentprotoConfig, explicitProfile?: string): NonNullable<AgentprotoConfig["daemon"]> {
+  const name = explicitProfile ?? cfg.activeProfile
+  return { ...cfg.daemon, ...(name ? cfg.profiles?.[name]?.daemon : undefined) }
+}
+
 export function daemonServiceEnv(cfg: AgentprotoConfig): Record<string, string> {
   return filterDaemonEnv(cfg.daemon?.env)
 }
 
 /** The config file can be edited by hand. Keep only valid names and string
  * values, and leave the launcher in charge of PATH and HOME. */
-export function filterDaemonEnv(env?: Record<string, string>): Record<string, string> {
+export function filterDaemonEnv(env?: Record<string, string>, platform = process.platform): Record<string, string> {
   return Object.fromEntries(
     Object.entries(env ?? {}).filter(
-      ([name, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !/^(PATH|HOME)$/i.test(name) && typeof value === "string",
+      ([name, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !/^(PATH|HOME)$/.test(platform === "win32" ? name.toUpperCase() : name) && typeof value === "string",
     ),
   )
 }
