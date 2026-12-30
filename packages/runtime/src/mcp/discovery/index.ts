@@ -75,7 +75,7 @@ export async function discoverMcps(
       )
     }
   }
-  if (!opts.launchApprovalOnly) batches.push(scanRegisteredWorkspaces(ctx, warn))
+  if (!opts.launchApprovalOnly) batches.push(scanRegisteredWorkspaces(ctx, warn, explicitHome))
 
   const out: DiscoveredMcp[] = []
   for (const rows of await Promise.all(batches)) out.push(...rows)
@@ -107,10 +107,13 @@ export async function discoverMcps(
 async function scanRegisteredWorkspaces(
   ctx: McpSourceContext,
   warn: (message: string) => void,
+  explicitHome: boolean,
 ): Promise<DiscoveredMcp[]> {
   let workspaces: WorkspaceEntry[] = []
   try {
-    const cfg = await loadWorkspacesConfig(resolvePath(ctx.home, ".agentproto", "workspaces.json"))
+    const cfg = await loadWorkspacesConfig(
+      explicitHome ? resolvePath(ctx.home, ".agentproto", "workspaces.json") : undefined,
+    )
     workspaces = cfg.workspaces
   } catch (err) {
     warn(`workspaces: load failed — ${(err as Error).message}`)

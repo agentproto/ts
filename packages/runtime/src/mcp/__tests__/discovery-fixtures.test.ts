@@ -199,6 +199,38 @@ describe("MCP discovery fixtures", () => {
     }
   })
 
+  it("without explicit home, workspace discovery follows AGENTPROTO_HOME default path", async () => {
+    const root = await tempHome("agentproto-home")
+    const workspace = join(root, "project")
+    await cp(join(FIXTURES, "workspace", "demo"), workspace, { recursive: true })
+    await mkdir(join(root, ".agentproto"), { recursive: true })
+    await writeFile(
+      join(root, ".agentproto", "workspaces.json"),
+      JSON.stringify({
+        version: 1,
+        workspaces: [{ slug: "demo", path: workspace, addedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }],
+      }),
+    )
+    const prevHome = process.env.HOME
+    const prevAgentprotoHome = process.env.AGENTPROTO_HOME
+    const other = await tempHome("other-home")
+    process.env.HOME = other
+    process.env.AGENTPROTO_HOME = join(root, ".agentproto")
+    try {
+      const found = (await discoverMcps({ platform: "linux", env: {} })).filter(entry => entry.source === "workspace")
+      expect(found.map(entry => entry.name).sort()).toEqual([
+        "fixture-workspace-cursor",
+        "fixture-workspace-mcp",
+        "fixture-workspace-vscode",
+      ])
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME
+      else process.env.HOME = prevHome
+      if (prevAgentprotoHome === undefined) delete process.env.AGENTPROTO_HOME
+      else process.env.AGENTPROTO_HOME = prevAgentprotoHome
+    }
+  })
+
   it("launch approval reads only claude-code and codex, never other source files", async () => {
     const home = await tempHome("launch-approval")
     for (const source of Object.keys(EXPECTED)) {
