@@ -170,6 +170,11 @@ describe("Telegram door", () => {
   const off = "door telegram off"
   const switchOn = { doors: { telegram: "registry" } }
   const settingLine = 'config.json: access.doors.telegram: (absent) -> "registry"'
+  const installed = (...apps: Array<string | { appId: string; access: { remote: boolean } }>) => {
+    writeFileSync(join(home, "apps.json"), JSON.stringify({
+      apps: apps.map(app => ({ dir: home, ...(typeof app === "string" ? { appId: app } : app) })),
+    }))
+  }
 
   it("shows both changes and the exact warnings before one confirmation, then writes both", async () => {
     writeFileSync(configPath(), '{"apps":{"ownerOpening":{"telegramIds":["222","333"]}}}')
@@ -180,8 +185,8 @@ describe("Telegram door", () => {
       expect(screen).toContain("+ binding bnd_")
       expect(screen).toContain(settingLine)
       expect(screen).toContain("Warning: apps.ownerOpening is not enabled or usable.")
-      expect(screen).toContain("Warning: Telegram owner accounts missing from apps.ownerOpening.telegramIds: 111.")
-      expect(screen).toContain("Warning: Listed Telegram accounts without an active registry identity will be refused while the door is on: 222, 333.")
+      expect(screen).toContain('Warning: Telegram owner accounts missing from apps.ownerOpening.telegramIds: "111" (owner "Ada").')
+      expect(screen).not.toContain("will be refused entry to")
       expect(question).toBe('\nType "yes" to write this; anything else changes nothing: ')
       expect((await readAccessRegistry()).state).toBe("missing")
       expect(config()).not.toHaveProperty("access")
@@ -242,6 +247,7 @@ describe("Telegram door", () => {
 
   it("uses the current config under its lock, preserves a concurrent edit and reports already on", async () => {
     await init()
+    installed("notes")
     oldList(["222"])
     const entered = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
@@ -260,8 +266,8 @@ describe("Telegram door", () => {
     await writer
     const result = await command
     expect(result).toMatchObject({ code: 0, out: expect.stringContaining(settingLine) })
-    expect(result.out).toContain("Warning: Telegram owner accounts missing from apps.ownerOpening.telegramIds: 111.")
-    expect(result.out).toContain("while the door is on: 222.")
+    expect(result.out).toContain('Warning: Telegram owner accounts missing from apps.ownerOpening.telegramIds: "111" (owner "Ada").')
+    expect(result.out).toContain('Warning: Telegram account "222" will be refused entry to: "notes".')
     expect(config()).toMatchObject({ access: switchOn, daemon: { port: 4321 } })
     const before = readFileSync(configPath(), "utf8")
     expect(await run(on)).toMatchObject({ code: 0, asked: 0, out: expect.stringContaining("Telegram door is already on") })
@@ -296,6 +302,7 @@ describe("Telegram door", () => {
     for (const command of [on, off]) {
       expect(await run(command)).toMatchObject({ code: 1, asked: 0, err: expect.stringContaining(message) })
     }
+    expect((await run(off)).err).toContain("remove the `access` section from config.json by hand")
     expect(readFileSync(configPath(), "utf8")).toBe(raw)
   })
 
@@ -306,6 +313,7 @@ describe("Telegram door", () => {
     expect(result).toMatchObject({ code: 0, asked: 1 })
     expect(result.out).toContain('config.json: access.doors.telegram: "registry" -> (absent)')
     expect(result.out).toContain("Telegram door is off (access.doors.telegram = (absent)).")
+    expect(result.out).toContain('Every listed Telegram account will be able to enter apps otherwise open to it: "111".')
     expect(JSON.stringify(config())).toBe(JSON.stringify(rest))
     expect((await readAccessRegistry()).state).toBe("missing")
   })
@@ -322,6 +330,98 @@ describe("Telegram door", () => {
     await shown("on")
     writeFileSync(configPath(), '{"access":null}')
     await shown("unusable")
+  })
+
+  it("quotes and escapes registry subjects and owner names on the confirmation screen", async () => {
+    await init()
+    oldList(["111"])
+    const current = await registry()
+    const subject = "111\n\u001b[2J"
+    const name = "Ada\n\u001b[31m"
+    writeFileSync(accessRegistryPath(), JSON.stringify({
+      ...current,
+      persons: current.persons.map(person => ({
+        ...person,
+        name,
+        identities: person.identities.map(i => i.provider === "telegram" ? { ...i, subject } : i),
+      })),
+    }))
+    const { out } = await run(on, { answer: "no" })
+    expect(out).not.toContain("\u001b")
+    expect(out).toContain('"111\\n\\u001b[2J" (owner "Ada\\n\\u001b[31m")')
+    expect(out).not.toContain("111\n")
+  })
+
+  it("names the owner first and shows the entry gained or lost on each eligible app", async () => {
+    const person = await init()
+    installed("notes", "reports", "closed", "isolated", { appId: "private", access: { remote: false } })
+    const current = await registry()
+    const [owner] = current.persons
+    const [original] = current.bindings
+    if (!owner || !original) throw new Error("expected first owner and binding")
+    const telegram = owner.identities.find(i => i.provider === "telegram")!
+    const other = (id: string, subject: string) => ({ ...owner, id, identities: [{ ...telegram, subject, linked_by: person }] })
+    writeFileSync(accessRegistryPath(), JSON.stringify({
+      ...current,
+      persons: [owner, other("per_denied", "222"), other("per_allowed", "333")],
+      bindings: [
+        original,
+        { ...original, id: "bnd_app_deny", on: "host/apps/notes", effect: "deny", when: { channel: ["telegram"] } },
+        { ...original, id: "bnd_app_allow", who: "user://per_allowed", role: undefined, permissions: ["app.screen.open"] },
+      ],
+    }))
+    const apps = {
+      isolated: ["isolated"],
+      ownerOpening: { enabled: true, telegramIds: ["222", "333", "111"], telegramBotIds: ["999"], closedApps: ["closed"] },
+    }
+    oldList([], { apps })
+    const enabled = await run(on, { answer: "no" })
+    expect(enabled.out.match(/^Warning: Telegram account.+$/gm)).toEqual([
+      'Warning: Telegram account "111" (owner "Ada") will be refused entry to: "notes".',
+      'Warning: Telegram account "222" will be refused entry to: "notes", "reports".',
+    ])
+    oldList([], { apps, access: switchOn })
+    const disabled = await run(off, { answer: "no" })
+    expect(disabled.out.match(/^Warning: Telegram account.+$/gm)).toEqual([
+      'Warning: Telegram account "111" (owner "Ada") will regain entry to: "notes".',
+      'Warning: Telegram account "222" will regain entry to: "notes", "reports".',
+    ])
+  })
+
+  it("shows the registry drift warning before asking to turn the door on", async () => {
+    await init()
+    oldList(["111"])
+    const current = await registry()
+    writeFileSync(accessRegistryPath(), JSON.stringify({
+      ...current, persons: current.persons.map(person => ({ ...person, name: "Edited" })),
+    }))
+    const warning = (await run("show")).out.match(/^WARNING:.+$/m)?.[0]
+    expect(warning).toContain("is not what it wrote")
+    let screen = ""
+    const ask = vi.fn(async () => {
+      expect(screen).toContain(warning)
+      return "no"
+    })
+    await run(on, { ask, out: text => { screen += text } })
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it("points an existing registry to the command that finishes setup", async () => {
+    await init()
+    expect(await run(bootstrap)).toMatchObject({
+      code: 1, asked: 0, err: expect.stringContaining("`agentproto access door telegram on` to finish"),
+    })
+  })
+
+  it("shows that a registry creation opens entry when the switch is already on", async () => {
+    oldList(["111"], { access: switchOn })
+    let screen = ""
+    const ask = vi.fn(async () => {
+      expect(screen).toContain("The Telegram door is already on. Creating the registry will let the listed owner into apps otherwise open to that account.")
+      return "no"
+    })
+    await run(bootstrap, { ask, out: text => { screen += text } })
+    expect(ask).toHaveBeenCalledTimes(1)
   })
 })
 
