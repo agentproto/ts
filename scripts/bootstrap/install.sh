@@ -4,6 +4,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --min-node 22.19 --app <spec>
+#   curl -fsSL .../install.sh | bash -s -- --node-only
 #   curl -fsSL .../install.sh | bash -s -- --uninstall
 #
 # What it does, in order (each step prints why + the command it runs):
@@ -25,12 +26,17 @@
 #      GET http://127.0.0.1:<port>/health (default port 18790).
 #   4. Optional: --app <spec> runs `agentproto app install <spec>`.
 #
+# --node-only stops after step 1: it installs/reuses Node, links node/npm/npx
+# into ~/.agentproto/bin, adds the PATH block, and prints
+# `node: <absolute path>` on stdout. No CLI, no daemon, no doctor.
+#
 # Safe to run twice: Node is not downloaded again, a healthy daemon is left
 # alone, the PATH block is never duplicated. Every failure prints why + the
 # manual command, never a bare exit.
 #
 # Options:
 #   --min-node <v>      minimum Node version to accept (default 22.19)
+#   --node-only         install/reuse Node only, then stop (prints `node: <path>`)
 #   --app <spec>        also run `agentproto app install <spec>`
 #   --app-sha256 <hex>  checksum passed to `app install --sha256`
 #   --force             reinstall the CLI even if the installed version is current
@@ -84,8 +90,9 @@ step_done() {
 
 usage() {
   cat <<'USAGE'
-install.sh [--force] [--no-doctor] [--min-node <v>] [--app <spec> [--app-sha256 <hex>]] | --uninstall [--purge-data]
+install.sh [--force] [--no-doctor] [--min-node <v>] [--node-only] [--app <spec> [--app-sha256 <hex>]] | --uninstall [--purge-data]
   --min-node <v>      minimum Node version to accept (default 22.19)
+  --node-only         install/reuse Node only, then stop (prints `node: <path>`)
   --app <spec>        also run `agentproto app install <spec>`
   --app-sha256 <hex>  checksum passed to `app install --sha256`
   --force             reinstall the CLI even if it is already current
@@ -440,6 +447,7 @@ main() {
   APP_SPEC=""
   APP_SHA=""
   UNINSTALL=0
+  NODE_ONLY=0
   FORCE="${AGENTPROTO_FORCE:-0}"
   PURGE=0
   NO_DOCTOR=0
@@ -448,6 +456,7 @@ main() {
     case "$1" in
       --min-node) [ $# -ge 2 ] || die "--min-node needs a version." "install.sh --min-node 22.19"; MIN_NODE="$2"; shift 2 ;;
       --min-node=*) MIN_NODE="${1#*=}"; shift ;;
+      --node-only) NODE_ONLY=1; shift ;;
       --app) [ $# -ge 2 ] || die "--app needs a spec." "install.sh --app <dir|url|file|appId>"; APP_SPEC="$2"; shift 2 ;;
       --app=*) APP_SPEC="${1#*=}"; shift ;;
       --app-sha256) [ $# -ge 2 ] || die "--app-sha256 needs a hex digest." "install.sh --app <spec> --app-sha256 <hex>"; APP_SHA="$2"; shift 2 ;;
@@ -460,6 +469,12 @@ main() {
       *) die "Unknown option: $1" "install.sh --help" ;;
     esac
   done
+  if [ "$NODE_ONLY" = 1 ] && [ -n "$APP_SPEC" ]; then
+    die "--node-only cannot be used with --app." "install.sh --node-only"
+  fi
+  if [ "$NODE_ONLY" = 1 ] && [ "$UNINSTALL" = 1 ]; then
+    die "--node-only cannot be used with --uninstall." "install.sh --node-only"
+  fi
   MIN_MM="$(mm_of "$MIN_NODE")"
   case "$MIN_NODE" in
     [0-9]*) ;;
@@ -500,6 +515,23 @@ main() {
   bold "agentproto bootstrap — $OS_ID / $arch"
   command_exists curl || die "curl is required." "Install curl, then re-run this script."
   ensure_node
+  if [ "$NODE_ONLY" = 1 ]; then
+    mkdir -p "$AP/bin"
+    if [ -x "$AP/node/bin/node" ]; then
+      ln -sf "$AP/node/bin/node" "$AP/bin/node"
+      ln -sf "$AP/node/bin/npm" "$AP/bin/npm"
+      ln -sf "$AP/node/bin/npx" "$AP/bin/npx"
+    fi
+    if [ -d "$AP/node" ] && [ ! -e "$AP/npm" ]; then
+      : >"$MARKER"
+      rm -f "$KEPT_MARKER"
+    fi
+    setup_path
+    step_done
+    command -v node >/dev/null 2>&1 || die "node is not on PATH after install." "Install Node from https://nodejs.org/, then re-run this script."
+    printf 'node: %s\n' "$(command -v node)"
+    return 0
+  fi
   install_cli
   setup_path
   ensure_daemon
