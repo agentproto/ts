@@ -11,7 +11,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import type { SupervisedProcess } from "../../remote-providers/process-supervisor.js"
-import { fingerprintProcess, isPidAlive, killPid } from "../../tunnels/process-identity.js"
+import {
+  fingerprintProcess,
+  isPidAlive,
+  killPid,
+  readIdentityWithRetry,
+  type IdentityRetryHandle,
+} from "../../tunnels/process-identity.js"
 
 interface Known {
   readonly pid: number
@@ -46,9 +52,6 @@ function read(workspace: string): ConnectorRecord | undefined {
 
 const remove = (workspace: string): void => rmSync(connectorRecordPath(workspace), { force: true })
 
-const DEFAULT_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1_600] as const
-const DEFAULT_RETRY_WINDOW_MS = 5_000
-
 /** The latest launch per workspace. A delayed retry of an older launch must never write over it or recreate it. */
 const latestLaunch = new Map<string, symbol>()
 
@@ -69,12 +72,6 @@ export interface RecordConnectorDeps {
   retryWindowMs?: number
 }
 
-const defaultAfter = (ms: number, fn: () => void): (() => void) => {
-  const t = setTimeout(fn, ms)
-  t.unref?.()
-  return () => clearTimeout(t)
-}
-
 const defaultWarn = (line: string): void => console.warn(line)
 
 /**
@@ -86,36 +83,24 @@ export function recordConnector(workspace: string, proc: SupervisedProcess, deps
   const { pid } = proc
   const fingerprint = deps.fingerprint ?? fingerprintProcess
   const alive = deps.isAlive ?? isPidAlive
-  const after = deps.after ?? defaultAfter
-  const now = deps.now ?? Date.now
   const warn = deps.warn ?? defaultWarn
   if (pid === null || !alive(pid)) return
 
   const path = connectorRecordPath(workspace)
   const token = Symbol("connector-launch")
   latestLaunch.set(workspace, token)
-  const startedAt = now()
-  const retryDelaysMs = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
-  const retryWindowMs = deps.retryWindowMs ?? DEFAULT_RETRY_WINDOW_MS
 
   let exited = false
   let stopped = false
-  let cancelTimer: (() => void) | null = null
-  let retryIndex = 0
   let ownerIdentity: string | null = null
+  let retry: IdentityRetryHandle | null = null
 
   const stop = (): void => {
     stopped = true
-    if (cancelTimer) {
-      cancelTimer()
-      cancelTimer = null
-    }
+    retry?.cancel()
+    retry = null
   }
   const stillCurrent = (): boolean => !stopped && !exited && latestLaunch.get(workspace) === token
-  const giveUp = (): void => {
-    warn("[phone-connect] the connector identity could not be read; the connector will not be recorded")
-    stop()
-  }
 
   proc.onExit(() => {
     exited = true
@@ -133,24 +118,24 @@ export function recordConnector(workspace: string, proc: SupervisedProcess, deps
     stop()
   }
 
-  const attempt = (): void => {
-    if (!stillCurrent()) return stop()
+  retry = readIdentityWithRetry<{ identity: string; owner: string }>({
+    after: deps.after,
+    now: deps.now,
+    retryDelaysMs: deps.retryDelaysMs,
+    retryWindowMs: deps.retryWindowMs,
     // After a failed read, the launched child may have exited and its pid been reused: never write then.
-    if (!alive(pid)) return stop()
-    if (now() - startedAt >= retryWindowMs) return giveUp()
-    const identity = fingerprint(pid)
-    if (ownerIdentity === null) ownerIdentity = fingerprint(process.pid)
-    if (identity !== null && ownerIdentity !== null) return write(identity, ownerIdentity)
-    if (now() - startedAt >= retryWindowMs) return giveUp()
-    const delay = retryDelaysMs[retryIndex++]
-    if (delay === undefined) return giveUp()
-    cancelTimer = after(delay, () => {
-      cancelTimer = null
-      attempt()
-    })
-  }
-
-  attempt()
+    isWanted: () => stillCurrent() && alive(pid),
+    read: () => {
+      const identity = fingerprint(pid)
+      if (ownerIdentity === null) ownerIdentity = fingerprint(process.pid)
+      return identity !== null && ownerIdentity !== null ? { identity, owner: ownerIdentity } : null
+    },
+    onRead: ({ identity, owner }) => write(identity, owner),
+    onGiveUp: () => {
+      warn("[phone-connect] the connector identity could not be read; the connector will not be recorded")
+      stop()
+    },
+  })
 }
 
 /** Stops the connector a dead daemon left behind, if there is one. Called when the door is made, before any gesture. */

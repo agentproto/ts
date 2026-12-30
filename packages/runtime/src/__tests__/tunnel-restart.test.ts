@@ -476,7 +476,7 @@ describe("connector process identity", () => {
     expect(commandLineMatchesProvider(["curl", "https://ngrok.example.test"], "ngrok")).toBe(false)
   })
 
-  it("adopts a live non-cloudflare orphan through the real provider-aware fallback", async () => {
+  it("does not adopt or signal a live orphan on the program name alone when no identity was recorded", async () => {
     const persistPath = join(tmp, "ngrok-orphan.json")
     writeTunnels(persistPath, [
       provisionedFixture({
@@ -493,6 +493,7 @@ describe("connector process identity", () => {
     ])
     const rec: Rec = { starts: [], stops: 0 }
     const kills: number[] = []
+    const logged: string[] = []
     const reg = makeRegistry(
       rec,
       {
@@ -502,20 +503,27 @@ describe("connector process identity", () => {
             ? { argv: ["/usr/local/bin/ngrok", "http", "4000"], started: "12345" }
             : null,
         killProcess: pid => void kills.push(pid),
+        onLog: line => logged.push(line),
       },
       persistPath,
     )
     await reg.restoreOnBoot()
 
-    expect(rec.starts).toHaveLength(0)
+    expect(rec.starts).toHaveLength(1)
     expect(kills).toEqual([])
     expect(reg.get("tun_ngrok")).toMatchObject({
       status: "active",
       provider: "ngrok",
-      pid: 987654321,
+      pid: 987_654_242,
       publicUrl: "https://demo.ngrok-free.app",
     })
-    expect(reg.get("tun_ngrok")?.pidIdentity).toMatch(/^[0-9a-f]{32}$/)
+    expect(reg.get("tun_ngrok")?.pidIdentity).toBeUndefined()
+    const warning = logged.find(line => line.includes("no recorded process identity"))
+    expect(warning).toContain("tun_ngrok")
+    expect(warning).toContain("987654321")
+    expect(warning).not.toContain("/usr/local/bin/ngrok")
+    expect(warning).not.toContain("http 4000")
+    expect(warning).not.toContain("demo.ngrok-free.app")
   })
 
   it("does not adopt or signal a legacy pid whose process only mentions the binary in an argument", async () => {

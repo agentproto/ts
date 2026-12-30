@@ -4,12 +4,11 @@
  *
  * When a tunnel starts, the registry persists an opaque hash of the child's
  * command line plus its OS start time. At the next boot the same hash must
- * match before the persisted pid is adopted or signalled. Descriptors saved
- * before those fingerprints existed fall back to a provider-aware executable
- * check (`cloudflared` for the Cloudflare providers, `ngrok` for ngrok, an
- * adapter package path segment for adapters). Neither path keeps raw command
- * lines on disk. If the OS process data cannot be read, the checks fail
- * closed (no adoption, no signal) rather than trusting a bare liveness probe.
+ * match before the persisted pid is adopted or signalled. Without a recorded
+ * hash nothing is adopted or signalled: a descriptor saved before fingerprints
+ * existed is left alone. No path keeps raw command lines on disk. If the OS
+ * process data cannot be read, the checks fail closed (no adoption, no signal)
+ * rather than trusting a bare liveness probe.
  */
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -146,7 +145,91 @@ export function fingerprintProcess(
     .slice(0, 32)
 }
 
-/** Whether a live pid's command line identifies the expected provider. */
+export const IDENTITY_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1_600] as const
+export const IDENTITY_RETRY_WINDOW_MS = 5_000
+
+export interface IdentityRetryHandle {
+  cancel(): void
+}
+
+export interface IdentityRetryDeps<T> {
+  /** Read once per attempt; return null when unreadable to try again. */
+  read: () => T | null
+  /** Called once with the first readable value. */
+  onRead: (value: T) => void
+  /** Called once when the attempts end without a value (not on cancel). */
+  onGiveUp?: () => void
+  /** Checked before each attempt and each retry; false cancels. */
+  isWanted?: () => boolean
+  /** Schedules one retry and returns its cancel function. Defaults to an unref'd timer. */
+  after?: (ms: number, fn: () => void) => () => void
+  /** Clock for the time budget. Defaults to `Date.now`. */
+  now?: () => number
+  /** Delays between attempts. Defaults to 50, 100, 200, 400, 800 and 1600ms. */
+  retryDelaysMs?: readonly number[]
+  /** Total time budget. Defaults to 5000ms. */
+  retryWindowMs?: number
+}
+
+const defaultAfter = (ms: number, fn: () => void): (() => void) => {
+  const t = setTimeout(fn, ms)
+  t.unref?.()
+  return () => clearTimeout(t)
+}
+
+/**
+ * Reads an identity now, then retries with growing delays within a bounded
+ * time window. The first read is synchronous; later reads run on an unref'd
+ * timer, so the caller never waits and the timer never keeps the daemon alive.
+ */
+export function readIdentityWithRetry<T>(deps: IdentityRetryDeps<T>): IdentityRetryHandle {
+  const after = deps.after ?? defaultAfter
+  const now = deps.now ?? Date.now
+  const retryDelaysMs = deps.retryDelaysMs ?? IDENTITY_RETRY_DELAYS_MS
+  const retryWindowMs = deps.retryWindowMs ?? IDENTITY_RETRY_WINDOW_MS
+  const startedAt = now()
+  let cancelled = false
+  let cancelTimer: (() => void) | null = null
+  let retryIndex = 0
+
+  const cancel = (): void => {
+    cancelled = true
+    if (cancelTimer) {
+      cancelTimer()
+      cancelTimer = null
+    }
+  }
+  const giveUp = (): void => {
+    if (cancelled) return
+    cancel()
+    deps.onGiveUp?.()
+  }
+  const attempt = (): void => {
+    if (cancelled) return
+    if (deps.isWanted && !deps.isWanted()) return cancel()
+    if (now() - startedAt >= retryWindowMs) return giveUp()
+    const value = deps.read()
+    if (value !== null && value !== undefined) {
+      cancel()
+      deps.onRead(value)
+      return
+    }
+    if (now() - startedAt >= retryWindowMs) return giveUp()
+    const delay = retryDelaysMs[retryIndex++]
+    if (delay === undefined) return giveUp()
+    cancelTimer = after(delay, () => {
+      cancelTimer = null
+      attempt()
+    })
+  }
+  attempt()
+  return { cancel }
+}
+
+/**
+ * Whether a live pid's command line identifies the expected provider.
+ * Kept exported for tests; no production path adopts or signals on it.
+ */
 export function processMatchesProvider(
   pid: number,
   provider: string,

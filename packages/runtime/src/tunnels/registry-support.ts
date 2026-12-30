@@ -12,6 +12,80 @@ import {
 } from "../remote-providers/registry.js"
 import type { RemoteProvider, TunnelIdentity } from "../remote-providers/types.js"
 import type { TunnelDescriptor, TunnelProvider } from "./registry.js"
+import { readIdentityWithRetry, type IdentityRetryHandle } from "./process-identity.js"
+
+export function assertGatewayNotExposed(
+  gatewayGuard: { port: number; isProtected: () => boolean } | undefined,
+  t: { access?: "private" | "public"; targetHost: string; targetPort: number },
+): void {
+  const g = gatewayGuard
+  if (!g || t.access !== "public" || t.targetPort !== g.port) return
+  if (!LOOPBACK_TARGETS.has(t.targetHost.toLowerCase())) return
+  if (g.isProtected()) return
+  throw new Error(
+    `refusing a public tunnel to this daemon's own port ${g.port}: it does not ` +
+      "authenticate remote requests unless remote mode is on (remote_enable). " +
+      "Drop `public: true` so the access guard sits in front, or enable remote mode first.",
+  )
+}
+
+export async function mergeCredsForDescriptor(
+  desc: TunnelDescriptor,
+  readCreds: ((slug: string) => Promise<TunnelCreds | null>) | undefined,
+): Promise<TunnelCreds> {
+  const slug = normalizeProviderSlug(desc.provider)
+  const stored = readCreds ? (await readCreds(slug)) ?? {} : {}
+  const creds: TunnelCreds = { ...stored }
+  if (desc.hostname) creds.hostname = desc.hostname
+  if (desc.credentialsFile) creds.credentialsFile = desc.credentialsFile
+  if (desc.tunnelId) {
+    creds.tunnelId = desc.tunnelId
+    // A stored `credentialsFile` is the provider-level default captured at
+    // `setup_tunnel_provider` time — it belongs to the stored `tunnelId`.
+    // When this descriptor targets a *different* tunnelId and carries no
+    // credentialsFile of its own, the stored one is another tunnel's secret
+    // (→ cloudflared "Unauthorized: Invalid tunnel secret"). Drop it so the
+    // named provider falls back to the per-tunnel ~/.cloudflared/<id>.json.
+    if (
+      !desc.credentialsFile &&
+      stored.credentialsFile &&
+      stored.tunnelId &&
+      stored.tunnelId !== desc.tunnelId
+    ) {
+      delete creds.credentialsFile
+    }
+  }
+  return creds
+}
+
+/** Warning for a live pid with no recorded identity: tunnel id and pid only. */
+export function unidentifiedPidWarning(id: string, pid: number): string {
+  return `[tunnel] ${id}: no recorded process identity for pid ${pid}; it will not be adopted or signalled`
+}
+
+/** Reads a just-started connector's identity without making the start wait for retries. */
+export function watchStartedProcessIdentity(args: {
+  pid: number
+  read: (pid: number) => string | null
+  isCurrent: () => boolean
+  onIdentity: (identity: string) => void
+  onUnreadable: () => void
+  after?: (ms: number, fn: () => void) => () => void
+  now?: () => number
+}): IdentityRetryHandle {
+  return readIdentityWithRetry<string>({
+    after: args.after,
+    now: args.now,
+    isWanted: args.isCurrent,
+    read: () => args.read(args.pid),
+    onRead: identity => {
+      if (args.isCurrent()) args.onIdentity(identity)
+    },
+    onGiveUp: () => {
+      if (args.isCurrent()) args.onUnreadable()
+    },
+  })
+}
 
 /** Providers whose descriptor tracks a `hostnames` list (swap-capable) and owns remote state to purge. */
 export const HOSTNAME_LIST_SLUGS = new Set([CLOUDFLARE_MANAGED_SLUG, CLOUDFLARE_PROVISIONED_SLUG])

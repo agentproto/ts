@@ -35,7 +35,7 @@ import {
   fingerprintProcess,
   isPidAlive,
   killPid,
-  processMatchesProvider,
+  type IdentityRetryHandle,
   type ProcessInfoReader,
 } from "./process-identity.js"
 
@@ -62,19 +62,22 @@ import {
 } from "./boot-retry.js"
 import {
   appendToken,
+  assertGatewayNotExposed,
   credentialSecretsFor,
   defaultAutostartForProvider,
   HOSTNAME_LIST_SLUGS,
   hostnamesOf,
   identityOf,
-  LOOPBACK_TARGETS,
   makeAdoptedProvider,
   makeStubProvider,
+  mergeCredsForDescriptor,
   normalizeHostname,
   PUBLIC_ACCESS_WARNING,
   redactSecrets,
   rootRequestOf,
   settleUnanswered,
+  unidentifiedPidWarning,
+  watchStartedProcessIdentity,
   withHost,
 } from "./registry-support.js"
 
@@ -230,6 +233,8 @@ interface TunnelEntry {
   bootRetry?: ReturnType<typeof setTimeout>
   generation?: number
   deleting?: boolean
+  /** Pending retry for this start's process identity. */
+  identityRetry?: IdentityRetryHandle
 }
 
 export interface CreateTunnelInput {
@@ -295,12 +300,16 @@ export interface TunnelRegistryOptions {
   gatewayGuard?: { port: number; isProtected: () => boolean }
   /** Process liveness probe (tests). Defaults to `process.kill(pid, 0)`. */
   isProcessAlive?: (pid: number) => boolean
-  /** Process-identity probe (tests); overrides fingerprint/binary checks. */
+  /** Process-identity probe (tests only); overrides the fingerprint check. */
   isConnectorProcess?: (pid: number, provider: string) => boolean
   /** Process fingerprint reader (tests); defaults to cmdline+start-time hash. */
   readProcessFingerprint?: (pid: number) => string | null
-  /** Process-info reader (tests) feeding fingerprint + provider fallback. */
+  /** Process-info reader (tests) feeding the process fingerprint. */
   readProcessInfo?: ProcessInfoReader
+  /** Retry timer seam (tests). Defaults to an unref'd timer. */
+  after?: (ms: number, fn: () => void) => () => void
+  /** Clock seam for the identity retry window (tests). Defaults to `Date.now`. */
+  now?: () => number
   /** Signal seam (tests). Defaults to `process.kill(pid, signal)`. */
   killProcess?: (pid: number, signal?: NodeJS.Signals) => void
   /** Boot autostart retry policy (delays, attempts, provisioned spacing). */
@@ -330,6 +339,8 @@ export class TunnelRegistry {
   private readonly isConnectorProcess?: TunnelRegistryOptions["isConnectorProcess"]
   private readonly readProcessInfo?: ProcessInfoReader
   private readonly readProcessFingerprint: (pid: number) => string | null
+  private readonly after?: (ms: number, fn: () => void) => () => void
+  private readonly now?: () => number
   private readonly killProcess: (pid: number, signal?: NodeJS.Signals) => void
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private readonly changeListeners = new Set<() => void>()
@@ -352,6 +363,8 @@ export class TunnelRegistry {
     this.readProcessFingerprint =
       opts.readProcessFingerprint ??
       (opts.readProcessInfo ? pid => fingerprintProcess(pid, opts.readProcessInfo) : fingerprintProcess)
+    this.after = opts.after
+    this.now = opts.now
     this.killProcess = opts.killProcess ?? killPid
     const bootRetryConfig = resolveBootRetryOptions(opts.bootRetry)
     this.bootRetry = new BootRetryManager<TunnelEntry>({
@@ -434,7 +447,7 @@ export class TunnelRegistry {
 
     this.assertHostnameNotSplit(hostname, targetHost, input.targetPort, input.public ? "public" : "private")
 
-    this.assertGatewayNotExposed({
+    assertGatewayNotExposed(this.gatewayGuard, {
       access: input.public ? "public" : "private",
       targetHost,
       targetPort: input.targetPort,
@@ -640,6 +653,8 @@ export class TunnelRegistry {
   }
 
   private advanceGeneration(entry: TunnelEntry): number {
+    entry.identityRetry?.cancel()
+    entry.identityRetry = undefined
     entry.generation = (entry.generation ?? 0) + 1
     return entry.generation
   }
@@ -651,7 +666,7 @@ export class TunnelRegistry {
     // Re-checked on every start: an autostart tunnel restored at boot must
     // not come back unguarded if bearer mode was turned off since.
     try {
-      this.assertGatewayNotExposed(desc)
+      assertGatewayNotExposed(this.gatewayGuard, desc)
     } catch (err) {
       desc.status = "error"
       desc.lastError = err instanceof Error ? err.message : String(err)
@@ -772,10 +787,6 @@ export class TunnelRegistry {
     desc.publicUrl = result.publicUrl
     desc.pid = result.pid
     delete desc.pidIdentity
-    if (result.pid) {
-      const pidIdentity = this.readProcessFingerprint(result.pid)
-      if (pidIdentity) desc.pidIdentity = pidIdentity
-    }
     if (result.tunnelId) desc.tunnelId = result.tunnelId
     if (result.hostnames && result.hostnames.length > 0) {
       desc.hostnames = [...result.hostnames]
@@ -786,6 +797,25 @@ export class TunnelRegistry {
     desc.status = (unanswered = result.unanswered === true) ? "starting" : "active"
     if (unanswered) settleUnanswered(entry)
     this.schedulePersist()
+    if (result.pid) this.watchIdentity(entry, result.pid, generation)
+  }
+
+  private watchIdentity(entry: TunnelEntry, pid: number, generation: number): void {
+    const { desc } = entry
+    entry.identityRetry?.cancel()
+    entry.identityRetry = watchStartedProcessIdentity({
+      pid,
+      read: this.readProcessFingerprint,
+      isCurrent: () => this.ownsAttempt(entry, generation) && desc.pid === pid,
+      onIdentity: identity => {
+        desc.pidIdentity = identity
+        this.schedulePersist()
+        this.persistNow()
+      },
+      onUnreadable: () => this.onLog?.(unidentifiedPidWarning(desc.id, pid)),
+      after: this.after,
+      now: this.now,
+    })
   }
 
   private markStopped(desc: TunnelDescriptor): void {
@@ -945,7 +975,12 @@ export class TunnelRegistry {
     entry.orphanIdentity = undefined
     if (!pid || pid <= 0) return false
     const { desc } = entry
-    if (!this.ownsProcess(pid, desc.provider, identity)) return false
+    if (!this.ownsProcess(pid, desc.provider, identity)) {
+      if (identity === undefined && !this.isConnectorProcess && this.isProcessAlive(pid)) {
+        this.onLog?.(unidentifiedPidWarning(desc.id, pid))
+      }
+      return false
+    }
     if (desc.access !== "public") {
       this.reapOrphanPid(pid, desc.provider, identity)
       return false
@@ -955,7 +990,7 @@ export class TunnelRegistry {
     // an unprotected gateway, never split a hostname across targets. On
     // refusal reap the old child and let the caller surface the error.
     try {
-      this.assertGatewayNotExposed(desc)
+      assertGatewayNotExposed(this.gatewayGuard, desc)
       const access = desc.access ?? "private"
       for (const hostname of [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])]) {
         this.assertHostnameNotSplit(hostname, desc.targetHost, desc.targetPort, access, desc.id)
@@ -964,8 +999,7 @@ export class TunnelRegistry {
       this.reapOrphanPid(pid, desc.provider, identity)
       return false
     }
-    const liveIdentity = this.readProcessFingerprint(pid) ?? identity
-    if (liveIdentity) desc.pidIdentity = liveIdentity
+    if (identity !== undefined) desc.pidIdentity = identity
     desc.pid = pid
     desc.status = "active"
     delete desc.stoppedAt
@@ -975,7 +1009,7 @@ export class TunnelRegistry {
     entry.guard = undefined
     entry.provider = makeAdoptedProvider(
       pid,
-      () => this.ownsProcess(pid, desc.provider, liveIdentity),
+      () => this.ownsProcess(pid, desc.provider, identity),
       this.killProcess,
     )
     this.onLog?.(
@@ -1243,8 +1277,8 @@ export class TunnelRegistry {
   private ownsProcess(pid: number, provider: string, identity?: string): boolean {
     if (pid <= 0 || !this.isProcessAlive(pid)) return false
     if (this.isConnectorProcess) return this.isConnectorProcess(pid, provider)
-    if (identity !== undefined) return this.readProcessFingerprint(pid) === identity
-    return processMatchesProvider(pid, provider, this.readProcessInfo)
+    if (identity === undefined) return false
+    return this.readProcessFingerprint(pid) === identity
   }
 
   /** Stop a verified orphan pid through the injectable kill seam. */
@@ -1262,7 +1296,12 @@ export class TunnelRegistry {
     const identity = entry.orphanIdentity
     entry.orphanPid = undefined
     entry.orphanIdentity = undefined
-    if (pid !== undefined) this.reapOrphanPid(pid, entry.desc.provider, identity)
+    if (pid === undefined) return
+    if (identity === undefined && !this.isConnectorProcess && this.isProcessAlive(pid)) {
+      this.onLog?.(unidentifiedPidWarning(entry.desc.id, pid))
+      return
+    }
+    this.reapOrphanPid(pid, entry.desc.provider, identity)
   }
 
   // ── test seam ─────────────────────────────────────────────────────
@@ -1288,51 +1327,11 @@ export class TunnelRegistry {
    * third-party secrets) merged with descriptor-carried config (named's
    * hostname/tunnelId/credentialsFile), descriptor taking precedence.
    */
-  protected async credsForDescriptor(
-    desc: TunnelDescriptor,
-  ): Promise<TunnelCreds> {
-    const slug = normalizeProviderSlug(desc.provider)
-    const stored = this.readCreds ? (await this.readCreds(slug)) ?? {} : {}
-    const creds: TunnelCreds = { ...stored }
-    if (desc.hostname) creds.hostname = desc.hostname
-    if (desc.credentialsFile) creds.credentialsFile = desc.credentialsFile
-    if (desc.tunnelId) {
-      creds.tunnelId = desc.tunnelId
-      // A stored `credentialsFile` is the provider-level default captured at
-      // `setup_tunnel_provider` time — it belongs to the stored `tunnelId`.
-      // When this descriptor targets a *different* tunnelId and carries no
-      // credentialsFile of its own, the stored one is another tunnel's secret
-      // (→ cloudflared "Unauthorized: Invalid tunnel secret"). Drop it so the
-      // named provider falls back to the per-tunnel ~/.cloudflared/<id>.json.
-      if (
-        !desc.credentialsFile &&
-        stored.credentialsFile &&
-        stored.tunnelId &&
-        stored.tunnelId !== desc.tunnelId
-      ) {
-        delete creds.credentialsFile
-      }
-    }
-    return creds
+  protected credsForDescriptor(desc: TunnelDescriptor): Promise<TunnelCreds> {
+    return mergeCredsForDescriptor(desc, this.readCreds)
   }
 
   // ── private ──────────────────────────────────────────────────────
-
-  private assertGatewayNotExposed(t: {
-    access?: "private" | "public"
-    targetHost: string
-    targetPort: number
-  }): void {
-    const g = this.gatewayGuard
-    if (!g || t.access !== "public" || t.targetPort !== g.port) return
-    if (!LOOPBACK_TARGETS.has(t.targetHost.toLowerCase())) return
-    if (g.isProtected()) return
-    throw new Error(
-      `refusing a public tunnel to this daemon's own port ${g.port}: it does not ` +
-        "authenticate remote requests unless remote mode is on (remote_enable). " +
-        "Drop `public: true` so the access guard sits in front, or enable remote mode first.",
-    )
-  }
 
   private requireEntry(idOrName: string): TunnelEntry {
     const entry = this.findEntryByIdOrName(idOrName)
