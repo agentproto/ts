@@ -421,6 +421,77 @@ new_scenario "purge-alone"
 SYS_NODE=22.19.0 run_install "$SCEN" --purge-data
 assert_fail "--purge-data without --uninstall: refused"
 
+# --- node-only: Node only, no CLI/daemon/doctor, machine-readable path ---------------
+new_scenario "node-only-system"
+SYS_NODE=22.19.0 run_install "$SCEN" --node-only
+assert_exit 0 "node-only (system node): exits 0"
+assert_in "$SCEN/out.log" "already installed — keeping it" "node-only (system node): reuses the system node"
+assert_not_in "$SCEN/npm.log" "npm i -g" "node-only: no CLI installed"
+assert_not_in "$SCEN/agentproto.log" "daemon" "node-only: no daemon action"
+assert_not_in "$SCEN/agentproto.log" "doctor" "node-only: no doctor"
+assert_absent "$SCEN/home/.agentproto/.installed-by-bootstrap" "node-only (system node): no marker when nothing placed"
+assert_in "$SCEN/out.log" "node: " "node-only: prints node: path"
+last="$(tail -1 "$SCEN/out.log")"
+case "$last" in
+  "node: "/*) ok "node-only: last stdout line is machine-readable absolute node path" ;;
+  *) not_ok "node-only: last stdout line is machine-readable absolute node path (got: $last)" ;;
+esac
+
+new_scenario "node-only-tarball"
+FAKE_OS=Linux FAKE_ARCH=x86_64 run_install "$SCEN" --node-only
+assert_exit 0 "node-only (tarball): exits 0"
+assert_in "$SCEN/curl.log" "node-v$PIN-linux-x64.tar.gz" "node-only (tarball): downloads the pinned Node"
+assert_in "$SCEN/out.log" "SHA-256 verified" "node-only (tarball): checksum verified"
+assert_exists "$SCEN/home/.agentproto/node/bin/node" "node-only (tarball): Node in ~/.agentproto/node"
+assert_exists "$SCEN/home/.agentproto/bin/node" "node-only (tarball): node linked in ~/.agentproto/bin"
+assert_exists "$SCEN/home/.agentproto/bin/npm" "node-only (tarball): npm linked in ~/.agentproto/bin"
+assert_exists "$SCEN/home/.agentproto/bin/npx" "node-only (tarball): npx linked in ~/.agentproto/bin"
+assert_in "$SCEN/home/.bashrc" "# >>> agentproto >>>" "node-only (tarball): PATH block added"
+assert_not_in "$SCEN/npm.log" "npm i -g" "node-only (tarball): no CLI installed"
+assert_not_in "$SCEN/agentproto.log" "daemon" "node-only (tarball): no daemon action"
+assert_not_in "$SCEN/agentproto.log" "doctor" "node-only (tarball): no doctor"
+assert_exists "$SCEN/home/.agentproto/.installed-by-bootstrap" "node-only (tarball): marker written when Node was placed and no npm exists"
+last="$(tail -1 "$SCEN/out.log")"
+case "$last" in
+  "node: $SCEN/home/.agentproto/node/bin/node") ok "node-only (tarball): last line is exact node path" ;;
+  *) not_ok "node-only (tarball): last line is exact node path (got: $last)" ;;
+esac
+
+# second pass: no download
+FAKE_OS=Linux FAKE_ARCH=x86_64 run_install "$SCEN" --node-only
+assert_exit 0 "node-only (tarball, second pass): exits 0"
+assert_not_in "$SCEN/curl.log" ".tar.gz" "node-only (tarball, second pass): Node not downloaded again"
+last="$(tail -1 "$SCEN/out.log")"
+case "$last" in
+  "node: $SCEN/home/.agentproto/node/bin/node") ok "node-only (tarball, second pass): last line is exact node path" ;;
+  *) not_ok "node-only (tarball, second pass): last line is exact node path (got: $last)" ;;
+esac
+
+# uninstall after node-only tarball: removes what this script placed
+FAKE_OS=Linux FAKE_ARCH=x86_64 run_install "$SCEN" --uninstall
+assert_exit 0 "node-only (tarball) then uninstall: exits 0"
+assert_absent "$SCEN/home/.agentproto/node" "node-only (tarball) then uninstall: node/ removed"
+assert_absent "$SCEN/home/.agentproto/bin" "node-only (tarball) then uninstall: bin/ removed"
+assert_not_in "$SCEN/home/.bashrc" "agentproto" "node-only (tarball) then uninstall: PATH block removed"
+
+# a pre-existing ~/.agentproto/npm without marker means a hand-made install: no marker
+new_scenario "node-only-no-marker-when-npm-exists"
+mkdir -p "$SCEN/home/.agentproto/npm"
+FAKE_OS=Linux FAKE_ARCH=x86_64 run_install "$SCEN" --node-only
+assert_exit 0 "node-only with pre-existing npm (no marker): exits 0"
+assert_exists "$SCEN/home/.agentproto/node/bin/node" "node-only with pre-existing npm: Node installed"
+assert_absent "$SCEN/home/.agentproto/.installed-by-bootstrap" "node-only with pre-existing npm (no marker): marker not written"
+
+# conflicts
+new_scenario "node-only-conflicts"
+run_install "$SCEN" --node-only --app https://example.test/a.agentapp
+assert_fail "node-only --app: refused"
+assert_in "$SCEN/out.log" "--node-only cannot be used with --app" "node-only --app: clear message"
+new_scenario "node-only-conflict-uninstall"
+run_install "$SCEN" --node-only --uninstall
+assert_fail "node-only --uninstall: refused"
+assert_in "$SCEN/out.log" "--node-only cannot be used with --uninstall" "node-only --uninstall: clear message"
+
 # --- summary ----------------------------------------------------------------------------
 echo
 if [ "$FAILURES" -gt 0 ]; then

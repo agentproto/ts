@@ -368,6 +368,11 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
    * commands a session may run on itself via `session_command_self`.
    */
   selfCommands?: readonly string[]
+  /**
+   * Manifest-declared `capabilities.mcpTransports` — MCP server transports
+   * this harness accepts. Omitted when the harness declares no restriction.
+   */
+  mcpTransports?: readonly ("stdio" | "http" | "sse")[]
 } | null>
 
 /**

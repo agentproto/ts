@@ -7290,9 +7290,9 @@ code { color: #9ad; }
       json(400, { error: "invalid_notes", message: "notes must be a string" })
       return true
     }
-    for (const flag of ["dryRun", "keepSource"] as const) {
+    for (const flag of ["dryRun", "keepSource", "strictMcp"] as const) {
       if (b[flag] !== undefined && typeof b[flag] !== "boolean") {
-        json(400, { error: flag === "dryRun" ? "invalid_dry_run" : "invalid_keep_source", message: `${flag} must be a boolean` })
+        json(400, { error: flag === "dryRun" ? "invalid_dry_run" : flag === "keepSource" ? "invalid_keep_source" : "invalid_strict_mcp", message: `${flag} must be a boolean` })
         return true
       }
     }
@@ -7324,7 +7324,7 @@ code { color: #9ad; }
           {
             harness: to,
             ...(typeof b.model === "string" ? { model: b.model } : {}),
-            ...(access ? { access: { profileRef: access.profileRef as string } } : {}),
+            ...(access ? { access: { profileRef: access.profileRef as string } } : {}), ...(b.strictMcp === true ? { strictMcp: true } : {}),
           },
         )
         if (refusal) {
@@ -7386,7 +7386,7 @@ code { color: #9ad; }
           closeSource: b.keepSource !== true,
           ...(typeof b.model === "string" ? { model: b.model } : {}),
           ...(access ? { access: { profileRef: access.profileRef as string } } : {}),
-          ...(notes ? { notes } : {}),
+          ...(notes ? { notes } : {}), ...(b.strictMcp === true ? { strictMcp: true } : {}),
         },
       )
       const session = registry.get(result.to)
