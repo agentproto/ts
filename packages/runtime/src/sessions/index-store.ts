@@ -579,6 +579,14 @@ export function buildSessionRecap(input: {
   }
 }
 
+/** Options of the boot backfill. */
+export interface BackfillOptions {
+  /** The live registry's rows: their meta fills the entries they describe. */
+  descriptors?: Iterable<SessionDescriptor>
+  /** Called with every sidecar the pass writes (the cold catalog records it). */
+  onWrite?: (entry: SessionIndexEntry) => void
+}
+
 /**
  * Daemon-startup pass: create the sidecar for every session dir that lacks a
  * valid one, recovering `lastUserPrompt`/`lastOutputText` from the transcript
@@ -589,7 +597,7 @@ export function buildSessionRecap(input: {
  */
 export function backfillSessionIndexes(
   baseDir?: string,
-  opts?: { descriptors?: Iterable<SessionDescriptor> },
+  opts?: BackfillOptions,
 ): { scanned: number; created: number; skipped: number } {
   const dir = baseDir ?? defaultTranscriptBaseDir()
   const byId = new Map<string, SessionDescriptor>()
@@ -613,7 +621,7 @@ export function backfillSessionIndexes(
       skipped++
       continue
     }
-    if (createMissingIndex(id, dir, byId)) created++
+    if (createMissingIndex(id, dir, byId, opts?.onWrite)) created++
     else skipped++
   }
   return { scanned, created, skipped }
@@ -622,7 +630,12 @@ export function backfillSessionIndexes(
 /** Build + write the sidecar for one dir that has no valid index. Returns
  *  whether one was written (false when neither a descriptor nor a
  *  transcript can describe the dir). */
-function createMissingIndex(id: string, dir: string, byId: ReadonlyMap<string, SessionDescriptor>): boolean {
+function createMissingIndex(
+  id: string,
+  dir: string,
+  byId: ReadonlyMap<string, SessionDescriptor>,
+  onWrite?: (entry: SessionIndexEntry) => void,
+): boolean {
   const desc = byId.get(id)
   const derived = deriveIndexFromTranscript(id, dir)
   if (!desc && !derived) return false
@@ -633,6 +646,7 @@ function createMissingIndex(id: string, dir: string, byId: ReadonlyMap<string, S
       })
     : derived!
   writeSessionIndex(entry, dir)
+  onWrite?.(entry)
   return true
 }
 
@@ -666,7 +680,7 @@ const BACKFILL_BATCH = 64
  */
 export async function backfillSessionIndexesAsync(
   baseDir?: string,
-  opts?: { descriptors?: Iterable<SessionDescriptor> },
+  opts?: BackfillOptions,
 ): Promise<{ scanned: number; created: number; skipped: number }> {
   const dir = baseDir ?? defaultTranscriptBaseDir()
   const byId = new Map<string, SessionDescriptor>()
@@ -686,7 +700,7 @@ export async function backfillSessionIndexesAsync(
     const valid = await Promise.all(batch.map(id => hasValidSessionIndex(id, dir)))
     batch.forEach((id, j) => {
       if (valid[j]) skipped++
-      else if (createMissingIndex(id, dir, byId)) created++
+      else if (createMissingIndex(id, dir, byId, opts?.onWrite)) created++
       else skipped++
     })
     await new Promise<void>(resolve => setImmediate(resolve))
