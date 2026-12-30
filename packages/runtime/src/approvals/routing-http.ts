@@ -39,11 +39,14 @@ import { recordAuditEvent } from "@agentproto/governance-engine"
 import {
   CONFIG_FILE_PATH,
   loadConfig,
-  loadConfigStrict,
+  withConfigLock,
+  ConfigLockError,
+  ConfigChangedError,
+  saveConfigIfUnchanged,
   ConfigUnreadableError,
-  saveConfig,
   setConfigKey,
 } from "../config/config.js"
+import { loadConfigStrictWithRaw } from "../config/config-strict.js"
 import {
   APPROVAL_ROUTING_CONFIG_KEY,
   ApprovalRoutingError,
@@ -285,9 +288,18 @@ async function handleRoutingWrite(
       return true
     }
 
-    let config
+    // Read, validate and write under the configuration lock, over the bytes read (a writer that read before, such as a phone connection revoke, is not
+    // overwritten by an old copy). `handled` is true when a refusal was already answered.
+    let previous: ApprovalRoutingLine | undefined
+    let next: ApprovalRoutingLine | undefined
+    let warnings: unknown
+    let handled: true | undefined
     try {
-      config = await loadConfigStrict()
+      handled = await withConfigLock(CONFIG_FILE_PATH(), async (): Promise<true | undefined> => {
+    let config
+    let raw: string | null
+    try {
+      ;({ config, raw } = await loadConfigStrictWithRaw())
     } catch (err) {
       if (err instanceof ConfigUnreadableError) {
         json(res, 409, { error: "config_unreadable", message: err.message })
@@ -312,7 +324,7 @@ async function handleRoutingWrite(
       json(res, 400, { error: err instanceof Error ? err.message : String(err) })
       return true
     }
-    const previous = base.routing[principal]?.[target]
+    previous = base.routing[principal]?.[target]
       ? { ...base.routing[principal]![target]! }
       : undefined
     const block: Record<string, ApprovalRoutingLine> = { ...(base.routing[principal] ?? {}) }
@@ -342,8 +354,19 @@ async function handleRoutingWrite(
 
     // 2. Persist the validated (normalized) table. Hot: the resolver reads
     //    the config on every call, so the next approval already follows it.
-    await saveConfig(setConfigKey(config, APPROVAL_ROUTING_CONFIG_KEY, loaded.routing))
-    const next = loaded.routing[principal]?.[target]
+    await saveConfigIfUnchanged(setConfigKey(config, APPROVAL_ROUTING_CONFIG_KEY, loaded.routing), raw)
+    next = loaded.routing[principal]?.[target]
+    warnings = loaded.warnings
+    return undefined
+      })
+    } catch (err) {
+      if (err instanceof ConfigLockError || err instanceof ConfigChangedError) {
+        json(res, 503, { error: "write_failed", message: err.message })
+        return true
+      }
+      throw err
+    }
+    if (handled) return true
 
     // 3. One audit event in the approvals governance chain: principal,
     //    target, and the previous and next line.
@@ -374,7 +397,7 @@ async function handleRoutingWrite(
       target,
       unset: wantsUnset || undefined,
       line: next ?? null,
-      warnings: loaded.warnings,
+      warnings,
     })
     return true
 }

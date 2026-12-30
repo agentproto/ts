@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { CONFIG_FILE_PATH, saveConfig, type AgentprotoConfig } from "../../config/config.js"
+import { CONFIG_FILE_PATH, updateConfig, type AgentprotoConfig } from "../../config/config.js"
 import { payloadSha256 } from "../canonical.js"
 import type { HumanProof } from "../rules/human-proof.js"
 import { hashRulesBlock, readRulesSeal, sealRules, SealRefused } from "../rules/seal.js"
@@ -82,14 +82,13 @@ export const sealedHash = (dir: string): string | "corrupt" => {
 }
 
 async function writeConfigCopy(block: unknown, path: string): Promise<void> {
-  let current: Record<string, unknown> = {}
-  if (existsSync(path)) {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"))
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("the configuration is not an object")
-    current = parsed as Record<string, unknown>
-  }
-  const approvals = typeof current.approvals === "object" && current.approvals !== null ? (current.approvals as Record<string, unknown>) : {}
-  await saveConfig({ ...current, approvals: { ...approvals, rules: block } } as AgentprotoConfig, path)
+  // Under the configuration lock, read strictly, written only over the bytes read: it never puts back a copy of the file from before another writer's change
+  // (a phone connection revoke, a slot swap), and never rewrites a file it cannot read.
+  await updateConfig(current => {
+    const cfg = current as Record<string, unknown>
+    const approvals = typeof cfg.approvals === "object" && cfg.approvals !== null ? (cfg.approvals as Record<string, unknown>) : {}
+    return { config: { ...cfg, approvals: { ...approvals, rules: block } } as AgentprotoConfig, value: undefined }
+  }, { path })
 }
 
 /** One apply at a time: the base hash is read and the seal written without another apply in between. */

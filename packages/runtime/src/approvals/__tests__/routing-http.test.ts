@@ -132,6 +132,24 @@ describe("POST /approvals/routing/<target>", () => {
     expect(await readConfig()).toEqual(before)
   })
 
+  it("a write waits for the configuration lock: nothing reaches the file while another writer holds it", async () => {
+    await writeConfig({ approvals: { routing: {} }, reach: { routes: { owner: ROUTE } } })
+    const { withConfigLock } = await import("../../config/config-lock.js")
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let entered!: () => void
+    const inside = new Promise<void>(resolve => { entered = resolve })
+    const holder = withConfigLock(join(dir, "config.json"), async () => { entered(); await gate })
+    await inside
+    const pending = call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"], urgency: "high", ttlMs: 60_000, onUndelivered: "deny" })
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(await storedRouting()).toEqual({})
+    release()
+    await holder
+    expect((await pending).res.status).toBe(200)
+    expect(await storedRouting()).toMatchObject({ owner: { "app:crm/send_mail": { channels: ["owner-tg"] } } })
+  })
+
   it("a valid write persists the line and appends one audit event in the chain", async () => {
     await writeConfig({ approvals: { routing: {} }, reach: { routes: { owner: ROUTE } } })
     const { res } = await call("POST", "/approvals/routing/app%3Acrm%2Fsend_mail", { channels: ["owner-tg"], urgency: "high", ttlMs: 60_000, onUndelivered: "deny" })

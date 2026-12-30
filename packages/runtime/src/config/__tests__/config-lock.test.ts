@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import { ConfigLockError, withConfigLock } from "../config-lock.js"
 import { updateConfig } from "../update-config.js"
 
@@ -11,9 +11,16 @@ const here = dirname(fileURLToPath(import.meta.url))
 const LOCK_MODULE = pathToFileURL(join(here, "..", "config-lock.ts")).href
 const tmp = (): string => join(mkdtempSync(join(tmpdir(), "cfglock-")), "config.json")
 
+/** Every child a test starts: whatever the test did (an assertion that failed, a timeout), none is left running after it. */
+const spawned: Array<ReturnType<typeof spawn>> = []
+afterEach(() => {
+  for (const proc of spawned.splice(0)) if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL")
+})
+
 /** A child process that takes the lock, then does what `body` says. Prints "held" once it owns the lock. */
 function child(script: string, args: string[]): { done: Promise<number | null>; held: Promise<void>; out: Promise<string>; pid: number; kill: () => void } {
   const proc = spawn(process.execPath, ["--input-type=module", "-e", script, ...args], { stdio: ["ignore", "pipe", "inherit"] })
+  spawned.push(proc)
   const held = new Promise<void>(resolve => {
     proc.stdout.on("data", d => { if (String(d).includes("held")) resolve() })
   })

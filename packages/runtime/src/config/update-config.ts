@@ -20,18 +20,7 @@ export async function updateConfig<T>(
     const { config, raw } = await loadConfigStrictWithRaw(opts.path)
     const out = await mutate(config)
     if (out.config === undefined) return out.value
-    let committed = false
-    await saveConfig(out.config, opts.path, {
-      commitIf: () => {
-        try {
-          committed = readFileSync(target, "utf8") === raw
-        } catch (error) {
-          committed = raw === null && (error as NodeJS.ErrnoException).code === "ENOENT"
-        }
-        return committed
-      },
-    })
-    if (!committed) throw new ConfigChangedError()
+    await saveConfigIfUnchanged(out.config, raw, target)
     return out.value
   })
 }
@@ -42,4 +31,25 @@ export class ConfigChangedError extends Error {
     super("the configuration changed while it was being written; nothing was written, try again")
     this.name = "ConfigChangedError"
   }
+}
+
+/**
+ * Writes `next` only if the file still holds `raw` (the text it was read as, `null` for an absent file): checked right before the rename, so a
+ * writer that does not take the configuration lock (an editor) cannot have its change overwritten. Throws `ConfigChangedError` (nothing written).
+ * For a caller that already holds the lock and read with `loadConfigStrictWithRaw`.
+ */
+export async function saveConfigIfUnchanged(next: AgentprotoConfig, raw: string | null, path?: string): Promise<void> {
+  const target = path ?? CONFIG_FILE_PATH()
+  let committed = false
+  await saveConfig(next, path, {
+    commitIf: () => {
+      try {
+        committed = readFileSync(target, "utf8") === raw
+      } catch (error) {
+        committed = raw === null && (error as NodeJS.ErrnoException).code === "ENOENT"
+      }
+      return committed
+    },
+  })
+  if (!committed) throw new ConfigChangedError()
 }
