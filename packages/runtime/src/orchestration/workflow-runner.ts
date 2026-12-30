@@ -31,6 +31,7 @@
  * no persistPath is supplied) so unit tests never touch ~/.agentproto/.
  */
 
+import { publishFailure, publishFile } from "../access/protected-files.js"
 import { judgeArtifactFile } from "./artifact-path.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { createHash, randomUUID } from "node:crypto"
@@ -104,7 +105,7 @@ import { buildAppBoundary, isPathWithin, type AppBoundary } from "../apps/bounda
 import type { AppReadGrantResolver } from "../apps/read-grants.js"
 import { ownedAppWorkspaceSlug } from "../apps/workspace.js"
 import { withDeclaringApp } from "../apps/workflow-file-owner.js"; import { runAppFacts } from "./run-app-facts.js"; import { assertAppsRecentEnough, retryAppProblem } from "../apps/install/minimum-release.js"
-import { copyFile, mkdir, readFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { ledgerActorOf } from "../approvals/delegated.js"
 import { createApproveHook, maskedAwaiting, pendingOf, type PendingApproval } from "./workflow-approvals/hook.js"
 import { cancelExecutingRun } from "./workflow-approvals/cancel-run.js"
@@ -332,7 +333,7 @@ export interface WorkflowRunner {
     | { ok: true; publishedPath: string }
     | {
         ok: false
-        error: "run_not_found" | "not_succeeded" | "artifact_not_found" | "no_destination"
+        error: "run_not_found" | "not_succeeded" | "artifact_not_found" | "no_destination" | "protected_destination"
         message: string
       }
   >
@@ -3643,14 +3644,9 @@ export function createWorkflowRunner(opts: {
       const destAbs = isAbsolute(toRaw) ? toRaw : resolvePath(destBase, toRaw)
       const srcAbs = join(run.workspace, entry.path)
       try {
-        await mkdir(dirname(destAbs), { recursive: true })
-        await copyFile(srcAbs, destAbs)
+        await publishFile(srcAbs, destAbs)
       } catch (err) {
-        return {
-          ok: false,
-          error: "artifact_not_found",
-          message: `failed to read/copy artifact file: ${err instanceof Error ? err.message : String(err)}`,
-        }
+        return publishFailure(err)
       }
       ;(runs.get(runId)?.eventLog ?? newEventLog(runId))?.append({ type: "run.published", data: { artifactKey: input.artifactKey, to: destAbs } })
       return { ok: true, publishedPath: destAbs }

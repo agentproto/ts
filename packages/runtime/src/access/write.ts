@@ -119,6 +119,21 @@ export function accessDrift(registry: AccessRegistry, journal: AccessJournal = r
   )
 }
 
+/** One drifted state: the registry file and the journal as they were read. */
+export interface AcceptedDrift {
+  registry: string
+  journal: string
+}
+
+/** The drift of `registry`, with what names exactly the state it was found in: what a person accepts. */
+export function inspectAccessDrift(
+  registry: AccessRegistry,
+  journal: AccessJournal = readAccessJournal(),
+): { why: string; seen: AcceptedDrift; last: AccessJournalEntry | undefined } | undefined {
+  const why = accessDrift(registry, journal)
+  return why === undefined ? undefined : { why, seen: { registry: accessRegistryDigest(registry), journal: sha256(journal.text) }, last: journal.last }
+}
+
 const present = (path: string): boolean => {
   try {
     lstatSync(path)
@@ -182,10 +197,11 @@ export interface LockedAccess {
   read(): Promise<RegistryRead>
   /**
    * An ordinary change of a registry that reads. `shown`: the digest of the
-   * registry the change was shown on. `acceptDrift`: the person was told how the
-   * file differs from the journal, and said to go on from the file.
+   * registry the change was shown on. `acceptDrift`: the drift the person was
+   * shown when they said to go on from the file; refused if the file or the
+   * journal is no longer that one.
    */
-  write(change: RegistryChange, act: AccessAct, on?: { shown?: string; acceptDrift?: boolean }): Promise<AccessWritten>
+  write(change: RegistryChange, act: AccessAct, on?: { shown?: string; acceptDrift?: AcceptedDrift }): Promise<AccessWritten>
   /** The first registry of a host: refused where one is there, or was ever written (that one is repaired). */
   create(change: RegistryChange, act: AccessAct): Promise<AccessWritten>
   /**
@@ -265,8 +281,12 @@ const locked: LockedAccess = {
     if (on.shown !== undefined && accessRegistryDigest(current) !== on.shown) throw new AccessWriteError("changed", CHANGED)
     const journal = readAccessJournal()
     if (journal.unreadable) throw new AccessWriteError("journal", `${journal.unreadable}, so nothing was changed`)
+    const accepted = on.acceptDrift
+    if (accepted && (accepted.registry !== accessRegistryDigest(current) || accepted.journal !== sha256(journal.text))) {
+      throw new AccessWriteError("changed", CHANGED)
+    }
     const drift = accessDrift(current, journal)
-    if (drift !== undefined && !on.acceptDrift) throw new AccessWriteError("drift", drift)
+    if (drift !== undefined && !accepted) throw new AccessWriteError("drift", drift)
     const next = planAccessChange(current, change, current.revision + 1, act.now)
     return commit(current, next, current.revision, act)
   },

@@ -39,6 +39,7 @@ import {
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+import { refuseProtectedPath, refuseSecretRead } from "./access/protected-files.js"
 import { type AppBoundary, resolveBoundaryPath } from "./apps/boundary.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "./permissions/caller-scope.js"
 import { paginate } from "./tools/tool-envelope.js"
@@ -112,9 +113,17 @@ export function registerFsTools(
     assertServed(opts.callerScope)
     return visibleTo(boundary ? resolveBoundaryPath(boundary, input, "read") : workspaceAnchor(input), input)
   }
+  /** `readAnchor` for the tools that answer with what is in the file, not only names. */
+  const contentAnchor = (input: string): string => {
+    const abs = readAnchor(input)
+    refuseSecretRead(abs)
+    return abs
+  }
   const writeAnchor = (input: string, subtree = false): string => {
     assertServed(opts.callerScope)
-    return visibleTo(boundary ? resolveBoundaryPath(boundary, input, "write") : workspaceAnchor(input), input, subtree)
+    const abs = visibleTo(boundary ? resolveBoundaryPath(boundary, input, "write") : workspaceAnchor(input), input, subtree)
+    refuseProtectedPath(abs, { subtree })
+    return abs
   }
 
   server.tool(
@@ -151,7 +160,7 @@ export function registerFsTools(
         ),
     },
     async ({ path, encoding, offset, limit }) => {
-      const abs = readAnchor(path)
+      const abs = contentAnchor(path)
       const buf = await readFile(abs)
       const isBase64 = encoding === "base64"
       if (offset === undefined && limit === undefined) {
@@ -237,7 +246,7 @@ export function registerFsTools(
     "Stat a file or directory in the workspace.",
     { path: z.string().describe("Workspace-relative path.") },
     async ({ path }) => {
-      const abs = readAnchor(path)
+      const abs = contentAnchor(path)
       const info = await stat(abs)
       return text({
         name: abs.split("/").pop() ?? path,

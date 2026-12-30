@@ -60,6 +60,7 @@ import type { OwnerProof } from "./request-intake/owner.js"
 import { createReopen } from "./request-intake/reopen.js"
 import { checkConsumeBinding, type ConsumeBinding } from "./request-intake/consume-binding.js"
 import { isSameAttestedOperator } from "./request-intake/demandeur.js"
+import { assertCancellable, normalizeAgent, sameRequester } from "./supersede.js"
 import { findApprovalForCall, findRefusal, findReusable, type ApprovalForCallQuery, type RefusalQuery, type RequestClass, type ReuseQuery } from "./request-intake/lookup.js"
 import { readingText } from "./reading-text.js"
 import { refusalReason } from "./refusal-reason.js"
@@ -70,7 +71,7 @@ import { canonicalPayloadFor, payloadSha256, sha256Hex } from "./canonical.js"
 import { RULES_CHANGE_KIND } from "./rules-change/kind.js"
 import { createRulesChangeGlue, OPERATOR_TERMINAL_CHANNEL, type RulesChangeHooks } from "./rules-change/engine-glue.js"
 import type { RulesChangeMark } from "./rules-change/mark.js"
-import { createDeviceGrantGlue, sameAppDevice, type DeviceGrantMark } from "./device-grant/engine-glue.js"
+import { createDeviceGrantGlue, type DeviceGrantMark } from "./device-grant/engine-glue.js"
 import { auditActorOf } from "./requester.js"
 import { resolveApprovalsGovernanceConfig } from "./governance.js"
 import { assertConsumableStatus } from "./error-status.js"
@@ -212,6 +213,8 @@ export interface ApprovalsEngineOptions {
    *  registry, never from a caller. Absent ⇒ no request can be
    *  `consumableByAgent`. */
   agentIdOfSession?: (sessionId: string) => string | undefined
+  /** Declared `succeededBy` chain of an ended session (neither `running` nor `starting`), oldest successor first, each with its frozen identity; `undefined` when unknown, live or cyclic. Absent: no successor cancel. */
+  endedSuccessorChainOf?: (sessionId: string) => readonly { sessionId: string; succeededByAgentId?: string }[] | undefined
   /** The attested launch operator of a session, from the host's own registry.
    *  Frozen on a request as `originOperator`. */
   operatorOfSession?: (sessionId: string) => string | undefined
@@ -262,20 +265,6 @@ export interface ApprovalCancelOptions {
    *  /approvals/:id/cancel`: it may cancel any pending approval, whoever
    *  requested it. Honoured only with an operator requester. */
   operatorOverride?: boolean
-}
-
-/** Same requester? Used by `consume`'s `not_requester` check — the
- *  operator may consume anything an operator-made request produced;
- *  a session may only consume its own. */
-function sameRequester(a: ApprovalRequester, b: ApprovalRequester): boolean {
-  // Known gap: the shared `claude-desktop` name compares equal across Desktop conversations.
-  if ("sessionId" in a && "sessionId" in b) return a.sessionId === b.sessionId
-  return ("operator" in a && "operator" in b) || sameAppDevice(a, b)
-}
-
-const normalizeAgent = (raw: string | undefined): string | undefined => {
-  const v = raw?.trim().toLowerCase()
-  return v ? v : undefined
 }
 
 export type { ApprovalListFilter }
@@ -452,6 +441,8 @@ export interface ApprovalsEngine {
    *  (`approval_not_pending`) and one the caller did not create
    *  (`not_requester`); an existing decision is never altered. */
   cancel(id: string, requester: ApprovalRequester, opts?: ApprovalCancelOptions): Promise<ApprovalRecord>
+  /** The cancel verification `cancel` shares with `approval_request` with `supersedes`: exists, right without an operator override, pending. */
+  assertCancelable(id: string, requester: ApprovalRequester): ApprovalRecord
   /** The "delegated answer" path (AIP-7: agents never decide). An
    *  orchestrator answered the harness-side request on its own authority, so
    *  the daemon withdraws every still-pending engine approval linked to that
@@ -1273,22 +1264,17 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
   const cancel = async (
     id: string,
     requester: ApprovalRequester,
-    opts?: ApprovalCancelOptions,
+    cancelOpts?: ApprovalCancelOptions,
   ): Promise<ApprovalRecord> => {
     // Synchronous transition, like `decideCore`: no await before the write.
-    const existing = liveGet(id)
-    if (!existing) throw new ApprovalError("approval_not_found", `no approval ${id}`)
-    // The local operator principal may withdraw anyone's pending request; a session only its own, or one
-    // a later session of its attested operator asked for (`approval_cancel` never sets the override).
-    const operatorOverride = opts?.operatorOverride === true && "operator" in requester && !("appDevice" in existing.requestedBy)
-    const ownRequest = sameRequester(existing.requestedBy, requester)
-    const viaSuccessor = !operatorOverride && !ownRequest && isSameAttestedOperator(existing, requester, recognisedOperatorOfSession)
-    if (!operatorOverride && !ownRequest && !viaSuccessor) throw new ApprovalError("not_requester", `approval ${id} was not requested by this caller`)
-    if (existing.status !== "pending") {
-      throw new ApprovalError("approval_not_pending", `approval ${id} is "${existing.status}", not pending`)
-    }
-    const supersedeBy = opts?.supersedeBy?.trim() || undefined
-    const cancelReason = opts?.reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined
+    const { existing, operatorOverride, viaSuccessor } = assertCancellable(liveGet(id), id, requester, {
+      operatorOverride: cancelOpts?.operatorOverride === true,
+      recognisedOperatorOfSession,
+      agentIdOfSession: opts.agentIdOfSession,
+      endedSuccessorChainOf: opts.endedSuccessorChainOf,
+    })
+    const supersedeBy = cancelOpts?.supersedeBy?.trim() || undefined
+    const cancelReason = cancelOpts?.reason?.trim().slice(0, APPROVAL_CANCEL_REASON_MAX) || undefined
     const record: ApprovalRecord = {
       ...existing,
       status: "cancelled",
@@ -1298,8 +1284,8 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
       ...("sessionId" in requester ? { cancelledBySession: requester.sessionId } : {}),
       ...(viaSuccessor ? { cancelledBySuccessor: true } : {}),
     }
-    approvals.set(id, record)
     writeApprovalRecord(homeDir, record)
+    approvals.set(id, record)
     emit("approval:cancelled", record)
     notifyWaiters(record)
     await recordAuditEvent(resolveApprovalsGovernanceConfig(homeDir), {
@@ -1315,7 +1301,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
         ...(cancelReason ? { reason: cancelReason } : {}),
         // Withdrawn by the operator on a request it did not make.
         ...(operatorOverride && !sameRequester(existing.requestedBy, requester) ? { byOperator: true } : {}),
-        // Withdrawn by a later session of the requesting operator, not by the requester itself.
+        // Withdrawn by a later session of the requesting operator, or a declared successor of the ended requesting session.
         ...(viaSuccessor ? { viaSuccessor: true } : {}),
       },
     })
@@ -1464,6 +1450,7 @@ export function createApprovalsEngine(opts: ApprovalsEngineOptions): ApprovalsEn
     consume: (...args) => publicRecord(consume(...args)),
     consumeSudo: (...args) => publicRecord(consumeSudo(...args)),
     cancel: async (...args) => publicRecord(await cancel(...args)),
+    assertCancelable: (id, requester) => publicRecord(assertCancellable(liveGet(id), id, requester, { operatorOverride: false, recognisedOperatorOfSession, agentIdOfSession: opts.agentIdOfSession, endedSuccessorChainOf: opts.endedSuccessorChainOf }).existing),
     recordDelegatedAnswer,
     dispose(): void {
       disposed = true

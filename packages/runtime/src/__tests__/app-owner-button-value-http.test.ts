@@ -274,17 +274,16 @@ describe("AIP-53 owner opening: the button value", () => {
     expect((await exchange({ button: value })).status).toBe(403)
   })
 
-  it("the mark never moves between keys: the same proof without the value, and the launcher, give unmarked keys", async () => {
+  it("the mark never moves between keys: the same proof is not taken without the value, and a launcher opened without one gives unmarked keys", async () => {
     const value = await minted()
     const initData = proof()
-    const open = async (body: Record<string, unknown>) => redeem(((await (await post(`/apps/${enc(SC)}/open/telegram/exchange`, { initData, ...body })).json()) as { code: string }).code)
-    const marked = await open({ button: value })
-    const unmarked = await open({})
-    const launcher = (path: string, body: unknown) =>
-      fetch(`${base}${path}`, { method: "POST", headers: { origin: LAUNCHER_ORIGIN, authorization: `Launcher ${launcherSecret}`, "content-type": "application/json" }, body: JSON.stringify(body) })
+    const send = (body: Record<string, unknown>) => post(`/apps/${enc(SC)}/open/telegram/exchange`, { initData, ...body })
+    const open = async (res: Promise<Response>) => redeem(((await (await res).json()) as { code: string }).code)
+    const marked = await open(send({ button: value }))
+    expect((await send({})).status).toBe(403)
+    const unmarked = await open(exchange({}))
     const { grant } = (await (await launcher("/owner-launcher/exchange", { proof: proof() })).json()) as { grant: string }
-    const { url } = (await (await launcher("/owner-launcher/launch", { grant, appId: SC })).json()) as { url: string }
-    const launched = await redeem(new URLSearchParams(url.slice(url.indexOf("#") + 1)).get("ownerCode")!)
+    const launched = await launchedKey(grant)
     for (const key of [unmarked, launched]) {
       expect((await call(key, "session_list")).status).toBe(200)
       expect((await sessionLink(key)).status).toBe(403)
@@ -293,6 +292,53 @@ describe("AIP-53 owner opening: the button value", () => {
     expect(dispatched).not.toContain("imported:list")
     expect((await sessionLink(marked)).status).toBe(200)
     expect((await call(marked, IMPORTED)).status).toBe(200)
+  })
+
+  const launcher = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { origin: LAUNCHER_ORIGIN, authorization: `Launcher ${launcherSecret}`, "content-type": "application/json" }, body: JSON.stringify(body) })
+  const launchedKey = async (grant: string, appId = SC): Promise<string> => {
+    const { url } = (await (await launcher("/owner-launcher/launch", { grant, appId })).json()) as { url: string }
+    return redeem(new URLSearchParams(url.slice(url.indexOf("#") + 1)).get("ownerCode")!)
+  }
+  const grantOf = async (body: Record<string, unknown>): Promise<string> => ((await (await launcher("/owner-launcher/exchange", body)).json()) as { grant: string }).grant
+
+  it("a launcher opened from the host's button gives marked keys, until the epoch is raised", async () => {
+    const grant = await grantOf({ proof: proof(), button: testButtonValue(OTHER) })
+    const key = await launchedKey(grant)
+    expect((await sessionLink(key)).status).toBe(200)
+    expect((await call(key, IMPORTED)).status).toBe(200)
+    epoch = 1
+    expect((await sessionLink(key)).status).toBe(403)
+    expect((await call(key, IMPORTED)).status).toBe(403)
+    // A grant from before the new epoch still opens the app, no longer as the button.
+    const later = await launchedKey(grant)
+    expect((await call(later, "session_list")).status).toBe(200)
+    expect((await sessionLink(later)).status).toBe(403)
+  })
+
+  it("the launcher refuses a value that is not its own, and the proof still opens it without one", async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const bad: Record<string, unknown> = {
+      otherApp: testButtonValue(SC),
+      otherAccount: testButtonValue(OTHER, { account: "43" }),
+      otherBot: testButtonValue(OTHER, { bot: BOT_2 }),
+      otherEpoch: testButtonValue(OTHER, { epoch: 1 }),
+      expired: testButtonValue(OTHER, { exp: now - 1 }),
+      blank: "",
+      duplicated: [testButtonValue(OTHER), testButtonValue(OTHER)],
+      nothing: null,
+    }
+    const signed = proof()
+    for (const [name, button] of Object.entries(bad)) {
+      const res = await launcher("/owner-launcher/exchange", { proof: signed, button })
+      expect(res.status, name).toBe(403)
+      expect(await res.json(), name).toEqual({ ok: false, error: "button_invalid" })
+    }
+    const key = await launchedKey(await grantOf({ proof: signed }))
+    expect((await call(key, "session_list")).status).toBe(200)
+    expect((await sessionLink(key)).status).toBe(403)
+    // Used once, the proof does not come back with a value.
+    expect((await launcher("/owner-launcher/exchange", { proof: signed, button: testButtonValue(OTHER) })).status).toBe(403)
   })
 
   it("a code and a key from before a restart are gone", async () => {

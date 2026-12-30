@@ -24,6 +24,7 @@
  */
 
 import { createHash } from "node:crypto"
+import { isSameApp } from "@agentproto/apps"
 import {
   verifyAppLinkToken,
   mintAppLinkSessionToken,
@@ -73,6 +74,10 @@ export interface AuthorizeAppLinkInput {
   ip?: string
   userAgent?: string
   log?: AppLinkAuthLogger
+  /** The app the request is addressed to: a link of another app is refused, before its proof is recorded. */
+  routeAppId?: string
+  /** One proof, one use: the owner opening records this one for this link, or says it served already. Absent: nothing is recorded. */
+  useProof?: (initData: string, botId: string, signedPayload: string) => Promise<"ok" | "used" | "unavailable">
   /** Test seam only. */
   keyPath?: string
 }
@@ -89,7 +94,7 @@ export type AuthorizeAppLinkResult =
       /** The link's non-reserved claims (never the daemon-owned ones). */
       claims: Record<string, string>
     }
-  | { ok: false; status: 400 | 401 | 403; error: string }
+  | { ok: false; status: 400 | 401 | 403 | 503; error: string }
 
 function sessionTtlMsFromClaim(claims: VerifiedAppLinkToken["claims"]): number {
   const raw = claims.sessionTtlMs
@@ -149,6 +154,21 @@ export async function authorizeAppLink(input: AuthorizeAppLinkInput): Promise<Au
       ...(input.ip ? { ip: input.ip } : {}),
     })
     return { ok: false, status: 403, error: "this Telegram account is not authorized for this link" }
+  }
+
+  // The token is appId-scoped: opened under another app's route, it was not made for this flow.
+  if (input.routeAppId !== undefined && !isSameApp(payload.appId, input.routeAppId)) {
+    log({ ok: false, route: "link-auth", appId: payload.appId, ...(sessionId ? { sessionId } : {}), telegramUserId: claimTelegramUserId, reason: "link token of another app", ...(input.ip ? { ip: input.ip } : {}) })
+    return { ok: false, status: 401, error: `this link token is scoped to app "${payload.appId}", not "${input.routeAppId}".` }
+  }
+
+  // The bot id is the digits before the colon of its token; the signed payload, what comes before the dot of the link token.
+  const use = await input.useProof?.(input.initData, creds!.token.split(":")[0]!, input.linkToken.slice(0, input.linkToken.indexOf(".")))
+  if (use !== undefined && use !== "ok") {
+    log({ ok: false, route: "link-auth", appId: payload.appId, ...(sessionId ? { sessionId } : {}), telegramUserId: claimTelegramUserId, reason: use === "used" ? "proof already used" : "proof use cannot be recorded", ...(input.ip ? { ip: input.ip } : {}) })
+    return use === "used"
+      ? { ok: false, status: 403, error: "this Telegram proof was already used; open this again from the chat" }
+      : { ok: false, status: 503, error: "this link cannot be opened right now; try again from the chat" }
   }
 
   const linkClaims = publicLinkClaims(payload.claims)

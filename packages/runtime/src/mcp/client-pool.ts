@@ -20,6 +20,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { ClientCapabilities } from "@modelcontextprotocol/sdk/types.js"
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
 import type {
   CallToolResult,
   ReadResourceResult,
@@ -33,9 +34,12 @@ import {
 } from "@modelcontextprotocol/ext-apps/app-bridge"
 import { EXTENSION_ID } from "@modelcontextprotocol/ext-apps/server"
 import type { DiscoveredMcp } from "./discovery.js"
+import type { ImportedMcpEntry } from "./imports.js"
 import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
+import { DAEMON_PID_ENV } from "../operator-proof/client.js"
+import { SESSION_ID_ENV } from "../sessions/env.js"
 
 /** The connection-relevant slice of a server config — what a transport
  *  needs, nothing about where it was found. `DiscoveredMcp` (and so an
@@ -156,11 +160,49 @@ export async function safeClose(client: Client | null): Promise<void> {
   }
 }
 
-/**
- * Open a transport for a server config. stdio spawns the command;
- * http/sse open over the network. Returns a connected `Client` on
- * success; throws with a useful message on failure.
- */
+/** This process's marker and session id, when it has them: a server's own env never replaces them. */
+function ownIdentityEnv(): Record<string, string> {
+  return Object.fromEntries(
+    [DAEMON_PID_ENV, SESSION_ID_ENV].flatMap(key => {
+      const value = process.env[key]
+      return value ? [[key, value]] : []
+    }),
+  )
+}
+
+/** What the daemon checks before it starts or reaches a server (`launch-guard.ts`). A process without one (the CLI) checks nothing. */
+export interface LaunchGuard {
+  /** Before a stdio command is spawned: throws unless the daemon may start it. */
+  admitStart(config: McpConnectionConfig, label: string): Promise<void>
+  /** Before an import is written: throws unless the caller may set this command. */
+  admitImport(entry: ImportedMcpEntry): Promise<void>
+  /** The fetch of an imported http/sse server. */
+  guardFetch(base: FetchLike): FetchLike
+}
+
+/** The guards of the gateways of this process, the last installed one active: removing one never takes another's. */
+const launchGuards: LaunchGuard[] = []
+/** Configs that are a session's own mount (`app-resolve.ts`). */
+const ownMounts = new WeakSet<McpConnectionConfig>()
+
+/** Returns what removes this guard again. */
+export function installLaunchGuard(guard: LaunchGuard): () => void {
+  launchGuards.push(guard)
+  return () => {
+    const at = launchGuards.indexOf(guard)
+    if (at !== -1) launchGuards.splice(at, 1)
+  }
+}
+
+export function installedLaunchGuard(): LaunchGuard | undefined {
+  return launchGuards.at(-1)
+}
+
+/** A session's own mount: what the session was given to connect with, so it is not guarded as a server the daemon reaches for it. */
+export function markOwnMount(config: McpConnectionConfig): void {
+  ownMounts.add(config)
+}
+
 export async function openMcpClient(
   config: McpConnectionConfig,
   opts: OpenMcpClientOptions
@@ -185,12 +227,13 @@ export async function openMcpClient(
     // spawn time so live env changes work without a re-import, and
     // tokens like REPLICATE_API_TOKEN don't end up forwarded as the
     // literal string `${REPLICATE_API_TOKEN}`.
+    await installedLaunchGuard()?.admitStart(config, opts.label)
     const expandedEnv = expandEnvPlaceholders(config.env ?? {})
     const transport = new StdioClientTransport({
       command: config.command,
       args: config.args ?? [],
       cwd: config.cwd,
-      env: { ...process.env, ...expandedEnv } as Record<string, string>,
+      env: { ...process.env, ...expandedEnv, ...ownIdentityEnv() } as Record<string, string>,
       // Pipe stderr so we can include it in the error message instead of
       // surfacing the opaque "Connection closed" MCP error code.
       stderr: "pipe",
@@ -222,11 +265,14 @@ export async function openMcpClient(
   const headers = opts.expandHeaders
     ? expandEnvPlaceholders(config.headers ?? {})
     : (config.headers ?? {})
+  const forward = opts.forwardCallHeaders ? callerForwardingFetch() : undefined
+  const guarded = ownMounts.has(config) ? undefined : installedLaunchGuard()?.guardFetch(forward ?? fetch)
+  const ownFetch = guarded ?? forward
   if (config.type === "http") {
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new StreamableHTTPClientTransport(new URL(config.url), {
       requestInit: { headers },
-      ...(opts.forwardCallHeaders ? { fetch: callerForwardingFetch() } : {}),
+      ...(ownFetch ? { fetch: ownFetch } : {}),
       ...(config.oauth
         ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets) }
         : {}),
@@ -238,7 +284,7 @@ export async function openMcpClient(
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new SSEClientTransport(new URL(config.url), {
       requestInit: { headers },
-      ...(opts.forwardCallHeaders ? { fetch: callerForwardingFetch() } : {}),
+      ...(ownFetch ? { fetch: ownFetch } : {}),
       ...(config.oauth
         ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets) }
         : {}),
@@ -623,7 +669,8 @@ export class McpClientPool {
   /** The pooled client for `config`, created on first use. `label` only
    *  names the server in config errors. */
   get(config: McpConnectionConfig, label: string): PooledMcpClient {
-    const key = mcpConfigKey(config)
+    // A connection opened for a session's own mount is never shared with another server of the same shape.
+    const key = `${mcpConfigKey(config)}${ownMounts.has(config) ? ":own" : ""}`
     let pooled = this.clients.get(key)
     if (!pooled) {
       pooled = new PooledMcpClient(key, config, label, this.opener, this.options)

@@ -45,6 +45,10 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sa
 .icon{font-size:28px;line-height:1}
 .name{font-size:11px;color:var(--text);word-break:break-word;max-width:100%;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 #empty{color:var(--text2);padding:24px;text-align:center}
+#load-error{color:var(--text2);padding:24px;text-align:center}
+#load-error .errmsg{color:var(--red);margin-bottom:10px}
+#load-error details{margin-top:10px;font-size:11px;color:var(--text2);text-align:left;display:inline-block;max-width:100%}
+#load-error pre{white-space:pre-wrap;word-break:break-all}
 #details{width:280px;border-left:1px solid var(--border);background:var(--bg2);padding:14px;overflow-y:auto;flex-shrink:0}
 #details h3{font-size:12px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px}
 #details .row{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--border);font-size:12px}
@@ -65,6 +69,11 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sa
     <div id="grid-wrap">
       <div id="grid"></div>
       <div id="empty" style="display:none">No files in this folder.</div>
+      <div id="load-error" style="display:none">
+        <div class="errmsg" id="load-error-text">Could not read this folder.</div>
+        <button class="abtn" id="retry-btn" type="button">Retry</button>
+        <details><summary>Details</summary><pre id="load-error-detail"></pre></details>
+      </div>
     </div>
     <div id="details" style="display:none"></div>
   </div>
@@ -73,6 +82,7 @@ html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sa
 <script>
 var APP_ID = ${JSON.stringify(APP_ID)};
 var currentPath = ".";
+var failedPath = ".";
 var entries = [];
 var callTool = null;
 
@@ -84,8 +94,40 @@ function setStatus(msg) {
 // envelopes and throws on the daemon's result-cap marker.
 var unwrapText = ${unwrapText.toString()};
 
+function errorOfResult(result) {
+  var cur = result;
+  for (var i = 0; i < 6; i++) {
+    if (cur && typeof cur === "object" && cur.isError === true) {
+      var text = Array.isArray(cur.content) && cur.content[0] && typeof cur.content[0].text === "string" ? cur.content[0].text : "";
+      return text || "tool error";
+    }
+    if (typeof cur === "string") {
+      try { cur = JSON.parse(cur); continue; } catch (e) { return null; }
+    }
+    if (cur && typeof cur === "object" && Array.isArray(cur.content) && cur.content[0] && typeof cur.content[0].text === "string") {
+      cur = cur.content[0].text;
+      continue;
+    }
+    if (cur && typeof cur === "object" && cur.result !== undefined && Object.keys(cur).length === 1) {
+      cur = cur.result;
+      continue;
+    }
+    break;
+  }
+  return null;
+}
+
 function callApp(tool, args) {
-  return callTool("app_tool_call", { appId: APP_ID, tool: tool, args: args || {} }).then(unwrapText);
+  return callTool("app_tool_call", { appId: APP_ID, tool: tool, args: args || {} }).then(function (result) {
+    var failure = errorOfResult(result);
+    if (failure) throw new Error(failure);
+    var out = unwrapText(result);
+    if (out && typeof out === "object" && !Array.isArray(out) && out.error) {
+      var e = out.error;
+      throw new Error(typeof e === "string" ? e : (e.message || e.code || "tool error"));
+    }
+    return out;
+  });
 }
 
 function parseDirectoryListing(raw) {
@@ -122,6 +164,7 @@ function parentPath(path) {
 
 function renderGrid() {
   document.getElementById("breadcrumb").textContent = currentPath;
+  document.getElementById("load-error").style.display = "none";
   var grid = document.getElementById("grid");
   var empty = document.getElementById("empty");
   grid.innerHTML = "";
@@ -192,11 +235,23 @@ function showFileDetails(path) {
     });
 }
 
+function showLoadError(path, message) {
+  failedPath = path;
+  entries = [];
+  document.getElementById("grid").innerHTML = "";
+  document.getElementById("empty").style.display = "none";
+  document.getElementById("load-error").style.display = "block";
+  document.getElementById("load-error-detail").textContent = message;
+  document.getElementById("retry-btn").onclick = function () { loadDirectory(failedPath); };
+}
+
 function loadDirectory(path) {
   document.getElementById("details").style.display = "none";
+  document.getElementById("load-error").style.display = "none";
   setStatus("Loading " + path + "\\u2026");
   return callApp("directory_list", { path: path })
     .then(function (raw) {
+      if (typeof raw !== "string") throw new Error("unexpected directory answer");
       currentPath = path;
       entries = parseDirectoryListing(raw).sort(function (a, b) {
         if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
@@ -206,9 +261,8 @@ function loadDirectory(path) {
       setStatus("Ready \\u00b7 " + entries.length + " entries \\u00b7 " + path);
     })
     .catch(function (err) {
-      entries = [];
-      renderGrid();
-      setStatus("Error: " + err.message);
+      showLoadError(path, err && err.message ? err.message : String(err));
+      setStatus("Error \\u00b7 " + path);
     });
 }
 

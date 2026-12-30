@@ -68,37 +68,61 @@ export interface TelegramProofOptions {
 const SIGNATURE_RE = /^[A-Za-z0-9_-]{86}$/
 const AUTH_DATE_RE = /^\d{1,12}$/
 
-/** Checks a proof in full: authentic for one of the accepted bots, not older than 300 s, not more than 60 s ahead, from a named account. */
-export function verifyTelegramProof(initData: string, opts: TelegramProofOptions): TelegramProofResult {
-  if (typeof initData !== "string" || initData === "" || initData.length > MAX_INIT_DATA_CHARS) return { ok: false, error: "malformed" }
+/** The parameters of a proof, read the one way every check reads them: no line break inside one, none named twice. */
+export function readProofParams(initData: string): Map<string, string> | "malformed" | "duplicate_parameter" {
   const params = new Map<string, string>()
   try {
     for (const [key, value] of new URLSearchParams(initData)) {
       // A line break would let one signed text be split into parameters in two ways.
-      if (/[\r\n]/.test(key) || /[\r\n]/.test(value)) return { ok: false, error: "malformed" }
-      if (params.has(key)) return { ok: false, error: "duplicate_parameter" }
+      if (/[\r\n]/.test(key) || /[\r\n]/.test(value)) return "malformed"
+      if (params.has(key)) return "duplicate_parameter"
       params.set(key, value)
     }
   } catch {
-    return { ok: false, error: "malformed" }
+    return "malformed"
   }
+  return params
+}
+
+/** The signed parameters, as Telegram signs them: all but `hash` and `signature`, sorted. */
+const signedLines = (params: ReadonlyMap<string, string>): string =>
+  [...params.entries()]
+    .filter(([name]) => name !== "hash" && name !== "signature")
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, value]) => `${name}=${value}`)
+    .join("\n")
+const signedText = (botId: string, lines: string): string => `${botId}:WebAppData\n${lines}`
+const hashOfSignedText = (text: string): string => createHash("sha256").update(text).digest("hex")
+
+/**
+ * The identity of a proof another check has already found authentic (`link-auth`, by the bot token): the very `proofHash` that
+ * `verifyTelegramProof` gives for it, and the instant it is too old for every check.
+ */
+export function proofIdentity(initData: string, botId: string): { proofHash: string; expiresAtMs: number } | undefined {
+  const params = readProofParams(initData)
+  if (typeof params === "string") return undefined
+  const authDate = Number(params.get("auth_date"))
+  if (!Number.isFinite(authDate)) return undefined
+  return { proofHash: hashOfSignedText(signedText(botId, signedLines(params))), expiresAtMs: (authDate + PROOF_MAX_AGE_SECONDS) * 1000 }
+}
+
+/** Checks a proof in full: authentic for one of the accepted bots, not older than 300 s, not more than 60 s ahead, from a named account. */
+export function verifyTelegramProof(initData: string, opts: TelegramProofOptions): TelegramProofResult {
+  if (typeof initData !== "string" || initData === "" || initData.length > MAX_INIT_DATA_CHARS) return { ok: false, error: "malformed" }
+  const read = readProofParams(initData)
+  if (typeof read === "string") return { ok: false, error: read }
+  const params = read
   const signature = params.get("signature")
   if (signature === undefined || !SIGNATURE_RE.test(signature)) return { ok: false, error: "missing_signature" }
   const signatureBytes = Buffer.from(signature, "base64url")
   // The last character holds 4 unused bits: 16 spellings decode to the same bytes. Only the canonical one counts.
   if (signatureBytes.length !== 64 || signatureBytes.toString("base64url") !== signature) return { ok: false, error: "missing_signature" }
-  params.delete("hash")
-  params.delete("signature")
-
-  const lines = [...params.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([key, value]) => `${key}=${value}`)
-    .join("\n")
+  const lines = signedLines(params)
   const key = opts.publicKey ?? PRODUCTION_KEY
   let matched: { botId: string; text: string } | undefined
   for (const botId of opts.botIds) {
     if (!/^\d{1,20}$/.test(botId)) continue
-    const text = `${botId}:WebAppData\n${lines}`
+    const text = signedText(botId, lines)
     let good = false
     try {
       good = verify(null, Buffer.from(text, "utf8"), key, signatureBytes)
@@ -137,6 +161,6 @@ export function verifyTelegramProof(initData: string, opts: TelegramProofOptions
     authDate,
     expiresAtMs: (authDate + PROOF_MAX_AGE_SECONDS) * 1000,
     // The signed text alone (the bot id is in it): it names the proof whatever spelling carried the signature.
-    proofHash: createHash("sha256").update(matched.text).digest("hex"),
+    proofHash: hashOfSignedText(matched.text),
   }
 }

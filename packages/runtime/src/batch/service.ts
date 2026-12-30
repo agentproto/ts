@@ -57,6 +57,7 @@ import {
   type BatchStatusResult,
   type BatchSubmitResult,
 } from "./types.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const DEFAULT_RESULT_PAGE_LIMIT = 50
@@ -337,6 +338,7 @@ export class BatchService {
           }
           filePath = realFile
         }
+        refuseSecretRead(filePath)
         const info = await stat(filePath)
         if (!info.isFile()) return failure("invalid_input", `requestsFile "${rawPath}" is not a regular file.`)
         const maxBytes = this.deps.maxRequestsFileBytes ?? DEFAULT_MAX_REQUESTS_FILE_BYTES

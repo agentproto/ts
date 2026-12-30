@@ -71,6 +71,8 @@ export interface DiscoveredMcp {
 export interface DiscoverMcpsOptions {
   /** Override the home dir — handy for tests that pin a tmpdir. */
   home?: string
+  /** `false`: leave the editors' own configuration files (Cursor) unread. */
+  editors?: boolean
 }
 
 export async function discoverMcps(
@@ -81,7 +83,7 @@ export async function discoverMcps(
   const errors: string[] = []
   await Promise.all([
     scanClaudeCode(home, out, errors),
-    scanCursor(home, out, errors),
+    ...(opts.editors === false ? [] : [scanCursor(home, out, errors)]),
     scanGoose(home, out, errors),
     scanCodex(home, out, errors),
     scanRegisteredWorkspaces(out, errors),

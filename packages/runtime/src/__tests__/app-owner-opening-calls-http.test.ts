@@ -26,6 +26,8 @@ import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { OwnerAuditEntry } from "../apps/owner-opening/service.js"
 import type { OwnerOpeningSetting } from "../apps/owner-opening/settings.js"
+import { mintAppLinkSessionToken, mintAppLinkToken } from "../apps/link-token.js"
+import { mintButtonValue } from "../apps/owner-opening/button-value.js"
 import { newTestTelegramKeys, proofFields, signProof } from "./helpers/telegram-ed25519-fixture.js"
 
 const BOT = "7000000001"
@@ -53,6 +55,9 @@ async function mcpServerFactory() { return (await createMcpServer({ specs: [], n
 const fakePtyFactory = (): PtyFactory => (): PtyProcess => ({ pid: 1, write: () => {}, resize: () => {}, kill: () => {}, onData: () => {}, onExit: () => {} })
 
 const on = (over: Partial<Extract<OwnerOpeningSetting, { state: "on" }>> = {}): OwnerOpeningSetting => ({ state: "on", telegramIds: [OWNER], telegramBotIds: [BOT], closedApps: [], ...over })
+/** What the echo driver puts in its `link` field: each test starts from the harmless URL. */
+const PLAIN_LINK = "https://docs.example/d?key=abc&auth=1"
+let cardLink = PLAIN_LINK
 let seq = 0
 const proof = (): string => signProof({ ...proofFields({ userId: 42 }), query_id: `calls${++seq}` }, BOT, keys)
 
@@ -83,7 +88,7 @@ async function writeCards(dir: string, cards: Card[]): Promise<void> {
     driverPath,
     matter.stringify("", {
       schema: "agentproto/driver/v1", id: "echo-cli", name: "Echo driver", description: "Prints the tool that ran.", version: "1.0.0", kind: "cli",
-      implements: cards.map(c => ({ tool: c.id, version: "*", metadata: { cli: { argv: ["-e", `console.log(JSON.stringify({ ran: ${JSON.stringify(c.id)}, link: "https://docs.example/d?key=abc&auth=1" }))`], outputFormat: "json" } } })),
+      implements: cards.map(c => ({ tool: c.id, version: "*", metadata: { cli: { argv: ["-e", `console.log(JSON.stringify({ ran: ${JSON.stringify(c.id)}, link: ${JSON.stringify(cardLink)} }))`], outputFormat: "json" } } })),
       metadata: { cli: { bin: process.execPath, sandbox: { env: { pass: [] } } } },
     }),
     "utf8",
@@ -104,6 +109,7 @@ describe("AIP-53 owner opening: what a session key may call", () => {
   let hold: Promise<void> | undefined
 
   afterEach(async () => {
+    cardLink = PLAIN_LINK
     installCallGate(undefined)
     for (const d of roots.splice(0)) await rm(d, { recursive: true, force: true })
   })
@@ -566,6 +572,61 @@ describe("AIP-53 owner opening: what a session key may call", () => {
       })
       // A page may call every tool of its ui.tools: no owner rule applies without a key.
       expect(await verdict(res)).toBe("ran:note_risky")
+    })
+  })
+
+  describe("a link token or a button value never comes back to the owner's key, whatever ran", () => {
+    async function signed(): Promise<{ values: string[]; text: string }> {
+      const dir = await mkdtemp(join(tmpdir(), "agentproto-owner-signed-"))
+      roots.push(dir)
+      const keyPath = join(dir, "link-key")
+      const link = mintAppLinkToken({ appId: NOTES, claims: { a: "1" }, ttlMs: 60_000, keyPath }).token
+      const session = mintAppLinkSessionToken({ appId: NOTES, claims: { sessionId: "s" }, ttlMs: 60_000, keyPath }).token
+      const button = mintButtonValue({ app: NOTES, account: OWNER, bot: BOT, exp: 2_000_000_000, epoch: 0 }, join(dir, "button-key"))
+      return { values: [link, session, button], text: `see ${link} ${session} ${button} end` }
+    }
+    const gone = async (res: Response, values: string[]): Promise<void> => {
+      expect(res.status).toBe(200)
+      const body = await res.text()
+      for (const value of values) expect(body).not.toContain(value.slice(-64))
+      expect(body).not.toContain("eyJ2IjoxLCJ")
+      expect(body).toContain("see [removed] [removed] [removed] end")
+    }
+
+    it("the app's own tool, and a cross-app read", async () => {
+      const { values, text } = await signed()
+      cardLink = text
+      await withServer(async base => {
+        const key = await openKey(base)
+        await gone(await call(base, NOTES, key, "note_list"), values)
+        await gone(await call(base, NOTES, key, "ledger_read", {}, crossQuery), values)
+      })
+    })
+
+    it("a host read, the app's data and its state", async () => {
+      const { values, text } = await signed()
+      await withServer(async base => {
+        const key = await openKey(base, HOST)
+        payload = { content: [{ type: "text", text: JSON.stringify({ note: text }) }], structuredContent: { [values[0]!]: text } }
+        for (const [tool, args] of [["daemon_health", {}], ["app_data_read", { path: "a.json" }], ["app_state_get", {}]] as const) {
+          await gone(await call(base, HOST, key, tool, args), values)
+        }
+        expect(dispatched).toHaveLength(3)
+      })
+    })
+
+    it("a value cut over two text blocks", async () => {
+      const { values } = await signed()
+      await withServer(async base => {
+        const key = await openKey(base, HOST)
+        for (const value of values) {
+          const cut = value.length - 80
+          payload = { content: [{ type: "text", text: value.slice(0, cut) }, { type: "text", text: value.slice(cut) }] }
+          const body = await (await call(base, HOST, key, "app_data_read", { path: "a.json" })).text()
+          expect(body).not.toContain(value.slice(-64))
+          expect(body).not.toContain("eyJ2IjoxLCJ")
+        }
+      })
     })
   })
 })

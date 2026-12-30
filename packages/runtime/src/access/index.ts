@@ -13,13 +13,16 @@ export { resolveIdentity, type ProvedIdentity } from "./identity.js"
 export { EMPTY_REGISTRY, keepsAnOwner, ownsHostForGood } from "./guards.js"
 export { accessJournalPath, readAccessJournal, type AccessJournalEntry } from "./journal.js"
 export { accessRegistryCopyPath, accessRegistryPath, readAccessRegistry, type RegistryRead } from "./read.js"
+export { protectedPathSpellings } from "./protected-files.js"
 export { decodeResource, encodeResource, type ResourceRef } from "./resource-path.js"
 export {
   AccessWriteError,
   accessDrift,
   accessRegistryDigest,
   accessWasWritten,
+  inspectAccessDrift,
   inspectAccessRepair,
+  type AcceptedDrift,
   planAccessChange,
   withAccessLock,
   type AccessAct,

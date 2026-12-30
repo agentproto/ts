@@ -33,6 +33,7 @@ import { promises as fs } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
+import { refuseSecretRead } from "./access/protected-files.js"
 
 export const IMPORTED_SKILLS_PATH = (): string =>
   resolvePath(agentprotoHome(), "imported-skills.json")
@@ -110,8 +111,9 @@ const EMPTY: ImportedSkillsConfig = {
   imports: [],
 }
 
-/** Where a given import's copied tree lives. */
+/** Where a given import's copied tree lives. The id comes from a file: it must be a bare slug. */
 export function skillImportDir(id: string, root: string = IMPORTED_SKILLS_ROOT()): string {
+  if (!NAME_PATTERN.test(id)) throw new Error(`skill id "${id}" is invalid: it must match ${NAME_PATTERN.source}`)
   return join(root, id)
 }
 
@@ -425,6 +427,7 @@ async function assertSkillSource(sourcePath: string): Promise<string> {
   } catch {
     throw new Error(`skill source "${sourcePath}" could not be resolved`)
   }
+  refuseSecretRead(real, { subtree: true })
   const skillFile = join(real, SKILL_FILE)
   try {
     await fs.access(skillFile)
@@ -653,8 +656,9 @@ function normalize(parsed: unknown): ImportedSkillsConfig {
       if (!entry || typeof entry !== "object") continue
       const e = entry as Record<string, unknown>
       const id = typeof e.id === "string" ? e.id : ""
-      if (!id) continue
+      // Both name a folder: an entry that is not two bare slugs is not an import.
       const alias = typeof e.alias === "string" && e.alias ? e.alias : id
+      if (!NAME_PATTERN.test(id) || !NAME_PATTERN.test(alias)) continue
       const sourcePath = typeof e.sourcePath === "string" ? e.sourcePath : ""
       const sha = typeof e.sha === "string" ? e.sha : ""
       const addedAt =

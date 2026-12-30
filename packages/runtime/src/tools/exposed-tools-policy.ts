@@ -278,6 +278,7 @@ const warnedSkips = new Set<string>()
 export async function planExposedTools(
   appRegistry: AppRegistry,
   extraReserved: Iterable<string> = [],
+  loadCachedTools?: (app: InstalledApp) => Promise<readonly { id: string; inputs?: Record<string, unknown> | undefined }[]>,
 ): Promise<{ tools: PlannedExposedTool[]; skipped: SkippedExposedTool[] }> {
   const reserved = new Set<string>([...DAEMON_TOOL_NAMES, ...extraReserved])
   const taken = new Map<string, string>()
@@ -326,10 +327,7 @@ export async function planExposedTools(
       skipAll(`the app directory "${app.dir}" no longer exists`, valid)
       continue
     }
-    const bundled = await loadAppBundledTools(app.dir).then(
-      b => b.tools,
-      () => [],
-    )
+    const bundled = await (loadCachedTools?.(app) ?? loadAppBundledTools(app.dir).then(b => b.tools)).catch(() => [])
 
     for (const entry of valid) {
       const name = exposedToolName(prefix, entry)
@@ -347,11 +345,12 @@ export async function planExposedTools(
         continue
       }
       taken.set(name, app.appId)
+      const inputs = entry.inputSchema ?? bundled.find(t => t.id === entry.id)?.inputs
       tools.push({
         appId: app.appId,
         entry,
         name,
-        inputs: entry.inputSchema ?? bundled.find(t => t.id === entry.id)?.inputs,
+        inputs: entry.inputSchema === undefined && loadCachedTools ? structuredClone(inputs) : inputs,
       })
     }
   }

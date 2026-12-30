@@ -30,7 +30,7 @@ import { createGatewayTmpDirs } from "./lifecycle/gateway-tmp-dirs.js"
 import { readFile } from "node:fs/promises"
 import { hostname, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { createMcpServer, registerEventsMethods } from "@agentproto/mcp-server"
+import { createMcpServer, registerEventsMethods } from "./access/guarded-mcp-server.js"
 import type { DoctypeSpec } from "@agentproto/manifest"
 import { stopRegistryRetry, writeRuntimeMeta } from "./agentproto-dir.js"
 import { registerCommandTools } from "./command-tools.js"
@@ -427,7 +427,7 @@ import {
   routeNamesChatSdk, createApprovalRouterDelivery,
   type ReachTeller,
 } from "./reach/index.js"
-import { agentIdentityOf } from "./agent-identity.js"
+import { agentIdentityOf } from "./agent-identity.js"; import { walkDeclaredSuccessors } from "./sessions/owner.js"
 import { registerApprovalTools, rulesChangeApplier } from "./approvals/tools.js"
 import { createSudoService, registerSudoTools } from "./sudo/index.js"
 export { serveSudoAuthority } from "./sudo/authority.js"
@@ -4161,7 +4161,7 @@ export async function createGateway(
     ...(approvalsHomeDir ? { homeDir: approvalsHomeDir } : {}),
     resolveOrigin: sessionId => resolveApprovalOrigin(sessionId, id => sessions.get(id)),
     appManifest: id => appManifestOf(appRegistry.getApp(id)),
-    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => recognisedOperatorOf(id, sessions.get(id)), provedOperatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), namedOperatorOfSession: id => namedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir),
+    agentIdOfSession: id => agentIdentityOf(sessions.get(id)), operatorOfSession: id => recognisedOperatorOf(id, sessions.get(id)), provedOperatorOfSession: id => attestedOperatorOf(id, sessions.get(id)), namedOperatorOfSession: id => namedOperatorOf(id, sessions.get(id)), rulesChange: rulesChangeApplier(approvalsHomeDir), endedSuccessorChainOf: id => { const row = sessions.get(id); if (!row || row.status === "running" || row.status === "starting") return undefined; const walk = walkDeclaredSuccessors(id, next => sessions.get(next)?.succeededBy); return walk.cycle ? undefined : walk.chain.map(next => ({ sessionId: next, succeededByAgentId: sessions.get(next)?.succeededByAgentId })) },
     ...(persist ? { resolveDelegation: configDelegationResolver(), delegationHolders: configDelegationHolders(), deferBootTimers: true as const } : {}),
     ...(typeof permissionTelegramCfg?.defaultTtlMs === "number" ? { defaultTtlMs: permissionTelegramCfg.defaultTtlMs } : {}),
   }); const deviceGrants = startDeviceGrants(() => approvalsEngine, persist) // device grants of apps served on their own origin (`apps/device-grant/service.ts`)
@@ -4335,11 +4335,11 @@ export async function createGateway(
     publish: ev => sessionEvents.emit(ev),
   })
   mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
-  void mcpProxy.connectAppImports().catch(() => {})
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
-  installActionGate(daemonActionGate)
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) }), readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  void mcpProxy.connectAppImports().catch(() => {}) // after the guards: nothing starts before them
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.
   const bureauApprovals = createBureauApprovalBridge({
@@ -6932,7 +6932,7 @@ export async function createGateway(
       await llmEndpoint?.shutdown()
       await remote.shutdown()
       await reachConnect.stop()
-      await http.stop(); gatewayTmp.dispose()
+      await http.stop(); gatewayTmp.dispose(); daemonCallGate.dispose() // last: no start of this gateway escapes the guard
     },
   }
 }

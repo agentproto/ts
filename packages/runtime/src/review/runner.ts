@@ -74,6 +74,7 @@ import { composedFromRangeSha, findComposeCandidate } from "./compose.js"
 import { createReviewExecutionShare, shareKeyOf, type ReviewerShareInput } from "./execution-share.js"
 import { createReviewPackLoader } from "./pack-loader.js"
 import { resolvePrincipal, signAttestation } from "./signing.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 // ── git ──────────────────────────────────────────────────────────────
 
@@ -300,6 +301,7 @@ export function createReviewLaneExecutor(ctx: ReviewLaneExecutorContext): Review
     const rubricPath = resolve(check.rubricBase ?? dirname(ctx.manifestPath), check.rubric)
     let rubricBytes: Buffer
     try {
+      refuseSecretRead(rubricPath)
       rubricBytes = await readFile(rubricPath)
     } catch {
       return { outcome: "skipped", error: `rubric not found: ${rubricPath}` }
@@ -632,6 +634,7 @@ export function createReviewRunner(opts: CreateReviewRunnerOptions): ReviewRunne
     const manifestPath = input.manifestPath
       ? resolve(input.cwd, input.manifestPath)
       : join(root, "REVIEW.md")
+    refuseSecretRead(manifestPath)
     const source = await readFile(manifestPath, "utf8").catch(() => {
       throw new Error(`no REVIEW.md at ${manifestPath}`)
     })
@@ -662,6 +665,7 @@ export function createReviewRunner(opts: CreateReviewRunnerOptions): ReviewRunne
       const check = manifest.checks.find((c) => c.id === id)
       if (check?.kind !== "agent") continue
       const path = resolve(check.rubricBase ?? dirname(manifestPath), check.rubric)
+      refuseSecretRead(path)
       const bytes = await readFile(path).catch(() => undefined)
       if (bytes) rubrics.push({ check: check.id, path: check.rubric, sha256: sha256Hex(bytes) })
     }

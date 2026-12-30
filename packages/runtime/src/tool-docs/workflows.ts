@@ -210,7 +210,7 @@ export const workflowsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "The published artifact and its destination.",
-      pitfalls: ["Refused unless the run finished successfully: publishing is never implicit, and never after a failure or cancel.", "A session of an app only reaches the runs of that app, and `to` must be an absolute path it can write itself."],
+      pitfalls: ["Refused unless the run finished successfully: publishing is never implicit, and never after a failure or cancel.", "A session of an app only reaches the runs of that app, and `to` must be an absolute path it can write itself.", "The host's access records and `config.json` are never a destination."],
       aip: [58],
     },
     workflow_artifact_get: {

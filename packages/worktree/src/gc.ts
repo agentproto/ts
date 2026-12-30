@@ -56,6 +56,7 @@
  * re-check.
  */
 
+import { realpathSync } from "node:fs"
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { runTool } from "@agentproto/driver"
@@ -329,14 +330,22 @@ export function heldBecause(entry: Pick<GcPlanEntry, "holdReason" | "tree" | "in
  * `true` iff `worktreePath` itself, or a subdirectory of it, is named by
  * `protectedPaths` — the same exact-or-subdirectory containment convention
  * as `sessionInWorktree` (provenance.ts), bounded by `sep` so a sibling like
- * `/a/bc` is never confused with `/a/b`. Plain string comparison, matching
- * `sessionInWorktree`'s own convention, rather than resolving symlinks —
- * callers that need realpath-stability should normalize before passing
- * `protectedPaths` in.
+ * `/a/bc` is never confused with `/a/b`. Compared as written and as the disk
+ * names them: git lists a worktree as it was registered, which may go through a
+ * link or use another case than the folder's own.
  */
 export function isProtectedPath(worktreePath: string, protectedPaths: readonly string[] | undefined): boolean {
   if (!protectedPaths || protectedPaths.length === 0) return false
-  return protectedPaths.some((p) => p === worktreePath || p.startsWith(worktreePath + sep))
+  const onDisk = (path: string): string => {
+    try {
+      return realpathSync.native(path)
+    } catch {
+      return path
+    }
+  }
+  const holds = (worktree: string, path: string): boolean => path === worktree || path.startsWith(worktree + sep)
+  const real = onDisk(worktreePath)
+  return protectedPaths.some((p) => holds(worktreePath, p) || holds(real, onDisk(p)))
 }
 
 // ── recent-activity guard (git index mtime) ─────────────────────────────

@@ -17,7 +17,7 @@ import { loadConfig } from "@agentproto/runtime/config"
 import { readDaemonRegistry } from "@agentproto/runtime"
 import type { SessionSpeed } from "@agentproto/runtime"
 import { agentprotoHome, agentprotoHomeFor } from "@agentproto/runtime/agentproto-home"
-import { operatorCredentialHeaders, sessionTokenHeaders } from "@agentproto/runtime/operator-credential"
+import { insideDaemonSession, operatorCredentialHeaders, sessionTokenHeaders, startedByDaemon } from "@agentproto/runtime/operator-credential"
 import { DEFAULT_DAEMON_PORT, InvalidDaemonTargetError, checkDaemonWriteHome, parseDaemonPort, resolveDaemonPort } from "../daemon-target.js"
 
 /** Where a daemon's own entry lives, as the help messages say it. */
@@ -439,6 +439,9 @@ export function describeDaemonError(msg: string): string {
   if (wrapped && wrapped[0].length < text.length) {
     if (!codes.includes(wrapped[1]!)) codes.push(wrapped[1]!)
     text = text.slice(wrapped[0].length)
+  }
+  if (codes.includes("operator_proof_required") && (insideDaemonSession() || startedByDaemon())) {
+    text += "\nThe daemon started this terminal or process, so it does not sign as the operator. Run the command in a terminal you opened yourself."
   }
   return `${text}\n  (${[...codes, `HTTP ${m[1]}`].join(", ")})`
 }

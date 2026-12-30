@@ -44,6 +44,7 @@ export const fsToolDoc = defineToolFamilyDoc({
       ],
       returns: "Plain text when neither `offset` nor `limit` is given; otherwise a JSON window with `truncated` (more remains) and `total`.",
       pitfalls: [
+        "In an agentproto home only the folders and records named in `docs/reference/protected-files.md` are read: elsewhere the call is refused with `no tool reads or copies it`.",
         "`offset` and `limit` count lines for `utf8` and bytes for `base64`.",
         "Reading a binary file as `utf8` replaces invalid bytes and corrupts the content: pass `encoding: \"base64\"`.",
         "With no `offset` or `limit` the whole file is read in one call; use a window for big files.",
@@ -62,6 +63,7 @@ export const fsToolDoc = defineToolFamilyDoc({
       returns: "The text `ok`.",
       pitfalls: [
         "An existing file is overwritten without a prompt or a backup.",
+        "In an agentproto home, only `app-data/`, `app-state/`, `runs/`, `worktrees/` and an app's `apps/<slug>/data` are written, never a run's `journal.json` or an app's `events.jsonl` ledger: `no tool writes there` (see `docs/reference/protected-files.md`).",
         "Content is written as UTF-8 text only: there is no base64 mode for writing.",
         "In an app-spawned session the path must fall in a writable zone of the app boundary; relative paths resolve against the app directory, not the workspace.",
       ],
@@ -87,6 +89,7 @@ export const fsToolDoc = defineToolFamilyDoc({
       ],
     },
     file_info: {
+      pitfalls: ["In an agentproto home only the folders and records named in `docs/reference/protected-files.md` are read: elsewhere the call is refused with `no tool reads or copies it`."],
       effect: "read",
       examples: [
         {
@@ -107,6 +110,7 @@ export const fsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "The text `ok`.",
+      pitfalls: ["In an agentproto home, only `app-data/`, `app-state/`, `runs/`, `worktrees/` and an app's `apps/<slug>/data` are written, never a run's `journal.json` or an app's `events.jsonl` ledger: `no tool writes there` (see `docs/reference/protected-files.md`)."],
     },
     file_delete: {
       effect: "write",
@@ -121,6 +125,7 @@ export const fsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "A directory is deleted recursively, with everything in it, and a missing path is not an error.",
         "There is no trash and no confirmation: check the path with `directory_list` first.",
+        "In an agentproto home, only `app-data/`, `app-state/`, `runs/`, `worktrees/` and an app's `apps/<slug>/data` are written, never a run's `journal.json` or an app's `events.jsonl` ledger: `no tool writes there` (see `docs/reference/protected-files.md`). A folder that holds a secret, a record or a run's journal is not removed, nor any folder above it.",
       ],
     },
   },

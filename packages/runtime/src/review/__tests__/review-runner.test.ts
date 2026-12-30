@@ -8,6 +8,7 @@
  * real session-backed host has its own e2e (review-reviewer-host.test.ts).
  */
 
+import { agentprotoPath } from "../../agentproto-home.js"
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from "node:fs/promises"
@@ -305,6 +306,15 @@ describe("review runner — verdicts over a real repo", () => {
     const run = await runToEnd(runner, { cwd: repo.dir })
     expect(run.attestation!.verdict).toBe("incomplete")
     expect(run.attestation!.lanes[0]!.error).toMatch(/agent lanes are not available/)
+  })
+
+  it("reads no secret of the host as a manifest", async () => {
+    const repo = await makeRepo(manifest(['{id: files, kind: command, run: "true"}']))
+    cleanup.push(repo.dir)
+    const runner = createReviewRunner({ ledger: createReviewLedger({ root: ledgerRoot }) })
+    const run = await runToEnd(runner, { cwd: repo.dir, manifestPath: agentprotoPath("config.json") })
+    expect(run.status).toBe("failed")
+    expect(JSON.stringify(run)).toContain("no tool reads or copies it")
   })
 
   it("an agent lane with no verdict file, or a missing rubric, is skipped", async () => {
@@ -1000,6 +1010,13 @@ describe("review MCP tools", () => {
         verdict: "pass",
       }),
     ).toEqual({ ok: true, problems: [] })
+
+    // The host's configuration is not an export destination.
+    const config = agentprotoPath("config.json")
+    const closed = await client.callTool({ name: "review_export", arguments: { runId: ran.runId, outPath: config } })
+    expect(closed.isError).toBe(true)
+    expect(JSON.stringify(closed.content)).toMatch(/no tool writes there/)
+    expect(existsSync(config)).toBe(false)
 
     // No outPath → the manifest's verdict.exportDir, by repoRemote + rangeSha.
     const byKey = parseToolJson(
