@@ -27,7 +27,7 @@ import { parseArgs } from "node:util"
 
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { renderAgentManifest } from "@agentproto/app"
-import { noDefaultModelMessage, resolveDefaultAgentModel } from "@agentproto/runtime"
+import { noDefaultModelMessage, resolveDefaultAgentModel } from "@agentproto/runtime/default-agent-model"
 
 import { pathExists } from "./skill-install/shared.js"
 import { expandHome } from "./skill-install/pack-resolve.js"

@@ -47,7 +47,6 @@ import {
   registerConversationExportTool,
 } from "./session-tools.js"
 import { registerCreateAgentTool } from "./create-agent-tool.js"
-export { resolveDefaultAgentModel, noDefaultModelMessage } from "./agent-defaults/default-model.js"
 import { registerDesktopConversationListTool, registerDesktopConversationReadTool, registerDesktopConversationCreateTool } from "./conversations/desktop-conversations.js"
 import { registerCreateToolTools } from "./tools/create-tool-tool.js"
 import { collectSubtree } from "./agent-tools.js"
