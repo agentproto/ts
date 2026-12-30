@@ -374,13 +374,23 @@ export function registerTreeQueueTools(ctx: SessionToolsContext): void {
       "`[agentproto]` notice telling the agent its turn was cut to deliver " +
       "it, not stopped; the rest of the queue drains FIFO once that turn " +
       "ends on its own. No-op (error) if the item is not in the queue. " +
-      "The queueId comes from `session_queue_list`.",
+      "Pass `queueIds` instead of `queueId` to deliver several at once: one " +
+      "turn, in queue order, with at most one interrupt, each message keeping " +
+      "its sender and attachments. The result lists `delivered`, `remaining` " +
+      "(with a reason) and `gone` (already left the queue, not an error). " +
+      "Ids come from `session_queue_list`.",
     {
       ...sessionRefSchema(z),
       queueId: z
         .string()
         .min(1)
-        .describe("The queued item's id, from `session_queue_list`."),
+        .optional()
+        .describe("One queued item's id, from `session_queue_list`."),
+      queueIds: z
+        .array(z.string().min(1))
+        .min(1)
+        .optional()
+        .describe("Several queued item ids, delivered as one turn. Use instead of `queueId`."),
     },
     async input => {
       const desc = resolveSessionDesc(registry, input)
@@ -393,13 +403,24 @@ export function registerTreeQueueTools(ctx: SessionToolsContext): void {
         }
       }
       try {
-        const result = await registry.deliverQueuedPrompt(desc.id, input.queueId)
+        if ((input.queueId === undefined) === (input.queueIds === undefined)) {
+          throw new Error("pass exactly one of `queueId` or `queueIds`")
+        }
+        if (input.queueIds !== undefined) {
+          const batch = await registry.deliverQueuedBatch(desc.id, input.queueIds)
+          if (!batch) throw new Error(`no session "${desc.id}" found`)
+          return {
+            content: [{ type: "text", text: JSON.stringify({ ok: true, sessionId: desc.id, ...batch }, null, 2) }],
+          }
+        }
+        const queueId = input.queueId!
+        const result = await registry.deliverQueuedPrompt(desc.id, queueId)
         if (!result.delivered) {
           return {
             content: [
               {
                 type: "text",
-                text: JSON.stringify({ error: `no queued item "${input.queueId}" on session "${desc.id}"` }),
+                text: JSON.stringify({ error: `no queued item "${queueId}" on session "${desc.id}"` }),
               },
             ],
             isError: true,
@@ -410,7 +431,7 @@ export function registerTreeQueueTools(ctx: SessionToolsContext): void {
             {
               type: "text",
               text: JSON.stringify(
-                { ok: true, sessionId: desc.id, queueId: input.queueId, interrupted: result.interrupted },
+                { ok: true, sessionId: desc.id, queueId, interrupted: result.interrupted },
                 null,
                 2,
               ),

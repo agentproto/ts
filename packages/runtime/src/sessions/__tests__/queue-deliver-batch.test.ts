@@ -1,0 +1,242 @@
+/**
+ * Delivering several queued prompts as ONE turn (`deliverQueuedBatch`): one
+ * interrupt, queue order, every sender and attachment kept, nothing lost.
+ */
+
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { PassThrough } from "node:stream"
+import type { IncomingMessage } from "node:http"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { createSessionMessage } from "../../messaging/session-message.js"
+import { handleQueueDeliver } from "../../http/routes/queue-deliver.js"
+import { httpReservedActOf } from "../../operator-proof/http-routes.js"
+import { sessionEventsPath } from "../../transcripts/transcript-writer.js"
+import { planQueueBatch, QUEUE_BATCH_MAX_CHARS, restoreQueueBatch } from "../queue-batch.js"
+import type { QueuedPrompt } from "../prompt-queue.js"
+import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
+
+/** The first turn hangs until cancel(); later turns end at once. */
+function fakeAgent(opts: { firstToolCall?: string } = {}) {
+  const sends: unknown[] = []
+  let cancels = 0
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const agent: AgentSessionLike = {
+    sessionId: "batch-session",
+    async *send(message: unknown) {
+      sends.push(message)
+      if (sends.length === 1) {
+        if (opts.firstToolCall) {
+          yield { kind: "tool-call", toolCallId: "t1", toolName: opts.firstToolCall, arguments: {} }
+        }
+        await gate
+      }
+      yield { kind: "turn-end", reason: "completed" }
+    },
+    async cancel() {
+      cancels++
+      release()
+    },
+    async close() {},
+  }
+  return { agent, sends, cancels: () => cancels, release: () => release() }
+}
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 2))
+}
+
+let dir: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "queue-batch-"))
+})
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
+
+function spawn(fake: ReturnType<typeof fakeAgent>) {
+  const reg = createSessionsRegistry({ persist: false, transcriptDir: dir })
+  const spawnOne = (agentSession: AgentSessionLike, label: string) =>
+    reg.spawnAgent({ workspaceSlug: "default", cwd: dir, agentSession, adapterSlug: "fake", label }).id
+  const id = spawnOne(fake.agent, "target")
+  const sender = spawnOne(fakeAgent().agent, "worker")
+  return { reg, id, sender }
+}
+
+/** One busy session with a message, a session-sent prompt, a prompt with an
+ *  attachment and a plain prompt waiting. */
+async function loadedQueue() {
+  const fake = fakeAgent()
+  const { reg, id, sender } = spawn(fake)
+  void reg.sendPrompt(id, "long work")
+  await settle()
+  const envelope = (text: string) =>
+    createSessionMessage({ to: id, from: { sessionId: sender, label: "worker", relation: "child" }, text, kind: "report" })
+  await reg.sendMessage(envelope("first: a report"))
+  await reg.enqueuePrompt(id, "second: an ask from a session", {
+    queue: true,
+    source: `agent:${sender}`,
+    promptEnvelope: envelope("second: an ask from a session"),
+  })
+  await reg.enqueuePrompt(
+    id,
+    [
+      { type: "text", text: "third: with a picture" },
+      { type: "image", data: "aGk=", mimeType: "image/png" },
+    ],
+    { queue: true },
+  )
+  await reg.enqueuePrompt(id, "fourth: from the operator", { queue: true })
+  const ids = reg.listQueuedPrompts(id)!.map(q => q.id)
+  expect(ids).toHaveLength(4)
+  return { reg, id, sender, ids, fake }
+}
+
+const records = (id: string): Array<Record<string, any>> => {
+  const path = sessionEventsPath(id, dir)
+  if (!existsSync(path)) return []
+  return readFileSync(path, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l))
+}
+
+describe("deliverQueuedBatch", () => {
+  it("delivers everything as one turn, in order, with one interrupt, senders and attachments kept", async () => {
+    const { reg, id, sender, ids, fake } = await loadedQueue()
+
+    const result = await reg.deliverQueuedBatch(id, ids)
+    await settle()
+
+    expect(result).toEqual({ delivered: ids, remaining: [], gone: [], interrupted: true })
+    expect(fake.cancels()).toBe(1)
+    expect(fake.sends).toHaveLength(2)
+    expect(reg.listQueuedPrompts(id)).toEqual([])
+    const blocks = fake.sends[1] as Array<{ type: string; text?: string }>
+    const text = blocks.map(b => b.text ?? `[${b.type}]`).join("\n")
+    const order = ["first: a report", "second: an ask", "third: with a picture", "[image]", "fourth: from"]
+    expect(order.map(o => text.indexOf(o)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]!))).toBe(true)
+    // Two attested envelopes, each naming the sender; the operator's lines stay outside any.
+    expect(text.match(new RegExp(`<agentproto-message [^>]*session="${sender}"`, "g"))).toHaveLength(2)
+    expect(text.slice(text.lastIndexOf("</agentproto-message>"))).toContain("fourth: from the operator")
+    const turn = records(id).filter(r => r.kind === "session-message" || r.kind === "user-prompt").slice(1)
+    expect(turn.map(r => [r.kind, r.source ?? r.message?.from?.sessionId ?? null])).toEqual([
+      ["session-message", sender],
+      ["user-prompt", `agent:${sender}`],
+      ["user-prompt", null],
+      ["user-prompt", null],
+    ])
+  })
+
+  it("delivers a held queue of an idle session with no interrupt, and ignores ids already gone", async () => {
+    const { reg, id, ids, fake } = await loadedQueue()
+    await reg.interruptSession(id)
+    await settle()
+    reg.removeQueuedPrompt(id, ids[1]!)
+
+    const result = await reg.deliverQueuedBatch(id, ids)
+    await settle()
+
+    expect(result).toEqual({ delivered: [ids[0], ids[2], ids[3]], remaining: [], gone: [ids[1]], interrupted: false })
+    expect(fake.cancels()).toBe(1)
+    expect(fake.sends).toHaveLength(2)
+  })
+
+  it("leaves a slash command queued and says why", async () => {
+    const { reg, id, ids, fake } = await loadedQueue()
+    await reg.enqueuePrompt(id, "/clear", { queue: true })
+    const slash = reg.listQueuedPrompts(id)!.at(-1)!.id
+
+    const result = await reg.deliverQueuedBatch(id, [...ids, slash])
+
+    expect(result!.delivered).toEqual(ids)
+    expect(result!.remaining).toEqual([{ id: slash, reason: "slash_command" }])
+    expect(reg.listQueuedPrompts(id)!.map(q => q.id)).toEqual([slash])
+    expect(fake.cancels()).toBe(1)
+  })
+
+  it("refuses both deliver-now verbs while the harness compacts on its own, leaving the queue", async () => {
+    const fake = fakeAgent({ firstToolCall: "Compact conversation" })
+    const { reg, id } = spawn(fake)
+    void reg.sendPrompt(id, "boot")
+    await settle()
+    await reg.enqueuePrompt(id, "a", { queue: true })
+    await reg.enqueuePrompt(id, "b", { queue: true })
+    const ids = reg.listQueuedPrompts(id)!.map(q => q.id)
+
+    await expect(reg.deliverQueuedBatch(id, ids)).rejects.toThrow(/compacting/)
+    await expect(reg.deliverQueuedPrompt(id, ids[0]!)).rejects.toThrow(/compacting/)
+
+    expect(fake.cancels()).toBe(0)
+    expect(reg.listQueuedPrompts(id)!.map(q => q.id)).toEqual(ids)
+    fake.release()
+  })
+
+  it("puts the whole batch back, in order, when the turn cannot start", async () => {
+    const fake = fakeAgent()
+    const { reg, id } = spawn(fake)
+    void reg.sendPrompt(id, "long work")
+    await settle()
+    await reg.enqueuePrompt(id, "a", { queue: true })
+    await reg.enqueuePrompt(id, "b", { queue: true })
+    const ids = reg.listQueuedPrompts(id)!.map(q => q.id)
+    // The session stops being alive while its turn is being cancelled.
+    const cancel = fake.agent.cancel.bind(fake.agent)
+    fake.agent.cancel = async () => {
+      reg.get(id)!.status = "error"
+      await cancel()
+    }
+
+    await reg.deliverQueuedBatch(id, ids)
+    await settle()
+
+    expect(fake.sends).toHaveLength(1)
+    expect(reg.listQueuedPrompts(id)!.map(q => q.id)).toEqual(ids)
+  })
+})
+
+describe("planQueueBatch / restoreQueueBatch", () => {
+  const item = (id: string, message = id): QueuedPrompt => ({ id, message, queuedAt: "" })
+
+  it("stops at the size bound without letting a later item jump ahead", () => {
+    const queue = [item("a"), item("big", "x".repeat(QUEUE_BATCH_MAX_CHARS)), item("c")]
+    const plan = planQueueBatch(queue, ["c", "big", "a"])
+    expect(plan.batch.map(p => p.id)).toEqual(["a"])
+    expect(plan.remaining).toEqual([
+      { id: "big", reason: "too_large" },
+      { id: "c", reason: "too_large" },
+    ])
+  })
+
+  it("restores original positions around what stayed and what arrived", () => {
+    const [a, b, c, d] = [item("a"), item("b"), item("c"), item("d")]
+    expect(restoreQueueBatch([a!, b!, c!], [a!, c!], [b!, d!])).toEqual([a, b, c, d])
+  })
+})
+
+describe("POST /sessions/:id/queue/deliver", () => {
+  const post = async (path: string, body: unknown, registry: Parameters<typeof handleQueueDeliver>[2]) => {
+    const req = Object.assign(new PassThrough(), { method: "POST", headers: {} }) as unknown as IncomingMessage
+    ;(req as unknown as PassThrough).end(JSON.stringify(body))
+    const json = vi.fn()
+    expect(await handleQueueDeliver(req, path, registry, json)).toBe(true)
+    return json.mock.calls[0]
+  }
+
+  it("answers with the batch result, and refuses an empty id list", async () => {
+    const outcome = { delivered: ["q1"], remaining: [], gone: [], interrupted: false }
+    const registry = { deliverQueuedPrompt: vi.fn(), deliverQueuedBatch: vi.fn(async () => outcome) }
+    expect(await post("/sessions/s1/queue/deliver", { ids: ["q1"] }, registry)).toEqual([200, { ok: true, id: "s1", ...outcome }])
+    expect(await post("/sessions/s1/queue/deliver", { ids: [] }, registry)).toEqual([400, { error: "ids_required" }])
+    expect(registry.deliverQueuedBatch).toHaveBeenCalledTimes(1)
+  })
+
+  it("is the same reserved act as delivering one item, no more and no less", () => {
+    const one = httpReservedActOf("POST", "/sessions/s1/queue/q1/deliver")
+    const many = httpReservedActOf("POST", "/sessions/s1/queue/deliver")
+    expect(one?.act).toBe("session_drive")
+    expect(many).toBe(one)
+  })
+})

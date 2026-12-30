@@ -322,6 +322,9 @@ import {
 import { assertDecisionAllows, type Decision } from "../permissions/permissions.js"
 import { forgetSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 import * as promptSender from "../messaging/prompt-sender.js"
+import { INTERRUPT_CALLER_LABELS, killChildIfSpawned } from "./process-signals.js"
+import * as queueBatch from "./queue-batch.js"
+import { createQueueBatchDelivery } from "./queue-batch-delivery.js"
 // Reused, not reimplemented — same parser `applyModelCommand`'s dedicated
 // control turn uses, branched onto the ORDINARY prompt flow below so a
 // `/model <id>` typed as a plain turn (never routed through
@@ -697,6 +700,7 @@ interface SessionRuntime {
   dispatchingTicket?: string
   /** Set by `cancelPromptTicket` while the ticket sits in that window: the dispatch then drops it. In-memory only. */
   cancelledDispatch?: string
+  deliverBatch?: { ids: string[]; taken: string[] }
   /** Messages this session received that have since left its inbox (acked
    *  by a wait, a turn, `inbox_ack`, or steered in), newest last, bounded
    *  by `INBOX_CAP`. `findReceivedMessage` reads this before the transcript:
@@ -972,37 +976,6 @@ function markHeldId(map: Map<string, Set<string>>, slug: string, id: string): vo
 
 /** How long the daemon's stop waits for boxes to confirm a lifetime extension. */
 const DETACH_LIFETIME_TIMEOUT_MS = 5_000
-
-/** Human-readable names for `interruptInFlightTurn`'s `caller`, used in the
- *  transcript notice so a `cancelled` turn-end can be traced to the surface
- *  that asked for it. */
-const INTERRUPT_CALLER_LABELS: Record<string, string> = {
-  interruptSession: "a stop request (agent_interrupt / POST /sessions/:id/interrupt)",
-  enqueuePrompt: "a prompt sent with interrupt: true",
-  sendPrompt: "a prompt sent with interrupt: true",
-  deliverQueuedPrompt: "a queue deliver-now (session_queue_deliver)",
-}
-
-/** SIGTERM/SIGKILL a session's OS child, but ONLY if it actually
- *  spawned. A ChildProcess whose spawn FAILED (bad cwd, missing binary
- *  — `pid` is `undefined` and the async "error" event may not have
- *  fired yet) still holds a live libuv handle whose internal pid is 0,
- *  and `.kill()` on it becomes `kill(0, sig)`: a signal to the CALLER'S
- *  OWN PROCESS GROUP — the daemon and every process it spawned.
- *  (Discovered 2026-08-14: the shutdown kill-loop hitting such a child
- *  SIGTERM'd an entire vitest worker tree.) */
-function killChildIfSpawned(
-  child: ChildProcess | undefined,
-  signal: NodeJS.Signals,
-): void {
-  if (!child) return
-  if (typeof child.pid !== "number" || child.pid <= 0) return
-  try {
-    child.kill(signal)
-  } catch {
-    // already gone
-  }
-}
 
 /** Compute the DERIVED `desc.interrupted` marker (§4 interrupted-turn
  *  contract): true iff the session died with a turn in flight under a daemon
@@ -3965,7 +3938,7 @@ export function createSessionsRegistry(opts?: {
       if (deliveryOrigin !== undefined) {
         rt.pendingInterruptNotice = interruptDeliveryNotice(deliveryOrigin)
       }
-      const held = (rt.desc.promptQueue ?? []).filter(p => p.id !== deliverQueueId).length
+      const held = (rt.desc.promptQueue ?? []).filter(p => !(rt.deliverBatch?.ids ?? [deliverQueueId]).includes(p.id)).length
       const banner =
         `── turn interrupted by ${INTERRUPT_CALLER_LABELS[caller] ?? caller}` +
         (held > 0
@@ -3993,14 +3966,27 @@ export function createSessionsRegistry(opts?: {
   const holdsPrompts = (rt: SessionRuntime): boolean =>
     isSessionAlive(rt) && !!(rt.compacting || rt.contextRescue || rt.dispatching)
 
+  const batches = createQueueBatchDelivery<SessionRuntime>({
+    holdsPrompts,
+    interrupt: (rt, first, origin) => interruptInFlightTurn(rt, rt.desc.id, "deliverQueuedPrompt", first, origin),
+    dispatch: rt => dispatchQueuedPrompt(rt),
+    runTurn: (rt, content, turnOpts) => runAgentTurn(rt, content, turnOpts),
+    emitMessage: m => emitSessionMessage(m),
+    removeFromInbox: (rt, ids) => removeFromInbox(rt, ids),
+  })
+
   /** Reserve the slot through async admission. A new wake cannot take it
    * while a queued item is between the FIFO and the adapter. */
   const dispatchQueuedPrompt = (rt: SessionRuntime, onlyId?: string): void => {
     const queue = rt.desc.promptQueue
     if (!queue?.length || rt.busy || rt.steerInFlight || holdsPrompts(rt)) return
-    const next = onlyId ? queue.find(p => p.id === onlyId) : queue[0]
+    const grouped = queue.filter(p => rt.deliverBatch?.ids.includes(p.id))
+    const next = grouped[0] ?? (onlyId ? queue.find(p => p.id === onlyId) : queue[0])
     if (!next) return
-    const batch = planDrainBatch(queue, next, onlyId)
+    const batch = grouped.length ? grouped : planDrainBatch(queue, next, onlyId)
+    if (rt.deliverBatch) rt.deliverBatch.taken = grouped.map(p => p.id)
+    rt.deliverBatch = undefined
+    let started = false
     rt.desc.promptQueue = queue.filter(p => !batch.includes(p))
     // The ticket is off the queue but its turn has not started: it is "in flight" from now on, so a
     // cancel that lands in this window finds it (and drops it below) instead of finding nothing.
@@ -4031,6 +4017,12 @@ export function createSessionsRegistry(opts?: {
           return
         }
         const liveRt = validateAgentTurn(rt.desc.id, "queue-drain", { compaction: isCompactPrompt(next.message) })
+        if (grouped.length > 1) {
+          rt.dispatchingTicket = undefined
+          started = true
+          await batches.runTurn(liveRt, batch)
+          return
+        }
         if (next.envelope) {
           await runMessageTurn(
             liveRt,
@@ -4068,7 +4060,11 @@ export function createSessionsRegistry(opts?: {
           schedulePersist()
           return
         }
-        if (rt.dispatchingTicket === next.id) {
+        if (grouped.length > 1 && !started) { // never started: back whole, and waits
+          rt.dispatchingTicket = undefined
+          rt.desc.promptQueue = queueBatch.restoreQueueBatch(queue, batch, rt.desc.promptQueue ?? [])
+          schedulePersist()
+        } else if (rt.dispatchingTicket === next.id) {
           rt.dispatchingTicket = undefined
           // The turn never started: retry the fused prompts on their own.
           requeueFused()
@@ -4077,7 +4073,7 @@ export function createSessionsRegistry(opts?: {
         }
         appendLine(
           rt,
-          `[error] queued prompt dropped — ${err instanceof Error ? err.message : String(err)}`,
+          `[error] queued prompt ${grouped.length > 1 && !started ? "kept" : "dropped"} — ${err instanceof Error ? err.message : String(err)}`,
           "stderr"
         )
       }
@@ -6121,6 +6117,8 @@ export function createSessionsRegistry(opts?: {
       mergedPromptIds?: readonly string[]
       /** Daemon-attested sender of a plain prompt from another session (`agent_prompt`). */
       promptEnvelope?: SessionMessage
+      /** Grouped deliver-now: `message` is already rendered, item by item. */
+      queueBatch?: queueBatch.QueueBatchTurn
     }
   ): Promise<void> => {
     if (!rt.agentSession) {
@@ -6169,7 +6167,7 @@ export function createSessionsRegistry(opts?: {
         rt.desc.messagePreambleSent = true
         schedulePersist()
       }
-    } else if (typeof message === "string") {
+    } else if (!turnOpts?.queueBatch && typeof message === "string") {
       // A human line opening with the envelope sentinel is escaped; the ask is kept for the transcript.
       const ask = escapeHumanPrompt(message)
       recordUserPrompt = promptSender.promptAskForTranscript(ask, turnOpts?.system)
@@ -6283,7 +6281,7 @@ export function createSessionsRegistry(opts?: {
     rt.turnHadOutput = false
     rt.turnAssistantText = undefined
     rt.turnFinalText = undefined
-    noteTurnStart(rt.desc, messageTurn, turnOpts?.promptSource)
+    noteTurnStart(rt.desc, messageTurn && !turnOpts?.queueBatch?.human, turnOpts?.promptSource)
     // Clear a stale parked-with-background-tasks flag from the prior turn —
     // the session was re-prompted, so it is by definition no longer parked:
     // this turn will see whatever its background tasks produced. Counter
@@ -6372,7 +6370,8 @@ export function createSessionsRegistry(opts?: {
           `\x1b[2m── ▶ ${typeof message === "string" ? message : JSON.stringify(message)} ──\x1b[0m`,
           "stdout"
         )
-        transcriptWriter.recordPrompt(rt.desc.id, message, promptSender.promptRecordOpts(turnOpts, messageTurn, recordUserPrompt))
+        if (turnOpts?.queueBatch) queueBatch.recordQueueBatch(transcriptWriter, rt.desc.id, turnOpts.queueBatch, turnOpts.system)
+        else transcriptWriter.recordPrompt(rt.desc.id, message, promptSender.promptRecordOpts(turnOpts, messageTurn, recordUserPrompt))
         // The prompt record is queued on the writer's in-memory stream, so a
         // transcript read issued right after `sendPrompt` (the
         // transcript-tools tests, and any caller that inspects the
@@ -9341,7 +9340,7 @@ export function createSessionsRegistry(opts?: {
       if (!queue?.some(p => p.id === queueId)) {
         return { delivered: false, reason: "not-in-queue" }
       }
-      if (holdsPrompts(rt)) throw new Error("Session is compacting or dispatching a prompt. The item remains queued.")
+      batches.assertDeliverable(rt)
       const wasBusy = rt.busy
       // Promote the target to front FIRST (synchronously), so that when a
       // busy turn is cancelled its `dispatchQueuedPrompt` finally drains
@@ -9360,6 +9359,7 @@ export function createSessionsRegistry(opts?: {
       dispatchQueuedPrompt(rt, queueId)
       return { delivered: true, interrupted: false }
     },
+    deliverQueuedBatch: async (id, queueIds) => (sessions.has(id) ? batches.deliver(sessions.get(id)!, queueIds) : null),
     async resumeOnBoot(id) {
       const rt = sessions.get(id)
       if (!rt) return { status: "skipped", reason: "unknown" }
