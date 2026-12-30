@@ -41,7 +41,7 @@ export function makeTelegramBotCredsStore(home?: string): TelegramBotCredsStore 
   return {
     read: alias => store.read(alias),
     write: async (alias, creds) => {
-      assertMayWriteBotToken(alias)
+      assertMayWriteBotToken(alias, home)
       await store.write(alias, creds)
     },
     exists: alias => store.exists(alias),

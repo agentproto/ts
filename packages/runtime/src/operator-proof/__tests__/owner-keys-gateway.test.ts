@@ -15,6 +15,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createGateway, type GatewayHandle } from "../../index.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../client.js"
 import { resetAnonymousOperatorPolicy } from "../policy.js"
+import type { CallerProof } from "../caller.js"
+import { runWithProof } from "../context.js"
+import { makeTelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -120,6 +123,24 @@ describe("the token of a bot the settings trust", () => {
     await setToken(false, alias, "1:forged")
     expect(await stored("second")).toContain("1:owner")
     expect(await config()).toBe(before)
+  })
+})
+
+describe("the proof that counts", () => {
+  const write = (kind: "operator" | "paired", store = makeTelegramBotCredsStore(), alias = "second") =>
+    runWithProof({ current: (): CallerProof => ({ kind }) }, () => store.write(alias, { token: "1:x" }))
+
+  it("is the operator's: a paired device's call is refused", async () => {
+    await expect(write("paired")).rejects.toThrow(/operator proof/)
+    await expect(write("operator")).resolves.toBeUndefined()
+  })
+
+  it("follows the settings of the folder the store writes to", async () => {
+    const other = await mkdtemp(join(tmpdir(), "owner-keys-other-"))
+    dirs.push(other)
+    await expect(makeTelegramBotCredsStore(other).write("second", { token: "1:x" })).resolves.toBeUndefined()
+    await writeFile(join(other, "config.json"), JSON.stringify({ approvals: { humanTelegramIds: ["42"] } }))
+    await expect(makeTelegramBotCredsStore(other).write("default", { token: "1:x" })).rejects.toThrow(/operator proof/)
   })
 })
 
