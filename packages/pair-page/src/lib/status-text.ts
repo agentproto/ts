@@ -10,10 +10,10 @@ import type { Lang } from "./lang"
 
 export interface SimplePairingText {
   title: string
-  /** Phone or tablet: the link is opened on this device. */
-  phone: string
-  /** Computer browser: the link is opened in this browser. */
-  computer: string
+  /** Three short numbered steps. Phone/tablet and computer browser differ
+   *  only in the first step (where agentproto runs). */
+  phone: readonly [string, string, string]
+  computer: readonly [string, string, string]
   /** Deep link: once done, the requested app opens by itself. */
   once: string
   /** No deep link: same instruction, minus the app sentence. */
@@ -42,10 +42,16 @@ const EN: StatusText = {
     "This browser may erase the pairing. Add this page to the home screen (browser menu, \"Add to Home screen\" or \"Install app\") and open it from there, so the pairing is kept.",
   simplePairing: {
     title: "Connect this browser to your computer",
-    phone:
-      'On your computer, open the agentproto config app, go to the Remote tab, click "Pair a phone", open the link shown on this device, then confirm the pairing.',
-    computer:
-      'On the computer running agentproto, open the agentproto config app, go to the Remote tab, click "Pair a phone", open the link shown in this browser, then confirm the pairing.',
+    phone: [
+      'On your computer, open the agentproto config app, go to the Remote tab, then click "Pair a phone".',
+      "Copy the link it shows and open it here, in this browser.",
+      "On the computer, confirm.",
+    ],
+    computer: [
+      'On the computer running agentproto, open the agentproto config app, go to the Remote tab, then click "Pair a phone".',
+      "Copy the link it shows and open it here, in this browser.",
+      "On the computer, confirm.",
+    ],
     once: "You only need to do this once. The app will open on its own afterwards.",
     onceOnly: "You only need to do this once.",
     connected: "I've connected it",
@@ -114,10 +120,16 @@ const FR: StatusText = {
     "Ce navigateur peut effacer l'appairage. Ajoute cette page à l'écran d'accueil (menu du navigateur, « Ajouter à l'écran d'accueil » ou « Installer l'application »), puis ouvre-la depuis là pour le conserver.",
   simplePairing: {
     title: "Relie ce navigateur à ton ordinateur",
-    phone:
-      "Sur ton ordinateur, ouvre l'app agentproto config, onglet Remote, clique sur « Pair a phone », ouvre le lien affiché sur cet appareil, puis confirme l'appairage.",
-    computer:
-      "Sur l'ordinateur où tourne agentproto, ouvre l'app agentproto config, onglet Remote, clique sur « Pair a phone », ouvre le lien affiché dans ce navigateur, puis confirme l'appairage.",
+    phone: [
+      "Sur ton ordinateur, ouvre l'app agentproto config, onglet Remote, puis clique sur « Pair a phone ».",
+      "Copie le lien affiché et ouvre-le ici, dans ce navigateur.",
+      "Sur l'ordinateur, confirme.",
+    ],
+    computer: [
+      "Sur l'ordinateur où tourne agentproto, ouvre l'app agentproto config, onglet Remote, puis clique sur « Pair a phone ».",
+      "Copie le lien affiché et ouvre-le ici, dans ce navigateur.",
+      "Sur l'ordinateur, confirme.",
+    ],
     once: "C'est à faire une seule fois. L'app s'ouvrira ensuite toute seule.",
     onceOnly: "C'est à faire une seule fois.",
     connected: "J'ai relié ce navigateur",
@@ -184,9 +196,9 @@ export function statusText(lang: Lang): StatusText {
   return lang === "fr" ? FR : EN
 }
 
-/** The one-sentence pairing instruction for this device kind (revoked and
- *  outdated reuse it instead of the old terminal command). */
-export function pairingInstruction(lang: Lang, device: DeviceKind): string {
+/** The three pairing steps for this device kind (revoked and outdated reuse
+ *  them instead of the old terminal command). */
+export function pairingSteps(lang: Lang, device: DeviceKind): readonly [string, string, string] {
   const simple = statusText(lang).simplePairing
   return device === "phone" ? simple.phone : simple.computer
 }
@@ -195,7 +207,7 @@ export interface NotPairedCopy {
   /** Deliberately none: the simple screen has no "not paired" eyebrow. */
   eyebrow: null
   title: string
-  instruction: string
+  steps: readonly [string, string, string]
   once: string
   button: string
 }
@@ -206,7 +218,7 @@ export function notPairedCopy(lang: Lang, device: DeviceKind, deep: boolean): No
   return {
     eyebrow: null,
     title: simple.title,
-    instruction: device === "phone" ? simple.phone : simple.computer,
+    steps: device === "phone" ? simple.phone : simple.computer,
     once: deep ? simple.once : simple.onceOnly,
     button: simple.connected,
   }

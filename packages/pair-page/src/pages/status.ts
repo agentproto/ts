@@ -26,9 +26,9 @@ import { handoffLooped } from "../lib/redirect-guard"
 import { isPhoneOrTablet, type DeviceKind } from "../lib/device"
 import { currentLang } from "../lib/lang"
 import { consumeResume, rememberResume, type ResumeStorage } from "../lib/resume"
-import { notPairedCopy, pairingInstruction, statusText } from "../lib/status-text"
+import { notPairedCopy, pairingSteps, statusText } from "../lib/status-text"
 import { isTelegramWebview, telegramLanguage } from "../lib/telegram"
-import { button, code, errorText, fingerprint, linkButton, p, render, shell } from "../ui/dom"
+import { button, code, errorText, fingerprint, linkButton, orderedSteps, p, render, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
 
 /** How often to ask the worker for its state. Each message also keeps a worker
@@ -167,7 +167,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           shell(
             { eyebrow: text.revoked.eyebrow, title: text.revoked.title(daemon), tone: "danger" },
             p(text.revoked.body),
-            p(pairingInstruction(lang, device)),
+            orderedSteps(pairingSteps(lang, device)),
             button(text.revoked.forgetDaemon, () => void forget(), { variant: "danger" }),
           ),
         )
@@ -178,7 +178,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           shell(
             { eyebrow: text.outdated.eyebrow, title: text.outdated.title, tone: "danger" },
             p(text.outdated.body(daemon)),
-            p(pairingInstruction(lang, device)),
+            orderedSteps(pairingSteps(lang, device)),
             button(text.outdated.forgetOldPairing, () => void forget(), { variant: "danger" }),
           ),
         )
@@ -191,7 +191,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           shell(
             { eyebrow: copy.eyebrow, title: copy.title },
             inTelegram ? telegramNotice(window.location.href, [], lang) : null,
-            p(copy.instruction),
+            orderedSteps(copy.steps),
             p(copy.once),
             button(copy.button, () => void recheck()),
           ),

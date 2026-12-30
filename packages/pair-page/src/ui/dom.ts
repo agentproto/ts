@@ -6,7 +6,7 @@
 
 import { currentDeviceKind } from "../lib/device"
 import type { Lang } from "../lib/lang"
-import { pairingInstruction } from "../lib/status-text"
+import { pairingSteps } from "../lib/status-text"
 
 export type Child = Node | string | null | undefined | false
 
@@ -101,10 +101,15 @@ export function command(text: string): HTMLElement {
   return h("code", { class: "command" }, h("span", { class: "prompt" }, "$ "), text)
 }
 
-/** Where to pair: the simple instruction, shown on the /pair page whenever
- *  there is nothing (usable) to open. */
+/** A real ordered list, for the numbered pairing steps. */
+export function orderedSteps(steps: readonly string[]): HTMLElement {
+  return h("ol", { class: "steps" }, ...steps.map(step => h("li", {}, step)))
+}
+
+/** Where to pair: the simple numbered steps, shown on the /pair page
+ *  whenever there is nothing (usable) to open. */
 export function howToPair(lang: Lang = "en"): HTMLElement[] {
-  return [p(pairingInstruction(lang, currentDeviceKind()))]
+  return [orderedSteps(pairingSteps(lang, currentDeviceKind()))]
 }
 
 export function errorText(message: string): HTMLElement {

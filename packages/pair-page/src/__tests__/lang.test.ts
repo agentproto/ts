@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { DeviceKind } from "../lib/device"
 import { detectLang } from "../lib/lang"
-import { notPairedCopy, pairingInstruction, statusText } from "../lib/status-text"
+import { notPairedCopy, pairingSteps, statusText } from "../lib/status-text"
 import { telegramLanguage } from "../lib/telegram"
 
 describe("detectLang", () => {
@@ -75,21 +75,45 @@ describe("statusText", () => {
 describe("simple not_paired screen copy", () => {
   const devices: DeviceKind[] = ["phone", "computer"]
 
-  it("has a title, one instruction and one main button in both languages", () => {
+  it("has a title, three numbered steps and one main button in both languages", () => {
     for (const lang of ["en", "fr"] as const) {
       for (const device of devices) {
         const deep = notPairedCopy(lang, device, true)
         expect(deep.eyebrow).toBeNull()
         expect(deep.title.length).toBeGreaterThan(0)
-        expect(deep.instruction.length).toBeGreaterThan(0)
+        expect(deep.steps).toHaveLength(3)
+        for (const step of deep.steps) expect(step.length).toBeGreaterThan(0)
         expect(deep.button.length).toBeGreaterThan(0)
         const bare = notPairedCopy(lang, device, false)
         expect(bare.title).toBe(deep.title)
-        expect(bare.instruction).toBe(deep.instruction)
+        expect(bare.steps).toEqual(deep.steps)
         expect(bare.button).toBe(deep.button)
         expect(bare.eyebrow).toBeNull()
       }
     }
+  })
+
+  it("uses the exact three steps in French and English", () => {
+    expect(notPairedCopy("fr", "phone", true).steps).toEqual([
+      "Sur ton ordinateur, ouvre l'app agentproto config, onglet Remote, puis clique sur « Pair a phone ».",
+      "Copie le lien affiché et ouvre-le ici, dans ce navigateur.",
+      "Sur l'ordinateur, confirme.",
+    ])
+    expect(notPairedCopy("fr", "computer", true).steps).toEqual([
+      "Sur l'ordinateur où tourne agentproto, ouvre l'app agentproto config, onglet Remote, puis clique sur « Pair a phone ».",
+      "Copie le lien affiché et ouvre-le ici, dans ce navigateur.",
+      "Sur l'ordinateur, confirme.",
+    ])
+    expect(notPairedCopy("en", "phone", true).steps).toEqual([
+      'On your computer, open the agentproto config app, go to the Remote tab, then click "Pair a phone".',
+      "Copy the link it shows and open it here, in this browser.",
+      "On the computer, confirm.",
+    ])
+    expect(notPairedCopy("en", "computer", true).steps).toEqual([
+      'On the computer running agentproto, open the agentproto config app, go to the Remote tab, then click "Pair a phone".',
+      "Copy the link it shows and open it here, in this browser.",
+      "On the computer, confirm.",
+    ])
   })
 
   it("uses the exact French and English titles and buttons", () => {
@@ -99,17 +123,29 @@ describe("simple not_paired screen copy", () => {
     expect(notPairedCopy("en", "phone", true).button).toBe("I've connected it")
   })
 
-  it("speaks to this device kind: link on this device vs in this browser", () => {
-    expect(notPairedCopy("fr", "phone", true).instruction).toContain("sur cet appareil")
-    expect(notPairedCopy("fr", "computer", true).instruction).toContain("dans ce navigateur")
-    expect(notPairedCopy("en", "phone", true).instruction).toContain("on this device")
-    expect(notPairedCopy("en", "computer", true).instruction).toContain("in this browser")
+  it("speaks to this device kind in step 1 and shares steps 2 and 3", () => {
+    const frPhone = notPairedCopy("fr", "phone", true).steps
+    const frComputer = notPairedCopy("fr", "computer", true).steps
+    expect(frPhone[0]).toMatch(/^Sur ton ordinateur,/)
+    expect(frComputer[0]).toMatch(/^Sur l'ordinateur où tourne agentproto,/)
+    expect(frPhone.slice(1)).toEqual(frComputer.slice(1))
+    expect(frPhone[1]).toBe("Copie le lien affiché et ouvre-le ici, dans ce navigateur.")
+    expect(frPhone[2]).toBe("Sur l'ordinateur, confirme.")
+    const enPhone = notPairedCopy("en", "phone", true).steps
+    const enComputer = notPairedCopy("en", "computer", true).steps
+    expect(enPhone[0]).toMatch(/^On your computer,/)
+    expect(enComputer[0]).toMatch(/^On the computer running agentproto,/)
+    expect(enPhone.slice(1)).toEqual(enComputer.slice(1))
+    expect(enPhone[1]).toBe("Copy the link it shows and open it here, in this browser.")
+    expect(enPhone[2]).toBe("On the computer, confirm.")
   })
 
   it("names the real path to pairing (agentproto config, Remote tab, Pair a phone, the link)", () => {
     for (const lang of ["en", "fr"] as const) {
       for (const device of devices) {
-        const instruction = pairingInstruction(lang, device)
+        const steps = pairingSteps(lang, device)
+        expect(steps).toHaveLength(3)
+        const instruction = steps.join(" ")
         expect(instruction).toContain("agentproto config")
         expect(instruction).toContain("Remote")
         expect(instruction).toContain("Pair a phone")
@@ -150,18 +186,18 @@ describe("simple not_paired screen copy", () => {
       for (const device of devices) {
         for (const deep of [true, false]) {
           const copy = notPairedCopy(lang, device, deep)
-          const visible = [copy.title, copy.instruction, copy.once, copy.button].join(" ")
+          const visible = [copy.title, ...copy.steps, copy.once, copy.button].join(" ")
           for (const pattern of forbidden) expect(visible, `${lang}/${device}/${deep}: ${pattern}`).not.toMatch(pattern)
         }
       }
     }
   })
 
-  it("reuses the simple instruction (no terminal command) for revoked and outdated", () => {
+  it("reuses the simple steps (no terminal command) for revoked and outdated", () => {
     for (const lang of ["en", "fr"] as const) {
       const text = statusText(lang)
       for (const device of devices) {
-        const instruction = pairingInstruction(lang, device)
+        const instruction = pairingSteps(lang, device).join(" ")
         for (const body of [text.revoked.body, text.outdated.body("mon ordinateur")]) {
           const visible = `${body} ${instruction}`
           expect(visible).not.toMatch(/agentproto pair offer|agentproto pair confirm|agentproto serve|\$ /i)
