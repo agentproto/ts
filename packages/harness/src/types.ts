@@ -508,6 +508,13 @@ export interface AgentCliCapabilities {
    */
   selfCommands?: readonly string[]
   /**
+   * MCP server transports this harness can accept when the host mounts
+   * MCP servers (e.g. on handoff / agent_start). Absent ⇒ no transport
+   * restriction is declared (the host does not filter). Declare this to
+   * prevent the host from mounting a transport the harness rejects.
+   */
+  mcpTransports?: readonly ("stdio" | "http" | "sse")[]
+  /**
    * AIP-72 memory projection (section 9): how a digest of in-force memory
    * items reaches a session, and whether native-memory changes can be
    * captured back as proposals. Metadata only, like `hooks`: declaring it

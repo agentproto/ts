@@ -235,6 +235,8 @@ export const codex: AgentCliHandle = defineHarness({
     // `session_command_self` allow-list (see harness types). The daemon also
     // requires the command to be in the session's live `availableCommands`.
     selfCommands: ["compact"],
+    // Codex does not support MCP SSE transport; only stdio and streamable HTTP.
+    mcpTransports: ["stdio", "http"],
     // It can run without built-in tools. Proven on these exact versions (the wrapper takes any 0.179.x of Codex, so
     // both are named): changing the pin above means proving it again before changing them here.
     nativeToolsOff: {

@@ -452,6 +452,12 @@ const capabilitiesSchema = z.object({
    */
   selfCommands: z.array(z.string().min(1)).optional(),
   /**
+   * MCP server transports this harness can accept when the host mounts
+   * MCP servers (e.g. on handoff / agent_start). Absent ⇒ no transport
+   * restriction is declared (the host does not filter).
+   */
+  mcpTransports: z.array(z.enum(["stdio", "http", "sse"])).optional(),
+  /**
    * Adapter can ingest a filesystem path that the host UI just placed
    * on disk (host-side drag-drop into a terminal pastes the path
    * here). Implies the adapter has a Read-file tool wired so the

@@ -48,6 +48,8 @@ Options:
                     (alias: --access-profile, the flag sessions start uses)
   --note "<text>"   operator notes appended to the checkpoint
   --keep-source     leave the source session running (default: stop it)
+  --strict-mcp      refuse the handoff if any MCP server the target harness
+                    cannot carry would be dropped (default: drop them and warn)
   --dry-run         print the checkpoint that would be handed over; nothing is
                     written, nothing is spawned. FIRST validates the same
                     eligibility chain the real handoff enforces — the target
@@ -134,6 +136,7 @@ function parseHandoffArgs(args: readonly string[]) {
       "access-profile": { type: "string" },
       note: { type: "string" },
       "keep-source": { type: "boolean" },
+      "strict-mcp": { type: "boolean" },
       "dry-run": { type: "boolean" },
       json: { type: "boolean" },
     },
@@ -240,6 +243,7 @@ export async function runHandoff(args: readonly string[]): Promise<number> {
     ...(profileRef ? { access: { profileRef } } : {}),
     ...(values.note !== undefined ? { notes: values.note } : {}),
     ...(values["keep-source"] ? { keepSource: true } : {}),
+    ...(values["strict-mcp"] ? { strictMcp: true } : {}),
     ...(values["dry-run"] ? { dryRun: true } : {}),
   }
   try {

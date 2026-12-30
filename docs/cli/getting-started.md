@@ -311,6 +311,10 @@ The macOS / linux script needs no Homebrew, no sudo and no package manager:
   exists, otherwise a detached process with a pidfile). The script then waits
   for `http://127.0.0.1:18790/health`.
 - `--app <spec> [--app-sha256 <hex>]` also runs `agentproto app install`.
+- `--node-only` stops after the Node step (no CLI, no daemon, no doctor). It
+  links `node`/`npm`/`npx` into `~/.agentproto/bin` when the script installed
+  Node, adds the PATH block, and prints `node: <absolute path>` as the last
+  stdout line. It cannot be combined with `--app` or `--uninstall`.
 
 Remove it again with
 `curl -fsSL https://raw.githubusercontent.com/agentproto/ts/main/scripts/bootstrap/install.sh | bash -s -- --uninstall`:
