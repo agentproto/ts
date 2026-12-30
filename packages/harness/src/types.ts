@@ -1595,11 +1595,12 @@ export interface AgentCliStartOptions {
   holdRelease?: RulesLook
   /**
    * `"none"`: the harness runs without any of its own built-in tools (shell,
-   * files, web, sub-agents) and keeps only `mcpServers`. Applied on a new and on
-   * a resumed session. A harness that cannot do it for sure rejects with
+   * files, web, sub-agents) and keeps only `mcpServers`. `"web-search"`: it
+   * keeps only its web search built-in tool. Applied on a new and on a resumed
+   * session. A harness that cannot do it for sure rejects with
    * `NativeToolsUnenforceableError` before anything is started.
    */
-  nativeTools?: "none"
+  nativeTools?: "none" | "web-search"
   /** Native permission lines for this session, see `AgentCliConnectOptions.nativeSettings`. */
   nativeSettings?: NativeSettings
   /**
@@ -1814,6 +1815,11 @@ export interface AgentCliNativeToolsOff {
    * dependency lists `win32`: the installed version is not looked up there.
    */
   notOn?: readonly "win32"[]
+  /**
+   * Also proven to run with only its web search built-in tool, on the same
+   * pinned versions. Absent ⇒ `web-search` is refused for this harness.
+   */
+  webSearch?: true
 }
 
 /** See {@link AgentCliDefinition.stateHome}. */

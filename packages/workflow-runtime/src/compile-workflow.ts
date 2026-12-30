@@ -1040,7 +1040,7 @@ function compileAgentStep(step: StepOf<"agent">, id: string, ctx: Ctx): AgentSte
   let model: unknown = f<unknown>(step, "model")
   let agentTools: readonly string[] | undefined
   let agentWarnings: readonly string[] | undefined
-  let agentNativeTools: "none" | undefined
+  let agentNativeTools: "none" | "web-search" | undefined
   let instructions: string | undefined
   let resolvedAdapter: string | undefined
   let resolvedAccess: AgentStepFields["access"] | undefined
