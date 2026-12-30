@@ -4360,7 +4360,7 @@ export async function createGateway(
   // sessions can mean different servers by the same name.
   const mcpAppsPool = new McpClientPool()
   const mcpAppsHost = new McpAppsHostService({
-    pool: mcpAppsPool, imports: mcpProxy,
+    pool: mcpAppsPool, imports: mcpProxy, daemonMcpUrl,
     resolve: async (sessionId, alias) => {
       const desc = sessions.get(sessionId)
       if (!desc) return undefined
@@ -5299,7 +5299,7 @@ export async function createGateway(
       ...(callerSessionId ? { callerSessionId } : {}),
     })
     // MCP Apps host verbs — same root-/mcp-only exposure as mcp_imported_*.
-    registerMcpAppHostTools(server, { service: mcpAppsHost, ...(callerSessionId ? { callerSessionId } : {}) })
+    registerMcpAppHostTools(server, { service: mcpAppsHost, sessions, grants: messagingDefaults.grants, ...(callerSessionId ? { callerSessionId } : {}), ...(credentialSessionId ? { credentialSessionId } : {}) })
     registerOrchestrationTools(server, {
       registry: sessions, sessionEvents, eventRing, followStore: sessionFollowStore,
       supervisor,

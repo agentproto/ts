@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { createSessionsRegistry, type SessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { seedImports } from "./helpers/seed-imports.js"
 import { currentCallHeaders } from "../mcp/client-pool.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
@@ -68,6 +69,7 @@ describe("an imported call made by a step", () => {
     proxy = new McpProxyRegistry()
     seen.length = 0
     upstream = vi.fn(async () => { seen.push(currentCallHeaders?.()); return { content: [{ type: "text", text: "done" }] } })
+    seedImports("payments")
     vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({ entry: {}, client: { callTool: upstream }, tools: [], lastError: null })) as never)
     proxy.setCallGuard(createImportedCallGuard({ registry, workspace, timeoutMs: 5_000, approvals: engine }))
   })

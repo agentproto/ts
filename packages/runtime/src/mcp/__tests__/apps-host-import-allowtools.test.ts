@@ -89,6 +89,15 @@ function writeImport(allowTools?: string[] | null) {
   writeFileSync(join(home, ".agentproto", "imported-mcps.json"), JSON.stringify({ version: 1, imports }))
 }
 
+/** An import of another server, under another name: nothing to do with what the session mounted. */
+function writeImportElsewhere() {
+  const snapshot = { id: "manual:cli:other", name: "other", source: "workspace", scope: "cli", type: "http", url: "http://127.0.0.1:1/other" }
+  writeFileSync(
+    join(home, ".agentproto", "imported-mcps.json"),
+    JSON.stringify({ version: 1, imports: [{ id: snapshot.id, alias: "other", addedAt: "", snapshot, allowTools: [] }] }),
+  )
+}
+
 function makeHost(opts: { guard?: ProxyCallGuard; mounted?: boolean } = {}) {
   const imports = new McpProxyRegistry()
   if (opts.guard) imports.setCallGuard(opts.guard)
@@ -173,9 +182,9 @@ describe("app calls to an import: allowTools", () => {
     expect(reached()).toEqual(["write_item"])
   })
 
-  it("a server the session mounted itself is not an import: no list, no guard", async () => {
-    writeImport([])
+  it("a server the session mounted that no import names or points at: no list, no guard", async () => {
     const asked: string[] = []
+    writeImportElsewhere()
     const { host } = makeHost({
       mounted: true,
       guard: async c => {
@@ -209,7 +218,8 @@ describe("app calls to an import: call guard", () => {
       },
     })
     const server = new McpServer({ name: "daemon", version: "0" })
-    registerMcpAppHostTools(server, { service: host, callerSessionId: "caller-1" })
+    const sessions = { get: () => ({ id: "viewed", parentSessionId: "caller-1" }) as never }
+    registerMcpAppHostTools(server, { service: host, callerSessionId: "caller-1", sessions })
     const [a, b] = InMemoryTransport.createLinkedPair()
     const client = new Client({ name: "t", version: "0" })
     await Promise.all([server.connect(a), client.connect(b)])
@@ -234,7 +244,8 @@ describe("app calls to an import: call guard", () => {
         return { allow: true }
       },
     })
-    const r = await call(host, "attach_file", { context: { ownerOpening: "owner-opening:1" } })
+    const phone = { context: { ownerOpening: "owner-opening:1" }, linkedSessionId: "viewed" }
+    const r = await call(host, "attach_file", phone)
     expect(asked).toEqual([{ ownerOpening: "owner-opening:1" }])
     expect(r.isError).toBe(true)
     expect(textOf(r)).toContain("x-client-resolve")

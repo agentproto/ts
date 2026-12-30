@@ -25,6 +25,7 @@ import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { seedImports } from "./helpers/seed-imports.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { ProxyAliasSummary, ProxyCallOutcome, ProxyToolDescriptor } from "../mcp/proxy.js"
@@ -525,6 +526,7 @@ describe("/mcp/imported/<id> - caller attribution", () => {
         ok: true,
         tools: [{ name: "ping", inputSchema: { type: "object" } }],
       } as never)
+      seedImports({ alias: "fake-mcp", id: "fake:mcp" })
       vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({
         entry: {},
         client: { callTool: upstream },
@@ -559,7 +561,8 @@ describe("/mcp/imported/<id> - caller attribution", () => {
         const approvals = engine.list()
         expect(approvals).toHaveLength(1)
         expect(approvals[0]).toMatchObject({
-          kind: "imported-tool:fake:mcp/ping",
+          // Named by its id on the route, judged under its alias.
+          kind: "imported-tool:fake-mcp/ping",
           requestedBy: { sessionId: "sess_x" },
         })
         expect(upstream).not.toHaveBeenCalled()
