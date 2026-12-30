@@ -50,7 +50,8 @@ export interface OperatorProofRequired {
 const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
   approval_card_decision:
     " Only the owner answers an approval. Answer it from its Telegram buttons, a paired device, " +
-    "or the approval cards in Claude Desktop (`agentproto install-mcp --approvals`).",
+    "or the approval cards in Claude Desktop (`agentproto install-mcp --approvals`). " +
+    "A policy waiting to commit: `agentproto policy ack <id> --approve` in a terminal on that machine.",
   permission_answer:
     " Only the owner answers a permission request or a parked workflow step. Answer a request from its Telegram buttons, a paired device, " +
     "or `agentproto permissions approve|deny <id>` in a terminal on the machine that runs the daemon " +

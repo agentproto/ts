@@ -32,6 +32,7 @@ export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
   { method: "POST", path: /^\/sessions\/[^/]+\/(?:model|effort|posture|prompt-policy)$/, label: "POST /sessions/:id/<setting>", act: "config_write" },
   { method: "DELETE", path: /^\/sessions\/[^/]+\/queue\/[^/]+$/, label: "DELETE /sessions/:id/queue/:id", act: "session_drive" },
   { method: "POST", path: /^\/approvals\/[^/]+\/cancel$/, label: "POST /approvals/:id/cancel", act: "approval_card_decision", ownerOnly: true },
+  { method: "POST", path: /^\/policies\/[^/]+\/ack$/, label: "POST /policies/:id/ack", act: "approval_card_decision", ownerOnly: true },
   { method: "POST", path: /^\/sessions\/continue-interrupted$/, label: "POST /sessions/continue-interrupted", act: "session_drive" },
   { method: "DELETE", path: /^\/sessions\/[^/]+$/, label: "DELETE /sessions/:id", act: "session_drive" },
   { method: "POST", path: /^\/auth\/profiles$/, label: "POST /auth/profiles", act: "host_exec_and_auth" },

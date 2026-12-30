@@ -234,13 +234,14 @@ Without it, the approval fails with `commit command 'git' not in allowlist` and
 the policy goes to `blocked`. The commit is made in the watched session's working
 directory.
 
-### The ack is a convention, not a lock
+### The ack takes the owner's proof
 
-`policy ack` is declared but not enforced. Any process that holds the daemon's
-token can run it, and the daemon cannot tell your shell from an agent's. Do not
-rely on it to stop a session approving its own commit; treat it as a prompt for
-the human, and keep agents away from `policy ack` by instruction (the repo's
-`AGENTS.md` sets the conditions for `gh pr merge` in the same way).
+`policy ack`, and attaching with `--no-ack` (`commit.requireHumanAck: false`),
+are refused to an agent session, to a program that does not prove who it is, and
+to a scheduled job or a routine. Run them in a terminal on the machine that runs
+the daemon (the CLI signs the call), or from a paired device. The proof does not
+tell apart two programs of the same system account, and an explicit
+`defaults.identity.anonymousOperator` list can leave these acts open.
 
 ## What it doesn't do
 
@@ -256,7 +257,7 @@ the human, and keep agents away from `policy ack` by instruction (the repo's
   --no-verify`. See [`review`](../verbs/review.md).
 - **It does not feed failure details back to the agent.** The nudge contains the
   exit code and your text only; the output stays on the policy.
-- **The ack is not access control** (see above).
+- **The ack does not guard `git` itself** (first point).
 - **It is not instant protection against a runaway agent.** A gate that is
   `blocked` stops the retries; it does not stop or roll back the session.
 

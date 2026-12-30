@@ -38,9 +38,10 @@ export function answerAuthority(caller: AnswerCaller): AnswerAuthority {
     const sessionId = caller.callerScope.ownerSessionId
     return sessionId ? { kind: "delegate", sessionId } : { kind: "refused" }
   }
-  // Without a delegation, an agent's own proof (its session token, its claim, an app's key) never stands for the operator, named or not.
+  // Without a delegation, only these stand for the operator: a session token, a claim or an app's key never does, named or not.
   const proof = currentCallerProof()?.kind
-  return caller.callerSessionId || proof === "session" || proof === "claim" || proof === "app" ? { kind: "refused" } : { kind: "operator" }
+  const standsForOperator = proof === undefined || proof === "operator" || proof === "paired" || proof === "anonymous"
+  return caller.callerSessionId || !standsForOperator ? { kind: "refused" } : { kind: "operator" }
 }
 
 /** MCP tool result for a caller without delegation. */
