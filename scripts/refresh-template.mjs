@@ -319,7 +319,9 @@ function proveTemplate(templateId, expected, preset) {
     if (!ghOutput.includes(`gh version ${expected.tools.gh} `)) {
       throw new Error(`proof failed: gh --version did not report ${expected.tools.gh}`)
     }
-    const packageTree = JSON.parse(command("npm", "ls", "-g", "--depth=0", "--json"))
+    // Baked packages live in the system npm tree under /usr; the image may
+    // give the unprivileged user a different writable prefix in ~/.npmrc.
+    const packageTree = JSON.parse(command("npm", "ls", "-g", "--prefix", "/usr", "--depth=0", "--json"))
     const installed = packageTree.dependencies ?? {}
     for (const [pkg, version] of Object.entries({ "@agentproto/cli": expected.cli, ...expected.adapters, ...expected.runtime })) {
       if (installed[pkg]?.version !== version) throw new Error(`proof failed: ${pkg}@${version} is not globally installed`)

@@ -3,6 +3,18 @@ import { composeSpawn, RuntimeConfigError } from "@agentproto/harness"
 import { codex } from "../index.js"
 
 describe("codex spawn version", () => {
+  it("version_check falls back to the system npm prefix and anchors on the package", () => {
+    const check = codex.version_check
+    expect(check.cmd).toBe(
+      "npm ls -g @agentclientprotocol/codex-acp --depth=0 " +
+        "|| npm ls -g --prefix /usr @agentclientprotocol/codex-acp --depth=0",
+    )
+    expect(check.cmd).not.toContain("/dev/null")
+    const output =
+      "/usr/local/lib\n└── @agentclientprotocol/codex-acp@2.17.0\n"
+    expect(new RegExp(check.parse).exec(output)?.[1]).toBe("2.17.0")
+  })
+
   it("pins the ACP wrapper so an available Codex update cannot change a spawn", () => {
     expect(codex.bin).toBe("npx")
     expect(codex.bin_args).toEqual([
