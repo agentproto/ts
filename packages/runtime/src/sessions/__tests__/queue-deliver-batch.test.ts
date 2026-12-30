@@ -249,6 +249,9 @@ describe("deliverQueuedBatch, edge cases", () => {
     ["two sessions, nothing typed", ["agent:one", "cron"], false],
     ["a person in chat beside a session", ["agent:one", "http:chat"], true],
     ["a person on telegram beside a session", ["agent:one", "telegram"], true],
+    ["a person on whatsapp beside a session", ["agent:one", "whatsapp"], true],
+    ["a person on slack beside a session", ["agent:one", "slack"], true],
+    ["a default user prompt beside a session", ["agent:one", "user"], true],
   ])("counts %s as a person only when one wrote", async (_name, sources, human) => {
     const events: Array<Record<string, unknown>> = []
     const sessionEvents = { emit: (e: Record<string, unknown>) => void events.push(e) }

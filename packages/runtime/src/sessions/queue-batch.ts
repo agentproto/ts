@@ -6,6 +6,7 @@
  * sender, so grouping never turns one author into another.
  */
 
+import { HUMAN_PROMPT_SOURCES } from "../approvals/refusal-reminder/installed.js"
 import { escapeHumanPrompt, renderSessionMessage, type SessionMessage } from "../messaging/session-message.js"
 import { steeredPromptContent } from "../messaging/prompt-sender.js"
 import type { TranscriptWriter } from "../transcripts/transcript-writer.js"
@@ -98,7 +99,7 @@ export interface QueueBatchTurn {
 }
 
 const isFromPerson = (p: QueuedPrompt): boolean =>
-  !p.envelope && (!p.source || p.source === "http:chat" || p.source === "telegram")
+  !p.envelope && (!p.source || HUMAN_PROMPT_SOURCES.has(p.source))
 
 export function buildQueueBatchTurn(
   items: readonly QueuedPrompt[],
