@@ -90,6 +90,30 @@ export function valueAtKeyPath(root: unknown, keys: readonly string[]): unknown 
   return current
 }
 
+function jsonErrorPosition(err: unknown, raw: string): string {
+  const message = err instanceof Error ? err.message : String(err)
+  const m = /position\s+(\d+)/i.exec(message)
+  if (m) {
+    const pos = Number(m[1])
+    if (Number.isFinite(pos) && pos >= 0) {
+      let line = 1
+      let col = 1
+      for (let i = 0; i < Math.min(pos, raw.length); i++) {
+        if (raw[i] === "\n") {
+          line++
+          col = 1
+        } else {
+          col++
+        }
+      }
+      return ` (line ${line}, column ${col})`
+    }
+  }
+  const lineCol = /line\s+(\d+)\s+column\s+(\d+)/i.exec(message)
+  if (lineCol) return ` (line ${lineCol[1]}, column ${lineCol[2]})`
+  return ""
+}
+
 /**
  * Read a JSON/JSONC object. Missing file → undefined (no warning). Read or
  * parse failure → undefined after reporting a private path/parse diagnostic.
@@ -111,7 +135,7 @@ export async function readJsonObject(
   try {
     parsed = parseJsonc(raw)
   } catch (err) {
-    warn(`${source}: JSON parse ${path} — ${(err as Error).message}`)
+    warn(`${source}: invalid JSON ${path}${jsonErrorPosition(err, raw)}`)
     return undefined
   }
   return isRecord(parsed) ? parsed : undefined

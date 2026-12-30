@@ -73,7 +73,9 @@ export const gooseSource: McpSourceDefinition = {
     try {
       root = parseSimpleYaml(raw)
     } catch (err) {
-      warn(`${source.id}: YAML parse ${path} — ${(err as Error).message}`)
+      const message = err instanceof Error ? err.message : String(err)
+      const line = /\bline\s+(\d+)\b/i.exec(message)?.[1]
+      warn(`${source.id}: invalid YAML ${path}${line ? ` (line ${line})` : ""}`)
       return []
     }
     const extensions = root.extensions

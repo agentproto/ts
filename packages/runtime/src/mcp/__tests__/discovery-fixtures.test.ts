@@ -169,6 +169,36 @@ describe("MCP discovery fixtures", () => {
     }
   })
 
+  it("parse errors do not leak file content and do not block other sources", async () => {
+    const home = await tempHome("parse-leak")
+    const secret = "sk-FAKESECRET-LEAK-999999"
+    // Broken JSON (claude-desktop) containing a secret.
+    await mkdir(join(home, ".config", "Claude"), { recursive: true })
+    await writeFile(join(home, ".config", "Claude", "claude_desktop_config.json"), `{"mcpServers": {"bad": "${secret}"`, "utf8")
+    // Broken YAML (goose) containing a secret.
+    await mkdir(join(home, ".config", "goose"), { recursive: true })
+    await writeFile(join(home, ".config", "goose", "config.yaml"), `extensions:\n  bad:\n    cmd: "${secret}\n`, "utf8")
+    // A valid source should still be discovered.
+    await cp(join(FIXTURES, "claude-code", "linux"), home, { recursive: true })
+
+    const warnings: string[] = []
+    const spy = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "))
+    })
+    try {
+      const found = await discoverMcps({ home, platform: "linux", env: {} })
+      expect(found.some(entry => entry.source === "claude-code")).toBe(true)
+      expect(found.some(entry => entry.source === "claude-desktop")).toBe(false)
+      expect(found.some(entry => entry.source === "goose")).toBe(false)
+      const joined = warnings.join("\n")
+      expect(joined).not.toContain(secret)
+      expect(joined).toContain("claude-desktop")
+      expect(joined).toContain("goose")
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it("launch approval reads only claude-code and codex, never other source files", async () => {
     const home = await tempHome("launch-approval")
     for (const source of Object.keys(EXPECTED)) {
