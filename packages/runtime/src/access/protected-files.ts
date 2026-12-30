@@ -5,10 +5,14 @@
  *  - writing: only below `WRITABLE_FOLDERS`, and below the data folder of an app
  *    installed in `apps/` (`apps/<slug>/data`, its `data.migrated-*` and
  *    `data.rolled-back-*`); never a run's `journal.json` (nor removing or moving
- *    what holds one) or an app's ledger `app-state/<app>/events.jsonl`, which
- *    only the ledger's own functions append to;
+ *    what holds one) or an app's ledger (`app-state/<app>/events.jsonl`, and
+ *    its older place `app-data/<app>/state/events.jsonl`), which only the
+ *    ledger's own functions append to;
  *  - reading and copying: a file directly in a home only when `READABLE_FILES`
  *    names it; below a folder only when `READABLE_FOLDERS` names it.
+ *
+ * Where a home links an entry elsewhere, what it leads to is judged as the entry
+ * of that name, however it is reached; a closed verdict wins over an open one.
  *
  * The names in `SECRETS` and `RECORDS` are also followed where they really lead
  * (a link out of the home, a hard link), as are the links to files found in a
@@ -135,6 +139,7 @@ const READABLE_FILES = new Set(["apps.json", "cron-jobs.json", "policies.json", 
 
 /** The folders of a home a tool may read. None holds a credential of the host. */
 const READABLE_FOLDERS = new Set([
+  "agents", // the `AGENT.md` of a spawn, when the workspace is the user's home
   "app-data",
   "app-state",
   "apps",
@@ -160,6 +165,8 @@ function writable(rest: readonly string[], ownLedger: boolean): boolean {
   const [top, , third] = rest
   if (rest.length === 3 && top === "runs" && third === "journal.json") return false
   if (rest.length === 3 && top === "app-state" && third === "events.jsonl") return ownLedger
+  // Where the ledger of an app without a state dir is, for a data dir at its usual place.
+  if (rest.length === 4 && top === "app-data" && third === "state" && rest[3] === "events.jsonl") return ownLedger
   // An app installed before it had a data dir keeps its data in its own folder.
   return WRITABLE_FOLDERS.has(top!) || (top === "apps" && third !== undefined && APP_DATA_FOLDER.test(third))
 }
@@ -306,17 +313,45 @@ function atOrBelow(inner: Map<string, string[]>, outer: Map<string, string[]>): 
   })
 }
 
+/** The names that lead from `outer` down to `inner`, when `inner` is at or below it. */
+function namesBelow(inner: Map<string, string[]>, outer: Map<string, string[]>): string[] | undefined {
+  for (const [identity, names] of outer) {
+    const own = inner.get(identity)
+    if (own !== undefined && names.every((name, i) => own[i] === name)) return own.slice(names.length)
+  }
+  return undefined
+}
+
+const linkedEntries = (home: string): string[] => {
+  try {
+    return readdirSync(home, { withFileTypes: true }).filter(entry => entry.isSymbolicLink()).map(entry => entry.name)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * `target` as the homes' own links name it: once for each link that leads to it
+ * or above it. A link that leads to a home or above one is left out, as it would
+ * close everything around that home.
+ */
+function throughLinks(target: Map<string, string[]>): string[][] {
+  return homes().flatMap(home => {
+    const self = anchors(physical(home))
+    return linkedEntries(home).flatMap(name => {
+      const at = anchors(resolved(join(home, name), []))
+      const rest = atOrBelow(self, at) ? undefined : namesBelow(target, at)
+      return rest === undefined ? [] : [[fold(name), ...rest]]
+    })
+  })
+}
+
 /** The names that lead to `target` from the innermost home it lies in, if it lies in one. */
 function inHome(target: Map<string, string[]>): string[] | undefined {
   let innermost: string[] | undefined
   for (const home of homes()) {
-    for (const [identity, names] of anchors(physical(home))) {
-      const own = target.get(identity)
-      if (own === undefined || !names.every((name, i) => own[i] === name)) continue
-      const rest = own.slice(names.length)
-      if (innermost === undefined || rest.length < innermost.length) innermost = rest
-      break
-    }
+    const rest = namesBelow(target, anchors(physical(home)))
+    if (rest !== undefined && (innermost === undefined || rest.length < innermost.length)) innermost = rest
   }
   return innermost
 }
@@ -340,6 +375,8 @@ function closedByPlace(real: string, rest: readonly string[], why: string, ownLe
 interface Act {
   readonly subtree?: boolean
   readonly ownLedger?: boolean
+  /** The path is to be an app's data dir. */
+  readonly appData?: boolean
 }
 
 function refuse(path: string, held: readonly string[], act: Act, why: string): void {
@@ -357,9 +394,11 @@ function refuse(path: string, held: readonly string[], act: Act, why: string): v
     const target = anchors(real)
     const rest = inHome(target)
     // The home itself is judged by what it contains, below.
-    if (rest !== undefined && rest.length > 0) {
-      if (closedByPlace(real, rest, why, ownLedger)) throw new ProtectedPathError(path, why)
-      if (act.subtree === true && why === NOT_WRITTEN && holdsJournal(real, rest)) throw new ProtectedPathError(path, why)
+    for (const view of [...(rest?.length ? [rest] : []), ...throughLinks(target)]) {
+      if (closedByPlace(real, view, why, ownLedger)) throw new ProtectedPathError(path, why)
+      // An app writes all it likes below its data dir: never where runs and ledgers are kept.
+      if (act.appData === true && (view[0] === "runs" || view[0] === "app-state")) throw new ProtectedPathError(path, why)
+      if (act.subtree === true && why === NOT_WRITTEN && holdsJournal(real, view)) throw new ProtectedPathError(path, why)
     }
     for (const one of held) {
       const links: string[] = []
@@ -375,7 +414,8 @@ function refuse(path: string, held: readonly string[], act: Act, why: string): v
  * file. `subtree`: the act removes, moves or fills everything below `path`, so a
  * folder that CONTAINS a protected file is refused too, as is one that holds a
  * link the way to such a file goes through. `ownLedger`: the caller is the app
- * ledger itself, at the path it resolved from the app's record.
+ * ledger itself, at the path it resolved from the app's record. `appData`: the
+ * path is to be an app's data dir.
  */
 export function refuseProtectedPath(path: string, opts: Act = {}): void {
   refuse(path, protectedPaths(), opts, NOT_WRITTEN)

@@ -88,12 +88,13 @@ function gitWorkingTreeRoot(p: string): string | undefined {
  *  without a lookup. */
 export async function checkDataLocation(
   path: string,
-  opts?: { appDir?: string; what?: string },
+  opts?: { appDir?: string; what?: string; state?: boolean },
 ): Promise<DataLocationCheck> {
   const what = opts?.what ?? `data dir "${path}"`
   try {
     // The app writes everything below its dir, so a dir that contains them is refused too.
-    refuseProtectedPath(path, { subtree: true })
+    // `state`: a state root or state dir, which the daemon writes and the app does not.
+    refuseProtectedPath(path, { subtree: true, appData: opts?.state !== true })
   } catch (err) {
     if (!(err instanceof ProtectedPathError)) throw err
     return { ok: false, rule: "access-records", message: `${what} is in a forbidden location: ${err.message}.` }
@@ -159,7 +160,7 @@ export async function auditAppDataLocations(
 
   const stateRoot = configuredAppStateRoot()
   if (stateRoot !== undefined) {
-    const stateRootCheck = await checkDataLocation(stateRoot, { what: `state root "${stateRoot}"` })
+    const stateRootCheck = await checkDataLocation(stateRoot, { what: `state root "${stateRoot}"`, state: true })
     if (!stateRootCheck.ok) {
       issues.push({
         kind: "data-location-unsafe",
@@ -192,6 +193,7 @@ export async function auditAppDataLocations(
     if (app.stateDir !== undefined) {
       const stateCheck = await checkDataLocation(app.stateDir, {
         what: `state dir "${app.stateDir}"`,
+        state: true,
       })
       if (!stateCheck.ok) {
         problems.push(stateCheck.message)

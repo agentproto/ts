@@ -384,6 +384,22 @@ describe("the ledger of an app inside an agentproto home", () => {
     await expect(readAppStateEvents(linked)).rejects.toThrow("no tool reads or copies it")
     expect(await readFile(join(home, "config.json"), "utf8")).toBe("{}")
   })
+
+  it("carries a legacy ledger out of the data folder of the home", async () => {
+    const app = { ...appAt(join(dir, "home", "app-state", "a")), dataDir: join(dir, "home", "app-data", "a") }
+    await mkdir(join(app.dataDir, "state"), { recursive: true })
+    await writeFile(legacyAppStateEventsPath(app), "")
+    await appendAppStateEvent(app, stageStarted("s"))
+    expect((await readAppStateEvents(app)).events).toHaveLength(1)
+  })
+
+  it("does not move a legacy ledger out of a folder that is only read", async () => {
+    const app = { ...appAt(join(dir, "home", "app-state", "a")), dataDir: join(dir, "home", "installed-releases", "a") }
+    await mkdir(join(app.dataDir, "state"), { recursive: true })
+    await writeFile(legacyAppStateEventsPath(app), "")
+    await expect(appendAppStateEvent(app, stageStarted("s"))).rejects.toThrow("no tool writes there")
+    expect(await readFile(legacyAppStateEventsPath(app), "utf8")).toBe("")
+  })
 })
 
 function deniedNamesOf(res: unknown): string[] {

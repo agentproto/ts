@@ -194,7 +194,7 @@ async function pendingLegacyLedger(app: LedgerApp): Promise<string | undefined> 
 
 /** Move a legacy ledger to `to` (rename; copy + unlink across devices). */
 async function moveLedger(from: string, to: string): Promise<void> {
-  refuseProtectedPath(from)
+  refuseProtectedPath(from, { ownLedger: true })
   refuseProtectedPath(to, { ownLedger: true })
   await mkdir(dirname(to), { recursive: true })
   try {

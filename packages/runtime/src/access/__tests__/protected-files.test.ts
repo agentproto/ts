@@ -171,9 +171,9 @@ describe("the protected files", () => {
     expect(protectedPathSpellings().some(path => path.endsWith("/work/shortcut"))).toBe(true)
   })
 
-  it("does not take what a link moved aside points to for protected", () => {
+  it("closes what a link moved aside leads to, like any linked entry no one names", () => {
     symlinkSync(join(root, "work"), join(home, "access.broken-abc123"))
-    expect(refused(join(root, "work", "note"))).toBe(false)
+    expect(refused(join(root, "work", "note"))).toBe(true)
   })
 
   it("refuses to remove or move a folder that holds a link on the way to them", () => {
@@ -284,6 +284,7 @@ describe("the secrets", () => {
   })
 
   it.each([
+    "agents",
     "app-data",
     "app-state",
     "apps",
@@ -312,7 +313,6 @@ describe("the secrets", () => {
     "conversations/c",
     "logs/daemon.log",
     "workspaces/w/sessions.json",
-    "agents/a/AGENT.md",
     "tools/t/TOOL.md",
     "drivers/d/DRIVER.md",
     "memory/m",
@@ -369,5 +369,92 @@ describe("the secrets", () => {
     expect(unreadable(root)).toBe(false)
     expect(unreadable(root, true)).toBe(true)
     expect(unreadable(join(root, "work"), true)).toBe(false)
+  })
+})
+
+describe("a folder a home links elsewhere", () => {
+  /** `<home>/<name>` as a link to a folder outside the home. Returns both ways to it. */
+  const linked = (name: string): string[] => {
+    const target = join(root, "disk", name)
+    mkdirSync(target, { recursive: true })
+    rmSync(join(home, name), { recursive: true, force: true })
+    symlinkSync(target, join(home, name))
+    return [join(home, name), target]
+  }
+  const verdict = (path: string) => ({ read: !unreadable(path), write: !refused(path) })
+
+  it.each(["worktrees", "runs", "app-data", "app-state", "apps", "scratch", "agents", "sessions", "workspaces", "an-unknown-folder"])(
+    "judges %s as the plain folder of that name, by either way",
+    name => {
+      const plain = [`${name}/a`, `${name}/x/data/a`].map(path => verdict(join(home, path)))
+      for (const way of linked(name)) expect([verdict(join(way, "a")), verdict(join(way, "x", "data", "a"))]).toEqual(plain)
+      // Nothing beside the target closes.
+      expect(verdict(join(root, "disk", "beside"))).toEqual({ read: true, write: true })
+    },
+  )
+
+  it("keeps the rules below runs and app-state", () => {
+    for (const way of linked("runs")) {
+      mkdirSync(join(way, "done"), { recursive: true })
+      writeFileSync(join(way, "done", "journal.json"), "[]")
+      expect(refused(join(way, "done", "journal.json"))).toBe(true)
+      expect(refused(join(way, "done"), true)).toBe(true)
+    }
+    for (const way of linked("app-state")) expect(refused(join(way, "a", "events.jsonl"))).toBe(true)
+  })
+
+  it("closes what two links name differently, when either verdict is closed", () => {
+    const [, target] = linked("worktrees")
+    symlinkSync(target!, join(home, "sessions"))
+    for (const way of [join(home, "worktrees"), join(home, "sessions"), target!]) {
+      expect(verdict(join(way, "a"))).toEqual({ read: false, write: false })
+    }
+  })
+
+  it("closes what links that loop name, and nothing else", () => {
+    symlinkSync(join(home, "b"), join(home, "a"))
+    symlinkSync(join(home, "a"), join(home, "b"))
+    expect(verdict(join(home, "a", "x"))).toEqual({ read: false, write: false })
+    expect(verdict(join(root, "work", "x"))).toEqual({ read: true, write: true })
+  })
+
+  it("does not close what is around a home for a link that leads above it", () => {
+    symlinkSync(dirname(home), join(home, "up"))
+    expect(verdict(join(dirname(home), "note"))).toEqual({ read: true, write: true })
+    expect(verdict(join(home, "app-data", "note"))).toEqual({ read: true, write: true })
+  })
+})
+
+describe("the older place of an app's ledger", () => {
+  it("is left to the ledger itself", () => {
+    const path = join(home, "app-data", "a", "state", "events.jsonl")
+    expect(refused(path)).toBe(true)
+    expect(() => refuseProtectedPath(path, { ownLedger: true })).not.toThrow()
+    expect(refused(join(home, "app-data", "a", "state", "other"))).toBe(false)
+    expect(refused(join(home, "app-data", "a", "state"), true)).toBe(false)
+  })
+})
+
+describe("single conditions", () => {
+  it("does not take a folder for the file whose name it has", () => {
+    mkdirSync(join(home, "apps.json"))
+    expect(unreadable(join(home, "apps.json"))).toBe(true)
+  })
+
+  it("judges by the innermost home when the default home is the inner one", () => {
+    const before = process.env.HOME
+    process.env.HOME = join(home, "worktrees", "u")
+    try {
+      expect(refused(join(homedir(), ".agentproto", "a-new-file"))).toBe(true)
+    } finally {
+      if (before === undefined) delete process.env.HOME
+      else process.env.HOME = before
+    }
+  })
+
+  it("reads a run whole, journal included", () => {
+    mkdirSync(join(home, "runs", "done"), { recursive: true })
+    writeFileSync(join(home, "runs", "done", "journal.json"), "[]")
+    expect(unreadable(join(home, "runs", "done"), true)).toBe(false)
   })
 })

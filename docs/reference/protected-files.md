@@ -15,7 +15,7 @@ Only below these folders of a home:
   data dir keeps its data there).
 
 No file directly in a home is written, and no other folder. Two files below the
-open folders are not written either:
+open folders are not written either, nor the older place of the second:
 
 - `runs/<id>/journal.json`, which a retry replays. What holds one is not removed
   or moved.
@@ -23,12 +23,19 @@ open folders are not written either:
   the runner append to it. The ledger can be removed or moved with its folder,
   not rewritten in place.
 
+An app without a state dir keeps its ledger at `<data dir>/state/events.jsonl`.
+That place is closed in the same way only at `app-data/<app>/state/events.jsonl`
+of a home, not for a data dir anywhere else. The event ledger is a history,
+never a proof of an approval.
+
+An app's data dir is never in `runs/` or `app-state/`.
+
 ## Reading and copying
 
 A **file directly in a home** is read only if it is one of `apps.json`,
 `workspaces.json`, `cron-jobs.json`, `routine-jobs.json`, `policies.json`.
 
-Below a **folder** of a home, only these are read: `app-data`, `app-state`,
+Below a **folder** of a home, only these are read: `agents`, `app-data`, `app-state`,
 `apps`, `branch-gc`, `installed-releases`, `packs`, `plans`, `reports`,
 `review-packs`, `reviews`, `roles`, `runs`, `scratch`, `skills`, `user-skills`,
 `workflow-runs`, `workflows`, `worktrees`.
@@ -62,6 +69,11 @@ Paths are compared by where they lead: symbolic links and `..` are followed,
 existing files are matched by their identity on disk (another spelling, a hard
 link), and a name that does not exist yet is compared without case.
 
+Where a home links one of its entries elsewhere, what it leads to is judged as
+the plain folder of that name, for reading and writing, by either way to it; a
+closed verdict wins over an open one. A link that leads to a home or above one is
+not followed in this way.
+
 `worktree_gc` keeps a worktree that holds one of the named files, or a home.
 
 ## What this stops that used to work
@@ -73,7 +85,7 @@ link), and a name that does not exist yet is compared without case.
   `auth_profile_list` and `mcp_imported_list`.
 - Reading any other file directly in a home, or below any folder not listed
   above: transcripts, conversations and logs (they have their own tools), the
-  workspace store (`workspaces/`), `agents/`, `tools/`, `drivers/`, `memory/`.
+  workspace store (`workspaces/`), `tools/`, `drivers/`, `memory/`.
 - Writing anywhere else in a home, with the file tools or by placing there a
   workspace, an app's data dir (`apps.dataRoot`, `apps.stateRoot`), a
   `review_export` or a new manifest.
@@ -89,7 +101,7 @@ imported MCP server. Keeping such a program out needs a sandbox that cannot
 read them.
 
 A link to a secret deep inside a folder taken whole (a skill to import) is not
-looked for, nor is a hard link to a file this version does not name, nor where
-an unnamed link of a home to a folder leads. The file tools can also write a
+looked for, nor is a hard link to a file this version does not name, nor a link
+below the first level of a home. The file tools can also write a
 shell start-up file, where the workspace contains one, which later gets a
 program run for someone else.

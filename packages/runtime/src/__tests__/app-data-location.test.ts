@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtemp, mkdir, symlink, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -391,5 +391,45 @@ describe("forbidden locations (AIP-53)", () => {
       await auditAppDataLocations(registry)
       expect(registry.listIssues()).toEqual([])
     })
+  })
+})
+
+describe("a data dir in an agentproto home", () => {
+  let before: string | undefined
+  let home: string
+  beforeEach(async () => {
+    before = process.env["AGENTPROTO_HOME"]
+    setDataLocationTempRoots([])
+    home = await mkdtemp(join(tmpdir(), "location-home-"))
+    process.env["AGENTPROTO_HOME"] = home
+  })
+  afterEach(async () => {
+    if (before === undefined) delete process.env["AGENTPROTO_HOME"]
+    else process.env["AGENTPROTO_HOME"] = before
+    setDataLocationTempRoots(undefined)
+    await rm(home, { recursive: true, force: true })
+  })
+
+  it.each(["runs", "runs/r/data", "app-state", "app-state/a"])("is never at %s, though a state dir may be", async path => {
+    expect(await checkDataLocation(join(home, path))).toMatchObject({ ok: false, rule: "access-records" })
+    expect(await checkDataLocation(join(home, path), { state: true })).toEqual({ ok: true })
+  })
+
+  it("does not report the usual state root and state dirs at boot", async () => {
+    const appRegistry = createAppRegistry()
+    const listApps = () => [{ appId: "a", dir: join(tmpdir(), "a-code"), stateDir: join(home, "app-state", "a") }]
+    setAppDataPlan({ stateRoot: join(home, "app-state") })
+    try {
+      expect(await auditAppDataLocations({ ...appRegistry, listApps } as unknown as AppRegistry)).toEqual([])
+    } finally {
+      resetAppDataPlan()
+    }
+  })
+
+  it("is not there through a link either, and its usual place stays accepted", async () => {
+    await mkdir(join(home, "runs"))
+    await symlink(join(home, "runs"), join(home, "elsewhere"))
+    expect((await checkDataLocation(join(home, "elsewhere", "d"))).ok).toBe(false)
+    expect(await checkDataLocation(join(home, "app-data", "a"))).toEqual({ ok: true })
   })
 })
