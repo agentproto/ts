@@ -59,6 +59,14 @@ export function autoRefusalMessage(cause: AutoRefusalCause): string {
 }
 
 /**
+ * A value from the agent, as one word of the log line: it can neither add a field
+ * nor start another line.
+ */
+function logWord(value: unknown): string {
+  return typeof value === "string" && value !== "" ? value.slice(0, 128).replace(/[^\w.:-]/g, "_") : "unknown"
+}
+
+/**
  * One line in the daemon's log per refusal, to count them: the cause, the tool
  * and the sessions. Never the call's input, nor the check's wording, which can
  * quote it.
@@ -67,11 +75,11 @@ export function logAutoRefusal(entry: {
   cause: AutoRefusalCause
   tool: string | undefined
   daemonSessionId: string | undefined
-  acpSessionId: string | undefined
+  acpSessionId: unknown
   mode: string | undefined
 }): void {
   console.warn(
-    `[acp] permission refused without asking: cause=${entry.cause} tool=${entry.tool ?? "unknown"} ` +
-      `session=${entry.daemonSessionId ?? "unknown"} acpSession=${entry.acpSessionId ?? "unknown"} mode=${entry.mode ?? "unknown"}`,
+    `[acp] permission refused without asking: cause=${entry.cause} tool=${logWord(entry.tool)} ` +
+      `session=${logWord(entry.daemonSessionId)} acpSession=${logWord(entry.acpSessionId)} mode=${logWord(entry.mode)}`,
   )
 }

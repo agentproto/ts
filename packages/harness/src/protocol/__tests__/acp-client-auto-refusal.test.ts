@@ -182,6 +182,13 @@ describe("what auto mode does not change", () => {
 describe("what a refusal says and records", () => {
   afterEach(() => vi.restoreAllMocks())
 
+  it("keeps a tool name from the agent to one word of the log line", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const session = await startSession("auto")
+    await session.ask(OPTIONS, "execute", { tool: "Bash mode=default\nforged" })
+    expect(warn.mock.calls[0]!.join(" ")).toContain(" tool=Bash_mode_default_forged session=unknown ")
+  })
+
   const message = (answer: unknown) => (answer as { error: { message: string } }).error.message
 
   it.each(CLASSIFIER_REASONS)("tells the classifier's hand-over not to be worked around: %s", async reason => {

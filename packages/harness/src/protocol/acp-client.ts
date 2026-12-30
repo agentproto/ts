@@ -412,7 +412,7 @@ export function createAcpProtocolArm(
                   cause,
                   tool: tool(),
                   daemonSessionId: options.daemonSessionId,
-                  acpSessionId: (params as { sessionId?: string }).sessionId,
+                  acpSessionId: (params as { sessionId?: unknown }).sessionId,
                   mode,
                 })
                 return autoRefusalMessage(cause)
