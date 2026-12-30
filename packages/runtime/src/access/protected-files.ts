@@ -102,6 +102,27 @@ export function refuseProtectedPath(path: string, opts: { subtree?: boolean } = 
   }
 }
 
+/**
+ * For an act that answers with a result: why it may not move, delete or fill one
+ * of these folders, if it may not. Every SOURCE of a rename is one of them: a
+ * folder moved away takes the protected files out of the places protected here.
+ */
+export function protectedRefusal(...folders: ReadonlyArray<string | undefined>): string | undefined {
+  try {
+    for (const folder of folders) if (folder !== undefined) refuseProtectedPath(folder, { subtree: true })
+  } catch (err) {
+    if (err instanceof ProtectedPathError) return err.message
+    throw err
+  }
+  return undefined
+}
+
+/** What `workflow_publish` answers when `publishFile` throws. */
+export function publishFailure(err: unknown): { ok: false; error: "protected_destination" | "artifact_not_found"; message: string } {
+  if (err instanceof ProtectedPathError) return { ok: false, error: "protected_destination", message: err.message }
+  return { ok: false, error: "artifact_not_found", message: `failed to read/copy artifact file: ${err instanceof Error ? err.message : String(err)}` }
+}
+
 /** Copies a run's artifact to the destination its caller chose. */
 export async function publishFile(source: string, destination: string): Promise<void> {
   refuseProtectedPath(destination)

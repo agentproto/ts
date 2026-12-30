@@ -15,7 +15,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMcpServer } from "../access/guarded-mcp-server.js"
 import { agentprotoHome, agentprotoPath } from "../agentproto-home.js"
-import { purgeAppData, relocateAppData } from "../apps/data-relocate.js"
+import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
+import { purgeAppData, relocateAppData, rollbackAppData } from "../apps/data-relocate.js"
 import { registerAppDataTools } from "../apps/data.js"
 import { createAppRegistry } from "../apps/registry.js"
 import { resolveInstallDataDir } from "../apps/tools.js"
@@ -204,7 +205,7 @@ describe("each guarded tool refuses", () => {
   it("app_data_purge of a retired dir that holds them", async () => {
     const appRegistry = createAppRegistry({ persistPath: join(root, "apps.json") })
     const result = purgeAppData({ appRegistry }, { path: join(root, "old.migrated-2026-01-01"), confirm: true })
-    await expect(result).rejects.toThrow(REFUSAL)
+    expect(await result).toEqual({ ok: false, error: expect.stringMatching(REFUSAL) })
     intact()
   })
 
@@ -223,6 +224,51 @@ describe("each guarded tool refuses", () => {
     expect(moved).toMatchObject({ ok: false, error: expect.stringMatching(REFUSAL) })
     intact()
   })
+
+  /** An installed app, recorded wherever a test says its folders are. */
+  const installed = (dirs: { dataDir: string; stateDir?: string; previousDataDir?: string }) => {
+    const appRegistry = createAppRegistry({ persistPath: join(root, "apps.json") })
+    appRegistry.upsertApp({ appId: "@x/a", dir: join(root, "code"), agents: [], workflows: [], unvalidatedAgentTools: [], ...dirs })
+    return appRegistry
+  }
+
+  it.each<[string, () => { dataDir: string; stateDir?: string }, string?]>([
+    ["its data dir holds them", () => ({ dataDir: agentprotoHome() })],
+    ["its state dir holds them", () => ({ dataDir: join(root, "data"), stateDir: agentprotoHome() })],
+    ["its state would go among them", () => ({ dataDir: join(root, "data"), stateDir: join(root, "state") }), "access"],
+  ])("app_data_relocate of an app when %s: nothing is copied or renamed", async (_name, dirs, stateRoot) => {
+    mkdirSync(join(root, "data"))
+    mkdirSync(join(root, "state"))
+    if (stateRoot !== undefined) setAppDataPlan({ stateRoot: agentprotoPath(stateRoot) })
+    try {
+      const moved = await relocateAppData({ appRegistry: installed(dirs()) }, { appId: "@x/a", to: join(root, "target") })
+      expect(moved).toMatchObject({ ok: false, error: expect.stringMatching(REFUSAL) })
+    } finally {
+      resetAppDataPlan()
+    }
+    expect(existsSync(join(root, "target"))).toBe(false)
+    intact()
+  })
+
+  it.each(["fromDataDir", "toDataDir", "retiredDataDir", "fromStateDir", "toStateDir", "retiredStateDir"])(
+    "a rollback whose %s holds them moves nothing",
+    async field => {
+      const entry = {
+        appId: "@x/a",
+        fromDataDir: join(root, "from"),
+        toDataDir: join(root, "to"),
+        retiredDataDir: join(root, "retired"),
+        targetManifest: { entries: [], fileCount: 0, totalBytes: 0 },
+        switchedAt: new Date().toISOString(),
+        [field]: agentprotoHome(),
+      }
+      const appRegistry = installed({ dataDir: entry.toDataDir, previousDataDir: entry.fromDataDir })
+      writeFileSync(join(root, "app-data-relocations.json"), JSON.stringify({ version: 1, relocations: { "@x/a": entry } }))
+      const rolled = await rollbackAppData({ appRegistry }, { appId: "@x/a", discardNew: true })
+      expect(rolled).toMatchObject({ ok: false, error: expect.stringMatching(REFUSAL) })
+      intact()
+    },
+  )
 
   it("the doctype verbs: create, update and delete", async () => {
     const { server } = await createMcpServer({ specs: [driverSpec], workspace: root })

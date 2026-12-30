@@ -383,6 +383,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       ],
       returns: "`size` in bytes of what was written.",
       pitfalls: [
+        "The host's access records and `config.json` are never written, even for an app whose data dir holds them: `no tool writes there`.",
         "For non-`.json` paths pass `{ text }` or a plain string; for `.json` paths the value is stringified, so do not pre-serialise it.",
         "Writing is what first-initializes an app's data dir when its root is marked: the dir is created, `.agentproto-app-data.json` written into it and the root id recorded on the install. An unmarked root is refused with `APP_DATA_UNAVAILABLE`; a data dir that exists with files but no marker is refused with `APP_DATA_CONFLICT` and never overwritten.",
         "A path that resolves outside the data dir through a link is refused (`traversal`), including a new file under a linked folder and a link that points nowhere; the check is repeated just before the write.",
@@ -406,7 +407,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       ],
       returns: "The relocation report (`dataDir`, `previousDataDir`, `retiredDataDir`, `stateDir` moves, file counts, `pathCheck`), or the rollback result (`dataDir`, `displacedDataDir`, `discarded`).",
       pitfalls: [
-        "A copy, never a move: the source stays readable until `app_data_purge` removes it; a failed copy loses nothing and switches nothing.",
+        "A copy, never a move: the source stays readable until `app_data_purge` removes it; a failed copy loses nothing and switches nothing. A folder it would copy from, rename or fill (data or state, rollback included) that is or holds the host's access records or `config.json` is refused: `no tool writes there`.",
         "Refuses a busy app (running service, live run, agent session), a target whose data root is not initialized, and takes a per-app lock: a second relocation of the same app - or a second daemon - is refused, not merged.",
         "An escaping symbolic link in the source (it resolves outside the tree) blocks the whole relocation, every link named; `-wal`/`-shm` SQLite sidecars travel as ordinary files.",
         "`pathCheck` in the report is a read-only look at the copied `.json`/`.jsonl` files: a `../` value that opened something from the old place and no longer does, or an absolute path into the old dir, is listed with file and field (`warnings`, `warningCount`, `message`). Nothing is rewritten and the move is never blocked: the runtime does not know what an app's fields mean, so the app or the operator fixes them. `cut` says the check stopped early (file or time limit); big files and invalid JSON are skipped, counted in `skippedFiles`. Relative paths an app resolves from its own code dir are not covered.",
@@ -420,6 +421,7 @@ export const appDataToolDoc = defineToolFamilyDoc({
       ],
       returns: "`{path, deleted}` - `deleted: false` for a path that already does not exist.",
       pitfalls: [
+        "A dir that is or holds the host's access records or `config.json` is refused (`no tool writes there`).",
         "The only verb of this plane that deletes data, and only a RETIRED dir: it refuses an installed app's active data or state dir and a busy app.",
         "`confirm: true` is required; with a backup root configured, an unverifiable backup freshness refuses the purge (nothing is deleted).",
         "Not available to a session of an app.",

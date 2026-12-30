@@ -19,13 +19,15 @@
  * `daemon_health`) until a relocation moves it out.
  */
 
-import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { existsSync } from "node:fs"
 import { realpath } from "node:fs/promises"
 import { ProtectedPathError, refuseProtectedPath } from "../access/protected-files.js"
+import { currentTempRoots } from "./data-temp-roots.js"
 import { appDataPlanRoot, configuredAppDataDirs, configuredAppStateRoot } from "./data-plan.js"
 import type { AppRegistry, AppRegistryIssue } from "./registry.js"
+
+export { setDataLocationTempRoots } from "./data-temp-roots.js"
 
 /** The rule a forbidden location violated, as the refusal names it. */
 export type DataLocationRule = "access-records" | "app-code-dir" | "git-worktree" | "temp-dir"
@@ -34,34 +36,6 @@ export type DataLocationRule = "access-records" | "app-code-dir" | "git-worktree
 export type DataLocationCheck =
   | { ok: true }
   | { ok: false; rule: DataLocationRule; message: string }
-
-/** The platform's temporary trees, compared after realpath like the checked
- *  path: macOS resolves `/tmp` to `/private/tmp` and `os.tmpdir()` to
- *  `/private/var/folders/...`, so the list carries both spellings. */
-const defaultTempRoots = (): readonly string[] => ["/tmp", "/private/tmp", "/var/folders", tmpdir()]
-
-// The temp-roots state lives on `globalThis` under a `Symbol.for` key, not
-// in a module binding, for the same reason first-party-modules.ts keeps its
-// registry there: the CLI resolves this package's built dist, where tsup
-// bundles a copy of this module into every entry that imports it
-// (`splitting: false`), so a module-level binding would hand each copy its
-// own state and {@link setDataLocationTempRoots} would only reach one of
-// them. A Symbol.for key is process-wide.
-const TEMP_ROOTS_SLOT = Symbol.for("agentproto.appDataLocationTempRoots")
-const tempRootsSlot = globalThis as Record<symbol, readonly string[] | undefined>
-
-function currentTempRoots(): readonly string[] {
-  return tempRootsSlot[TEMP_ROOTS_SLOT] ?? defaultTempRoots()
-}
-
-/** Test seam: replace the temporary roots the control refuses (a hermetic
- *  test fixture lives under `os.tmpdir()`, exactly what the default list
- *  refuses — so a test suite points the control at its own scratch tree
- *  instead, and a refusal test at the roots it wants refused). `undefined`
- *  restores the platform defaults. Only tests call this. */
-export function setDataLocationTempRoots(roots: readonly string[] | undefined): void {
-  tempRootsSlot[TEMP_ROOTS_SLOT] = roots === undefined ? undefined : [...roots]
-}
 
 /** `path` equals `root` or is strictly below it (both already realpath'd).
  *  The escape check is separator-aware (`..` + `path.sep`): `path.relative`

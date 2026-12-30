@@ -249,7 +249,7 @@ steps:
       expect(eventsB?.some(e => e.type === "run.published" && (e.data as { artifactKey: string }).artifactKey === "brief")).toBe(true)
     // A publish aimed at the host's configuration is refused, and writes nothing.
     const refused = await runner.publish(runB.runId, { artifactKey: "brief", to: agentprotoPath("config.json") })
-    expect(refused).toMatchObject({ ok: false, message: expect.stringMatching(/no tool writes there/) })
+    expect(refused).toMatchObject({ ok: false, error: "protected_destination", message: expect.stringMatching(/no tool writes there/) })
     expect(existsSync(agentprotoPath("config.json"))).toBe(false)
 
       // publish() refuses a non-existent run / an unknown artifact key.
