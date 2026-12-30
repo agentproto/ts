@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { accessJournalPath, accessRegistryCopyPath, accessRegistryPath, readAccessRegistry, type AccessRegistry } from "@agentproto/runtime/access"
 import { withConfigLock } from "@agentproto/runtime/config"
@@ -267,6 +267,7 @@ describe("withdraw", () => {
     expect(out.code).toBe(1)
     expect(out.err).toMatch(/may still hold the account/)
     expect(config().apps.ownerOpening.telegramIds).toEqual([])
+    expect(out.err).not.toContain("changed meanwhile")
     expect((await run("withdraw --telegram-id 111")).code).toBe(1)
   })
 
@@ -441,8 +442,10 @@ describe("repair", () => {
     await run("remove bnd_one", { ask: accepting })
     unlinkSync(accessRegistryPath())
     const out = await run("repair")
-    expect(out.code).toBe(0)
+    expect(out.code).toBe(1)
     expect(out.out).toContain("NO OWNER CAN ENTER")
+    expect(out.out).toContain("Written: revision")
+    expect(out.err).toMatch(/does not get in with it yet: run `agentproto access repair` again/)
     expect((await registry()).bindings).toHaveLength(2)
   })
 
@@ -672,5 +675,219 @@ describe("what is read before a yes", () => {
     const asked = askLine("? ", input, new PassThrough())
     input.write("no\n")
     expect(await asked).toBe("no")
+  })
+})
+
+/** A second owner, with the identities given. */
+const secondOwner = (r: AccessRegistry, identities: AccessRegistry["persons"][number]["identities"]): AccessRegistry => ({
+  ...r,
+  persons: [...r.persons, { ...r.persons[0]!, id: "per_bob", name: "Bob", identities }],
+  bindings: [...r.bindings, { ...r.bindings[0]!, id: "bnd_bob", who: "user://per_bob" }],
+})
+const denying = (r: AccessRegistry, id: string, who: string, channel: string): AccessRegistry => ({
+  ...r,
+  bindings: [...r.bindings, { ...r.bindings[0]!, id, who, effect: "deny", when: { channel: [channel] } }],
+})
+
+describe("every list of the registry is shown", () => {
+  it("prints roles, groups, agents and the reader's warnings before the phrase", async () => {
+    await init()
+    byHand(r => ({
+      ...r,
+      roles: [{ id: "role://cook", title: "Cook", source: "custom", defined_on: "host", permissions: ["app.data.read"] }],
+      groups: [{ id: "group://friends", defined_on: "host", members: ["user://per_x"], open: false }],
+      agents: [{ id: "session://s1", serves: null, started_by: "user://per_x" }],
+      bindings: [...r.bindings, { ...r.bindings[0]!, id: "bnd_odd", who: "public://all", on: "host/folders/b", effect: "deny", when: { weather: "rain" } }],
+    }))
+    let out = ""
+    let before = ""
+    await run(deny, { out: t => void (out += t), ask: async () => ((before ||= out), "no") })
+    expect(before).toContain('role role://cook "Cook" (custom) on host: app.data.read')
+    expect(before).toContain("group group://friends on host, closed: user://per_x")
+    expect(before).toContain("agent session://s1: serves nobody, started by user://per_x")
+    expect(before).toMatch(/warnings:\n {2}binding bnd_odd: when \(unknown key\) not evaluated; deny .*applies whatever its conditions/)
+  })
+})
+
+describe("what to do about the last way in", () => {
+  const machine = `--provider machine --subject local`
+  const withdraw = () => run("withdraw --telegram-id 111", { ask: accepting })
+
+  it("asks to activate a suspended machine identity", async () => {
+    const id = await init()
+    await run(`identity suspend --person ${id} ${machine}`)
+    const out = await withdraw()
+    expect(out.code).toBe(1)
+    expect(out.err).toContain(`identity activate --person ${id} ${machine}`)
+    expect(out.err).not.toContain("identity add")
+  })
+
+  it("sends to repair when another person holds the machine", async () => {
+    const id = await init()
+    await run(`identity remove --person ${id} ${machine}`)
+    byHand(r => ({
+      ...r,
+      persons: [...r.persons, { ...r.persons[0]!, id: "per_guest", identities: [{ ...r.persons[0]!.identities[0]!, provider: "machine", subject: "local", linked_by: id }] }],
+    }))
+    const out = await withdraw()
+    expect(out.err).toContain("Run `agentproto access repair` first")
+    expect(out.err).not.toContain("identity add")
+  })
+
+  it("names the denies owner by owner, not the machine, when each of several owners is stopped", async () => {
+    const id = await init()
+    byHand(r => {
+      const bob = secondOwner(r, [{ ...r.persons[0]!.identities[1]!, subject: "222", linked_by: "per_bob" }])
+      return denying(denying(bob, "bnd_ada", `user://${id}`, "machine"), "bnd_bobs", "user://per_bob", "telegram")
+    })
+    const out = await withdraw()
+    expect(out.err).toContain(`for ${id}: binding bnd_ada`)
+    expect(out.err).toContain("for per_bob: binding bnd_bobs")
+    expect(out.err).toContain("One owner is enough")
+    expect(out.err).not.toContain("identity add")
+  })
+
+  it("names the deny that would stand in the way of the machine identity to be added", async () => {
+    const id = await init()
+    await run(`identity remove --person ${id} ${machine}`)
+    byHand(r => denying(r, "bnd_wall", "public://all", "machine"))
+    const out = await withdraw()
+    expect(out.err).toMatch(/a deny stops them: binding bnd_wall.*then add this machine's identity/)
+  })
+
+  it("names no deny that is not what keeps the owner out", async () => {
+    const id = await init()
+    await run(`identity remove --person ${id} ${machine}`)
+    byHand(r => ({ ...r, bindings: [...r.bindings, { ...r.bindings[0]!, id: "bnd_other", who: "public://all", on: "host/folders/a", effect: "deny" }] }))
+    const out = await withdraw()
+    expect(out.err).toContain("identity add")
+    expect(out.err).not.toContain("bnd_other")
+  })
+
+  it("names the denies per owner in repair and asks to lift those of one only", async () => {
+    const id = await init()
+    await run(`identity remove --person ${id} ${machine}`)
+    byHand(r => denying(denying(secondOwner(r, []), "bnd_ada", `user://${id}`, "machine"), "bnd_bobs", "user://per_bob", "machine"))
+    const out = await run("repair", { ask: accepting })
+    expect(out).toMatchObject({ code: 1, asked: 0 })
+    expect(out.err).toContain(`for ${id}: binding bnd_ada`)
+    expect(out.err).toContain("for per_bob: binding bnd_bobs")
+    expect(out.err).toContain("lift what is named for one of them only")
+    expect(out.err).not.toContain("Lift them")
+  })
+
+  it("adds a new owner when the only one on record is disabled", async () => {
+    await init()
+    byHand(r => ({ ...r, persons: r.persons.map(p => ({ ...p, state: "disabled" })) }))
+    const out = await run("repair", { ask: accepting })
+    expect(out.err).toBe("")
+    expect((await registry()).persons).toHaveLength(2)
+  })
+})
+
+describe("what withdraw finds elsewhere", () => {
+  const takenOut = (): void => byHand(r => ({ ...r, persons: r.persons.map(p => ({ ...p, identities: p.identities.filter(i => i.provider !== "telegram") })) }))
+
+  it("says that the copy still holds an account taken out of the file by hand", async () => {
+    await init()
+    takenOut()
+    const out = await run("withdraw --telegram-id 111")
+    expect(out).toMatchObject({ code: 1, asked: 0 })
+    expect(out.err).toMatch(/copy `agentproto access repair` would restore still does/)
+    oldList(["111"])
+    const listed = await run("withdraw --telegram-id 111")
+    expect(listed.code).toBe(1)
+    expect(listed.err).toMatch(/would restore still does/)
+    expect(config().apps.ownerOpening.telegramIds).toEqual([])
+    expect((await run(deny, { ask: accepting })).code).toBe(0)
+    expect((await run("withdraw --telegram-id 111")).code).toBe(0)
+  })
+
+  it("says so when the registry disappears while only the old list is being cleared", async () => {
+    await init()
+    oldList(["222"])
+    const out = await run("withdraw --telegram-id 222", { ask: async () => (unlinkSync(accessRegistryPath()), "yes") })
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/changed meanwhile/)
+  })
+})
+
+describe("characters that do not show", () => {
+  it("writes out other spaces, format and ignorable characters", async () => {
+    await run("init --telegram-id 111 --name A\u00a0B\u1680C\u{1d173}D\u{e01ef}")
+    const out = (await run("show")).out
+    expect(out).toContain("A\\u00a0B\\u1680C\\ud834\\udd73D\\udb40\\uddef")
+  })
+
+  it("keeps the letters of other scripts, and writes out their joiners and marks", async () => {
+    // Persian with a zero-width non-joiner, then Hindi with vowel signs.
+    await run("init --telegram-id 111 --name \u0645\u06cc\u200c\u0631")
+    expect((await run("show")).out).toContain("\u0645\u06cc\\u200c\u0631")
+    byHand(r => ({ ...r, persons: r.persons.map(p => ({ ...p, name: "\u0939\u093f\u0928\u094d\u0926\u0940" })) }))
+    expect((await run("show")).out).toContain("\u0939\\u093f\u0928\\u094d\u0926\\u0940")
+  })
+
+  it("does so in explain --json and in the text of an error", async () => {
+    await init()
+    const explained = await run("explain --identity telegram:e\u0301 --permission app.data.read --resource host --json")
+    expect(explained.out).toContain("e\\u0301")
+    const refused = await run("remove e\u0301")
+    expect(refused.err).toContain("e\\u0301")
+  })
+})
+
+describe("the question asked at the terminal", () => {
+  /** Runs `init` with the command's own `ask`, on an input of our own. */
+  async function typed(drive: (input: PassThrough, printed: () => string) => void) {
+    const input = new PassThrough()
+    let printed = ""
+    const stdin = Object.getOwnPropertyDescriptor(process, "stdin")!
+    Object.defineProperty(process, "stdin", { configurable: true, get: () => input })
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(chunk => ((printed += String(chunk)), true))
+    try {
+      drive(input, () => printed)
+      let err = ""
+      const code = await runAccess(["init", "--telegram-id", "111"], { env: {}, interactive: () => true, out: () => {}, err: t => void (err += t) })
+      return { code, err, printed }
+    } finally {
+      write.mockRestore()
+      Object.defineProperty(process, "stdin", stdin)
+    }
+  }
+  const atDiscard = (input: PassThrough, act: () => void): void => {
+    input.once("newListener", event => event === "data" && setImmediate(act))
+  }
+
+  it("takes no yes typed before it was asked", async () => {
+    const out = await typed((input, printed) => {
+      input.write("yes\n")
+      const look = setInterval(() => {
+        if (!printed().includes('Type "yes"')) return
+        clearInterval(look)
+        input.end()
+      }, 10)
+    })
+    expect(out.code).toBe(1)
+    expect((await readAccessRegistry()).state).toBe("missing")
+  })
+
+  it.each<[string, (input: PassThrough) => void]>([
+    ["Ctrl-C", input => void input.write("\u0003")],
+    ["Ctrl-D", input => void input.write("\u0004")],
+    ["the end of the input", input => void input.end()],
+  ])("ends on %s before the question, with nothing written", async (_name, act) => {
+    const out = await typed(input => atDiscard(input, () => act(input)))
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/nothing was changed/)
+    expect(out.printed).not.toContain('Type "yes"')
+    expect((await readAccessRegistry()).state).toBe("missing")
+  })
+
+  it("does not wait on an input that has already ended", async () => {
+    const input = new PassThrough()
+    input.resume()
+    input.end()
+    await new Promise(resolve => input.once("end", resolve))
+    expect(await discardTyped(input, 10)).toBe(false)
   })
 })

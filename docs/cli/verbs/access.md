@@ -40,8 +40,10 @@ The journal holds no name and no account.
 
 A registry whose revision or digest is not the one on the journal's last line (an act cut
 short, a file edited or put back by hand, a lost journal) is still read. `show` warns, and
-a command that writes it first prints every person, identity and binding of the file, says
-that the journal's last act may be undone, and asks you to type `accept revision <n>`.
+a command that writes it first prints every person, identity, binding, role, group and
+agent of the file and the reader's warnings (what a binding that is not fully evaluated does:
+a `deny` with an unknown `when` applies whatever its conditions), says that the journal's
+last act may be undone, and asks you to type `accept revision <n>`.
 What you accept is the file and the journal as they were shown: if either changed since,
 nothing is written.
 
@@ -60,10 +62,12 @@ nothing is restored until you correct it or move it away.
 - not an agent session (`AGENTPROTO_SESSION_ID` unset);
 - this machine's [operator credential](./operator-credential.md), present and valid;
 - `yes` typed after the command has shown exactly what will change. What was typed or
-  pasted before the question appears is thrown away.
+  pasted before the question appears is thrown away. Ctrl-C, Ctrl-D or an input that ends
+  writes nothing.
 
-In what is printed, control and invisible characters, blank braille, tag characters and
-combining marks are written as `\uXXXX`.
+In what is printed, control, format and invisible characters, spaces other than the plain
+one, blank braille, tag characters and combining marks are written as `\uXXXX`. A name that
+holds such characters (a joiner, a vowel sign) is shown with these codes.
 
 No option answers for you.
 
@@ -128,12 +132,15 @@ emptied list stays in `config.json` and lets nobody in.
 
 The old list is cleared even when the registry cannot be changed (journal, lock, or an
 account that is the last owner's only way in): the command says what remains and exits
-non-zero. In the last case add the machine identity to that person first, then run it
-again; if a `deny` is what keeps them out, the command names it: lift it with `remove`. If the second write fails, it says so too: run it again. If the registry is missing
+non-zero. In the last case the command says what to do first, then run it again: add or
+activate the machine identity of that person, run `repair` if another person holds it, or
+lift with `remove` the denies it names (those of one owner are enough). If the second write fails, it says so too: run it again. If the registry is missing
 after having been written, or cannot be read, the command exits non-zero until the registry
 is repaired and it is run again. An unreadable `config.json` is reported: what the old list
 holds is then unknown. A journal that cannot be trusted is said before anything is asked,
-and only the old list is offered.
+and only the old list is offered. An account taken out of the file by hand may still be in
+the copy `repair` would restore: the command says so and exits non-zero until a change is
+written from the file.
 
 It only prints, and does not change, the other settings that name the account:
 `approvals.humanTelegramIds`, `approvals.permissionTelegramUserIds` and
@@ -146,7 +153,8 @@ others). The broken file is renamed aside before anything is made trustworthy ag
 
 - if the copy reads **and** its digest is the one on the last journal line, it is restored
   as it is. If a deny in it keeps every owner out, the command says so: lift it with
-  `remove`;
+  `remove`. If this machine does not get in with what was restored, the command says so and
+  exits non-zero: run `repair` again;
 - otherwise the command says which acts restoring it would undo (a withdrawn account
   would come back), and offers a new owner record with this machine's identity (and the
   account given with `--telegram-id`), which replaces everything the registry held. The
@@ -155,8 +163,8 @@ others). The broken file is renamed aside before anything is made trustworthy ag
 On a registry that reads but where no active owner of `host` gets in from this machine,
 `repair` gives the machine identity to an owner on record for whom that works, or adds a
 new owner if there is none, and prints the whole registry it would leave. If the machine
-would still not get in, nothing is written and the denies in the way are named: lift them
-with `remove`, then run `repair` again.
+would still not get in, nothing is written and the denies in the way are named, owner by
+owner: lift with `remove` those of one owner, then run `repair` again.
 
 ## Limits
 
