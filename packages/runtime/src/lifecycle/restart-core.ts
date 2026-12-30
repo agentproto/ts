@@ -1624,7 +1624,7 @@ async function restartAgentSessionOnce(
           }
         : {}),
       // The restarted row takes over the predecessor's slug (no `x-2` drift).
-      replaces: prev.id, ...costCapOnResume(prev, opts.renewCostCap === true, overrides.maxCostUsd, !resumeVia),
+      replaces: prev.id, ...costCapOnResume(prev, opts.renewCostCap === true, overrides.maxCostUsd, !resumeSessionId),
       resumedFrom: prev.id,
       resumeVia,
     })

@@ -16,7 +16,7 @@
  * once. A conversation known to be new is always carried exactly.
  *
  * After a cost-cap stop there are two ways on:
- *   - a plain restart asked for by a person or the parent grants the same amount
+ *   - a plain restart or fresh continuation asked for by a person or the parent grants the same amount
  *     again, counted from there (`costCapBaseUsd`);
  *   - a restart with a new `maxCostUsd` sets the ceiling for the chain total.
  *

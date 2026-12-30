@@ -81,7 +81,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
           outcome: "The new session runs on that harness and model; `handoff` records `fromHarness`, `toHarness` and `at`.",
         },
       ],
-      returns: "`continuedTo`, the id to use from now on; the old session stays readable and is linked by `continuedFrom`.",
+      returns: "`continuedTo`, the id to use from now on; the old session stays readable and is linked by `continuedFrom`. `maxCostUsd` carries over with what was already spent; after a `cost-cap-exceeded` stop it is granted again to the operator or the parent, counted from there.",
       pitfalls: [
         "The old session is not closed by this tool; use `session_handoff` when the source should be replaced and close itself.",
         "An overridden `model` or `access.profileRef` is validated like `agent_start`; an ineligible one fails the spawn instead of landing on a wrong wallet.",

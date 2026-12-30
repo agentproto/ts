@@ -221,6 +221,19 @@ describe("raising the cap", () => {
     expect(reg.get(desc.id)?.endedReason).toBe("cost-cap-exceeded")
   })
 
+  it("counts the old spend exactly when the adapter cannot resume a conversation", async () => {
+    spawn("sess_a", [12], { maxCostUsd: 30, costCarriedUsd: 10, resumable: false })
+    await reg.sendPrompt("sess_a", "go")
+    meters.push([20])
+    const { desc, resumeVia, resumeFallback } = await restartAgentSession(reg, resolver, reg.get("sess_a")!)
+    expect(starts.at(-1)).toEqual({})
+    expect(resumeFallback).toBe(true)
+    expect(resumeVia).toMatch(/^fresh/) // a label, though nothing was resumed
+    expect(desc.costCarriedUsd).toBe(22)
+    await reg.sendPrompt(desc.id, "one") // 22 + 20, above the old meter value of 12
+    expect(reg.get(desc.id)?.endedReason).toBe("cost-cap-exceeded")
+  })
+
   it("refuses an amount already spent, before starting anything", async () => {
     spawn("sess_a", [12], { maxCostUsd: 30, costCarriedUsd: 20 })
     await reg.sendPrompt("sess_a", "go")
