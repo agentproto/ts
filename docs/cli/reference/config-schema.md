@@ -256,6 +256,18 @@ daemon log. Not settable through `config_set`. Other operator `apps.*` keys are
 documented with the pages they affect, such as [`agentproto app`](../verbs/app.md)
 and [`agentproto mcp-app`](../verbs/mcp-app.md).
 
+### `access: object`
+
+Operator-only: hand-edit this file. Applied hot, read at every check; `config_set`
+never writes it. `{ "doors": { "telegram": "registry" } }` makes the owner opening
+of an app from a Telegram Mini App also need the access registry
+(`access/registry.json`) to allow the account `app.screen.open` on that app
+([owner opening tools](../../reference/owner-opening-tools.md)). Absent: the
+registry plays no part. Any other value, an unknown key under `access` or a key
+written twice in the file refuses every such entry. A misspelt top-level key
+(`acces`, `Access`) cannot be told apart from an unknown setting: check that the
+`owner-opening` line of an opening says `door=registry`.
+
 ### `apps.ownerOpening: object`
 
 Operator-only: hand-edit this file. Applied hot: the daemon reads it again at

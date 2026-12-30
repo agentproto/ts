@@ -6,6 +6,43 @@ The key adds no right. A call it opens runs through the same path as a call from
 
 Bounds. A call is answered after at most 60 seconds, and an answer over 2 MiB (counted in bytes) is replaced by `result_too_large`. A call that fails answers the stable code `call_failed` (or `approval_required`), never the message of the error. At most 8 calls run at once per key: the ninth answers `429 {"error":"too_many_calls"}`. A slot is held until the underlying work really ends, not until the answer is given. The abort signal reaches an app's driver; a host tool's dispatch accepts none, so there the held slot is the bound. A refused call is charged to the same budget as the refusals of the opening's own POSTs, and the key is checked in its cheap form (exists, not expired, right app) before the body is read.
 
+## Accounts and bots
+
+`apps.ownerOpening.telegramBotIds` is a list, like `telegramIds`. Any listed account may enter through any listed bot: the account decides who a person is, the bot does not, and no account is paired with a bot. A code and a key remember the bot whose proof opened them, so removing a bot closes what was opened through it at the next check (its keys, the codes not yet swapped, its launcher grants and the session links of its keys), and leaves what the other bots opened. This holds with or without the setting of the next section.
+
+## Who may enter: `access.doors.telegram`
+
+By default the accounts of `apps.ownerOpening.telegramIds` are the whole answer to who may enter. The operator can have the access registry (`<agentproto home>/access/registry.json`) asked as well, by hand-editing `config.json` (`config_set` refuses everything under `access`):
+
+```json
+{ "access": { "doors": { "telegram": "registry" } } }
+```
+
+The switch is read again at every check, with no restart, from the same single read of `config.json` as `apps.ownerOpening`; a read of the file or of the registry that takes more than 5 s refuses. A misspelt top-level key (`acces`, `Access`) cannot be told apart from an unknown setting: the line of an opening says `door=off` or `door=registry`.
+
+| `access.doors.telegram` | registry | what a Telegram entry gets |
+| --- | --- | --- |
+| absent | not read | the checks of `apps.ownerOpening`, as without this setting |
+| `"registry"` | readable | those checks, **and** the registry must allow the account |
+| `"registry"` | missing or not valid | refused, with a fixed sentence; no fallback |
+| anything else, an unknown key under `access`, a key written twice in the file, or a `config.json` that cannot be read | not read | refused |
+
+With `"registry"`, an account must be **both** on the list and allowed by its records: removing it from either closes. The Telegram adapter only proves the identity (`telegram`, the account id); the registry says which person that is, and the person needs `app.screen.open` on the app, through a binding such as `role://owner` on `host`. The app judged is the one installed and served, so a binding on one id of a renamed app does not cover the other (a deny covers both). An app id that cannot be written as a resource is refused. `closedApps`, `access.remote: false` and isolation are also given to the decision as denies, derived each time and never written to the registry; a setting that cannot be turned into a deny refuses every app, and the audit line says which one.
+
+The check is made at the opening, at the swap of the code, on every call of a key (the target of a cross-app call included), on the launcher and on the session link. So a key, a code, a launcher grant or a session link already issued is refused at its next check once the account is removed, the person disabled, the identity suspended or a deny added; a long-lived read of a session link ends within the same delays as for any other withdrawal (below).
+
+With `"registry"`, a listed account that is refused gets the same answer (`no_access`) whether the app is installed, closed or unknown; with records or a switch that cannot be used, that one answer is `access_unavailable`, given before the app is looked at. The registry is read only after the proof is checked. A session link is honoured on the route of the installed app that was judged, not on another id of a renamed app.
+
+A read that fails or takes too long (the setting, the switch or the registry) refuses a session link without dropping its key: the link answers again after a complete fresh read allows it. A real refusal drops the key with every link made from it. A check that started earlier never reopens what a later one refused.
+
+A button value is made only for an account the registry allows on that app, and it opens nothing the registry refuses.
+
+With an `access` section in `config.json`, a key written twice anywhere in the file also stops every writer (`config_set`, the CLI, the editor extension): saving would keep only the last one. The phone connection setting reads as invalid then.
+
+What a call may run does not change with the switch: the reads of the rules below, and nothing more. For a call to another app, the calling app's share is still its own `ui.crossApp` list: apps hold no bindings of their own yet.
+
+An audit line of a judged entry adds `identity=telegram:<account> person=<id> decision=<reason> binding=<id>` (the last three when known): ids and fixed words, no name and no argument (a value that is not plain prints as `(unprintable)`). With the switch absent an opening's line adds only `door=off`.
+
 ## The decision
 
 One pure function (`apps/owner-opening/decide.ts`) answers open or closed, in this order:

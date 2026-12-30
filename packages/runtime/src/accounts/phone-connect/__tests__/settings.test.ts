@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { configSet } from "../../../config/config-tools.js"
 import { createRuntimeEvents } from "../../../events.js"
-import { allowPhoneConnect, phoneConnectStatus, readPhoneConnectSetting, revokePhoneConnect, withPhoneConnectAllowed, withPhoneConnectRevoked } from "../settings.js"
+import { allowPhoneConnect, phoneConnectStatus, readPhoneConnectFromConfig, readPhoneConnectSetting, revokePhoneConnect, withPhoneConnectAllowed, withPhoneConnectRevoked } from "../settings.js"
+import { createPhoneConnectAccess } from "../access.js"
 
 describe("accounts.phoneConnect, read", () => {
   it("is closed by default: absent, switched off, or with nothing to check against", () => {
@@ -25,6 +26,40 @@ describe("accounts.phoneConnect, read", () => {
       { enabled: true, telegramIds: ["1"], telegramBotIds: ["2"], extra: 1 }, { enabled: true, telegramIds: Array.from({ length: 9 }, (_, i) => String(i + 1)), telegramBotIds: ["2"] },
     ]) expect(readPhoneConnectSetting({ phoneConnect: bad }), JSON.stringify(bad)).toMatchObject({ state: "invalid" })
     expect(readPhoneConnectSetting("nope")).toMatchObject({ state: "invalid" })
+  })
+})
+
+describe("accounts.phoneConnect, read from the host's own file", () => {
+  const saved = process.env.AGENTPROTO_HOME
+  let home = ""
+  afterEach(() => {
+    if (saved === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = saved
+    rmSync(home, { recursive: true, force: true })
+  })
+  const OPEN = '"accounts":{"phoneConnect":{"enabled":true,"telegramIds":["42"],"telegramBotIds":["7000000001"]}}'
+  const read = (content?: string) => {
+    home = mkdtempSync(join(tmpdir(), "pc-read-"))
+    process.env.AGENTPROTO_HOME = home
+    if (content !== undefined) writeFileSync(join(home, "config.json"), content)
+    return readPhoneConnectFromConfig()
+  }
+
+  it("is closed, door included, on a file the revoke command refuses to edit", async () => {
+    const setting = await read(`{"access":{},"access":{},${OPEN}}`)
+    expect(setting.state).toBe("invalid")
+    expect((await revokePhoneConnect({ all: true })).ok).toBe(false)
+    const door = createPhoneConnectAccess({ audit: { record: () => {} } })
+    door.openOpening("opening-1")
+    expect(await door.exchange({ openingId: "opening-1", pageInstance: "page-instance-0001-abcdef", proof: "x" })).toEqual({ ok: false, reason: "switch_off" })
+  })
+
+  it("reads a key written twice with no access section as before: the last one wins", async () => {
+    expect(await read(`{"titler":{},"titler":{},${OPEN}}`)).toMatchObject({ state: "on" })
+  })
+
+  it("reads a missing file as off", async () => {
+    expect(await read()).toEqual({ state: "off" })
   })
 })
 

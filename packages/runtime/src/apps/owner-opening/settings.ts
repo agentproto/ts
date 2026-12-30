@@ -132,8 +132,8 @@ export type OwnerOpeningReader = () => Promise<OwnerOpeningSetting>
 
 export const readOwnerOpeningFromConfig: OwnerOpeningReader = async () => {
   try {
-    const { loadConfig } = await import("../../config/config.js")
-    return readOwnerOpeningSetting((await loadConfig()).apps)
+    const { loadConfigStrict } = await import("../../config/config-strict.js")
+    return readOwnerOpeningSetting((await loadConfigStrict()).apps)
   } catch {
     return { state: "invalid", reason: "the configuration cannot be read" }
   }

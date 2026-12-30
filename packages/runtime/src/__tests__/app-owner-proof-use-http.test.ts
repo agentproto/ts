@@ -4,7 +4,7 @@
  */
 
 import { createHmac, sign } from "node:crypto"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
@@ -28,6 +28,17 @@ import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN } from "./helpers/telegram-init-data-fixture.js"
 import { newTestTelegramKeys, proofFields } from "./helpers/telegram-ed25519-fixture.js"
+
+/** Runs when a file is opened: the durable proof store opens its file between the door's clock reading and its own. */
+const opened = vi.hoisted(() => ({ hook: undefined as ((path: string) => void) | undefined }))
+vi.mock("node:fs", async original => {
+  const actual = await original<typeof import("node:fs")>()
+  const openSync = ((...args: Parameters<typeof actual.openSync>) => {
+    opened.hook?.(String(args[0]))
+    return actual.openSync(...args)
+  }) as typeof actual.openSync
+  return { ...actual, openSync, default: { ...actual, openSync } }
+})
 
 const BOT = FAKE_BOT_TOKEN.split(":")[0]!
 const SC = "@agentproto/session-chat"
@@ -129,6 +140,7 @@ describe("AIP-53: one proof, one use", () => {
     on = true
     invalid = false
     clock = undefined
+    opened.hook = undefined
     links.clear()
     store = join(dir, "bindings", "proofs.sqlite")
     await start()
@@ -237,6 +249,21 @@ describe("AIP-53: one proof, one use", () => {
     clock = expiresAtMs
     expect(await door(initData)).toBe(401)
     expect(await door(initData, OTHER)).toBe(401)
+  })
+
+  it("reads the clock again once the record is held", () => {
+    const late = new DurableProofBindings(store, 10, () => 1000)
+    expect(late.bind("h", "a", 1000, 999)).toBe("expired")
+    expect(new DurableProofBindings(store, 10, () => 999).bind("h", "a", 1000, 999)).toBe("bound")
+  })
+
+  it("judges expiry again, on the opening's clock, once the store is reached", async () => {
+    const initData = proof()
+    const { expiresAtMs } = proofIdentity(initData, BOT)!
+    opened.hook = path => {
+      if (path === store) clock = expiresAtMs
+    }
+    expect(await door(initData)).not.toBe(200)
   })
 
   it("answers expired from both stores, and records nothing", async () => {

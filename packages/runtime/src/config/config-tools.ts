@@ -761,6 +761,11 @@ async function configSetUnlocked(
     }
   }
 
+  // Who may enter, and by which door, is the operator's hand edit: nothing under `access` is written here, whatever the caller or a later key entry.
+  if (input.key === "access" || input.key.startsWith("access.")) {
+    return { ok: false, error: "not_writable", message: `config_set: "${input.key}" is not writable (who may enter; edit ~/.agentproto/config.json by hand).` }
+  }
+
   if (isOperatorOnlyConfigKey(input.key) && isSessionPrincipal(caller)) {
     return {
       ok: false,

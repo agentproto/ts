@@ -48,6 +48,8 @@ function rig(proofBindingsPath?: string): Rig {
       if (setting.value === "throws") throw new Error("unreadable")
       return setting.value
     },
+    // No file behind the injected setting: the switch is absent, and checks asked together keep their order.
+    readConfigFile: async () => ({ config: {}, raw: null }),
     now: () => clock.ms,
     audit: e => audit.push(e),
     telegramPublicKey: keys.publicKey,

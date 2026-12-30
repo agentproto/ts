@@ -18,6 +18,7 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { serializeConfig, setConfigKey } from "./daemonConfig.logic.js"
+import { hasDuplicateKey } from "./json-keys.js"
 
 /** `~/.agentproto/config.json` — same path runtime/src/config.ts uses. */
 export function configFilePath(home: string = homedir()): string {
@@ -65,6 +66,10 @@ export async function readConfigFileStrict(path: string = configFilePath()): Pro
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error(`${path} exists but is not a JSON object; nothing was written. Fix or move the file, then try again.`)
+  }
+  // Same rule as the runtime's strict reader: saving would keep only the last of two equal keys.
+  if ("access" in parsed && hasDuplicateKey(raw, parsed)) {
+    throw new Error(`${path} exists but names a key twice while it has an access section; nothing was written. Fix or move the file, then try again.`)
   }
   return parsed as Record<string, unknown>
 }

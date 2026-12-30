@@ -7,6 +7,7 @@ import { join } from "node:path"
 
 import { configSet } from "../config/config-tools.js"
 import { ConfigUnreadableError, loadConfigStrict } from "../config/config.js"
+import { loadConfigStrictWithRaw } from "../config/config-strict.js"
 import { createRuntimeEvents } from "../events.js"
 import { toolModesSet } from "../tool-mode/mcp-tools.js"
 import { applyAccountSlotPrefer, applyAccountSlotSwap } from "../accounts/slots.js"
@@ -25,7 +26,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
-const BROKEN = ['{ "daemon": { "port": 1234 ', "[1, 2]", "null", '"text"', ""]
+const BROKEN = ['{ "daemon": { "port": 1234 ', "[1, 2]", "null", '"text"', "", '{"access":{"doors":{"telegram":"registry"}},"access":{}}']
 
 describe("loadConfigStrict", () => {
   it("reads a good file, treats an absent one as {}, and throws on anything that exists but is not a JSON object", async () => {
@@ -39,6 +40,26 @@ describe("loadConfigStrict", () => {
     rmSync(file())
     mkdirSync(file()) // a directory where the file should be: unreadable, not absent
     await expect(loadConfigStrict()).rejects.toBeInstanceOf(ConfigUnreadableError)
+  })
+})
+
+describe("a key written twice beside an access section", () => {
+  it.each([
+    ['{"access":{"doors":{"telegram":"registry"}},"access":{}}'],
+    ['{"access":{"doors":{"telegram":"registry"}},"access":null}'],
+    ['{"access":{},"daemon":{"port":1,"port":2}}'],
+  ])("stops the strict read, unless the reader judges it itself: %s", async content => {
+    const file = join(home, "config.json")
+    writeFileSync(file, content)
+    await expect(loadConfigStrict(file)).rejects.toThrow(/names a key twice/)
+    await expect(loadConfigStrictWithRaw(file)).rejects.toThrow(/names a key twice/)
+    await expect(loadConfigStrictWithRaw(file, { allowDuplicateKeys: true })).resolves.toMatchObject({ raw: content })
+  })
+
+  it("leaves a file with no access section as readable as before", async () => {
+    const file = join(home, "config.json")
+    writeFileSync(file, '{"daemon":{"port":1,"port":2}}')
+    await expect(loadConfigStrict(file)).resolves.toEqual({ daemon: { port: 2 } })
   })
 })
 

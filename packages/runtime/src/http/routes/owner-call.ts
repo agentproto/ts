@@ -21,6 +21,7 @@ import { ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
 import type { OwnerOpening } from "../../apps/owner-opening/service.js"
 import type { AppRegistry } from "../../apps/registry.js"
 import { performAppToolCall, type AppToolCallDeps } from "../../apps/tools.js"
+import type { DoorAudit } from "../../apps/owner-opening/access-door.js"
 import { loadImportedMcps, type ImportedMcpsConfig } from "../../mcp/imports.js"
 import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 
@@ -31,7 +32,7 @@ export const OWNER_CALL_MAX_RESULT_BYTES = 2 * 1024 * 1024
 export type OwnerCallOutcome =
   | { kind: "answer"; status: number; body: unknown }
   | { kind: "busy" }
-  | { kind: "closed"; reason: string; tool: string }
+  | { kind: "closed"; reason: string; tool: string; access?: DoorAudit }
 
 export interface OwnerCall {
   appRegistry: AppRegistry
@@ -42,6 +43,8 @@ export interface OwnerCall {
   telegramUserId: string
   tool: string
   args: Record<string, unknown>
+  /** The key check saw the host's own button (`checkKey`): without it no imported tool is read from the agreement. */
+  fromButton: boolean
   /** The session key of the request: the key of the slots of calls running at once. */
   key: string
   /** `?crossApp=<target>` of the request, when the page named another app. */
@@ -94,14 +97,14 @@ function importedFailureReason(result: unknown): string {
   return text.includes("x-client-resolve") ? "imported_client_resolve_refused" : "imported_call_failed"
 }
 
-async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targetId: string } | { closed: string }> {
+async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targetId: string } | { closed: string; access?: DoorAudit }> {
   const origin = call.appRegistry.getApp(call.appId)
   if (origin === undefined) return { closed: "app_unknown" }
   if (call.crossApp === null || call.crossApp === "") {
     const facts = await ownerAppFacts(origin)
     // The owner's agreement is read afresh at every call; the manifest takes no part in it. Without it the imports file is not even read.
     // It counts only for a key opened from the host's own button.
-    const grant = (await call.svc.openedFromButton(call.key)) ? await call.svc.importedOpenGrant(call.appId) : undefined
+    const grant = call.fromButton ? await call.svc.importedOpenGrant(call.appId) : undefined
     let imported: OwnerAppFacts["imported"]
     if (grant !== undefined) {
       let aliasBoundTo: string | undefined
@@ -117,8 +120,8 @@ async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targe
   // Another app, through `ui.crossApp` (rule 10): the target is judged on its own, by the same withdrawal checks as the key's app.
   const named = resolveInstalledAppId(call.appRegistry, call.crossApp) ?? call.crossApp
   if (isSameApp(named, call.appId)) return { closed: "cross_app_same_app" }
-  const access = await call.svc.checkTargetApp(call.telegramUserId, named)
-  if (!access.ok) return { closed: "cross_app_target_refused" }
+  const access = await call.svc.checkTargetApp(call.key, named)
+  if (!access.ok) return { closed: "cross_app_target_refused", ...(access.access ? { access: access.access } : {}) }
   const shared = decideCrossAppCall(call.appRegistry, call.appId, access.appId, call.tool)
   if (!shared.ok) {
     journalCrossAppCall({ originRouteApp: call.appId, targetApp: access.appId, tool: call.tool, result: `refused:${shared.code}` })
@@ -133,7 +136,7 @@ async function decide(call: OwnerCall): Promise<{ decision: OwnerDecision; targe
 /** Decides and, when the call is open, runs it. */
 export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
   const decided = await decide(call)
-  if ("closed" in decided) return { kind: "closed", reason: decided.closed, tool: call.tool }
+  if ("closed" in decided) return { kind: "closed", reason: decided.closed, tool: call.tool, ...(decided.access ? { access: decided.access } : {}) }
   const { decision, targetId } = decided
   if (!decision.open) return { kind: "closed", reason: `closed_${decision.reason}`, tool: call.tool }
   const cross = targetId !== call.appId

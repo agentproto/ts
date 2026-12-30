@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -121,6 +121,16 @@ describe("imported tools under a link token", () => {
     setup([tool])
     expect(text(await call(tool, GUEST))).toContain("not in app")
     expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it("an agreement in a file that names a key twice beside an access section is no agreement", async () => {
+    setup()
+    agree(["list"])
+    const path = join(tmp, "home", "config.json")
+    const good = readFileSync(path, "utf8")
+    expect(text(await call("imported:media/list", OWNER_KEY))).toContain("done")
+    writeFileSync(path, `{"access":{},"access":{},${good.slice(1)}`)
+    expect(text(await call("imported:media/list", OWNER_KEY))).toContain("not agreed by the operator")
   })
 
   it("a token obtained with an owner key also needs the operator's agreement", async () => {

@@ -71,6 +71,8 @@ export interface OwnerKeyRefCheck {
   live(ref: string): boolean
   /** Re-reads the access now and waits for the answer; `live` then reflects it. */
   settle(ref: string): Promise<void>
+  /** Does the route of `appId` serve exactly the installed app a bound token was minted for? */
+  serves(tokenAppId: string, appId: string): boolean
 }
 /** One check per signing-key path (a server): a new server on the same path replaces the old one, and a token is only ever judged by the server whose key signed it. */
 const ownerKeyRefChecks = new Map<string, OwnerKeyRefCheck>()
@@ -184,9 +186,12 @@ export function appLinkToolCallAuth(
   keyPath?: string,
 ): AppLinkSessionAuth | undefined {
   const auth = resolveSessionAuth(req, keyPath)
+  if (!auth) return undefined
+  // A token bound to an owner key is for the one installed app that was judged: with both ids of a renamed app installed, the other is another app.
+  if (auth.claims.ownerKeyBound !== undefined) return ownerKeyRefChecks.get(checkKeyOf(keyPath))?.serves(auth.appId, appId) === true ? auth : undefined
   // `isSameApp`: a token minted for a renamed app's old id opens the new id
   // and vice versa (RENAMED_APPS), nothing wider.
-  return auth && isSameApp(auth.appId, appId) ? auth : undefined
+  return isSameApp(auth.appId, appId) ? auth : undefined
 }
 
 /** `/sessions/:id`, `/sessions/:id/events`, `/sessions/:id/events/stream`,

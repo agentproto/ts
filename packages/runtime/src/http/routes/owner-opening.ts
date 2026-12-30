@@ -78,7 +78,7 @@ export function ownerOpeningFor(host: OwnerOpeningHost): OwnerOpening | undefine
     svc = created
     services.set(host, svc)
     // The link gate asks this service, on every use, whether the key a session link is bound to still lives.
-    disposers.set(host, registerOwnerKeyRefCheck(host.appLinkKeyPath, { live: ref => created.linkRefLive(ref), settle: ref => created.linkRefSettle(ref) }))
+    disposers.set(host, registerOwnerKeyRefCheck(host.appLinkKeyPath, { live: ref => created.linkRefLive(ref), settle: ref => created.linkRefSettle(ref), serves: (tokenAppId, appId) => created.linkRefServes(tokenAppId, appId) }))
   }
   return svc
 }
@@ -270,7 +270,7 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
     .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }, function () { return { s: r.status, j: {} }; }); })
     .then(function (o) {
       if (o.s === 200 && typeof o.j.code === "string") { location.replace(cfg.app + "#ownerCode=" + encodeURIComponent(o.j.code) + launch); return; }
-      say(o.s === 429 ? TEXT.rate_limited : (typeof o.j.error === "string" && TEXT[o.j.error]) || TEXT.down);
+      say(o.s === 429 ? TEXT.rate_limited : (typeof o.j.message === "string" && o.j.message) || (typeof o.j.error === "string" && TEXT[o.j.error]) || TEXT.down);
     }, function () { say(TEXT.down); });
 })();
 </script></body></html>
@@ -306,7 +306,10 @@ function refused(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, s
   return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
 }
 
-const EXCHANGE_STATUS = { proof_invalid: 401, no_access: 403, app_unknown: 404, app_refused: 403, button_invalid: 403, proof_bound: 403, busy: 503 } as const
+const EXCHANGE_STATUS = { proof_invalid: 401, no_access: 403, app_unknown: 404, app_refused: 403, button_invalid: 403, proof_bound: 403, busy: 503, access_unavailable: 503 } as const
+
+/** The host's fixed sentence for a proved owner, when a refusal carries one (`access.doors.telegram`: records or switch unusable). */
+const sentence = (out: { message?: string }): { message?: string } => (out.message ? { message: out.message } : {})
 
 async function exchangeRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
   const gate = await postGate(svc, req, res, "exchange", appId)
@@ -316,7 +319,7 @@ async function exchangeRoute(svc: OwnerOpening, req: IncomingMessage, res: Serve
     return json(res, 400, { ok: false, error: "bad_request" })
   }
   const out = await svc.exchange(gate.body.initData, appId, ipOf(req), gate.body[BUTTON_PARAM])
-  if (!out.ok) return refused(svc, req, res, EXCHANGE_STATUS[out.error], { ok: false, error: out.error }, appId)
+  if (!out.ok) return refused(svc, req, res, EXCHANGE_STATUS[out.error], { ok: false, error: out.error, ...sentence(out) }, appId)
   return json(res, 200, { ok: true, code: out.code, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
 }
 
@@ -328,7 +331,7 @@ async function keyRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResp
     return json(res, 400, { ok: false, error: "bad_request" })
   }
   const out = await svc.redeem(gate.body.code, appId, ipOf(req))
-  if (!out.ok) return refused(svc, req, res, out.error === "code_invalid" ? 401 : 403, { ok: false, error: out.error }, appId)
+  if (!out.ok) return refused(svc, req, res, out.error === "code_invalid" ? 401 : 403, { ok: false, error: out.error, ...sentence(out) }, appId)
   return json(res, 200, { ok: true, key: out.key, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
 }
 
@@ -377,7 +380,7 @@ async function sessionLinkRoute(svc: OwnerOpening, req: IncomingMessage, res: Se
       svc.chargeRefusal()
       return json(res, 429, { ok: false, error: out.error }, { "retry-after": "60" })
     }
-    return refused(svc, req, res, status, { ok: false, error: out.error }, appId)
+    return refused(svc, req, res, status, { ok: false, error: out.error, ...sentence(out) }, appId)
   }
   return json(res, 200, { ok: true, token: out.token, exp: out.exp, sessionId: out.sessionId })
 }
@@ -396,10 +399,10 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   if (appId === undefined) return json(res, 400, { ok: false, error: "bad_request" })
   const svc = ownerOpeningFor(host)
   // A refusal is charged to the same budget as the refusals of the two POSTs: once it is spent the answer is a plain 429. A call that ran is never charged.
-  const refuse = (status: number, error: string, appIdForLog: string, extra: Partial<OwnerAuditEntry> = {}): true => {
+  const refuse = (status: number, error: string, appIdForLog: string, extra: Partial<OwnerAuditEntry> = {}, message?: string): true => {
     svc?.audit({ ok: false, route: "call", appId: appIdForLog, reason: error, ip: ipOf(req), ...extra })
     if (svc !== undefined && !svc.chargeRefusal()) return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
-    return json(res, status, { ok: false, error })
+    return json(res, status, { ok: false, error, ...(message ? { message } : {}) })
   }
   if (!svc || typeof raw !== "string" || !host.appRegistry) return refuse(401, "owner_key_expired", appId)
   // The cheap form of the key check comes first: a request with no live key for this app never has its body read.
@@ -413,7 +416,7 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
     return refuse(413, "payload_too_large", appId)
   }
   const checked = await svc.checkKey(raw, appId)
-  if (!checked.ok) return refuse(checked.status, checked.error, appId)
+  if (!checked.ok) return refuse(checked.status, checked.error, appId, checked.access, checked.message)
   const call = body !== null && typeof body === "object" ? (body as { tool?: unknown; args?: unknown }) : {}
   const tool = typeof call.tool === "string" ? call.tool : ""
   const args = call.args !== null && typeof call.args === "object" && !Array.isArray(call.args) ? (call.args as Record<string, unknown>) : {}
@@ -423,8 +426,8 @@ export async function handleOwnerKeyToolCall(host: OwnerOpeningHost, req: Incomi
   } catch {
     crossApp = null
   }
-  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, tool, args, crossApp, key: raw })
+  const outcome = await runOwnerCall({ appRegistry: host.appRegistry, deps: host.appToolCallDeps, svc, appId: checked.appId, telegramUserId: checked.telegramUserId, fromButton: checked.fromButton === true, tool, args, crossApp, key: raw })
   if (outcome.kind === "busy") return json(res, 429, { ok: false, error: "too_many_calls" }, { "retry-after": "1" })
-  if (outcome.kind === "closed") return refuse(403, "host_only", checked.appId, { telegramUserId: checked.telegramUserId, reason: `host_only:${outcome.reason}`, tool: outcome.tool })
+  if (outcome.kind === "closed") return refuse(403, "host_only", checked.appId, { telegramUserId: checked.telegramUserId, reason: `host_only:${outcome.reason}`, tool: outcome.tool, ...outcome.access })
   return json(res, outcome.status, outcome.body)
 }
