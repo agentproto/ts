@@ -13,6 +13,7 @@ import { createPlanStore } from "./plan-store.js"
 import { computeInstallPlan, type InstallPlan, type LocalRequirements, type PlanProblem } from "./dependency-plan.js"
 import { runInstallPreflight } from "./preflight.js"
 import { ownerOpensOfFrontMatter } from "./owner-opens.js"
+import { secretRefusal } from "../../access/protected-files.js"
 
 export interface InstallPlanToolsDeps extends Omit<ApplyInstallPlanDeps, "readLocalRequirements"> {
   readonly appRegistry: AppRegistry
@@ -115,6 +116,8 @@ export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToo
       if (input.catalogUrl !== undefined && input.appId === undefined) {
         return errorResult("app_install_plan: `catalogUrl` only goes with `appId`.")
       }
+      const secret = input.dir !== undefined ? secretRefusal(input.dir) : undefined
+      if (secret !== undefined) return errorResult(`app_install_plan: ${secret}`)
       const local = await deps.loadLocalCatalog()
       const { remoteEntries, warnings } = await deps.loadRemoteCatalogEntries(input.refresh === true, local.sources)
       const plan = await computeInstallPlan({

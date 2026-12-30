@@ -108,6 +108,26 @@ describe("relocateAppData", () => {
     expect(journalOf()[APP_ID]).toBeDefined()
   })
 
+  it("moves a state dir of an agentproto home that holds the app's ledger", async () => {
+    const before = process.env["AGENTPROTO_HOME"]
+    process.env["AGENTPROTO_HOME"] = join(root, "home")
+    try {
+      const { deps } = await setupApp()
+      const stateDir = join(root, "home", "app-state", "earlier")
+      await mkdir(stateDir, { recursive: true })
+      await writeFile(join(stateDir, "events.jsonl"), "kept\n", "utf8")
+      appRegistry.upsertApp({ ...appRegistry.getApp(APP_ID)!, stateDir })
+      const result = await relocateAppData(deps, { appId: APP_ID, to: await targetUnder("state-root") })
+      expect(result).toMatchObject({ ok: true })
+      const moved = appRegistry.getApp(APP_ID)!.stateDir!
+      expect(moved).not.toBe(stateDir)
+      expect(readFileSync(join(moved, "events.jsonl"), "utf8")).toBe("kept\n")
+    } finally {
+      if (before === undefined) delete process.env["AGENTPROTO_HOME"]
+      else process.env["AGENTPROTO_HOME"] = before
+    }
+  })
+
   it("rewrites the app marker under the target's root", async () => {
     const { deps } = await setupApp()
     const target = await targetUnder("marker-root")

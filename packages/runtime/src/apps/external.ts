@@ -39,6 +39,7 @@ import { appDataDir } from "./data.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "../permissions/caller-scope.js"
 import { catchErrors, paginated } from "@agentproto/tool"
 import { registerBuiltinTool } from "@agentproto/mcp-server"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 type McpTextResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean }
 
@@ -297,6 +298,7 @@ export function registerAppExternalTools(
       try {
         target = resolveExternalPath(root, input.path)
         await assertExternalPathRealInside(root, target)
+        refuseSecretRead(target)
       } catch (err) {
         return errorResult(`app_external_read: ${err instanceof Error ? err.message : String(err)}`)
       }

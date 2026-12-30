@@ -3068,7 +3068,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "App data root",
     help:
       "Global root for installed apps' durable data; each app's dir is <dataRoot>/<encoded appId>. " +
-      "Fallbacks: AGENTPROTO_APP_DATA_ROOT, else <daemon dir>/app-data. " +
+      "Fallbacks: AGENTPROTO_APP_DATA_ROOT, else <daemon dir>/app-data. Inside an agentproto home, the daemon's tools write only <home>/app-data. " +
       "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
       "Changing it never moves existing data: apps with a recorded data dir keep it. " +
       "A root inside a git working tree or a temporary directory is flagged as a data-location-unsafe " +
@@ -3083,7 +3083,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     section: "advanced",
     label: "App state root",
     help:
-      "Root for installed apps' state ledgers (<stateRoot>/<encoded appId>). Default <daemon dir>/app-state. " +
+      "Root for installed apps' state ledgers (<stateRoot>/<encoded appId>). Default <daemon dir>/app-state. Inside an agentproto home, the daemon's tools write only <home>/app-state. " +
       "Operator-only: hand-edit this file, then restart the daemon; config_set never writes it. " +
       "A root inside a git working tree or a temporary directory is flagged as a data-location-unsafe " +
       "issue at every config load, and an install that resolves its state dir from it is refused.",

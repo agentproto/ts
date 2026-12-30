@@ -65,7 +65,7 @@
  */
 
 import { copyFile, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises"
-import { refuseProtectedPath } from "../access/protected-files.js"
+import { ProtectedPathError, refuseProtectedPath, refuseSecretRead } from "../access/protected-files.js"
 import { dirname, join } from "node:path"
 import { randomBytes } from "node:crypto"
 import { z } from "zod"
@@ -186,14 +186,16 @@ async function pendingLegacyLedger(app: LedgerApp): Promise<string | undefined> 
   if (app.stateDir === undefined) return undefined
   if (await fileExists(appStateEventsPath(app))) return undefined
   const legacy = legacyAppStateEventsPath(app)
-  return (await fileExists(legacy)) ? legacy : undefined
+  if (!(await fileExists(legacy))) return undefined
+  // Both folders are read from the app's record.
+  refuseSecretRead(legacy)
+  return legacy
 }
 
 /** Move a legacy ledger to `to` (rename; copy + unlink across devices). */
 async function moveLedger(from: string, to: string): Promise<void> {
-  // Both folders are read from the app's record.
-  refuseProtectedPath(from)
-  refuseProtectedPath(to)
+  refuseProtectedPath(from, { ownLedger: true })
+  refuseProtectedPath(to, { ownLedger: true })
   await mkdir(dirname(to), { recursive: true })
   try {
     await rename(from, to)
@@ -241,6 +243,7 @@ export async function appendAppStateEvent(
   if (!checked.success) throw new AppAppStateError(`app_state_append: envelope rejected — ${checked.error.message}`)
 
   const path = appStateEventsPath(app)
+  refuseProtectedPath(path, { ownLedger: true })
   // First append after `stateDir` was assigned: carry the old ledger over so
   // history survives the move (and the source tree stops being written).
   const legacy = await pendingLegacyLedger(app)
@@ -267,6 +270,7 @@ export async function readAppStateEvents(
   // Not yet migrated (no append since `stateDir` was assigned) ⇒ the legacy
   // file is still the ledger.
   const path = (await pendingLegacyLedger(app)) ?? appStateEventsPath(app)
+  refuseSecretRead(path)
   let raw: string
   try {
     raw = await readFile(path, "utf8")
@@ -292,7 +296,15 @@ export async function readAppStateEvents(
 /** True when the app has a ledger file on disk (the `app_status` projection
  *  only appears for apps that actually use the ledger). */
 export async function appStateLedgerExists(app: LedgerApp): Promise<boolean> {
-  return (await fileExists(appStateEventsPath(app))) || (await pendingLegacyLedger(app)) !== undefined
+  try {
+    const path = (await pendingLegacyLedger(app)) ?? appStateEventsPath(app)
+    refuseSecretRead(path)
+    return await fileExists(path)
+  } catch (err) {
+    // A ledger no tool may read is not shown, and does not fail the app's status.
+    if (err instanceof ProtectedPathError) return false
+    throw err
+  }
 }
 
 // ---------------------------------------------------------------------------

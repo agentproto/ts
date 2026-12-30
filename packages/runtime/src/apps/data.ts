@@ -70,7 +70,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } fr
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { refuseProtectedPath } from "../access/protected-files.js"
+import { refuseProtectedPath, refuseSecretRead } from "../access/protected-files.js"
 import type { AppRegistry, AppRegistryIssue, InstalledApp } from "./registry.js"
 import {
   appDataPlanDir,
@@ -907,6 +907,7 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
           )
         }
         target = (await locateAppDataPath(roots, input.path)).target
+        refuseSecretRead(target)
       } catch (err) {
         return errorResult(`app_data_read: ${err instanceof Error ? err.message : String(err)}`)
       }

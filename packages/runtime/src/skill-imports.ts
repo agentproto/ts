@@ -33,6 +33,7 @@ import { promises as fs } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { z } from "zod"
+import { refuseSecretRead } from "./access/protected-files.js"
 
 export const IMPORTED_SKILLS_PATH = (): string =>
   resolvePath(agentprotoHome(), "imported-skills.json")
@@ -426,6 +427,7 @@ async function assertSkillSource(sourcePath: string): Promise<string> {
   } catch {
     throw new Error(`skill source "${sourcePath}" could not be resolved`)
   }
+  refuseSecretRead(real, { subtree: true })
   const skillFile = join(real, SKILL_FILE)
   try {
     await fs.access(skillFile)

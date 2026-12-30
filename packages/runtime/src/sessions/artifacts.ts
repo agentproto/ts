@@ -44,6 +44,7 @@ import { homedir } from "node:os"
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path"
 import { expandHomePath } from "../agentproto-home.js"
 import { sessionTranscriptDir } from "../transcripts/transcript-writer.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 export type ArtifactKind = "image" | "document" | "pdf" | "html" | "presentation" | "site" | "file"
 
@@ -390,6 +391,7 @@ export function addSessionArtifact(
       throw new Error("addSessionArtifact: `sourcePath` must be an absolute path")
     }
     assertSourcePathAllowed(input.sourcePath)
+    refuseSecretRead(input.sourcePath, { subtree: true })
     const st = statSync(input.sourcePath)
     if (st.isDirectory()) {
       isDirectory = true
