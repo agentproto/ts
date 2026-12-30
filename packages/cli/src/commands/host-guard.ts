@@ -1105,6 +1105,8 @@ function escalationPrompt(args: {
   scans: readonly GuardScan[]
   /** Set when the daemon is over its memory limit. */
   daemonMemory: { pid: number; bytes: number } | null
+  /** Configured daemon-memory warning limit (GB), for the message. */
+  daemonMemoryLimitGb: number
   sinceMin: number
   healthReasons: readonly string[]
   closed: readonly { id: string; label: string; idleSec: number }[]
@@ -1154,7 +1156,7 @@ function escalationPrompt(args: {
       : []),
     ...(args.daemonMemory
       ? [
-          `Daemon memory: pid ${args.daemonMemory.pid} holds ${formatBytes(args.daemonMemory.bytes)}, over the ${DEFAULT_HEALTH_THRESHOLDS.warnDaemonMemGb} GB limit.`,
+          `Daemon memory: pid ${args.daemonMemory.pid} holds ${formatBytes(args.daemonMemory.bytes)}, over the ${args.daemonMemoryLimitGb} GB limit.`,
           "- its history is in the `[heap]` lines of the daemon log (rss, afterMajorGc, sizes by owner);",
           "- report the trend and the owner that grows. Do not restart the daemon yourself: a restart ends live turns.",
           "",
@@ -1368,6 +1370,7 @@ export async function runHostGuard(args: readonly string[]): Promise<number> {
       reason: escalationReason,
       scans,
       daemonMemory: daemonOverLimit,
+      daemonMemoryLimitGb: limitGb,
       sinceMin: Math.max(0, Math.round((Date.now() - Date.parse(decision.memory.since)) / 60_000)),
       healthReasons: after && after.reasons.length > 0 ? after.reasons : health.reasons,
       closed,

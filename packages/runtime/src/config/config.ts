@@ -520,6 +520,34 @@ export interface MaintainNotifyConfig {
  * realpath of each repo's main toplevel. Explicit `--repo` / `repos` inputs
  * are added on top and are not filtered by `exclude`.
  */
+
+export interface MaintainConfig {
+  /** Include every workspace registered in `~/.agentproto/workspaces.json`
+   *  (`agentproto workspace add`) that is not app-owned (`ownerApp`) and
+   *  whose path is a git repo's toplevel. Default true. */
+  workspaces?: boolean
+  /** Discover repos owning a worktree under the worktrees roots. Default true. */
+  discover?: boolean
+  /** Extra repos (any dir inside one; `~/` expands), added to discovery. */
+  repos?: string[]
+  /** Repos left out (any dir inside one; `~/` expands). */
+  exclude?: string[]
+  /** Default `maxReviews` per run when the caller gives none. */
+  maxReviews?: number
+  /** Default reviewer model preset when the caller gives none. */
+  reviewPreset?: string
+  /** Default report target when the caller gives none. */
+  notify?: MaintainNotifyConfig
+  /** Most maintain runs (one per repo) executing at once; the rest wait
+   *  `queued`. Default `DEFAULT_MAINTAIN_CONCURRENCY` (config-schema.ts). */
+  concurrency?: number
+  /** What a run does with `salvage` verdicts. */
+  salvage?: {
+    /** Open each pushed `pr-candidate` with no open PR as a draft PR. Default false. */
+    openDraftPrs?: boolean
+  }
+}
+
 /** `hostGuard.health` thresholds (used by `agentproto host health` and `host guard`).
  *  Same keys as the `--warn-*` / `--crit-*` flags. Precedence: flag > config > default. */
 export interface HostGuardHealthConfig {
@@ -550,32 +578,6 @@ export interface HostGuardConfig {
   [unknown: string]: unknown
 }
 
-export interface MaintainConfig {
-  /** Include every workspace registered in `~/.agentproto/workspaces.json`
-   *  (`agentproto workspace add`) that is not app-owned (`ownerApp`) and
-   *  whose path is a git repo's toplevel. Default true. */
-  workspaces?: boolean
-  /** Discover repos owning a worktree under the worktrees roots. Default true. */
-  discover?: boolean
-  /** Extra repos (any dir inside one; `~/` expands), added to discovery. */
-  repos?: string[]
-  /** Repos left out (any dir inside one; `~/` expands). */
-  exclude?: string[]
-  /** Default `maxReviews` per run when the caller gives none. */
-  maxReviews?: number
-  /** Default reviewer model preset when the caller gives none. */
-  reviewPreset?: string
-  /** Default report target when the caller gives none. */
-  notify?: MaintainNotifyConfig
-  /** Most maintain runs (one per repo) executing at once; the rest wait
-   *  `queued`. Default `DEFAULT_MAINTAIN_CONCURRENCY` (config-schema.ts). */
-  concurrency?: number
-  /** What a run does with `salvage` verdicts. */
-  salvage?: {
-    /** Open each pushed `pr-candidate` with no open PR as a draft PR. Default false. */
-    openDraftPrs?: boolean
-  }
-}
 
 /**
  * Policy for `agent_start.attach` — whether a spawn AUTO-attaches to its

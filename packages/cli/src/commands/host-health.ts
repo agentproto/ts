@@ -442,7 +442,9 @@ export function computeHostHealth(input: HostHealthInput, th: HostHealthThreshol
       detail:
         busyStatus === "CRIT"
           ? `${busy} sessions mid-turn while the host is under real resource pressure`
-          : `${busy} sessions mid-turn`,
+          : busyBase === "CRIT"
+            ? `${busy} sessions mid-turn (count alone caps at WARN; reaches CRIT only with load or memory pressure)`
+            : `${busy} sessions mid-turn`,
     })
   }
 

@@ -916,6 +916,7 @@ type ConfigTopLevelKey =
   | "acpAgents"
   | "terminalPresets"
   | "apps" | "usage"
+  | "hostGuard"
 
 type SchemaOutputMatchesInterfaceByKey = {
   [K in ConfigTopLevelKey]: Extends<NonNullable<ConfigSchemaOutput[K]>, NonNullable<AgentprotoConfig[K]>>
@@ -3224,6 +3225,11 @@ export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
     path: "defaults.sandbox.preflight.probes",
     reason:
       "an array of structured probe objects (id, command, koWhen, ...); a single dotted key cannot set one. Edit config.json directly.",
+  },
+  {
+    path: "hostGuard",
+    reason:
+      "Host health/guard thresholds. Hand-edit config.json (`hostGuard.health`); the CLI reads them directly (flag > config > default) and invalid values are reported and ignored.",
   },
 ]
 
