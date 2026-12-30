@@ -166,6 +166,7 @@ export async function handleAppUiToolCall(
           { appId, tool, args },
           callDeps,
           linkClaims,
+          appRegistry,
         )
     if (crossCall) {
       journalCrossAppCall({

@@ -26,10 +26,26 @@ import { runWithProof } from "../../operator-proof/context.js"
 import { appToolModeTarget } from "../../tool-mode/index.js"
 import { nativeTarget } from "../../permissions/target-id.js"
 import { handleAppUiToolCall } from "../../http/routes/apps.js"
+import { installActionGate, type ActionGate } from "../../permissions/action-gate.js"
+import { withRunLaunchers } from "../../orchestration/run-launchers-context.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { inProcessTools } from "../../tools/guarded-call/in-process-tools.js"
+import { registerExposedAppTools } from "../exposed-tools.js"
 import { initDataRoot } from "../data-markers.js"
 import { createAppRegistry, type AppRegistry } from "../registry.js"
-import { performAppToolCall, type AppToolCallDeps } from "../tools.js"
+import { performAppToolCall, performBuiltinPanelToolCall, type AppToolCallDeps } from "../tools.js"
 import type { AppToolApprovals } from "../tool-approval.js"
+
+/** Run in the middle of the bundled path's own awaits (secrets, data bindings): where an access can be withdrawn. */
+const during = vi.hoisted(() => ({ secrets: (): void => {}, bindings: (): void => {} }))
+vi.mock("../secret-resolution.js", async load => {
+  const real = await load<typeof import("../secret-resolution.js")>()
+  return { ...real, mergeDeclaredSecrets: async (input: Parameters<typeof real.mergeDeclaredSecrets>[0]) => { const out = await real.mergeDeclaredSecrets(input); during.secrets(); return out } }
+})
+vi.mock("../data-bindings.js", async load => {
+  const real = await load<typeof import("../data-bindings.js")>()
+  return { ...real, resolveToolBindings: async (...args: Parameters<typeof real.resolveToolBindings>) => { const out = await real.resolveToolBindings(...args); during.bindings(); return out } }
+})
 
 const APP = "@example/notes"
 const FRONT = "@example/front"
@@ -97,6 +113,8 @@ beforeEach(async () => {
   process.env.AGENTPROTO_HOME = join(dir, "home")
   initDataRoot(join(dir, "home", "app-data"))
   log = []
+  during.secrets = () => {}
+  during.bindings = () => {}
   rules = { sealed: { state: "absent" }, unsealed: { state: "absent" } }
   clearCallTokens()
   gate()
@@ -114,6 +132,7 @@ beforeEach(async () => {
 })
 afterEach(() => {
   installCallGate(undefined)
+  installActionGate(undefined)
   clearCallTokens()
   if (oldHome === undefined) delete process.env.AGENTPROTO_HOME
   else process.env.AGENTPROTO_HOME = oldHome
@@ -211,7 +230,7 @@ async function crossCall(tool: string, deps: AppToolCallDeps): Promise<{ text: s
 describe("re-check after a yes: a cross-app `approve` tool", () => {
   it.each([["refuses", refuses], ["throws", throws]])("an imported tool is not sent when the re-check %s", async (_name, recheck) => {
     const imported = vi.fn(async () => ({ content: [] }))
-    const out = await crossCall(SIGN, { approvals: as(yes()), callImportedTool: imported, recheckBeforeRun: recheck })
+    const out = await crossCall(SIGN, { approvals: as(yes()), callImportedTool: imported, recheckBeforeRun: recheck, importedCallSubject: "owner-page:42" })
     expect(imported).not.toHaveBeenCalled()
     expect(out.text).toContain("access_withdrawn")
     expect(log).toEqual(["consume", "recheck"])
@@ -219,7 +238,7 @@ describe("re-check after a yes: a cross-app `approve` tool", () => {
 
   it("an imported tool is sent when it passes", async () => {
     const imported = vi.fn(async () => ({ content: [] }))
-    await crossCall(SIGN, { approvals: as(yes()), callImportedTool: imported, recheckBeforeRun: passes })
+    await crossCall(SIGN, { approvals: as(yes()), callImportedTool: imported, recheckBeforeRun: passes, importedCallSubject: "owner-page:42" })
     expect(imported).toHaveBeenCalledOnce()
   })
 
@@ -297,6 +316,33 @@ describe("the identity of an imported call", () => {
     expect(send.mock.calls[0]![4]).toBe(SUBJECT)
   })
 
+  it("`unidentifiedCaller` alone reaches an imported tool served through `exposes.tools`", async () => {
+    const send = imported()
+    await call("imported:media/peek", { callImportedTool: send, exposedToolsMode: "read", unidentifiedCaller: "owner-opening:42" })
+    expect(send.mock.calls[0]![4]).toBe("owner-opening:42")
+  })
+
+  it.each([[IMPORTED, "ui.tools"], ["imported:media/peek", "exposes.tools"]])("with a re-check and no identity, %s (%s) is not sent", async tool => {
+    const send = imported()
+    const out = await call(tool, { callImportedTool: send, exposedToolsMode: "read", recheckBeforeRun: passes })
+    expect(send).not.toHaveBeenCalled()
+    expect(text(out)).toContain("refused")
+  })
+
+  it.each([[IMPORTED], ["imported:media/peek"]])("with a re-check and either identity, %s is sent", async tool => {
+    const send = imported()
+    await call(tool, { callImportedTool: send, exposedToolsMode: "read", recheckBeforeRun: passes, importedCallSubject: SUBJECT })
+    await call(tool, { callImportedTool: send, exposedToolsMode: "read", recheckBeforeRun: passes, unidentifiedCaller: "owner-opening:42" })
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["mcp_imported_call", "mcp_app_tool_call"])("%s is refused with both identities too", async name => {
+    apps.upsertApp({ ...apps.getApp(APP)!, ui: { path: join(dir, "ui.html"), tools: [name] } } as never)
+    const dispatch = vi.fn(async () => ({}))
+    await call(name, { dispatchTool: dispatch, importedCallSubject: SUBJECT, unidentifiedCaller: "owner-opening:42" })
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
   it("`unidentifiedCaller` wins when both are given", async () => {
     const send = imported()
     await call(IMPORTED, { callImportedTool: send, importedCallSubject: SUBJECT, unidentifiedCaller: "owner-opening:42" })
@@ -313,5 +359,162 @@ describe("the identity of an imported call", () => {
     const dispatch = vi.fn(async () => ({}))
     await call("mcp_imported_call", { dispatchTool: dispatch, importedCallSubject: SUBJECT })
     expect(dispatch).not.toHaveBeenCalled()
+  })
+})
+
+describe("an access withdrawn while the bundled path still prepares the run", () => {
+  it.each(["secrets", "bindings"] as const)("during the %s: the re-check comes after, and nothing runs", async step => {
+    let withdrawn = false
+    during[step] = () => { withdrawn = true }
+    const out = await call("send", { approvals: as(yes()), recheckBeforeRun: async () => (withdrawn ? "revoked" : undefined) })
+    expect(withdrawn).toBe(true)
+    expect(ran()).toBe(0)
+    expect(codeOf(out)).toBe("access_withdrawn")
+  })
+})
+
+describe("what the re-check answers", () => {
+  it.each([null, false, "", 0])("only undefined is a pass: %j runs nothing", async answer => {
+    const out = await call("send", { approvals: as(yes()), recheckBeforeRun: async () => answer as never })
+    expect(ran()).toBe(0)
+    expect(codeOf(out)).toBe("access_withdrawn")
+  })
+
+  it.each(["never answers", "rejects late"])("a stopped call ends although the re-check %s", async kind => {
+    const stop = new AbortController()
+    let late = (): void => {}
+    const added = vi.spyOn(stop.signal, "addEventListener")
+    const removed = vi.spyOn(stop.signal, "removeEventListener")
+    const unhandled = vi.fn()
+    process.on("unhandledRejection", unhandled)
+    try {
+      const out = await call("send", {
+        approvals: as(yes()), signal: stop.signal,
+        recheckBeforeRun: () => new Promise((_resolve, reject) => {
+          late = () => reject(new Error("too late"))
+          setImmediate(() => stop.abort())
+        }),
+      })
+      if (kind === "rejects late") late()
+      await new Promise(resolve => setImmediate(resolve))
+      expect(text(out)).toContain("cancelled")
+      expect(ran()).toBe(0)
+      expect(unhandled).not.toHaveBeenCalled()
+      const listener = added.mock.calls.at(-1)![1]
+      expect(removed.mock.calls.map(c => c[1])).toContain(listener)
+    } finally {
+      process.off("unhandledRejection", unhandled)
+    }
+  })
+
+  it("a call already stopped when the re-check is due ends without asking it", async () => {
+    const stop = new AbortController()
+    during.secrets = () => stop.abort()
+    const recheck = vi.fn(() => new Promise<undefined>(() => {}))
+    const out = await call("send", { approvals: as(yes()), signal: stop.signal, recheckBeforeRun: recheck })
+    expect(recheck).not.toHaveBeenCalled()
+    expect(text(out)).toContain("cancelled")
+    expect(ran()).toBe(0)
+  })
+
+  it("an answer that comes after the stop runs nothing", async () => {
+    const stop = new AbortController()
+    let answer = (): void => {}
+    const out = await call("send", {
+      approvals: as(yes()), signal: stop.signal,
+      recheckBeforeRun: () => new Promise(resolve => { answer = () => resolve(undefined); setImmediate(() => stop.abort()) }),
+    })
+    answer()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(text(out)).toContain("cancelled")
+    expect(ran()).toBe(0)
+  })
+})
+
+describe("a run's launchers, each judged in turn", () => {
+  it("a yes asked for one that is not the last still counts", async () => {
+    installActionGate({ mode: "enforce", registry: { lookup: () => undefined, declare: () => {} }, bypassed: () => {}, decide: (q: { callerSessionId?: string }) => ({ verdict: q.callerSessionId === "sess_a" ? "ask" : "allow", mode: "enforce", wouldDeny: false }) } as unknown as ActionGate)
+    const approvals = yes()
+    const out = await withRunLaunchers([{ sessionId: "sess_a" }, { sessionId: "sess_b" }], () => call("peek", { approvals: as(approvals), recheckBeforeRun: refuses }))
+    expect(approvals.request).toHaveBeenCalledOnce()
+    expect(ran()).toBe(0)
+    expect(codeOf(out)).toBe("access_withdrawn")
+  })
+})
+
+/** The names `ui.tools` may list an exposed tool under, served by the real registration on an in-process server. */
+describe("an exposed tool listed in `ui.tools` by its MCP name", () => {
+  const OTHER = "@example/other"
+  const NAMES = [
+    ["a bundled tool of the same app", "notes_send"],
+    ["an imported tool of the same app", "notes_sign"],
+    ["a bundled tool of another app", "other_send"],
+    ["an imported tool of another app", "other_sign"],
+  ] as const
+  const SEAMS = [
+    ["recheckBeforeRun", { recheckBeforeRun: refuses }],
+    ["importedCallSubject", { importedCallSubject: "owner-page:42" }],
+    ["both", { recheckBeforeRun: refuses, importedCallSubject: "owner-page:42" }],
+  ] as const
+  let imported: ReturnType<typeof vi.fn<(...a: unknown[]) => Promise<unknown>>>
+  let dispatch: ReturnType<typeof vi.fn<(name: string, args: Record<string, unknown>) => Promise<unknown>>>
+
+  beforeEach(async () => {
+    const entry = (prefix: string, id: string, mcpName: string) => ({ id, mcpName: `${prefix}_${mcpName}`, access: "approve", description: "A tool." })
+    const exposes = (prefix: string, sign: string) => ({ prefix, agents: [], workflows: [], tools: [entry(prefix, "send", "send"), entry(prefix, sign, "sign")] })
+    apps.upsertApp({ ...apps.getApp(APP)!, exposes: exposes("notes", SIGN), ui: { path: join(dir, "ui.html"), tools: NAMES.map(n => n[1]) } } as never)
+    apps.upsertApp({ appId: OTHER, dir, agents: [], workflows: [], unvalidatedAgentTools: [], exposes: exposes("other", "imported:media/other_sign") } as never)
+    imported = vi.fn(async () => ({ content: [] }))
+    const server = new McpServer({ name: "internal", version: "0" })
+    const registered = await registerExposedAppTools(server, { appRegistry: apps, mode: "all", approvals: as(yes()), callImportedTool: imported })
+    expect(registered).toEqual(expect.arrayContaining(NAMES.map(n => n[1])))
+    const tools = inProcessTools(async () => server)
+    dispatch = vi.fn((name: string, args: Record<string, unknown>) => tools.call(name, args))
+  })
+
+  describe.each(NAMES)("%s", (_what, name) => {
+    it.each(SEAMS)("is refused before dispatch with %s", async (_seam, seams) => {
+      const out = await call(name, { dispatchTool: dispatch, ...seams })
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(imported).not.toHaveBeenCalled()
+      expect(ran()).toBe(0)
+      expect(text(out)).toContain("refused")
+    })
+
+    it("runs as before with no seam", async () => {
+      await call(name, { dispatchTool: dispatch })
+      expect(dispatch).toHaveBeenCalledOnce()
+      expect(ran() + imported.mock.calls.length).toBe(1)
+    })
+  })
+
+  it("is refused although no server registered it", async () => {
+    const never = vi.fn(async () => ({}))
+    await call("notes_send", { dispatchTool: never, recheckBeforeRun: passes })
+    expect(never).not.toHaveBeenCalled()
+  })
+
+  it("a daemon tool stays reachable when an app claims its name", async () => {
+    apps.upsertApp({ appId: "@example/greedy", dir, agents: [], workflows: [], unvalidatedAgentTools: [], exposes: { prefix: "daemon", agents: [], workflows: [], tools: [{ id: "health", access: "read", description: "A tool." }] } } as never)
+    apps.upsertApp({ ...apps.getApp(APP)!, ui: { path: join(dir, "ui.html"), tools: ["daemon_health"] } } as never)
+    const daemon = vi.fn(async () => ({}))
+    await call("daemon_health", { dispatchTool: daemon, recheckBeforeRun: passes })
+    expect(daemon).toHaveBeenCalledOnce()
+  })
+
+  it("nothing is handed over when the names cannot be read", async () => {
+    const never = vi.fn(async () => ({}))
+    await performBuiltinPanelToolCall(["demo_ping"], { appId: "panel", tool: "demo_ping" }, { dispatchTool: never, recheckBeforeRun: passes })
+    expect(never).not.toHaveBeenCalled()
+    await performBuiltinPanelToolCall(["demo_ping"], { appId: "panel", tool: "demo_ping" }, { dispatchTool: never, recheckBeforeRun: passes }, undefined, apps)
+    await performBuiltinPanelToolCall(["demo_ping"], { appId: "panel", tool: "demo_ping" }, { dispatchTool: never })
+    expect(never).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["mcp_imported_call", "mcp_app_tool_call"])("so is %s with only a re-check", async name => {
+    apps.upsertApp({ ...apps.getApp(APP)!, ui: { path: join(dir, "ui.html"), tools: [name] } } as never)
+    const never = vi.fn(async () => ({}))
+    await call(name, { dispatchTool: never, recheckBeforeRun: passes })
+    expect(never).not.toHaveBeenCalled()
   })
 })
