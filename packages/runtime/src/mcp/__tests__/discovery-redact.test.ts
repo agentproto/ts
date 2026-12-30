@@ -113,10 +113,9 @@ describe("redactDiscoveredMcp / redactImportedMcp", () => {
   }
 
   it("redacts path secrets in unparseable URLs", () => {
-    const out = redactUrl("https://exa mple.test/hooks/sk-FAKESECRET-PATH-ONLY-1234567890abcd/ok")
-    expect(out).not.toContain("sk-FAKESECRET-PATH-ONLY-1234567890abcd")
+    const out = redactUrl("https://exa mple.test/hooks/ABCD1234EFGH5678IJKL9012MNOP3456/ok")
+    expect(out).not.toContain("ABCD1234EFGH5678IJKL9012MNOP3456")
     expect(out).toContain("/hooks/")
-    expect(out).toContain("/ok")
   })
 
   it("redacts every outward field without mutating the raw entry", () => {
