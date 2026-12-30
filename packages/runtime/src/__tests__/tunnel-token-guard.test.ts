@@ -66,6 +66,7 @@ function mockRegistry(opts: {
   onStop?: () => Promise<void>
   onStart?: () => Promise<void> | undefined
   transitionTimeoutMs?: number
+  startTimeoutMs?: number
 } = {}): { Reg: new () => TunnelRegistry; calls: MockCalls; nextPid: (pid: number) => void } {
   const calls: MockCalls = { starts: 0, stops: 0, startOpts: [], credsSeen: [] }
   let pid = 900001
@@ -87,6 +88,7 @@ function mockRegistry(opts: {
         ...(opts.transitionTimeoutMs !== undefined
           ? { transitionTimeoutMs: opts.transitionTimeoutMs }
           : {}),
+        ...(opts.startTimeoutMs !== undefined ? { startTimeoutMs: opts.startTimeoutMs } : {}),
       })
     }
     protected override async pickProviderForTest(
@@ -100,9 +102,11 @@ function mockRegistry(opts: {
           calls.starts++
           calls.startOpts.push(startOpts)
           if (opts.failStart) throw new Error("boom")
-          startOpts.onSpawnPid?.(pid)
+          // Suspended provider.start (e.g. a slow preflight): the spawn and
+          // its pid callback only happen once the gate releases.
           const gate = opts.onStart?.()
           if (gate) await gate
+          startOpts.onSpawnPid?.(pid)
           return {
             publicUrl: `https://${HOSTNAME}`,
             pid,
@@ -924,6 +928,7 @@ describe("cloudflare-token in TunnelRegistry", () => {
     const { Reg, calls } = mockRegistry({
       onStart: () => (hang ? never : undefined),
       transitionTimeoutMs: 25,
+      startTimeoutMs: 25,
     })
     const registry = new Reg()
     try {
@@ -1047,6 +1052,198 @@ describe("cloudflare-token in TunnelRegistry", () => {
     } finally {
       releaseCreds()
       await registry.shutdown().catch(() => {})
+    }
+  })
+
+  it("1: a start that takes longer than its bound still stops the late connector", async () => {
+    let release!: () => void
+    let gate: Promise<void> | undefined
+    const { Reg, calls } = mockRegistry({
+      startTimeoutMs: 25,
+      transitionTimeoutMs: 200,
+      onStart: () => gate,
+    })
+    const registry = new Reg()
+    try {
+      const desc = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      await registry.stop(desc.id)
+      expect(calls.stops).toBe(1)
+
+      gate = new Promise<void>(resolve => {
+        release = resolve
+      })
+      await expect(as(operator, () => registry.start(desc.id))).rejects.toThrow(/timed out/)
+      expect(registry.get(desc.id)?.status).toBe("error")
+
+      // The provider finishes spawning after the bound: the late child is
+      // stopped and its pid is not left behind as a live connector.
+      release()
+      gate = undefined
+      for (let i = 0; i < 100 && calls.stops < 2; i++) await new Promise(r => setTimeout(r, 5))
+      await new Promise(r => setTimeout(r, 0))
+      expect(calls.stops).toBe(2)
+      expect(registry.get(desc.id)?.pid).toBeNull()
+    } finally {
+      release?.()
+      gate = undefined
+      await registry.shutdown().catch(() => {})
+    }
+  })
+
+  it("2: an unconfirmed stop keeps its promise and pid and refuses a restart until exit", async () => {
+    const alive = new Set<number>([900001])
+    let hangStop = true
+    const never = new Promise<void>(() => {})
+    const { Reg, calls } = mockRegistry({
+      transitionTimeoutMs: 25,
+      onStop: () => (hangStop ? never : Promise.resolve()),
+      isProcessAlive: pid => alive.has(pid),
+      readProcessFingerprint: pid => (pid === 900001 ? "fp-900001" : null),
+    })
+    const registry = new Reg()
+    try {
+      const desc = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      expect(desc).toMatchObject({ pid: 900001, pidIdentity: "fp-900001" })
+
+      await expect(registry.stop(desc.id)).rejects.toThrow(/not confirmed/)
+      expect(calls.stops).toBe(1)
+      expect(registry.get(desc.id)).toMatchObject({
+        status: "error",
+        pid: 900001,
+        pidIdentity: "fp-900001",
+      })
+
+      // Second stop while the process lives: same rejected promise, same pid,
+      // provider.stop is not called again.
+      await expect(registry.stop(desc.id)).rejects.toThrow(/not confirmed/)
+      expect(calls.stops).toBe(1)
+      expect(registry.get(desc.id)).toMatchObject({ pid: 900001, pidIdentity: "fp-900001" })
+      const disk = JSON.parse(readFileSync(join(home, "tunnels.json"), "utf8")).tunnels as TunnelDescriptor[]
+      expect(disk.find(t => t.id === desc.id)).toMatchObject({
+        pid: 900001,
+        pidIdentity: "fp-900001",
+      })
+
+      // No new start while the old connector lives; the owner stop stays on.
+      await expect(as(operator, () => registry.start(desc.id))).rejects.toThrow(
+        /live connector|stop not confirmed/,
+      )
+      expect(calls.starts).toBe(1)
+      expect(registry.get(desc.id)?.stoppedByOwner).toBe(true)
+
+      // Exit confirmed: a new stop succeeds and clears the pid.
+      alive.delete(900001)
+      hangStop = false
+      await expect(registry.stop(desc.id)).resolves.toBe(true)
+      expect(calls.stops).toBe(2)
+      expect(registry.get(desc.id)).toMatchObject({ status: "stopped", pid: null })
+    } finally {
+      hangStop = false
+      await registry.shutdown().catch(() => {})
+    }
+  })
+
+  it("3: a reloaded orphan keeps its pid and fingerprint on disk until exit is confirmed", async () => {
+    const persistPath = join(home, "tunnels.json")
+    writeFileSync(
+      persistPath,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tunnels: [
+          persistedTunnel({ id: "tun-orphelin", status: "active", pid: 900001, pidIdentity: "fp-900001" }),
+        ],
+      }),
+    )
+    const alive = new Set<number>([900001])
+    const killed: number[] = []
+    const first = mockRegistry({
+      persistPath,
+      transitionTimeoutMs: 25,
+      isProcessAlive: pid => alive.has(pid),
+      readProcessFingerprint: pid => (pid === 900001 ? "fp-900001" : null),
+      killProcess: pid => {
+        killed.push(pid)
+      },
+    })
+    const registry = new first.Reg()
+    try {
+      const stopping = as(operator, () => registry.stop("tun-orphelin"))
+      // The write made before entering the transition queue must not drop the
+      // live opaque pid/fingerprint of the reloaded orphan.
+      const during = JSON.parse(readFileSync(persistPath, "utf8")).tunnels as TunnelDescriptor[]
+      expect(during.find(t => t.id === "tun-orphelin")).toMatchObject({
+        stoppedByOwner: true,
+        pid: 900001,
+        pidIdentity: "fp-900001",
+      })
+      await expect(stopping).rejects.toThrow(/not confirmed/)
+      expect(killed).toEqual([900001])
+      const after = JSON.parse(readFileSync(persistPath, "utf8")).tunnels as TunnelDescriptor[]
+      expect(after.find(t => t.id === "tun-orphelin")).toMatchObject({
+        status: "error",
+        pid: 900001,
+        pidIdentity: "fp-900001",
+      })
+    } finally {
+      await registry.shutdown().catch(() => {})
+    }
+
+    // Boot reap: a token orphan still alive after the bounded SIGTERM wait is
+    // kept on disk instead of being forgotten synchronously.
+    const bootPath = join(home, "tunnels-boot.json")
+    writeFileSync(
+      bootPath,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tunnels: [
+          persistedTunnel({
+            id: "tun-boot",
+            status: "error",
+            pid: 900001,
+            pidIdentity: "fp-900001",
+            autostart: false,
+          }),
+        ],
+      }),
+    )
+    const alive2 = new Set<number>([900001])
+    const killed2: number[] = []
+    const second = mockRegistry({
+      persistPath: bootPath,
+      transitionTimeoutMs: 25,
+      isProcessAlive: pid => alive2.has(pid),
+      readProcessFingerprint: pid => (pid === 900001 ? "fp-900001" : null),
+      killProcess: pid => {
+        killed2.push(pid)
+      },
+    })
+    const boot = new second.Reg()
+    try {
+      await outsideProof(() => boot.restoreOnBoot())
+      expect(killed2).toEqual([900001])
+      const disk = JSON.parse(readFileSync(bootPath, "utf8")).tunnels as TunnelDescriptor[]
+      expect(disk.find(t => t.id === "tun-boot")).toMatchObject({
+        status: "error",
+        pid: 900001,
+        pidIdentity: "fp-900001",
+      })
+      expect(boot.get("tun-boot")).toMatchObject({
+        status: "error",
+        pid: 900001,
+        pidIdentity: "fp-900001",
+      })
+
+      // Once the process is gone, a stop confirms and the disk drops the pid.
+      alive2.delete(900001)
+      await expect(as(operator, () => boot.stop("tun-boot"))).resolves.toBe(true)
+      const cleared = JSON.parse(readFileSync(bootPath, "utf8")).tunnels as TunnelDescriptor[]
+      expect(cleared.find(t => t.id === "tun-boot")?.pid).toBeNull()
+    } finally {
+      await boot.shutdown().catch(() => {})
     }
   })
 

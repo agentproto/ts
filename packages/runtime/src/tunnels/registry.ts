@@ -255,6 +255,8 @@ interface TunnelEntry {
   unidentifiedLivePid?: number
   /** cloudflare-token: descriptor state was moved to error by a health report. */
   healthError?: boolean
+  /** cloudflare-token: the last stop was not confirmed; verify exit before clearing pid. */
+  tokenStopUnconfirmed?: boolean
 }
 
 export interface CreateTunnelInput {
@@ -335,11 +337,17 @@ export interface TunnelRegistryOptions {
   /** Boot autostart retry policy (delays, attempts, provisioned spacing). */
   bootRetry?: BootRetryOptions
   /**
-   * Upper bound for a provider start/stop awaited by a cloudflare-token
-   * transition (default 2 s). Past it the transition gives up and keeps the
-   * pid instead of blocking the queue, shutdown and delete forever.
+   * Upper bound for a cloudflare-token stop/orphan-exit wait (default 5 s,
+   * above the provider's 3 s SIGTERM→SIGKILL grace). Past it the stop is not
+   * confirmed, the pid is kept and the queue is freed.
    */
   transitionTimeoutMs?: number
+  /**
+   * Upper bound for a cloudflare-token provider start (default 8 s, above
+   * the 3 s cloudflared --version preflight). A start that resolves after
+   * this bound is still tracked and stopped.
+   */
+  startTimeoutMs?: number
 }
 
 const TUNNELS_FILE_PATH = (): string =>
@@ -376,9 +384,17 @@ export class TunnelRegistry {
   private readonly keyLocks = new Map<string, Promise<unknown>>()
   /** One transition queue per cloudflare-token tunnel (start, stop, shutdown). */
   private readonly tokenTransitions = new Map<string, Promise<unknown>>()
-  /** In-flight cloudflare-token stop promises: a second stop shares the first. */
-  private readonly tokenStops = new Map<string, Promise<boolean>>()
+  /**
+   * In-flight cloudflare-token stops: a second stop shares the first promise.
+   * An unconfirmed stop stays here while its process is alive, keeping the
+   * same promise and pid until the exit is confirmed.
+   */
+  private readonly tokenStops = new Map<
+    string,
+    { promise: Promise<boolean>; unconfirmed: boolean }
+  >()
   private readonly transitionTimeoutMs: number
+  private readonly startTimeoutMs: number
   private readonly bootRetry: BootRetryManager<TunnelEntry>
   private readonly provisionedSpacer: ProvisionedStartSpacer
 
@@ -396,7 +412,13 @@ export class TunnelRegistry {
       (opts.readProcessInfo ? pid => fingerprintProcess(pid, opts.readProcessInfo) : fingerprintProcess)
     this.after = opts.after
     this.now = opts.now
-    this.transitionTimeoutMs = opts.transitionTimeoutMs ?? 2_000
+    this.transitionTimeoutMs = opts.transitionTimeoutMs ?? 5_000
+    // Tests that shorten the stop bound also shorten the start bound unless
+    // they set it explicitly; production keeps the start bound above the 3 s
+    // cloudflared preflight.
+    this.startTimeoutMs =
+      opts.startTimeoutMs ??
+      (opts.transitionTimeoutMs !== undefined ? this.transitionTimeoutMs : 8_000)
     this.killProcess = opts.killProcess ?? killPid
     const bootRetryConfig = resolveBootRetryOptions(opts.bootRetry)
     this.bootRetry = new BootRetryManager<TunnelEntry>({
@@ -765,6 +787,12 @@ export class TunnelRegistry {
       assertTokenTunnelNeedsFixedBearer(this.gatewayGuard, desc)
       assertGatewayNotExposed(this.gatewayGuard, desc)
       if (this.isTokenProvider(desc.provider)) {
+        const livePid = this.liveTokenProcessPid(entry)
+        if (livePid !== undefined) {
+          throw new Error(
+            `tunnel "${desc.name ?? desc.id}" still has a live connector process (pid ${livePid}); stop not confirmed`,
+          )
+        }
         assertTokenTunnelFixedTarget(this.gatewayGuard, desc)
         const configured = await this.tokenConfig(desc.provider)
         const descHost = desc.hostname ? validateCloudflareTokenHostname(desc.hostname) : ""
@@ -845,8 +873,10 @@ export class TunnelRegistry {
 
     let result: Awaited<ReturnType<RemoteProvider["start"]>>
     let unanswered = false
+    let starting: ReturnType<RemoteProvider["start"]> | undefined
+    let startTimedOut = false
     try {
-      const starting = provider.start({
+      starting = provider.start({
         target,
         workspace: workspaceDir,
         onLog: line => this.onLog?.(redact(line)),
@@ -876,10 +906,21 @@ export class TunnelRegistry {
           this.schedulePersist()
         },
       })
-      result = this.isTokenProvider(desc.provider)
-        ? await this.withTransitionTimeout(starting, "tunnel start")
+      const isToken = this.isTokenProvider(desc.provider)
+      result = isToken
+        ? await this.withTransitionTimeout(starting, "tunnel start", this.startTimeoutMs, () => {
+            startTimedOut = true
+          })
         : await starting
     } catch (err) {
+      if (startTimedOut && starting && this.isTokenProvider(desc.provider)) {
+        // A timed-out provider.start may still spawn a connector later. Never
+        // drop that late result unsupervised: stop it (bounded) when it lands.
+        void starting.then(
+          late => this.stopLateTokenStart(entry, provider, generation, late.pid),
+          () => {},
+        )
+      }
       await guard?.stop().catch(() => {
         // best-effort — the provider start already failed
       })
@@ -907,7 +948,7 @@ export class TunnelRegistry {
       // providers must tolerate a repeat `stop()`.
       const stopCleanup = provider.stop().catch(() => {})
       if (this.isTokenProvider(desc.provider)) {
-        await this.withTransitionTimeout(stopCleanup, "tunnel stop").catch(() => {})
+        await this.withTransitionTimeout(stopCleanup, "tunnel stop", this.transitionTimeoutMs).catch(() => {})
       } else {
         await stopCleanup
       }
@@ -1009,7 +1050,18 @@ export class TunnelRegistry {
         (entry.desc.status === "stopped" || entry.desc.status === "error")
       if (restorable) continue
       if (entry.desc.key !== undefined && entry.desc.access === "public") continue
-      this.reapOrphan(entry)
+      if (this.isTokenProvider(entry.desc.provider)) {
+        // A token orphan is only forgotten once its exit is confirmed; a
+        // failed bounded stop keeps pid/fingerprint on disk for the next run.
+        const error = await this.stopTokenOrphan(entry)
+        if (error) {
+          this.markTokenStopUnconfirmed(entry, [error])
+        } else {
+          this.flushPersistNow()
+        }
+      } else {
+        this.reapOrphan(entry)
+      }
     }
     const toStart = entries.filter(
       e => !e.deleting && this.shouldRestoreOnBoot(e.desc) &&
@@ -1030,7 +1082,13 @@ export class TunnelRegistry {
       const ephemeral =
         slug === CLOUDFLARE_QUICK_SLUG || (caps?.stableUrl === false && slug !== NGROK_SLUG)
       if (ephemeral) {
-        this.reapOrphan(entry)
+        if (this.isTokenProvider(entry.desc.provider)) {
+          const error = await this.stopTokenOrphan(entry)
+          if (error) this.markTokenStopUnconfirmed(entry, [error])
+          else this.flushPersistNow()
+        } else {
+          this.reapOrphan(entry)
+        }
         this.onLog?.(
           `[tunnel] skipping autostart for ephemeral-URL tunnel ${entry.desc.name ?? entry.desc.id} ` +
             `(URL would change on relaunch — use a stable-URL provider)`,
@@ -1155,9 +1213,19 @@ export class TunnelRegistry {
         if (descHost !== configured.hostname) throw new Error("hostname mismatch")
         readConnectorTokenFile(configured.connectorTokenFile)
       } catch {
-        if (this.ownsProcess(pid, desc.provider, identity)) this.reapOrphanPid(pid, desc.provider, identity)
+        if (this.ownsProcess(pid, desc.provider, identity)) {
+          try {
+            this.killProcess(pid, "SIGTERM")
+          } catch {
+            // already gone — the liveness check below decides
+          }
+          if (!(await this.waitUntilProcessDead(pid, this.transitionTimeoutMs))) {
+            throw new Error(`old connector process ${pid} is still alive after stop`)
+          }
+        }
         entry.orphanPid = undefined
         entry.orphanIdentity = undefined
+        this.schedulePersist()
       }
     })()
   }
@@ -1243,6 +1311,16 @@ export class TunnelRegistry {
       throw new Error(`tunnel "${idOrName}" is already active`)
     }
     if (this.closed) throw new Error("tunnel registry is shut down")
+    if (this.isTokenProvider(entry.desc.provider)) {
+      const livePid = this.liveTokenProcessPid(entry)
+      if (livePid !== undefined) {
+        // Never clear the remembered stop or spawn a second connector while
+        // the old process is alive (e.g. after an unconfirmed stop).
+        throw new Error(
+          `tunnel "${idOrName}" still has a live connector process (pid ${livePid}); stop not confirmed`,
+        )
+      }
+    }
     if (this.isTokenProvider(entry.desc.provider) && entry.desc.stoppedByOwner) {
       // The owner asked for this start: forget the remembered stop, and make
       // the disk agree before attempting anything.
@@ -1321,10 +1399,17 @@ export class TunnelRegistry {
     if (!entry) return false
     if (!this.isTokenProvider(entry.desc.provider)) return this.stopTunnel(entry)
     const existing = this.tokenStops.get(entry.desc.id)
-    if (existing) return existing
+    if (existing) {
+      if (!existing.unconfirmed) return existing.promise
+      // An unconfirmed stop stays tracked with the same promise and pid until
+      // the old process is confirmed gone.
+      if (this.liveTokenProcessPid(entry) !== undefined) return existing.promise
+      this.tokenStops.delete(entry.desc.id)
+    }
     // Owner stop request: record it and invalidate any in-flight start NOW,
     // before waiting in the transition queue, so an abrupt daemon exit during
-    // the wait still leaves the tunnel stopped.
+    // the wait still leaves the tunnel stopped. Orphan pid/fingerprint stays
+    // on disk until its exit is confirmed.
     this.bootRetry.cancel(entry)
     this.advanceGeneration(entry)
     entry.desc.stoppedByOwner = true
@@ -1335,12 +1420,29 @@ export class TunnelRegistry {
     } catch (err) {
       persistError = err instanceof Error ? err : new Error(String(err))
     }
+    const record: { promise: Promise<boolean>; unconfirmed: boolean } = {
+      promise: Promise.resolve(true),
+      unconfirmed: false,
+    }
     const run = this.runTokenTransition(entry, () => this.stopTokenEntry(entry, persistError))
-    let tracked!: Promise<boolean>
-    tracked = run.finally(() => {
-      if (this.tokenStops.get(entry.desc.id) === tracked) this.tokenStops.delete(entry.desc.id)
-    })
-    this.tokenStops.set(entry.desc.id, tracked)
+    const tracked = run.then(
+      value => {
+        if (this.tokenStops.get(entry.desc.id) === record) this.tokenStops.delete(entry.desc.id)
+        return value
+      },
+      err => {
+        record.unconfirmed = true
+        if (
+          this.tokenStops.get(entry.desc.id) === record &&
+          this.liveTokenProcessPid(entry) === undefined
+        ) {
+          this.tokenStops.delete(entry.desc.id)
+        }
+        throw err
+      },
+    )
+    record.promise = tracked
+    this.tokenStops.set(entry.desc.id, record)
     return tracked
   }
 
@@ -1370,15 +1472,35 @@ export class TunnelRegistry {
     if (orphanError) unconfirmed.push(orphanError)
     // 2. Stop the provider process (if any), bounded so the queue cannot hang.
     const hasPid = typeof entry.desc.pid === "number" && entry.desc.pid > 0
-    const needsStop = entry.desc.status !== "stopped" || hasPid
+    const needsStop =
+      entry.desc.status !== "stopped" || hasPid || entry.orphanPid !== undefined
     if (needsStop) {
       try {
-        await this.withTransitionTimeout(entry.provider.stop(), "provider stop")
+        await this.withTransitionTimeout(
+          entry.provider.stop(),
+          "provider stop",
+          this.transitionTimeoutMs,
+        )
       } catch (err) {
         const pid = hasPid ? ` (pid ${entry.desc.pid})` : ""
         unconfirmed.push(
           `provider stop failed${pid}: ${err instanceof Error ? err.message : String(err)}`,
         )
+      }
+      if (unconfirmed.length === 0) {
+        // A second stop after a timeout, or stop of an adopted pid, must prove
+        // the process is gone: a repeated provider.stop() can resolve as a no-op.
+        const verifyExit =
+          entry.tokenStopUnconfirmed === true || entry.provider.id === "adopted"
+        if (verifyExit) {
+          const live = this.liveTokenProcessPid(entry)
+          if (
+            live !== undefined &&
+            !(await this.waitUntilTokenDead(entry, this.transitionTimeoutMs))
+          ) {
+            unconfirmed.push(`process ${live} is still alive after stop`)
+          }
+        }
       }
     }
     try {
@@ -1388,19 +1510,14 @@ export class TunnelRegistry {
     }
     if (unconfirmed.length > 0) {
       // Keep the pid and its fingerprint, and never claim the stop succeeded.
-      entry.desc.status = "error"
-      entry.desc.lastError = `tunnel stop not confirmed: ${unconfirmed.join("; ")}`
-      if (entry.orphanPid !== undefined) {
-        entry.desc.pid = entry.orphanPid
-        if (entry.orphanIdentity !== undefined) entry.desc.pidIdentity = entry.orphanIdentity
-      }
-      this.schedulePersist()
+      this.markTokenStopUnconfirmed(entry, unconfirmed)
       throw new Error(entry.desc.lastError)
     }
     if (!needsStop) {
       if (persistError) throw new Error(`could not save the tunnel stop on disk: ${persistError.message}`)
       return true
     }
+    entry.tokenStopUnconfirmed = false
     entry.guard = undefined
     entry.orphanPid = undefined
     entry.orphanIdentity = undefined
@@ -1414,6 +1531,136 @@ export class TunnelRegistry {
     // the remembered stop could not be saved.
     if (persistError) throw new Error(`could not save the tunnel stop on disk: ${persistError.message}`)
     return true
+  }
+
+  /** Record an unconfirmed token stop: keep pid/fingerprint everywhere and persist. */
+  private markTokenStopUnconfirmed(entry: TunnelEntry, reasons: string[]): void {
+    const { desc } = entry
+    entry.tokenStopUnconfirmed = true
+    desc.status = "error"
+    desc.lastError = `tunnel stop not confirmed: ${reasons.join("; ")}`
+    if (
+      (desc.pid === null || desc.pid === undefined) &&
+      entry.orphanPid !== undefined &&
+      entry.orphanPid > 0
+    ) {
+      desc.pid = entry.orphanPid
+      if (entry.orphanIdentity !== undefined) desc.pidIdentity = entry.orphanIdentity
+    }
+    this.schedulePersist()
+    try {
+      this.persistStateAtomic()
+    } catch {
+      // best-effort: the pre-transition write already recorded the pid on disk
+    }
+  }
+
+  /** True when a token process with this pid/fingerprint is still alive. */
+  private tokenPidAlive(
+    pid: number | null | undefined,
+    identity: string | undefined,
+    provider: string,
+  ): boolean {
+    if (typeof pid !== "number" || pid <= 0 || !this.isProcessAlive(pid)) return false
+    if (this.isConnectorProcess) return this.isConnectorProcess(pid, provider)
+    if (identity !== undefined) return this.readProcessFingerprint(pid) === identity
+    return true
+  }
+
+  /** A live connector process (current pid or surviving orphan), if any. */
+  private liveTokenProcessPid(entry: TunnelEntry): number | undefined {
+    const { desc } = entry
+    if (
+      entry.orphanPid !== undefined &&
+      this.tokenPidAlive(entry.orphanPid, entry.orphanIdentity, desc.provider)
+    ) {
+      return entry.orphanPid
+    }
+    if (
+      desc.pid !== null &&
+      desc.pid !== undefined &&
+      this.tokenPidAlive(desc.pid, desc.pidIdentity, desc.provider)
+    ) {
+      return desc.pid
+    }
+    if (
+      entry.unidentifiedLivePid !== undefined &&
+      this.isProcessAlive(entry.unidentifiedLivePid)
+    ) {
+      return entry.unidentifiedLivePid
+    }
+    return undefined
+  }
+
+  private async waitUntilTokenDead(entry: TunnelEntry, timeoutMs: number): Promise<boolean> {
+    if (this.liveTokenProcessPid(entry) === undefined) return true
+    const deadline = Date.now() + Math.max(0, timeoutMs)
+    const sleepMs = Math.max(2, Math.min(25, Math.floor(timeoutMs / 4) || 2))
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, sleepMs))
+      if (this.liveTokenProcessPid(entry) === undefined) return true
+    }
+    return this.liveTokenProcessPid(entry) === undefined
+  }
+
+  /**
+   * A cloudflare-token start that timed out may still spawn a connector after
+   * the bound. Stop that late result (bounded) and only clear the descriptor
+   * once its exit is confirmed.
+   */
+  private async stopLateTokenStart(
+    entry: TunnelEntry,
+    provider: RemoteProvider,
+    generation: number,
+    latePid: number | undefined,
+  ): Promise<void> {
+    let confirmed = false
+    try {
+      await this.withTransitionTimeout(
+        provider.stop(),
+        "late provider stop",
+        this.transitionTimeoutMs,
+      )
+      confirmed = true
+    } catch {
+      confirmed = false
+    }
+    if (!this.ownsAttempt(entry, generation)) return
+    const pid = latePid !== undefined && latePid > 0 ? latePid : entry.desc.pid ?? undefined
+    if (confirmed) {
+      this.schedulePersist()
+      const live = this.liveTokenProcessPid(entry)
+      if (live === undefined) {
+        if (pid !== undefined && entry.desc.pid === pid) {
+          entry.desc.pid = null
+          delete entry.desc.pidIdentity
+        }
+        this.flushPersistNow()
+      } else {
+        this.markTokenStopUnconfirmed(entry, [
+          `late connector process ${live} is still alive after stop`,
+        ])
+      }
+      return
+    }
+    if (
+      pid !== undefined &&
+      pid > 0 &&
+      (entry.desc.pid === null || entry.desc.pid === undefined)
+    ) {
+      entry.desc.pid = pid
+    }
+    this.markTokenStopUnconfirmed(entry, [
+      `late provider stop failed${pid !== undefined ? ` (pid ${pid})` : ""}`,
+    ])
+  }
+
+  private flushPersistNow(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer)
+      this.persistTimer = null
+    }
+    this.persistNow()
   }
 
   /**
@@ -1465,15 +1712,21 @@ export class TunnelRegistry {
     return !this.isProcessAlive(pid)
   }
 
-  /** Reject after transitionTimeoutMs when a provider call never settles. */
-  private withTransitionTimeout<T>(promise: Promise<T>, what: string): Promise<T> {
-    const ms = this.transitionTimeoutMs
+  /** Reject after `timeoutMs` (default: the stop bound) when a provider call never settles. */
+  private withTransitionTimeout<T>(
+    promise: Promise<T>,
+    what: string,
+    timeoutMs = this.transitionTimeoutMs,
+    onTimeout?: () => void,
+  ): Promise<T> {
+    const ms = timeoutMs
     if (!Number.isFinite(ms) || ms <= 0) return promise
     return new Promise<T>((resolve, reject) => {
       let settled = false
       const timer = setTimeout(() => {
         if (settled) return
         settled = true
+        onTimeout?.()
         reject(new Error(`${what} timed out after ${ms}ms`))
       }, ms)
       promise.then(
@@ -1695,11 +1948,24 @@ export class TunnelRegistry {
     const hasPid = typeof e.desc.pid === "number" && e.desc.pid > 0
     if (running || hasPid) {
       try {
-        await this.withTransitionTimeout(e.provider.stop(), "provider stop")
+        await this.withTransitionTimeout(
+          e.provider.stop(),
+          "provider stop",
+          this.transitionTimeoutMs,
+        )
       } catch (err) {
         errors.push(
           `provider stop failed${hasPid ? ` (pid ${e.desc.pid})` : ""}: ${err instanceof Error ? err.message : String(err)}`,
         )
+      }
+      if (errors.length === 0 && (e.tokenStopUnconfirmed === true || e.provider.id === "adopted")) {
+        const live = this.liveTokenProcessPid(e)
+        if (
+          live !== undefined &&
+          !(await this.waitUntilTokenDead(e, this.transitionTimeoutMs))
+        ) {
+          errors.push(`process ${live} is still alive after stop`)
+        }
       }
     }
     try {
@@ -1708,16 +1974,11 @@ export class TunnelRegistry {
       // swallow
     }
     if (errors.length > 0) {
-      e.desc.status = "error"
-      e.desc.lastError = `tunnel stop not confirmed: ${errors.join("; ")}`
-      if (e.orphanPid !== undefined) {
-        e.desc.pid = e.orphanPid
-        if (e.orphanIdentity !== undefined) e.desc.pidIdentity = e.orphanIdentity
-      }
-      this.schedulePersist()
+      this.markTokenStopUnconfirmed(e, errors)
       return
     }
     if (running || hasPid) {
+      e.tokenStopUnconfirmed = false
       e.guard = undefined
       e.orphanPid = undefined
       e.orphanIdentity = undefined
@@ -1931,6 +2192,18 @@ export class TunnelRegistry {
     // leak risk in the meantime.
     const all = Array.from(this.tunnels.values()).map(e => {
       const { url: _url, retryAt: _retryAt, retryAttempt: _retryAttempt, ...rest } = e.desc
+      // A reloaded cloudflare-token orphan is ghosted to pid: null in memory,
+      // but its pid/fingerprint must stay on disk until its exit is confirmed.
+      if (
+        this.isTokenProvider(e.desc.provider) &&
+        e.orphanPid !== undefined &&
+        e.orphanPid > 0 &&
+        !(typeof rest.pid === "number" && rest.pid > 0)
+      ) {
+        rest.pid = e.orphanPid
+        if (e.orphanIdentity !== undefined) rest.pidIdentity = e.orphanIdentity
+        else delete rest.pidIdentity
+      }
       return rest
     })
     // Newest first, capped to HISTORY_CAP. A keyed tunnel is live state its
