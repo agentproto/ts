@@ -23,4 +23,10 @@ describe("launch-approval source parsing stays strict", () => {
     expect(ok?.command).toBe("npx")
     expect(ok?.args).toEqual(["-y", "x"])
   })
+
+  it("skips disabled servers", () => {
+    expect(parseMcpServerEntry({ source: "cursor", scope: "global", name: "x", raw: { command: "npx", disabled: true } })).toBeNull()
+    expect(parseMcpServerEntry({ source: "cursor", scope: "global", name: "y", raw: { command: "npx", enabled: false } })).toBeNull()
+    expect(parseMcpServerEntry({ source: "cursor", scope: "global", name: "z", raw: { command: "npx", enabled: true } })?.command).toBe("npx")
+  })
 })

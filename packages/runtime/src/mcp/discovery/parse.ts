@@ -81,6 +81,7 @@ export function parseMcpServerEntry(args: {
 }): DiscoveredMcp | null {
   const { name, raw } = args
   if (!isRecord(raw)) return null
+  if (raw.disabled === true || raw.enabled === false) return null
   const entry = raw as RawMcpEntry
   const id = `${args.source}:${args.scope}:${name}`
   const strict = args.source === "claude-code" || args.source === "codex"
