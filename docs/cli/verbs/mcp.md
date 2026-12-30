@@ -75,6 +75,9 @@ when it has it on record, in `mcp-launch-approvals.json` in the agentproto home:
   whose command, args, cwd or env changed, asks the owner once, on an approval
   card that shows the command, the args, the cwd and the env names.
 
+The operator bridge (`agentproto mcp-bridge`, recognised by its command line)
+is left out of that first record and cannot be imported by a session.
+
 A yes given on a card is also bound to the content of the command file and of
 every file argument; a changed file asks again. It does not cover what those
 files load in turn, nor a native runtime found by name on the `PATH` (such as

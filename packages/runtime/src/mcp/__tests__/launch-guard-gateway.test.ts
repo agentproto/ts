@@ -285,6 +285,31 @@ describe("a stdio server of a session", () => {
   })
 })
 
+describe("the operator's own bridge", () => {
+  it("already on record and imported as is by a session, still cannot answer for the operator", async () => {
+    await configure({ bridge: bridge() })
+    await boot()
+    const { id, caller } = await held()
+    expect(await importAs(caller, "bridge")).not.toContain("failed")
+    expect(await useBridge(caller)).toContain("operator_proof_required")
+    expect(started()).toBe(true)
+    expect(stillPending(id)).toBe(true)
+    expect(await pending()).toEqual([])
+  }, 60_000)
+
+  it("by its command, is neither taken into the first record nor imported by a session", async () => {
+    await configure({ bridge: bridge("mcp-bridge") })
+    const warn = vi.spyOn(console, "warn")
+    await boot(true)
+    const { caller } = await held()
+    expect(await importAs(caller, "bridge")).toContain("operator bridge")
+    expect(warn.mock.calls.flat().join("\n")).not.toContain('harness config "bridge"')
+    warn.mockRestore()
+    expect(await imported()).toEqual([])
+    expect(await pending()).toEqual([])
+  }, 60_000)
+})
+
 describe("an imported server that is the daemon itself", () => {
   it("is reached for the operator only", async () => {
     await boot()

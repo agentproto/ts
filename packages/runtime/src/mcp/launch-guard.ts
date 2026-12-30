@@ -142,6 +142,14 @@ async function storedConnection(entry: ImportedMcpEntry): Promise<McpConnectionC
   return (await resolveImportConnection({ ...entry, resolve: "snapshot" }, getMcpCredentialDeps())).config
 }
 
+/**
+ * Is this the operator's own bridge (`agentproto mcp-bridge`)? Read off the
+ * command line, so a wrapper that hides the word is not recognised: the marker
+ * in the child's environment is what stops it from signing.
+ */
+const isOperatorBridge = (c: McpConnectionConfig): boolean =>
+  /(^|[\s'"])mcp-bridge($|[\s'";])/.test([c.command, ...(c.args ?? [])].join(" "))
+
 /** The stdio launches in place today: the imports, then the owner's own harness configs. */
 async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig }>> {
   const imports = (await loadImportedMcps()).imports.filter(e => e.snapshot.type === "stdio")
@@ -154,7 +162,9 @@ async function launchesInPlace(): Promise<Array<{ label: string; config: McpConn
     for (const entry of entries) {
       try {
         // The stored copy, and what a live entry reads today: both are in place.
-        out.push({ label: `${kind} "${entry.alias}"`, config: await storedConnection(entry) })
+        const stored = await storedConnection(entry)
+        if (kind === "harness config" && isOperatorBridge(stored)) continue
+        out.push({ label: `${kind} "${entry.alias}"`, config: stored })
         if (kind === "import") out.push({ label: `${kind} "${entry.alias}"`, config: (await resolveImportConnection(entry, getMcpCredentialDeps())).config })
       } catch {
         // An entry that cannot be read now is asked about when it starts.
@@ -280,6 +290,7 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       const config = await storedConnection(entry)
       const label = `import "${entry.alias}"`
       if (callerIsOwnerSide()) return recordAsWritten(config, label)
+      if (isOperatorBridge(config)) throw new Error(`${label}: only the operator's own tools or a paired device import the operator bridge.`)
       if (!(await onRecord(config))) await ask(config, label)
     },
 
