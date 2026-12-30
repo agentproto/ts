@@ -1,26 +1,34 @@
 /**
- * A session without the harness's built-in tools (`toolRestrictions.native`):
- * the one place that decides whether a start may go ahead. Every
- * `startSession` spreads `nativeToolsStart`, so a harness that cannot do it is
- * refused on a launch, a restart, a resume and a continuation alike, and never
- * started with its tools on.
+ * A session with its harness's built-in tools limited (`toolRestrictions.native`):
+ * `none` (no built-in tool) or `web-search` (only web search). The one place
+ * that decides whether a start may go ahead. Every `startSession` spreads
+ * `nativeToolsStart`, so a harness that cannot do it is refused on a launch, a
+ * restart, a resume and a continuation alike, and never started with more tools.
  */
 import { NATIVE_TOOLS_UNENFORCEABLE, NativeToolsUnenforceableError } from "@agentproto/harness"
 import type { AgentAdapterResolver } from "../../http/http-adapter-types.js"
 import type { SessionToolRestrictions } from "../session-restrictions/types.js"
+import type { NativeToolsMode } from "./declared.js"
 
-type Harness = Pick<NonNullable<Awaited<ReturnType<AgentAdapterResolver>>>, "nativeToolsOff">
+type Harness = Pick<NonNullable<Awaited<ReturnType<AgentAdapterResolver>>>, "nativeToolsOff" | "nativeToolsWebSearch">
 type Restricted = Pick<SessionToolRestrictions, "native"> | undefined
 
-const unenforceable = (slug: string): string =>
-  `This agent runs without built-in tools, and ${slug} cannot be started that way (or not in the version installed here). ` +
+const supports = (harness: Harness | null | undefined, mode: NativeToolsMode): boolean =>
+  harness?.nativeToolsOff === true && (mode === "none" || harness.nativeToolsWebSearch === true)
+
+const phrase = (mode: NativeToolsMode): string =>
+  mode === "web-search" ? "keeps web search as its only built-in tool" : "runs without built-in tools"
+
+const unenforceable = (slug: string, mode: NativeToolsMode): string =>
+  `This agent ${phrase(mode)}, and ${slug} cannot be started that way (or not in the version installed here). ` +
   "Update agentproto, or run this agent with another coding agent, for example claude-code."
 
 /** The start option for `harness`. Throws when the session needs it and the harness cannot. */
-export function nativeToolsStart(slug: string, harness: Harness, restrictions: Restricted): { nativeTools?: "none" } {
-  if (restrictions?.native !== "none") return {}
-  if (harness.nativeToolsOff !== true) throw new NativeToolsUnenforceableError(unenforceable(slug))
-  return { nativeTools: "none" }
+export function nativeToolsStart(slug: string, harness: Harness, restrictions: Restricted): { nativeTools?: NativeToolsMode } {
+  const mode = restrictions?.native
+  if (mode === undefined) return {}
+  if (!supports(harness, mode)) throw new NativeToolsUnenforceableError(unenforceable(slug, mode))
+  return { nativeTools: mode }
 }
 
 export interface NativeToolsRefusal {
@@ -36,27 +44,43 @@ export function nativeToolsRefusal(input: {
   restrictions: Restricted
   elsewhere?: boolean
 }): NativeToolsRefusal | undefined {
-  if (input.restrictions?.native !== "none") return undefined
+  const mode = input.restrictions?.native
+  if (mode === undefined) return undefined
   const refuse = (message: string): NativeToolsRefusal => ({ ok: false, code: NATIVE_TOOLS_UNENFORCEABLE, message })
   if (input.elsewhere) {
-    return refuse("This agent runs without built-in tools, which only works on this machine for now, not in a sandbox or a cloud agent. Start it without one.")
+    return refuse(
+      `This agent ${phrase(mode)}, which only works on this machine for now, not in a sandbox or a cloud agent. Start it without one.`,
+    )
   }
   // No such harness: the launch refuses that itself, with its own message.
-  if (!input.harness || input.harness.nativeToolsOff === true) return undefined
-  return refuse(unenforceable(input.slug))
+  if (!input.harness || supports(input.harness, mode)) return undefined
+  return refuse(unenforceable(input.slug, mode))
+}
+
+const strictestNative = (from: ReadonlyArray<{ toolRestrictions?: SessionToolRestrictions } | undefined>): NativeToolsMode | undefined => {
+  let inherited: NativeToolsMode | undefined
+  for (const row of from) {
+    const native = row?.toolRestrictions?.native
+    if (native === "none") return "none"
+    if (native === "web-search") inherited = "web-search"
+  }
+  return inherited
 }
 
 /**
- * What a launch records. `"none"` when it asks for it, or when a session that
- * has none starts another one or is resumed under a new id: it cannot get
- * them back that way. `"harness"`: the launch decided to leave them.
+ * What a launch records. A mode is carried from the request and the sessions
+ * above it, never softened by a stricter parent: a child of `none` stays
+ * `none`. `"harness"` leaves the tools to the launching path (absent).
  */
 export function nativeToolsForLaunch(
-  asked: "none" | "harness" | undefined,
+  asked: NativeToolsMode | "harness" | undefined,
   from: ReadonlyArray<{ toolRestrictions?: SessionToolRestrictions } | undefined>,
-): "none" | undefined {
-  if (asked !== undefined) return asked === "none" ? "none" : undefined
-  return from.some(row => row?.toolRestrictions?.native === "none") ? "none" : undefined
+): NativeToolsMode | undefined {
+  const inherited = strictestNative(from)
+  if (asked === "harness") return undefined
+  if (asked === undefined) return inherited
+  if (asked === "none") return "none"
+  return inherited === "none" ? "none" : "web-search"
 }
 
 /** The refusal itself, from here or from the harness's own start. */

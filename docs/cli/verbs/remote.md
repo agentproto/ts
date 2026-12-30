@@ -31,7 +31,7 @@ the same reason.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--qr` | `false` | No-service-worker fallback for phones: ask for the opt-in tunnel `phoneUrl` (`phoneLink: true`) and render it as an in-terminal QR code. Pairing is the recommended phone path; this link is readable by Cloudflare. |
+| `--qr` | `false` | Request the opt-in tunnel phone link and render its QR code when available. If the host app link policy refuses the link, print the policy message. |
 | `--provider <slug>` | `quick` | Tunnel backend. `quick` = Cloudflare Quick Tunnel — no API key, ephemeral `*.trycloudflare.com` URL. |
 | `--target-port <n>` | this gateway's own port | Tunnel a *different* local service instead (e.g. a dev server). In this mode the daemon does **not** gate the traffic — no bearer token is issued, and `phoneUrl` is omitted — the upstream service must handle its own auth. |
 | `--target-host <host>` | `127.0.0.1` | Host the tunnel forwards to. |
@@ -88,7 +88,7 @@ Phones pair through rendezvous by default: `agentproto pair offer --qr`
 and does not expose the gateway to Cloudflare.
 
 `phoneUrl` is the fallback for a browser that cannot run the pair page's
-service worker. It is only emitted when the caller opts in
+service worker. With the host app link policy disabled, it is emitted when the caller opts in
 (`phoneLink: true`, or `agentproto remote enable --qr`) and the
 `@agentproto/session-chat` app is installed with a UI. It points at
 `<tunnelUrl>/apps/@agentproto/session-chat/ui#token=<t>`, giving the phone the

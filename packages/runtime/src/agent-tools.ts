@@ -927,7 +927,7 @@ export function registerAgentTools(
         }
         const gate = checkSuccessorDeclaration({
           callerSessionId: effectiveCaller(),
-          from,
+          from, registry,
         })
         if (!gate.ok) {
           return {

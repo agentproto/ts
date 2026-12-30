@@ -105,15 +105,16 @@ export function registerTranscriptsTools(ctx: SessionToolsContext): void {
       ...(input.since !== undefined ? { seqSince: input.since } : {}),
     })
     if (argsError) return fail(argsError)
-    const rows = await conversationRows(registry, input.label !== undefined ? sinceMs : undefined)
     let sources
     let sessionId: string | undefined
     if (input.label !== undefined) {
+      const rows = await conversationRows(registry, { label: input.label, ...(sinceMs !== undefined ? { sinceMs } : {}) })
       sources = sourcesForLabel(rows, input.label, registry.transcriptBaseDir)
     } else {
       const target = resolveTranscriptTarget(input)
       if (!target.desc) return fail(target.error ?? "no session given, pass `label` or `sessionId`")
       sessionId = target.desc.id
+      const rows = await conversationRows(registry, { sessionId })
       sources = sourcesForSession(rows, target.desc.id, registry.transcriptBaseDir)
     }
     // A scoped caller (one mounted on `/mcp/orchestrator`) only sees its own

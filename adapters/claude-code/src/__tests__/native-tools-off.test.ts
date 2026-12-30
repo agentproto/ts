@@ -11,6 +11,8 @@ describe("claude-code without built-in tools", () => {
     const at = pin.lastIndexOf("@")
     expect(provenOn[pin.slice(0, at)]).toBe(pin.slice(at + 1))
     expect(claudeCode.install).toContainEqual({ method: "npm", package: pin, global: true })
+    expect(claudeCode.capabilities!.nativeToolsOff!.webSearch).toBe(true)
     expect(nativeToolsOffProblem(claudeCode)).toBeUndefined()
+    expect(nativeToolsOffProblem(claudeCode, undefined, "web-search")).toBeUndefined()
   })
 })

@@ -142,6 +142,37 @@ describe("readablePreview: a free-form preview read as text, never JSON", () => 
   it("empty and nullish previews say nothing", () => {
     for (const empty of [undefined, null, "", {}, []]) expect(readablePreview(empty).blocks).toEqual([])
   })
+
+  it("can keep list labels, nulls and empty values for a decision surface", () => {
+    const preview = { items: [{ product: "Notebook", note: null, sizes: [] }], extra: { presentation: "sheet" } }
+    const losses: number[] = []
+    const { blocks } = readablePreview(preview, () => { losses.push(1) })
+    expect(blocks).toEqual([
+      { title: "items:", fields: [] },
+      { title: "product: Notebook", fields: [
+        { label: "note", value: "null", multiline: false },
+        { label: "sizes", value: "(empty list)", multiline: false },
+      ] },
+      { title: "extra:", fields: [{ label: "presentation", value: "sheet", multiline: false }] },
+    ])
+    expect(losses).toEqual([])
+    expect(readablePreview(preview).blocks[0]!.title).toBe("Notebook")
+  })
+
+  it("writes invisible characters visibly in complete previews", () => {
+    const text = "a\u034f\u2800\ufe0fb\u200d\t👩‍💻 ❤️ 1️⃣"
+    expect(readableValue(text, () => {}).text).toBe("a\\u034f\\u2800\\ufe0fb\\u200d\t👩‍💻 ❤️ 1️⃣")
+    expect(readableValue("\t", () => {}).text).toBe("\t")
+    expect(readableValue(text).text).toBe(text)
+  })
+
+  it("keeps literal line break sequences in complete previews", () => {
+    const path = "C:\\new\\notes"
+    const items = [{ path }]
+    expect(readablePreview(items, () => {}).blocks).toEqual([{ title: `path: ${path}`, fields: [] }])
+    expect(readableValue(path, () => {})).toEqual({ text: path, multiline: false })
+    expect(readableValue(path)).toEqual({ text: "C:\new\notes", multiline: true })
+  })
 })
 
 describe("preview convention predicates", () => {

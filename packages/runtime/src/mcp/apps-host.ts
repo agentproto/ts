@@ -26,6 +26,8 @@ import type { McpClientPool, PooledMcpClient } from "./client-pool.js"
 import { asAppCall } from "../operator-proof/app-call.js"
 import type { McpServerConfigSource, ResolvedMcpServer } from "./app-resolve.js"
 import { authRequiredHint, type AuthRequiredHint } from "./auth-required.js"
+import { callerSessionIdFromMcpPath, targetsDaemonGateway, targetsDaemonImportedPassthrough } from "../spawn/session-spawn/mcp-mounts.js"
+import { phoneResolveRefusal, type McpProxyRegistry, type ProxyCallContext } from "./proxy.js"
 
 export type McpAppServerStatus =
   | "ok"
@@ -43,6 +45,8 @@ export interface McpAppUiIndex {
   /** Tools whose `_meta.ui.visibility` excludes `"app"` — refused to app UIs. */
   notAppVisibleTools: string[]
   error?: string
+  /** The calling session may not use the named session: not a server that is missing. */
+  refused?: true
   source?: McpServerConfigSource
   /** With `status: "auth_required"` on an imported server: who to ask and how. */
   authRequired?: AuthRequiredHint
@@ -68,6 +72,7 @@ export interface McpAppUi {
 export interface McpAppUiReadError {
   error: string
   status: McpAppServerStatus
+  refused?: true
   authRequired?: AuthRequiredHint
 }
 
@@ -84,6 +89,10 @@ export interface McpAppToolCallRecord {
 
 export interface McpAppsHostDeps {
   pool: McpClientPool
+  /** The proxy registry's decision and tool list for a server that is an import. */
+  imports: Pick<McpProxyRegistry, "authorizeImport" | "importFilter" | "governingImports" | "importState">
+  /** This daemon's own `/mcp`: a server that is this one is only reached under the caller's own identity. */
+  daemonMcpUrl?: string
   /** Resolve `alias` for a session. `undefined` = unknown session. */
   resolve(sessionId: string, alias: string): Promise<ResolvedMcpServer | null | undefined>
   /** Append the call record to the session's event log. */
@@ -171,9 +180,48 @@ export class McpAppsHostService {
     tool: string
     args?: Record<string, unknown>
     originToolCallId: string
+    /** Who makes the call. `sessionId` only names whose servers are meant. */
+    context?: ProxyCallContext
+    /** The session a call from a phone was linked to, when it was. */
+    linkedSessionId?: string
+    /** The session the request's token names, when it is not `context`'s. */
+    credentialSessionId?: string
   }): Promise<CallToolResult> {
-    const { sessionId, server, tool, originToolCallId } = input
-    const { index, client } = await this.connect(sessionId, server)
+    const { sessionId, server, tool, originToolCallId, context } = input
+    const refused = (reason: string): CallToolResult => errorResult(`mcp_app_tool_call "${server}".${tool}: ${reason}`)
+    // A phone has no session of its own, so `sessionId` cannot be its to choose.
+    if (context?.ownerOpening !== undefined && input.linkedSessionId !== sessionId) {
+      return refused("a call from a phone may only use the servers of the session it was linked to")
+    }
+    // Everything is decided before anything is connected or sent.
+    const target = await this.resolve(sessionId, server)
+    let headers: Record<string, string> | undefined
+    let governed: Array<{ id: string; shape: string }> = []
+    let decidedOn: Array<string | undefined> = []
+    const statesOf = (imports: typeof governed): Promise<Array<string | undefined>> =>
+      Promise.all(imports.map(g => this.deps.imports.importState(g.id, tool).catch(() => undefined)))
+    if (target.resolved) {
+      const { source, config, importId } = target.resolved
+      const callers = [context?.callerSessionId, input.credentialSessionId].filter(id => id !== undefined)
+      const mount = daemonMountOf(config, this.deps.daemonMcpUrl)
+      if (mount && callers.some(caller => mount.identity !== caller)) {
+        return refused("this server is this daemon under another identity than the calling session's; nothing was sent.")
+      }
+      governed = await this.importsFor(server, target.resolved)
+      // The lists first, so no approval is asked for a call another import's list refuses.
+      const listed = await Promise.all(governed.map(async g => (await this.deps.imports.importFilter(g.id))(tool)))
+      const refusing = governed.filter((_g, i) => !listed[i])
+      decidedOn = await statesOf(governed)
+      for (const { id, shape } of refusing.length > 0 ? refusing : governed) {
+        const verdict = await this.deps.imports
+          .authorizeImport(id, tool, input.args ?? {}, context, shape)
+          .catch((err: unknown) => ({ allow: false as const, reason: errorMessage(err) }))
+        if (!verdict.allow) return refused(verdict.reason)
+        if (source === "imported" && id === importId) headers = verdict.headers
+      }
+    }
+    // The same resolution as the one just decided on, never a second one.
+    const { index, client } = await this.connect(sessionId, server, target)
     if (index.status !== "ok" || !client) {
       return errorResult(
         `mcp_app_tool_call: server "${server}" is ${index.status}` +
@@ -194,10 +242,27 @@ export class McpAppsHostService {
           : `mcp_app_tool_call: tool "${tool}" does not exist on server "${server}"`
       )
     }
+    if (governed.length > 0 && context?.ownerOpening !== undefined) {
+      const hint = (await client.listTools()).find(t => t.name === tool)?._meta?.["x-client-resolve"]
+      const phoneRefusal = phoneResolveRefusal(tool, hint, context)
+      if (phoneRefusal) return refused(phoneRefusal)
+    }
+    // Each import was read again after its own yes only: read them all once more, connected, before sending.
+    if (target.resolved && governed.length > 0) {
+      const present = await this.importsFor(server, target.resolved).catch(() => undefined)
+      const states = await statesOf(governed)
+      if (
+        !present ||
+        present.some(p => !governed.some(g => g.id === p.id)) ||
+        states.some((state, i) => state === undefined || state !== decidedOn[i])
+      ) {
+        return refused("an import of this server changed while the call was being decided; nothing was sent.")
+      }
+    }
     const startedAt = this.now()
     let result: CallToolResult
     try {
-      result = await asAppCall(() => client.callTool(tool, input.args ?? {}))
+      result = await asAppCall(() => client.callTool(tool, input.args ?? {}, headers))
     } catch (err) {
       result = errorResult(`mcp_app_tool_call "${server}".${tool}: ${errorMessage(err)}`)
     }
@@ -211,40 +276,19 @@ export class McpAppsHostService {
     return result
   }
 
-  /** Resolve + connect, with the per-(session, alias) caches. A non-ok
-   *  outcome is remembered for `ttl`; a resolution for `ttl` too (so the
-   *  config files aren't re-read per call), while an ok index is always
-   *  the pooled client's own cache. */
-  private async connect(
+  /** Resolve a server without connecting to it, with the per-(session,
+   *  alias) caches: a failure and a resolution are both remembered for `ttl`
+   *  (so the config files aren't re-read per call). An import's resolution is
+   *  not: it must be the entry each call is decided against. */
+  private async resolve(
     sessionId: string,
     server: string
-  ): Promise<{ index: McpAppUiIndex; client?: PooledMcpClient }> {
+  ): Promise<{ resolved: ResolvedMcpServer; failed?: undefined } | { resolved?: undefined; failed: McpAppUiIndex }> {
     const key = `${sessionId}\u0000${server}`
     const now = this.now()
     const neg = this.negative.get(key)
-    if (neg && now - neg.at < this.ttl) return { index: neg.value }
+    if (neg && now - neg.at < this.ttl) return { failed: neg.value }
     this.negative.delete(key)
-
-    const fail = (
-      status: Exclude<McpAppServerStatus, "ok">,
-      error: string,
-      source?: McpServerConfigSource
-    ): { index: McpAppUiIndex } => {
-      const index: McpAppUiIndex = {
-        server,
-        status,
-        tools: [],
-        appOnlyTools: [],
-        allToolNames: [],
-        notAppVisibleTools: [],
-        error,
-        ...(source ? { source } : {}),
-        ...(status === "auth_required" && source === "imported" ? { authRequired: authRequiredHint(server) } : {}),
-      }
-      this.negative.set(key, { at: now, value: index })
-      this.resolved.delete(key)
-      return { index }
-    }
 
     let resolved: ResolvedMcpServer | null | undefined
     const cached = this.resolved.get(key)
@@ -254,33 +298,83 @@ export class McpAppsHostService {
       try {
         resolved = await this.deps.resolve(sessionId, server)
       } catch (err) {
-        return fail("unresolved", `resolving "${server}" failed: ${errorMessage(err)}`)
+        return { failed: this.fail(key, server, "unresolved", `resolving "${server}" failed: ${errorMessage(err)}`) }
       }
-      if (resolved) this.resolved.set(key, { at: now, value: resolved })
+      if (resolved && resolved.source !== "imported") this.resolved.set(key, { at: now, value: resolved })
     }
-    if (resolved === undefined) return fail("unresolved", `unknown session "${sessionId}"`)
+    if (resolved === undefined) return { failed: this.fail(key, server, "unresolved", `unknown session "${sessionId}"`) }
     if (resolved === null) {
-      return fail("unresolved", `no MCP server named "${server}" in this session's scope`)
+      return { failed: this.fail(key, server, "unresolved", `no MCP server named "${server}" in this session's scope`) }
     }
+    return { resolved }
+  }
 
+  /** The imports that decide a resolved server: its own, and every other one that is the same server. A mount
+   *  of this daemon by its address (gateway or imported passthrough) is decided by the daemon itself. */
+  private async importsFor(server: string, resolved: ResolvedMcpServer): Promise<Array<{ id: string; shape: string }>> {
+    const { source, config } = resolved
+    // Only an address says a mount is this daemon's: whatever a command's arguments say, it stays governed.
+    if (source !== "imported" && config.type !== "stdio" && daemonMountOf(config, this.deps.daemonMcpUrl)) return []
+    const found = await this.deps.imports.governingImports(server, resolved.config)
+    const own = resolved.importId
+    if (own === undefined) return found
+    // Its own import is held to the entry this connection was built from.
+    return [{ id: own, shape: resolved.importShape ?? "" }, ...found.filter(g => g.id !== own)]
+  }
+
+  private fail(
+    key: string,
+    server: string,
+    status: Exclude<McpAppServerStatus, "ok">,
+    error: string,
+    source?: McpServerConfigSource
+  ): McpAppUiIndex {
+    const index: McpAppUiIndex = {
+      server,
+      status,
+      tools: [],
+      appOnlyTools: [],
+      allToolNames: [],
+      notAppVisibleTools: [],
+      error,
+      ...(source ? { source } : {}),
+      ...(status === "auth_required" && source === "imported" ? { authRequired: authRequiredHint(server) } : {}),
+    }
+    this.negative.set(key, { at: this.now(), value: index })
+    this.resolved.delete(key)
+    return index
+  }
+
+  /** Resolve + connect. An ok index is always the pooled client's own cache,
+   *  narrowed for an import to what its `allowTools` lets through now. */
+  private async connect(
+    sessionId: string,
+    server: string,
+    target?: Awaited<ReturnType<McpAppsHostService["resolve"]>>
+  ): Promise<{ index: McpAppUiIndex; client?: PooledMcpClient }> {
+    const { resolved, failed } = target ?? (await this.resolve(sessionId, server))
+    if (!resolved) return { index: failed }
     const client = this.deps.pool.get(resolved.config, `server "${server}"`)
     try {
       const ui = await client.uiIndex()
+      const ids = await this.importsFor(server, resolved)
+      const filters = await Promise.all(ids.map(g => this.deps.imports.importFilter(g.id)))
+      const shown = (name: string): boolean => filters.every(filter => filter(name))
       return {
         index: {
           server,
           status: "ok",
-          tools: ui.tools.map(t => ({ ...t })),
-          appOnlyTools: [...ui.appOnlyTools],
-          allToolNames: [...ui.allToolNames],
-          notAppVisibleTools: [...ui.notAppVisibleTools],
+          tools: ui.tools.filter(t => shown(t.name)).map(t => ({ ...t })),
+          appOnlyTools: [...ui.appOnlyTools].filter(shown),
+          allToolNames: [...ui.allToolNames].filter(shown),
+          notAppVisibleTools: [...ui.notAppVisibleTools].filter(shown),
           source: resolved.source,
         },
         client,
       }
     } catch (err) {
       const { status, error } = classifyMcpError(err)
-      return fail(status, error, resolved.source)
+      return { index: this.fail(`${sessionId}\u0000${server}`, server, status, error, resolved.source) }
     }
   }
 
@@ -299,6 +393,21 @@ export class McpAppsHostService {
       name === `mcp.${server}.${tool}`
     )
   }
+}
+
+/** Whether `config` is this daemon, by its `/mcp` URL or through its stdio bridge, and the session identity it carries. */
+function daemonMountOf(
+  config: ResolvedMcpServer["config"],
+  daemonMcpUrl: string | undefined
+): { kind: "gateway" | "imported"; identity?: string } | undefined {
+  if (config.type === "stdio") return config.args?.includes("mcp-bridge") ? { kind: "gateway" } : undefined
+  const url = config.url
+  if (url === undefined || daemonMcpUrl === undefined) return undefined
+  const kind = targetsDaemonGateway(url, daemonMcpUrl) ? "gateway" : targetsDaemonImportedPassthrough(url, daemonMcpUrl) ? "imported" : undefined
+  if (!kind) return undefined
+  // The claim the daemon itself reads first: the query, else the path form.
+  const identity = new URL(url).searchParams.get("callerSessionId") || callerSessionIdFromMcpPath(url)
+  return { kind, ...(identity !== undefined ? { identity } : {}) }
 }
 
 /** Map a connect / list / read failure onto the contract's statuses. */

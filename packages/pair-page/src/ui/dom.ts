@@ -4,8 +4,9 @@
  * Every view is rebuilt and swapped in whole; the pages are small.
  */
 
+import { currentDeviceKind } from "../lib/device"
 import type { Lang } from "../lib/lang"
-import { statusText } from "../lib/status-text"
+import { pairingSteps, type OtherWaysLink } from "../lib/status-text"
 
 export type Child = Node | string | null | undefined | false
 
@@ -44,7 +45,7 @@ export function setPreviewBanner(text: string | null): void {
   previewBanner = text
 }
 
-export function shell(opts: { eyebrow: string; title: string; tone?: Tone }, ...children: Child[]): HTMLElement {
+export function shell(opts: { eyebrow?: string | null; title: string; tone?: Tone }, ...children: Child[]): HTMLElement {
   return h(
     "div",
     { class: "page" },
@@ -52,7 +53,9 @@ export function shell(opts: { eyebrow: string; title: string; tone?: Tone }, ...
     h(
       "section",
       { class: "card" },
-      h("div", { class: "eyebrow" }, h("span", { class: `dot dot-${opts.tone ?? "neutral"}` }), opts.eyebrow),
+      opts.eyebrow
+        ? h("div", { class: "eyebrow" }, h("span", { class: `dot dot-${opts.tone ?? "neutral"}` }), opts.eyebrow)
+        : null,
       h("h1", {}, opts.title),
       h("div", { class: "body" }, ...children),
     ),
@@ -98,10 +101,15 @@ export function command(text: string): HTMLElement {
   return h("code", { class: "command" }, h("span", { class: "prompt" }, "$ "), text)
 }
 
-/** Where to get a QR: shown whenever there is nothing (usable) to open. */
+/** A real ordered list, for the numbered pairing steps. */
+export function orderedSteps(steps: readonly string[]): HTMLElement {
+  return h("ol", { class: "steps" }, ...steps.map(step => h("li", {}, step)))
+}
+
+/** Where to pair: the simple numbered steps, shown on the /pair page
+ *  whenever there is nothing (usable) to open. */
 export function howToPair(lang: Lang = "en"): HTMLElement[] {
-  const text = statusText(lang).howToPair
-  return [p(text.lead), command("agentproto pair offer --qr"), p(text.scan)]
+  return [orderedSteps(pairingSteps(lang, currentDeviceKind()))]
 }
 
 export function errorText(message: string): HTMLElement {
@@ -113,5 +121,13 @@ export function externalLink(label: string, href: string): HTMLElement {
   const a = h("a", { class: "btn btn-primary", href }, label)
   a.setAttribute("target", "_blank")
   a.setAttribute("rel", "noopener noreferrer")
+  return a
+}
+
+/** A small quiet link under the main button (e.g. the public pairing docs). */
+export function quietLink(link: OtherWaysLink): HTMLElement {
+  const a = h("a", { class: "quiet-link", href: link.href }, link.label)
+  a.setAttribute("target", link.target)
+  a.setAttribute("rel", link.rel)
   return a
 }

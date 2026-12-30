@@ -148,7 +148,8 @@ daemon's token-gated HTTP route.
 
 ## `approvals secure-webhook [slug]`
 
-Takes over, with your proof, the `telegram` inbound entry of a bot that answers
+Existing approval webhooks carried over during the upgrade keep working. This
+optional command secures, with your proof, the `telegram` inbound entry of a bot that answers
 approvals. In one go it creates a new secret, reads the webhook address the bot
 has at Telegram, sets it again with that secret and rewrites the entry. It asks
 you to type the address's host name: it must be your own. It needs a real

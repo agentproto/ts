@@ -47,6 +47,7 @@ import {
   setConfigKey,
 } from "../config/config.js"
 import { loadConfigStrictWithRaw } from "../config/config-strict.js"
+import { InvalidLinkPolicyWriteError } from "../config/save-config.js"
 import {
   APPROVAL_ROUTING_CONFIG_KEY,
   ApprovalRoutingError,
@@ -299,7 +300,7 @@ async function handleRoutingWrite(
     let config
     let raw: string | null
     try {
-      ;({ config, raw } = await loadConfigStrictWithRaw())
+      ;({ config, raw } = await loadConfigStrictWithRaw(undefined, { forWrite: true }))
     } catch (err) {
       if (err instanceof ConfigUnreadableError) {
         json(res, 409, { error: "config_unreadable", message: err.message })
@@ -360,6 +361,10 @@ async function handleRoutingWrite(
     return undefined
       })
     } catch (err) {
+      if (err instanceof InvalidLinkPolicyWriteError) {
+        json(res, 409, { error: "config_unreadable", message: err.message })
+        return true
+      }
       if (err instanceof ConfigLockError || err instanceof ConfigChangedError) {
         json(res, 503, { error: "write_failed", message: err.message })
         return true

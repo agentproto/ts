@@ -44,6 +44,7 @@ import {
   type AgentprotoConfig,
 } from "./config.js"
 import { withConfigLock, ConfigLockError } from "./config-lock.js"
+import { InvalidLinkPolicyWriteError } from "./save-config.js"
 import { ConfigChangedError } from "./update-config.js"
 import {
   CONFIG_KEYS,
@@ -718,6 +719,7 @@ export async function configSet(
   try {
     return await withConfigLock(path, () => configSetUnlocked(input, deps, caller))
   } catch (err) {
+    if (err instanceof InvalidLinkPolicyWriteError) return { ok: false, error: "invalid_config", message: `config_set: ${err.message}` }
     if (err instanceof ConfigLockError || err instanceof ConfigChangedError) return { ok: false, error: "write_failed", message: `config_set: ${err.message}` }
     throw err
   }
@@ -734,7 +736,7 @@ async function configSetUnlocked(
   const defaultPath = deps.configPath ? path : undefined
   // The bytes the write starts from, taken just before the read: the commit is refused if the file holds anything else by then.
   let readBytes: string | null | undefined
-  const loadCfg = deps.loadCfg ?? (() => loadConfigStrict(defaultPath))
+  const loadCfg = deps.loadCfg ?? (() => loadConfigStrict(defaultPath, { forWrite: true }))
   const saveCfg = deps.saveCfg ?? (async (next: AgentprotoConfig) => {
     let committed = readBytes === undefined
     await saveConfig(next, defaultPath, {

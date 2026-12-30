@@ -416,8 +416,8 @@ export interface SpawnAgentSessionInput extends CommandSandboxEcho, CostCapField
   }
   /** The declared tool allowlist a prior session recorded, kept on this one's record. Daemon-internal. */
   carriedAllowTools?: readonly string[]
-  /** `none`: without the harness's built-in tools, or refused; `harness`: with them, whatever the launching session has. Unset: as the launching session. Daemon-internal, never a caller's field. */
-  nativeTools?: "none" | "harness"
+  /** `none`: without the harness's built-in tools; `web-search`: only web search; `harness`: with them, whatever the launching session has. Unset: as the launching session. Daemon-internal, never a caller's field. */
+  nativeTools?: "none" | "web-search" | "harness"
   /** AIP-46 operator binding: `operator:<slug>[@<owner>/<workspace>]` or
    *  `ws://operators/<slug>`. Validated for form here (the daemon has no
    *  operator resolver) and recorded on the descriptor in its compact form.

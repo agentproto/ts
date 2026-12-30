@@ -203,7 +203,7 @@ import { sweepAppRuns } from "./apps/run-liveness.js"
 import { deliverToFeedWatchers, wireDeliverySupervision } from "./messaging/delivery-supervision-wiring.js"
 import { CONFIG_FILE_PATH, harnessCacheRetentionDays, loadConfig } from "./config/config.js"
 import type { DeliveryApplyConfig } from "@agentproto/delivery"
-import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"; import { startMemoryGuard } from "./host/memory-guard-wiring.js"
+import { MESSAGE_URGENCIES, createSessionMessage, type MessageUrgency } from "./messaging/session-message.js"; import { startMemoryGuard } from "./host/memory-guard-wiring.js"; import { startOsDenials } from "./host/os-denials/start.js"
 import { resolveMessagingDefaults } from "./config/messaging-defaults.js"
 import { valueScanRedactor } from "@agentproto/processor"
 import { resolveHumanGate, resolveModernEra, resolveNoCallerIdentity, resolveSkillsExtension, resolveEventsExtension, resolveEventsStream, resolveHumanGateSurfaces, resolveTaskSettings } from "./mcp/config.js"
@@ -217,6 +217,7 @@ import {
 } from "./mcp-modern/index.js"
 import { registerServedSkills } from "./mcp-modern/skills.js"
 import { buildApprovalUrl } from "./mcp-modern/human-gate.js"
+import { legacyApprovalLinkRefusal, readLinkPolicy } from "./links/read-settings.js"
 import { defaultToolApprovalPolicy, registerExposedAppTools } from "./apps/exposed-tools.js"
 import { exposedToolGrantsFor, resolveExposedToolsMode } from "./tools/exposed-tools-policy.js"
 import { spawningCallerContext } from "./spawn/caller-context.js"
@@ -233,7 +234,7 @@ import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
 import { setUsageJournalFsync } from "./accounts/usage-journal.js"
 import { startUsageJournalBackfillInBackground } from "./accounts/usage-backfill.js"
 import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
-import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
+import { backfillSessionIndexesAndCatalog } from "./sessions/cold-catalog.js"
 import {
   DEFAULT_SESSION_RETENTION_BOOT_DELAY_MS,
   DEFAULT_SESSION_RETENTION_INTERVAL_MS,
@@ -249,6 +250,7 @@ import { hasNativeConversation } from "./lifecycle/resume-strategies.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
 import { createTransmitterBindingStore } from "./messaging/transmitter-bindings.js"
 import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./messaging/inbound-endpoints.js"
+import { approvalWebhookWarnings } from "./messaging/approval-webhook-compat.js"
 import { createInboundJournal } from "./messaging/inbound-journal.js"
 import { routeInboundMessage } from "./messaging/inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
@@ -2875,7 +2877,7 @@ export async function createGateway(
   // via the workspace_brain_* MCP tools. Same wiring discipline as the
   // webhook notifier — a brain failure never throws into the exit path.
   // Limits come from `defaults.reactions.brainIngest`, read once at boot.
-  const daemonConfig = await loadConfig(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
+  const daemonConfig = await loadConfig(); await readLinkPolicy(); const isolationSetting = readIsolationSetting(daemonConfig.apps); announceIsolation(isolationSetting); appDoors.configure(readDoorSetting(daemonConfig.apps), daemonMcpUrl); installApprovalPageApp(async () => (await loadConfig()).approvals?.uiBaseUrl)
   const sudoService = createSudoService(daemonConfig.sudo, opts.hostRegistry)
   const approvalWiring = await resolveApprovalSurfaces(daemonConfig.approvals, CONFIG_FILE_PATH(), [telegramApprovalSurfaces])
   const rawCodexWakeThreadIds = daemonConfig.daemon?.codexDesktopWakeThreadIds
@@ -3952,11 +3954,10 @@ export async function createGateway(
   // whether an opted-in `enable({ phoneLink: true })` emits
   // `EnableResult.phoneUrl`: the same call-time check the builtin-panel
   // mount and `registerSessionTools` already share, so all three surfaces
-  // agree. Phones pair through rendezvous by default; `phoneLink` is the
-  // no-service-worker fallback.
+  // agree. Phones pair through rendezvous by default.
   const remote = new RemoteController({
-    workspace,
-    port,
+    readLinkPolicy,
+    workspace, port,
     onLog: line =>
       events.emit({
         type: "remote-log",
@@ -4174,7 +4175,7 @@ export async function createGateway(
 
   // Supervisor crash-notification: opt-in per child (`notifyParentOnCrash`), a `[child-crashed]` notice into
   // the live parent that never interrupts a busy one. Full contract: supervisor-notify.ts.
-  wireSupervisorNotify({ registry: sessions, sessionEvents }); const stopMemoryGuard = startMemoryGuard({ registry: sessions }) // opt-in, off unless AGENTPROTO_MEMORY_GUARD_* (host/memory-guard.ts)
+  wireSupervisorNotify({ registry: sessions, sessionEvents }); const stopOsDenials = startOsDenials({ registry: sessions }); const stopMemoryGuard = startMemoryGuard({ registry: sessions }) // opt-in, off unless AGENTPROTO_MEMORY_GUARD_* (host/memory-guard.ts)
   wireApprovalWake({ registry: sessions, sessionEvents, getApproval: id => approvalsEngine.get(id), getLateWake: id => approvalsEngine.getLateWake(id), isOwner: (channel, actorId) => approvalsEngine.isOwnerDecision(channel, actorId), revive: { sessions, resolveAgentAdapter: opts.resolveAgentAdapter, get daemonMcpUrl() { return daemonMcpUrl } }, resumption: { engine: approvalsEngine } })
   wireRefusalFeedback({ sessionEvents, approvals: approvalsEngine, sessions }) // a refusal that says why becomes a memory proposal (`memory.captureRefusals`)
   // Follow-up ledger (followups/): durable commitments and waits owned by an
@@ -4359,7 +4360,7 @@ export async function createGateway(
   // sessions can mean different servers by the same name.
   const mcpAppsPool = new McpClientPool()
   const mcpAppsHost = new McpAppsHostService({
-    pool: mcpAppsPool,
+    pool: mcpAppsPool, imports: mcpProxy, daemonMcpUrl,
     resolve: async (sessionId, alias) => {
       const desc = sessions.get(sessionId)
       if (!desc) return undefined
@@ -4405,8 +4406,7 @@ export async function createGateway(
   // Keyed off the SAME `persist` switch every sibling store uses (see its
   // definition above) -- an endpoint registered via inbound_endpoint_create
   // must survive a daemon restart in production, or every provider webhook
-  // already pointed at it (e.g. a live Telegram bot's setWebhook) starts
-  // 404ing as unknown_inbound_endpoint with no signal to the remote caller.
+  // already pointed at it starts receiving 404s.
   // Hardcoding persist:true here (an earlier version of this fix) ignored
   // opts.persist entirely -- a test gateway created with `persist: false`
   // would still flushSync on stop() and overwrite the developer's real
@@ -4956,7 +4956,7 @@ export async function createGateway(
       crashDetectIntervalMs,
       restartSweepIntervalMs,
       turnStallAfterMs,
-      warnings: () => sessions.wakeWarnings(),
+      warnings: () => [...sessions.wakeWarnings(), ...approvalWebhookWarnings(inboundEndpointStore)],
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(), appIsolation: () => isolationSetting.state === "ok" ? { setting: "ok", ids: isolatedIdsOf(isolationInput) } : { setting: "invalid", reason: isolationSetting.reason, ids: isolatedIdsOf(isolationInput) },
       ingressHealth: () => deliverySupervision.health(),
@@ -5299,7 +5299,7 @@ export async function createGateway(
       ...(callerSessionId ? { callerSessionId } : {}),
     })
     // MCP Apps host verbs — same root-/mcp-only exposure as mcp_imported_*.
-    registerMcpAppHostTools(server, { service: mcpAppsHost })
+    registerMcpAppHostTools(server, { service: mcpAppsHost, sessions, grants: messagingDefaults.grants, ...(callerSessionId ? { callerSessionId } : {}), ...(credentialSessionId ? { credentialSessionId } : {}) })
     registerOrchestrationTools(server, {
       registry: sessions, sessionEvents, eventRing, followStore: sessionFollowStore,
       supervisor,
@@ -5906,10 +5906,10 @@ export async function createGateway(
         // Same list, same digits-only filter as the approval page route below.
         ownerUserIds: approvalsHumanTelegramIds,
         sendAttachments: permissionTelegramCfg?.telegramAttachments === true,
-        // The host builds the approval page URL (the same `buildApprovalUrl`
-        // the MCP human gate uses); the adapter only carries it on a Voir
-        // button or fails closed without it.
-        pageUrl: (approvalId: string) => buildApprovalUrl(daemonConfig.approvals?.uiBaseUrl, approvalId),
+        pageUrl: async (approvalId: string) => {
+          const refusal = await legacyApprovalLinkRefusal()
+          return refusal ? { refusal } : buildApprovalUrl(daemonConfig.approvals?.uiBaseUrl, approvalId)
+        },
         // `preview.attachments` is only resolved for an approval opened by an
         // installed app, inside that app's data root.
         attachmentDir: approvalFolder,
@@ -6037,7 +6037,7 @@ export async function createGateway(
     stateStore: mrtrStateStore,
     approvals: approvalsEngine,
     ...(workflowRunner ? { workflowRunner } : {}),
-    surfaces: () => resolveHumanGateSurfaces(),
+    surfaces: () => resolveHumanGateSurfaces(), approvalLinkRefusal: legacyApprovalLinkRefusal,
     log: line => console.warn(line),
   })
 
@@ -6300,7 +6300,7 @@ export async function createGateway(
       crashDetectIntervalMs,
       restartSweepIntervalMs,
       turnStallAfterMs,
-      warnings: () => sessions.wakeWarnings(),
+      warnings: () => [...sessions.wakeWarnings(), ...approvalWebhookWarnings(inboundEndpointStore)],
       appRegistryIssues: () => appRegistry.listIssues(),
       appRegistryRepairs: () => appRegistry.listRepairs(),
       ingressHealth: () => deliverySupervision.health(),
@@ -6786,7 +6786,7 @@ export async function createGateway(
       // up. The live registry's descriptors enrich each recovered entry.
       // Async + batched so a large store never blocks the event loop.
       try {
-        return await backfillSessionIndexesAsync(sessions.transcriptBaseDir, {
+        return await backfillSessionIndexesAndCatalog(sessions.transcriptBaseDir, {
           descriptors: sessions.list({ includeArchived: true }),
         })
       } catch {
@@ -6814,7 +6814,7 @@ export async function createGateway(
       if (retentionBootTimer) clearTimeout(retentionBootTimer)
       if (retentionTimer) clearInterval(retentionTimer)
       // Stop the crash-detect sweep before sessions shut down (crash-detect PR-1).
-      if (crashDetectTimer) clearInterval(crashDetectTimer); stopMemoryGuard()
+      if (crashDetectTimer) clearInterval(crashDetectTimer); stopMemoryGuard(); stopOsDenials()
       // Stop the turn-liveness watchdog sweep before sessions shut down
       // (turn-liveness-watchdog chantier).
       if (turnStallTimer) clearInterval(turnStallTimer)

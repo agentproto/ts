@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -15,7 +15,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerConfigTools, configSet, deriveValueType, isOperatorOnlyConfigKey, type ConfigToolsDeps } from "../config/config-tools.js"
-import { loadConfig, saveConfig, type AgentprotoConfig } from "../config/config.js"
+import { loadConfig, saveConfig, updateConfig, type AgentprotoConfig } from "../config/config.js"
+import { findConfigKey } from "../config/config-schema.js"
 import { createRuntimeEvents, type RuntimeEvents } from "../events.js"
 import { WORKTREE_ISOLATION_ENV } from "../git/isolation.js"
 import { PROVENANCE_WRAP_GH_ENV } from "../git/provenance-shim.js"
@@ -48,6 +49,28 @@ afterEach(async () => {
 async function writeCfg(cfg: AgentprotoConfig): Promise<void> {
   await saveConfig(cfg, configPath)
 }
+
+it("registers the owner-only link policy and its fields", () => {
+  for (const suffix of ["", ".enabled", ".overrides"]) {
+    expect(findConfigKey(`apps.linkPolicy${suffix}`)).toMatchObject({ writable: false, apply: "hot" })
+  }
+})
+
+it("preserves an invalid policy across configuration writes", async () => {
+  const raw = '{"apps":{"linkPolicy":{"enabled":true}},"apps":{},"daemon":{"label":"old"}}'
+  await writeFile(configPath, raw)
+  const { loadCfg: _load, saveCfg: _save, ...deps } = makeDeps({})
+  for (const change of [{ value: "new" }, { unset: true as const }]) {
+    expect(await configSet({ key: "daemon.label", ...change }, deps))
+      .toMatchObject({ ok: false, message: expect.stringContaining("Fix apps.linkPolicy in config.json by hand") })
+  }
+  await expect(updateConfig(() => ({ config: {}, value: undefined }), { path: configPath })).rejects.toThrow("Fix apps.linkPolicy")
+  await expect(saveConfig({}, configPath)).rejects.toThrow("Fix apps.linkPolicy")
+  expect(await readFile(configPath, "utf8")).toBe(raw)
+
+  await writeFile(configPath, '{"other":1,"other":2}')
+  expect(await configSet({ key: "daemon.label", value: "new" }, deps)).toMatchObject({ ok: true })
+})
 
 function makeDeps(
   bootConfig: AgentprotoConfig,

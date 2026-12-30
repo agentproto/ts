@@ -83,6 +83,18 @@ describe("strict read and write for the knobs the extension edits", () => {
     expect(await fs.readFile(path, "utf8")).toBe(content)
   })
 
+  it.each([
+    '{"apps":{"linkPolicy":{},"linkPolicy":{}}}',
+    '{"apps":{"linkPolicy":{"enabled":true,"enabled":false}}}',
+    '{"apps":{"link\\u0050olicy":{"enabled":true}},"apps":{}}',
+    '{"apps":{"linkPolicy":null}}',
+  ])("both writers preserve an invalid link policy in %j", async raw => {
+    await fs.writeFile(path, raw)
+    await expect(writeConfigKey("daemon.idleReapMs", 5, path)).rejects.toThrow("Fix apps.linkPolicy")
+    await expect(writeConfigFile({}, path)).rejects.toThrow("Fix apps.linkPolicy")
+    expect(await fs.readFile(path, "utf8")).toBe(raw)
+  })
+
   it("keeps the duplicate-key check identical to the runtime's", async () => {
     const here = await fs.readFile(join(__dirname, "json-keys.ts"), "utf8")
     const runtime = await fs.readFile(join(__dirname, "..", "..", "..", "runtime", "src", "access", "json-keys.ts"), "utf8")

@@ -1,0 +1,50 @@
+# macOS privacy denials
+
+On macOS, agents started by the daemon run without a window, so the system
+refuses most protected accesses without asking anyone. The agent only sees
+`EPERM` / "Operation not permitted".
+
+The daemon watches for the refusals that really block an agent's work and
+tells that agent. It never grants anything: only the owner can change a macOS
+privacy setting, on the Mac itself.
+
+## How it works
+
+- One read-only `log stream` child, filtered by the system log to the privacy
+  daemon's request lines. No permission is asked and nothing is written.
+- A request is kept only when it was a real access (not a pre-flight check)
+  and was refused.
+- Updaters of other products, system background jobs and services with no
+  visible effect are counted in one digest line a day in the daemon log.
+- The program is traced to an agent session from the process tree
+  (the adapter's pid, or the session marker in its environment). No session:
+  digest only.
+- The session must also show a new "not permitted" tool result within 10
+  seconds. The log names the program, never the file, so the failing tool is
+  the proof that work was blocked.
+- The tail of every live session is read the moment the denial arrives, before
+  the session is identified, and a failure counts when it appears more times
+  than before (so an identical repeat counts too). A tool result that landed
+  before the log line reached the daemon cannot be matched.
+- One notice per (agent, service, program) per 24 hours. The agent is its
+  attested identity (the operator label of a launched session); a session
+  without one is keyed by its own id. The same key is used for the owner's
+  refusals: refused twice, no notice for 30 days. Both survive a daemon
+  restart, in one private file (`os-denials.json` under the daemon home) that
+  holds hashed keys only.
+- A job started with `launchctl submit` hangs off launchd and carries no
+  session marker: it is traced by its label (`sh.agentproto.<session>.` in
+  front of it, or the one live session whose own output shows that label in a
+  `launchctl` command).
+- At start the last 5 minutes of the log are read once, for the daily digest
+  only. An old denial can no longer be matched with a tool result.
+- The notice shows a fixed label for the service and a file name only (no
+  directory), reduced to a safe alphabet and bounded.
+
+## Settings
+
+`AGENTPROTO_OS_DENIALS=off` (also `0`, `false`, `no`) turns it off. On any
+other platform it does nothing.
+
+If sessions run but the log reader has been silent for 24 hours, the daemon
+log says so: the log format is Apple's and undocumented.

@@ -8,12 +8,13 @@
  * initData).
  */
 
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { authorizeAppLink } from "../apps/link-auth.js"
 import { mintAppLinkToken, verifyAppLinkSessionToken } from "../apps/link-token.js"
+import { CONFIG_FILE_PATH } from "../config/save-config.js"
 import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
 
@@ -30,6 +31,31 @@ function fakeTelegramCreds(tokensByAlias: Record<string, string>): TelegramBotCr
 }
 
 describe("authorizeAppLink", () => {
+  it("checks the current app route and host policy for a previously minted link", async () => {
+    const appId = "@example/notes"
+    const keyPath = tmpKeyPath()
+    const { token: linkToken } = mintAppLinkToken({
+      appId, claims: { sessionId: "sess_example", telegramUserId: "42" },
+      ttlMs: 60_000, pendingTelegramAuth: true, keyPath,
+    })
+    let route = "end-to-end-only"
+    const input = {
+      linkToken, keyPath, routeAppId: appId,
+      initData: signInitData(buildInitDataFields({ userId: 42 }), FAKE_BOT_TOKEN),
+      telegramCreds: fakeTelegramCreds({ default: FAKE_BOT_TOKEN }),
+      registry: { getApp: () => ({ ui: { linkRoute: route } }) },
+    }
+    const configPath = CONFIG_FILE_PATH()
+    writeFileSync(configPath, '{"other":1,"other":2}')
+    expect(await authorizeAppLink(input)).toMatchObject({ ok: true })
+    writeFileSync(configPath, '{"apps":{"linkPolicy":{"enabled":true}}}')
+    expect(await authorizeAppLink(input)).toMatchObject({ status: 403, error: "Open it in the paired browser." })
+    route = "telegram-allowed"
+    expect(await authorizeAppLink(input)).toMatchObject({ ok: true })
+    writeFileSync(configPath, '{"apps":{"linkPolicy":null}}')
+    expect(await authorizeAppLink(input)).toMatchObject({ status: 403, error: "Fix the host app link policy settings." })
+  })
+
   it("a matching Telegram account exchanges the link for a usable session token", async () => {
     const keyPath = tmpKeyPath()
     const { token: linkToken } = mintAppLinkToken({

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest"
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -287,6 +287,7 @@ describe("loadAppHandle — the inverse of emit", () => {
         description: "A panel.",
         tools: ["read_file"],
         renders: ["read_file"],
+        linkRoute: "telegram-allowed",
         toolScope: { read_file: { sessionId: "$link.sessionId" } },
         port: 8123,
         csp: { connectDomains: ["api.example.com"], resourceDomains: ["cdn.example.com"] },
@@ -300,12 +301,23 @@ describe("loadAppHandle — the inverse of emit", () => {
     expect(loaded.ui?.description).toBe("A panel.")
     expect(loaded.ui?.tools).toEqual(["read_file"])
     expect(loaded.ui?.renders).toEqual(["read_file"])
+    expect(loaded.ui?.linkRoute).toBe("telegram-allowed")
     expect(loaded.ui?.toolScope).toEqual({ read_file: { sessionId: "$link.sessionId" } })
     expect(loaded.ui?.port).toBe(8123)
     expect(loaded.ui?.csp).toEqual({
       connectDomains: ["api.example.com"],
       resourceDomains: ["cdn.example.com"],
     })
+
+    const manifest = join(dir, ".agentproto", "APP.md")
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace("telegram-allowed", "unknown-route"))
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      expect((await loadAppHandle(dir)).ui?.linkRoute).toBe("end-to-end-only")
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Unrecognized ui.linkRoute"))
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it("round-trips artifacts and dev", async () => {

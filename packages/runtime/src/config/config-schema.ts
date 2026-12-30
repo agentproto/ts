@@ -25,7 +25,7 @@ import { USAGE_CONFIG_KEYS, usageConfigSchema } from "./usage-journal-config.js"
 import { BUNDLE_VALIDATION_CONFIG_KEYS, bundleValidationConfigSchema } from "./bundle-validation-config.js"
 import { FOLLOWUPS_CONFIG_KEYS, followupsConfigSchema, followupsLauncherSchema } from "../followups/config-schema.js"
 export { followupsLauncherSchema }
-import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"; import { REACH_TELLS_CONFIG_KEYS, reachTellsSchema } from "../reach/tells-config.js"; import { CHECKPOINT_PUSH_CONFIG_KEYS } from "./checkpoint-push-config.js"; import { APP_CALL_DECLARED_CONFIG_KEYS } from "./app-call-declared-config.js"; import { APPS_ISOLATED_CONFIG_KEYS, appsIsolatedValueSchema } from "./app-isolated-config.js"; import { APPS_DOOR_CONFIG_KEYS, appsDoorValueSchema } from "./app-door-config.js"; import { APPS_OWNER_OPENING_CONFIG_KEYS } from "./app-owner-opening-config.js"; import { ACCESS_CONFIG_KEYS, accessValueSchema } from "./access-door-config.js"; import { ACCOUNTS_PHONE_CONNECT_CONFIG_KEYS } from "./accounts-phone-connect-config.js"; import { LINK_ANSWER_BOTS_CONFIG_KEYS } from "./link-answer-bots-config.js"
+import { TOOLS_DETACH_CONFIG_KEYS, toolsDetachSchema } from "./tools-detach-schema.js"; import { INHERIT_DENY_CONFIG_KEYS } from "./inherit-deny-config.js"; import { REACH_TELLS_CONFIG_KEYS, reachTellsSchema } from "../reach/tells-config.js"; import { CHECKPOINT_PUSH_CONFIG_KEYS } from "./checkpoint-push-config.js"; import { APP_CALL_DECLARED_CONFIG_KEYS } from "./app-call-declared-config.js"; import { APPS_ISOLATED_CONFIG_KEYS, appsIsolatedValueSchema } from "./app-isolated-config.js"; import { APPS_DOOR_CONFIG_KEYS, appsDoorValueSchema } from "./app-door-config.js"; import { APPS_LINK_POLICY_CONFIG_KEYS, APPS_OWNER_OPENING_CONFIG_KEYS } from "./app-owner-opening-config.js"; import { ACCESS_CONFIG_KEYS, accessValueSchema } from "./access-door-config.js"; import { ACCOUNTS_PHONE_CONNECT_CONFIG_KEYS } from "./accounts-phone-connect-config.js"; import { LINK_ANSWER_BOTS_CONFIG_KEYS } from "./link-answer-bots-config.js"
 import { MEMORY_CONFIG_KEYS, memoryConfigSchema } from "./memory-config.js"
 import { TASK_STEWARD_CONFIG_KEYS, taskStewardSchema } from "./task-steward-config.js"
 import { SESSION_ARTIFACT_CONFIG_KEYS, sessionArtifactAllowedDirsSchema } from "./artifact-allowlist-config.js"
@@ -741,7 +741,7 @@ const terminalPresetSchema: z.ZodType<TerminalPreset> = z
 
 const appsConfigSchema = z
   .object({
-    readGrants: z.record(z.string(), z.array(z.string())).optional(),
+    linkPolicy: z.unknown().optional(), readGrants: z.record(z.string(), z.array(z.string())).optional(),
     dataRoot: z.string().optional(),
     stateRoot: z.string().optional(),
     dataDirs: z.record(z.string(), z.string()).optional(),
@@ -1416,7 +1416,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     label: "Approval page base URL",
     help: "Base URL of the authenticated human approval page (an external console). A pending approval is projected to MCP clients as a url elicitation to <uiBaseUrl>?approval=<id>, never with a credential in the link. The Telegram approval card also links it: a card that announces the page (a cut, more sections or links) or that needs it (preview presentation \"webview\", or files the chat does not receive) carries a Voir button to it. Without it, such a request is not left without a path: the full text is sent in successive Telegram messages, closed by the native Approve / Refuse. Unset (default): no approval elicitation is produced. Owner-only: an agent must not point humans at another page.",
   },
-  ...LINK_ANSWER_BOTS_CONFIG_KEYS, ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...REACH_TELLS_CONFIG_KEYS, ...CHECKPOINT_PUSH_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...APPS_ISOLATED_CONFIG_KEYS, ...APPS_DOOR_CONFIG_KEYS, ...APPS_OWNER_OPENING_CONFIG_KEYS, ...ACCESS_CONFIG_KEYS, ...ACCOUNTS_PHONE_CONNECT_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS, ...USAGE_CONFIG_KEYS, ...FOLLOW_CONFIG_KEYS, ...WORKTREE_GC_CONFIG_KEYS,
+  ...LINK_ANSWER_BOTS_CONFIG_KEYS, ...FOLLOWUPS_CONFIG_KEYS, ...APP_DATA_BINDS_CONFIG_KEYS, ...APPROVAL_GRANTS_CONFIG_KEYS, ...ANONYMOUS_OPERATOR_CONFIG_KEYS, ...BUNDLE_VALIDATION_CONFIG_KEYS, ...TASK_BURST_CONFIG_KEYS, ...TOOLS_DETACH_CONFIG_KEYS, ...INHERIT_DENY_CONFIG_KEYS, ...REACH_TELLS_CONFIG_KEYS, ...CHECKPOINT_PUSH_CONFIG_KEYS, ...APP_CALL_DECLARED_CONFIG_KEYS, ...APPS_ISOLATED_CONFIG_KEYS, ...APPS_DOOR_CONFIG_KEYS, ...APPS_OWNER_OPENING_CONFIG_KEYS, ...APPS_LINK_POLICY_CONFIG_KEYS, ...ACCESS_CONFIG_KEYS, ...ACCOUNTS_PHONE_CONNECT_CONFIG_KEYS, ...TASK_STEWARD_CONFIG_KEYS, ...SESSION_ARTIFACT_CONFIG_KEYS, ...USAGE_CONFIG_KEYS, ...FOLLOW_CONFIG_KEYS, ...WORKTREE_GC_CONFIG_KEYS,
   {
     path: "approvals.defaultTtlMs",
     schema: z.number().int().min(0),
@@ -3186,7 +3186,7 @@ export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
   {
     path: "version",
     reason:
-      "internal schema-version stamp; saveConfig() always overwrites it with CONFIG_VERSION on every write, never a user knob.",
+      "Internal schema-version stamp. saveConfig() writes CONFIG_VERSION by default. With preserveVersion it keeps the supplied version or leaves it absent.",
   },
   {
     path: "defaults.sandbox.preflight.probes",

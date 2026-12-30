@@ -15,6 +15,7 @@ import {
   htmlToPlain,
   promisesApprovalPage,
   splitCardMessages,
+  textToHtml,
 } from "../approval-card-text.js"
 
 function plain(html: string): string {
@@ -24,7 +25,33 @@ function plain(html: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
+    .replace(/^│ /gm, "")
 }
+
+describe("textToHtml", () => {
+  it("keeps literal text on both fence lines and blank lines inside the block", () => {
+    const text = ["``` opening <note>", "first", "", "", "last", "``` closing & note"].join("\n")
+    expect(textToHtml(text)).toBe("<pre>``` opening &lt;note&gt;\nfirst\n\n\nlast\n``` closing &amp; note</pre>")
+  })
+
+  it("preserves a shorter fence inside a fenced block", () => {
+    expect(textToHtml("````\n``` literal\n````")).toBe("<pre>````\n``` literal\n````</pre>")
+  })
+
+  it("keeps literal line and inline markers in plain text", () => {
+    const text = "# Sample\n> text\n---\n| a | b |\n**bold** and `code`"
+    const html = textToHtml(text)
+    expect(html).toContain("<b>**bold**</b> and <code>`code`</code>")
+    expect(htmlToPlain(html)).toBe(text)
+  })
+
+  it("renders long lines of repeated characters", () => {
+    const input = `${" ".repeat(40_000)}sample\n${"[".repeat(40_000)}`
+    const start = performance.now()
+    expect(textToHtml(input)).toBe(input)
+    expect(performance.now() - start).toBeLessThan(400)
+  })
+})
 
 describe("splitCardMessages", () => {
   it("splits a fenced line of pure whitespace without hanging, and keeps every character", async () => {
@@ -38,15 +65,14 @@ describe("splitCardMessages", () => {
 })
 
 describe("describeApprovalFull", () => {
-  it("the full-text fallback renders body sections and never the presentation", async () => {
+  it("the full-text fallback renders both distinct texts and consumes the presentation preference", async () => {
     const text = plain(
       describeApprovalFull({
         id: "apr_x", title: "t", kind: "k", channels: ["telegram"], status: "pending",
-        preview: { summary: "S", presentation: "webview", sections: [{ title: "T", body: "B1", text: "ignored" }] },
+        preview: { summary: "S", presentation: "webview", sections: [{ title: "T", body: "B1", text: "B2" }] },
       } as never),
     )
-    expect(text).toContain("T\nB1")
-    expect(text).not.toContain("ignored")
+    expect(text).toContain("T\nB1\ntext: B2")
     expect(text).not.toContain("presentation")
   })
 })
@@ -79,7 +105,7 @@ describe("a free-form preview, same shape as a real dunning request (invented da
           agency: "Northwind Studio",
           email: "hello@northwind.example",
           subject: "Spring catalogue",
-          body: "Hello,\\n\\nWe have a new catalogue for you.\\nIt ships next week.",
+          body: "Hello,\n\nWe have a new catalogue for you.\nIt ships next week.",
           capture: "shot.png",
         },
       ],
@@ -95,7 +121,7 @@ describe("a free-form preview, same shape as a real dunning request (invented da
       const text = plain(html)
       expect(text).toContain("A short invented summary of the campaign.")
       expect(text).toContain("category: publication")
-      expect(html).toContain("<b>Northwind Studio</b>")
+      expect(html).toContain("<b>agency: Northwind Studio</b>")
       expect(text).toContain("email: hello@northwind.example")
       expect(text).toContain("subject: Spring catalogue")
       expect(text).toContain("body:\nHello,\n\nWe have a new catalogue for you.\nIt ships next week.")
@@ -156,16 +182,14 @@ describe("a free-form preview, same shape as a real dunning request (invented da
     expect(joined).not.toContain("\\n")
   })
 
-  it("renders Markdown inside a free-form value instead of showing raw markup", () => {
+  it("shows free-form values as literal text", () => {
     const markdown = {
       ...record,
       preview: { note: "**bold** and `code`, see [offer](https://example.test/o)" },
     }
     const html = describeApproval(markdown as never)
-    expect(html).toContain("<b>bold</b>")
-    expect(html).toContain("<code>code</code>")
-    expect(html).toContain('<a href="https://example.test/o">offer</a>')
-    expect(plain(html)).not.toContain("**bold**")
+    expect(plain(html)).toContain("note: **bold** and `code`, see [offer](https://example.test/o)")
+    expect(html).not.toContain("<a href=")
   })
 
   it("counts exactly the characters left out when the compact card drops whole items", () => {
@@ -175,11 +199,11 @@ describe("a free-form preview, same shape as a real dunning request (invented da
     }))
     const long = { ...record, preview: { messages: items } }
     const text = plain(describeApproval(long as never))
-    const shown = (text.match(/^Studio \d{3}$/gm) ?? []).length
+    const shown = (text.match(/^agency: Studio \d{3}$/gm) ?? []).length
     expect(shown).toBeGreaterThan(0)
     expect(shown).toBeLessThan(items.length)
     const fieldsPerItem = "body".length + 2 + 500
-    const expected = items.length * fieldsPerItem + (items.length - shown) * "Studio 000".length
+    const expected = items.length * fieldsPerItem + (items.length - shown) * "agency: Studio 000".length
     expect(text).toContain(`[cut here: ${expected} more characters.`)
   })
 
@@ -188,8 +212,8 @@ describe("a free-form preview, same shape as a real dunning request (invented da
     const { messages, hidden } = describeApprovalMessages(long as never)
     expect(hidden).toBe(0)
     expect(messages.length).toBeGreaterThan(1)
-    const joined = plain(messages.join("\n"))
-    expect(joined.split("long text").length - 1).toBe(600)
+    const joined = messages.map(plain).join("")
+    expect(joined).toContain("long text ".repeat(600))
     expect(joined).not.toContain("sess_invented_123")
   })
 })
@@ -228,5 +252,138 @@ describe("a device-grant request, as the daemon writes it", () => {
     const text = plain(describe_(record as never))
     for (const part of ["@acme/notes", "abababababab", "12 hours", "Name given by the page (not verified)", "My laptop"]) expect(text).toContain(part)
     expect(text).not.toMatch(/[{}]|"text"|"title"|"verified"/)
+  })
+
+  it("keeps preview text within the quoted part of the card", () => {
+    const html = `<b>Approval needed: Let one browser act for the app @acme/notes</b>
+Kind: app_device_grant
+
+│ A page of the app @acme/notes asks that one browser may act for this app for 12 hours. Key fingerprint: abababababab.
+
+│ <b>App</b>
+│ @acme/notes
+
+│ <b>Key fingerprint</b>
+│ abababababab
+
+│ <b>Duration</b>
+│ 12 hours
+
+│ <b>Name given by the page (not verified)</b>
+│ My laptop
+
+Requested by a page of the app @acme/notes (key abababababab), not by the operator: refuse if you did not ask for it`
+    expect(describeApproval(record as never)).toBe(html)
+  })
+})
+
+describe("every field of the preview", () => {
+  const record = (preview: unknown) => ({ title: "Review the order", kind: "send", preview } as never)
+  const renders = { card: describeApproval, full: describeApprovalFull }
+
+  it.each(Object.entries(renders))("%s keeps malformed sections, both texts and additional fields in order", (_surface, render) => {
+    const html = render(record({
+      sections: [
+        { title: "Order", body: "Ready", text: "Confirm the order", amount: 25, details: { delivery: null } },
+        { title: false, note: "**literal**" },
+        null,
+        { title: "No body", settled: false },
+      ],
+      extra: null,
+    }))
+    const text = plain(html)
+    expect(text).toMatch(/Order\nReady\ntext: Confirm the order\namount: 25\ndetails: delivery: null[\s\S]*title: false\nnote: \*\*literal\*\*[\s\S]*Section\nnull[\s\S]*No body\nsettled: false[\s\S]*extra: null/)
+  })
+
+  it.each(Object.entries(renders))("%s shows all link fields and writes unusable links literally", (_surface, render) => {
+    const html = render(record({
+      links: [
+        { label: "Receipt", url: "https://example.test/receipt", amount: 25 },
+        { label: 17, url: "https://example.test/order", amount: null },
+        { label: "Copy", url: "http://example.test/copy" },
+        null,
+      ],
+    }))
+    expect(html).toContain('<a href="https://example.test/receipt">Receipt</a> (https://example.test/receipt)\n│ amount: 25')
+    expect(plain(html)).toContain("label: 17\nurl: https://example.test/order\namount: null\nlabel: Copy\nurl: http://example.test/copy\nnull")
+    expect(html.match(/<a href=/g)).toHaveLength(1)
+  })
+
+  it.each(Object.entries(renders))("%s keeps list keys, nested nulls and control or direction marks", (_surface, render) => {
+    const html = render(record({ entries: [{ "ordered\u202e": "Item\u0000", "<label>\n": null, nested: { presentation: "note", tags: [null, 7] } }] }))
+    const text = plain(html)
+    expect(text).toContain("ordered\\u202e: Item\\u0000")
+    expect(text).toContain("<label>\\u000a: null")
+    expect(text).toContain("presentation: note")
+    expect(text).toMatch(/tags:\s*- null\s*- 7/)
+    expect(html).toContain("&lt;label&gt;")
+    expect(html).not.toMatch(/[\u202e\u0000]/)
+    expect(plain(render(record(null)))).toContain("null")
+  })
+
+  it("shows carriage returns in section bodies and other values", () => {
+    const input = record({ sections: [{ title: "Order", body: "First\rSecond" }], note: "A\rB" })
+    for (const render of Object.values(renders)) {
+      const text = plain(render(input))
+      expect(text).toContain("First\\u000dSecond")
+      expect(text).toContain("note: A\\u000dB")
+    }
+    expect(textToHtml("First\rSecond")).toBe("First\\u000dSecond")
+    expect(textToHtml("First\r\nSecond\r\r\nThird")).toBe("First\nSecond\\u000d\nThird")
+  })
+
+  it("shows the text field when it matches the section body", () => {
+    const input = record({ sections: [{ title: "Order", body: "Ready", text: "Ready" }] })
+    for (const render of Object.values(renders)) {
+      expect(plain(render(input))).toContain("Ready\ntext: Ready")
+    }
+  })
+
+  it("shows the transfer status of each unnamed mail attachment", () => {
+    const input = record({ kind: "mail", attachments: [{ pages: 2 }, { pages: 3 }] })
+    for (const render of Object.values(renders)) {
+      const text = plain(render(input))
+      expect(text).toContain("Attachment 1 (unnamed): not sent here")
+      expect(text).toContain("Attachment 2 (unnamed): not sent here")
+      expect(text).toContain("pages: 2")
+      expect(text).toContain("pages: 3")
+    }
+  })
+
+  it("keeps a long token and escaped characters in fallback messages", () => {
+    const token = "<field>&".repeat(900)
+    const preview = { links: [{ label: "Long link", url: `https://example.test/${token}` }] }
+    const { messages, hidden, incomplete } = describeApprovalMessages(record(preview))
+    expect(hidden).toBe(0)
+    expect(incomplete).toBeUndefined()
+    expect(messages.length).toBeGreaterThan(1)
+    expect(messages.map(plain).join("")).toContain(`https://example.test/${token}`)
+    expect(messages.every(message => !message.includes("<field>") && htmlToPlain(message).length <= 3800)).toBe(true)
+  })
+
+  it("uses the last allowed message for content when the full preview fits exactly", () => {
+    const preview = { sections: [{ title: "Order", text: "word ".repeat(1200) }] }
+    const full = describeApprovalMessages(record(preview))
+    const needed = full.messages.length
+    expect(needed).toBeGreaterThan(1)
+    expect(describeApprovalMessages(record(preview), [], undefined, needed)).toEqual(full)
+    expect(describeApprovalMessages(record(preview), [], undefined, needed - 1)).toMatchObject({ incomplete: true })
+  })
+
+  it("retains attachment fields beside the file transfer status", () => {
+    const html = describeApproval(record({ attachments: [{ name: "order.pdf", note: null, pages: 2 }] }), [
+      { name: "order.pdf", sent: { size: "1 KB" } },
+    ])
+    expect(plain(html)).toContain("name: order.pdf\n    note: null\n    pages: 2")
+    expect(plain(html)).toContain("order.pdf (1 KB), sent above")
+  })
+
+  it("signals loss for content that has no text representation", () => {
+    const preview = { summary: "Ready", other: Symbol("unavailable") }
+    const losses: boolean[] = []
+    const input = record(preview)
+    expect(promisesApprovalPage(describeApproval(input, [], undefined, () => { losses.push(true) }))).toBe(true)
+    expect(losses).toEqual([true])
+    expect(describeApprovalMessages(input)).toMatchObject({ hidden: 0, incomplete: true })
   })
 })

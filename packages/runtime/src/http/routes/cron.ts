@@ -1,6 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { cronJobHealth } from "../../automation/cron-scheduler.js"
-import { operatorCronCreator } from "../../automation/cron-creator.js"
+import { cronEditorFromRequest, operatorCronCreator } from "../../automation/cron-creator.js"
 import { normalizeCronNotifyTo } from "../../automation/cron-notice.js"
 import { normalizeCronRetry } from "../../automation/cron-retry.js"
 import { appDoorRefusal } from "../../apps/isolated/reach.js"
@@ -193,7 +193,7 @@ export async function handleCron(
       return true
     }
     try {
-      const job = await scheduler.update(jobId, b as import("../../automation/cron-scheduler.js").CronUpdate)
+      const job = await scheduler.update(jobId, b as import("../../automation/cron-scheduler.js").CronUpdate, cronEditorFromRequest())
       json(200, job)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)

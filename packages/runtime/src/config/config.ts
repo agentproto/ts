@@ -1107,6 +1107,8 @@ export interface TerminalPreset {
 }
 
 export interface AppsConfig {
+  /** Validated on each link check, including values that close the link policy. */
+  linkPolicy?: unknown
   /** appId -> absolute paths outside the app folder the app may READ
    *  (never write). Validated by `app-read-grants.ts`; hand-edit only. */
   readGrants?: Record<string, string[]>

@@ -1,8 +1,8 @@
 /**
- * An agent whose card says `nativeTools: none`, on every path that starts it,
- * through a real daemon: each start either tells the harness to run without
- * its built-in tools or is refused. Only the harness itself is a double; it
- * records what it was asked.
+ * An agent whose card limits its built-in tools (`nativeTools: none` or
+ * `web-search`), on every path that starts it, through a real daemon: each
+ * start either tells the harness how to run or is refused. Only the harness
+ * itself is a double; it records what it was asked.
  */
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type AddressInfo } from "node:net"
@@ -19,11 +19,14 @@ import type { GatewayHandle } from "../../../index.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { SessionsRegistryAgentHost } from "../../../sessions/registry-agent-host.js"
 import type { AgentSessionLike, AgentStreamEvent } from "../../../sessions/sessions.js"
+import { nativeToolsForLaunch } from "../enforce.js"
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 const APP = "@acme/clerk"
 const REFUSED = /runs without built-in tools, and (hermes|acme-code) cannot be started that way/
+const REFUSED_SEARCH = /keeps web search as its only built-in tool, and codex cannot be started that way/
+const APP_SEARCH = "@acme/searcher"
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -47,12 +50,13 @@ let limited: Set<string>
 let substituted: boolean
 const UNSET = "Unset ACME_CLAUDE_BIN and restart agentproto"
 
-/** Two harnesses that can run without their tools, and two that cannot. */
+/** Two harnesses that can run without their tools (only Claude Code keeps web search), and two that cannot. */
 const resolveAgentAdapter = async (slug: string) => {
   if (!["claude-code", "codex", "hermes", "acme-code"].includes(slug)) return null
   return {
     commandPreview: `${slug} (test double)`,
     ...(["claude-code", "codex"].includes(slug) ? { nativeToolsOff: true as const } : {}),
+    ...(slug === "claude-code" ? { nativeToolsWebSearch: true as const } : {}),
     async startSession(opts: Omit<Start, "harness">): Promise<AgentSessionLike> {
       if (substituted) throw new NativeToolsUnenforceableError(UNSET)
       starts.push({ harness: slug, nativeTools: opts.nativeTools, ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}), ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}) })
@@ -100,11 +104,11 @@ async function call(name: string, args: Record<string, unknown>): Promise<{ isEr
   }
 }
 
-/** The app, emitted and installed: one agent without built-in tools and one workflow that uses it. Returns its AGENT.md. */
-async function installApp(agentproto: Record<string, unknown> = { nativeTools: "none" }, tools: string[] | undefined = ["daemon_health"]) {
+/** The app, emitted and installed: one agent with limited built-in tools and one workflow that uses it. Returns its AGENT.md. */
+async function installApp(agentproto: Record<string, unknown> = { nativeTools: "none" }, tools: string[] | undefined = ["daemon_health"], appId = APP) {
   const dir = await mkdtemp(join(home, "app-"))
   await defineApp({
-    id: APP,
+    id: appId,
     name: "Clerk",
     agents: [
       {
@@ -133,10 +137,11 @@ const startAgent = async (agentPath: string, extra: Record<string, unknown> = {}
   return started.body.id as string
 }
 const recorded = (id: string) => gateway.sessions.get(id)?.toolRestrictions?.native
-const only = (harness: string) => {
-  expect(starts.map(s => [s.harness, s.nativeTools])).toEqual([[harness, "none"]])
+const onlyMode = (harness: string, mode: "none" | "web-search") => {
+  expect(starts.map(s => [s.harness, s.nativeTools])).toEqual([[harness, mode]])
   return starts[0]!
 }
+const only = (harness: string) => onlyMode(harness, "none")
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "native-tools-paths-"))
@@ -294,6 +299,83 @@ describe("an agent whose card gives it no built-in tool", () => {
   })
 })
 
+describe("an agent whose card keeps only web search", () => {
+  it("app_run and agent_start: applied and recorded; refused on a harness that cannot, and in a sandbox", async () => {
+    await boot()
+    const agentPath = await installApp({ nativeTools: "web-search" }, ["daemon_health"], APP_SEARCH)
+    const run = await call("app_run", { appId: APP_SEARCH, cwd: workspace })
+    expect(run.isError, run.text).toBe(false)
+    onlyMode("claude-code", "web-search")
+    expect(recorded(run.body.sessions[0].sessionId)).toBe("web-search")
+
+    starts = []
+    const id = await startAgent(agentPath)
+    onlyMode("claude-code", "web-search")
+    expect(recorded(id)).toBe("web-search")
+
+    starts = []
+    const refused = await call("agent_start", { harness: "codex", agentPath, cwd: workspace })
+    expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(REFUSED_SEARCH) })
+    const boxed = await call("agent_start", { harness: "claude-code", agentPath, cwd: workspace, sandbox: "e2b" })
+    expect(boxed).toMatchObject({ isError: true, text: expect.stringMatching(/keeps web search as its only built-in tool, which only works on this machine/) })
+    expect(starts).toEqual([])
+  })
+
+  it("restart, handoff, continuation and resume keep web-search; a stricter parent stays stricter", async () => {
+    await boot()
+    const agentPath = await installApp({ nativeTools: "web-search" }, ["daemon_health"], APP_SEARCH)
+    const id = await startAgent(agentPath)
+    starts = []
+    const restarted = await call("session_restart", { sessionId: id })
+    expect(restarted.isError, restarted.text).toBe(false)
+    onlyMode("claude-code", "web-search")
+    const restartedId = restarted.body.id ?? restarted.body.sessionId
+    expect(recorded(restartedId)).toBe("web-search")
+
+    starts = []
+    expect((await call("session_handoff", { sessionId: restartedId, harness: "codex", askSource: false })).text).toMatch(REFUSED_SEARCH)
+    expect(starts).toEqual([])
+
+    const fresh = await call("session_continue_fresh", { sessionId: restartedId, askSource: false })
+    expect(fresh.isError, fresh.text).toBe(false)
+    onlyMode("claude-code", "web-search")
+    expect(recorded(gateway.sessions.get(restartedId)!.continuedTo!)).toBe("web-search")
+
+    // The child of a `none` session cannot gain web search.
+    const nonePath = await installApp({ nativeTools: "none" }, ["daemon_health"], APP)
+    const parentSessionId = await startAgent(nonePath)
+    starts = []
+    const child = await call("agent_start", { harness: "claude-code", agentPath, cwd: workspace, parentSessionId, attach: true })
+    expect(child.isError, child.text).toBe(false)
+    onlyMode("claude-code", "none")
+    expect(recorded(child.body.id)).toBe("none")
+  })
+
+  it("a prompt to a stopped session resumes with web-search, or is refused when the harness cannot", async () => {
+    const row = (id: string, adapterSlug: string) => ({
+      id, kind: "agent-cli", workspaceSlug: "default", command: `${adapterSlug} (agent)`, pid: null, status: "running",
+      startedAt: "2026-07-23T00:00:00Z", busy: false, adapterSlug, harness: adapterSlug, adapterSessionId: `acp-${id}`, cwd: workspace,
+      toolRestrictions: { allowTools: ["daemon_health"], native: "web-search" },
+    })
+    await boot([row("sess_web", "claude-code"), row("sess_codex", "codex")])
+    await gateway.sessions.sendPrompt("sess_web", "go on")
+    expect(onlyMode("claude-code", "web-search").resumeSessionId).toBe("acp-sess_web")
+    await expect(gateway.sessions.sendPrompt("sess_codex", "go on")).rejects.toThrow(REFUSED_SEARCH)
+    expect(starts).toHaveLength(1)
+  })
+})
+
+describe("nativeToolsForLaunch", () => {
+  const parent = (native: "none" | "web-search") => ({ toolRestrictions: { native } })
+  it("carries web-search and never lets a child soften a stricter parent", () => {
+    expect(nativeToolsForLaunch("web-search", [])).toBe("web-search")
+    expect(nativeToolsForLaunch("web-search", [parent("none")])).toBe("none")
+    expect(nativeToolsForLaunch("none", [parent("web-search")])).toBe("none")
+    expect(nativeToolsForLaunch(undefined, [parent("web-search")])).toBe("web-search")
+    expect(nativeToolsForLaunch(undefined, [parent("web-search"), parent("none")])).toBe("none")
+  })
+})
+
 describe("a refusal by the harness itself, at the start", () => {
   const CODE = "native_tools_unenforceable"
   const post = async (path: string, body: Record<string, unknown>) => {
@@ -336,6 +418,7 @@ describe("cards the daemon does not take", () => {
     const wrongValue = await installApp({ nativeTools: "off" })
     expect((await call("agent_start", { harness: "claude-code", agentPath: wrongValue, cwd: workspace })).text).toMatch(/must be \\?"none\\?"/)
     expect((await call("app_run", { appId: APP, cwd: workspace })).text).toMatch(/must be/)
+    expect((await call("agent_start", { harness: "claude-code", agentPath: wrongValue, cwd: workspace })).text).toMatch(/web-search/)
     expect(starts).toEqual([])
   })
 

@@ -5,7 +5,7 @@
  * `listIssues`, healed from the app dir, and never crash an unrelated run.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { mkdtemp, rm, writeFile, readFile, utimes, stat } from "node:fs/promises"
 import matter from "gray-matter"
 import { tmpdir } from "node:os"
@@ -17,6 +17,7 @@ import { createAppRegistry } from "../registry.js"
 import { initDataRoot } from "../data-markers.js"
 import { performInstall, repairIncompleteApps, resolveAgentRefsForWorkflow, type PerformInstallOptions } from "../tools.js"
 import { resyncStaleLocalApps, type LocalInstaller } from "../local-resync.js"
+import { CONFIG_FILE_PATH } from "../../config/save-config.js"
 
 let root: string
 let persistPath: string
@@ -29,10 +30,11 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-async function emitApp(id: string, dir: string, workflowId: string): Promise<void> {
+async function emitApp(id: string, dir: string, workflowId: string, linkRoute?: "telegram-allowed"): Promise<void> {
   await defineApp({
     id,
     name: id,
+    ...(linkRoute ? { ui: { html: "<p>Example</p>", linkRoute } } : {}),
     agents: [
       {
         agent: defineAgent({
@@ -147,6 +149,22 @@ describe("app registry: partial / malformed records", () => {
     const reg = createAppRegistry({ persistPath })
     expect(await repairIncompleteApps(reg, async () => [])).toEqual([])
     expect(reg.listIssues().map(i => i.kind)).toEqual(["incomplete", "dir-missing"])
+  })
+
+  it("warns when repairing a record adds the Telegram link route", async () => {
+    const dir = join(root, "app")
+    initDataRoot(root)
+    await emitApp("@t/fx", dir, "do-thing", "telegram-allowed")
+    await writeFile(persistPath, JSON.stringify({ apps: [{ appId: "@t/fx", dir, dataDir: join(root, "data") }] }))
+    await writeFile(CONFIG_FILE_PATH(), '{"apps":{"linkPolicy":{"enabled":true}}}')
+    const reg = createAppRegistry({ persistPath })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      expect(await repairIncompleteApps(reg, async () => [])).toEqual(["@t/fx"])
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("now declares ui.linkRoute: telegram-allowed"))
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 

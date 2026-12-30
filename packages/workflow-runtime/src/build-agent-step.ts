@@ -46,7 +46,7 @@ export interface AgentStepFields {
   harness?: AgentHarness
   agentTools?: readonly string[]
   agentWarnings?: readonly string[]
-  agentNativeTools?: "none"
+  agentNativeTools?: "none" | "web-search"
 }
 
 /** Build a runtime {@link AgentStep} from field values, applying the same

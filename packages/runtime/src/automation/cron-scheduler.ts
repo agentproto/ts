@@ -67,7 +67,7 @@ import type { RestartAgentSessionOptions } from "../lifecycle/restart-core.js"
 import { createPromptSessionTarget } from "../cron/prompt-session-target.js"
 import { isRetired, resolveSuccessor } from "./session-retirement.js"
 import { toAgentStartCall } from "../spawn/agent-start-schema.js"
-import { isCronCreator, type CronCreator } from "./cron-creator.js"
+import { creatorAfterEdit, isCronCreator, type CronCreator } from "./cron-creator.js"
 import { isCronCwdLexicallyOutside, isCronCwdOutsideWorkspace, resolveCronCommandCwd, resolveStoredCronCommandCwd } from "./cron-cwd.js"
 import { ledgerPath, loadRuns, MAX_RUNS_PER_JOB, saveRuns } from "./cron-run-record.js"
 import { createCronRetryRunner, normalizeCronRetry, retryOf, type CronRetry } from "./cron-retry.js"
@@ -332,7 +332,7 @@ export interface CronScheduler {
    * matched). The change is persisted with the rest of the job file.
    */
   rearmSessionTarget(fromSessionId: string, toSessionId: string): string[]
-  update(id: string, patch: CronUpdate): Promise<CronJob>
+  update(id: string, patch: CronUpdate, editor?: CronCreator): Promise<CronJob>
   runs(input?: { jobId?: string; limit?: number; cursor?: string }): CronRunsPage
 
   /**
@@ -1368,7 +1368,7 @@ export function createCronScheduler(opts: {
       return rearmed
     },
 
-    async update(id, patch) {
+    async update(id, patch, editor) {
       const state = jobs.get(id)
       if (!state) throw new Error(`cron job not found: ${id}`)
       if (state.running) throw new Error(`cron job is running: ${id}`)
@@ -1409,7 +1409,7 @@ export function createCronScheduler(opts: {
       state.cronInstance = active ? cronInstance : undefined
       job.schedule = schedule
       job.timezone = timezone
-      job.action = action
+      job.action = action; if (patch.action !== undefined) job.createdBy = creatorAfterEdit(job.createdBy, editor)
       job.notify = notify
       job.recurring = patch.recurring ?? job.recurring
       if (patch.label !== undefined) job.label = patch.label === null ? undefined : patch.label

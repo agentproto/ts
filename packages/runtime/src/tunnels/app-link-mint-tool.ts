@@ -13,6 +13,8 @@ import { z } from "zod"
 
 import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 
+import { readLinkPolicy } from "../links/read-settings.js"
+import { currentCallerProof } from "../operator-proof/context.js"
 import type { AppRegistry } from "../apps/registry.js"
 import { currentApprovalPageApp } from "../apps/link-gate.js"
 import { mintAppLinkToken, validateGenericLinkClaims } from "../apps/link-token.js"
@@ -23,6 +25,7 @@ const DEFAULT_APP_LINK_SESSION_TTL_MS = 30 * 60_000
 
 export interface RegisterAppLinkMintToolOptions {
   appRegistry: AppRegistry
+  callerSessionId?: string
   /** Defaults for the permanent device route (host wiring). */
   share?: AppShareDefaults | undefined
 }
@@ -83,6 +86,12 @@ export function registerAppLinkMintTool(server: McpServer, opts: RegisterAppLink
         .describe("The daemon's public `https://<fqdn>` origin for the permanent URL. Default: `$AGENTPROTO_PUBLIC_HTTP_ORIGIN`."),
     },
     async ({ appId, sessionId, claims, telegramUserId, ttlMs, sessionTtlMs, botAlias, path, deviceId, publicBase }) => {
+      const policy = await readLinkPolicy()
+      if (policy.state === "invalid") return errorResult("Fix the host app link policy settings.")
+      if (policy.state === "on" && (opts.callerSessionId !== undefined || currentCallerProof()?.kind === "session")) {
+        return errorResult("This link is not available.")
+      }
+      if (policy.state === "on") return errorResult("Open the app in the paired browser.")
       const extraClaims = claims ?? {}
       if (sessionId === undefined && Object.keys(extraClaims).length === 0) {
         return errorResult("app_link_mint: give a `sessionId`, a non-empty `claims` map, or both.")

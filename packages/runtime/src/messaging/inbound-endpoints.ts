@@ -1,9 +1,8 @@
 /**
  * InboundEndpointStore — persists per-slug inbound provider endpoints.
  *
- * State is in-memory; endpoints persist to disk (debounced async write +
- * sync flush), mirroring the cursor-store pattern in inbound-watcher.ts and
- * the transmitter-binding store in transmitter-bindings.ts.
+ * Definition and authorization changes are saved immediately. Delivery metadata
+ * is saved on a debounce and flushed on shutdown.
  *
  * Deduplication (`markSeen`) is a bounded FIFO per slug (cap 500 ids) with a
  * global cap (~5000), persisted to `<file>.seen.jsonl` so a daemon restart
@@ -12,10 +11,12 @@
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { join, resolve, dirname } from "node:path"
-import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync, promises as fsp } from "node:fs"
+import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync } from "node:fs"
 import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
-import { judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
+import { writeFileDurableSync } from "../durable-file.js"
+import { loadApprovalWebhookCompatibility } from "./approval-webhook-compat.js"
+import { entryDefinitionChanged, hasOwnerEntryProof, isApprovalEntry, judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -41,6 +42,8 @@ export interface InboundEndpoint {
   lastSeenTs?: number
   /** Set with the owner's proof: the approval bridge reads only such a `telegram` entry. */
   ownerProof?: true
+  carriedOverApproval?: true
+  approvalWriteVersion?: 1
 }
 
 export interface InboundEndpointUpsert {
@@ -59,6 +62,7 @@ export interface InboundEndpointUpsert {
 export interface InboundEndpointStore {
   get(slug: string): InboundEndpoint | undefined
   upsert(e: InboundEndpointUpsert): InboundEndpoint
+  updateLastSeen(slug: string, lastSeenTs: number): void
   remove(slug: string): boolean
   list(): InboundEndpoint[]
   /** true = first time we've seen this provider message id on this slug. */
@@ -110,7 +114,11 @@ export function createInboundEndpointStore(
   const debounceMs = opts?.debounceMs ?? PERSIST_DEBOUNCE_MS
   const persist = opts?.persist ?? opts?.filePath !== undefined
 
+  let loadFailed = false
+  let authorizationPending = false
   let persistTimer: ReturnType<typeof setTimeout> | null = null
+  const skippedEntries = new Map<string, unknown>()
+  let pendingWithdrawals = new Set<string>()
 
   // ── Load-on-construct ────────────────────────────────────────────────
 
@@ -129,6 +137,7 @@ export function createInboundEndpointStore(
       raw = readFileSync(filePath, "utf8")
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        loadFailed = true
         console.warn(
           `[inbound-endpoints] read failed, starting empty: ${err instanceof Error ? err.message : String(err)}`,
         )
@@ -139,17 +148,25 @@ export function createInboundEndpointStore(
     try {
       const parsed = JSON.parse(raw) as Record<string, InboundEndpoint>
       for (const [key, endpoint] of Object.entries(parsed)) {
-        out.set(key, endpoint)
+        if (!endpoint || typeof endpoint !== "object" || Array.isArray(endpoint)) {
+          skippedEntries.set(key, endpoint)
+          continue
+        }
+        out.set(key, typeof endpoint.slug === "string" ? endpoint : { ...endpoint, slug: key })
       }
-    } catch (err) {
-      console.warn(
-        `[inbound-endpoints] corrupt file, starting empty: ${err instanceof Error ? err.message : String(err)}`,
-      )
+      if (skippedEntries.size) console.warn("[inbound-endpoints] skipped invalid entries")
+    } catch {
+      loadFailed = true
+      console.warn("[inbound-endpoints] corrupt file, starting empty")
     }
     return out
   }
 
   const endpoints = load()
+  const configPath = join(dirname(filePath), "config.json")
+  const compatibility = persist && !loadFailed
+    ? loadApprovalWebhookCompatibility(`${filePath}.approval-migration`, configPath, endpoints)
+    : undefined
 
   // Bounded FIFO of provider message ids per slug.
   const seen = new Map<string, string[]>()
@@ -219,53 +236,63 @@ export function createInboundEndpointStore(
 
   // ── Persistence (mirrors transmitter-bindings.ts) ───────────────────
 
-  const snapshot = (): Record<string, InboundEndpoint> => {
-    const out: Record<string, InboundEndpoint> = {}
-    for (const [key, endpoint] of endpoints.entries()) out[key] = endpoint
-    return out
+  const snapshot = (): Record<string, unknown> => Object.fromEntries([...skippedEntries, ...endpoints])
+
+  const flushSync = (): boolean => {
+    if (!persist) {
+      authorizationPending = false
+      return true
+    }
+    if (compatibility?.flush() === false) return false
+    try {
+      writeFileDurableSync(filePath, JSON.stringify(snapshot(), null, 2) + "\n")
+    } catch {
+      console.warn("[inbound-endpoints] could not save entries")
+      return false
+    }
+    if (persistTimer) clearTimeout(persistTimer)
+    persistTimer = null
+    authorizationPending = false
+    compatibility?.finish()
+    // Keep approval records until the entry deletion or replacement is durable.
+    if (pendingWithdrawals.size) {
+      for (const slug of pendingWithdrawals) compatibility?.update(slug)
+      pendingWithdrawals.clear()
+      compatibility?.flush()
+    }
+    return true
   }
 
   const schedulePersist = (): void => {
     if (!persist) return
     if (persistTimer) clearTimeout(persistTimer)
     persistTimer = setTimeout(() => {
-      void (async () => {
-        try {
-          const snap = snapshot()
-          await fsp.mkdir(dirname(filePath), { recursive: true })
-          // mode 0600 -- each endpoint's webhook secret is stored in
-          // plaintext here (same tradeoff as transmitter-bindings.json),
-          // matching every other credential-bearing file in this runtime
-          // (telegram-bot-creds, pairing-registry, user-presets, ...). The
-          // mode option only applies on file CREATION, so chmod explicitly
-          // too -- an already-existing file (e.g. from before this fix)
-          // would otherwise keep whatever permissions it already had.
-          await fsp.writeFile(filePath, JSON.stringify(snap, null, 2) + "\n", { mode: 0o600 })
-          await fsp.chmod(filePath, 0o600)
-        } catch (err) {
-          console.warn(
-            `[inbound-endpoints] persist failed: ${err instanceof Error ? err.message : String(err)}`,
-          )
-        }
-      })()
+      persistTimer = null
+      flushSync()
     }, debounceMs)
   }
 
-  const flushSync = (): void => {
-    if (!persist) return
-    // A pending debounced write would otherwise still fire up to
-    // debounceMs later, keeping the event loop alive past shutdown.
-    if (persistTimer) {
-      clearTimeout(persistTimer)
-      persistTimer = null
+  const checkpoint = (): (() => void) => {
+    const savedEndpoints = new Map(endpoints)
+    const savedWithdrawals = new Set(pendingWithdrawals)
+    const savedAuthorizationPending = authorizationPending
+    const restoreCompatibility = compatibility?.checkpoint()
+    return () => {
+      restoreCompatibility?.()
+      endpoints.clear()
+      for (const [slug, entry] of savedEndpoints) endpoints.set(slug, entry)
+      pendingWithdrawals = savedWithdrawals
+      authorizationPending = savedAuthorizationPending
     }
-    try {
-      const snap = snapshot()
-      mkdirSync(dirname(filePath), { recursive: true })
-      writeFileSync(filePath, JSON.stringify(snap, null, 2) + "\n", { mode: 0o600 })
-      chmodSync(filePath, 0o600)
-    } catch {
-      // best-effort — never throw in shutdown path
+  }
+
+  const prepareWrite = (mustSave: boolean): (() => void) | undefined => {
+    const restore = mustSave ? checkpoint() : undefined
+    if (!authorizationPending) return restore
+    if (flushSync()) return mustSave ? checkpoint() : undefined
+    if (restore) {
+      restore()
+      throw new Error("could not finish saving the previous endpoint change")
     }
   }
 
@@ -288,7 +315,10 @@ export function createInboundEndpointStore(
             "(or an explicit insecure: true, never accepted on the public entry)",
         )
       }
-      const ownerProof = judgeEntryWrite(endpoints.get(e.slug), e, join(dirname(filePath), "config.json"))
+      const previous = endpoints.get(e.slug)
+      const ownerProof = judgeEntryWrite(previous, e, configPath)
+      const changed = !previous || entryDefinitionChanged(previous, e)
+      const authorizationChanged = changed || ownerProof !== (previous?.ownerProof === true)
       const createdTs = e.createdTs ?? nowMs()
       const endpoint: InboundEndpoint = {
         slug: e.slug,
@@ -302,15 +332,69 @@ export function createInboundEndpointStore(
         createdTs,
         lastSeenTs: e.lastSeenTs,
         ...(ownerProof ? { ownerProof } : {}),
+        ...(!authorizationChanged && previous?.carriedOverApproval ? { carriedOverApproval: true } : {}),
+        ...(e.provider === "telegram" && (changed || previous?.approvalWriteVersion === 1)
+          ? { approvalWriteVersion: 1 } : {}),
       }
-      endpoints.set(e.slug, endpoint)
+      if (authorizationChanged) {
+        const owner = hasOwnerEntryProof()
+        const mustSave = owner && (isApprovalEntry(previous, configPath) || isApprovalEntry(endpoint, configPath))
+        const restore = prepareWrite(mustSave)
+        const withdrawAfterSave = owner && previous !== undefined &&
+          (!ownerProof || endpoint.provider !== "telegram" || !endpoint.secret)
+        if (!withdrawAfterSave && compatibility?.update(e.slug, endpoint) === false) {
+          if (restore) {
+            restore()
+            throw new Error("could not preserve approval webhook state")
+          }
+          delete endpoint.ownerProof
+        }
+        pendingWithdrawals.delete(e.slug)
+        endpoints.set(e.slug, endpoint)
+        if (withdrawAfterSave) {
+          if (persist) pendingWithdrawals.add(e.slug)
+        } else if (endpoint.ownerProof && endpoint.provider === "telegram" && endpoint.secret) {
+          authorizationPending = true
+        }
+        if (!flushSync()) {
+          if (restore) {
+            restore()
+            throw new Error("could not save endpoint change")
+          }
+          schedulePersist()
+        }
+        skippedEntries.delete(e.slug)
+      } else {
+        endpoints.set(e.slug, endpoint)
+        compatibility?.flush()
+        schedulePersist()
+      }
+      return endpoints.get(e.slug) ?? endpoint
+    },
+
+    updateLastSeen(slug: string, lastSeenTs: number): void {
+      const entry = endpoints.get(slug)
+      if (!entry) return
+      endpoints.set(slug, { ...entry, lastSeenTs })
       schedulePersist()
-      return endpoint
     },
 
     remove(slug: string): boolean {
-      judgeEntryRemoval(endpoints.get(slug), join(dirname(filePath), "config.json"))
-      const existed = endpoints.delete(slug)
+      const entry = endpoints.get(slug)
+      judgeEntryRemoval(entry, configPath)
+      if (entry) {
+        const mustSave = hasOwnerEntryProof() && isApprovalEntry(entry, configPath)
+        const restore = prepareWrite(mustSave)
+        endpoints.delete(slug)
+        if (persist) pendingWithdrawals.add(slug)
+        if (!flushSync()) {
+          if (restore) {
+            restore()
+            throw new Error("could not save endpoint removal")
+          }
+          schedulePersist()
+        }
+      }
       // Always forget the slug's seen ids, on disk too, so a re-created slug
       // does not inherit stale duplicates after a restart.
       if (seen.has(slug)) {
@@ -318,8 +402,7 @@ export function createInboundEndpointStore(
         seen.delete(slug)
         writeSeenFile()
       }
-      if (existed) schedulePersist()
-      return existed
+      return entry !== undefined
     },
 
     list(): InboundEndpoint[] {

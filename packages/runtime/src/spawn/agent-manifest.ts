@@ -29,7 +29,7 @@ import type { Grant } from "@agentproto/policy"
 import { stripOwner } from "@agentproto/app"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import { projectAgentToSpawn, withToolsDeclared, type AgentProjectionCaps, type AgentSpawnProjection } from "../agent-projection.js"
-import { NativeToolsDeclarationError } from "../tools/native-tools/declared.js"
+import { NativeToolsDeclarationError, type NativeToolsMode } from "../tools/native-tools/declared.js"
 import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
 import { agentOnEnablesClerk } from "../action-hooks/clerk-on-entry.js"
 import { parseAgentMemoryBinding, type AgentMemoryBinding } from "../memory/stores.js"
@@ -110,8 +110,8 @@ export interface AgentManifestSpawnDefaults {
   readonly skills?: string[]
   /** Gateway allowlist (`?allowTools=`). */
   readonly tools?: string[]
-  /** The manifest gives the agent none of the harness's built-in tools. */
-  readonly nativeTools?: "none"
+  /** The manifest limits the harness's built-in tools: none, or web search only. */
+  readonly nativeTools?: NativeToolsMode
   /** Filters on the manifest's non-daemon MCP servers, mounted on the matching
    *  imports at spawn (`importMountsForToolFilters`). */
   readonly importToolFilters?: Record<string, { allowTools?: string[]; denyTools?: string[] }>

@@ -22,7 +22,10 @@ export async function repairIncomplete(
     const result = await performInstall(issue.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
       skipDaemonChecks: true,
     }).catch(() => ({ ok: false as const }))
-    if (result.ok && result.record.appId === issue.appId) repaired.push(issue.appId)
+    if (result.ok && result.record.appId === issue.appId) {
+      repaired.push(issue.appId)
+      if (result.linkRouteAdded) console.warn(`[app-registry] "${issue.appId}" now declares ui.linkRoute: ${result.linkRouteAdded}.`)
+    }
   }
   return repaired
 }

@@ -354,6 +354,8 @@ interface PendingRequest {
   mcpTool?: string
   registeredMcpTool?: string
   streaming?: boolean
+  /** Is the response one meant to stay open? */
+  isStream?: () => boolean
 }
 
 /** Requests whose response is still open, whichever server of this process took them. */
@@ -371,6 +373,17 @@ export function openRequestCounts(limit = 10): Record<string, number> {
     counts.set(route, (counts.get(route) ?? 0) + 1)
   }
   return Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]).slice(0, limit))
+}
+
+/** Seconds the oldest open request of each route has been running, longest first. Streams stay open by design and are left out. */
+export function openRequestAges(limit = 10, nowMs: number = performance.now()): Record<string, number> {
+  const ages = new Map<string, number>()
+  for (const entry of openRequests) {
+    if (entry.isStream?.()) continue
+    const route = loggedRoute(entry)
+    ages.set(route, Math.max(ages.get(route) ?? 0, Math.round((nowMs - entry.startedAt) / 1000)))
+  }
+  return Object.fromEntries([...ages].sort((a, b) => b[1] - a[1]).slice(0, limit))
 }
 
 export interface RequestTimingOptions {
@@ -453,6 +466,7 @@ export function createRequestTiming(options: RequestTimingOptions = {}): Request
         path: req.url ?? "/",
         responseBytes: 0,
       }
+      entry.isStream = () => isStream(req, res, entry)
       pending.set(req, entry)
       openRequests.add(entry)
       res.once("close", () => {

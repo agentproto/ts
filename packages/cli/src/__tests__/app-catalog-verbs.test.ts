@@ -63,6 +63,7 @@ function result(texts: unknown[], isError = false) {
 }
 
 beforeEach(async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline") }))
   home = await mkdtemp(join(tmpdir(), "app-verbs-"))
   process.env.HOME = home
   h.calls.length = 0
@@ -72,6 +73,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.unstubAllGlobals()
   process.env.HOME = originalHome
   await rm(home, { recursive: true, force: true })
   vi.restoreAllMocks()

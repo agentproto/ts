@@ -43,7 +43,8 @@
 
 import { stat } from "node:fs/promises"
 
-import { coldSessionRows, coldSessionRowsSince, mayHoldRecordsSince } from "../sessions/cold-list.js"
+import { coldSessionRows, coldSessionRowsById, mayHoldRecordsSince } from "../sessions/cold-list.js"
+import { mapSessionIndexBatches } from "../sessions/index-store.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import { openEventRecords } from "./events-jsonl-reader.js"
 import { buildTranscriptChain } from "./transcript-search.js"
@@ -489,24 +490,49 @@ function toSource(row: SourceRow, baseDir: string | undefined): ConversationSour
   }
 }
 
+/** What a conversation read is about: every session of a label (optionally
+ *  only those that may hold records since `sinceMs`), or one session and its
+ *  lineage. */
+export type ConversationRowsTarget = { label: string; sinceMs?: number } | { sessionId: string }
+
 /**
- * Every row that may carry a label: the registry's (archived included) plus
- * the cold sessions only the on-disk sidecars still know. A registry row wins
- * over a sidecar of the same id.
+ * The rows a conversation read needs: the registry's (archived included) plus
+ * the cold sessions only the disk still knows, a registry row winning over a
+ * disk row of the same id. Never one read per session of the store:
  *
- * `sinceMs` leaves out the cold sessions that cannot hold anything since then,
- * without reading their sidecar. Only for a read by label: a session's lineage
- * needs the links of its older ancestors too.
+ *  - by label, the cold rows come from the store's catalog, and only the ones
+ *    carrying the label are `stat`-ed for `sinceMs`;
+ *  - by session, only the session and the ancestors its lineage names are
+ *    read from disk, one sidecar each.
  */
 export async function conversationRows(
   registry: Pick<SessionsRegistry, "list" | "transcriptBaseDir">,
-  sinceMs?: number,
+  target: ConversationRowsTarget,
 ): Promise<SessionDescriptor[]> {
-  const cold = sinceMs === undefined
-    ? await coldSessionRows(registry.transcriptBaseDir)
-    : await coldSessionRowsSince(sinceMs, registry.transcriptBaseDir)
-  const rows = new Map(cold.map(row => [row.id, row]))
+  const rows = new Map<string, SessionDescriptor>()
   for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
+  const baseDir = registry.transcriptBaseDir
+  if ("label" in target) {
+    const labelled = (await coldSessionRows(baseDir)).filter(row => row.label === target.label && !rows.has(row.id))
+    const since = target.sinceMs
+    if (since === undefined) return [...labelled, ...rows.values()]
+    // No transcript, or none written since the window start: nothing to read.
+    const recent = await mapSessionIndexBatches(labelled, row =>
+      stat(sessionEventsPath(row.id, baseDir)).then(file => mayHoldRecordsSince(file, since), () => false),
+    )
+    return [...labelled.filter((_, i) => recent[i]), ...rows.values()]
+  }
+  // Walk the lineage over what is held, reading from disk only the ids the
+  // walk reaches and the registry does not hold, until nothing new appears.
+  const tried = new Set<string>()
+  for (;;) {
+    const missing = buildTranscriptChain(target.sessionId, id => rows.get(id))
+      .map(node => node.sessionId)
+      .filter(id => !rows.has(id) && !tried.has(id))
+    if (missing.length === 0) break
+    for (const id of missing) tried.add(id)
+    for (const row of await coldSessionRowsById(missing, baseDir)) rows.set(row.id, row)
+  }
   return [...rows.values()]
 }
 

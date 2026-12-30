@@ -62,6 +62,7 @@ import { reviewProbeReadZone, reviewWorktreeReadZones } from "../review/worktree
 import { canonicalizePath } from "@agentproto/command-sandbox"
 import { stageSpawningCaller } from "../spawn/caller-context.js"
 import { sessionRestrictionsFor } from "../tools/session-restrictions/record.js"
+import type { NativeToolsMode } from "../tools/native-tools/declared.js"
 import { nativeToolsStart } from "../tools/native-tools/enforce.js"
 
 /** Prompt provenance for workflow steps — classified as automated (`isAutomatedPromptSource`)
@@ -315,7 +316,7 @@ export class SessionsRegistryAgentHost implements AgentSessionHost {
       route?: string
       agentTools?: readonly string[]
       agentWarnings?: readonly string[]
-      agentNativeTools?: "none"
+      agentNativeTools?: NativeToolsMode
       stepKey?: string
     },
   ): Promise<string> {

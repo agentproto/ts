@@ -89,6 +89,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
               ...(updated.record.version !== undefined ? { version: updated.record.version } : {}),
               ...insteadOfPayload(catalogStaged),
               ...ownerOpensNote(app, updated.record),
+              ...(updated.linkRouteAdded !== undefined ? { linkRouteAdded: updated.linkRouteAdded } : {}),
               ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(updated.warnings !== undefined && updated.warnings.length > 0 ? { warnings: updated.warnings } : {}),
             })
           }
@@ -135,6 +136,7 @@ export function registerAppUpdateTools(server: McpServer, ctx: AppUpdateToolsCon
           from,
           to,
           ...ownerOpensNote(app, result.record),
+          ...(result.linkRouteAdded !== undefined ? { linkRouteAdded: result.linkRouteAdded } : {}),
           ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}), ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
         })
       } catch (err) {

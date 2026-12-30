@@ -78,7 +78,10 @@ export async function handleConversationTurns(
     limit = Number(limitRaw)
   }
 
-  const rows = await conversationRows(registry, label !== undefined ? sinceMs : undefined)
+  const rows = await conversationRows(
+    registry,
+    label !== undefined ? { label, ...(sinceMs !== undefined ? { sinceMs } : {}) } : { sessionId: sessionId! },
+  )
   const baseDir = registry.transcriptBaseDir
   if (sessionId !== undefined && !rows.some(r => r.id === sessionId)) {
     return { status: 404, body: { error: "session_not_found", message: `session "${sessionId}" not found`, sessionId } }

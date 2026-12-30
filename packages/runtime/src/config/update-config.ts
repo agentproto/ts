@@ -13,14 +13,14 @@ import { readFileSync } from "node:fs"
  */
 export async function updateConfig<T>(
   mutate: (current: AgentprotoConfig) => { config?: AgentprotoConfig; value: T } | Promise<{ config?: AgentprotoConfig; value: T }>,
-  opts: { path?: string } = {},
+  opts: { path?: string; rejectDuplicateKeys?: boolean; preserveVersion?: boolean } = {},
 ): Promise<T> {
   const target = opts.path ?? CONFIG_FILE_PATH()
   return withConfigLock(target, async () => {
-    const { config, raw } = await loadConfigStrictWithRaw(opts.path)
+    const { config, raw } = await loadConfigStrictWithRaw(opts.path, { ...opts, forWrite: true })
     const out = await mutate(config)
     if (out.config === undefined) return out.value
-    await saveConfigIfUnchanged(out.config, raw, target)
+    await saveConfigIfUnchanged(out.config, raw, target, opts)
     return out.value
   })
 }
@@ -38,10 +38,11 @@ export class ConfigChangedError extends Error {
  * writer that does not take the configuration lock (an editor) cannot have its change overwritten. Throws `ConfigChangedError` (nothing written).
  * For a caller that already holds the lock and read with `loadConfigStrictWithRaw`.
  */
-export async function saveConfigIfUnchanged(next: AgentprotoConfig, raw: string | null, path?: string): Promise<void> {
+export async function saveConfigIfUnchanged(next: AgentprotoConfig, raw: string | null, path?: string, opts: { preserveVersion?: boolean } = {}): Promise<void> {
   const target = path ?? CONFIG_FILE_PATH()
   let committed = false
   await saveConfig(next, path, {
+    ...opts,
     commitIf: () => {
       try {
         committed = readFileSync(target, "utf8") === raw

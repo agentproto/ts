@@ -116,13 +116,9 @@ async function runEnable(args: readonly string[]): Promise<number> {
     body.targetPort = targetPort
   }
   if (values["target-host"]) body.targetHost = values["target-host"]
-  if (values.qr) {
-    body.phoneLink = true
-    process.stderr.write(
-      "agentproto remote enable: pairing is the recommended phone path " +
-        "(`agentproto pair offer --qr`); this link is readable by Cloudflare.\n",
-    )
-  }
+  if (values.qr) body.phoneLink = true
+  const phoneLinkNotice = "agentproto remote enable: pairing is the recommended phone path " +
+    "(`agentproto pair offer --qr`); this link is readable by Cloudflare.\n"
 
   let result: EnableResult
   try {
@@ -132,12 +128,14 @@ async function runEnable(args: readonly string[]): Promise<number> {
       endpoint.token,
     )
   } catch (err) {
+    if (values.qr) process.stderr.write(phoneLinkNotice)
     process.stderr.write(
       `agentproto remote enable: ${err instanceof Error ? err.message : String(err)}\n`,
     )
     return 1
   }
 
+  if (values.qr && !result.phoneLinkRefusal) process.stderr.write(phoneLinkNotice)
   if (values.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + "\n")
   } else {
@@ -149,12 +147,15 @@ async function runEnable(args: readonly string[]): Promise<number> {
     }
     if (result.mcpEndpoint) process.stdout.write(`  mcp      ${result.mcpEndpoint}\n`)
     if (result.phoneUrl) process.stdout.write(`  phone    ${result.phoneUrl}\n`)
+    if (result.phoneLinkRefusal) process.stdout.write(`  phone    ${result.phoneLinkRefusal}\n`)
     if (result.warning) process.stdout.write(`  ${result.warning}\n`)
   }
 
   if (values.qr) {
     if (result.phoneUrl) {
       await printQr(result.phoneUrl)
+    } else if (result.phoneLinkRefusal) {
+      process.stderr.write(`agentproto remote enable: --qr: ${result.phoneLinkRefusal}\n`)
     } else {
       process.stderr.write(
         "agentproto remote enable: --qr has nothing to render — no phoneUrl " +

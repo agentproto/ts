@@ -156,6 +156,7 @@ export async function emitApp(app: EmitInput, dir: string): Promise<EmittedApp> 
       ...(app.ui.tools !== undefined ? { tools: app.ui.tools } : {}),
       ...(app.ui.pageTools !== undefined ? { pageTools: app.ui.pageTools } : {}),
       ...(app.ui.renders !== undefined ? { renders: app.ui.renders } : {}),
+      ...(app.ui.linkRoute !== undefined ? { linkRoute: app.ui.linkRoute } : {}),
       ...(app.ui.toolScope !== undefined ? { toolScope: app.ui.toolScope } : {}),
       ...(app.ui.port !== undefined ? { port: app.ui.port } : {}),
       ...(app.ui.hidden !== undefined ? { hidden: app.ui.hidden } : {}),

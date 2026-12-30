@@ -275,3 +275,77 @@ describe("queued items carry their admission verdict", () => {
     expect(target.sent.some(p => p.includes("keep-going"))).toBe(false)
   })
 })
+
+
+describe("cron job proof on edit", () => {
+  const action = { kind: "tool", tool: "worktree_gc" } as const
+  const withScheduler = async <T>(fn: (scheduler: ReturnType<typeof createCronScheduler>) => Promise<T>): Promise<T> => {
+    const scheduler = createCronScheduler({ sessionEvents: createSessionEventBus(), registry, workspace: tmp })
+    try {
+      return await fn(scheduler)
+    } finally {
+      scheduler.shutdown()
+    }
+  }
+
+  it("drops a proven operator creator's proof when an unproven caller edits the action", async () => {
+    await withScheduler(async scheduler => {
+      const job = await scheduler.create({ schedule: "0 0 1 1 *", action, createdBy: { kind: "operator", proven: true } })
+      const edited = await scheduler.update(job.id, { action }, asAnonymous(() => operatorCronCreator()))
+      expect(edited.createdBy).toEqual({ kind: "operator" })
+      expect(scheduler.get(job.id)?.createdBy).toEqual({ kind: "operator" })
+    })
+  })
+
+  it("drops a verified session creator's proof when another session edits the action", async () => {
+    await withScheduler(async scheduler => {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action,
+        createdBy: { kind: "session", sessionId: "sess_creator", proof: "proven" },
+      })
+      const edited = await scheduler.update(job.id, { action }, { kind: "session", sessionId: "sess_other", proof: "proven" })
+      expect(edited.createdBy).toEqual({ kind: "session", sessionId: "sess_creator", proof: "claimed" })
+    })
+  })
+
+  it("drops a verified session creator's proof when the same session edits by a bare claim", async () => {
+    await withScheduler(async scheduler => {
+      const job = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action,
+        createdBy: { kind: "session", sessionId: "sess_creator", proof: "proven" },
+      })
+      const edited = await scheduler.update(job.id, { action }, { kind: "session", sessionId: "sess_creator", proof: "claimed" })
+      expect(edited.createdBy).toEqual({ kind: "session", sessionId: "sess_creator", proof: "claimed" })
+    })
+  })
+
+  it("keeps the creator and its proof on a proven operator's action edit, and on the same verified session's edit", async () => {
+    await withScheduler(async scheduler => {
+      const operatorJob = await scheduler.create({ schedule: "0 0 1 1 *", action, createdBy: { kind: "operator", proven: true } })
+      const keptOperator = await scheduler.update(operatorJob.id, { action }, { kind: "operator", proven: true })
+      expect(keptOperator.createdBy).toEqual({ kind: "operator", proven: true })
+
+      const sessionJob = await scheduler.create({
+        schedule: "0 0 1 1 *",
+        action,
+        createdBy: { kind: "session", sessionId: "sess_creator", proof: "proven" },
+      })
+      const keptByOperator = await scheduler.update(sessionJob.id, { action }, { kind: "operator", proven: true })
+      expect(keptByOperator.createdBy).toEqual({ kind: "session", sessionId: "sess_creator", proof: "proven" })
+      const keptBySession = await scheduler.update(sessionJob.id, { action }, { kind: "session", sessionId: "sess_creator", proof: "proven" })
+      expect(keptBySession.createdBy).toEqual({ kind: "session", sessionId: "sess_creator", proof: "proven" })
+    })
+  })
+
+  it("keeps the proof on schedule, label, pause and resume edits by an unproven caller", async () => {
+    await withScheduler(async scheduler => {
+      const job = await scheduler.create({ schedule: "0 0 1 1 *", action, createdBy: { kind: "operator", proven: true } })
+      const anonymous = asAnonymous(() => operatorCronCreator())
+      expect((await scheduler.update(job.id, { schedule: "0 1 1 1 *" }, anonymous)).createdBy).toEqual({ kind: "operator", proven: true })
+      expect((await scheduler.update(job.id, { label: "renamed", active: false }, anonymous)).createdBy).toEqual({ kind: "operator", proven: true })
+      expect((await scheduler.update(job.id, { active: true, recurring: false }, anonymous)).createdBy).toEqual({ kind: "operator", proven: true })
+    })
+  })
+})

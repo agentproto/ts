@@ -2,12 +2,13 @@ import { versionSatisfies } from "@agentproto/app"
 import type { AppSource } from "../registry.js"
 import type { AppCatalogDependency, AppCatalogEntry } from "../catalog.js"
 import type { RemoteCatalogEntryRef } from "./catalog-entries.js"
+import type { LinkRouteNote } from "./owner-opens.js"
 
 /** Most apps one plan may install (the requested app included). */
 export const MAX_PLAN_APPS = 32
 
 /** One app the plan installs. `entry`, `version` and `origin` are as the catalog gave them. */
-export interface PlanStep {
+export interface PlanStep extends LinkRouteNote {
   appId: string
   name?: string
   version?: string
@@ -76,7 +77,7 @@ export interface PlanLocalEntry {
 }
 
 /** What an app directory declares: its id, version and `requires.apps`. */
-export interface LocalRequirements {
+export interface LocalRequirements extends LinkRouteNote {
   appId: string
   name?: string
   version?: string
@@ -97,7 +98,7 @@ export interface ComputeInstallPlanInput {
   readLocalRequirements: (dir: string) => Promise<LocalRequirements | { problem: string } | undefined>
 }
 
-interface Found {
+interface Found extends LinkRouteNote {
   appId: string
   name?: string
   version?: string
@@ -178,6 +179,7 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
       source: { kind: "dir", dir },
       origin,
       ...(req.ownerOpens !== undefined && req.ownerOpens.length > 0 ? { ownerOpens: req.ownerOpens } : {}),
+      ...(req.linkRouteAdded !== undefined ? { linkRouteAdded: req.linkRouteAdded } : {}),
       dependencies: req.dependencies,
     }
   }
@@ -275,6 +277,7 @@ export async function computeInstallPlan(input: ComputeInstallPlanInput): Promis
       ...(found.catalogUrl !== undefined ? { catalogUrl: found.catalogUrl } : {}),
       ...(found.entry !== undefined ? { entry: found.entry } : {}),
       ...(found.ownerOpens !== undefined ? { ownerOpens: [...found.ownerOpens] } : {}),
+      ...(found.linkRouteAdded !== undefined ? { linkRouteAdded: found.linkRouteAdded } : {}),
       requiredBy: [],
       ranges: [],
     }

@@ -105,9 +105,10 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
     permissionHold?: boolean
     /** Who the session is for the rules, when its descriptor does not exist yet (a launch, a restart): read by the wrapper that computes the native lines and never passed on to an adapter. */
     launchIdentity?: import("../approvals/native-lines/launch-identity.js").LaunchIdentity
-    /** `"none"`: the harness runs without any of its built-in tools, only `mcpServers`. Passed only to an adapter that
-     *  reports `nativeToolsOff` (`tools/native-tools/enforce.ts`); the driver refuses the start when it cannot hold it. */
-    nativeTools?: "none"
+    /** `"none"`: the harness runs without any of its built-in tools, only `mcpServers`; `"web-search"`: with only its
+     *  web search among them. Passed only to an adapter that reports the capability (`tools/native-tools/enforce.ts`);
+     *  the driver refuses the start when it cannot hold it. */
+    nativeTools?: "none" | "web-search"
     /** Native permission lines for the session (Claude Code's `permissions` block), computed by the daemon from its rules and sent in `_meta.claudeCode.options.settings`. Absent: nothing is sent. */
     nativeSettings?: { permissions: { ask?: string[]; deny?: string[]; allow?: string[] } }
     /** Hold by rules, for a session that does not hold its permission requests: `true` holds the request (a written rule speaks about it), `false` leaves the answer it always had. Never a verdict. */
@@ -227,6 +228,9 @@ export type AgentAdapterResolver = (slug: string) => Promise<{
   /** True when `startSession` honours `nativeTools: "none"` with the version this
    *  adapter pins. Omitted/false ⇒ a session that needs it is refused. */
   nativeToolsOff?: true
+  /** True when `startSession` honours `nativeTools: "web-search"` with the version
+   *  this adapter pins. Omitted/false ⇒ a session that needs it is refused. */
+  nativeToolsWebSearch?: true
   /** True when this adapter declares a real system-prompt channel for
    *  `startSession({ appendSystemPrompt })` — i.e. its AIP-45 manifest has
    *  `systemPrompt` (`acp-meta` / `inline-config` / `argv` / `env-file`),
