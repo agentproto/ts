@@ -37,6 +37,7 @@ Pick whichever matches what you're trying to do:
 
 - [`agentproto agent`](./verbs/agent.md) — create/list AIP-42 agent manifests under `.agents/<id>/AGENT.md`
 - [`agentproto app`](./verbs/app.md) — package, unpack, or serve an agentproto app bundle (.agentapp)
+- [`agentproto access`](./verbs/access.md) — the persons of this host, their identities and what is bound to them (operator, at the machine)
 - [`agentproto acp`](./verbs/acp.md) — manage generic ACP agents (zero-code ACP CLIs)
 - [`agentproto adapters`](./verbs/adapters.md) — manage runtime adapters (swarm-kernel substrates/dispatchers/executors)
 - [`agentproto auth`](./verbs/auth.md) — credentials: provider API keys, auth profiles, host login (RFC 8628 device flow)

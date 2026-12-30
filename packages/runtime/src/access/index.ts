@@ -1,0 +1,30 @@
+/**
+ * `@agentproto/runtime/access`: the access registry, its reader, its writer and its decision.
+ *
+ * The writer's guards say what may be written, not who may write it: whoever
+ * calls it (`withAccessLock`) must first hold the operator's proof, as
+ * `agentproto access` does.
+ */
+
+export { decide, explain, type AccessDecision, type AccessRequest } from "./decide.js"
+export { CHANNELS, HUMAN_ACTS_THROUGH, MACHINE_SUBJECT, OWNER_ROLE, personIds, unevaluatedParts } from "./evaluated.js"
+export type { AccessRegistry, Binding, Identity, Person } from "./format.js"
+export { resolveIdentity, type ProvedIdentity } from "./identity.js"
+export { EMPTY_REGISTRY, keepsAnOwner, ownsHostForGood } from "./guards.js"
+export { accessJournalPath, readAccessJournal, type AccessJournalEntry } from "./journal.js"
+export { accessRegistryCopyPath, accessRegistryPath, readAccessRegistry, type RegistryRead } from "./read.js"
+export { decodeResource, encodeResource, type ResourceRef } from "./resource-path.js"
+export {
+  AccessWriteError,
+  accessDrift,
+  accessRegistryDigest,
+  accessWasWritten,
+  inspectAccessRepair,
+  planAccessChange,
+  withAccessLock,
+  type AccessAct,
+  type AccessRepairState,
+  type AccessWritten,
+  type LockedAccess,
+  type RegistryChange,
+} from "./write.js"

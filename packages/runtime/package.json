@@ -95,6 +95,11 @@
       "import": "./dist/agentproto-home.mjs",
       "default": "./dist/agentproto-home.mjs"
     },
+    "./access": {
+      "types": "./dist/access.d.ts",
+      "import": "./dist/access.mjs",
+      "default": "./dist/access.mjs"
+    },
     "./operator-credential": {
       "types": "./dist/operator-credential.d.ts",
       "import": "./dist/operator-credential.mjs",

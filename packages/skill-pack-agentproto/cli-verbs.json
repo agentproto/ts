@@ -17,6 +17,9 @@
     "worktree"
   ],
   "verbs": {
+    "access": {
+      "exception": "the operator's own administration of who may do what on this machine: it needs a real terminal and a typed confirmation, is refused inside an agent session, and no skill may suggest that an agent run it; documented in docs/cli/verbs/access.md"
+    },
     "acp": {
       "exception": "protocol entry point started by editors, not run by an agent"
     },

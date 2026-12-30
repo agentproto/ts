@@ -12,8 +12,29 @@
 import type { AccessRegistry, Binding } from "./format.js"
 import { decodeResource } from "./resource-path.js"
 
+/**
+ * The adapters known here, and whether a human acts through each: through one
+ * that does not, nobody can answer or change anything, so it is not a way in for
+ * the last owner.
+ */
+export const HUMAN_ACTS_THROUGH: Readonly<Record<string, boolean>> = {
+  machine: true,
+  "paired-browser": true,
+  device: true,
+  telegram: true,
+  "signed-link": false,
+  "agent-key": false,
+}
+
 /** The adapters whose ids a `when.channel` condition can be read against. */
-export const CHANNELS: readonly string[] = ["machine", "paired-browser", "device", "telegram", "signed-link", "agent-key"]
+export const CHANNELS: readonly string[] = Object.keys(HUMAN_ACTS_THROUGH)
+
+/**
+ * The only subject of a `machine` identity. The registry belongs to one host and
+ * the operator proof is what proves this identity: the value identifies nothing
+ * secret and survives a credential rotation.
+ */
+export const MACHINE_SUBJECT = "local"
 
 export const OWNER_ROLE = "role://owner"
 
