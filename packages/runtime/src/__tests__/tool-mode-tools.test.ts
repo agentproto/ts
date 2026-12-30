@@ -55,6 +55,17 @@ async function setupClient(deps: ToolModeToolsDeps): Promise<Client> {
   return client
 }
 
+async function holdLock(path: string): Promise<{ release: () => Promise<void> }> {
+  const { withConfigLock } = await import("../config/config-lock.js")
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let entered!: () => void
+  const inside = new Promise<void>(resolve => { entered = resolve })
+  const holder = withConfigLock(path, async () => { entered(); await gate })
+  await inside
+  return { release: async () => { release(); await holder } }
+}
+
 describe("tool_modes_get", () => {
   it("reads the pinned modes; an unpinned mode reads as none; a stored human alias reads as approve", async () => {
     await writeFile(configPath, JSON.stringify({ tools: { modes: { "app:example-books/post-entry": { mode: "human" } } } }))
@@ -86,6 +97,16 @@ describe("tool_modes_set", () => {
     expect(parse(await client.callTool({ name: "tool_modes_set", arguments: { target: "app:example-books/post-entry", mode: "human" } }))).toMatchObject({ ok: true, mode: "approve" })
     expect(JSON.parse(await readFile(configPath, "utf8")).tools.modes).toEqual({ "app:example-books/post-entry": { mode: "approve" } })
     await client.close()
+  })
+
+  it("the real write waits for the configuration lock: nothing reaches the file while another writer holds it", async () => {
+    const held = await holdLock(configPath)
+    const pending = toolModesSet({ target: "app:example-books/post-entry", mode: "approve" }, { configPath: () => configPath })
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(JSON.parse(await readFile(configPath, "utf8")).tools).toBeUndefined()
+    await held.release()
+    expect(await pending).toMatchObject({ ok: true, mode: "approve" })
+    expect(JSON.parse(await readFile(configPath, "utf8")).tools.modes).toEqual({ "app:example-books/post-entry": { mode: "approve" } })
   })
 
   it("approver rides on approve and is stored; it is refused on auto and bypass", async () => {

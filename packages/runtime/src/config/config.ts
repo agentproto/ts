@@ -1383,7 +1383,7 @@ export async function loadConfig(path?: string): Promise<AgentprotoConfig> {
 }
 
 export { ConfigUnreadableError, loadConfigStrict } from "./config-strict.js"
-export { updateConfig, ConfigChangedError } from "./update-config.js"
+export { updateConfig, saveConfigIfUnchanged, ConfigChangedError } from "./update-config.js"
 export { withConfigLock, ConfigLockError } from "./config-lock.js"
 
 /** Split a dotted key into path segments. `models.<role>` is the one

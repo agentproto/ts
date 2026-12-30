@@ -122,6 +122,27 @@ describe("answering", () => {
     expect(readRulesSeal(home).kind).toBe("absent")
   })
 
+  it("the write of the block waits for the configuration lock: nothing reaches the file while another writer holds it", async () => {
+    const e = boot()
+    const { id } = await propose(e, DENY)
+    const held = await (async () => {
+      const { withConfigLock } = await import("../config/config-lock.js")
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      let entered!: () => void
+      const inside = new Promise<void>(resolve => { entered = resolve })
+      const holder = withConfigLock(configPath, async () => { entered(); await gate })
+      await inside
+      return { release: async () => { release(); await holder } }
+    })()
+    const pending = e.decideByChannel(id, "approve", WEB_CLICK_CHANNEL, { ...OWNER, fullView: true })
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(existsSync(configPath)).toBe(false)
+    await held.release()
+    expect((await pending).rulesOutcome).toEqual({ applied: true })
+    expect(configRules()).toEqual(DENY)
+  })
+
   it("the owner's yes on the full view seals the exact block, and the configuration says the same", async () => {
     const e = boot()
     const { id } = await propose(e, DENY)

@@ -21,7 +21,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { loadConfig, loadConfigStrict, ConfigUnreadableError, saveConfig, getConfigKey, setConfigKey, CONFIG_FILE_PATH, type AgentprotoConfig } from "../config/config.js"
+import { loadConfig, loadConfigStrict, ConfigUnreadableError, ConfigLockError, ConfigChangedError, updateConfig, saveConfig, getConfigKey, setConfigKey, CONFIG_FILE_PATH, type AgentprotoConfig } from "../config/config.js"
 import type { RuntimeEvents } from "../events.js"
 import { isSessionPrincipal, type ConfigWriteCaller } from "../config/principal.js"
 import {
@@ -59,7 +59,7 @@ export interface ToolModesGetOutput {
   modes: Record<string, ToolModeSetting>
 }
 
-export type ToolModesSetErrorCode = "invalid_input" | "operator_only" | "invalid_target" | "invalid_mode" | "invalid_config"
+export type ToolModesSetErrorCode = "invalid_input" | "operator_only" | "invalid_target" | "invalid_mode" | "invalid_config" | "write_failed"
 
 export type ToolModesSetResult =
   | { ok: true; target: string; mode?: ToolExecutionMode; unset?: boolean }
@@ -131,6 +131,24 @@ export async function toolModesSet(
       }
     }
   }
+  const withChange = (cfg: AgentprotoConfig): AgentprotoConfig => {
+    const modes = { ...((getConfigKey(cfg, TOOL_MODES_CONFIG_KEY) as Record<string, ToolModeSetting> | undefined) ?? {}) }
+    if (wantsUnset) delete modes[input.target]
+    else modes[input.target] = { mode: mode!, ...(input.approver !== undefined ? { approver: input.approver } : {}) }
+    return setConfigKey(cfg, TOOL_MODES_CONFIG_KEY, modes)
+  }
+  if (deps.loadCfg === undefined && deps.saveCfg === undefined) {
+    // The real write: under the configuration lock, over the bytes it read (see `config/config-lock.ts`).
+    try {
+      await updateConfig(cfg => ({ config: withChange(cfg), value: undefined }), deps.configPath ? { path: deps.configPath() } : {})
+    } catch (err) {
+      if (err instanceof ConfigUnreadableError) return { ok: false, error: "invalid_config", message: `tool_modes_set: ${err.message}` }
+      if (err instanceof ConfigLockError || err instanceof ConfigChangedError) return { ok: false, error: "write_failed", message: `tool_modes_set: ${err.message}` }
+      throw err
+    }
+    deps.events?.emit({ type: "config:changed", at: new Date().toISOString(), keys: [TOOL_MODES_CONFIG_KEY], applied: "hot" })
+    return wantsUnset ? { ok: true, target: input.target, unset: true } : { ok: true, target: input.target, mode: mode! }
+  }
   const loadCfg = deps.loadCfg ?? loadConfigStrict
   const saveCfg = deps.saveCfg ?? saveConfig
 
@@ -142,10 +160,7 @@ export async function toolModesSet(
     if (err instanceof ConfigUnreadableError) return { ok: false, error: "invalid_config", message: `tool_modes_set: ${err.message}` }
     throw err
   }
-  const modes = { ...((getConfigKey(cfg, TOOL_MODES_CONFIG_KEY) as Record<string, ToolModeSetting> | undefined) ?? {}) }
-  if (wantsUnset) delete modes[input.target]
-  else modes[input.target] = { mode: mode!, ...(input.approver !== undefined ? { approver: input.approver } : {}) }
-  await saveCfg(setConfigKey(cfg, TOOL_MODES_CONFIG_KEY, modes))
+  await saveCfg(withChange(cfg))
 
   deps.events?.emit({
     type: "config:changed",
