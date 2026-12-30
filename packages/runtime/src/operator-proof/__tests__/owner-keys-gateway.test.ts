@@ -17,6 +17,7 @@ import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../clie
 import { resetAnonymousOperatorPolicy } from "../policy.js"
 import type { CallerProof } from "../caller.js"
 import { runWithProof } from "../context.js"
+import { CONFIG_KEYS } from "../../config/config-schema.js"
 import { makeTelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 
 const freePort = (): Promise<number> =>
@@ -101,9 +102,23 @@ describe("the settings that say who may approve", () => {
     expect(res.ok).toBe(false)
     expect(await config()).toBe(before)
   })
+  it("knows each of them as a key that is read, never written", () => {
+    for (const path of ["approvals.humanTelegramIds", "approvals.linkAnswerBots", "approvals.permissionTelegramAlias"]) {
+      expect(CONFIG_KEYS.find(k => k.path === path), path).toMatchObject({ writable: false })
+    }
+  })
 })
 
 describe("the token of a bot the settings trust", () => {
+  it("follows approvals.permissionTelegramAlias, and leaves the other aliases alone", async () => {
+    await gw.stop()
+    await boot({ approvals: { humanTelegramIds: ["42"], permissionTelegramAlias: "mine" } })
+    expect(await setToken(false, "mine", "1:forged")).toContain("operator proof")
+    expect(await stored("mine")).toBeUndefined()
+    await setToken(false, "default", "1:other")
+    expect(await stored("default")).toContain("1:other")
+  })
+
   it.each(["default", "second", "Second"])("is not written without proof (%s), first registration included", async alias => {
     expect(await setToken(false, alias, "1:forged")).toContain("operator proof")
     expect(await stored(alias)).toBeUndefined()
