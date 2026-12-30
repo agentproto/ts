@@ -12,6 +12,6 @@ export function createMcpServer(opts: CreateMcpServerOptions): Promise<CreateMcp
   return createSpecServer({
     ...opts,
     assertWritable: (path, how) => refuseProtectedPath(path, { subtree: how.removes }),
-    assertReadable: path => refuseSecretRead(path),
+    assertReadable: (path, how) => refuseSecretRead(path, how),
   })
 }

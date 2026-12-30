@@ -67,7 +67,7 @@ export interface CreateMcpServerOptions {
    * Asked before a spec verb reads (`load_X`, `list_X`, `resolve_X` with a
    * `file` block) at a path its caller gave. Throws to refuse.
    */
-  assertReadable?: (path: string) => void
+  assertReadable?: (path: string, how?: { subtree: boolean }) => void
 }
 
 export interface CreateMcpServerResult {
@@ -281,7 +281,7 @@ function registerVerbs(
         .describe("Subdir names to skip (default: node_modules, .git, dist)."),
     },
     async ({ dir, skipDirs }) => {
-      assertReadable?.(anchor(dir))
+      assertReadable?.(anchor(dir), { subtree: true })
       const handles = await verbs.list(anchor(dir), { skipDirs })
       return contentText({ count: handles.length, handles })
     },

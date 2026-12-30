@@ -6,7 +6,7 @@
 
 import { HOST_CALLER } from "../permissions/caller-scope.js"
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtemp, rm, readFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, readFile, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -342,6 +342,47 @@ describe("app_state_* tools", () => {
       }),
     )
     expect(ok.event).toMatchObject({ kind: "stage-started" })
+  })
+})
+
+describe("the ledger of an app inside an agentproto home", () => {
+  let before: string | undefined
+  beforeEach(() => {
+    before = process.env["AGENTPROTO_HOME"]
+    process.env["AGENTPROTO_HOME"] = join(dir, "home")
+  })
+  afterEach(() => {
+    if (before === undefined) delete process.env["AGENTPROTO_HOME"]
+    else process.env["AGENTPROTO_HOME"] = before
+  })
+  const appAt = (stateDir: string) => ({ appId: APP_ID, dir, dataDir: join(dir, "data"), stateDir })
+
+  it("appends and reads at the default state dir, and carries a legacy ledger there", async () => {
+    const app = appAt(join(dir, "home", "app-state", encodeURIComponent(APP_ID)))
+    await mkdir(join(dir, "data", "state"), { recursive: true })
+    await writeFile(legacyAppStateEventsPath(app), "")
+    expect(await appStateLedgerExists(app)).toBe(true)
+    await appendAppStateEvent(app, stageStarted("s"))
+    await appendAppStateEvent(app, stageStarted("t"))
+    expect((await readAppStateEvents(app)).events).toHaveLength(2)
+    await expect(readFile(legacyAppStateEventsPath(app), "utf8")).rejects.toThrow("ENOENT")
+  })
+
+  it("touches nothing closed, whether by its state dir or by a link at the ledger", async () => {
+    const home = join(dir, "home")
+    await mkdir(join(home, "keys"), { recursive: true })
+    await writeFile(join(home, "config.json"), "{}")
+    const hostile = appAt(join(home, "keys"))
+    await expect(appendAppStateEvent(hostile, stageStarted("s"))).rejects.toThrow("no tool writes there")
+    await expect(readAppStateEvents(hostile)).rejects.toThrow("no tool reads or copies it")
+    expect(await appStateLedgerExists(hostile)).toBe(false)
+
+    const linked = appAt(join(home, "app-state", "linked"))
+    await mkdir(linked.stateDir, { recursive: true })
+    await symlink(join(home, "config.json"), appStateEventsPath(linked))
+    await expect(appendAppStateEvent(linked, stageStarted("s"))).rejects.toThrow("no tool writes there")
+    await expect(readAppStateEvents(linked)).rejects.toThrow("no tool reads or copies it")
+    expect(await readFile(join(home, "config.json"), "utf8")).toBe("{}")
   })
 })
 

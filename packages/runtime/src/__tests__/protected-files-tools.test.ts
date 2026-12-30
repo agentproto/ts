@@ -5,14 +5,16 @@
  * new path argument on a tool, fails this file until it is in one of the lists.
  */
 
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
+import { pathToFileURL } from "node:url"
+import { execFileSync } from "node:child_process"
 import { driverSpec } from "@agentproto/driver"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMcpServer } from "../access/guarded-mcp-server.js"
 import { protectedPathSpellings, secretRefusal } from "../access/protected-files.js"
 import { agentprotoHome, agentprotoPath } from "../agentproto-home.js"
@@ -22,13 +24,19 @@ import { registerAppDataTools } from "../apps/data.js"
 import { registerAppExternalTools } from "../apps/external.js"
 import { earlyInstallRefusal } from "../apps/isolated/reach.js"
 import { createAppRegistry } from "../apps/registry.js"
-import { stageAgentApp } from "../apps/remote-install.js"
+import { downloadTo, stageAgentApp } from "../apps/remote-install.js"
+import { registerInstallPlanTools } from "../apps/install/plan-tools.js"
+import { loadAgentManifestDefaults } from "../spawn/agent-manifest.js"
+import { registerWorkflowTools } from "../workflows/orchestration-tools.js"
 import { resolveInstallDataDir } from "../apps/tools.js"
 import { BatchService } from "../batch/service.js"
 import { registerFsTools } from "../fs-tools.js"
 import { sendOutbound } from "../messaging/outbound-adapters.js"
 import { HOST_CALLER } from "../permissions/caller-scope.js"
-import { stageCollectEvidence } from "../review/decision-workflow-tools.js"
+import { stageCollectEvidence, stageSelectReview } from "../review/decision-workflow-tools.js"
+import { createReviewPackLoader } from "../review/pack-loader.js"
+import { createReviewLedger } from "../review/ledger.js"
+import { createReviewLaneExecutor, createReviewRunner } from "../review/runner.js"
 import { addSessionArtifact, setDefaultArtifactAllowedDirs } from "../sessions/artifacts.js"
 import { importSkill } from "../skill-imports.js"
 import { bootToolSurface } from "../tools/tool-surface.js"
@@ -71,6 +79,8 @@ const READ_GUARDED: Record<string, string> = {
   "list_driver:dir": "here",
   "resolve_driver:baseDir": "here",
   "resolve_driver:block.file": "here",
+  "workflow_run_file:path": "here",
+  "agent_start:agentPath": "here (loadAgentManifestDefaults)",
   "app_install:licenseFile": "apps/entitled/__tests__/install-tools.test.ts",
   "branch_gc_restore:logPath": "branch-gc-surface.test.ts",
   "decision_run_review:manifestPath": "not shown: the same manifest loader as review_run, behind the earlier decision stages",
@@ -87,11 +97,11 @@ const EXEMPT: ReadonlyArray<readonly [reason: string, args: string]> = [
   ["a directory git is run in", "review_export:cwd"],
   [
     "where a program runs or which repository is meant: what a program with a terminal writes is the documented limit",
-    "agent_export:cwd agent_start:agentPath agent_start:cwd agentproto_reviews:cwd app_run:cwd command_execute:cwd command_log_tail:cwd " +
+    "agent_export:cwd agent_start:cwd agentproto_reviews:cwd app_run:cwd command_execute:cwd command_log_tail:cwd " +
       "conversation_export:cwd cron_create:action.agentPath cron_create:action.cwd cron_update:action.agentPath cron_update:action.cwd " +
       "decision_collect_evidence:cwd decision_run_review:cwd decision_select_review:cwd desktop_conversation_create:cwd " +
       "inbound_watcher_start:cwd llm_endpoint_start:binPath review_ledger:cwd review_pr:cwd review_run:cwd review_run:pr.repo " +
-      "session_list:cwd terminal_start:cwd user_preset_save:config.cwd user_preset_save:cwd workflow_run_file:cwd workflow_run_file:path " +
+      "session_list:cwd terminal_start:cwd user_preset_save:config.cwd user_preset_save:cwd workflow_run_file:cwd " +
       "workflow_start:cwd branch_gc:repoRoot branch_gc_restore:repoRoot branch_gc_verdict:repoRoot branch_gc_verdict_get:repoRoot " +
       "branch_gc_review_worktree:repoRoot model_roles:repoRoot sandbox_checkpoint_gc:repoRoot worktree_gc:repoRoot worktree_status:repoRoot",
   ],
@@ -413,6 +423,87 @@ describe("each tool that opens a path refuses a secret", () => {
     await expect(stageAgentApp({ appsDir: join(root, "apps"), file: secret })).rejects.toThrow(NOT_READ)
   })
 
+  it("a download from a file, and a Telegram attachment", async () => {
+    await expect(downloadTo(pathToFileURL(secret).href, join(root, "work", "copy"))).rejects.toThrow(NOT_READ)
+    expect(existsSync(join(root, "work", "copy"))).toBe(false)
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("no network in tests")))
+    try {
+      const sent = await sendOutbound(
+        "telegram",
+        { alias: "a", source: "s", contactRef: "c", text: "t", attachments: [{ path: secret, type: "document" }] },
+        { mcpProxy: {} as never, telegramCreds: { read: async () => ({ token: "t" }) } as never },
+      )
+      expect(sent).toMatchObject({ ok: false, error: expect.stringMatching(NOT_READ) })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("app_install_plan of a folder that holds them", async () => {
+    const server = new McpServer({ name: "plan", version: "0.0.0" })
+    registerInstallPlanTools(server, {
+      appRegistry: createAppRegistry(),
+      loadLocalCatalog: async () => ({ apps: [], sources: [] }),
+      loadRemoteCatalogEntries: async () => ({ remoteEntries: [], warnings: [] }),
+    } as never)
+    await refuses(await connect(server), "app_install_plan", { dir: root })
+  })
+
+  it("an AGENT.md and a WORKFLOW.md", async () => {
+    expect(await loadAgentManifestDefaults(secret, { adapter: "a" })).toMatchObject({ ok: false, message: expect.stringMatching(NOT_READ) })
+    const startFromFile = vi.fn()
+    const server = new McpServer({ name: "workflows", version: "0.0.0" })
+    registerWorkflowTools(server, { workflowRunner: { startFromFile } as never, answerCtx: {} as never })
+    await refuses(await connect(server), "workflow_run_file", { path: secret })
+    expect(startFromFile).not.toHaveBeenCalled()
+  })
+
+  it("a review pack and its rubric", async () => {
+    const work = join(root, "work")
+    const loader = createReviewPackLoader({ repoRoot: work, manifestDir: work })
+    mkdirSync(join(work, "closed"))
+    linkSync(secret, join(work, "closed", "REVIEW.md"))
+    await expect(loader.load("./closed")).rejects.toThrow(NOT_READ)
+    mkdirSync(join(work, "pack"))
+    writeFileSync(join(work, "pack", "REVIEW.md"), "---\nkind: review-pack\nid: core\nversion: 1.0.0\nchecks:\n  - {id: c, kind: agent, rubric: ./r.md, blockOn: high}\n---\n\nPack.\n")
+    linkSync(secret, join(work, "pack", "r.md"))
+    await expect((await loader.load("./pack")).readRubric("./r.md")).rejects.toThrow(NOT_READ)
+  })
+
+  it("the policy stage's manifest, and the rubrics of a review and of its lane", async () => {
+    const repo = join(root, "work", "repo")
+    mkdirSync(repo)
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { stdio: "ignore" })
+    git("init", "-q", "-b", "main")
+    writeFileSync(
+      join(repo, "REVIEW.md"),
+      "---\nkind: review\nid: demo\ntarget: {kind: git-range, base: main}\nchecks:\n  - {id: c, kind: agent, rubric: ./r.md, preset: p, blockOn: high}\nbindings:\n  local: {checks: [c]}\n---\n\nDemo.\n",
+    )
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    linkSync(secret, join(repo, "r.md"))
+
+    const policy = "---\nschema: 1\nchoices: [light, deep]\ndefault: light\ncriteria: {light: a, deep: b}\nclassifier: {kind: none}\n---\n"
+    const selected = await stageSelectReview({
+      policy,
+      cwd: repo,
+      manifestPath: secret,
+      escalate: { decision: { choice: "light", status: "decided" } },
+      bindings: { light: "local" },
+    } as never)
+    expect(selected).toMatchObject({ state: "refused", reason: expect.stringMatching(NOT_READ) })
+
+    const reviewers = { run: vi.fn() }
+    const runner = createReviewRunner({ ledger: createReviewLedger({ root: join(root, "ledger") }), reviewers })
+    const run = await runner.wait(runner.start({ cwd: repo }).runId)
+    expect(run!.error).toMatch(NOT_READ)
+
+    const lanes = createReviewLaneExecutor({ runId: "r", reviewId: "demo", repoRoot: repo, manifestPath: join(repo, "REVIEW.md"), runDir: join(root, "lanes"), reviewers })
+    const lane = await lanes.runLane({ kind: "agent", check: { id: "c", kind: "agent", rubric: "./r.md" }, target: {} } as never)
+    expect(lane).toMatchObject({ outcome: "skipped", error: expect.stringMatching(/rubric not found/) })
+    expect(reviewers.run).not.toHaveBeenCalled()
+  })
+
   it("an app folder that holds them", async () => {
     for (const dir of [agentprotoHome(), root]) {
       expect(await earlyInstallRefusal(dir, () => undefined)).toMatch(NOT_READ)
@@ -426,11 +517,14 @@ describe("each tool that opens a path refuses a secret", () => {
     const client = await connect(server)
     await refuses(client, "load_driver", { path: secret })
     await refuses(client, "list_driver", { dir: agentprotoPath("keys") })
+    // The whole folder is walked: one that holds a secret is refused.
+    await refuses(client, "list_driver", { dir: agentprotoHome() })
+    await refuses(client, "list_driver", { dir: root })
     await refuses(client, "resolve_driver", { block: { file: "config.json" }, baseDir: agentprotoHome() })
   })
 })
 
-describe("a workspace and a worktree inside the home work in full", () => {
+describe("a worktree and a run folder inside the home work in full", () => {
   let previousHome: string | undefined
   let root: string
 
@@ -448,7 +542,7 @@ describe("a workspace and a worktree inside the home work in full", () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it.each(["workspaces/w", "worktrees/repo/branch", "runs/r"])("%s: read, write, list, delete and app data", async place => {
+  it.each(["worktrees/repo/branch", "runs/r"])("%s: read, write, list, delete and app data", async place => {
     const workspace = agentprotoPath(...place.split("/"))
     mkdirSync(workspace, { recursive: true })
     const server = new McpServer({ name: "work", version: "0.0.0" })

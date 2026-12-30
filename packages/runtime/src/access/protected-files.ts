@@ -1,11 +1,14 @@
 /**
  * What the daemon's tools are kept away from in an agentproto home. What is in a
- * home is closed unless it is named open:
+ * home is closed unless it is named open, for reading as for writing:
  *
- *  - writing: only below `WRITABLE_FOLDERS`, and below the `data` folders of the
- *    apps installed in `apps/`;
+ *  - writing: only below `WRITABLE_FOLDERS`, and below the data folder of an app
+ *    installed in `apps/` (`apps/<slug>/data`, its `data.migrated-*` and
+ *    `data.rolled-back-*`); never a run's `journal.json` (nor removing or moving
+ *    what holds one) or an app's ledger `app-state/<app>/events.jsonl`, which
+ *    only the ledger's own functions append to;
  *  - reading and copying: a file directly in a home only when `READABLE_FILES`
- *    names it; a folder unless its name is, or starts with, a closed one.
+ *    names it; below a folder only when `READABLE_FOLDERS` names it.
  *
  * The names in `SECRETS` and `RECORDS` are also followed where they really lead
  * (a link out of the home, a hard link), as are the links to files found in a
@@ -26,7 +29,7 @@
  * the same user, reads and writes these files directly.
  */
 
-import { lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
 import { copyFile, mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, parse, resolve } from "node:path"
@@ -43,8 +46,11 @@ export class ProtectedPathError extends Error {
 }
 
 /** What authenticates, by its name under a home. Directories count with all below them. */
-const SECRETS = [
+export const SECRETS = [
+  "a2a-tasks",
   "adapter-config", // each session's harness folder: its token file, MCP config and credentials
+  "app-serve",
+  "approvals/_secrets.json",
   "auth-profiles.json",
   "auth-providers.json",
   "backups",
@@ -58,6 +64,7 @@ const SECRETS = [
   "daemons", // runtime records, each with the daemon's bearer token
   "device-access.json",
   "entitlements",
+  "heap-snapshots",
   "hosts.json",
   "identity.json",
   "imported-mcps.json",
@@ -83,7 +90,9 @@ const SECRETS = [
   "sentinel-webhooks.json",
   "sentinels-secrets.json",
   "session-credentials.json",
+  "tunnel-sessions",
   "tunnels.json",
+  "worktree-salvage",
 ]
 
 /** What is read but never written: who gets in, what was approved, what gets run. */
@@ -116,37 +125,57 @@ const RECORDS = [
 ]
 
 /** The folders of a home where tools write: apps' data and state, and the places work is done in. */
-const WRITABLE_FOLDERS = new Set(["app-data", "app-state", "runs", "workspaces", "worktrees"])
+const WRITABLE_FOLDERS = new Set(["app-data", "app-state", "runs", "worktrees"])
+
+/** The only data folders of an app installed in `apps/`, directly below its own. */
+const APP_DATA_FOLDER = /^data(\.(migrated|rolled-back)-.+)?$/
 
 /** The files directly in a home a tool may read: records that hold no secret. */
 const READABLE_FILES = new Set(["apps.json", "cron-jobs.json", "policies.json", "routine-jobs.json", "workspaces.json"])
 
-/** No folder of a home whose name starts with one of these is read: their copies neither. */
-const CLOSED_FOLDERS = [
-  "adapter-config",
-  "backup",
-  "browser",
-  "bureau",
-  "camofox",
-  "chrome-",
-  "daemons",
-  "entitlements",
-  "keychain-",
-  "keys",
-  "mcp-credentials",
-  "mcp-mrtr",
-  "reach",
-  "secrets",
-  "upgrade-backup",
-]
-
-const closedFolder = (name: string): boolean => name.includes("-creds") || CLOSED_FOLDERS.some(closed => name.startsWith(closed))
+/** The folders of a home a tool may read. None holds a credential of the host. */
+const READABLE_FOLDERS = new Set([
+  "app-data",
+  "app-state",
+  "apps",
+  "branch-gc", // restore logs, which `branch_gc_restore` reads
+  "installed-releases",
+  "packs",
+  "plans",
+  "reports",
+  "review-packs", // pinned git checkouts the review pack loader reads
+  "reviews",
+  "roles",
+  "runs",
+  "scratch",
+  "skills",
+  "user-skills",
+  "workflow-runs",
+  "workflows", // the daemon's own catalog root, for `workflow_run_file`
+  "worktrees",
+])
 
 /** `rest`: the names that lead from a home to what a tool would write. */
-function writable(rest: readonly string[]): boolean {
-  const [top, , ...deeper] = rest
+function writable(rest: readonly string[], ownLedger: boolean): boolean {
+  const [top, , third] = rest
+  if (rest.length === 3 && top === "runs" && third === "journal.json") return false
+  if (rest.length === 3 && top === "app-state" && third === "events.jsonl") return ownLedger
   // An app installed before it had a data dir keeps its data in its own folder.
-  return WRITABLE_FOLDERS.has(top!) || (top === "apps" && deeper.some(name => name === "data" || name.startsWith("data.")))
+  return WRITABLE_FOLDERS.has(top!) || (top === "apps" && third !== undefined && APP_DATA_FOLDER.test(third))
+}
+
+/** Whether removing or moving `real` would take a run's journal with it. */
+function holdsJournal(real: string, rest: readonly string[]): boolean {
+  if (rest[0] !== "runs" || rest.length > 2) return false
+  let runs = [real]
+  if (rest.length === 1) {
+    try {
+      runs = readdirSync(real).map(name => join(real, name))
+    } catch {
+      return false
+    }
+  }
+  return runs.some(run => existsSync(join(run, "journal.json")))
 }
 
 /** This daemon's home, and the default one: another daemon's secrets are no less secret. Read at each call. */
@@ -192,7 +221,7 @@ export function protectedPaths(): string[] {
 export function protectedPathSpellings(): string[] {
   const spellings = protectedPaths().flatMap(path => {
     const links: string[] = []
-    return [path, physical(path, links), ...links]
+    return [path, resolved(path, links), ...links]
   })
   return [...new Set(spellings)]
 }
@@ -227,6 +256,24 @@ function physical(path: string, followed?: string[], links = 0): string {
     real = physical(isAbsolute(target) ? target : `${real}/${target}`, followed, links + 1)
   }
   return real
+}
+
+/** `path` followed as far as it can be: a link that loops stands for itself. */
+function resolved(path: string, followed: string[]): string {
+  try {
+    return physical(path, followed)
+  } catch (err) {
+    if (err instanceof ProtectedPathError) return path
+    throw err
+  }
+}
+
+const isLink = (path: string): boolean => {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 const fold = (name: string): string => name.normalize("NFC").toUpperCase().toLowerCase()
@@ -283,24 +330,41 @@ const isFolder = (path: string): boolean => {
 }
 
 /** What a home keeps closed by its place alone, known or not. */
-function closedByPlace(real: string, rest: readonly string[], why: string): boolean {
-  if (why === NOT_WRITTEN) return !writable(rest)
+function closedByPlace(real: string, rest: readonly string[], why: string, ownLedger: boolean): boolean {
+  if (why === NOT_WRITTEN) return !writable(rest, ownLedger)
   const name = rest[0]!
-  return rest.length > 1 || isFolder(real) ? closedFolder(name) : !READABLE_FILES.has(name)
+  if (READABLE_FOLDERS.has(name)) return false
+  return rest.length > 1 || isFolder(real) || !READABLE_FILES.has(name)
 }
 
-function refuse(path: string, held: readonly string[], subtree: boolean, why: string): void {
+interface Act {
+  readonly subtree?: boolean
+  readonly ownLedger?: boolean
+}
+
+function refuse(path: string, held: readonly string[], act: Act, why: string): void {
+  // The ledger's own functions act on the ledger itself, never on where a link at its name leads.
+  const ownLedger = act.ownLedger === true && !isLink(path)
   // As given, and with `..` applied on the text first: a caller may act on either.
   for (const spelling of new Set([path, resolve(path)])) {
-    const real = physical(spelling)
+    let real: string
+    try {
+      real = physical(spelling)
+    } catch (err) {
+      if (err instanceof ProtectedPathError) throw new ProtectedPathError(path, why)
+      throw err
+    }
     const target = anchors(real)
     const rest = inHome(target)
     // The home itself is judged by what it contains, below.
-    if (rest !== undefined && rest.length > 0 && closedByPlace(real, rest, why)) throw new ProtectedPathError(path, why)
+    if (rest !== undefined && rest.length > 0) {
+      if (closedByPlace(real, rest, why, ownLedger)) throw new ProtectedPathError(path, why)
+      if (act.subtree === true && why === NOT_WRITTEN && holdsJournal(real, rest)) throw new ProtectedPathError(path, why)
+    }
     for (const one of held) {
       const links: string[] = []
-      const guarded = anchors(physical(one, links))
-      const holds = subtree && [guarded, ...links.map(link => anchors(link, lstatSync))].some(at => atOrBelow(at, target))
+      const guarded = anchors(resolved(one, links))
+      const holds = act.subtree === true && [guarded, ...links.map(link => anchors(link, lstatSync))].some(at => atOrBelow(at, target))
       if (atOrBelow(target, guarded) || holds) throw new ProtectedPathError(path, why)
     }
   }
@@ -310,15 +374,16 @@ function refuse(path: string, held: readonly string[], subtree: boolean, why: st
  * Throws `ProtectedPathError` when writing at `path` would touch a protected
  * file. `subtree`: the act removes, moves or fills everything below `path`, so a
  * folder that CONTAINS a protected file is refused too, as is one that holds a
- * link the way to such a file goes through.
+ * link the way to such a file goes through. `ownLedger`: the caller is the app
+ * ledger itself, at the path it resolved from the app's record.
  */
-export function refuseProtectedPath(path: string, opts: { subtree?: boolean } = {}): void {
-  refuse(path, protectedPaths(), opts.subtree === true, NOT_WRITTEN)
+export function refuseProtectedPath(path: string, opts: Act = {}): void {
+  refuse(path, protectedPaths(), opts, NOT_WRITTEN)
 }
 
 /** The same for reading or copying a secret. `subtree`: everything below `path` is read. */
 export function refuseSecretRead(path: string, opts: { subtree?: boolean } = {}): void {
-  refuse(path, secretPaths(), opts.subtree === true, NOT_READ)
+  refuse(path, secretPaths(), opts, NOT_READ)
 }
 
 /** For an act that answers with a result: why it may not read all of this folder, if it may not. */

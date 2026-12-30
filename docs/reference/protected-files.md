@@ -9,34 +9,43 @@ version knows it: copies, backups and files added later included.
 Only below these folders of a home:
 
 - `app-data/`, `app-state/`: the apps' data and state;
-- `workspaces/`, `worktrees/`, `runs/`: the places work is done in;
-- the `data/` folders of the apps installed in `apps/` (an app installed before
-  it had a data dir keeps its data there).
+- `worktrees/`, `runs/`: the places work is done in;
+- the data folder of an app installed in `apps/`: `apps/<slug>/data`, and its
+  `data.migrated-*` and `data.rolled-back-*` (an app installed before it had a
+  data dir keeps its data there).
 
-No file directly in a home is written, and no other folder.
+No file directly in a home is written, and no other folder. Two files below the
+open folders are not written either:
+
+- `runs/<id>/journal.json`, which a retry replays. What holds one is not removed
+  or moved.
+- `app-state/<app>/events.jsonl`, an app's ledger: only `app_state_append` and
+  the runner append to it. The ledger can be removed or moved with its folder,
+  not rewritten in place.
 
 ## Reading and copying
 
 A **file directly in a home** is read only if it is one of `apps.json`,
 `workspaces.json`, `cron-jobs.json`, `routine-jobs.json`, `policies.json`.
 
-A **folder** of a home is read unless its name is, or starts with, one of
-`adapter-config`, `backup`, `browser`, `bureau`, `camofox`, `chrome-`,
-`daemons`, `entitlements`, `keychain-`, `keys`, `mcp-credentials`, `mcp-mrtr`,
-`reach`, `secrets`, `upgrade-backup`, or contains `-creds`.
+Below a **folder** of a home, only these are read: `app-data`, `app-state`,
+`apps`, `branch-gc`, `installed-releases`, `packs`, `plans`, `reports`,
+`review-packs`, `reviews`, `roles`, `runs`, `scratch`, `skills`, `user-skills`,
+`workflow-runs`, `workflows`, `worktrees`.
 
-A workspace or a worktree inside a home, under the folders above, works in full.
+A worktree inside a home, under the folders above, works in full.
 
 ## Which tools
 
 Writing: `file_write`, `file_delete`, `directory_create`,
 `app_data_write`, `app_data_purge`, the data dir of `app_install`, `app_apply`
-and `app_data_relocate`, `review_export`, `workflow_publish`, and the doctype
+and `app_data_relocate`, `app_state_append`, `review_export`, `workflow_publish`, and the doctype
 verbs (`create_*`, `update_*`, `delete_*`). The refusal says
 `no tool writes there`.
 
 Reading or copying: `file_read`, `file_info`, `app_data_read`,
-`app_external_read`, `session_artifact_add`, `skill_import`, the attachments of
+`app_external_read`, `app_state_get`, `session_artifact_add` (its `sourcePath`),
+`skill_import`, `workflow_run_file`'s `path`, the `AGENT.md` of a spawn, the attachments of
 `transmit_message`, `batch_submit`'s `requestsFile`, the policy, manifest and
 rubric files of the review and decision tools, `branch_gc_restore`'s log, the
 packaged app or licence file of `app_install`, the app folder of `app_install`,
@@ -62,13 +71,12 @@ link), and a name that does not exist yet is compared without case.
   `agentproto config` in a terminal.
 - Reading auth profiles or imported MCP servers as files: use
   `auth_profile_list` and `mcp_imported_list`.
-- Reading any other file directly in a home, the daemon's logs there included,
-  and anything in the closed folders: other sessions' harness folders, a public
-  key kept under `keys/`.
+- Reading any other file directly in a home, or below any folder not listed
+  above: transcripts, conversations and logs (they have their own tools), the
+  workspace store (`workspaces/`), `agents/`, `tools/`, `drivers/`, `memory/`.
 - Writing anywhere else in a home, with the file tools or by placing there a
-  workspace, an app's data dir (`apps.dataRoot`), a `review_export` or a new
-  manifest: `~/.agentproto/tools`, `drivers`, `workflows` or `memory` as
-  folders among them.
+  workspace, an app's data dir (`apps.dataRoot`, `apps.stateRoot`), a
+  `review_export` or a new manifest.
 - Using a folder that holds a secret (a home folder, say) as an app folder, a
   skill to import, or an artifact to add.
 

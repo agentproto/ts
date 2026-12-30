@@ -3,4 +3,4 @@
 "@agentproto/mcp-server": minor
 ---
 
-The daemon's tools are closed out of an agentproto home except where named: they write only below `app-data/`, `app-state/`, `workspaces/`, `worktrees/`, `runs/` and the `data/` folders of installed apps, and no longer read or copy its secrets, backups and unknown files. A symbolic link leading to one is refused too. `createMcpServer` takes an `assertReadable` option for the `load_*`, `list_*` and `resolve_*` verbs. `docs/reference/protected-files.md` says what is open and what stops working.
+In an agentproto home, the daemon's tools now read, copy and write only what is named open. They write below `app-data/`, `app-state/`, `runs/`, `worktrees/` and the data folders of installed apps, never a run's journal or, in place, an app's ledger. They read a short list of records and folders. A symbolic link is judged by where it leads. `createMcpServer` takes an `assertReadable` option for the `load_*`, `list_*` and `resolve_*` verbs. `docs/reference/protected-files.md` says what is open and what stops working.

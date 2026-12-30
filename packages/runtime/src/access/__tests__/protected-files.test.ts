@@ -1,8 +1,9 @@
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
+import { homedir } from "node:os"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { ProtectedPathError, protectedPathSpellings, refuseProtectedPath, refuseSecretRead } from "../protected-files.js"
+import { ProtectedPathError, SECRETS, protectedPathSpellings, refuseProtectedPath, refuseSecretRead } from "../protected-files.js"
 
 let previousHome: string | undefined
 let root: string
@@ -58,13 +59,83 @@ describe("the protected files", () => {
     },
   )
 
-  it.each(["app-data/x/config.json", "app-state/x/a", "runs/r/out.md", "workspaces/w/a", "worktrees/t/a", "apps/x/data/a", "apps/x/sub/data/a", "apps/x/data.migrated-1/a"])(
+  it.each(["app-data/x/config.json", "app-state/x/a", "runs/r/out.md", "worktrees/t/a", "apps/x/data/a", "apps/x/data.migrated-1/a", "apps/x/data.rolled-back-1/a"])(
     "leaves %s open to write",
     path => {
       expect(refused(join(home, path))).toBe(false)
       expect(unreadable(join(home, path))).toBe(false)
     },
   )
+
+  it.each(["workspaces/w/a", "apps/x/sub/data/a", "apps/x/data.bak/a", "apps/x/data.migrated-/a", "runs/r/journal.json", "app-state/x/events.jsonl"])(
+    "refuses to write %s",
+    path => {
+      expect(refused(join(home, path))).toBe(true)
+    },
+  )
+
+  it("keeps a run's journal where it is: not removed or moved with what holds it", () => {
+    mkdirSync(join(home, "runs", "done"), { recursive: true })
+    mkdirSync(join(home, "runs", "empty"))
+    writeFileSync(join(home, "runs", "done", "journal.json"), "[]")
+    expect(refused(join(home, "runs", "done"), true)).toBe(true)
+    expect(refused(join(home, "runs"), true)).toBe(true)
+    expect(refused(join(home, "runs", "empty"), true)).toBe(false)
+    expect(refused(link("journal", join(home, "runs", "done", "journal.json")))).toBe(true)
+  })
+
+  it("leaves an app's ledger to the ledger itself, at its own place only", () => {
+    const own = (path: string): boolean => {
+      try {
+        refuseProtectedPath(path, { ownLedger: true })
+        return false
+      } catch (err) {
+        if (err instanceof ProtectedPathError) return true
+        throw err
+      }
+    }
+    mkdirSync(join(home, "app-state", "a"), { recursive: true })
+    mkdirSync(join(home, "app-state", "b"))
+    expect(own(join(home, "app-state", "a", "events.jsonl"))).toBe(false)
+    expect(own(join(home, "config.json"))).toBe(true)
+    symlinkSync(join(home, "app-state", "b", "events.jsonl"), join(home, "app-state", "a", "events.jsonl"))
+    expect(own(join(home, "app-state", "a", "events.jsonl"))).toBe(true)
+    // The folder of a ledger is removed or moved with it: that is not rewriting it.
+    expect(refused(join(home, "app-state", "b"), true)).toBe(false)
+  })
+
+  it("covers the default home too, when the daemon's home is another", () => {
+    for (const path of ["config.json", "a-new-file", "keys/k"]) {
+      expect(refused(join(homedir(), ".agentproto", path)), path).toBe(true)
+    }
+    expect(unreadable(join(homedir(), ".agentproto", "keys", "k"))).toBe(true)
+  })
+
+  it("judges a path by the innermost home it lies in", () => {
+    const inner = join(homedir(), ".agentproto", "worktrees", "t", "state")
+    process.env.AGENTPROTO_HOME = inner
+    expect(refused(join(inner, "a-new-file"))).toBe(true)
+    expect(unreadable(join(inner, "an-unknown-folder", "a"))).toBe(true)
+    expect(refused(join(inner, "app-data", "a"))).toBe(false)
+  })
+
+  it("closes what a link in a home would make, before it exists", () => {
+    const later = join(root, "work", "later")
+    symlinkSync(later, join(home, "local.env"))
+    expect(refused(later)).toBe(true)
+    expect(unreadable(later)).toBe(true)
+  })
+
+  it("is not broken by a link of a home that loops, and opens nothing through it", () => {
+    symlinkSync(join(home, "loop"), join(home, "loop"))
+    symlinkSync(join(home, "keys"), join(home, "keys"))
+    expect(refused(join(root, "work", "note"))).toBe(false)
+    expect(unreadable(join(root, "work", "note"))).toBe(false)
+    expect(() => protectedPathSpellings()).not.toThrow()
+    expect(() => refuseSecretRead(join(home, "loop", "x"))).toThrow(/no tool reads or copies it/)
+    expect(() => refuseSecretRead(join(home, "keys"))).toThrow(/no tool reads or copies it/)
+    expect(() => refuseProtectedPath(join(home, "loop", "x"))).toThrow(/no tool writes there/)
+  })
 
   it("refuses every file the writer of the registry leaves, what repair put aside included", () => {
     mkdirSync(join(home, "access.broken-abc123"))
@@ -212,15 +283,63 @@ describe("the secrets", () => {
     expect(unreadable(join(home, path))).toBe(true)
   })
 
-  it.each(["sessions/a.jsonl", "logs/daemon.log", "skills/x/SKILL.md", "an-unknown-folder/a"])("%s is read", path => {
-    expect(unreadable(join(home, path))).toBe(false)
+  it.each([
+    "app-data",
+    "app-state",
+    "apps",
+    "branch-gc",
+    "installed-releases",
+    "packs",
+    "plans",
+    "reports",
+    "review-packs",
+    "reviews",
+    "roles",
+    "runs",
+    "scratch",
+    "skills",
+    "user-skills",
+    "workflow-runs",
+    "workflows",
+    "worktrees",
+  ])("%s is read", folder => {
+    expect(unreadable(join(home, folder, "a"))).toBe(false)
   })
 
-  it("an unknown folder is read as a folder, and a file of the same place is not", () => {
+  it.each([
+    "an-unknown-folder/a",
+    "sessions/a.jsonl",
+    "conversations/c",
+    "logs/daemon.log",
+    "workspaces/w/sessions.json",
+    "agents/a/AGENT.md",
+    "tools/t/TOOL.md",
+    "drivers/d/DRIVER.md",
+    "memory/m",
+    "access/registry.json",
+    "owner-opening/a",
+  ])("%s is not read: nothing names its folder as open", path => {
+    expect(unreadable(join(home, path))).toBe(true)
+  })
+
+  it("closes an unknown folder and an unknown file alike", () => {
     mkdirSync(join(home, "something"))
     writeFileSync(join(home, "other"), "")
-    expect(unreadable(join(home, "something"))).toBe(false)
+    expect(unreadable(join(home, "something"))).toBe(true)
     expect(unreadable(join(home, "other"))).toBe(true)
+  })
+
+  it("closes every named secret, also reached through a link that left the home", () => {
+    for (const [n, name] of SECRETS.entries()) {
+      expect(unreadable(join(home, name)), name).toBe(true)
+      expect(refused(join(home, name)), name).toBe(true)
+      // The same name, moved out of the home with a link left behind.
+      const moved = join(root, "work", `moved-${n}`)
+      mkdirSync(dirname(join(home, name)), { recursive: true })
+      rmSync(join(home, name), { recursive: true, force: true })
+      symlinkSync(moved, join(home, name))
+      expect(unreadable(moved), name).toBe(true)
+    }
   })
 
   it("a file the home links to is closed where it really is", () => {
@@ -240,7 +359,7 @@ describe("the secrets", () => {
     expect(spellings.filter(path => path.includes("config.json.bak-"))).toEqual([])
   })
 
-  it.each(["access/registry.json", "apps.json", "workspaces.json", "owner-opening/a", "cron-jobs.json"])("%s is read but not written", path => {
+  it.each(["apps.json", "workspaces.json", "cron-jobs.json"])("%s is read but not written", path => {
     expect(unreadable(join(home, path))).toBe(false)
     expect(refused(join(home, path))).toBe(true)
   })
