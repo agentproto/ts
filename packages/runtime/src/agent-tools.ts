@@ -1300,7 +1300,8 @@ export function registerAgentTools(
       const caller = effectiveCaller()
       const promptOwnerError = ownerGateText(registry.get(sessionId), "agent_prompt")
       if (promptOwnerError) return ownerGateError("agent_prompt", promptOwnerError)
-      const { promptEnvelope, verified: promptVerified } = promptSenderFor(requestTurnOrigin(callerSessionId), () => buildPromptSenderEnvelope({ callerId: caller, target: registry.get(sessionId), sender: caller ? registry.get(caller) : undefined, prompt: input.prompt }))
+      const promptCaller = callerScope?.ownerSessionId ?? callerSessionId; const promptOrigin = requestTurnOrigin(promptCaller); const promptSource = promptOrigin?.kind === "unknown" ? undefined : promptCaller
+      const { promptEnvelope, verified: promptVerified } = promptSenderFor(promptSource ? promptOrigin : undefined, () => buildPromptSenderEnvelope({ callerId: promptSource, target: registry.get(sessionId), sender: promptSource ? registry.get(promptSource) : undefined, prompt: input.prompt }))
       try {
         // enqueuePrompt awaits admission (resume attempt + the dead/
         // wrong-kind/busy checks) before resolving, then fires the
@@ -1318,7 +1319,6 @@ export function registerAgentTools(
         // that agent's — a transcript view then shows the supervisor as the
         // author instead of "you". An unattributed call (a human operator
         // driving the MCP surface directly) stays source-less.
-        const promptSource = callerScope?.ownerSessionId ?? callerSessionId
         // Explicit `interrupt` (true OR false) wins; UNSET falls back to the
         // configurable daemon default.
         const effectiveInterrupt = input.interrupt ?? interruptDefault

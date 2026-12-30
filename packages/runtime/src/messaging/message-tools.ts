@@ -572,15 +572,17 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     }
     const recipient = registry.get(toId)
     if (!recipient) return fail("no_such_session", `${tool}: session "${toId}" does not exist.`)
-    // A job acts as the session that created it (its verified creator), and a
-    // proven human operator is the human — neither is an anonymous claude-code.
+    // A job acts as the session that created it (marked unverified when that
+    // session identity was only claimed), and a proven human operator is the
+    // human — neither is an anonymous claude-code.
     const origin = requestTurnOrigin()
-    const jobCreatorId =
-      self === undefined && origin?.kind === "session" && origin.job === true && origin.verified !== false
-        ? origin.sessionId
-        : undefined
+    const jobOrigin = self === undefined && origin?.kind === "session" && origin.job === true ? origin : undefined
+    const jobCreatorId = jobOrigin?.sessionId
+    const jobUnverified = jobOrigin !== undefined && jobOrigin.verified !== true
     if (jobCreatorId !== undefined) {
-      self = registry.get(jobCreatorId) ?? ({ id: jobCreatorId } as SessionDescriptor)
+      const creator = registry.get(jobCreatorId)
+      if (!creator) return fail("no_caller_identity", `${tool}: the session that created this job ("${jobCreatorId}") is gone; the send is refused.`)
+      self = creator
     }
     const anonymousSender = anonymous && self === undefined && origin?.kind !== "human"
     // Who received the original: the caller, or — for the shared Claude Desktop
@@ -670,7 +672,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
     // leaves an anonymous sender exactly as before (operator principal).
     const labelled =
       anonymousSendMode === "label" && (self
-        ? decision.rule === ANONYMOUS_SEND_RULE || replyToUnverified
+        ? decision.rule === ANONYMOUS_SEND_RULE || replyToUnverified || jobUnverified
         : anonymousSender)
     // The shared `claude-desktop` caller named its real Claude Code session.
     // Declared, never proven: it changes the header text and reply address
@@ -690,7 +692,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
       msg = createSessionMessage({
         to: recipient.id,
         from: self
-          ? { ...messageFrom(self, relation), ...(declared ? { declaredSender: declared } : {}) }
+          ? { ...messageFrom(self, relation), ...(jobUnverified ? { unverified: true } : {}), ...(declared ? { declaredSender: declared } : {}) }
           : noSessionFrom(registry, recipient),
         text: textPrefix + input.text,
         kind,

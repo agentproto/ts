@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { runWithProof } from "../operator-proof/context.js"
+import { runAsDaemon } from "../messaging/turn-origin.js"
 import { isAutomatedPromptSource } from "../automation/session-retirement.js"
 import { HUMAN_PROMPT_SOURCES } from "../approvals/refusal-reminder/installed.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
@@ -76,18 +77,19 @@ describe("a prompt that names no sender", () => {
     expect(await sourceOf(spawn({ initialPrompt: "review this" }))).toBe("unknown")
   })
 
-  it("is decided on the call's proof, never on a written source: a session or an unverified caller is refused", async () => {
+  it("is decided on the call's proof, never on a written source: a session, an unverified caller or no origin is refused", async () => {
     const id = spawn({ contextContinuity: { mode: "manual", compactRequiresOperator: true } })
     const asSession = <T>(sessionId: string, fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId }) }, fn)
     const asAnonymous = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "anonymous" as const }) }, fn)
     const asPaired = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "paired" as const, origin: "paired:01234567" }) }, fn)
     await expect(asSession("sess_a", () => registry.sendPrompt(id, "/compact"))).rejects.toThrow(/operator's agreement/)
-    // A source written into the request decides nothing by itself.
-    await expect(registry.sendPrompt(id, "/compact", { source: "agent:sess_a" })).resolves.toBeUndefined()
     await expect(asAnonymous(() => registry.sendPrompt(id, "/compact"))).rejects.toThrow(/unverified caller.*operator credential/)
-    for (const opts of [undefined, { source: "daemon:nudge" }, { source: "inbound:webhook" }]) {
-      await expect(registry.sendPrompt(id, "/compact", opts)).resolves.toBeUndefined()
-    }
+    // No origin is not the daemon: only the explicit daemon mark passes.
+    await expect(registry.sendPrompt(id, "/compact")).rejects.toThrow(/no proven origin/)
+    await expect(registry.sendPrompt(id, "/compact", { source: "daemon:nudge" })).rejects.toThrow(/no proven origin/)
+    // A source written into a proven call decides nothing by itself.
+    await asOperator(() => registry.sendPrompt(id, "/compact", { source: "agent:sess_a" }))
+    await runAsDaemon(() => registry.sendPrompt(id, "/compact"))
     await asPaired(() => registry.sendPrompt(id, "/compact"))
     await asOperator(() => registry.sendPrompt(id, "/compact"))
   })

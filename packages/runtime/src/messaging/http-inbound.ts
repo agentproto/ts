@@ -13,6 +13,7 @@ import { deliveryIdFromHeaders, originForStatus, type InboundJournal } from "./i
 import { readJsonBody, readRawBody } from "../http/http-request-body.js"
 import type { RuntimeHttpServerOptions } from "../http/http-server-options.js"
 import { HOW_TO_SET_ENTRY } from "../operator-proof/telegram-entry.js"
+import { PromptRefusedError } from "../sessions/errors.js"
 
 export interface InboundTrace {
   deliveryId?: string
@@ -89,6 +90,28 @@ export interface InboundHandlerDeps {
   rejectUnauthorizedSession: (req: IncomingMessage, res: ServerResponse, reason: "missing" | "bad") => void
   /** True when the request reached the daemon through the public entry. */
   isPublicRequest: (req: IncomingMessage) => boolean
+}
+
+
+/** Route, mapping a refused prompt to the 403 the request answers with. */
+async function routeInboundOrRefuse(
+  deps: InboundHandlerDeps,
+  msg: InboundMessage,
+  mode: InboundRouteMode,
+  res: ServerResponse,
+): Promise<void> {
+  try {
+    const result = await deps.routeInboundMessage!(msg, mode)
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify(result))
+  } catch (err) {
+    if (err instanceof PromptRefusedError) {
+      res.writeHead(403, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: err.code, message: err.message }))
+      return
+    }
+    throw err
+  }
 }
 
 function isInboundRouteMode(mode: string): mode is InboundRouteMode {
@@ -188,9 +211,7 @@ export async function handleNativeInbound(
       ? { messages: body.messages }
       : {}),
   }
-  const result = await deps.routeInboundMessage(msg, mode)
-  res.writeHead(200, { "content-type": "application/json" })
-  res.end(JSON.stringify(result))
+  await routeInboundOrRefuse(deps, msg, mode, res)
 }
 
 function inboundRequestHeaders(req: IncomingMessage): Record<string, string | string[] | undefined> {
@@ -380,11 +401,9 @@ export async function handleProviderInbound(
     return
   }
 
-  const result = await deps.routeInboundMessage(normalized.msg, mode)
+  await routeInboundOrRefuse(deps, normalized.msg, mode, res)
   deps.endpointStore.upsert({
     ...endpoint,
     lastSeenTs: Date.now(),
   })
-  res.writeHead(200, { "content-type": "application/json" })
-  res.end(JSON.stringify(result))
 }

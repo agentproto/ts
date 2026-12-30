@@ -66,6 +66,17 @@ export class SessionUnknownError extends Error {
   }
 }
 
+/** A prompt refused before admission (HTTP 403): reserved compaction or a structured answer the caller may not give. */
+export class PromptRefusedError extends Error {
+  readonly status = 403 as const
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.name = "PromptRefusedError"
+    this.code = code
+  }
+}
+
 /**
  * A prompt / revival aimed at a RETIRED row (see `isRetired`). Extends
  * {@link SessionNotAliveError} so every existing "dead target" catch (sentinel,

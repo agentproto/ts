@@ -171,6 +171,10 @@ describe("turnOrigin", () => {
     expect(turnOrigin({ kind: "claim", claimedSessionId: "sess_b" })).toEqual({ kind: "session", sessionId: "sess_b", verified: false })
   })
 
+  it("treats a verified scope with an owner session as that verified session", () => {
+    expect(turnOrigin({ kind: "scope" }, "sess_a")).toEqual({ kind: "session", sessionId: "sess_a", verified: true })
+  })
+
   it("is unknown without proof, and on a failed proof", () => {
     expect(turnOrigin({ kind: "anonymous" })).toEqual({ kind: "unknown" })
     expect(turnOrigin({ kind: "scope" })).toEqual({ kind: "unknown" })
@@ -306,6 +310,56 @@ describe("a spawn's opening prompt", () => {
     await vi.waitFor(() => expect(records(desc.id, "user-prompt")).toHaveLength(1))
     expect(records(desc.id, "user-prompt")[0]).toMatchObject({ text: "from my phone", via: "paired" })
     expect(agent.sent[0]).toContain('from="human" via="paired"')
+  })
+})
+
+describe("refused prompts", () => {
+  const parkQuestion = () => {
+    const desc = registry.get(target.id)!
+    desc.awaitingInput = true
+    desc.awaitingQuestion = {
+      source: "structured",
+      text: "Context is at 80%. Continue fresh to avoid losing continuity?",
+      options: ["continue-fresh", "keep-going"],
+    }
+    return desc
+  }
+
+  it("answers an anonymous /compact on a reserved session with 403, not 500, and never reaches the agent", async () => {
+    registry.get(target.id)!.contextContinuity = { mode: "manual", compactRequiresOperator: true } as never
+    const r = await post(`/sessions/${target.id}/prompt`, { prompt: "/compact" }, "anonymous")
+    expect(r.status).toBe(403)
+    expect(r.body).toMatchObject({ error: "compaction_requires_operator" })
+    expect(String(r.body.message)).toContain("operator's agreement")
+    expect(target.sent).toEqual([])
+  })
+
+  it("answers an unproven answer to a parked question on a reserved session with 403, and never sends the word", async () => {
+    const desc = parkQuestion()
+    desc.contextContinuity = { mode: "manual", compactRequiresOperator: true } as never
+    const r = await post(`/sessions/${target.id}/prompt?wait=false`, { prompt: "keep-going" }, "anonymous")
+    expect(r.status).toBe(403)
+    expect(r.body).toMatchObject({ error: "structured_answer_not_allowed" })
+    expect(String(r.body.message)).toContain("reserves compaction to the operator")
+    expect(target.sent).toEqual([])
+  })
+
+  it("refuses a session's answer even without reservation, with 403, and never sends the word", async () => {
+    const desc = parkQuestion()
+    const r = await post(`/sessions/${target.id}/prompt?wait=false`, { prompt: "keep-going" }, "agent")
+    expect(r.status).toBe(403)
+    expect(r.body).toMatchObject({ error: "structured_answer_not_allowed" })
+    expect(String(r.body.message)).toContain("does not accept an answer")
+    expect(target.sent).toEqual([])
+    expect(desc.awaitingInput).toBe(true)
+  })
+
+  it("lets an anonymous caller answer when the session does not reserve compaction", async () => {
+    const desc = parkQuestion()
+    const r = await post(`/sessions/${target.id}/prompt`, { prompt: "keep-going" }, "anonymous")
+    expect(r.status).toBe(200)
+    expect(desc.awaitingInput).toBeFalsy()
+    expect(target.sent).toEqual([])
   })
 })
 

@@ -31,7 +31,9 @@ export type HumanVia = "operator" | "paired" | "telegram"
 export type TurnOrigin =
   | { kind: "human"; via: HumanVia }
   | { kind: "session"; sessionId: string; verified: boolean; job?: true }
-  | { kind: "unknown"; job?: true }
+  /** The daemon's own internal compaction/rescue send, marked explicitly and nowhere else. */
+  | { kind: "daemon" }
+  | { kind: "unknown"; job?: true; operatorProven?: true }
 
 /** The request that presented an owner-key link: its proof handle, and whether its call is still running. */
 const ownerLink = new AsyncLocalStorage<{ proof: object | undefined; live: boolean }>()
@@ -48,8 +50,12 @@ function underOwnerLink(): boolean {
  * `telegramUserId` alone proves nothing: an ordinary shared link carries it.
  * Reads the verified claims only, never an argument of the call.
  */
-export function runWithLinkSender<T>(claims: Readonly<Record<string, string>> | undefined, run: () => Promise<T>): Promise<T> {
-  if (claims?.ownerKeyBound !== "1" || claims.telegramUserId === undefined) return run()
+export function runWithLinkSender<T>(
+  claims: Readonly<Record<string, string>> | undefined,
+  run: () => Promise<T>,
+  opts?: { owner?: boolean },
+): Promise<T> {
+  if ((claims?.ownerKeyBound !== "1" && opts?.owner !== true) || claims.telegramUserId === undefined) return run()
   const mark = { proof: currentProofHandle(), live: true }
   return ownerLink.run(mark, async () => {
     try {
@@ -61,14 +67,27 @@ export function runWithLinkSender<T>(claims: Readonly<Record<string, string>> | 
 }
 
 /** A call the daemon makes for a job: the session that created the job, or nobody. */
-const task = new AsyncLocalStorage<{ sessionId: string | undefined; verified?: boolean }>()
+const task = new AsyncLocalStorage<{ sessionId: string | undefined; verified?: boolean; operatorProven?: boolean; daemon?: true }>()
 
-/**
- * Run a job's tool call under its creator, over whatever request proof the job's timer may still hold.
- * `verified: false` keeps a bare caller-session claim unverified inside the job.
- */
-export function runAsTask<T>(sessionId: string | undefined, run: () => T, opts?: { verified?: boolean }): T {
-  return task.run({ sessionId, ...(opts?.verified !== undefined ? { verified: opts.verified } : {}) }, run)
+/** Run a job's tool call under its creator, over whatever request proof the job's timer may still hold. Verified only when stated. */
+export function runAsTask<T>(
+  sessionId: string | undefined,
+  run: () => T,
+  opts?: { verified?: boolean; operatorProven?: boolean },
+): T {
+  return task.run(
+    {
+      sessionId,
+      ...(opts?.verified === true ? { verified: true } : {}),
+      ...(opts?.operatorProven === true ? { operatorProven: true } : {}),
+    },
+    run,
+  )
+}
+
+/** The explicit mark of the daemon's own compaction and context-rescue sends (not for any other prompt). */
+export function runAsDaemon<T>(run: () => T): T {
+  return task.run({ sessionId: undefined, daemon: true }, run)
 }
 
 export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
@@ -76,6 +95,8 @@ export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
   // A token or proof that was presented and failed supports no identity at all.
   if (proof.kind === "invalid") return { kind: "unknown" }
   const claim = claimedId ?? (proof.kind === "claim" ? proof.claimedSessionId : undefined)
+  // A verified orchestrator scope names its owner session, so it is that verified session.
+  if (proof.kind === "scope") return claim !== undefined ? { kind: "session", sessionId: claim, verified: true } : { kind: "unknown" }
   // Naming a session wins over a human proof: it only ever lowers the trust.
   if (claim !== undefined) return { kind: "session", sessionId: claim, verified: false }
   if (proof.kind === "operator" || proof.kind === "paired") return { kind: "human", via: proof.kind }
@@ -90,7 +111,13 @@ export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
  */
 export function requestTurnOrigin(claimedId?: string): TurnOrigin | undefined {
   const job = task.getStore()
-  if (job) return job.sessionId === undefined ? { kind: "unknown", job: true } : { kind: "session", sessionId: job.sessionId, verified: job.verified !== false, job: true }
+  if (job) {
+    if (job.daemon) return { kind: "daemon" }
+    if (job.sessionId === undefined) {
+      return { kind: "unknown", job: true, ...(job.operatorProven === true ? { operatorProven: true } : {}) }
+    }
+    return { kind: "session", sessionId: job.sessionId, verified: job.verified === true, job: true }
+  }
   const proof = currentCallerProof()
   if (proof) return turnOrigin(proof, claimedId)
   return isInProcessDispatch() ? { kind: "unknown", job: true } : undefined
@@ -229,4 +256,22 @@ export function initialPromptSource(
   }
   const source = sourcedPrompt<{ source?: string }>(undefined)?.source
   return source ? { promptSource: source } : {}
+}
+
+/** The wait mode's `sendPrompt` attribution: same opening-prompt rules plus a session sender envelope built from the registry. */
+export function waitPromptSendOpts(
+  registry: { get(id: string): SessionDescriptor | undefined },
+  parentSessionId: string | undefined,
+  target: SessionDescriptor,
+  prompt: unknown,
+): { source?: string; promptEnvelope?: SessionMessage } {
+  const base = initialPromptSource(parentSessionId, target, prompt)
+  if (base.promptEnvelope) return { ...(base.promptSource ? { source: base.promptSource } : {}), promptEnvelope: base.promptEnvelope }
+  if (!base.promptSource?.startsWith("agent:")) return base.promptSource ? { source: base.promptSource } : {}
+  const callerId = parentSessionId ?? base.promptSource.slice("agent:".length)
+  const envelope = buildPromptSenderEnvelope({ callerId, target, sender: registry.get(callerId), prompt })
+  const origin = requestTurnOrigin()
+  const verified = origin?.kind !== "session" || origin.verified !== false
+  const promptEnvelope = envelope && !verified ? { ...envelope, from: { ...envelope.from, unverified: true } } : envelope
+  return { source: base.promptSource, ...(promptEnvelope ? { promptEnvelope } : {}) }
 }

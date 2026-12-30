@@ -78,9 +78,8 @@ export function promptAskForTranscript(ask: string, system: string | undefined):
  *  leaving a real command verbatim (adapters dispatch on the leading `/`). */
 export function wrapPromptWithSender(envelope: SessionMessage, prompt: unknown): unknown {
   if (envelope.verbatim) {
-    // The owner at the terminal keeps the raw command; a device/link human and a
-    // session keep their attested sender after the command; an unproven one has none.
-    if (!envelope.from.sessionId && (isOperatorHuman(envelope.from) || envelope.from.relation === "unknown")) return prompt
+    // The owner at the terminal keeps the raw command; every other caller keeps its sender after the command.
+    if (!envelope.from.sessionId && isOperatorHuman(envelope.from)) return prompt
     const sender = renderSessionPrompt(envelope, "")
     if (typeof prompt === "string") return `${prompt}\n\n${sender}`
     const blocks = Array.isArray(prompt) ? prompt : [prompt]

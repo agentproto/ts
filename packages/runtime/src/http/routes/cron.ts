@@ -1,5 +1,6 @@
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { cronJobHealth } from "../../automation/cron-scheduler.js"
+import { operatorCronCreator } from "../../automation/cron-creator.js"
 import { normalizeCronNotifyTo } from "../../automation/cron-notice.js"
 import { normalizeCronRetry } from "../../automation/cron-retry.js"
 import { appDoorRefusal } from "../../apps/isolated/reach.js"
@@ -94,11 +95,9 @@ export async function handleCron(
         ...(b.notify !== undefined
           ? { notify: b.notify as import("../../automation/cron-scheduler.js").CronNotify }
           : {}),
-        // This route is gated by the operator token (or an allowlisted
-        // Origin) and carries no session identity, so the creator is always
-        // the operator. `agentproto cron add` and other operator clients
-        // create jobs here.
-        createdBy: { kind: "operator" },
+        // The creator is the operator, marked proven only when the request
+        // carries a proven operator identity.
+        createdBy: operatorCronCreator(),
       })
       json(201, job)
     } catch (err) {

@@ -18,6 +18,7 @@ import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { InboundMessage, InboundRouteMode } from "../messaging/inbound-router.js"
 import { createInboundEndpointStore } from "../messaging/inbound-endpoints.js"
 import { createInboundJournal } from "../messaging/inbound-journal.js"
+import { PromptRefusedError } from "../sessions/errors.js"
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -217,6 +218,28 @@ describe("POST /inbound — push ingress", () => {
           error: "invalid_display_name",
         })
         expect(routeInboundMessage).not.toHaveBeenCalled()
+      },
+      { token: TOKEN, routeInboundMessage },
+    )
+  })
+
+  it("answers 403 with the refusal when a bound prompt is refused (reserved session)", async () => {
+    const TOKEN = "test-secret-token"
+    const routeInboundMessage = vi.fn(async () => {
+      throw new PromptRefusedError("structured_answer_not_allowed", "session reserves compaction to the operator")
+    })
+    await withServer(
+      async base => {
+        const res = await fetch(`${base}/inbound`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+          body: JSON.stringify({ alias: "tg", source: "phone1", contact_ref: "user1", text: "keep-going" }),
+        })
+        expect(res.status).toBe(403)
+        expect(await res.json()).toMatchObject({
+          error: "structured_answer_not_allowed",
+          message: "session reserves compaction to the operator",
+        })
       },
       { token: TOKEN, routeInboundMessage },
     )

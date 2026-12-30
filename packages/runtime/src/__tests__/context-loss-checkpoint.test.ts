@@ -277,8 +277,8 @@ describe("context-losing paths checkpoint first", () => {
       expect(reg.get(id)?.status).toBe("running")
       expect(reg.get(id)?.promptQueue ?? []).toEqual([])
 
-      // A source written into the request decides nothing by itself.
-      await expect(reg.sendPrompt(id, "/compact", { source: "agent:sess_other" })).resolves.toBeUndefined()
+      // A source written into a proven call decides nothing by itself.
+      await expect(asOperator(() => reg.sendPrompt(id, "/compact", { source: "agent:sess_other" }))).resolves.toBeUndefined()
       expect(harness.checkpointsAtCompact).toHaveLength(1)
     })
 
@@ -326,6 +326,40 @@ describe("context-losing paths checkpoint first", () => {
       const viaOperator = await asOperator(() => call(undefined))
       expect(viaOperator.isError).toBeFalsy()
       expect(harness.checkpointsAtCompact).toHaveLength(1)
+    })
+
+    it("session_compact from a verified orchestrator scope is attributed to its owner session, and still refused on a reserved session", async () => {
+      const callScope = async (id: string) => {
+        const server = new McpServer({ name: "t", version: "0" })
+        registerSessionTools(server, { registry: reg, workspace: tmp, callerScope: { ownerSessionId: "sess_scope" } as never })
+        const [c, s] = InMemoryTransport.createLinkedPair()
+        await server.connect(s)
+        const client = new Client({ name: "t-client", version: "0" })
+        await client.connect(c)
+        try {
+          return await runWithProof({ current: () => ({ kind: "scope" as const }) }, () =>
+            client.callTool({ name: "session_compact", arguments: { idOrName: id } }),
+          )
+        } finally {
+          await client.close()
+        }
+      }
+      const plain = spawn(40, { mode: "manual" })
+      await reg.sendPrompt(plain.id, "carry on")
+      const ok = await callScope(plain.id)
+      expect(ok.isError).toBeFalsy()
+      await vi.waitFor(() => expect(plain.harness.prompts.some(p => p.startsWith("/compact"))).toBe(true))
+      const compactPrompt = plain.harness.prompts.find(p => p.startsWith("/compact"))!
+      expect(compactPrompt).toContain("<agentproto-message")
+      expect(compactPrompt).toContain('session="sess_scope"')
+      expect(compactPrompt).not.toContain('unverified="true"')
+
+      const reserved = spawn(40, { mode: "manual", compactRequiresOperator: true })
+      await reg.sendPrompt(reserved.id, "carry on")
+      const refused = await callScope(reserved.id)
+      expect(refused.isError).toBe(true)
+      expect(JSON.stringify(refused.content)).toContain("operator's agreement")
+      expect(reserved.harness.prompts.some(p => p.startsWith("/compact"))).toBe(false)
     })
 
     it("session_compact from a bare callerSessionId claim keeps the command first and marks the sender unverified", async () => {

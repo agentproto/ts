@@ -350,17 +350,14 @@ describe("child messages to a busy parent", () => {
       options: ["continue-fresh", "keep-going"],
     }
 
-    // Idle path.
-    await registry.enqueuePrompt(parent.id, "keep-going", { source: `child:${child.id}` })
+    // Idle path: refused, never an ordinary prompt.
+    await expect(registry.enqueuePrompt(parent.id, "keep-going", { source: `child:${child.id}` })).rejects.toThrow(/does not accept an answer/)
     expect(answered).toEqual([])
-    await until(() => parentAgent.sent.length === 1)
-    expect(parentAgent.sent[0]).toBe("keep-going")
-    const end = nextTurnEnd(bus, parent.id)
-    parentAgent.finishTurn()
-    await end
+    expect(parentAgent.sent).toEqual([])
 
-    // Queue-drain path: park a child `keep-going` behind a busy turn, and
-    // raise the question just as that turn ends (before the drain matches).
+    // Queue-drain path: a queued child `keep-going` is dropped at drain when
+    // the question appears, never sent to the agent.
+    desc.awaitingInput = false
     await asOperator(() => registry.enqueuePrompt(parent.id, "human: long job", {}))
     expect(registry.get(parent.id)?.busy).toBe(true)
     const r = await registry.enqueuePrompt(parent.id, "keep-going", {
@@ -378,12 +375,10 @@ describe("child messages to a busy parent", () => {
       }
     })
     parentAgent.finishTurn()
-    await until(() => parentAgent.sent.length === 3)
-    expect(parentAgent.sent[2]).toBe("keep-going")
+    await until(() => parentAgent.sent.length === 1)
+    await new Promise(r => setTimeout(r, 50))
+    expect(parentAgent.sent).toEqual(["human: long job"])
     expect(answered).toEqual([])
-    const end3 = nextTurnEnd(bus, parent.id)
-    parentAgent.finishTurn()
-    await end3
     registry.shutdown()
   })
 
@@ -410,7 +405,7 @@ describe("child messages to a busy parent", () => {
     registry.shutdown()
   })
 
-  it("an unproven or agent-sourced `keep-going` never answers it either", async () => {
+  it("an anonymous answer keeps today's rule unless the session reserves compaction, and a session never answers", async () => {
     const bus = createSessionEventBus()
     const registry = createSessionsRegistry({ persist: false, transcriptDir: tmp, sessionEvents: bus })
     const parent = registry.spawnAgent({
@@ -431,15 +426,21 @@ describe("child messages to a busy parent", () => {
       }
     }
     parkQuestion()
-    await runWithProof({ current: () => ({ kind: "session" as const, sessionId: parent.id }) }, () =>
+    await expect(runWithProof({ current: () => ({ kind: "session" as const, sessionId: parent.id }) }, () =>
       registry.enqueuePrompt(parent.id, "keep-going", {}),
-    )
+    )).rejects.toThrow(/does not accept an answer/)
     expect(answered).toEqual([])
     parkQuestion()
     await runWithProof({ current: () => ({ kind: "anonymous" as const }) }, () =>
       registry.enqueuePrompt(parent.id, "keep-going", {}),
     )
-    expect(answered).toEqual([])
+    expect(answered).toEqual(["keep-going"])
+    parkQuestion()
+    desc.contextContinuity = { ...(desc.contextContinuity as object), compactRequiresOperator: true } as never
+    await expect(runWithProof({ current: () => ({ kind: "anonymous" as const }) }, () =>
+      registry.enqueuePrompt(parent.id, "keep-going", {}),
+    )).rejects.toThrow(/reserves compaction to the operator/)
+    expect(answered).toEqual(["keep-going"])
     registry.shutdown()
   })
 })

@@ -74,7 +74,13 @@ export function createGuardedToolCall(deps: {
       const why = await refusal(principal, tool, inputs)
       if (why !== undefined && principal.kind === "session") throw new ToolCallRefused(tool, principal.sessionId, why)
       if (why !== undefined) throw new NativeApprovalRefused(tool, why)
-      return runAsTask(principal.kind === "session" ? principal.sessionId : undefined, () => deps.tools.call(tool, inputs))
+      return runAsTask(
+        principal.kind === "session" ? principal.sessionId : undefined,
+        () => deps.tools.call(tool, inputs),
+        principal.kind === "session"
+          ? { verified: principal.verified === true }
+          : { operatorProven: principal.proven === true },
+      )
     },
   }
 }
