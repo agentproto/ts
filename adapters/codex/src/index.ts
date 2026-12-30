@@ -115,6 +115,8 @@ export const codex: AgentCliHandle = defineHarness({
     },
   },
   sandbox: "./SANDBOX.md",
+  // codex runs its commands under its own Seatbelt profile (macOS): no WindowServer, so no Chrome app.
+  ownSandbox: true,
   // Codex keeps a sqlite state db, PATH aliases and rollouts under CODEX_HOME
   // and fails to start when it can't write there. An OS-confined spawn (app
   // boundary) gets a per-session CODEX_HOME with only the login linked back.

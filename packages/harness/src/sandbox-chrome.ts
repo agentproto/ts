@@ -123,6 +123,12 @@ export interface SandboxChromeEnvOptions extends FindSandboxChromeHeadlessShellO
   backendId?: string | null
   /** Existing child env — a var already set by the operator is never replaced. */
   env?: Readonly<Record<string, string | undefined>>
+  /**
+   * The adapter confines its own commands with an OS sandbox (codex), so the
+   * daemon's confinement may be off while system Chrome still cannot start.
+   * Counts as confined on macOS (no read grant: that sandbox reads freely).
+   */
+  ownSandbox?: boolean
 }
 
 export interface SandboxChromeEnv {
@@ -141,16 +147,55 @@ const NO_CHROME: SandboxChromeEnv = { env: {}, readPaths: [] }
  * in `env` wins, so an explicit operator override is never replaced.
  */
 export function sandboxChromeEnv(opts: SandboxChromeEnvOptions): SandboxChromeEnv {
-  if (!opts.confined) return NO_CHROME
   const platform = opts.platform ?? process.platform
   if (platform !== "darwin") return NO_CHROME
-  const backendId = opts.backendId === undefined ? resolveCommandSandbox()?.id : opts.backendId
-  if (backendId !== "seatbelt") return NO_CHROME
+  const viaDaemon =
+    opts.confined &&
+    (opts.backendId === undefined ? resolveCommandSandbox()?.id : opts.backendId) === "seatbelt"
+  if (!viaDaemon && !opts.ownSandbox) return NO_CHROME
   const shell = findSandboxChromeHeadlessShell(opts)
   if (!shell) return NO_CHROME
   const env: Record<string, string> = {}
   for (const name of SANDBOX_CHROME_PATH_ENV_VARS) {
     if (!opts.env?.[name]) env[name] = shell
   }
-  return { env, readPaths: [dirname(shell)] }
+  return { env, readPaths: viaDaemon ? [dirname(shell)] : [] }
+}
+
+/** Command that installs the shell where {@link findSandboxChromeHeadlessShell} looks. */
+export const CHROME_HEADLESS_SHELL_INSTALL_HINT =
+  "npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.agentproto/chrome-headless-shell"
+
+/**
+ * Short instruction for a macOS session whose commands run under an OS
+ * sandbox. It names the headless shell to use (or says there is none and what
+ * to do instead), because a full `/Applications/Google Chrome.app/...` path
+ * ignores every env var. `undefined` when the sandbox does not apply.
+ */
+export function sandboxChromeGuidance(
+  opts: Pick<SandboxChromeEnvOptions, "confined" | "ownSandbox" | "platform"> & { shell: string | null },
+): string | undefined {
+  const platform = opts.platform ?? process.platform
+  if (platform !== "darwin" || !(opts.confined || opts.ownSandbox)) return undefined
+  const head =
+    "Browser rule (macOS sandbox): never launch /Applications/Google Chrome.app or any other Chrome app " +
+    "bundle from a command. It aborts in this sandbox and macOS shows the operator a crash dialog."
+  if (!opts.shell) {
+    return (
+      `${head} No chrome-headless-shell is installed (${CHROME_HEADLESS_SHELL_INSTALL_HINT}): ` +
+      "do not render with Chrome; say so and use another tool, or ask the operator to install it."
+    )
+  }
+  const flags =
+    "Screenshot: --headless --disable-gpu --no-sandbox --hide-scrollbars --window-size=1280,800 " +
+    "--user-data-dir=<work dir>/profile --screenshot=<out>.png file://<page>.html. " +
+    "PDF: same flags with --no-pdf-header-footer --print-to-pdf=<out>.pdf."
+  if (opts.ownSandbox) {
+    return (
+      `${head} Inside it even the headless shell dies (it cannot register its Mach port), ` +
+      `so run each capture or PDF command OUTSIDE the sandbox (escalated permissions, one command, ` +
+      `with a one-line justification) using ${opts.shell} (also in $AGENTPROTO_CHROME_PATH). ${flags}`
+    )
+  }
+  return `${head} For screenshots and PDFs use the headless shell at ${opts.shell} (also in $AGENTPROTO_CHROME_PATH). ${flags}`
 }

@@ -18,7 +18,12 @@ import { createProprietaryProtocolArm } from "./protocol/proprietary.js"
 import { withAppSettingSources } from "./protocol/setting-sources.js"
 import { composeSpawn, RuntimeConfigError } from "./manifest/compose.js"
 import { resolveConfinedReadPaths, willConfineAgentCliSpawn, wrapAgentCliSpawn } from "./command-sandbox-wrap.js"
-import { sandboxChromeEnv } from "./sandbox-chrome.js"
+import {
+  CHROME_HEADLESS_SHELL_INSTALL_HINT,
+  findSandboxChromeHeadlessShell,
+  sandboxChromeEnv,
+  sandboxChromeGuidance,
+} from "./sandbox-chrome.js"
 import { CREDENTIAL_DATA_SUBDIR, claimStateHome, isolatedCredentialDataHome, prepareIsolatedStateHome, startOnStateHome } from "./state-home.js"
 import { linkSharedToolCaches, sharedToolCachePaths } from "./shared-tool-caches.js"
 import { recordSessionCachePaths } from "./session-cache-manifest.js"
@@ -606,12 +611,35 @@ export function createAgentCliRuntime(
           )
         }
       }
-      const systemPromptText =
+      // macOS sessions whose commands run under an OS sandbox (the daemon's
+      // or the CLI's own) cannot start the system Chrome app: say what to use
+      // instead, and say so loudly when no headless shell is installed.
+      const chromeShell = findSandboxChromeHeadlessShell()
+      const chromeGuidance = sandboxChromeGuidance({
+        confined:
+          definition.protocol !== "proprietary" &&
+          (await willConfineAgentCliSpawn({ mode: opts?.commandSandbox, cwd, zones: opts?.fsZones })),
+        ...(definition.ownSandbox ? { ownSandbox: true } : {}),
+        shell: chromeShell,
+      })
+      if (chromeGuidance && !chromeShell) {
+        console.warn(
+          `[agent-cli] no chrome-headless-shell under ~/.agentproto/chrome-headless-shell: a sandboxed '${definition.id}' ` +
+            `session on macOS has no Chrome it can run. Install it: ${CHROME_HEADLESS_SHELL_INSTALL_HINT}`,
+        )
+      }
+      const baseSystemPromptText =
         memoryDigestFallback !== undefined && definition.systemPrompt
           ? opts?.appendSystemPrompt !== undefined
             ? `${opts.appendSystemPrompt}\n\n${memoryDigestFallback}`
             : memoryDigestFallback
           : opts?.appendSystemPrompt
+      const systemPromptText =
+        chromeGuidance && definition.systemPrompt
+          ? baseSystemPromptText
+            ? `${baseSystemPromptText}\n\n${chromeGuidance}`
+            : chromeGuidance
+          : baseSystemPromptText
       // Write the system-prompt text to `<config dir>/agentproto-system-prompt.md`
       // — or a private temp dir when the host gave no config dir (removed
       // through `cleanups`) — and return the file's
@@ -1044,7 +1072,11 @@ export function createAgentCliRuntime(
       // bundle (it aborts in TransformProcessType under the profile and pops
       // a crash dialog). Point Chrome consumers at the already-downloaded
       // chrome-headless-shell and grant its directory read access.
-      const sandboxChrome = sandboxChromeEnv({ confined: await willConfine(), env })
+      const sandboxChrome = sandboxChromeEnv({
+        confined: await willConfine(),
+        env,
+        ...(definition.ownSandbox ? { ownSandbox: true } : {}),
+      })
       if (Object.keys(sandboxChrome.env).length > 0) Object.assign(env, sandboxChrome.env)
       extraReadPaths.push(...sandboxChrome.readPaths)
       // #3164 (cont.): on a confined spawn, grant the isolated adapter-config
