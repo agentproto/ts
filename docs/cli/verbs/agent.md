@@ -34,14 +34,16 @@ the session no daemon tool. With `--grant`, it also carries `actions.granted`.
 Without `--model`, the agent takes this installation's default: the model role
 `agent.default` (`agentproto config set models.agent.default <model-id>`, or
 `models` in the repo's `agentproto.json`), else the `defaultModel` of the default
-harness presets when they name a single one. With neither, `create` exits `1` and
-asks for `--model`. The daemon's `create_agent` tool follows the same rule.
+harness presets when they name a single one. When neither is set, the agent
+gets `claude-sonnet-5` — the model earlier versions stamped — and `create`
+prints a warning on stderr without failing. The daemon's `create_agent` tool
+follows the same rule and returns the warning in its result's `warnings` array.
 Only the model id of `agent.default` is used: a `route` or `profile` written in
 its object form is not carried into the manifest.
 
-**When upgrading:** earlier versions stamped a Claude model on an agent created
-without one. If your default presets name different models, set
-`models.agent.default` once.
+**When upgrading:** earlier versions stamped `claude-sonnet-5` on an agent
+created without a model; that still works. Set `models.agent.default` to choose
+another model and drop the warning.
 
 Nothing is granted by default. A grant is an elevation: `create_tool` lets
 the agent add a tool the daemon runs for it. Each run of a created tool still

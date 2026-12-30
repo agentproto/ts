@@ -16,7 +16,8 @@
  * `name`/`version` from the frontmatter when present).
  *
  * Without `--model`, CREATE takes this installation's default model
- * (`resolveDefaultAgentModel`), and refuses when none is set.
+ * (`resolveDefaultAgentModel`), falling back to `claude-sonnet-5` with a
+ * warning when none is set.
  *
  * Neither verb needs a running daemon.
  */
@@ -27,7 +28,7 @@ import { parseArgs } from "node:util"
 
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { renderAgentManifest } from "@agentproto/app"
-import { noDefaultModelMessage, resolveDefaultAgentModel } from "@agentproto/runtime/default-agent-model"
+import { resolveDefaultAgentModel } from "@agentproto/runtime/default-agent-model"
 
 import { pathExists } from "./skill-install/shared.js"
 import { expandHome } from "./skill-install/pack-resolve.js"
@@ -45,8 +46,9 @@ create:
   existing manifest unless --force. --model and --description (default
   "Agent <slug>.") fill the frontmatter's model / description fields. Without
   --model the agent takes this installation's default (the model role
-  agent.default, else the default harness presets' model); with none set,
-  --model is required. --grant <action> (repeatable) writes the action to
+  agent.default, else the default harness presets' model; with neither, it
+  falls back to claude-sonnet-5 and warns on stderr). --grant <action>
+  (repeatable) writes the action to
   actions.granted, e.g. --grant create_tool lets the agent author tools with
   the daemon's create_tool verb. Nothing is granted by default: a grant is an
   elevation (create_tool lets the agent add code the daemon runs, each run
@@ -102,11 +104,8 @@ export async function runAgentCreate(args: readonly string[]): Promise<number> {
   let model = typeof values.model === "string" ? values.model.trim() : ""
   if (model === "") {
     const found = await resolveDefaultAgentModel(dir)
-    if (found.model === undefined) {
-      process.stderr.write(`agentproto agent create: ${noDefaultModelMessage("Pass --model <id>", found.candidates)}\n`)
-      return 1
-    }
     model = found.model
+    if (found.warning !== undefined) process.stderr.write(`agentproto agent create: ${found.warning}\n`)
   }
   const description =
     typeof values.description === "string" && values.description.trim() !== ""

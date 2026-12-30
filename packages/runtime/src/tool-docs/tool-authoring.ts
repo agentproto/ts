@@ -89,13 +89,13 @@ export const toolAuthoringToolDoc = defineToolFamilyDoc({
     create_agent: {
       effect: "write",
       examples: [
-        { label: "A plain agent", args: { id: "reviewer", description: "Reviews pull requests." }, outcome: "Writes `.agents/reviewer/AGENT.md` with this installation's default model and returns `{id, path}`." },
+        { label: "A plain agent", args: { id: "reviewer", description: "Reviews pull requests." }, outcome: "Writes `.agents/reviewer/AGENT.md` with this installation's default model and returns `{id, path}` (plus `warnings` when the fallback model was used)." },
         { label: "An agent that may author tools", args: { id: "toolsmith", grants: ["create_tool"] }, outcome: "Same, with `actions.granted: [create_tool]`; works only if the caller's own manifest holds that grant." },
       ],
       returns: "`id` and the manifest `path`.",
       pitfalls: [
         "An existing manifest is not overwritten unless `force: true`.",
-        "Without `model`, the installation's default is used: the model role `agent.default` (`agentproto config set models.agent.default <model-id>`), else the model the default harness presets agree on. With neither, pass `model`.",
+        "Without `model`, the installation's default is used: the model role `agent.default` (`agentproto config set models.agent.default <model-id>`), else the model the default harness presets agree on. With neither, the agent gets `claude-sonnet-5` and the result carries a `warnings` entry naming the fix.",
         "`grants` defaults to none, and a caller can only grant what its own manifest holds, so an agent cannot mint one more privileged than itself; a call with no caller identity can grant nothing.",
         "A grant such as `create_tool` lets the new agent add code the daemon runs: grant it deliberately.",
       ],

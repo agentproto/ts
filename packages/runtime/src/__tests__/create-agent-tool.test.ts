@@ -111,42 +111,62 @@ describe("createAgentManifest default model (the installation's)", () => {
   const create = async (extra: { model?: string } = {}) =>
     createAgentManifest({ workspace: await mktmp(), id: "made", ...extra })
 
-  it("asks for `model` when the installation sets none, and writes nothing", async () => {
+  it("falls back to the former built-in model with a readable warning when none is set", async () => {
     await setInstall({})
     const workspace = await mktmp()
-    await expect(createAgentManifest({ workspace, id: "made" })).rejects.toThrow(
-      /Pass `model`.*config set models\.agent\.default/s,
-    )
-    expect(existsSync(join(workspace, ".agents", "made", "AGENT.md"))).toBe(false)
+    const created = await createAgentManifest({ workspace, id: "made" })
+    expect(await modelOf(created.path)).toBe("claude-sonnet-5")
+    expect(created.warnings).toHaveLength(1)
+    expect(created.warnings![0]).toMatch(/no default model is set/)
+    expect(created.warnings![0]).toContain("claude-sonnet-5")
+    expect(created.warnings![0]).toContain("agentproto config set models.agent.default <model-id>")
+    expect(existsSync(created.path)).toBe(true)
   })
 
-  it("takes an explicit model over any setting", async () => {
-    expect(await modelOf((await create({ model: "x/y" })).path)).toBe("x/y")
+  it("takes an explicit model over any setting, with no warning", async () => {
+    const created = await create({ model: "x/y" })
+    expect(await modelOf(created.path)).toBe("x/y")
+    expect(created.warnings).toBeUndefined()
   })
 
   it("lets the workspace's agentproto.json win over the daemon config", async () => {
     const workspace = await mktmp()
     await writeFile(join(workspace, "agentproto.json"), JSON.stringify({ models: { "agent.default": "w/model" } }), "utf8")
-    expect(await modelOf((await createAgentManifest({ workspace, id: "made" })).path)).toBe("w/model")
+    const created = await createAgentManifest({ workspace, id: "made" })
+    expect(await modelOf(created.path)).toBe("w/model")
+    expect(created.warnings).toBeUndefined()
   })
 
-  it("falls back to the model of the default harness presets when they agree", async () => {
+  it("uses models.agent.default with no warning", async () => {
+    const created = await create()
+    expect(await modelOf(created.path)).toBe(INSTALL_MODEL)
+    expect(created.warnings).toBeUndefined()
+  })
+
+  it("falls back to the model of the default harness presets when they agree, with no warning", async () => {
     await setInstall({})
     await setPresets([
       { harnessSlug: "opencode", defaultModel: "opencode/kimi", isDefault: true },
       { harnessSlug: "codex", defaultModel: "ignored", isDefault: false },
       { harnessSlug: "hermes", isDefault: true },
     ])
-    expect(await modelOf((await create()).path)).toBe("opencode/kimi")
+    const created = await create()
+    expect(await modelOf(created.path)).toBe("opencode/kimi")
+    expect(created.warnings).toBeUndefined()
   })
 
-  it("asks which one when the default presets name different models", async () => {
+  it("falls back to the former built-in model and names the presets when they disagree", async () => {
     await setInstall({})
     await setPresets([
       { harnessSlug: "opencode", defaultModel: "opencode/kimi", isDefault: true },
       { harnessSlug: "codex", defaultModel: "gpt-5.5", isDefault: true },
     ])
-    await expect(create()).rejects.toThrow(/opencode\/kimi.*gpt-5\.5/s)
+    const created = await create()
+    expect(await modelOf(created.path)).toBe("claude-sonnet-5")
+    expect(created.warnings).toHaveLength(1)
+    expect(created.warnings![0]).toMatch(/name different models \(.*opencode\/kimi.*gpt-5\.5/s)
+    expect(created.warnings![0]).toContain("claude-sonnet-5")
+    expect(created.warnings![0]).toContain("agentproto config set models.agent.default <model-id>")
   })
 
   it("gives a spawn on a non-Claude harness the installation's model, with no Claude id", async () => {
@@ -221,5 +241,33 @@ describe("registerCreateAgentTool notification", () => {
     await handler!({ id: "watched" }) // already exists: tool error, no notification
     expect(calls).toBe(1)
     off()
+  })
+
+  it("returns the fallback warning in the result's warnings array", async () => {
+    const { registerCreateAgentTool } = await import("../create-agent-tool.js")
+    await setInstall({})
+    const workspace = await mktmp()
+    type Result = { isError?: boolean; content: Array<{ type: string; text: string }> }
+    let handler: ((input: Record<string, unknown>) => Promise<Result>) | undefined
+    const server = { tool: (_n: string, _d: string, _s: unknown, h: typeof handler) => void (handler = h) }
+    registerCreateAgentTool(server as never, { workspace })
+    const result = await handler!({ id: "warned" })
+    expect(result.isError).toBeUndefined()
+    const body = JSON.parse(result.content[0]!.text) as { id: string; path: string; warnings?: string[] }
+    expect(body.id).toBe("warned")
+    expect(body.warnings).toHaveLength(1)
+    expect(body.warnings![0]).toMatch(/no default model is set.*claude-sonnet-5/s)
+  })
+
+  it("omits warnings when the installation's default model is used", async () => {
+    const { registerCreateAgentTool } = await import("../create-agent-tool.js")
+    const workspace = await mktmp()
+    type Result = { isError?: boolean; content: Array<{ type: string; text: string }> }
+    let handler: ((input: Record<string, unknown>) => Promise<Result>) | undefined
+    const server = { tool: (_n: string, _d: string, _s: unknown, h: typeof handler) => void (handler = h) }
+    registerCreateAgentTool(server as never, { workspace })
+    const result = await handler!({ id: "quiet" })
+    const body = JSON.parse(result.content[0]!.text) as { warnings?: string[] }
+    expect(body.warnings).toBeUndefined()
   })
 })

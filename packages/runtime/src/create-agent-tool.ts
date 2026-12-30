@@ -28,7 +28,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
 import { renderAgentManifest } from "@agentproto/app"
-import { noDefaultModelMessage, resolveDefaultAgentModel } from "./agent-defaults/default-model.js"
+import { resolveDefaultAgentModel } from "./agent-defaults/default-model.js"
 import { notifyAgentCreated } from "./routines/card-watch.js"
 import { assertActionGranted, type CallerIdentityInput } from "./tools/create-tool-tool.js"
 
@@ -49,6 +49,8 @@ export interface CreatedAgent {
   readonly id: string
   readonly path: string
   readonly contents: string
+  /** Readable notes for the caller; set when the model fell back to the former built-in. */
+  readonly warnings?: readonly string[]
 }
 
 /**
@@ -62,7 +64,8 @@ export async function createAgentManifest(input: CreateAgentInput): Promise<Crea
     input.description !== undefined && input.description.trim() !== ""
       ? input.description.trim()
       : `Agent ${input.id}.`
-  const model = input.model?.trim() || (await installModel(input.workspace))
+  const modelChoice = input.model?.trim() ? { model: input.model.trim() } : await resolveDefaultAgentModel(input.workspace)
+  const model = modelChoice.model
 
   const grants = normalizeGrants(input.grants)
   for (const grant of grants) {
@@ -100,14 +103,12 @@ export async function createAgentManifest(input: CreateAgentInput): Promise<Crea
 
   await mkdir(dirname(rendered.path), { recursive: true })
   await writeFile(rendered.path, rendered.contents, "utf8")
-  return { id: rendered.id, path: rendered.path, contents: rendered.contents }
-}
-
-/** The installation's default model, or a refusal that says how to give one. */
-async function installModel(workspace: string): Promise<string> {
-  const found = await resolveDefaultAgentModel(workspace)
-  if (found.model !== undefined) return found.model
-  throw new Error(`create_agent: ${noDefaultModelMessage("Pass `model`", found.candidates)}`)
+  return {
+    id: rendered.id,
+    path: rendered.path,
+    contents: rendered.contents,
+    ...(modelChoice.warning !== undefined ? { warnings: [modelChoice.warning] } : {}),
+  }
 }
 
 /** Trim, drop duplicates, refuse an empty entry. */
@@ -132,7 +133,8 @@ export function registerCreateAgentTool(
     "create_agent",
     "Create an AIP-42 agent manifest (agent/v1 AGENT.md) for a slug in this workspace's " +
       "`.agents/<id>/AGENT.md` layout. Writes only when absent unless force:true. Returns the " +
-      "resolved path. Validation failures (bad slug/description) are tool errors. `grants` " +
+      "resolved path, plus `warnings` when no default model is set and `claude-sonnet-5` was used. " +
+      "Validation failures (bad slug/description) are tool errors. `grants` " +
       "(default none) writes `actions.granted`; you can only grant actions your own manifest holds.",
     {
       id: z.string().describe("Agent slug (AIP-42 id; an @owner/ prefix is allowed)."),
@@ -145,7 +147,7 @@ export function registerCreateAgentTool(
         .optional()
         .describe(
           "Model id string. Omit to use this installation's default (model role `agent.default`, else the " +
-            "default harness presets' model); required when none is set.",
+            "default harness presets' model); when neither is set it falls back to `claude-sonnet-5` and returns a warning.",
         ),
       force: z.boolean().optional().describe("Overwrite an existing manifest. Defaults to false."),
       grants: z
@@ -172,7 +174,14 @@ export function registerCreateAgentTool(
         notifyAgentCreated(opts.workspace)
         return {
           content: [
-            { type: "text" as const, text: JSON.stringify({ id: created.id, path: created.path }) },
+            {
+              type: "text" as const,
+              text: JSON.stringify({
+                id: created.id,
+                path: created.path,
+                ...(created.warnings !== undefined ? { warnings: created.warnings } : {}),
+              }),
+            },
           ],
         }
       } catch (err) {
