@@ -140,7 +140,7 @@ if [ "$1" = sandbox ] && [ "$2" = exec ]; then
     node) echo v22.22.0; exit 0 ;;
     git) echo 'git version 2.50.1'; exit 0 ;;
     gh) echo "gh version \${FAKE_GH_VERSION:-${PINS.tools.gh.version}} (2026-09-30)"; exit 0 ;;
-    npm) echo '${npmLs}'; exit 0 ;;
+    npm) shift 5; printf '%s\n' "$*" > "$STATE/npm-args"; echo '${npmLs}'; exit 0 ;;
     sh) exit 0 ;;
     nproc|free)
       if [ -n "$FAKE_RESOURCES" ]; then set -- "$@" $FAKE_RESOURCES; else set -- "$@" $(cat "$STATE/$(cat "$STATE/booted")"); fi
@@ -161,6 +161,18 @@ function runExpectingFailure(root, args, env = {}) {
   }
   throw new Error(`expected ${args.join(" ")} to fail`)
 }
+
+test("the proof inspects baked packages in the system npm tree", () => {
+  const root = fixture()
+  try {
+    const bin = fakeBinaries(root)
+    run(root, ["--channel", "stable", "--pin"], { PATH: `${bin}:${process.env.PATH}` })
+    const args = readFileSync(path.join(root, "e2b-state/npm-args"), "utf8")
+    assert.match(args, /^ls -g --prefix \/usr --depth=0 --json$/m)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test("stable --pin bakes exactly the versions.json pins and never touches dev", () => {
   const root = fixture()

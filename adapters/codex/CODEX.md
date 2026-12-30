@@ -10,8 +10,8 @@ install:
     package: "@agentclientprotocol/codex-acp@2.17.0"
     global: true
 version_check:
-  cmd: npm ls -g @agentclientprotocol/codex-acp --depth=0
-  parse: "(\\d+\\.\\d+\\.\\d+)"
+  cmd: npm ls -g @agentclientprotocol/codex-acp --depth=0 || npm ls -g --prefix /usr @agentclientprotocol/codex-acp --depth=0
+  parse: "@agentclientprotocol/codex-acp@(\\d+\\.\\d+\\.\\d+)"
   range: "=2.17.0"
   timeout_ms: 15000
 auth:

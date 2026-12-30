@@ -3,6 +3,17 @@ import { composeSpawn } from "@agentproto/harness"
 import { MASTRACODE_DEFAULT_MODEL, mastracode } from "../index.js"
 
 describe("mastracode adapter manifest", () => {
+  it("version_check falls back to the system npm prefix and anchors on the package", () => {
+    const check = mastracode.version_check
+    expect(check.cmd).toBe(
+      "npm ls -g mastracode --depth=0 " +
+        "|| npm ls -g --prefix /usr mastracode --depth=0",
+    )
+    expect(check.cmd).not.toContain("/dev/null")
+    const output = "/home/u/.nvm/versions/node/v22.11.0/lib\n└── mastracode@0.52.3\n"
+    expect(new RegExp(check.parse).exec(output)?.[1]).toBe("0.52.3")
+  })
+
   it("uses the CLI's real --output jsonl flag, not the nonexistent stream-json format", () => {
     expect(mastracode.print?.output_format).toEqual(["--output", "jsonl"])
   })

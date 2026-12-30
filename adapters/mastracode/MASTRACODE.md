@@ -10,8 +10,8 @@ install:
     package: "mastracode@0.52.3"
     global: true
 version_check:
-  cmd: npm view mastracode version
-  parse: '(\d+\.\d+\.\d+)'
+  cmd: npm ls -g mastracode --depth=0 || npm ls -g --prefix /usr mastracode --depth=0
+  parse: "mastracode@(\\d+\\.\\d+\\.\\d+)"
   range: "=0.52.3"
   timeout_ms: 15000
 sandbox: ./SANDBOX.md

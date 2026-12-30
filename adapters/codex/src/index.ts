@@ -53,8 +53,12 @@ export const codex: AgentCliHandle = defineHarness({
   version_check: {
     // PRESENCE probe — local (global npm tree), not a registry query. See
     // claude-code's version_check note for the npm-view trap this replaces.
-    cmd: "npm ls -g @agentclientprotocol/codex-acp --depth=0",
-    parse: "(\\d+\\.\\d+\\.\\d+)",
+    // Also probe the system npm prefix used by root/sudo installs (the
+    // image may give the unprivileged user a different, writable prefix).
+    cmd:
+      "npm ls -g @agentclientprotocol/codex-acp --depth=0 " +
+      "|| npm ls -g --prefix /usr @agentclientprotocol/codex-acp --depth=0",
+    parse: "@agentclientprotocol/codex-acp@(\\d+\\.\\d+\\.\\d+)",
     range: "=2.17.0",
     timeout_ms: 15_000,
   },
