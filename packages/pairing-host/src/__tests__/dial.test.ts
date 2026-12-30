@@ -1,6 +1,8 @@
-import { describe, it, expect, afterEach } from "vitest"
+import { describe, it, expect, afterEach, vi } from "vitest"
 import { createServer, type Server, type Socket } from "node:net"
 import type { AddressInfo } from "node:net"
+import { WebSocket as WsWebSocket } from "ws"
+import { createRendezvousServer } from "../../../rendezvous/src/server.js"
 import { dialRendezvous } from "../index.js"
 
 describe("dialRendezvous abort during CONNECTING", () => {
@@ -53,5 +55,32 @@ describe("dialRendezvous abort during CONNECTING", () => {
     ac.abort()
     await expect(dialRendezvous(url, ac.signal)).rejects.toThrow("dial aborted")
     await new Promise(r => setTimeout(r, 100))
+  })
+})
+
+describe("dialRendezvous adapts synchronously on open", () => {
+  it("receives a frame flushed with the splice on open", async () => {
+    const rendezvous = createRendezvousServer({ parkTimeoutMs: 5_000 })
+    const { port } = await rendezvous.listen(0, "127.0.0.1")
+    const base = `ws://127.0.0.1:${port}/v1`
+    const raw = new WsWebSocket(`${base}?side=client&t=tok-dial-early`)
+    await new Promise<void>((resolve, reject) => {
+      raw.once("open", () => resolve())
+      raw.once("error", reject)
+    })
+    raw.send(JSON.stringify({ t: "pong", nonce: "early" }))
+    await new Promise(r => setTimeout(r, 20))
+    try {
+      const sink = await dialRendezvous(`${base}?side=daemon&t=tok-dial-early`, new AbortController().signal)
+      const got: string[] = []
+      sink.onFrame(frame => {
+        if (frame.t === "pong") got.push(frame.nonce)
+      })
+      await vi.waitFor(() => expect(got).toEqual(["early"]))
+      sink.close("done")
+    } finally {
+      raw.close()
+      await rendezvous.close()
+    }
   })
 })

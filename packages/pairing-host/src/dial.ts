@@ -76,7 +76,7 @@ export async function dialRendezvous(
   // listeners are gone; with no listener that crashes the process. The dial
   // outcome is reported through the promise, so this one is intentionally inert.
   ws.on("error", () => {})
-  await new Promise<void>((resolve, reject) => {
+  const sink = await new Promise<FrameSink>((resolve, reject) => {
     const cleanup = (): void => {
       ws.off("open", onOpen)
       ws.off("error", onError)
@@ -84,7 +84,10 @@ export async function dialRendezvous(
     }
     const onOpen = (): void => {
       cleanup()
-      resolve()
+      // Adapt synchronously in the open handler: a frame that arrives in the
+      // same tick (a buffered client hello flushed on splice) must not land
+      // before the socket's message listener is attached.
+      resolve(wrapWebSocket(ws))
     }
     const onError = (err: Error): void => {
       cleanup()
@@ -112,5 +115,5 @@ export async function dialRendezvous(
     signal.addEventListener("abort", onAbort)
   })
   startKeepalive(ws, opts.keepaliveMs ?? KEEPALIVE_MS)
-  return wrapWebSocket(ws)
+  return sink
 }

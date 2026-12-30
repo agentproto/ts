@@ -125,6 +125,9 @@ export async function startDaemon(
      *  tests that are not about the confirmation flow keep working. Set
      *  false to exercise pending -> confirm/decline directly. */
     autoConfirmPending?: boolean
+    /** Delay before each outbound rendezvous dial (tests that force the
+     *  client to arrive at the broker before the daemon re-parks). */
+    dialDelayMs?: number
   } = {},
 ): Promise<Daemon> {
   const tmp = await mkdtemp(join(tmpdir(), "agentproto-pairing-"))
@@ -136,21 +139,23 @@ export async function startDaemon(
   const daemonSockets: WebSocket[] = []
 
   const dial = async (url: string, signal: AbortSignal): Promise<FrameSink> => {
+    if (opts.dialDelayMs) await new Promise(r => setTimeout(r, opts.dialDelayMs))
+    if (signal.aborted) throw new Error("aborted")
     const ws = new WebSocket(url)
     daemonSockets.push(ws)
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<FrameSink>((resolve, reject) => {
       const onAbort = (): void => {
         ws.close()
         reject(new Error("aborted"))
       }
       ws.once("open", () => {
         signal.removeEventListener("abort", onAbort)
-        resolve()
+        // Adapt synchronously in the open handler, like the production dial.
+        resolve(wrapWebSocket(ws as unknown as Parameters<typeof wrapWebSocket>[0]))
       })
       ws.once("error", err => reject(err))
       signal.addEventListener("abort", onAbort)
     })
-    return wrapWebSocket(ws as unknown as Parameters<typeof wrapWebSocket>[0])
   }
 
   const registry = createPairingRegistry({
