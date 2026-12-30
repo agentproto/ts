@@ -22,7 +22,7 @@
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { randomUUID } from "node:crypto"
-import { chmodSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs"
+import { chmodSync, mkdirSync, readFileSync, writeFileSync, existsSync, renameSync, rmSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { homedir } from "node:os"
@@ -368,6 +368,8 @@ export class TunnelRegistry {
   /** Per-key in-flight chain for `ensureKeyed`: two concurrent ensures of the
    *  same key must never both miss and create two tunnels. */
   private readonly keyLocks = new Map<string, Promise<unknown>>()
+  /** One transition queue per cloudflare-token tunnel (start, stop, shutdown). */
+  private readonly tokenTransitions = new Map<string, Promise<unknown>>()
   private readonly bootRetry: BootRetryManager<TunnelEntry>
   private readonly provisionedSpacer: ProvisionedStartSpacer
 
@@ -1192,18 +1194,34 @@ export class TunnelRegistry {
     if (!entry) {
       throw new Error(`no tunnel "${idOrName}" — use tunnel_list to see current ids`)
     }
-    if (entry.deleting) throw new Error(`tunnel "${idOrName}" is being deleted`)
     this.assertTokenOperatorProof(entry.desc.provider, "started")
-    if (entry.desc.stoppedByOwner) {
-      // The owner asked for this start: forget the remembered stop at once,
-      // even if the start itself later fails.
-      delete entry.desc.stoppedByOwner
-      this.persistNow()
+    if (this.isTokenProvider(entry.desc.provider)) {
+      return this.runTokenTransition(entry, () => this.startTunnel(entry, idOrName))
     }
+    return this.startTunnel(entry, idOrName)
+  }
+
+  private async startTunnel(entry: TunnelEntry, idOrName: string): Promise<TunnelDescriptor> {
+    if (entry.deleting) throw new Error(`tunnel "${idOrName}" is being deleted`)
+    // Check that the start is admissible before touching the remembered stop:
+    // a start refused here must leave a stopped tunnel stopped at the next boot.
     if (entry.desc.status === "active" || entry.desc.status === "starting") {
       throw new Error(`tunnel "${idOrName}" is already active`)
     }
     if (this.closed) throw new Error("tunnel registry is shut down")
+    if (this.isTokenProvider(entry.desc.provider) && entry.desc.stoppedByOwner) {
+      // The owner asked for this start: forget the remembered stop, and make
+      // the disk agree before attempting anything.
+      delete entry.desc.stoppedByOwner
+      try {
+        this.persistStateAtomic()
+      } catch (err) {
+        entry.desc.stoppedByOwner = true
+        throw new Error(
+          `could not clear the tunnel stop on disk: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
     // A manual start supersedes any pending boot retry.
     this.bootRetry.cancel(entry)
     // Claim the slot before the first await so a concurrent start/restore
@@ -1257,18 +1275,34 @@ export class TunnelRegistry {
   async stop(idOrName: string): Promise<boolean> {
     const entry = this.findEntryByIdOrName(idOrName)
     if (!entry) return false
+    if (this.isTokenProvider(entry.desc.provider)) {
+      return this.runTokenTransition(entry, () => this.stopTunnel(entry))
+    }
+    return this.stopTunnel(entry)
+  }
+
+  private async stopTunnel(entry: TunnelEntry): Promise<boolean> {
+    const isToken = this.isTokenProvider(entry.desc.provider)
     const generation = this.advanceGeneration(entry)
     this.bootRetry.cancel(entry)
     this.reapOrphan(entry)
-    if (this.isTokenProvider(entry.desc.provider)) {
-      // Owner stop: remembered across boots and saved at once, before any
+    let persistError: Error | undefined
+    if (isToken) {
+      // Owner stop: remembered across boots and written atomically before any
       // await, so a daemon shutdown during provider.stop() cannot lose it.
       // Also records the stop for an entry that is already "stopped".
       entry.desc.stoppedByOwner = true
       this.schedulePersist()
-      this.persistNow()
+      try {
+        this.persistStateAtomic()
+      } catch (err) {
+        persistError = err instanceof Error ? err : new Error(String(err))
+      }
     }
-    if (entry.desc.status === "stopped") return true
+    if (entry.desc.status === "stopped") {
+      if (persistError) throw new Error(`could not save the tunnel stop on disk: ${persistError.message}`)
+      return true
+    }
 
     const { provider, guard } = entry
     await provider.stop().catch(() => {})
@@ -1276,8 +1310,17 @@ export class TunnelRegistry {
     if (this.ownsAttempt(entry, generation)) {
       entry.guard = undefined
       this.markStopped(entry.desc)
-      if (this.isTokenProvider(entry.desc.provider)) this.persistNow()
+      if (isToken) {
+        try {
+          this.persistStateAtomic()
+        } catch (err) {
+          if (!persistError) persistError = err instanceof Error ? err : new Error(String(err))
+        }
+      }
     }
+    // The process was stopped whatever happened on disk; tell the owner when
+    // the remembered stop could not be saved.
+    if (persistError) throw new Error(`could not save the tunnel stop on disk: ${persistError.message}`)
     return true
   }
 
@@ -1422,34 +1465,24 @@ export class TunnelRegistry {
 
   async shutdown(): Promise<void> {
     this.closed = true
-    for (const entry of this.tunnels.values()) {
+    const entries = Array.from(this.tunnels.values())
+    for (const entry of entries) {
       this.advanceGeneration(entry)
       this.bootRetry.cancel(entry, false)
     }
-    const active = Array.from(this.tunnels.values()).filter(
-      e =>
-        e.desc.status === "starting" ||
-        e.desc.status === "active" ||
-        e.orphanPid !== undefined,
-    )
     await Promise.allSettled(
-      active.map(async e => {
-        if (e.desc.status !== "starting" && e.desc.status !== "active") {
-          this.reapOrphan(e)
-          return
-        }
-        try {
-          await e.provider.stop()
-        } catch {
-          // swallow
-        }
-        try {
-          await e.guard?.stop()
-        } catch {
-          // swallow
-        }
-        e.guard = undefined
-        this.markStopped(e.desc)
+      entries.map(e => {
+        // A connector is alive by its process, never by the displayed status:
+        // a health-errored tunnel with a pid must still be stopped on exit.
+        const hasPid = typeof e.desc.pid === "number" && e.desc.pid > 0
+        const involved =
+          e.desc.status === "starting" ||
+          e.desc.status === "active" ||
+          e.orphanPid !== undefined ||
+          hasPid
+        if (!involved) return Promise.resolve()
+        const run = () => this.shutdownEntry(e)
+        return this.isTokenProvider(e.desc.provider) ? this.runTokenTransition(e, run) : run()
       }),
     )
     // Flush persist timer if scheduled
@@ -1458,6 +1491,28 @@ export class TunnelRegistry {
       this.persistTimer = null
       this.persistNow()
     }
+  }
+
+  private async shutdownEntry(e: TunnelEntry): Promise<void> {
+    const running = e.desc.status === "starting" || e.desc.status === "active"
+    const hasPid = typeof e.desc.pid === "number" && e.desc.pid > 0
+    if (!running) {
+      this.reapOrphan(e)
+      if (!hasPid) return
+      // Health errored but the process may still be up: stop it too.
+    }
+    try {
+      await e.provider.stop()
+    } catch {
+      // swallow
+    }
+    try {
+      await e.guard?.stop()
+    } catch {
+      // swallow
+    }
+    e.guard = undefined
+    this.markStopped(e.desc)
   }
 
   /**
@@ -1630,37 +1685,73 @@ export class TunnelRegistry {
     if (this.persistTimer.unref) this.persistTimer.unref()
   }
 
+  /**
+   * One transition at a time per cloudflare-token tunnel: a start queued
+   * behind a pending stop waits for it, and a second stop shares that wait.
+   */
+  private runTokenTransition<T>(entry: TunnelEntry, fn: () => Promise<T>): Promise<T> {
+    const key = entry.desc.id
+    const prev = this.tokenTransitions.get(key) ?? Promise.resolve()
+    const run = prev.then(fn, fn)
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.tokenTransitions.set(key, tail)
+    void tail.then(() => {
+      if (this.tokenTransitions.get(key) === tail) this.tokenTransitions.delete(key)
+    })
+    return run
+  }
+
   private persistNow(): void {
     try {
-      // `url` carries the live guard token — never write a bearer secret to
-      // disk. It costs nothing to drop: the guard is rebuilt with a FRESH
-      // secret on every restart (see startEntry), so a persisted token
-      // would already be dead on the next boot, just sitting there as a
-      // leak risk in the meantime.
-      const all = Array.from(this.tunnels.values()).map(e => {
-        const { url: _url, retryAt: _retryAt, retryAttempt: _retryAttempt, ...rest } = e.desc
-        return rest
-      })
-      // Newest first, capped to HISTORY_CAP. A keyed tunnel is live state its
-      // owner re-ensures on boot, never history: it is always kept, or the
-      // next ensure would create a second remote tunnel for the same key.
-      const unkeyed = all.filter(d => d.key === undefined)
-      const kept = new Set(unkeyed.slice(-HISTORY_CAP))
-      const sliced = all.filter(d => d.key !== undefined || kept.has(d))
-      const payload: PersistedTunnels = {
-        savedAt: new Date().toISOString(),
-        tunnels: sliced,
-      }
-      mkdirSync(dirname(this.persistPath), { recursive: true })
+      this.persistStateAtomic()
+    } catch {
+      // Best-effort persistence — a write failure must not crash the daemon.
+    }
+  }
+
+  /** Atomic state write: temp file next to the target, then rename. Throws on failure. */
+  private persistStateAtomic(): void {
+    // `url` carries the live guard token — never write a bearer secret to
+    // disk. It costs nothing to drop: the guard is rebuilt with a FRESH
+    // secret on every restart (see startEntry), so a persisted token
+    // would already be dead on the next boot, just sitting there as a
+    // leak risk in the meantime.
+    const all = Array.from(this.tunnels.values()).map(e => {
+      const { url: _url, retryAt: _retryAt, retryAttempt: _retryAttempt, ...rest } = e.desc
+      return rest
+    })
+    // Newest first, capped to HISTORY_CAP. A keyed tunnel is live state its
+    // owner re-ensures on boot, never history: it is always kept, or the
+    // next ensure would create a second remote tunnel for the same key.
+    const unkeyed = all.filter(d => d.key === undefined)
+    const kept = new Set(unkeyed.slice(-HISTORY_CAP))
+    const sliced = all.filter(d => d.key !== undefined || kept.has(d))
+    const payload: PersistedTunnels = {
+      savedAt: new Date().toISOString(),
+      tunnels: sliced,
+    }
+    const dir = dirname(this.persistPath)
+    mkdirSync(dir, { recursive: true })
+    const tmp = `${this.persistPath}.tmp-${process.pid}-${randomUUID()}`
+    try {
       // Owner-only: even without `url`, a named tunnel's `credentialsFile`
       // path and hostname are sensitive enough to keep off other accounts.
-      writeFileSync(this.persistPath, JSON.stringify(payload, null, 2) + "\n", {
+      writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n", {
         encoding: "utf8",
         mode: 0o600,
       })
-      chmodSync(this.persistPath, 0o600)
-    } catch {
-      // Best-effort persistence — a write failure must not crash the daemon.
+      chmodSync(tmp, 0o600)
+      renameSync(tmp, this.persistPath)
+    } catch (err) {
+      try {
+        rmSync(tmp, { force: true })
+      } catch {
+        // best effort cleanup
+      }
+      throw err
     }
   }
 
@@ -1686,7 +1777,12 @@ export class TunnelRegistry {
       // now — the child process is gone. Mark them stopped (GHOST pattern).
       // Health is live state — never restore a stale probe result.
       const { health: _health, pidIdentity, retryAt: _retryAt, retryAttempt: _retryAttempt, ...persisted } = desc
-      const wasLive = desc.status === "starting" || desc.status === "active"
+      // A descriptor is live by the process it still names (a pid not confirmed
+      // stopped), never by the displayed status: a health-errored connector
+      // still has to be adopted or reaped after a reload.
+      const orphanPid = typeof desc.pid === "number" && desc.pid > 0 ? desc.pid : undefined
+      const hasPid = orphanPid !== undefined
+      const wasLive = desc.status === "starting" || desc.status === "active" || hasPid
       const ghosted: TunnelDescriptor = {
         ...persisted,
         status: wasLive ? "stopped" : desc.status,
@@ -1699,10 +1795,6 @@ export class TunnelRegistry {
       // Remember a live descriptor's pid privately so restore/start can adopt
       // a child that survived an abrupt daemon exit without persisting it on
       // the public descriptor (which stays GHOSTed to pid: null).
-      const orphanPid =
-        wasLive && typeof desc.pid === "number" && desc.pid > 0
-          ? desc.pid
-          : undefined
       const orphanIdentity = orphanPid !== undefined ? pidIdentity : undefined
       this.tunnels.set(desc.id, {
         desc: ghosted,

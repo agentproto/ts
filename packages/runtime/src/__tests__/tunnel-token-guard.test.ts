@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -47,6 +47,7 @@ const readCreds = async (slug: string) =>
 
 interface MockCalls {
   starts: number
+  stops: number
   startOpts: ProviderStartOptions[]
   credsSeen: Array<Record<string, string>>
 }
@@ -63,7 +64,7 @@ function mockRegistry(opts: {
   failStart?: boolean
   onStop?: () => Promise<void>
 } = {}): { Reg: new () => TunnelRegistry; calls: MockCalls; nextPid: (pid: number) => void } {
-  const calls: MockCalls = { starts: 0, startOpts: [], credsSeen: [] }
+  const calls: MockCalls = { starts: 0, stops: 0, startOpts: [], credsSeen: [] }
   let pid = 900001
   class Reg extends TunnelRegistry {
     constructor() {
@@ -102,6 +103,7 @@ function mockRegistry(opts: {
           }
         },
         async stop() {
+          calls.stops++
           await opts.onStop?.()
         },
       }
@@ -582,13 +584,16 @@ describe("cloudflare-token in TunnelRegistry", () => {
     const gate = new Promise<void>(resolve => {
       release = resolve
     })
-    const { Reg } = mockRegistry({ onStop: () => gate })
+    const { Reg, calls } = mockRegistry({ onStop: () => gate })
     const registry = new Reg()
     try {
       const desc = await as(operator, () =>
         registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
       )
       const stopping = registry.stop(desc.id)
+      // Let the queued transition reach provider.stop and block on the gate.
+      await new Promise(r => setTimeout(r, 0))
+      expect(calls.stops).toBe(1)
       const disk = JSON.parse(readFileSync(join(home, "tunnels.json"), "utf8")).tunnels as TunnelDescriptor[]
       expect(disk.find(t => t.id === desc.id)?.stoppedByOwner).toBe(true)
       release()
@@ -673,6 +678,159 @@ describe("cloudflare-token in TunnelRegistry", () => {
       expect(after.health?.state).toBe("active")
       expect(after.lastError).toBeUndefined()
     } finally {
+      await registry.shutdown()
+    }
+  })
+
+  it("1: a start during a pending stop waits for it and then starts (no lost owner stop)", async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const { Reg, calls } = mockRegistry({ persistPath: join(home, "tunnels.json"), onStop: () => gate })
+    const registry = new Reg()
+    try {
+      const desc = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      const stopping = registry.stop(desc.id)
+      await new Promise(r => setTimeout(r, 0))
+      expect(calls.stops).toBe(1)
+      const starting = as(operator, () => registry.start(desc.id))
+      await new Promise(r => setTimeout(r, 0))
+      expect(calls.starts).toBe(1)
+      release()
+      const [stoppedOk, started] = await Promise.all([stopping, starting])
+      expect(stoppedOk).toBe(true)
+      expect(started).toMatchObject({ id: desc.id, status: "active" })
+      expect(started.stoppedByOwner).toBeUndefined()
+      expect(calls.starts).toBe(2)
+    } finally {
+      release()
+      await registry.shutdown()
+    }
+  })
+
+  it("2: a refused state write is reported for stop and start, and stop still stops the process", async () => {
+    const persistPath = join(home, "tunnels.json")
+    const first = mockRegistry({ persistPath })
+    const registry = new first.Reg()
+    try {
+      const desc = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      // Replace the state file with a directory so the atomic rename fails.
+      rmSync(persistPath, { force: true })
+      mkdirSync(persistPath)
+      await expect(registry.stop(desc.id)).rejects.toThrow(/could not save the tunnel stop on disk/)
+      expect(first.calls.stops).toBe(1)
+      expect(registry.get(desc.id)).toMatchObject({ status: "stopped", stoppedByOwner: true })
+    } finally {
+      rmSync(persistPath, { recursive: true, force: true })
+      await registry.shutdown()
+    }
+
+    const second = mockRegistry({ persistPath })
+    const reg2 = new second.Reg()
+    try {
+      const desc = await as(operator, () =>
+        reg2.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      await reg2.stop(desc.id)
+      rmSync(persistPath, { force: true })
+      mkdirSync(persistPath)
+      await expect(as(operator, () => reg2.start(desc.id))).rejects.toThrow(
+        /could not clear the tunnel stop on disk/,
+      )
+      expect(reg2.get(desc.id)?.stoppedByOwner).toBe(true)
+      expect(second.calls.starts).toBe(1)
+    } finally {
+      rmSync(persistPath, { recursive: true, force: true })
+      await reg2.shutdown()
+    }
+  })
+
+  it("3: a health-errored connector is still alive by its pid: shutdown stops it and reload adopts it", async () => {
+    const first = mockRegistry()
+    const regA = new first.Reg()
+    try {
+      const desc = await as(operator, () =>
+        regA.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      first.calls.startOpts[0]!.onHealth!({ state: "error", reason: "crash loop", checkedAt: "t1" })
+      expect(regA.get(desc.id)?.status).toBe("error")
+      await regA.shutdown()
+      expect(first.calls.stops).toBe(1)
+      expect(regA.get(desc.id)).toMatchObject({ status: "stopped", pid: null })
+    } finally {
+      await regA.shutdown()
+    }
+
+    const persistPath = join(home, "tunnels-reload.json")
+    writeFileSync(
+      persistPath,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tunnels: [
+          persistedTunnel({
+            id: "tun-err",
+            status: "error",
+            pid: 900001,
+            pidIdentity: "fp-900001",
+            autostart: true,
+          }),
+        ],
+      }),
+    )
+    const alive = new Set<number>([900001])
+    const killed: number[] = []
+    const second = mockRegistry({
+      persistPath,
+      isProcessAlive: pid => alive.has(pid),
+      readProcessFingerprint: pid => (pid === 900001 ? "fp-900001" : null),
+      killProcess: pid => {
+        killed.push(pid)
+        alive.delete(pid)
+      },
+    })
+    const regB = new second.Reg()
+    try {
+      await outsideProof(() => regB.restoreOnBoot())
+      expect(second.calls.starts).toBe(0)
+      expect(regB.get("tun-err")).toMatchObject({ status: "active", pid: 900001 })
+      expect(killed).toEqual([])
+    } finally {
+      await regB.shutdown()
+    }
+  })
+
+  it("4: two simultaneous stops share the same wait and stop the provider once", async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const { Reg, calls } = mockRegistry({ onStop: () => gate })
+    const registry = new Reg()
+    try {
+      const desc = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      const p1 = registry.stop(desc.id)
+      const p2 = registry.stop(desc.id)
+      await new Promise(r => setTimeout(r, 0))
+      expect(calls.stops).toBe(1)
+      let secondDone = false
+      void p2.then(() => {
+        secondDone = true
+      })
+      await Promise.resolve()
+      expect(secondDone).toBe(false)
+      release()
+      await expect(Promise.all([p1, p2])).resolves.toEqual([true, true])
+      expect(calls.stops).toBe(1)
+      expect(registry.get(desc.id)).toMatchObject({ status: "stopped", stoppedByOwner: true })
+    } finally {
+      release()
       await registry.shutdown()
     }
   })
