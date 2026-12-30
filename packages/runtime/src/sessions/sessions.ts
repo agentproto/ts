@@ -485,7 +485,7 @@ function releaseBlockedOn(desc: SessionDescriptor): void {
 
 import { SESSION_ID_ENV, WORKSPACE_SLUG_ENV } from "./env.js"; import { createEndedSessionSweeper } from "./process-sweep.js"
 import { isHeld } from "./held-by-rules.js"
-import { launchedPid } from "./pid-identity.js"
+import { launchedPid } from "./pid-identity.js"; import { recordedRows, restartLink } from "./restart-link.js"
 import { promptTextForIndex, quoteArg } from "./prompt-text.js"
 export {
   ADDITIONAL_READ_PATHS_ENV,
@@ -2534,11 +2534,11 @@ export function createSessionsRegistry(opts?: {
     // generation + 1 (prev without a stamp counts as a base row, gen 0 → 1).
     // Keeping the count here means a later `session_continue_fresh` of the
     // revived row continues the chain instead of resetting to 1.
-    // The prior generation is read from the in-memory `sessions` map ONLY:
-    // persisted rows are rehydrated into it at startup, so a predecessor is
-    // normally resident. A predecessor that is NOT in the map (forgotten, or
-    // never loaded) reads as gen 0, so that one revival restarts at 1.
-    const prevGen = sessions.get(resumedFrom)?.desc.continuationGeneration
+    // A predecessor left in the history tier is brought back first, so its
+    // generation is read and its `continuedTo` is linked like a resident one's.
+    // A predecessor held nowhere (forgotten, or never loaded) reads as gen 0,
+    // so that one revival restarts at 1.
+    const prevGen = (sessions.get(resumedFrom) ?? restoreHistory(resumedFrom))?.desc.continuationGeneration
     return {
       resumedFrom,
       continuedFrom: resumedFrom,
@@ -7416,7 +7416,7 @@ export function createSessionsRegistry(opts?: {
     rt.child.stderr?.on("data", onChunk("stderr"))
   }
   const registry: SessionsRegistry = {
-    coldHistorySize: () => history.size,
+    coldHistorySize: () => history.size, recordedRows: () => recordedRows(sessions, history),
     bootId,
     transcriptBaseDir,
     flushSessionIndexes() {
@@ -7726,7 +7726,7 @@ export function createSessionsRegistry(opts?: {
         // can legitimately be "" (a fresh fallback spawn with no continuity),
         // so it's gated on `!== undefined` rather than truthiness — a truthy
         // gate would silently drop the empty-string case.
-        ...resumeLineage(input.resumedFrom), ...(input.replaces ? { restartOf: input.replaces } : {}),
+        ...resumeLineage(input.resumedFrom), ...restartLink(sessions, input.replaces),
         ...(input.resumeVia !== undefined ? { resumeVia: input.resumeVia } : {}),
         ...(restartPolicy ? { restartPolicy } : {}),
         ...(input.turnRetry ? { turnRetry: input.turnRetry } : {}),

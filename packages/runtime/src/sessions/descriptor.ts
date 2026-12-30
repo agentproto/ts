@@ -1441,7 +1441,7 @@ export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSa
    *  result's JSON, as it used to be) so it survives a `list()`/`get()`
    *  poll refresh and a daemon restart — see `resumeVia` for how the
    *  continuity was (or wasn't) established. `restartOf` is the row a restart or
-   *  a fresh continuation replaced: set once, never by `agent_start`. */
+   *  a fresh continuation replaced: set once (`restart-link.ts`), never by `agent_start`. */
   resumedFrom?: string; restartOf?: string
   /** Human-readable resume path used to arrive at `resumedFrom` — e.g.
    *  "resumed via claude --resume" (provider-native PTY resume) or

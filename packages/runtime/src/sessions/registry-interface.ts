@@ -74,10 +74,13 @@ import type { SessionSummary } from "./summary.js"
 import type { ToolCallRecord } from "../tools/tool-call-record.js"
 import type { WorktreeProvisionProgress } from "../git/isolation.js"
 import type { CompactTerminalRowsResult } from "./registry-compaction/terminal-rows.js"
+import type { RecordedRows } from "./restart-link.js"
 
 export interface SessionsRegistry {
   /** Number of session descriptors retained in the in-memory cold tier. */
   coldHistorySize?(): number
+  /** Every row with its recorded pid, hot and cold. See `restart-link.ts`. */
+  recordedRows(): RecordedRows
   spawn(input: SpawnSessionInput): SessionDescriptor
   /** Adopt a ChildProcess that was spawned outside the registry —
    *  e.g. by the tunnel server when the host dispatches a spawn
