@@ -339,8 +339,8 @@ describe("POST /sessions/:id/chat", () => {
     return record
   }
 
-  it("believes the body's source on a proven human request", async () => {
-    expect((await chat("human")).source).toBe("user")
+  it("records the server source on a proven human request", async () => {
+    expect((await chat("human")).source).toBe("http:chat")
   })
 
   it("ignores a declared `user` source from anyone else", async () => {

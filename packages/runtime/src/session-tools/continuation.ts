@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { promptAttribution, runAsTask } from "../messaging/turn-origin.js"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { mayRenewCostCap } from "../sessions/cost-cap.js"
 import { SELF_COMMAND_MAX_ARGS, planSelfCommand } from "../sessions/self-command.js"
@@ -330,7 +331,7 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
       })
       if (!plan.ok) return asError({ error: plan.message, code: plan.code, allowed: plan.allowed })
       try {
-        await registry.enqueuePrompt(caller, plan.text, { queue: true, source: `agent:${caller}`, origin: "agent" })
+        await runAsTask(caller, () => registry.enqueuePrompt(caller, plan.text, { queue: true, source: `agent:${caller}`, origin: "agent" }))
       } catch (err) {
         return asError({
           error: `session_command_self: "${plan.text}" refused: ${err instanceof Error ? err.message : String(err)}`,
@@ -585,15 +586,11 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
         }
       }
       try {
-        // Attribute the prompt to the calling session (same rule as
-        // `agent_prompt`) so a session whose policy reserves compaction to
-        // the operator (`compactRequiresOperator`) can tell this isn't one.
         const promptSource = callerScope?.ownerSessionId ?? callerSessionId
-        await registry.sendPrompt(
-          desc.id,
-          "/compact",
-          promptSource ? { source: `agent:${promptSource}` } : undefined,
-        )
+        const compact = () => registry.sendPrompt(desc.id, "/compact", {
+          ...promptAttribution({ registry, targetId: desc.id, prompt: "/compact" }),
+        })
+        await (promptSource ? runAsTask(promptSource, compact) : compact())
         return {
           content: [
             {

@@ -18,7 +18,7 @@ import {
   type SessionMessageFrom,
   type SessionMessage,
 } from "./session-message.js"
-import { isSlashCommandPrompt, type QueuedPrompt } from "../sessions/prompt-queue.js"
+import { isCompactPrompt, isSlashCommandPrompt, type QueuedPrompt } from "../sessions/prompt-queue.js"
 import type { SessionDescriptor } from "../sessions/types.js"
 import { promptTextForIndex } from "../sessions/prompt-text.js"
 
@@ -44,7 +44,7 @@ function isRealCommand(prompt: unknown, commands: ReadonlyArray<{ name: string }
 export function buildPromptEnvelope(target: SessionDescriptor, from: SessionMessageFrom, prompt: unknown): SessionMessage | undefined {
   if (typeof prompt !== "string" && (typeof prompt !== "object" || prompt === null)) return undefined
   const envelope = createSessionMessage({ to: target.id, from, text: textOfPrompt(prompt), kind: "notice" })
-  return (from.relation === "human" ? slashCommandName(prompt) !== undefined : isRealCommand(prompt, target.availableCommands)) ? { ...envelope, verbatim: true } : envelope
+  return (from.relation === "human" ? slashCommandName(prompt) !== undefined : (from.relation === "unknown" && isCompactPrompt(prompt)) || isRealCommand(prompt, target.availableCommands)) ? { ...envelope, verbatim: true } : envelope
 }
 
 /** Build the sender envelope for an `agent_prompt` from another session, or
@@ -93,11 +93,6 @@ export function appendInboxDigest(message: string, digest: string, slash: boolea
 export function steeredPromptContent(item: Pick<QueuedPrompt, "message" | "promptEnvelope">): unknown {
   if (item.promptEnvelope) return wrapPromptWithSender(item.promptEnvelope, item.message)
   return typeof item.message === "string" ? escapeHumanPrompt(item.message) : item.message
-}
-
-/** The source a permission gate reads. A job's sender is shown, never judged: the call is decided as it was before it had one. */
-export function gateSource(source: string | undefined, envelope: SessionMessage | undefined): string | undefined {
-  return envelope?.fromJob ? undefined : source
 }
 
 /** Record metadata of a queued prompt that was steered or batched: the same as at admission. */

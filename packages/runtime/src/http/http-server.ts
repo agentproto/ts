@@ -8364,7 +8364,7 @@ code { color: #9ad; }
     // /sessions/:id session and fan the daemon's RAW transcript records
     // (events.jsonl) into the `ai` v6 UI message stream as `UIMessageChunk`s
     // (same SSE framing + `x-vercel-ai-ui-message-stream` header the ai SDK
-    // emits). Body: { prompt, interrupt?, source? }.
+    // emits). Body: { prompt, interrupt? }.
     //
     // Two-phase so a rejected prompt (dead session, or busy without
     // `interrupt`) surfaces as a clean HTTP error instead of a half-open
@@ -8386,13 +8386,11 @@ code { color: #9ad; }
       return true
     }
     const interrupt = b.interrupt === true
-    // The body's `source` stands for a proven human only (`promptAttribution`).
-    const source = typeof b.source === "string" && b.source.length > 0 ? b.source : "http:chat"
     const since = await currentTranscriptSeq(id)
     try {
       await registry.enqueuePrompt(id, prompt, {
         interrupt,
-        source, ...promptAttribution({ registry, targetId: id, prompt, claimedId: resolveCallerSessionIdFor?.(req) }),
+        source: "http:chat", ...promptAttribution({ registry, targetId: id, prompt, claimedId: resolveCallerSessionIdFor?.(req) }),
       })
     } catch (err) {
       if (err instanceof SessionRetiredError) {

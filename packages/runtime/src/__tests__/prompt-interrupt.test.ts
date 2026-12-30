@@ -476,12 +476,13 @@ describe("agent_prompt (MCP): interrupt", () => {
     })) as { isError?: boolean }
     expect(second.isError).toBeUndefined()
 
+    // The operator's prompts ride inside the sender envelope (the via dot).
     expect(events).toEqual([
-      `turn1-started:${wrapped("first")}`,
+      expect.stringMatching(/^turn1-started:.*<agentproto-message.*first/),
       "cancel-called",
       "cancel-resolved",
       "turn1-yielding-cancelled",
-      `turn2-started:${delivered("second")}`,
+      expect.stringMatching(/^turn2-started:.*interrupted to deliver this message immediately \(from user\).*<agentproto-message.*second/),
     ])
     expect(registry.get(desc.id)?.status).toBe("running")
     registry.shutdown()

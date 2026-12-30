@@ -30,6 +30,21 @@ function wrapped(text: string): string {
   return JSON.stringify({ type: "text", text })
 }
 
+/** The text of a recorded `turnN-started:` event. */
+function turnText(event: string): string {
+  return (JSON.parse(event.slice(event.indexOf(":") + 1)) as { text: string }).text
+}
+
+/** A `turnN-started:` event whose prompt carries the operator's sender
+ *  envelope (the `via` dot) around `text`. */
+function startedWithEnvelope(turn: string, text: string): (event: string) => boolean {
+  return event =>
+    event.startsWith(`${turn}-started:`) &&
+    turnText(event).includes("<agentproto-message") &&
+    turnText(event).includes('via="operator"') &&
+    turnText(event).includes(text)
+}
+
 /** A fake session whose first turn is mid-flight until `release()` is
  *  called, then completes normally; any later turn completes instantly.
  *  Records the order turns actually started in. */
@@ -157,7 +172,8 @@ describe("agent_prompt (MCP): queue by default", () => {
     // The prompt is durably parked in the session's FIFO queue...
     expect(registry.get(desc.id)?.promptQueue).toHaveLength(1)
     // ...and the first turn was never disturbed.
-    expect(events).toEqual([`turn1-started:${wrapped("first")}`])
+    expect(events).toHaveLength(1)
+    expect(startedWithEnvelope("turn1", "first")(events[0]!)).toBe(true)
 
     // Turn end dispatches the queued prompt as the next turn.
     release()
@@ -165,11 +181,10 @@ describe("agent_prompt (MCP): queue by default", () => {
       expect(registry.get(desc.id)?.busy).toBe(false)
       expect(registry.get(desc.id)?.promptQueue).toHaveLength(0)
     })
-    expect(events).toEqual([
-      `turn1-started:${wrapped("first")}`,
-      "turn1-ended",
-      `turn2-started:${wrapped("second")}`,
-    ])
+    expect(events).toHaveLength(3)
+    expect(startedWithEnvelope("turn1", "first")(events[0]!)).toBe(true)
+    expect(events[1]).toBe("turn1-ended")
+    expect(startedWithEnvelope("turn2", "second")(events[2]!)).toBe(true)
 
     client.close()
     registry.shutdown()
@@ -210,12 +225,11 @@ describe("agent_prompt (MCP): queue by default", () => {
       expect(registry.get(desc.id)?.promptQueue).toHaveLength(0)
     })
     // Both dispatched, strictly in queue order, each as its own turn.
-    expect(events).toEqual([
-      `turn1-started:${wrapped("first")}`,
-      "turn1-ended",
-      `turn2-started:${wrapped("second")}`,
-      `turn3-started:${wrapped("third")}`,
-    ])
+    expect(events).toHaveLength(4)
+    expect(startedWithEnvelope("turn1", "first")(events[0]!)).toBe(true)
+    expect(events[1]).toBe("turn1-ended")
+    expect(startedWithEnvelope("turn2", "second")(events[2]!)).toBe(true)
+    expect(startedWithEnvelope("turn3", "third")(events[3]!)).toBe(true)
 
     client.close()
     registry.shutdown()
@@ -248,7 +262,8 @@ describe("agent_prompt (MCP): queue by default", () => {
     )
     // Nothing queued, nothing dispatched.
     expect(registry.get(desc.id)?.promptQueue).toBeUndefined()
-    expect(events).toEqual([`turn1-started:${wrapped("first")}`])
+    expect(events).toHaveLength(1)
+    expect(startedWithEnvelope("turn1", "first")(events[0]!)).toBe(true)
 
     client.close()
     registry.shutdown()
@@ -277,10 +292,9 @@ describe("agent_prompt (MCP): queue by default", () => {
       expect(registry.get(desc.id)?.busy).toBe(false)
     })
     expect(registry.get(desc.id)?.promptQueue).toBeUndefined()
-    expect(events).toEqual([
-      `turn1-started:${wrapped("hello")}`,
-      "turn1-ended",
-    ])
+    expect(events).toHaveLength(2)
+    expect(startedWithEnvelope("turn1", "hello")(events[0]!)).toBe(true)
+    expect(events[1]).toBe("turn1-ended")
 
     client.close()
     registry.shutdown()
@@ -487,6 +501,7 @@ describe("inbound router: queue on mid-turn, never reject", () => {
     await routeInboundMessage(deps, msg, "route")
     expect(deps.enqueuePrompt).toHaveBeenCalledWith("sess_1", "hello from alice", {
       queue: true,
+      source: "inbound",
     })
   })
 

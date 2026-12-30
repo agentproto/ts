@@ -74,11 +74,18 @@ describe("a prompt that names no sender", () => {
     expect(await sourceOf(spawn({ initialPrompt: "review this" }))).toBe("unknown")
   })
 
-  it("is decided on a compaction as before it was named: only a session or an unproven request is refused", async () => {
+  it("is decided on the call's proof, never on a written source: only a session's request is refused", async () => {
     const id = spawn({ contextContinuity: { mode: "manual", compactRequiresOperator: true } })
-    await expect(registry.sendPrompt(id, "/compact", { source: "agent:sess_a" })).rejects.toThrow(/operator's agreement/)
+    const asSession = <T>(sessionId: string, fn: () => T) => runWithProof({ current: () => ({ kind: "session" as const, sessionId }) }, fn)
+    const asAnonymous = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "anonymous" as const }) }, fn)
+    await expect(asSession("sess_a", () => registry.sendPrompt(id, "/compact"))).rejects.toThrow(/operator's agreement/)
+    // A source written into the request decides nothing by itself.
+    await expect(registry.sendPrompt(id, "/compact", { source: "agent:sess_a" })).resolves.toBeUndefined()
+    // An unidentified caller is left as it was: not refused.
+    await expect(asAnonymous(() => registry.sendPrompt(id, "/compact"))).resolves.toBeUndefined()
     for (const opts of [undefined, { source: "daemon:nudge" }, { source: "inbound:webhook" }]) {
       await expect(registry.sendPrompt(id, "/compact", opts)).resolves.toBeUndefined()
     }
+    await asOperator(() => registry.sendPrompt(id, "/compact"))
   })
 })

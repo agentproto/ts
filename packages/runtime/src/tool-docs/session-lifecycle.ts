@@ -150,7 +150,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Best effort: the harness may ignore it or report an error. Check the result with `session_context_status`.",
         "Live agent-cli sessions only (status `running` or `starting`).",
-        "A session whose policy reserves compaction to the operator may refuse a prompt that comes from an agent.",
+        "When compaction is reserved, requests from sessions and jobs they create are refused.",
       ],
     },
     session_restart: {

@@ -18,10 +18,9 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { CallerProof } from "../operator-proof/caller.js"
 import { currentCallerProof, currentProofHandle } from "../operator-proof/context.js"
 import type { SessionDescriptor } from "../sessions/types.js"
-import { isCompactPrompt } from "../sessions/prompt-queue.js"
 import { isInProcessDispatch } from "../tools/guarded-call/in-process-tools.js"
 import { buildPromptEnvelope, buildPromptSenderEnvelope } from "./prompt-sender.js"
-import { createSessionMessage, messageFrom, resolveRelation, type SessionMessage, type SessionMessageFrom } from "./session-message.js"
+import { messageFrom, resolveRelation, type SessionMessage, type SessionMessageFrom } from "./session-message.js"
 
 /** `source` of a turn whose author could not be proven. */
 export const UNKNOWN_ORIGIN_SOURCE = "unknown"
@@ -70,7 +69,7 @@ export function runAsTask<T>(sessionId: string | undefined, run: () => T): T {
 }
 
 export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
-  if (proof.kind === "session") return { kind: "session", sessionId: proof.sessionId, verified: true }
+  if (proof.kind === "session" || proof.kind === "app") return { kind: "session", sessionId: proof.sessionId, verified: true }
   // A token or proof that was presented and failed supports no identity at all.
   if (proof.kind === "invalid") return { kind: "unknown" }
   const claim = claimedId ?? (proof.kind === "claim" ? proof.claimedSessionId : undefined)
@@ -144,7 +143,7 @@ export function promptAttribution(input: {
   }
   return {
     ...(source ? { source, origin: origin.kind === "session" ? "agent" : UNKNOWN_ORIGIN_SOURCE } : {}),
-    ...(envelope ? { promptEnvelope: origin.kind !== "human" && origin.job ? { ...envelope, fromJob: true } : envelope } : {}),
+    ...(envelope ? { promptEnvelope: envelope } : {}),
   }
 }
 
@@ -189,15 +188,11 @@ export function noSessionFrom(registry: { get(id: string): SessionDescriptor | u
  * without one only on a proven human request. A typed message or a sender
  * envelope already says who it is from.
  */
-export function sourcedPrompt<T extends { source?: string; envelope?: unknown; promptEnvelope?: unknown }>(opts: T | undefined, message?: unknown): T | undefined {
+export function sourcedPrompt<T extends { source?: string; envelope?: unknown; promptEnvelope?: unknown }>(opts: T | undefined): T | undefined {
   if (opts?.source || opts?.envelope || opts?.promptEnvelope) return opts
   const origin = requestTurnOrigin()
   if (origin?.kind === "human") return opts
-  const named = { ...(opts as T), source: turnSourceOf(origin) ?? UNKNOWN_ORIGIN_SOURCE }
-  // Naming the sender of a compaction changes no decision on it (`gateSource`).
-  if (!isCompactPrompt(message)) return named
-  const shown = createSessionMessage({ to: "-", from: { relation: "unknown" }, text: "", kind: "notice" })
-  return { ...named, promptEnvelope: { ...shown, verbatim: true, fromJob: true } }
+  return { ...(opts as T), source: turnSourceOf(origin) ?? UNKNOWN_ORIGIN_SOURCE }
 }
 
 /** `promptSource` of a spawn's opening prompt: the parent, else the request's own origin, unknown without one. */
