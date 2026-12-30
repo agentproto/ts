@@ -159,7 +159,7 @@ export function mergeOpencodePermission(
 }
 
 /**
- * The built-in agents of the pinned OpenCode, as measured on 2.6.7 (`opencode debug agents`, a clean config), in the config form. `opencode debug agents` is NOT
+ * The built-in agents of the pinned OpenCode, as measured on 2.7.0 (`opencode debug agents`, a clean config), in the config form. `opencode debug agents` is NOT
  * run at session start: it starts a background `serve --service` that outlives it and keeps the config of the FIRST launch, and what it prints already holds
  * the operator's layers. So the list is a table, good for the version measured only: any other version, or none pinned, and no line is written.
  *
@@ -168,17 +168,17 @@ export function mergeOpencodePermission(
  * softens it (measured: with `edit: ask` a build session's explore sub-agent got its `edit` through the handler and the file changed), while an agent's own
  * block in the config comes after ours and holds.
  */
-export const OPENCODE_BUILTIN_VERSION = "2.6.7"
+export const OPENCODE_BUILTIN_VERSION = "2.7.0"
 const OPENCODE_DEFAULTS: Block = { "*": "allow", read: { "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow" } }
 const builtinAgents = (planDir: string): Readonly<Record<string, Block>> => ({
   build: { question: "allow" },
   compaction: {},
   explore: {
     "*": "deny", shell: "allow", grep: "allow", glob: "allow", webfetch: "allow", websearch: "allow",
-    read: { "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow" }, subagent: "deny", external_directory: "allow",
+    read: { "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow" }, execute: "allow", subagent: "deny", external_directory: "allow",
   },
   general: { question: "deny" },
-  plan: { question: "allow", edit: { "*": "deny", [planDir]: "allow" } },
+  plan: { question: "allow", edit: { "*": "deny", [planDir]: "allow" }, opencode_api: "deny" },
   summary: { "*": "deny" },
   title: { "*": "deny" },
 })

@@ -52,7 +52,7 @@ const opencodeLike = (): AgentCliDefinition => ({
   description: "test double",
   version: "0.1.0",
   bin: "npx",
-  bin_args: ["-y", "@opencode/cli@2.6.7", "--print-logs", "--log-level", "error", "acp"],
+  bin_args: ["-y", "@opencode/cli@2.7.0", "--print-logs", "--log-level", "error", "acp"],
   install: [{ method: "npm", package: "opencode-ai" }],
   version_check: { cmd: "opencode --version", parse: "(\\d+)", range: ">=0.0.0" },
   auth: { ref: "./SECRETS.md", state: { env: ["OPENCODE_API_KEY"] } },
