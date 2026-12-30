@@ -385,3 +385,39 @@ describe("listSessionHistory with ids", () => {
     expect(await listSessionHistory(reg, ["sess_cold1", "sess_closed"])).toEqual([])
   })
 })
+
+describe("listSessionHistory with a predicate", () => {
+  it("checks only the rows it accepts, not every session of the store", async () => {
+    for (let i = 0; i < 50; i++) writeSidecar(`sess_other${i}`, entry({ id: `sess_other${i}` }))
+    writeSidecar("sess_cold1", entry({ label: "wanted" }))
+    const checked: string[] = []
+    const reg = {
+      transcriptBaseDir: baseDir,
+      list: () => [],
+      get: () => undefined,
+      hasSessionForHistory: async (id: string) => {
+        checked.push(id)
+        return true
+      },
+    }
+    const rows = await listSessionHistory(reg, undefined, row => row.label === "wanted")
+    expect(rows.map(r => r.id)).toEqual(["sess_cold1"])
+    expect(checked).toEqual(["sess_cold1"])
+  })
+
+  it.each([undefined, ["sess_cold1"]])(
+    "leaves out a stale sidecar that matches when the registry's own row does not (ids: %s)",
+    async ids => {
+      writeSidecar("sess_cold1", entry({ label: "wanted" }))
+      const held = { ...sessionDescriptorFromIndexEntry(entry()), label: "renamed since" }
+      const reg = {
+        transcriptBaseDir: baseDir,
+        list: () => [held],
+        get: () => held,
+        hasSessionForHistory: async () => true,
+      }
+      expect(await listSessionHistory(reg, ids, row => row.label === "wanted")).toEqual([])
+      expect(await listSessionHistory(reg, ids, row => row.label === "renamed since")).toEqual([held])
+    },
+  )
+})
