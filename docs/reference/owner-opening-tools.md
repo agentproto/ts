@@ -22,9 +22,35 @@ On `app_data_*` and `app_state_*` the app id of the route is forced. A value nam
 
 Every closed call answers `403 {"error":"host_only"}`, with no detail that could name another app. The reason is written to the audit line.
 
+## The host's own button
+
+The session link and imported tools need a key opened from the host's own button. Reads do not: a button without a value keeps opening the app.
+
+- The button's address is the entry page with `?button=<value>`: `<public base>/apps/<appId>/open/telegram[/<page>]?button=<value>`. The page takes the value out of the address before it sends anything, sends it to the exchange (`{ "initData": "...", "button": "..." }`), and never passes it to the app's page.
+- A value is made for one app, one account and one bot, has an expiry of 30 days at most, and counts only together with a proof of that account and bot. It is an HMAC under a key of its own (`keys/owner_button_hmac` in the host's home, mode 0600).
+- Without a value the code and the key are not marked. A value that is present and not valid (another app, account, bot or epoch, expired, altered, blank, given twice) is refused with `button_invalid`: "Open this again from the chat." A marked key never marks another one; keys from the launcher are not marked.
+- Without the mark, `session-link` answers 403 `button_required` and an agreed imported tool stays closed (`host_only`).
+- To withdraw every value made so far, raise `apps.ownerOpening.buttonEpoch` (a whole number, default 0) or replace the key file. A new epoch also ends what marked keys could do beyond reads.
+
+### Making a value
+
+`POST /owner-opening/button-value`, from the operator's own tools only: the operator's proof (`operatorCredentialHeaders` of `@agentproto/runtime/operator-credential`), directly on the loopback address, with no `Origin`. A session, a paired device, an app, a link token, a device token and an owner key are refused. It is not an MCP or agent tool.
+
+```json
+{ "appId": "@example/notes", "accountId": "42", "botId": "7000000001", "ttlSeconds": 604800 }
+```
+
+answers
+
+```json
+{ "ok": true, "value": "obv1....", "param": "button", "exp": 1800000000, "appId": "@example/notes" }
+```
+
+`exp` is in epoch seconds and `ttlSeconds` is a whole number from 1 to 2592000. Refusals: `operator_proof_required`, `forbidden_origin`, `bad_request`, `switch_off`, `not_listed`, `bot_not_listed`, `app_unknown`, `app_closed`, `remote_denied`, `app_isolated`, `button_key_unavailable`. A button lasts as long as its value: make it again before then.
+
 ## One exception: a link for one agent session
 
-The closed set says the owner's key never sends a message, interrupts a session or answers a permission. One route deliberately steps around that, and only that route: `POST /apps/@agentproto/session-chat/open/telegram/session-link` with `{ "sessionId": "<id>" }`, the key in its own header. It trades the key of the session app (never another app's) for the same link-session token that the link a chat message carries yields: the same claims, the same `ui.toolScope`, the same reads of that one session, nothing more. The key itself opens no tool it did not open before.
+The closed set says the owner's key never sends a message, interrupts a session or answers a permission. One route deliberately steps around that, and only that route: `POST /apps/@agentproto/session-chat/open/telegram/session-link` with `{ "sessionId": "<id>" }`, the key in its own header. It needs a key opened from the host's own button (above). It trades the key of the session app (never another app's) for the same link-session token that the link a chat message carries yields: the same claims, the same `ui.toolScope`, the same reads of that one session, nothing more. The key itself opens no tool it did not open before.
 
 What the route adds, each with a test:
 
@@ -83,7 +109,7 @@ An app tool that bears the name of a host tool in the closed set stays closed by
 
 ## Imported tools the operator agreed to
 
-An imported tool (`imported:<alias>/<tool>`) is closed to the owner's key by default, with the audit reason `imported`. The operator can open some of them, app by app, in the daemon's configuration file (hand-edited, like the rest of `apps.ownerOpening`; `config_set` never writes it):
+An imported tool (`imported:<alias>/<tool>`) is closed to the owner's key by default, with the audit reason `imported`. The agreement below counts only for a key opened from the host's own button. The operator can open some of them, app by app, in the daemon's configuration file (hand-edited, like the rest of `apps.ownerOpening`; `config_set` never writes it):
 
 ```json
 {

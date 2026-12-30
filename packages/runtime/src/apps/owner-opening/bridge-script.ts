@@ -99,7 +99,7 @@ export const OWNER_BRIDGE_SOURCE = String.raw`
       // Deliberate silences: the app gets the code and handles it (a result too large, a body too large, a call that failed).
       if (slug === "result_too_large" || slug === "payload_too_large" || slug === "call_failed") return "";
       if (slug === "owner_access_withdrawn" || slug === "access_withdrawn") return "withdrawn";
-      if (slug === "owner_key_expired" || slug === "owner_key_wrong_app" || slug === "code_invalid") return "reopen";
+      if (slug === "owner_key_expired" || slug === "owner_key_wrong_app" || slug === "code_invalid" || slug === "button_required") return "reopen";
       if (status === 429) return "busy";
       return status >= 500 ? "down" : "";
     };

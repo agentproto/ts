@@ -3,9 +3,10 @@
  * one place a session key is read, `POST /apps/:appId/tool-call`.
  *
  *   GET  /apps/<appId>/open/telegram[/<page>]   the entry page. Public: it carries no secret and does not expire.
- *   POST /apps/<appId>/open/telegram/exchange   { initData } -> { code }
+ *   POST /apps/<appId>/open/telegram/exchange   { initData, button? } -> { code }
  *   POST /apps/<appId>/open/telegram/key        { code }     -> { key }
  *   POST /apps/@agentproto/session-chat/open/telegram/session-link   { sessionId } -> { token, exp }   (header: the session key; see `sessionLinkRoute`)
+ *   POST /owner-opening/button-value   { appId, accountId, botId, ttlSeconds } -> { value }   (operator proof only; see `mintRoute`)
  *
  * These three are the only routes this feature adds to the tunnel gate's public exemptions (`ownerOpeningTunnelAllowed`). A request that
  * carries a session key never takes any other way in: the key lives in its own header and the daemon reads it nowhere else.
@@ -16,6 +17,8 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 
 import { matchOwnerOpenRoute, OWNER_TOOL_CALL_RE as TOOL_CALL_RE } from "../owner-open-paths.js"
 import { OWNER_KEY_HEADER } from "../../apps/owner-opening/header.js"
+import { BUTTON_PARAM } from "../../apps/owner-opening/button-value.js"
+import { currentCallerProof } from "../../operator-proof/context.js"
 import { parseOpenSubpath } from "../../apps/ui-page-path.js"
 import {
   createOwnerOpening,
@@ -35,6 +38,8 @@ import { runOwnerCall } from "./owner-call.js"
 /** Largest body read on the two POSTs, and on a call made with a key. */
 export const MAX_OPEN_BODY_BYTES = 16 * 1024
 const MAX_CALL_BODY_BYTES = 256 * 1024
+/** Where the operator asks for a button value. Not under `/apps` and not in the list of public routes: the tunnel gate never lets it through. */
+export const BUTTON_VALUE_PATH = "/owner-opening/button-value"
 /** The web clients of Telegram: the only pages that may frame the entry page. Never the daemon's own origin. */
 const TELEGRAM_FRAME_ANCESTORS = "https://web.telegram.org https://webk.telegram.org https://webz.telegram.org"
 
@@ -131,6 +136,7 @@ export function ownerOpeningTunnelAllowed(host: OwnerOpeningHost, req: IncomingM
 /** Serves the routes of the owner opening. True when the request was answered here. */
 export async function handleOwnerOpening(host: OwnerOpeningHost, req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
   const svc = ownerOpeningFor(host)
+  if (svc && path === BUTTON_VALUE_PATH) return mintRoute(svc, req, res)
   const route = svc ? matchOwnerOpenRoute(req.method ?? "GET", path) : undefined
   if (!svc || !route) return false
   if (route.kind === "page") return pageRoute(svc, req, res, route.appId, route.rest, req.method === "HEAD", host.appRegistry)
@@ -189,6 +195,7 @@ const safeJson = (value: unknown): string => JSON.stringify(value).replace(/</g,
 /**
  * The entry page. It reads the proof from the address fragment and erases it at once, keeps it nowhere (no storage, no cookie), does not load
  * Telegram's script, and hands the app page a single-use code in the fragment. Plain words for each way it can end.
+ * The button value of the query goes to the exchange and nowhere else: it leaves the address with the fragment, before any request.
  */
 function entryPage(nonce: string, config: { exchange: string; key: string; app: string }): string {
   return `<!doctype html>
@@ -211,6 +218,7 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
     no_access: "Ce compte Telegram n'a pas accès à cette app.",
     app_unknown: "Cette app n'est pas installée sur l'hôte.",
     app_refused: "Cette app ne peut pas être ouverte depuis une discussion.",
+    button_invalid: "Rouvrez ceci depuis la discussion.",
     rate_limited: "Trop de tentatives. Attendez une minute, puis rouvrez l'app depuis la discussion.",
     down: "L'hôte ne répond pas. Réessayez dans un instant."
   } : {
@@ -221,12 +229,16 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
     no_access: "This Telegram account has no access to this app.",
     app_unknown: "This app is not installed on the host.",
     app_refused: "This app cannot be opened from a chat.",
+    button_invalid: "Open this again from the chat.",
     rate_limited: "Too many attempts. Wait a minute, then open the app again from the chat.",
     down: "The host did not answer. Try again in a moment."
   };
   say(TEXT.opening);
   var raw = location.hash.charAt(0) === "#" ? location.hash.slice(1) : location.hash;
-  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  var query = new URLSearchParams(location.search), marks = query.getAll("${BUTTON_PARAM}");
+  query.delete("${BUTTON_PARAM}");
+  var kept = query.toString();
+  try { history.replaceState(null, "", location.pathname + (kept ? "?" + kept : "")); } catch (e) {}
   var data = null, launch = "";
   try {
     var q = new URLSearchParams(raw);
@@ -243,7 +255,10 @@ function entryPage(nonce: string, config: { exchange: string; key: string; app: 
   } catch (e) {}
   raw = "";
   if (!data) { say(TEXT.no_proof); return; }
-  var body = JSON.stringify({ initData: data });
+  var sent = { initData: data };
+  // A value given twice is no value: it is sent blank, which the host refuses.
+  if (marks.length) sent.${BUTTON_PARAM} = marks.length === 1 ? marks[0] : "";
+  var body = JSON.stringify(sent);
   data = null;
   fetch(cfg.exchange, { method: "POST", headers: { "content-type": "application/json" }, body: body, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" })
     .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }, function () { return { s: r.status, j: {} }; }); })
@@ -285,7 +300,7 @@ function refused(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, s
   return json(res, 429, { ok: false, error: "rate_limited" }, { "retry-after": "60" })
 }
 
-const EXCHANGE_STATUS = { proof_invalid: 401, no_access: 403, app_unknown: 404, app_refused: 403, proof_bound: 403, busy: 503 } as const
+const EXCHANGE_STATUS = { proof_invalid: 401, no_access: 403, app_unknown: 404, app_refused: 403, button_invalid: 403, proof_bound: 403, busy: 503 } as const
 
 async function exchangeRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse, appId: string): Promise<true> {
   const gate = await postGate(svc, req, res, "exchange", appId)
@@ -294,7 +309,7 @@ async function exchangeRoute(svc: OwnerOpening, req: IncomingMessage, res: Serve
     svc.audit({ ok: false, route: "exchange", appId, reason: "bad_request", ip: ipOf(req) })
     return json(res, 400, { ok: false, error: "bad_request" })
   }
-  const out = await svc.exchange(gate.body.initData, appId, ipOf(req))
+  const out = await svc.exchange(gate.body.initData, appId, ipOf(req), gate.body[BUTTON_PARAM])
   if (!out.ok) return refused(svc, req, res, EXCHANGE_STATUS[out.error], { ok: false, error: out.error }, appId)
   return json(res, 200, { ok: true, code: out.code, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
 }
@@ -309,6 +324,28 @@ async function keyRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResp
   const out = await svc.redeem(gate.body.code, appId, ipOf(req))
   if (!out.ok) return refused(svc, req, res, out.error === "code_invalid" ? 401 : 403, { ok: false, error: out.error }, appId)
   return json(res, 200, { ok: true, key: out.key, exp: Math.floor(out.expiresAtMs / 1000), appId: out.appId })
+}
+
+/**
+ * `POST /owner-opening/button-value`: the operator's own proof and nothing else (not a session, a paired device, an app, a link token or an
+ * owner key, and no request that carries an `Origin`, which is a page's). The value is in the answer and nowhere else.
+ */
+async function mintRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerResponse): Promise<true> {
+  const refuse = (status: number, error: string): true => {
+    svc.audit({ ok: false, route: "button_mint", reason: error, ip: ipOf(req) })
+    return json(res, status, { ok: false, error })
+  }
+  if (req.method !== "POST") return refuse(405, "method_not_allowed")
+  if (req.headers.origin !== undefined) return refuse(403, "forbidden_origin")
+  // The proof is bound to the body, so it is judged once the body was read; until then a good one reads as `invalid`.
+  const early = currentCallerProof()
+  if (early?.kind !== "operator" && !(early?.kind === "invalid" && early.of === "operator-proof")) return refuse(403, "operator_proof_required")
+  const body: unknown = await readBoundedJson(req, MAX_OPEN_BODY_BYTES).catch(() => undefined)
+  if (currentCallerProof()?.kind !== "operator") return refuse(403, "operator_proof_required")
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return refuse(400, "bad_request")
+  const out = await svc.mintButton(body as Record<string, unknown>, ipOf(req))
+  if (!out.ok) return json(res, out.status, { ok: false, error: out.error })
+  return json(res, 200, { ok: true, value: out.value, param: BUTTON_PARAM, exp: out.exp, appId: out.appId })
 }
 
 const SESSION_LINK_STATUS = new Set([401, 403, 404, 429, 503])

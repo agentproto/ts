@@ -16,6 +16,7 @@ import type { KeyObject } from "node:crypto"
 
 import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
 import { verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
+import { BUTTON_MAX_TTL_SECONDS, checkButtonValue, mintButtonValue } from "./button-value.js"
 import { DurableProofBindings } from "./proof-bindings.js"
 import { readOwnerOpeningFromConfig, type ImportedOpenGrant, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
 import { mintAppLinkSessionToken } from "../link-token.js"
@@ -36,7 +37,7 @@ export type AccessRefusal = "switch_off" | "not_listed" | "app_unknown" | "app_c
 
 export interface OwnerAuditEntry {
   ok: boolean
-  /** `page`, `exchange`, `key`, `call`, `session_link`. */
+  /** `page`, `exchange`, `key`, `call`, `session_link`, `button_mint`. */
   route: string
   appId?: string
   telegramUserId?: string
@@ -86,11 +87,13 @@ export interface OwnerOpeningDeps {
   sessions?: { get(id: string): { kind?: string } | undefined }
   /** Where the link-session signing key lives (default: the daemon's own); the same path the gate verifies with. */
   linkKeyPath?: string
+  /** Where the button value key lives (default: the daemon's own). */
+  buttonKeyPath?: string
 }
 
 export type ExchangeResult =
   | { ok: true; code: string; expiresAtMs: number; appId: string }
-  | { ok: false; error: "proof_invalid" | "no_access" | "app_unknown" | "app_refused" | "proof_bound" | "busy" }
+  | { ok: false; error: "proof_invalid" | "no_access" | "app_unknown" | "app_refused" | "button_invalid" | "proof_bound" | "busy" }
 
 export type RedeemResult =
   | { ok: true; key: string; expiresAtMs: number; appId: string }
@@ -105,6 +108,11 @@ export type KeyCheck =
   | { ok: false; status: 401 | 403; error: "owner_key_expired" | "owner_key_wrong_app" | "owner_access_withdrawn" }
 
 type LauncherError = { ok: false; error: string }
+/** A code or a key; `button` is set only when it was opened from the host's own button, with the epoch of that value. */
+type OpeningGrant = Grant & { launcher?: LauncherGrant; button?: number }
+export type MintButtonResult =
+  | { ok: true; value: string; exp: number; appId: string }
+  | { ok: false; status: 400 | 403 | 404 | 503; error: AccessRefusal | "bad_request" | "bot_not_listed" | "button_key_unavailable" }
 interface LauncherGrant extends Grant {
   botId: string
   launcher: LauncherSetting
@@ -115,7 +123,12 @@ export interface OwnerOpening {
   launcherSetting(): Promise<LauncherSetting | undefined>
   startLauncher(proof: string, launcher: LauncherSetting, ip: string | undefined): Promise<{ ok: true; grant: string; expiresAtMs: number } | LauncherError>
   launch(grant: string, appId: string, launcher: LauncherSetting, ip: string | undefined): Promise<Extract<ExchangeResult, { ok: true }> | LauncherError>
-  exchange(initData: string, appId: string, ip: string | undefined): Promise<ExchangeResult>
+  /** `button` is what the host's button carried: absent, the code and its key are not marked; present and not valid, refused. */
+  exchange(initData: string, appId: string, ip: string | undefined, button?: unknown): Promise<ExchangeResult>
+  /** Makes a button value for a listed account and bot and an open app. The caller must already have proved it is the operator. */
+  mintButton(input: Record<string, unknown>, ip: string | undefined): Promise<MintButtonResult>
+  /** Was this key opened from the host's own button, under the current epoch? Unknown reads as no. Required for everything that is more than a read. */
+  openedFromButton(key: string): Promise<boolean>
   redeem(code: string, appId: string, ip: string | undefined): Promise<RedeemResult>
   /** Synchronous: is this a key the daemon issued for this app and not expired? Used by the tunnel gate, which cannot wait. */
   keyLive(key: string, appId: string): boolean
@@ -188,10 +201,10 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const verify = (proof: string, botIds: readonly string[], nowMs: number) =>
     verifyProof(proof, { botIds, nowMs, ...(deps.telegramPublicKey ? { publicKey: deps.telegramPublicKey } : {}) })
   const bindings = deps.proofBindingsPath ? new DurableProofBindings(deps.proofBindingsPath) : new ProofBindings()
-  const codes = new SecretTable<Grant & { launcher?: LauncherGrant }>(512)
+  const codes = new SecretTable<OpeningGrant>(512)
   const launcherGrants = new SecretTable<LauncherGrant>(512)
   const ownerLaunches = new RateLimiter(20)
-  const keys = new SecretTable<Grant & { launcher?: LauncherGrant }>(1024)
+  const keys = new SecretTable<OpeningGrant>(1024)
   const sessionLinkLimiter = new RateLimiter(30)
   /** The last verdict of the withdrawal checks for each key, by its hash: a bound token is judged on it, and it is refreshed in the background. */
   const verdicts = new Map<string, { at: number; busy: boolean }>()
@@ -221,6 +234,9 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     return { ok: true, appId }
   }
 
+  const fromButton = (grant: OpeningGrant | undefined, setting: OwnerOpeningSetting): boolean =>
+    grant?.button !== undefined && setting.state === "on" && grant.button === (setting.buttonEpoch ?? 0)
+
   const sameLauncher = (a: LauncherSetting, b: LauncherSetting): boolean =>
     a.appId === b.appId && a.origin === b.origin && a.credentialFile === b.credentialFile
 
@@ -236,7 +252,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     return { ok: false, error }
   }
 
-  async function exchange(initData: string, appIdIn: string, ip: string | undefined): Promise<ExchangeResult> {
+  async function exchange(initData: string, appIdIn: string, ip: string | undefined, button?: unknown): Promise<ExchangeResult> {
     const base = { route: "exchange", appId: appIdIn, ...(ip ? { ip } : {}) }
     const refuse = (error: Extract<ExchangeResult, { ok: false }>["error"], reason: string, telegramUserId?: string): ExchangeResult => {
       audit({ ok: false, ...base, ...(telegramUserId ? { telegramUserId } : {}), reason })
@@ -256,12 +272,19 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       if (verdict.refusal === "switch_off" || verdict.refusal === "not_listed") return refuse("no_access", verdict.refusal, proof.userId)
       return refuse(verdict.refusal === "app_unknown" ? "app_unknown" : "app_refused", verdict.refusal, proof.userId)
     }
+    // Judged before the proof is bound, so a refused value changes nothing.
+    let marked: number | undefined
+    if (button !== undefined) {
+      marked = setting.buttonEpoch ?? 0
+      const check = checkButtonValue(button, { app: verdict.appId, account: proof.userId, bot: proof.botId, epoch: marked }, nowMs, deps.buttonKeyPath)
+      if (!check.ok) return refuse("button_invalid", `button_${check.reason}`, proof.userId)
+    }
     const bound = bindings.bind(proof.proofHash, verdict.appId, proof.expiresAtMs, nowMs)
     if (bound === "other_app") return refuse("proof_bound", "proof_bound_to_other_app", proof.userId)
     if (bound !== "bound") return refuse("busy", bound === "full" ? "binding_table_full" : "binding_store_unavailable", proof.userId)
     const code = newSecret(CODE_PREFIX)
     const expiresAtMs = nowMs + CODE_TTL_MS
-    codes.put(code, { appId: verdict.appId, telegramUserId: proof.userId, expiresAtMs }, nowMs)
+    codes.put(code, { appId: verdict.appId, telegramUserId: proof.userId, expiresAtMs, button: marked }, nowMs)
     audit({ ok: true, ...base, appId: verdict.appId, telegramUserId: proof.userId })
     return { ok: true, code, expiresAtMs, appId: verdict.appId }
   }
@@ -292,7 +315,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     }
     const key = newSecret(KEY_PREFIX)
     const expiresAtMs = now() + KEY_TTL_MS
-    keys.put(key, { appId: verdict.appId, telegramUserId: grant.telegramUserId, expiresAtMs, launcher: grant.launcher }, nowMs)
+    keys.put(key, { appId: verdict.appId, telegramUserId: grant.telegramUserId, expiresAtMs, launcher: grant.launcher, button: grant.button }, nowMs)
     audit({ ok: true, ...base, appId: verdict.appId, telegramUserId: grant.telegramUserId })
     return { ok: true, key, expiresAtMs, appId: verdict.appId }
   }
@@ -308,7 +331,8 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     verdicts.set(ref, { at: prior?.at ?? now(), busy: true })
     const setting = await readSetting()
     const verdict = grant.launcher ? launcherAccess(setting, grant.launcher, grant.appId) : evaluate(setting, grant.telegramUserId, grant.appId)
-    if (verdict?.ok) verdicts.set(ref, { at: now(), busy: false })
+    // A bound token exists only for a key opened from the button: a new epoch ends it too.
+    if (verdict?.ok && fromButton(grant, setting)) verdicts.set(ref, { at: now(), busy: false })
     else {
       keys.dropByHash(ref)
       verdicts.delete(ref)
@@ -365,6 +389,33 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     },
     exchange,
     redeem,
+    async mintButton(input, ip) {
+      const route = "button_mint"
+      const { appId, accountId, botId, ttlSeconds } = input
+      const refuse = (status: 400 | 403 | 404 | 503, error: Extract<MintButtonResult, { ok: false }>["error"]): MintButtonResult => {
+        audit({ ok: false, route, reason: error, ...(typeof appId === "string" ? { appId } : {}), ...(ip ? { ip } : {}) })
+        return { ok: false, status, error }
+      }
+      if (typeof appId !== "string" || typeof accountId !== "string" || typeof botId !== "string" || typeof ttlSeconds !== "number" ||
+          !Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > BUTTON_MAX_TTL_SECONDS) return refuse(400, "bad_request")
+      const setting = await readSetting()
+      const verdict = evaluate(setting, accountId, appId)
+      if (!verdict.ok) return refuse(verdict.refusal === "app_unknown" ? 404 : 403, verdict.refusal)
+      if (setting.state !== "on" || !setting.telegramBotIds.includes(botId)) return refuse(403, "bot_not_listed")
+      const exp = Math.floor(now() / 1000) + ttlSeconds
+      let value: string
+      try {
+        value = mintButtonValue({ app: verdict.appId, account: accountId, bot: botId, exp, epoch: setting.buttonEpoch ?? 0 }, deps.buttonKeyPath)
+      } catch {
+        return refuse(503, "button_key_unavailable")
+      }
+      audit({ ok: true, route, appId: verdict.appId, telegramUserId: accountId, ...(ip ? { ip } : {}) })
+      return { ok: true, value, exp, appId: verdict.appId }
+    },
+    async openedFromButton(key) {
+      const grant = keys.get(key, now())
+      return grant !== undefined && fromButton(grant, await readSetting())
+    },
     keyShape: (key, appId) => {
       const g = keys.get(key, now())
       return g === undefined ? "expired" : sameAppAs(g.appId, appId) ? "ok" : "wrong_app"
@@ -409,6 +460,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       if (!isSameApp(grant.appId, SESSION_LINK_APP_ID) || !sameAppAs(grant.appId, appIdIn)) return refuse(403, "owner_key_wrong_app", grant.telegramUserId)
       const checked = await this.checkKey(key, appIdIn)
       if (!checked.ok) return refuse(checked.status, checked.error, grant.telegramUserId)
+      if (!(await this.openedFromButton(key))) return refuse(403, "button_required", checked.telegramUserId)
       if (!sessionLinkLimiter.take(checked.telegramUserId, now())) return refuse(429, "rate_limited", checked.telegramUserId)
       if (deps.sessions === undefined) return refuse(503, "session_link_unavailable", checked.telegramUserId)
       // An exact id of an agent session: no name, no terminal, command, browser or external client.
