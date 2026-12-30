@@ -34,6 +34,14 @@ import type { PrHeads } from "./sentinel-head-tracker.js"
 
 export type SentinelStatus = "active" | "paused" | "expired" | "orphaned" | "error"
 
+/** What a view reports: `awaiting_login` is an `active` record whose provider
+ *  is not logged in yet, so it cannot deliver. */
+export type SentinelViewStatus = SentinelStatus | "awaiting_login"
+
+export function viewStatus(sentinel: Pick<Sentinel, "status" | "awaitingLogin">): SentinelViewStatus {
+  return sentinel.status === "active" && sentinel.awaitingLogin ? "awaiting_login" : sentinel.status
+}
+
 export interface Sentinel {
   /** `sen_<ulid>`, daemon-minted. */
   id: string
@@ -48,6 +56,9 @@ export interface Sentinel {
   lastEventTs?: number
   eventCount: number
   lastError?: string
+  /** Why the provider cannot deliver yet (what to run). Set by the auto-link,
+   *  cleared by the runtime once the provider's `check()` passes. */
+  awaitingLogin?: string
   /** Last `SEEN_CAP` event ids delivered/skipped for this sentinel — the
    *  dedup window (design §2: "last 1000 event ids, dedup across providers/
    *  restarts"). */
@@ -91,6 +102,7 @@ export interface SentinelCreateInput {
   provider: string
   handle: SentinelHandle
   status?: SentinelStatus
+  awaitingLogin?: string
   /** ISO expiry. Defaulted for session-target sentinels. */
   expiresAt?: string
   route?: SentinelRouteStamp
@@ -99,7 +111,7 @@ export interface SentinelCreateInput {
 export type SentinelUpdatePatch = Partial<
   Pick<
     Sentinel,
-    "spec" | "provider" | "handle" | "status" | "lastEventTs" | "eventCount" | "lastError" | "terminalSubjects" | "closedSubjects" | "prHeads" | "expiresAt"
+    "spec" | "provider" | "handle" | "status" | "awaitingLogin" | "lastEventTs" | "eventCount" | "lastError" | "terminalSubjects" | "closedSubjects" | "prHeads" | "expiresAt"
   >
 >
 
@@ -471,6 +483,7 @@ export function createSentinelStore(opts?: SentinelStoreOptions): SentinelStore 
         provider: input.provider,
         handle: input.handle,
         status: input.status ?? "active",
+        ...(input.awaitingLogin ? { awaitingLogin: input.awaitingLogin } : {}),
         createdTs,
         eventCount: 0,
         seen: [],
@@ -514,6 +527,7 @@ export function createSentinelStore(opts?: SentinelStoreOptions): SentinelStore 
       }
       // An empty `lastError` clears it (the patch type cannot carry `undefined`).
       if (patch.lastError === "") delete next.lastError
+      if (patch.awaitingLogin === "") delete next.awaitingLogin
       sentinels.set(id, next)
       schedulePersist()
       return next

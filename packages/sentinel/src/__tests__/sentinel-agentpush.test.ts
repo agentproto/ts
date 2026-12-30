@@ -855,6 +855,7 @@ describe("sentinel auto-link with agentpush", () => {
     const localGh = {
       slug: "local-gh",
       capabilities: { subjects: ["github:*"], push: false, poll: true, durable: false, needsPublicUrl: false, requiresAuth: false },
+      check: async () => true,
       create: async (spec: SentinelSpec) => {
         created.push(spec.provider ?? "")
         return { provider: "local-gh", remoteId: "x", cursor: "0" }

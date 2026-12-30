@@ -111,6 +111,31 @@ describe("sentinel routes over HTTP (shadow)", () => {
     }
   })
 
+  it("POST /sentinels webhook target refuses a provider whose check() fails", async () => {
+    const localGh = handles["local-gh"]!
+    const check = localGh.check
+    localGh.check = async () => false
+    try {
+      await withServer([], async base => {
+        const res = await fetch(`${base}/sentinels`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            subject: "github:o/r#1",
+            target: { kind: "webhook", url: "https://example.com/hook" },
+            provider: "local-gh",
+          }),
+        })
+        expect(res.status).toBe(400)
+        const body = (await res.json()) as { error: string; message: string }
+        expect(body.error).toBe("provider_not_ready")
+        expect(body.message).toContain("gh auth login")
+      })
+    } finally {
+      localGh.check = check
+    }
+  })
+
   it("GET /sentinels filters, leaves ended records out and says so, and answers 400 to a bad query", async () => {
     const store = createSentinelStore({ persist: false })
     const add = (subject: string, sessionId: string) =>

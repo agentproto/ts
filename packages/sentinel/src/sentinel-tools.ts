@@ -59,7 +59,7 @@ import {
 } from "./sentinel-providers/types.js"
 import type { CancelTombstoneStore } from "./sentinel-cancel-tombstones.js"
 import type { SentinelDeliveryStatus } from "./sentinel-webhook-outbox.js"
-import { mintSentinelId, type Sentinel, type SentinelStatus, type SentinelStore } from "./sentinel-store.js"
+import { mintSentinelId, viewStatus, type Sentinel, type SentinelStore, type SentinelViewStatus } from "./sentinel-store.js"
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, SENTINEL_STATUSES, selectSentinels, type SentinelListQuery } from "./sentinel-list.js"
 import { checkWatchTypes } from "./sentinel-watch-types.js"
 import { findCoveringWatch, mergeIntoExisting, watchLockKey, withWatchLock } from "./sentinel-watch-join.js"
@@ -141,6 +141,22 @@ export function cleanTypes(types: readonly string[] | undefined): string[] | und
   return kept.length > 0 ? kept : undefined
 }
 
+/** Why `provider` cannot watch right now (its own `check()`), `undefined` when
+ *  it can. Without this a watch over a logged-out `gh` is listed `active` and
+ *  never delivers anything. */
+export async function providerRefusal(
+  provider: SentinelProviderHandle,
+  slug: string,
+): Promise<{ error: "provider_not_ready"; message: string } | undefined> {
+  if (await provider.check().catch(() => false)) return undefined
+  const reason =
+    (await provider.readiness?.().catch(() => undefined))?.reason ??
+    (provider.capabilities.subjects.includes("github")
+      ? "the `gh` CLI is missing or not logged in to github.com (`gh auth status` failed): run `gh auth login`"
+      : "see list_sentinel_adapters")
+  return { error: "provider_not_ready", message: `provider "${slug}" cannot watch: ${reason}` }
+}
+
 /** The shared create path: resolve `prUrl` sugar / a raw `subject`, default
  *  `sessionId`/`until`, resolve the provider, call its `create()`, then
  *  persist the record. Never throws — every failure comes back as
@@ -205,6 +221,10 @@ export async function createSentinelWatch(
         ? await checkWatchTypes(deps.resolveProvider, existingProvider, existing.provider, subject, input.types, types)
         : undefined
       if (verdict?.refusal) return { ok: false as const, ...verdict.refusal }
+      const notReady = existingProvider ? await providerRefusal(existingProvider, existing.provider) : undefined
+      if (notReady) return { ok: false as const, ...notReady }
+      // The check just passed: an auto-watch still marked as waiting is not.
+      if (existing.awaitingLogin) deps.store.update(existing.id, { awaitingLogin: "" })
       const merged = await mergeIntoExisting(deps, existing, {
         types,
         until,
@@ -261,6 +281,8 @@ async function createNewWatch(
   // Only explicit `input.types` can refuse; the default set is only reported.
   const verdict = await checkWatchTypes(deps.resolveProvider, provider, providerSlug, subject, input.types, types)
   if (verdict.refusal) return { ok: false, ...verdict.refusal }
+  const notReady = await providerRefusal(provider, providerSlug)
+  if (notReady) return { ok: false, ...notReady }
 
   // Shadow only: decide, log, stamp. `providerSlug` above stays the one used.
   const route = deps.routing
@@ -363,7 +385,7 @@ export type SentinelTargetView =
 export interface SentinelView {
   id: string
   provider: string
-  status: SentinelStatus
+  status: SentinelViewStatus
   match: SentinelMatchClause[]
   until: SentinelUntil
   target: SentinelTargetView
@@ -393,7 +415,7 @@ export function sentinelView(s: Sentinel): SentinelView {
   return {
     id: s.id,
     provider: s.provider,
-    status: s.status,
+    status: viewStatus(s),
     match: s.spec.match,
     until: s.spec.until,
     target: targetView(s.spec.target),
@@ -402,7 +424,8 @@ export function sentinelView(s: Sentinel): SentinelView {
     createdTs: s.createdTs,
     eventCount: s.eventCount,
     ...(s.lastEventTs !== undefined ? { lastEventTs: s.lastEventTs } : {}),
-    ...(s.lastError ? { lastError: s.lastError } : {}),
+    // While waiting for a login, what to run beats the poll failures it causes.
+    ...(s.awaitingLogin ?? s.lastError ? { lastError: s.awaitingLogin ?? s.lastError } : {}),
     ...(s.expiresAt ? { expiresAt: s.expiresAt } : {}),
     ...(s.route ? { route: s.route } : {}),
   }
@@ -532,7 +555,7 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
     },
   )
 
-  const statusField = z.enum(SENTINEL_STATUSES as [SentinelStatus, ...SentinelStatus[]])
+  const statusField = z.enum(SENTINEL_STATUSES as [SentinelViewStatus, ...SentinelViewStatus[]])
   server.tool(
     "sentinel_list",
     "List the sentinels this daemon tracks, newest first, with status, match clauses, target and event " +
@@ -549,7 +572,7 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
     },
     async (input: {
       sessionId?: string
-      status?: SentinelStatus | SentinelStatus[]
+      status?: SentinelViewStatus | SentinelViewStatus[]
       subject?: string
       includeEnded?: boolean
       limit?: number

@@ -8,13 +8,20 @@
  */
 
 import { sentinelPlatform } from "./platform.js"
-import type { Sentinel, SentinelStatus } from "./sentinel-store.js"
+import { viewStatus, type Sentinel, type SentinelStatus, type SentinelViewStatus } from "./sentinel-store.js"
 
-export const SENTINEL_STATUSES: readonly SentinelStatus[] = ["active", "paused", "expired", "orphaned", "error"]
+export const SENTINEL_STATUSES: readonly SentinelViewStatus[] = [
+  "active",
+  "awaiting_login",
+  "paused",
+  "expired",
+  "orphaned",
+  "error",
+]
 
 /** Statuses that mean the watch is over. `orphaned` and `error` are not: a
  *  watch joins an orphaned sentinel again, and `error` is a live one in trouble. */
-const ENDED_STATUSES: ReadonlySet<SentinelStatus> = new Set(["expired"])
+const ENDED_STATUSES: ReadonlySet<SentinelViewStatus> = new Set<SentinelStatus>(["expired"])
 
 export const DEFAULT_LIST_LIMIT = 50
 export const MAX_LIST_LIMIT = 1000
@@ -23,7 +30,7 @@ export interface SentinelListQuery {
   /** Delivery target session. */
   sessionId?: string
   /** One or several statuses. */
-  status?: readonly SentinelStatus[]
+  status?: readonly SentinelViewStatus[]
   /** Exact subject, or a trailing `*` prefix; a PR URL is read as its subject. */
   subject?: string
   /** Bring ended records back. Implied when `status` names an ended status. */
@@ -60,7 +67,7 @@ export function selectSentinels(all: readonly Sentinel[], query: SentinelListQue
   const matching = all.filter(
     s =>
       (query.sessionId === undefined || (s.spec.target.kind === "session" && s.spec.target.sessionId === query.sessionId)) &&
-      (statuses === undefined || statuses.has(s.status)) &&
+      (statuses === undefined || statuses.has(viewStatus(s))) &&
       (wantedSubject === undefined || matchesSubject(s, wantedSubject)),
   )
   const kept = endedWanted ? matching : matching.filter(s => !ENDED_STATUSES.has(s.status))
@@ -85,9 +92,9 @@ export function parseListQuery(params: URLSearchParams): { query: SentinelListQu
   const subject = params.get("subject")
   if (subject) query.subject = subject
   const statuses = params.getAll("status").flatMap(v => v.split(",")).map(v => v.trim()).filter(Boolean)
-  const bad = statuses.filter(s => !SENTINEL_STATUSES.includes(s as SentinelStatus))
+  const bad = statuses.filter(s => !SENTINEL_STATUSES.includes(s as SentinelViewStatus))
   if (bad.length > 0) return { error: `unknown status ${bad.join(", ")}; use ${SENTINEL_STATUSES.join(", ")}` }
-  if (statuses.length > 0) query.status = statuses as SentinelStatus[]
+  if (statuses.length > 0) query.status = statuses as SentinelViewStatus[]
   const ended = params.get("includeEnded")
   if (ended !== null) query.includeEnded = ended === "true" || ended === "1"
   const limit = params.get("limit")?.trim()
