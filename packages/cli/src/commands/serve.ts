@@ -765,6 +765,9 @@ export async function runServe(args: readonly string[]): Promise<number> {
         ...(adapter.handle.capabilities?.selfCommands?.length
           ? { selfCommands: [...adapter.handle.capabilities.selfCommands] }
           : {}),
+        ...(adapter.handle.capabilities?.mcpTransports?.length
+          ? { mcpTransports: [...adapter.handle.capabilities.mcpTransports] }
+          : {}),
       }
     } catch (err) {
       console.warn(

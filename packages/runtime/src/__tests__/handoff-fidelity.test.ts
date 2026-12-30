@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { continueAgentSessionFresh, resetContinueFreshMemoForTests } from "../lifecycle/continue-fresh.js"
+import { continueAgentSessionFresh, resetContinueFreshMemoForTests, validateHandoffSpawnEligibility } from "../lifecycle/continue-fresh.js"
 import { performSessionHandoff } from "../orchestration/session-handoff.js"
 import { carryNativeMcp, parseCodexMcpServers } from "../handoff/native-mcp.js"
 import {
@@ -240,5 +240,92 @@ describe("recordSpawnRequest dedupe", () => {
       descriptor: { id: "sess_orig" },
     } as never)
     expect(mergeMeta).not.toHaveBeenCalled()
+  })
+})
+
+describe("MCP transport filtering on handoff", () => {
+  it("drops native SSE servers for a target that does not support SSE and warns", async () => {
+    const r = await carryNativeMcp({
+      fromHarness: "claude-code",
+      toHarness: "codex",
+      cwd: undefined,
+      existing: [],
+      read: async () => ({
+        servers: [
+          { name: "events", transport: "sse", ref: "https://example.test/sse" },
+          { name: "local", transport: "stdio", ref: "node", args: ["srv.js"] },
+        ],
+      }),
+      supportedTransports: ["stdio", "http"],
+    })
+    expect(r.mounts).toEqual([{ name: "local", transport: "stdio", ref: "node", args: ["srv.js"] }])
+    expect(r.refused).toBeUndefined()
+    expect(r.warnings.join("\n")).toContain("events")
+    expect(r.warnings.join("\n")).toContain("sse")
+    expect(r.warnings.join("\n")).toContain("NOT carried")
+  })
+
+  it("refuses native SSE servers in strict mode when the target cannot carry them", async () => {
+    const r = await carryNativeMcp({
+      fromHarness: "claude-code",
+      toHarness: "codex",
+      cwd: undefined,
+      existing: [],
+      read: async () => ({ servers: [{ name: "events", transport: "sse", ref: "https://example.test/sse" }] }),
+      supportedTransports: ["stdio", "http"],
+      strictMcp: true,
+    })
+    expect(r.mounts).toEqual([])
+    expect(r.refused).toContain("events")
+    expect(r.refused).toContain("sse")
+  })
+
+  it("drops mounted SSE servers before handoff to a target that cannot carry them and warns", async () => {
+    const prev = makePrev({
+      mcpServers: [
+        { name: "events", transport: "sse", ref: "https://example.test/sse" },
+        { name: "bureau", transport: "http", ref: "http://127.0.0.1:1/mcp/imported/bureau" },
+      ],
+    })
+    const resolveAgentAdapter = vi.fn(async () => ({ mcpTransports: ["stdio", "http"] as const }))
+    const result = await continueAgentSessionFresh(
+      { registry, resolveAgentAdapter } as never,
+      prev,
+      { baseDir: "/tmp/checkpoints", harness: "codex", readNativeMcp: async () => ({ servers: [] }) },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    expect(input.mcpServers?.map(s => s.name)).toEqual(["bureau"])
+    expect(result.warnings?.join("\n")).toContain("events")
+    expect(result.warnings?.join("\n")).toContain("NOT carried")
+  })
+
+  it("refuses the handoff in strict mode when a mounted MCP server cannot be carried", async () => {
+    const prev = makePrev({
+      mcpServers: [{ name: "events", transport: "sse", ref: "https://example.test/sse" }],
+    })
+    const resolveAgentAdapter = vi.fn(async () => ({ mcpTransports: ["stdio", "http"] as const }))
+    await expect(
+      continueAgentSessionFresh(
+        { registry, resolveAgentAdapter } as never,
+        prev,
+        { baseDir: "/tmp/checkpoints", harness: "codex", strictMcp: true, readNativeMcp: async () => ({ servers: [] }) },
+      ),
+    ).rejects.toMatchObject({ name: "ContinueFreshSpawnError", code: "mcp_transport_unsupported" })
+    expect(spawnAgentSession).not.toHaveBeenCalled()
+  })
+
+  it("keeps SSE servers when the target declares SSE support", async () => {
+    const prev = makePrev({
+      mcpServers: [{ name: "events", transport: "sse", ref: "https://example.test/sse" }],
+    })
+    const resolveAgentAdapter = vi.fn(async () => ({ mcpTransports: ["stdio", "http", "sse"] as const }))
+    const result = await continueAgentSessionFresh(
+      { registry, resolveAgentAdapter } as never,
+      prev,
+      { baseDir: "/tmp/checkpoints", harness: "claude-code", readNativeMcp: async () => ({ servers: [] }) },
+    )
+    const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
+    expect(input.mcpServers?.map(s => s.name)).toEqual(["events"])
+    expect(result.warnings).toBeUndefined()
   })
 })

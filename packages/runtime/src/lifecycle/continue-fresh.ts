@@ -40,7 +40,7 @@ import {
 } from "../spawn/session-spawn.js"
 import type { AgentAdapterResolver, AgentAdapterLister } from "../http/http-adapter-types.js"
 import { APP_AGENT_META_KEY, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, carrySessionPin, sandboxEcho, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
-import { carryNativeMcp, type NativeMcpReader } from "../handoff/native-mcp.js"
+import { carryNativeMcp, filterMcpServersForTarget, type NativeMcpReader } from "../handoff/native-mcp.js"
 import { replayableSpawnFields } from "../handoff/spawn-request.js"
 import { costCapOnContinue } from "../sessions/cost-cap.js"
 import { handoverLineage } from "../orchestration/lineage-handover.js"
@@ -120,6 +120,9 @@ export interface ContinueAgentSessionFreshOptions {
   /** Record a `handoff` {from,to harness} pair on the fresh descriptor.
    *  Default true; a same-harness migration passes false. */
   stampHandoff?: boolean
+  /** When true, refuse the handoff if any MCP server the target cannot carry
+   *  would be dropped. Default false: drop them and warn. */
+  strictMcp?: boolean
 }
 
 function formatAccessForSpawn(desc: SessionDescriptor): { profileRef?: string } | undefined {
@@ -493,6 +496,47 @@ async function continueAgentSessionFreshOnce(
   const tooOld = recordedAppHostProblem(registry, prev.meta)
   if (tooOld) throw new ContinueFreshSpawnError(APP_HOST_TOO_OLD, `Cannot continue session ${prev.id} fresh: ${tooOld}`)
 
+  const adapterChanged = opts.adapter !== undefined || opts.harness !== undefined
+  let targetHandle: { mcpTransports?: readonly ("stdio" | "http" | "sse")[] } | undefined
+  try {
+    targetHandle = (await resolveAgentAdapter(adapter)) as typeof targetHandle
+  } catch {
+    targetHandle = undefined
+  }
+  const supportedMcpTransports = targetHandle?.mcpTransports
+
+  // The source harness's own MCP config does not follow a harness change. A
+  // session without built-in tools never had it: nothing to carry. Computed
+  // before the checkpoint so a strict transport refusal does not write anything.
+  const native = adapterChanged && prev.toolRestrictions?.native === undefined
+    ? await carryNativeMcp({
+        fromHarness: prev.harness ?? prev.adapterSlug ?? "claude-code",
+        toHarness: adapter,
+        cwd: prev.cwd,
+        existing: prev.mcpServers,
+        ...(opts.readNativeMcp ? { read: opts.readNativeMcp } : {}),
+        ...(supportedMcpTransports ? { supportedTransports } : {}),
+        ...(opts.strictMcp ? { strictMcp: true } : {}),
+      })
+    : { mounts: [] as Awaited<ReturnType<typeof carryNativeMcp>>["mounts"], warnings: [] as string[] }
+  if ((native as { refused?: string }).refused) {
+    throw new ContinueFreshSpawnError("mcp_transport_unsupported", (native as { refused: string }).refused)
+  }
+
+  const carriedMcpRaw = stripOwnCallerStamp(prev.mcpServers, prev.id)
+  const carriedFiltered = filterMcpServersForTarget({
+    servers: carriedMcpRaw ?? [],
+    toHarness: adapter,
+    supportedTransports,
+    strict: opts.strictMcp,
+    source: "mounted",
+  })
+  if (carriedFiltered.refused) {
+    throw new ContinueFreshSpawnError("mcp_transport_unsupported", carriedFiltered.refused)
+  }
+  const carriedMcp = carriedMcpRaw ? (carriedFiltered.kept as typeof carriedMcpRaw) : carriedMcpRaw
+  const mcpWarnings = [...native.warnings, ...carriedFiltered.warnings]
+
   const contextPct = computeContextPct(prev.contextSize, prev.contextUsed, prev.model) ?? policy.continueFreshAtPct
   const checkpoint = await buildContextCheckpoint(prev, {
     contextPct,
@@ -525,7 +569,6 @@ async function continueAgentSessionFreshOnce(
   // the guard a cross-harness handoff needs. Drop it whenever the adapter is
   // actually changing so the router re-derives (and re-validates) the route
   // for the NEW adapter from scratch, same as a fresh `agent_start` would.
-  const adapterChanged = opts.adapter !== undefined || opts.harness !== undefined
   const route = adapterChanged ? undefined : prev.route
 
   // An explicit agent/role in the continuation request wins outright, and
@@ -542,19 +585,6 @@ async function continueAgentSessionFreshOnce(
   // spawn so it records them AND stages them before the driver lists the
   // gateway's tools, same as `session_restart` (spawning-caller-context.ts).
   const carriedIdentity = bindingOverridden ? undefined : carryAgentIdentityMeta(prev.meta)
-
-  // The source harness's own MCP config does not follow a harness change. A
-  // session without built-in tools never had it: nothing to carry.
-  const native = adapterChanged && prev.toolRestrictions?.native === undefined
-    ? await carryNativeMcp({
-        fromHarness: prev.harness ?? prev.adapterSlug ?? "claude-code",
-        toHarness: adapter,
-        cwd: prev.cwd,
-        existing: prev.mcpServers,
-        ...(opts.readNativeMcp ? { read: opts.readNativeMcp } : {}),
-      })
-    : { mounts: [], warnings: [] }
-  const carriedMcp = stripOwnCallerStamp(prev.mcpServers, prev.id)
 
   const replayed = replayableSpawnFields(prev)
   const spawnInput: SpawnAgentSessionInput = {
@@ -718,7 +748,7 @@ async function continueAgentSessionFreshOnce(
     descriptor: fresh,
     checkpoint,
     continuedFrom: prev.id,
-    ...(native.warnings.length > 0 ? { warnings: native.warnings } : {}),
+    ...(mcpWarnings.length > 0 ? { warnings: mcpWarnings } : {}),
   }
 }
 
@@ -751,9 +781,11 @@ export async function validateHandoffSpawnEligibility(
     listAgentAdapters?: AgentAdapterLister
     /** The registry that holds `prev`: tells whether its app needs a newer agentproto. */
     registry?: SpawnAgentSessionDeps["registry"]
+    /** Test seam: reader for the source harness's own MCP config. */
+    readNativeMcp?: NativeMcpReader
   },
   prev: SessionDescriptor,
-  opts: { harness: string; model?: string; access?: { profileRef: string } },
+  opts: { harness: string; model?: string; access?: { profileRef: string }; strictMcp?: boolean },
 ): Promise<
   { ok: false; code: string; message: string; details?: Record<string, unknown> } | undefined
 > {
@@ -769,6 +801,33 @@ export async function validateHandoffSpawnEligibility(
   if (!resolved) return adapterNotResolvedRefusal(opts.harness, deps.listAgentAdapters)
   const native = nativeToolsRefusal({ slug: opts.harness, harness: resolved, restrictions: prev.toolRestrictions })
   if (native) return native
+
+  // Strict MCP: dry run gives the same refusal as the real handoff.
+  if (opts.strictMcp) {
+    const supportedMcpTransports = (resolved as { mcpTransports?: readonly ("stdio" | "http" | "sse")[] }).mcpTransports
+    const adapterChanged = opts.harness !== (prev.harness ?? prev.adapterSlug ?? "claude-code")
+    if (adapterChanged && prev.toolRestrictions?.native === undefined) {
+      const carried = await carryNativeMcp({
+        fromHarness: prev.harness ?? prev.adapterSlug ?? "claude-code",
+        toHarness: opts.harness,
+        cwd: prev.cwd,
+        existing: prev.mcpServers,
+        ...(deps.readNativeMcp ? { readNativeMcp: deps.readNativeMcp } : {}),
+        ...(supportedMcpTransports ? { supportedTransports } : {}),
+        strictMcp: true,
+      })
+      if (carried.refused) return { ok: false, code: "mcp_transport_unsupported", message: carried.refused }
+    }
+    const carriedMcpRaw = stripOwnCallerStamp(prev.mcpServers, prev.id)
+    const carriedFiltered = filterMcpServersForTarget({
+      servers: carriedMcpRaw ?? [],
+      toHarness: opts.harness,
+      supportedTransports,
+      strict: true,
+      source: "mounted",
+    })
+    if (carriedFiltered.refused) return { ok: false, code: "mcp_transport_unsupported", message: carriedFiltered.refused }
+  }
 
   // No named wallet (explicit or carried): the successor spawns on ambient /
   // default auth — nothing for THIS gate to validate, same as the real run.
