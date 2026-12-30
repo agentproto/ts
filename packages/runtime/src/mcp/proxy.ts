@@ -530,9 +530,7 @@ export class McpProxyRegistry {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         if (handle.client === client) handle.lastError = msg
-        if (isMcpOAuthUnavailableError(err)) {
-          await this.dropClient(handle, client, msg)
-        } else if (DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
+        if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
           await this.dropClient(handle, client, msg)
         }
       }
@@ -817,9 +815,7 @@ export class McpProxyRegistry {
         handle.readOnlyTools = undefined
         handle.toolsFetchedAt = 0
         await this.refreshTools(handle)
-      } else if (isMcpOAuthUnavailableError(err)) {
-        await this.dropClient(handle, client, msg)
-      } else if (DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
+      } else if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
         await this.dropClient(handle, client, msg)
       }
       return { ok: false, error: msg, ...(isTransportFailure(err) ? {} : { answered: true as const }) }
@@ -842,9 +838,7 @@ export class McpProxyRegistry {
       return { ok: true, result: await client.readResource({ uri }) }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      if (isMcpOAuthUnavailableError(err)) {
-        await this.dropClient(handle, client, msg)
-      } else if (DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
+      if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
         await this.dropClient(handle, client, msg)
       }
       return { ok: false, error: msg }

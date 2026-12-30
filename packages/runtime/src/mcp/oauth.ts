@@ -171,7 +171,6 @@ export function wrapOAuthFetch(base: typeof fetch, alias: string, failure?: OAut
           : ""
     const isRefresh = method === "POST" && /(^|&)grant_type=refresh_token(&|$)/.test(body)
     const isTokenGrantPost = method === "POST" && /(^|&)grant_type=(refresh_token|authorization_code)(&|$)/.test(body)
-    if (isTokenGrantPost && failure) failure.current = undefined
     let res: Response
     try {
       res = await base(input, init)
@@ -211,6 +210,7 @@ export function wrapOAuthFetch(base: typeof fetch, alias: string, failure?: OAut
         if (failure) failure.current = refused
         throw refused
       }
+      if (failure) failure.current = undefined
       return res
     }
     if (failure) failure.current = undefined
@@ -361,10 +361,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   async redirectToAuthorization(url: URL): Promise<void> {
     if (!this.opts.interactive) {
       const failure = this.opts.failure?.current
-      if (failure) {
-        this.opts.failure!.current = undefined
-        throw failure
-      }
+      if (failure) throw failure
       throw new McpOAuthTokensRefusedError(this.opts.alias, "authorization expired or revoked")
     }
     await this.opts.interactive.onAuthorize(url)

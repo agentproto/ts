@@ -260,4 +260,75 @@ describe("MCP OAuth auth-state truthfulness", () => {
       await server2.close()
     }
   })
+
+  it("reports unavailable for two parallel calls on the same connection during an outage", async () => {
+    await login()
+    const config = {
+      type: "http" as const,
+      url: server.url,
+      oauth: { importId: "manual:test:shop", alias: "shop" },
+    }
+    const client = await openMcpClient(config, { label: 'import "shop"', oauthSecrets: io })
+    try {
+      expect((await client.listTools()).tools.map((t) => t.name)).toContain("search_catalog")
+      server.expireAccessTokens()
+      server.failTokenNext(503, 10)
+      const [r1, r2] = await Promise.allSettled([
+        client.callTool({ name: "search_catalog", arguments: {} }),
+        client.callTool({ name: "search_catalog", arguments: {} }),
+      ])
+      const msg = (r: PromiseSettledResult<unknown>) =>
+        r.status === "rejected"
+          ? String((r.reason as any)?.message ?? r.reason)
+          : JSON.stringify((r as PromiseFulfilledResult<unknown>).value)
+      for (const r of [r1, r2]) {
+        expect(msg(r)).toMatch(/service cannot be reached|unavailable/i)
+        expect(msg(r)).not.toMatch(/login required|expired or revoked|mcp_login_start/i)
+      }
+      const raw = await io.read("agentproto/mcp-import/manual:test:shop#oauth:state")
+      const parsed = JSON.parse(raw!)
+      expect(parsed.tokens?.refresh_token).toBeTruthy()
+    } finally {
+      await client.close().catch(() => {})
+    }
+  })
+
+  it("reports refusal after an outage once the server refuses the refresh token", async () => {
+    await login()
+    const reg = new McpProxyRegistry()
+    expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+
+    // outage
+    server.expireAccessTokens()
+    server.failTokenNext(503, 1)
+    const outage = await reg.callTool("shop", "search_catalog", {})
+    expect(outage.ok).toBe(false)
+    if (!outage.ok) expect(outage.error).toMatch(/service cannot be reached|unavailable/i)
+
+    // service back but refresh token refused
+    server.expireAccessTokens()
+    server.revokeRefreshTokens()
+    const refused = await reg.callTool("shop", "search_catalog", {})
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      expect(refused.error).toMatch(/login required|expired or revoked/i)
+      expect(refused.error).not.toMatch(/service cannot be reached/i)
+    }
+  })
+
+  it("succeeds after an outage once the service is back", async () => {
+    await login()
+    const reg = new McpProxyRegistry()
+    expect((await reg.callTool("shop", "search_catalog", {})).ok).toBe(true)
+
+    server.expireAccessTokens()
+    server.failTokenNext(503, 1)
+    const outage = await reg.callTool("shop", "search_catalog", {})
+    expect(outage.ok).toBe(false)
+    if (!outage.ok) expect(outage.error).toMatch(/service cannot be reached|unavailable/i)
+
+    // recovered: refresh works again
+    const ok = await reg.callTool("shop", "search_catalog", {})
+    expect(ok.ok).toBe(true)
+  })
 })
