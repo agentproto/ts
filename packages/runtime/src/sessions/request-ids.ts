@@ -16,11 +16,13 @@ export function withDaemonRequestId<E extends Pick<AgentStreamEvent, "kind" | "t
   const ids = driverIds.get(session) ?? new Map<string, string>()
   driverIds.set(session, ids)
   if (evt.kind === "permission-resolved") {
-    const own = [...ids].reverse().find(([, id]) => id === driverId)?.[0]
+    const own = [...ids].find(([, id]) => id === driverId)?.[0]
     if (own === undefined) return evt
     ids.delete(own)
     return { ...evt, toolCallId: own }
   }
+  // A driver that reuses an id means its latest request by it: an answer to an earlier one must not reach that one.
+  for (const [earlier, id] of ids) if (id === driverId) ids.delete(earlier)
   const own = `perm_${randomUUID()}`
   ids.set(own, driverId)
   return { ...evt, toolCallId: own }

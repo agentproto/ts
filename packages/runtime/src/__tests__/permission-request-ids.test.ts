@@ -205,9 +205,16 @@ describe("withDaemonRequestId", () => {
     const ids = [withDaemonRequestId(a, ask), withDaemonRequestId(a, ask), withDaemonRequestId(b, ask)].map(e => e.toolCallId!)
     expect(new Set(ids).size).toBe(3)
     for (const id of ids) expect(id).toMatch(/^perm_[0-9a-f-]{36}$/)
-    expect(takeDriverRequestId(b, ids[0]!)).toBe(ids[0]) // another session's request is not one of its own
-    expect(takeDriverRequestId(a, ids[0]!)).toBe(ID)
-    expect(takeDriverRequestId(a, ids[0]!)).toBe(ids[0])
+    expect(takeDriverRequestId(b, ids[1]!)).toBe(ids[1]) // another session's request is not one of its own
+    expect(takeDriverRequestId(a, ids[1]!)).toBe(ID)
+    expect(takeDriverRequestId(a, ids[1]!)).toBe(ids[1])
+  })
+
+  it("an answer to an earlier request never reaches the later one a driver gave the same id", () => {
+    const a = {}
+    const [earlier, later] = [withDaemonRequestId(a, ask).toolCallId!, withDaemonRequestId(a, ask).toolCallId!]
+    expect(takeDriverRequestId(a, earlier)).toBe(earlier) // an id the driver does not know
+    expect(takeDriverRequestId(a, later)).toBe(ID)
   })
 
   it("a driver's own report that a request was answered carries the id that request was given", () => {
