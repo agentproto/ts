@@ -504,3 +504,105 @@ describe("skills catalog (unit)", () => {
     })
   })
 })
+
+describe("MCP Skills extension: skill imported after the connection is already open", () => {
+  let work = ""
+  let registryPath = ""
+  let root = ""
+  let port = 0
+  let stop: () => Promise<void> = async () => {}
+  const url = () => `http://127.0.0.1:${port}/mcp`
+  const paths = () => ({ registryPath, root })
+
+  async function rpc(method: string, params: Json = {}, headers: Record<string, string> = {}): Promise<{ status: number; json: Json }> {
+    const res = await fetch(url(), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": MODERN_PROTOCOL_VERSION,
+        "mcp-method": method,
+        ...headers,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: META } }),
+    })
+    return { status: res.status, json: JSON.parse(await res.text()) as Json }
+  }
+  const read = (uri: string) => rpc("resources/read", { uri }, { "mcp-name": uri })
+
+  beforeAll(async () => {
+    work = await mkdtemp(join(tmpdir(), "mcp-skills-late-"))
+    registryPath = join(work, "imported-skills.json")
+    root = join(work, "skills")
+    port = await freePort()
+    const http = await startHttpServer({
+      port,
+      auth: { mode: "none" },
+      mcpServerFactory: async () => (await createMcpServer({ specs: [], name: "skills-late-test", version: "1.0.0" })).server,
+      mcpModern: {
+        enabled: true,
+        extensions: {},
+        decorateServer: async server => {
+          await registerServedSkills(server, paths())
+        },
+      },
+      conversations: { async open() {}, async appendTurn() {}, async read() { return { meta: {} as never, turns: [] } }, async list() { return [] }, pathFor: (id: string) => id },
+      events: createRuntimeEvents(),
+      heartbeat: { start() {}, stop() {}, async fireNow() {} },
+      meta: { workspace: process.cwd(), registered: [] },
+    })
+    stop = () => http.stop()
+  })
+
+  afterAll(async () => {
+    await stop()
+    await rm(work, { recursive: true, force: true })
+  })
+
+  it("serves the full SKILL.md text/markdown and still refuses hidden and unknown skills", async () => {
+    // The connection discovers before any skill exists.
+    const discovered = await rpc("server/discover")
+    expect(discovered.status).toBe(200)
+    expect(discovered.json.result.capabilities.extensions?.[EXT]).toEqual({})
+    expect(discovered.json.result.capabilities.resources).toBeUndefined()
+
+    // Import after that: no reconnect happens on the modern era, each request builds its own server.
+    const src = join(work, "src-agentproto")
+    const skillMd = "---\nname: agentproto\ndescription: Skill de test campagne (OC-04)\n---\n# AgentProto skill de test\n\nContenu lisible par skill://agentproto/SKILL.md.\n"
+    expect(Buffer.byteLength(skillMd, "utf8")).toBe(146)
+    await mkdir(src, { recursive: true })
+    await writeFile(join(src, "SKILL.md"), skillMd)
+    await importSkill({ sourcePath: src }, paths())
+
+    const got = await read("skill://agentproto/SKILL.md")
+    expect(got.status).toBe(200)
+    expect(got.json.result.contents).toEqual([{ uri: "skill://agentproto/SKILL.md", mimeType: "text/markdown", text: skillMd }])
+    expect(Buffer.byteLength(got.json.result.contents[0].text, "utf8")).toBe(146)
+
+    // A hidden skill (write class, anonymous caller) and an unknown skill are absent, not leaked.
+    const hiddenSrc = join(work, "src-hidden")
+    await writeSkill(hiddenSrc, "hidden")
+    await importSkill({ sourcePath: hiddenSrc, access: "write" }, paths())
+    const hidden = await read("skill://hidden/SKILL.md")
+    const unknown = await read("skill://inexistant-xyz/SKILL.md")
+    expect(hidden.status).toBe(400)
+    expect(unknown.status).toBe(400)
+    expect(hidden.json.error.code).toBe(-32602)
+    expect(unknown.json.error.code).toBe(-32602)
+    expect(hidden.json.error.message.replace("hidden", "X")).toBe(unknown.json.error.message.replace("inexistant-xyz", "X"))
+  })
+
+  it("re-imports the updated source bytes for the same id (the durable copy is a snapshot until then)", async () => {
+    const src = join(work, "src-agentproto")
+    const updated = "---\nname: agentproto\ndescription: Skill de test campagne (OC-05)\n---\n# Updated\n\nUpdated paragraph.\n"
+    await writeFile(join(src, "SKILL.md"), updated)
+    // Editing the source alone does not change the served copy.
+    const before = await read("skill://agentproto/SKILL.md")
+    expect(before.json.result.contents[0].text).not.toBe(updated)
+    // Calling skill_import again replaces the snapshot and is served immediately.
+    await importSkill({ sourcePath: src }, paths())
+    const after = await read("skill://agentproto/SKILL.md")
+    expect(after.status).toBe(200)
+    expect(after.json.result.contents).toEqual([{ uri: "skill://agentproto/SKILL.md", mimeType: "text/markdown", text: updated }])
+  })
+})
