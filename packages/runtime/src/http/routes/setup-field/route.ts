@@ -36,6 +36,7 @@ import { randomBytes } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AppSetupPromptStep } from "@agentproto/app"
 import { makeTelegramBotCredsStore, type TelegramBotCredsStore } from "../../../messaging/telegram-bot-creds.js"
+import { OwnerProofRequiredError } from "../../../operator-proof/owner-keys.js"
 import type { AppRegistry } from "../../../apps/registry.js"
 import { renderProtectedFieldPage, renderProtectedFieldResult } from "../../../apps/setup/protected-field-page.js"
 import {
@@ -194,7 +195,15 @@ export async function handleSetupFieldRoute(req: IncomingMessage, res: ServerRes
   const result = (done: boolean, message: string, status: number): void =>
     sendHtml(res, status, renderProtectedFieldResult({ title: field.title ?? field.prompt, stepId, done, message, nonce }), nonce, ancestors, true)
 
-  const outcome = await submitProtectedField({ tokens, slots, scope, slug, token, value })
+  let outcome: Awaited<ReturnType<typeof submitProtectedField>>
+  try {
+    outcome = await submitProtectedField({ tokens, slots, scope, slug, token, value })
+  } catch (err) {
+    // A browser page cannot carry the operator proof: say what to run instead.
+    if (!(err instanceof OwnerProofRequiredError)) throw err
+    result(false, `${err.message} Then run the setup again.`, 403)
+    return true
+  }
   if (!outcome.ok) {
     if (outcome.reason === "bad_token") result(false, "This page has expired or was already used. Reload it and try again.", 410)
     else if (outcome.reason === "invalid_value") sendHtml(res, 422, view("That value is not accepted. Check it and try again."), nonce, ancestors, false)

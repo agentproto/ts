@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -252,6 +252,24 @@ describe("a secret setup step, over a running daemon", () => {
       expect(res.headers.get("cache-control")).toBe("no-store")
       expect(res.headers.get("referrer-policy")).toBe("no-referrer")
       expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+    } finally {
+      await stop()
+    }
+  })
+
+  it("answers 403 with the command to run when the bot is one the approval settings use", async () => {
+    await mkdir(join(root, "home"), { recursive: true })
+    await writeFile(join(root, "home", "config.json"), JSON.stringify({ approvals: { humanTelegramIds: ["42"], permissionTelegramAlias: ALIAS } }))
+    const { pageUrl, stop, telegramCreds } = await boot()
+    try {
+      const page = await (await fetch(pageUrl)).text()
+      const res = await submit(pageUrl, { token: tokenOf(page), value: FAKE_SECRET })
+      const body = await res.text()
+      expect(res.status).toBe(403)
+      expect(body).toContain("agentproto call telegram_bot_token_set")
+      expect(body).toContain(ALIAS)
+      expect(body).not.toContain(FAKE_SECRET)
+      expect(await telegramCreds.exists(ALIAS)).toBe(false)
     } finally {
       await stop()
     }

@@ -128,7 +128,7 @@ export const channelsToolDoc = defineToolFamilyDoc({
         { label: "A second bot", args: { token: "<bot-token>", alias: "support-bot" }, outcome: "Stored under that alias." },
       ],
       returns: "`alias`, `fingerprint`, `last4`.",
-      pitfalls: ["Stored in a 0600 file under the user's agentproto home; setting it again rotates it. The token passes through your context once: do not echo it."],
+      pitfalls: ["Stored in a 0600 file under the user's agentproto home; setting it again rotates it. The token passes through your context once: do not echo it.", "An alias is a file name (letters, digits, `.`, `_`, `-`). Once `approvals.humanTelegramIds` names an owner, the alias the approval settings use (`approvals.permissionTelegramAlias`, default `default`, and `approvals.linkAnswerBots`) takes the operator proof."],
       humanGate: {
         when: "always",
         action: "The person creates the bot with @BotFather in Telegram and gives you the token it prints. No tool can create a bot or fetch that token.",

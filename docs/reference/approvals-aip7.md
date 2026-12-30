@@ -692,6 +692,10 @@ current responder is announced (`approval:responder`).
 - **Owner proof by link.** A personal request needs an owner who can really answer. The verified
   approval link does so only with `approvals.uiBaseUrl` AND the stored bot token of
   `approvals.permissionTelegramAlias` (`telegram_bot_token_set`); otherwise the request is refused `owner_unknown`.
+- **Bot tokens.** Once `approvals.humanTelegramIds` names an owner, storing the token of a bot the approval
+  settings use takes the operator proof (the up-to-date CLI or MCP bridge); a paired device is not enough. Any
+  other alias is stored as before. After naming a bot in those settings, store its token again with your proof:
+  one stored earlier stays in place.
 
 ## Rules at the call sites (`approvals.rules`)
 
