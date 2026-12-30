@@ -95,3 +95,25 @@ it("reads from zero when the same inode is rewritten to a larger size", async ()
   expect(read.sessions.get("session")?.snapshots.slice(-2).map(s => s.tokensIn)).toEqual([21, 22])
   expect(starts).toEqual([0, 0])
 })
+
+it("parses a cold journal once for readers that arrive together", async () => {
+  const reads = await Promise.all(Array.from({ length: 5 }, () => reader.readUsageJournalSessions(dir)))
+  expect(starts).toEqual([0])
+  const [first] = reads.map(read => read.sessions.get("session")!.snapshots[0])
+  for (const read of reads) expect(read.sessions.get("session")!.snapshots[0]).toBe(first)
+})
+
+it("gives a reader that waited the records appended meanwhile", async () => {
+  const first = reader.readUsageJournalSessions(dir)
+  const second = appendFile(path, line(2)).then(() => reader.readUsageJournalSessions(dir))
+  await first
+  expect((await second).sessions.get("session")?.snapshots.map(s => s.tokensIn)).toEqual([1, 2])
+})
+
+it("lets a waiting reader read for itself when the one before it failed", async () => {
+  await rm(path)
+  const missing = reader.readUsageJournalSessions(dir)
+  await writeFile(path, line(3))
+  const [, after] = await Promise.all([missing, reader.readUsageJournalSessions(dir)])
+  expect(after.sessions.get("session")?.snapshots.map(s => s.tokensIn)).toEqual([3])
+})
