@@ -128,7 +128,7 @@ describe("the token of a bot the settings trust", () => {
 
 describe("the proof that counts", () => {
   const write = (kind: "operator" | "paired", store = makeTelegramBotCredsStore(), alias = "second") =>
-    runWithProof({ current: (): CallerProof => ({ kind }) }, () => store.write(alias, { token: "1:x" }))
+    runWithProof({ current: () => ({ kind }) as CallerProof }, () => store.write(alias, { token: "1:x" }))
 
   it("is the operator's: a paired device's call is refused", async () => {
     await expect(write("paired")).rejects.toThrow(/operator proof/)
