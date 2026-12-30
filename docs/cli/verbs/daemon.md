@@ -112,7 +112,8 @@ Logs (stdout + stderr) go to `~/.agentproto/daemon.log`.
 ## Daemon environment
 
 Set a variable with `agentproto config set daemon.env.<NAME> <value>`, then
-run `agentproto daemon restart`. Service launchers use the configured values
+run `agentproto daemon restart`. On Windows, run `agentproto daemon install` before restarting.
+Service launchers use the configured values
 in preference to inherited ones. When you run `agentproto serve` by hand,
 an existing variable in your environment takes precedence, including an empty
 value. Spawned harnesses inherit the daemon's environment, with session-specific

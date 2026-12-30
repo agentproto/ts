@@ -116,9 +116,12 @@ export async function fetchDaemonEnvStatus(
   return undefined
 }
 
-export function daemonEnvStatusLine(status: DaemonEnvStatus | undefined): string {
+export function daemonEnvStatusLine(status: DaemonEnvStatus | undefined, platform = process.platform): string {
+  const command = platform === "win32"
+    ? "Run `agentproto daemon install`, then `agentproto daemon restart`."
+    : "Run `agentproto daemon restart`."
   return status?.stale.length
-    ? `  daemon.env needs a restart for: ${status.stale.join(", ")}. Run \`agentproto daemon restart\`.\n`
+    ? `  daemon.env needs a restart for: ${status.stale.join(", ")}. ${command}\n`
     : ""
 }
 

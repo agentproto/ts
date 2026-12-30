@@ -156,6 +156,16 @@ describe("parseCmdSetPath", () => {
 })
 
 describe("renderWinDaemonScript", () => {
+  it("only previews supported values and redacts their contents", () => {
+    const script = renderWinDaemonScript(["node", "serve"], "log", undefined, undefined, {
+      GOOD: "private-fixture-value",
+      UNSUPPORTED: "%EXPANDED%",
+    }, true)
+    expect(script).toContain('set "GOOD=[redacted]"')
+    expect(script).not.toContain("private-fixture-value")
+    expect(script).not.toContain("UNSUPPORTED")
+  })
+
   it("quotes args with spaces and redirects stdout+stderr into daemon.log", () => {
     const body = renderWinDaemonScript(
       ["C:\\Program Files\\node.exe", "C:\\cli.mjs", "serve", "--port", "18790"],

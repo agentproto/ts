@@ -110,9 +110,12 @@ describe("collectDaemonStatus", () => {
     }))
     expect(running.daemonEnv).toEqual({ applied: ["EXAMPLE_A"], stale: ["EXAMPLE_MISSING"] })
     expect(JSON.stringify(running)).not.toContain("private-fixture-value")
-    const line = daemonEnvStatusLine(running.daemonEnv)
+    const line = daemonEnvStatusLine(running.daemonEnv, "linux")
     expect(line).toContain("EXAMPLE_MISSING")
     expect(line).toContain("agentproto daemon restart")
+    expect(daemonEnvStatusLine(running.daemonEnv, "win32")).toContain(
+      "Run `agentproto daemon install`, then `agentproto daemon restart`.",
+    )
     expect(line).not.toContain("private-fixture-value")
     expect(daemonEnvStatusLine({ applied: ["EXAMPLE_A"], stale: [] })).toBe("")
     const old = await collectDaemonStatus(statusDeps)
