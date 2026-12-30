@@ -5,7 +5,7 @@
  * so the arm and the ACP client are both the real ones.
  */
 
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi, afterEach } from "vitest"
 import { PassThrough } from "node:stream"
 import type { ChildProcess } from "node:child_process"
 import type { StreamEvent } from "../../types.js"
@@ -16,12 +16,11 @@ const SESSION_ID = "sess-auto"
 const OPTIONS = [
   { optionId: "allow-always", name: "Allow always", kind: "allow_always" },
   { optionId: "allow", name: "Allow once", kind: "allow_once" },
-  // Neither first, last nor tellingly named: only `kind` identifies it.
   { optionId: "opt-3", name: "Yes", kind: "reject_once" },
   { optionId: "opt-4", name: "No", kind: "reject_always" },
 ]
 
-type Frame = { id?: unknown; method?: string; result?: unknown }
+type Frame = { id?: unknown; method?: string; result?: unknown; error?: unknown }
 
 async function startSession(
   modeAtStart: string | undefined,
@@ -93,7 +92,7 @@ async function startSession(
       })
       for (;;) {
         const reply = received.find(f => f.id === id && f.method === undefined)
-        if (reply) return reply.result
+        if (reply) return reply.error ? { error: reply.error } : reply.result
         await new Promise<void>(resolve => waiters.push(resolve))
       }
     },
@@ -101,11 +100,11 @@ async function startSession(
 }
 
 const selected = (optionId: string) => ({ outcome: { outcome: "selected", optionId } })
-const REFUSED = selected("opt-3")
+const REFUSED = { error: expect.objectContaining({ code: -32603, message: expect.stringContaining("Nobody was asked") }) }
 const APPROVED = selected("allow-always")
 
 describe("claude-code in auto mode: the daemon never says yes on its own", () => {
-  it("refuses with the reject_once option in a session that asked for no mode and announces auto", async () => {
+  it("refuses with an error, not with an option, in a session that asked for no mode and announces auto", async () => {
     const session = await startSession("auto")
     expect(await session.ask()).toEqual(REFUSED)
   })
@@ -140,10 +139,9 @@ describe("claude-code in auto mode: the daemon never says yes on its own", () =>
     expect(await session.ask()).toEqual(REFUSED)
   })
 
-  it("answers cancelled when no reject_once option is offered", async () => {
+  it("refuses whatever options are offered", async () => {
     const session = await startSession("auto")
-    expect(await session.ask(OPTIONS.filter(o => o.kind !== "reject_once"))).toEqual({ outcome: { outcome: "cancelled" } })
-    expect(await session.ask([])).toEqual({ outcome: { outcome: "cancelled" } })
+    expect(await session.ask([])).toEqual(REFUSED)
   })
 
   it("refuses a read too in a plan session that was switched to auto", async () => {
@@ -178,6 +176,41 @@ describe("what auto mode does not change", () => {
   it("a request no rule speaks about is refused when a rules look is installed", async () => {
     const session = await startSession("auto", { clientInfo: { name: "claude-code" }, rulesLook: async () => false })
     expect(await session.ask()).toEqual(REFUSED)
+  })
+})
+
+describe("what a refusal says and records", () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const message = (answer: unknown) => (answer as { error: { message: string } }).error.message
+
+  it("tells the classifier's hand-over not to be worked around", async () => {
+    const session = await startSession("auto")
+    const text = message(await session.ask(OPTIONS, "execute", { reason: CLASSIFIER_REASONS[0]! }))
+    expect(text).toContain("this is not a person saying no")
+    expect(text).toContain("Do not look for another way")
+    expect(text).toContain("report it to your parent session")
+    expect(text).not.toContain("absolute paths")
+  })
+
+  it("gives the forms that usually pass for any other check, with the check's own wording, cut short", async () => {
+    const session = await startSession("auto")
+    const text = message(await session.ask(OPTIONS, "execute", { reason: `${SAFETY_REASON} ${"x".repeat(1000)}` }))
+    expect(text).toContain("absolute paths")
+    expect(text).toContain("Never use them to get past what a check protects")
+    expect(text).toContain(`The check said: ${SAFETY_REASON}`)
+    expect(text).not.toContain("x".repeat(300))
+  })
+
+  it("logs the cause, the tool and the sessions, and nothing of the call", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const session = await startSession("auto", { clientInfo: { name: "claude-code" }, daemonSessionId: "sess_daemon" })
+    await session.ask(OPTIONS, "execute", { reason: "3 actions were blocked. Latest blocked action: rm secret-file" })
+    await session.ask(OPTIONS, "execute", { tool: "Write", reason: "/home/someone/secret-file is sensitive" })
+    expect(warn.mock.calls.map(c => c.join(" "))).toEqual([
+      `[acp] permission refused without asking: cause=classifier tool=Bash session=sess_daemon acpSession=${SESSION_ID} mode=auto`,
+      `[acp] permission refused without asking: cause=permission-check tool=Write session=sess_daemon acpSession=${SESSION_ID} mode=auto`,
+    ])
   })
 })
 
