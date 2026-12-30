@@ -31,11 +31,15 @@ its owner session may merge it, under the conditions below.
 1. **Green targeted checks, then push.** Builds and broad test runs are CI's
    job, not your machine's: `.github/workflows/ci.yml` runs the full build,
    type-check and test suite on every PR. Before pushing run only:
-   - the targeted test file or the touched package's tests
-     (`pnpm --filter @agentproto/<pkg> test [<file>]`);
-   - that package's `pnpm --filter @agentproto/<pkg> check-types` (Vitest does
-     not type-check, so a type error in a test file passes `test` and only
-     fails here or in CI);
+   - the test file you wrote or touched
+     (`pnpm --filter @agentproto/<pkg> test <file>`), one file at a time with
+     one worker. Never run a whole package suite locally when the machine is
+     under load;
+   - optionally, `pnpm --filter @agentproto/<pkg> check-types` for a small
+     touched package when the one-minute load average is below the CPU core
+     count. Leave type checking to CI by default. Vitest does not type-check,
+     so a type error in a test file passes `test` and only fails in CI or
+     during the optional local type check;
    - `pnpm check:private-names` (this repo is public) and, when a publishable
      package changed, its changeset (the pre-push hook blocks without one).
 
@@ -43,7 +47,7 @@ its owner session may merge it, under the conditions below.
    what it reports. Do not run the bare `pnpm test`, `pnpm build` or
    `pnpm check-types`, nor `pnpm gate` / `pnpm gate --full`, locally. That
    holds for changes to `turbo.json`, root `package.json`, `vitest.shared.ts`
-   or `pnpm-lock.yaml` too: CI's affected job covers them. Run each check in
+   or `pnpm-lock.yaml` too: CI's affected job covers them. Run checks sequentially in
    the foreground and read its real exit code
    (`cmd > /tmp/x.log 2>&1; echo "EXIT=$?"`; a pipe into `tail` reports
    `tail`'s status). A bare `git worktree add` worktree needs `pnpm install`
