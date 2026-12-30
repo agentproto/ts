@@ -15366,7 +15366,7 @@
   },
   {
     "name": "tunnel_create",
-    "description": "Spawn a public HTTPS URL for a local port. Built-in backends: `cloudflare-quick` (default, alias `quick`) = Cloudflare Quick Tunnel, no API key, ephemeral *.trycloudflare.com URL; `cloudflare-named` (alias `named`) = a cloudflared tunnel you provisioned once (`cloudflared tunnel create` + `route dns`), bound to a STABLE hostname — pass `hostname` + `tunnelId` (stable providers relaunch on boot by default; `autostart:false` opts out); `ngrok` = ngrok tunnel (configure its authtoken via `setup_tunnel_provider` first); `cloudflare-managed` = the daemon CREATES the Cloudflare tunnel, its ingress and a proxied CNAME through the Cloudflare API (zones + token refs configured once via `setup_tunnel_provider`) — pass `hostname` (e.g. relay.example.com, one label under a configured zone unless its maxLabels allows more); `tunnel_status` then reports `health` (active | degraded | error + reason), `tunnel_add_hostname` / `tunnel_remove_hostname` swap hostnames with overlap, `tunnel_delete` removes the tunnel and its DNS; `cloudflare-provisioned` = a remote provisioning service creates the tunnel for you after `tunnel_login` (OIDC device flow) — no Cloudflare token on this machine, `hostname` optional (the service assigns one). Any installed third-party provider (`@scope/agentproto-adapter-<slug>`) also works — see `list_tunnel_adapters` for the full set. Returns the TunnelDescriptor once ready. A `cloudflare-quick` URL can take minutes to be published: it then comes back `starting` and turns `active` when it answers. Use `tunnel_list` before opening a duplicate.\n\nPRIVATE BY DEFAULT: unless `public:true` is passed, an access guard sits in front of the target before the chosen backend ever sees it — the real URL to hand out is the returned `url` (publicUrl + a signed `?t=` token), not `publicUrl` alone, which rejects every request without that token or the cookie it sets on first use. The link expires after `ttl` (default 24h); `tunnel_revoke` invalidates it immediately without stopping the tunnel, `tunnel_stop` tears everything down. The guard also blocks a dev server's own dangerous paths (`/@fs/…`, `*.map` source maps) and tags every response `X-Robots-Tag: noindex`. Pass `public:true` only for content that is genuinely meant to be public — it skips the guard entirely (no token, no TTL, no revoke) and the response carries a `warning` field saying so.",
+    "description": "Spawn a public HTTPS URL for a local port. Built-in backends: `cloudflare-quick` (default, alias `quick`) = Cloudflare Quick Tunnel, no API key, ephemeral *.trycloudflare.com URL; `cloudflare-named` (alias `named`) = a cloudflared tunnel you provisioned once (`cloudflared tunnel create` + `route dns`), bound to a STABLE hostname — pass `hostname` + `tunnelId` (stable providers relaunch on boot by default; `autostart:false` opts out); `ngrok` = ngrok tunnel (configure its authtoken via `setup_tunnel_provider` first); `cloudflare-managed` = the daemon CREATES the Cloudflare tunnel, its ingress and a proxied CNAME through the Cloudflare API (zones + token refs configured once via `setup_tunnel_provider`) — pass `hostname` (e.g. relay.example.com, one label under a configured zone unless its maxLabels allows more); `tunnel_status` then reports `health` (active | degraded | error + reason), `tunnel_add_hostname` / `tunnel_remove_hostname` swap hostnames with overlap, `tunnel_delete` removes the tunnel and its DNS; `cloudflare-provisioned` = a remote provisioning service creates the tunnel for you after `tunnel_login` (OIDC device flow) — no Cloudflare token on this machine, `hostname` optional (the service assigns one); `cloudflare-token` = a tunnel created elsewhere and run with its connector token read from an owner-only 0600 file configured with `setup_tunnel_provider` — the daemon refuses to start it without its own fixed bearer token. Any installed third-party provider (`@scope/agentproto-adapter-<slug>`) also works — see `list_tunnel_adapters` for the full set. Returns the TunnelDescriptor once ready. A `cloudflare-quick` URL can take minutes to be published: it then comes back `starting` and turns `active` when it answers. Use `tunnel_list` before opening a duplicate.\n\nPRIVATE BY DEFAULT: unless `public:true` is passed, an access guard sits in front of the target before the chosen backend ever sees it — the real URL to hand out is the returned `url` (publicUrl + a signed `?t=` token), not `publicUrl` alone, which rejects every request without that token or the cookie it sets on first use. The link expires after `ttl` (default 24h); `tunnel_revoke` invalidates it immediately without stopping the tunnel, `tunnel_stop` tears everything down. The guard also blocks a dev server's own dangerous paths (`/@fs/…`, `*.map` source maps) and tags every response `X-Robots-Tag: noindex`. Pass `public:true` only for content that is genuinely meant to be public — it skips the guard entirely (no token, no TTL, no revoke) and the response carries a `warning` field saying so.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -15377,7 +15377,7 @@
           "description": "Local port to expose publicly (e.g. 3000 for a dev server)."
         },
         "provider": {
-          "description": "Tunnel provider slug. Built-ins: `cloudflare-quick` (default), `cloudflare-named`, `ngrok` (legacy aliases `quick`/`named` accepted). Or any installed third-party provider slug — list via `list_tunnel_adapters`. `cloudflare-named` requires `hostname` + `tunnelId`; `cloudflare-managed` requires `hostname`.",
+          "description": "Tunnel provider slug. Built-ins: `cloudflare-quick` (default), `cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, `cloudflare-token`, `ngrok` (legacy aliases `quick`/`named` accepted). Or any installed third-party provider slug — list via `list_tunnel_adapters`. `cloudflare-named` requires `hostname` + `tunnelId`; `cloudflare-managed` and `cloudflare-token` require `hostname` (for `cloudflare-token`, configured with `setup_tunnel_provider` and an owner-only connector token file).",
           "type": "string"
         },
         "name": {
@@ -15393,7 +15393,7 @@
           "type": "string"
         },
         "autostart": {
-          "description": "Relaunch this tunnel automatically on daemon boot. Defaults to true for stable providers (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`); false opts out. Ignored for quick tunnels (new URL on relaunch).",
+          "description": "Relaunch this tunnel automatically on daemon boot. Defaults to true for stable providers (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, `cloudflare-token`); false opts out. Ignored for quick tunnels (new URL on relaunch).",
           "type": "boolean"
         },
         "role": {
@@ -15402,7 +15402,7 @@
           "const": "ingress"
         },
         "hostname": {
-          "description": "REQUIRED for `named` and `cloudflare-managed`: the stable public hostname routed to the tunnel (e.g. app.example.com).",
+          "description": "REQUIRED for `named`, `cloudflare-managed` and `cloudflare-token`: the stable public hostname routed to the tunnel (e.g. app.example.com).",
           "type": "string"
         },
         "root": {
@@ -15650,7 +15650,7 @@
   },
   {
     "name": "setup_tunnel_provider",
-    "description": "Configure a tunnel provider that requires credentials (e.g. cloudflare-named, cloudflare-managed or ngrok). Fields are stored 0600 and never echoed back in tool results. Only the fields a given provider declares are stored. cloudflare-managed takes `zones` (JSON array of {zone, accountId, tokenRef, zoneId?, maxLabels?}; tokenRef = env:<VAR> | file:<path> | keychain:<path> | stored:<key>) and optionally `zoneTokens` (JSON {key: token}, for stored:<key> refs). cloudflare-provisioned takes `provisionerUrl` and either `apiKey` (service-to-service) or `oidcIssuer` + `oidcClientId` (+ optional `oidcScopes`, then `tunnel_login`).",
+    "description": "Configure a tunnel provider that requires credentials (e.g. cloudflare-named, cloudflare-managed or ngrok). Fields are stored 0600 and never echoed back in tool results. Only the fields a given provider declares are stored. cloudflare-managed takes `zones` (JSON array of {zone, accountId, tokenRef, zoneId?, maxLabels?}; tokenRef = env:<VAR> | file:<path> | keychain:<path> | stored:<key>) and optionally `zoneTokens` (JSON {key: token}, for stored:<key> refs). cloudflare-provisioned takes `provisionerUrl` and either `apiKey` (service-to-service) or `oidcIssuer` + `oidcClientId` (+ optional `oidcScopes`, then `tunnel_login`). cloudflare-token takes `hostname` and `connectorTokenFile` (an owner-only 0600 file holding the connector token of a tunnel created elsewhere); only the owner's operator proof can configure it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -15705,6 +15705,10 @@
         "domain": {
           "type": "string",
           "description": "Optional reserved ngrok static domain (requires paid plan) SENSITIVE — never logged and never echoed back in tool results."
+        },
+        "connectorTokenFile": {
+          "type": "string",
+          "description": "cloudflare-token: path to the owner-only (mode 0600) file holding only this tunnel's connector token; read at start and passed to cloudflared via TUNNEL_TOKEN, never displayed or returned. SENSITIVE — never logged and never echoed back in tool results."
         }
       },
       "required": [
@@ -15720,7 +15724,8 @@
         "oidcClientId",
         "oidcScopes",
         "authToken",
-        "domain"
+        "domain",
+        "connectorTokenFile"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }

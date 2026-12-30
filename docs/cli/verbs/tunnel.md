@@ -47,6 +47,7 @@ Requires a running daemon ([`serve.md`](./serve.md) or
 | `cloudflare-named` | A pre-provisioned Cloudflare tunnel bound to a stable hostname. Needs `--hostname` and `--tunnel-id`. |
 | `cloudflare-managed` | The daemon creates, maintains and deletes the Cloudflare tunnel, its ingress and its DNS record through the Cloudflare API. Needs `--hostname` on a zone configured once (see below). |
 | `cloudflare-provisioned` | A remote provisioning service creates the tunnel for you after you log in (`tunnel_login`, OIDC device flow). No Cloudflare token on this machine; `--hostname` is optional (the service assigns one). |
+| `cloudflare-token` | A Cloudflare tunnel created elsewhere, run with its connector token read from an owner-only `0600` file. Needs `hostname` and `connectorTokenFile` configured via `setup_tunnel_provider` (owner proof only); the token is passed to `cloudflared` via `TUNNEL_TOKEN` and never stored in the daemon credentials. Refuses to start unless the daemon's fixed bearer token (`--auth-token` / `daemon.authToken`) is active. |
 | `ngrok` | Ngrok tunnel — configure its authtoken first via the `setup_tunnel_provider` MCP tool. |
 | Third-party | Any installed `@scope/agentproto-adapter-<slug>` provider. |
 
@@ -171,6 +172,28 @@ Everything after provisioning — the supervised `cloudflared`, the token kept
 in the environment only, health, `tunnel_add_hostname` / `tunnel_remove_hostname`
 and `tunnel purge` — works as for `cloudflare-managed`.
 
+### Externally created Cloudflare tunnel (`cloudflare-token`)
+
+For a tunnel created outside this daemon (on another machine, or by a
+provisioning service whose key must not live here): the daemon only receives
+the connector token of that one tunnel.
+
+1. Create the tunnel and its ingress elsewhere; write **only** the connector
+   token to a file owned by the daemon's user, mode `0600`.
+2. Configure once with `setup_tunnel_provider` (or `PUT
+   /tunnels/providers/cloudflare-token`) using `hostname` and
+   `connectorTokenFile` (absolute path). This setup requires the owner's
+   operator proof; the token file is validated (regular file, owner-only,
+   mode `0600`) and its value is never stored in the creds file, never echoed
+   by a tool and never logged.
+3. Run `tunnel_create({ provider: "cloudflare-token", targetPort: …,
+   hostname: "…" })`. The daemon runs `cloudflared tunnel --no-autoupdate run`
+   with the token only in the `TUNNEL_TOKEN` environment variable.
+4. The provider refuses to start (including on boot restore) unless the
+   daemon's own fixed bearer token is active (`--auth-token` or
+   `daemon.authToken`). `tunnel_delete` stops the local connector and forgets
+   the descriptor; it does not delete the remote tunnel.
+
 **Provisioner contract (v1).** Every call carries
 `Authorization: Bearer <OIDC access token>`.
 
@@ -201,7 +224,7 @@ Creates a tunnel via `POST /tunnels`.
 | `--name <slug>` | — | Stable name for referencing the tunnel. |
 | `--label <text>` | — | Human-readable label. |
 | `--host <host>` | `127.0.0.1` | Target host to forward to. |
-| `--autostart` | stable providers: `true` | Relaunch the tunnel automatically when the daemon boots (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned` default to on). |
+| `--autostart` | stable providers: `true` | Relaunch the tunnel automatically when the daemon boots (`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, `cloudflare-token` default to on). |
 | `--no-autostart` | — | Explicitly opt out of relaunching on daemon boot. |
 | `--hostname <fqdn>` | — | (Named, managed) Stable FQDN for the tunnel. |
 | `--root <domain>` | — | (Provisioned) Domain the service assigns the hostname under, e.g. `agentproto.cloud`. Refused by other providers. |
@@ -217,7 +240,7 @@ expiry.
 
 When the daemon is local (loopback) and the provider's tunnel runs local
 `cloudflared` (the default `quick`, `cloudflare-quick`, `named`,
-`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`), `create`
+`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, `cloudflare-token`), `create`
 checks that `cloudflared` is on PATH before asking the daemon and prints the
 shared install instructions (exit `1`) when it is missing. Set
 `AGENTPROTO_TUNNEL_SKIP_BINARY_CHECK=1` (or `true`) when the loopback URL is an

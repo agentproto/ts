@@ -87,6 +87,7 @@ describe("tunnel catalog + lister", () => {
       "cloudflare-managed",
       "cloudflare-provisioned",
       "ngrok",
+      "cloudflare-token",
     ])
 
     const quick = entries[0]!
@@ -176,12 +177,13 @@ describe("list_tunnel_adapters tool", () => {
     const entries = JSON.parse(
       res.content[0]!.text,
     ) as AdapterEntry<TunnelAdapterInfo>[]
-    expect(entries).toHaveLength(5)
+    expect(entries).toHaveLength(6)
     expect(entries.map(e => e.slug).sort()).toEqual([
       "cloudflare-managed",
       "cloudflare-named",
       "cloudflare-provisioned",
       "cloudflare-quick",
+      "cloudflare-token",
       "ngrok",
     ])
     for (const e of entries) {
@@ -206,6 +208,7 @@ describe("setup_tunnel_provider tool", () => {
     expect(shapeKeys).toEqual(
       [
         "authToken",
+        "connectorTokenFile",
         "credentialsFile",
         "domain",
         "hostname",
@@ -313,6 +316,7 @@ describe("setup_tunnel_provider tool", () => {
       "cloudflare-managed",
       "cloudflare-provisioned",
       "ngrok",
+      "cloudflare-token",
     ])
   })
 })
@@ -396,6 +400,7 @@ describe("setup_tunnel_provider — ngrok", () => {
       [
         "slug",
         "authToken",
+        "connectorTokenFile",
         "credentialsFile",
         "domain",
         "hostname",

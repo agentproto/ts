@@ -40,6 +40,10 @@ import {
   cloudflareProvisionedTunnelProvider,
   CLOUDFLARE_PROVISIONED_SLUG,
 } from "./cloudflare-provisioned.js"
+import {
+  cloudflareTokenTunnelProvider,
+  CLOUDFLARE_TOKEN_SLUG,
+} from "./cloudflare-token.js"
 import type {
   RemoteProvider,
   TunnelProviderHandle,
@@ -85,6 +89,7 @@ export const BUILTIN_TUNNEL_PROVIDERS: Record<string, TunnelProviderFactory> = {
     ),
   [CLOUDFLARE_MANAGED_SLUG]: (creds) => cloudflareManagedTunnelProvider(creds ?? null),
   [CLOUDFLARE_PROVISIONED_SLUG]: (creds) => cloudflareProvisionedTunnelProvider(creds ?? null),
+  [CLOUDFLARE_TOKEN_SLUG]: (creds) => cloudflareTokenTunnelProvider(creds ?? null),
 }
 
 /** The canonical built-in slugs, in catalog order. */
@@ -94,6 +99,7 @@ export const BUILTIN_TUNNEL_SLUGS = [
   CLOUDFLARE_MANAGED_SLUG,
   CLOUDFLARE_PROVISIONED_SLUG,
   NGROK_SLUG,
+  CLOUDFLARE_TOKEN_SLUG,
 ] as const
 
 /**

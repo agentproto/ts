@@ -107,7 +107,11 @@ export function registerTunnelTools(
       "removes the tunnel and its DNS; `cloudflare-provisioned` = a remote " +
       "provisioning service creates the tunnel for you after `tunnel_login` " +
       "(OIDC device flow) — no Cloudflare token on this machine, `hostname` " +
-      "optional (the service assigns one). Any installed third-party provider " +
+      "optional (the service assigns one); `cloudflare-token` = a tunnel " +
+      "created elsewhere and run with its connector token read from an " +
+      "owner-only 0600 file configured with `setup_tunnel_provider` — the " +
+      "daemon refuses to start it without its own fixed bearer token. Any " +
+      "installed third-party provider " +
       "(`@scope/agentproto-adapter-<slug>`) also works — see " +
       "`list_tunnel_adapters` for the full set. Returns the TunnelDescriptor " +
       "once ready. A `cloudflare-quick` URL can take minutes to be published: it then comes back " +
@@ -138,10 +142,13 @@ export function registerTunnelTools(
         .optional()
         .describe(
           "Tunnel provider slug. Built-ins: `cloudflare-quick` (default), " +
-            "`cloudflare-named`, `ngrok` (legacy aliases `quick`/`named` " +
+            "`cloudflare-named`, `cloudflare-managed`, `cloudflare-provisioned`, " +
+            "`cloudflare-token`, `ngrok` (legacy aliases `quick`/`named` " +
             "accepted). Or any installed third-party provider slug — list via " +
             "`list_tunnel_adapters`. `cloudflare-named` requires `hostname` + " +
-            "`tunnelId`; `cloudflare-managed` requires `hostname`.",
+            "`tunnelId`; `cloudflare-managed` and `cloudflare-token` require " +
+            "`hostname` (for `cloudflare-token`, configured with " +
+            "`setup_tunnel_provider` and an owner-only connector token file).",
         ),
       name: z
         .string()
@@ -167,8 +174,9 @@ export function registerTunnelTools(
         .describe(
           "Relaunch this tunnel automatically on daemon boot. Defaults to " +
             "true for stable providers (`cloudflare-named`, " +
-            "`cloudflare-managed`, `cloudflare-provisioned`); false opts " +
-            "out. Ignored for quick tunnels (new URL on relaunch).",
+            "`cloudflare-managed`, `cloudflare-provisioned`, " +
+            "`cloudflare-token`); false opts out. Ignored for quick tunnels " +
+            "(new URL on relaunch).",
         ),
       role: z
         .literal("ingress")
@@ -183,8 +191,8 @@ export function registerTunnelTools(
         .string()
         .optional()
         .describe(
-          "REQUIRED for `named` and `cloudflare-managed`: the stable public " +
-            "hostname routed to the tunnel (e.g. app.example.com).",
+          "REQUIRED for `named`, `cloudflare-managed` and `cloudflare-token`: " +
+            "the stable public hostname routed to the tunnel (e.g. app.example.com).",
         ),
       root: z
         .string()

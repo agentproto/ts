@@ -30,6 +30,7 @@ import { CLOUDFLARE_QUICK_SLUG } from "../remote-providers/quick.js"
 import { CLOUDFLARE_NAMED_SLUG } from "../remote-providers/named.js"
 import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
+import { CLOUDFLARE_TOKEN_SLUG } from "../remote-providers/cloudflare-token.js"
 import { NGROK_SLUG } from "../remote-providers/ngrok.js"
 import {
   fingerprintProcess,
@@ -63,6 +64,7 @@ import {
 import {
   appendToken,
   assertGatewayNotExposed,
+  assertTokenTunnelNeedsFixedBearer,
   credentialSecretsFor,
   defaultAutostartForProvider,
   HOSTNAME_LIST_SLUGS,
@@ -297,7 +299,7 @@ export interface TunnelRegistryOptions {
    * (`remote_enable` / static `auth`), so such a tunnel would publish
    * sessions, MCP and commands to anyone with the URL.
    */
-  gatewayGuard?: { port: number; isProtected: () => boolean }
+  gatewayGuard?: { port: number; isProtected: () => boolean; fixedBearerActive?: () => boolean }
   /** Process liveness probe (tests). Defaults to `process.kill(pid, 0)`. */
   isProcessAlive?: (pid: number) => boolean
   /** Process-identity probe (tests only); overrides the fingerprint check. */
@@ -443,10 +445,20 @@ export class TunnelRegistry {
       }
       hostname = normalizeHostname(hostname)
     }
+    if (normalizeProviderSlug(provider) === CLOUDFLARE_TOKEN_SLUG) {
+      if (!hostname) {
+        throw new Error(
+          'cloudflare-token tunnel requires "hostname" (the hostname routed by the ' +
+            "externally created tunnel, matching setup_tunnel_provider).",
+        )
+      }
+      hostname = normalizeHostname(hostname)
+    }
     const root = rootRequestOf(provider, input.root)
 
     this.assertHostnameNotSplit(hostname, targetHost, input.targetPort, input.public ? "public" : "private")
 
+    assertTokenTunnelNeedsFixedBearer(this.gatewayGuard, { provider })
     assertGatewayNotExposed(this.gatewayGuard, {
       access: input.public ? "public" : "private",
       targetHost,
@@ -666,6 +678,7 @@ export class TunnelRegistry {
     // Re-checked on every start: an autostart tunnel restored at boot must
     // not come back unguarded if bearer mode was turned off since.
     try {
+      assertTokenTunnelNeedsFixedBearer(this.gatewayGuard, desc)
       assertGatewayNotExposed(this.gatewayGuard, desc)
     } catch (err) {
       desc.status = "error"
@@ -991,6 +1004,7 @@ export class TunnelRegistry {
     // an unprotected gateway, never split a hostname across targets. On
     // refusal reap the old child and let the caller surface the error.
     try {
+      assertTokenTunnelNeedsFixedBearer(this.gatewayGuard, desc)
       assertGatewayNotExposed(this.gatewayGuard, desc)
       const access = desc.access ?? "private"
       for (const hostname of [...(desc.hostnames ?? []), ...(desc.hostname ? [desc.hostname] : [])]) {

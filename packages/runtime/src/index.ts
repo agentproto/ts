@@ -2673,6 +2673,10 @@ export async function createGateway(
           return false
         }
       },
+      // Only the startup-fixed token counts for cloudflare-token tunnels
+      // (never the ephemeral remote_enable gate, which is off before it is armed).
+      fixedBearerActive: () =>
+        opts.auth?.mode === "bearer" && typeof opts.auth.token === "string" && opts.auth.token.length > 0,
     },
   })
   // Relaunch any `autostart` (named) tunnels that were live before this

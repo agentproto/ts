@@ -86,6 +86,10 @@ Providers (built-in; legacy aliases quick/named accepted):
                    optional (the service assigns one); --root picks the domain
                    it assigns under when it serves several (e.g.
                    agentproto.cloud).
+  cloudflare-token A tunnel created elsewhere and run with its connector
+                   token (setup_tunnel_provider with hostname and
+                   connectorTokenFile, an owner-only 0600 file). The daemon
+                   refuses to start it without its own fixed bearer token.
   ngrok            Ngrok tunnel — configure its authtoken first via the
                    setup_tunnel_provider MCP tool.
   Any installed third-party provider (@scope/agentproto-adapter-<slug> or

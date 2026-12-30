@@ -5,6 +5,7 @@
 
 import { CLOUDFLARE_MANAGED_SLUG } from "../remote-providers/cloudflare-managed.js"
 import { CLOUDFLARE_PROVISIONED_SLUG } from "../remote-providers/cloudflare-provisioned.js"
+import { CLOUDFLARE_TOKEN_SLUG } from "../remote-providers/cloudflare-token.js"
 import {
   builtinProviderCapabilities,
   normalizeProviderSlug,
@@ -26,6 +27,26 @@ export function assertGatewayNotExposed(
     `refusing a public tunnel to this daemon's own port ${g.port}: it does not ` +
       "authenticate remote requests unless remote mode is on (remote_enable). " +
       "Drop `public: true` so the access guard sits in front, or enable remote mode first.",
+  )
+}
+
+/**
+ * A cloudflare-token tunnel is created outside the daemon and its remote
+ * ingress is not controlled by the targetPort alone. It is meant to carry
+ * traffic to this daemon, so it must never start unless the daemon's own
+ * fixed bearer token is active — an anonymous public tunnel is never left
+ * behind by a misconfigured start or a boot restore.
+ */
+export function assertTokenTunnelNeedsFixedBearer(
+  gatewayGuard: { port: number; isProtected: () => boolean; fixedBearerActive?: () => boolean } | undefined,
+  t: { provider: string },
+): void {
+  if (normalizeProviderSlug(t.provider) !== CLOUDFLARE_TOKEN_SLUG) return
+  if (gatewayGuard?.fixedBearerActive?.() === true) return
+  throw new Error(
+    "refusing a cloudflare-token tunnel: this daemon has no fixed bearer token active " +
+      "(start it with --auth-token or daemon.authToken); a cloudflare-token tunnel never " +
+      "starts without the daemon's own token gate.",
   )
 }
 
