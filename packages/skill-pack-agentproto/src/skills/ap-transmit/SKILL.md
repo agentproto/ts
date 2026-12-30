@@ -82,12 +82,14 @@ POSTs are normalized from the provider's dialect and signature-verified when a s
 
 ## Telegram bots
 
+Never wire the bot that answers approvals (`approvals.permissionTelegramAlias`, `default` when none is named, and `approvals.linkAnswerBots`): its token, inbound entry and webhook take the owner's proof, so an agent session is refused. Ask the owner, and use your own bot under another alias.
+
 ```json
 {
   "tool": "telegram_bot_token_set",
   "args": {
     "token": "123:ABC...",
-    "alias": "default"
+    "alias": "support"
   }
 }
 ```
@@ -98,7 +100,7 @@ Stored 0600, never returned.
 {
   "tool": "telegram_bot_token_status",
   "args": {
-    "alias": "default"
+    "alias": "support"
   }
 }
 ```
@@ -109,7 +111,7 @@ Fingerprint + last4 only.
 {
   "tool": "telegram_bot_set_webhook",
   "args": {
-    "alias": "default",
+    "alias": "support",
     "url": "https://example.com/tg"
   }
 }

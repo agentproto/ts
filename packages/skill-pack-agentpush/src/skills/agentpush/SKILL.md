@@ -246,14 +246,19 @@ doesn't match expectations.
 
 ## Telegram bot wiring recipe
 
+**Do not wire the bot that answers approvals.** That is the bot alias named by
+`approvals.permissionTelegramAlias` (`"default"` when none is named) and any
+`approvals.linkAnswerBots` entry. Its token, its inbound entry and its webhook
+take the owner's proof, so an agent session is refused: ask the owner to do it.
+Use a bot of its own, under another alias, for your conversations.
+
 1. Create the bot with @BotFather, copy the token.
-2. `telegram_bot_token_set` `{ token }` (alias `"default"` unless running
-   multiple bots).
-3. `inbound_endpoint_create` `{ slug, provider: "telegram", alias, mode:
-   "route-or-spawn" }` — response includes the generated `secret`.
+2. `telegram_bot_token_set` `{ alias: "support", token }`.
+3. `inbound_endpoint_create` `{ slug, provider: "telegram", alias: "support",
+   mode: "route-or-spawn" }` — response includes the generated `secret`.
 4. Start a public ingress proxy, get its public URL.
-5. `telegram_bot_set_webhook` `{ url: "https://<proxy>/inbound/<slug>",
-   secret_token: "<endpoint-secret>" }`.
+5. `telegram_bot_set_webhook` `{ alias: "support", url:
+   "https://<proxy>/inbound/<slug>", secret_token: "<endpoint-secret>" }`.
 
 ## Gotchas
 
