@@ -32,9 +32,16 @@ export function protectedPaths(): string[] {
   return [...[["access"], ["config.json"], ["config.json.lock"], ["logs", "access-audit.jsonl"]].map(parts => agentprotoPath(...parts)), ...setAside()]
 }
 
-/** The protected paths, each also as the system resolves it: what a comparison by name needs. */
+/**
+ * The protected paths, each also as the system resolves it, with the links
+ * followed on the way: what a comparison by name needs.
+ */
 export function protectedPathSpellings(): string[] {
-  return [...new Set(protectedPaths().flatMap(path => [path, physical(path)]))]
+  const spellings = protectedPaths().flatMap(path => {
+    const links: string[] = []
+    return [path, physical(path, links), ...links]
+  })
+  return [...new Set(spellings)]
 }
 
 /** What repair moved out of the place of the `access` directory. A link moved there holds nothing of its own. */
@@ -111,6 +118,16 @@ function atOrBelow(inner: Map<string, string[]>, outer: Map<string, string[]>): 
 }
 
 /**
+ * Whether `target` lies in what repair moved out of the home, told by its name:
+ * a home that can be entered but not listed still hides nothing. A link moved
+ * there was followed before this.
+ */
+function movedAside(target: Map<string, string[]>): boolean {
+  const identity = [...anchors(physical(agentprotoHome()))].find(([, below]) => below.length === 0)?.[0]
+  return identity !== undefined && target.get(identity)?.[0]?.startsWith("access.broken-") === true
+}
+
+/**
  * Throws `ProtectedPathError` when writing at `path` would touch a protected
  * file. `subtree`: the act removes, moves or fills everything below `path`, so a
  * folder that CONTAINS a protected file is refused too, as is one that holds a
@@ -120,6 +137,7 @@ export function refuseProtectedPath(path: string, opts: { subtree?: boolean } = 
   // As given, and with `..` applied on the text first: a caller may act on either.
   for (const spelling of new Set([path, resolve(path)])) {
     const target = anchors(physical(spelling))
+    if (movedAside(target)) throw new ProtectedPathError(path)
     for (const held of protectedPaths()) {
       const links: string[] = []
       const guarded = anchors(physical(held, links))

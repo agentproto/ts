@@ -1,8 +1,8 @@
-import { linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { ProtectedPathError, refuseProtectedPath } from "../protected-files.js"
+import { ProtectedPathError, protectedPathSpellings, refuseProtectedPath } from "../protected-files.js"
 
 let previousHome: string | undefined
 let root: string
@@ -67,6 +67,26 @@ describe("the protected files", () => {
     ]) {
       expect(refused(join(home, path))).toBe(true)
     }
+  })
+
+  // Windows has no such mode, and root lists any folder.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("refuses what repair put aside in a home it cannot list", () => {
+    mkdirSync(join(home, "access.broken-abc123"))
+    chmodSync(home, 0o300)
+    try {
+      expect(refused(join(home, "access.broken-abc123"))).toBe(true)
+      expect(refused(join(home, "access.broken-abc123", "registry.json"))).toBe(true)
+      expect(refused(join(home, "sessions.json"))).toBe(false)
+    } finally {
+      chmodSync(home, 0o700)
+    }
+  })
+
+  it("spells a home reached through a link by the link too", () => {
+    const shortcut = link("shortcut", home)
+    process.env.AGENTPROTO_HOME = shortcut
+    // The temp folder may itself be behind a link: the followed one is spelled under its real parent.
+    expect(protectedPathSpellings().some(path => path.endsWith("/work/shortcut"))).toBe(true)
   })
 
   it("does not take what a link moved aside points to for protected", () => {

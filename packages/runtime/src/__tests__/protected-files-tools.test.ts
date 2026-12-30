@@ -5,7 +5,7 @@
  * new path argument on a tool, fails this file until it is in one of the lists.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { driverSpec } from "@agentproto/driver"
@@ -200,6 +200,22 @@ describe("each guarded tool refuses", () => {
     writeFileSync(agentprotoPath("ranked-jobs.json"), JSON.stringify([{ jobId: "../config" }]))
     await client.callTool({ name: "app_data_migrate", arguments: { appId: "@x/a" } }).catch(() => undefined)
     intact()
+  })
+
+  it("app_data_write over a link the way to them goes through", async () => {
+    const dataDir = join(root, "data")
+    mkdirSync(join(dataDir, "real", "access"), { recursive: true })
+    symlinkSync(join(dataDir, "real"), join(dataDir, "state"))
+    process.env.AGENTPROTO_HOME = join(dataDir, "state")
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@x/a", dir: join(root, "code"), dataDir, agents: [], workflows: [], unvalidatedAgentTools: [] })
+    const server = new McpServer({ name: "data", version: "0.0.0" })
+    registerAppDataTools(server, { appRegistry, callerScope: HOST_CALLER } as never)
+    const client = await connect(server)
+    const result = await client.callTool({ name: "app_data_write", arguments: { appId: "@x/a", path: "state", content: "x" } })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toMatch(REFUSAL)
+    expect(lstatSync(join(dataDir, "state")).isSymbolicLink()).toBe(true)
   })
 
   it("app_data_purge of a retired dir that holds them", async () => {
