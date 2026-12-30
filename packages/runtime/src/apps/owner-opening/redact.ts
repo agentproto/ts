@@ -13,7 +13,12 @@
 
 const REMOVED = "[removed]"
 const START = "eyJ2IjoxLCJ"
-const DOT = String.raw`(?:\.|%(?:25){0,2}2[Ee]|\\{1,4}u002[Ee])`
+/** How deep the dot may be encoded: `%25252E` as a percent escape, four backslashes as a JSON one. */
+const PERCENT_DEPTH = 2
+const SLASHES = 4
+const DOT = String.raw`(?:\.|%(?:25){0,${PERCENT_DEPTH}}2[Ee]|\\{1,${SLASHES}}u002[Ee])`
+/** The length of the longest spelling `DOT` takes. */
+const DOT_MAX = Math.max(`%${"25".repeat(PERCENT_DEPTH)}2E`.length, `${"\\".repeat(SLASHES)}u002E`.length)
 /** One hex character of a signature: never the first of a payload, which starts with one (`e`). */
 const HEX = `(?:(?!${START})[0-9a-fA-F])`
 const SIGNATURE = `${DOT}${HEX}{64}`
@@ -23,20 +28,34 @@ const PIECE = new RegExp(`[A-Za-z0-9_-]+(${SIGNATURE})?|(${SIGNATURE})`, "g")
 const BUTTON_PREFIX = new RegExp(`obv1${DOT}`, "g")
 const ANY = new RegExp(`${START}|obv1|${SIGNATURE}`)
 
-/** How many characters of the run belong to a JSON escape written just before it (`\n`, `\u001b`): they stay, or the text no longer parses. */
-function escaped(text: string, at: number): number {
-  // A match that starts with a backslash is the dot itself, taken whole: nothing of it belongs to an escape before it.
-  if (text[at - 1] !== "\\" || text[at] === "\\") return 0
-  return /^u[0-9a-fA-F]{4}/.test(text.slice(at, at + 5)) ? 5 : 1
+/**
+ * Where a removal matched at `at` begins in fact, so that what stands before it stays and still parses.
+ *
+ * A run of base64url characters after a backslash may start inside a JSON escape (`\n`, `\u001b`), at this level (an odd number of
+ * backslashes) or in a JSON text held by a string (an even number, which on its face could also be literal backslashes). Its letters stay
+ * only when they can be an escape: no removed value starts with one (`eyJ`, `obv1`).
+ *
+ * A dot written as a JSON escape takes its own backslashes only, the lowest power of two of the run of them.
+ */
+function removalStart(text: string, at: number): number {
+  if (text[at] === "\\") {
+    let before = at
+    while (text[before - 1] === "\\") before--
+    const letter = text.indexOf("u", at)
+    const slashes = letter - before
+    return letter - Math.min(slashes & -slashes, SLASHES)
+  }
+  if (text[at - 1] !== "\\") return at
+  return at + (/^(?:u[0-9a-fA-F]{4}|[nrtbf])/.exec(text.slice(at, at + 5))?.[0].length ?? 0)
 }
 
 /**
- * Where the `obv1.` of the run at `at` starts, when it has one: the dot ends right where the run begins, or just inside it (an encoded
- * dot ends in characters that are base64url too, `%2E`). The longest way to write `obv1.` is 4 characters and a dot of 10.
+ * Where the `obv1.` of the run at `at` starts, when it has one: the dot ends right where the run begins, or inside it (an encoded dot
+ * ends in characters that are base64url too, `%2E`).
  */
 function buttonStart(text: string, at: number): number | undefined {
-  const from = Math.max(0, at - 16)
-  for (const m of text.slice(from, at + 5).matchAll(BUTTON_PREFIX)) {
+  const from = Math.max(0, at - "obv1".length - DOT_MAX)
+  for (const m of text.slice(from, at + DOT_MAX).matchAll(BUTTON_PREFIX)) {
     const end = from + m.index + m[0].length
     if (end >= at && from + m.index < at) return from + m.index
   }
@@ -52,7 +71,7 @@ function redactText(text: string): string {
     const from = buttonStart(text, m.index)
     const button = from !== undefined
     if (!button && m[1] === undefined && m[2] === undefined && !m[0].includes(START)) continue
-    const start = Math.max(kept, from ?? m.index + escaped(text, m.index))
+    const start = Math.max(kept, from ?? removalStart(text, m.index))
     out += text.slice(kept, start) + REMOVED
     kept = m.index + m[0].length
     if (m[1] === undefined && m[2] === undefined) {
@@ -66,7 +85,10 @@ function redactText(text: string): string {
 
 const redactString = (value: string): string => JSON.parse(redactText(JSON.stringify(value))) as string
 
-/** The same removal, string by string: two keys of one object that lose their value must not become one. */
+/**
+ * The same removal, string by string, so that two keys of the answer's own objects that lose their value do not become one. A JSON text
+ * inside a string is one string here: two such keys written in it still do.
+ */
 function walk(value: unknown): unknown {
   if (typeof value === "string") return redactString(value)
   if (Array.isArray(value)) return value.map(walk)
@@ -90,5 +112,10 @@ function walk(value: unknown): unknown {
 export function redactOwnerResult<T>(result: T): T {
   const text = JSON.stringify(result)
   if (text === undefined || redactText(text) === text) return result
-  return walk(JSON.parse(text)) as T
+  try {
+    return walk(JSON.parse(text)) as T
+  } catch {
+    // Nested too deep to walk: the removal on the JSON text stands.
+    return JSON.parse(redactText(text)) as T
+  }
 }

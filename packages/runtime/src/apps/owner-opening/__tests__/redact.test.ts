@@ -95,15 +95,44 @@ describe("redaction of signed values", () => {
     }
   })
 
-  it("leaves a result that still parses, however many backslashes come before an escaped dot", () => {
+  it("takes the backslashes of an escaped dot only, and leaves a result that still parses", () => {
     const mac = "a1".repeat(32)
-    for (let count = 1; count <= 9; count++) {
-      const slashes = "\\".repeat(count)
-      const text = `x ${slashes}u002e${mac} y`
-      const out = redactOwnerResult({ text, [text]: 1 })
-      expect(out.text, `${count}`).toMatch(/^x \\*\[removed\] y$/)
-      expect(JSON.stringify(out)).not.toContain(mac)
+    // Literal backslashes before `u002e` in the string, then those that stay.
+    const stays: Array<[number, number]> = [[1, 0], [2, 0], [3, 2], [4, 2], [5, 4], [6, 4], [7, 6], [8, 6], [9, 8]]
+    for (const [count, left] of stays) {
+      const text = `x ${"\\".repeat(count)}u002e${mac} y`
+      expect(redactOwnerResult({ text }).text, `${count}`).toBe(`x ${"\\".repeat(left)}[removed] y`)
     }
+  })
+
+  it("keeps every literal backslash before a value, and never a letter of the value", () => {
+    for (const value of [link, button]) {
+      for (let count = 0; count <= 5; count++) {
+        const before = "\\".repeat(count)
+        expect(redactOwnerResult(`x ${before}${value} y`), `${count}`).toBe(`x ${before}[removed] y`)
+      }
+      expect(redactOwnerResult(`x \\\n${value}`)).toBe("x \\\n[removed]")
+    }
+  })
+
+  it("finds `obv1.` with the longest spelling of the dot, whole or cut", () => {
+    const [, payload, mac] = button.split(".")
+    for (const dot of ["%25252E", "%25252e", "\\\\u002e"]) {
+      expect(redactOwnerResult(`a=obv1${dot}${payload}${dot}${mac}&b`), dot).toBe("a=[removed]&b")
+      expect(redactOwnerResult(`a=obv1${dot}ey&b`), dot).toBe("a=[removed]&b")
+    }
+  })
+
+  it("still removes from an answer nested too deep to walk", () => {
+    let deep: unknown = link
+    for (let level = 0; level < 4000; level++) deep = [deep]
+    const out = JSON.stringify(redactOwnerResult(deep))
+    expect(out).toContain("[removed]")
+    expect(out).not.toContain(PREFIX)
+  })
+
+  it("numbers the second of two removed keys", () => {
+    expect(redactOwnerResult({ [link]: 1, [session]: 2 })).toEqual({ "[removed]": 1, "[removed] 1": 2 })
   })
 
   it("keeps both values of two keys that lose their name, and overwrites none", () => {
