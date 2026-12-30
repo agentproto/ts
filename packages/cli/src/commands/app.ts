@@ -69,7 +69,15 @@ import { plain } from "../util/plain-text.js"
 import { findDaemonProcessForPort } from "../util/daemon-process.js"
 import type { LicenseRequest } from "./app-license.js"
 import { openInBrowser } from "../lib/open-browser.js"
-import { checkDaemonWriteHome } from "../daemon-target.js"
+import {
+  InvalidDaemonTargetError,
+  checkDaemonIdentity,
+  daemonTargetOptionFromValue,
+  fetchDaemonHealthInfo,
+  withDaemonTargetOption,
+  type DaemonHealthInfo,
+  type DaemonTargetOption,
+} from "../daemon-target.js"
 
 const USAGE = `agentproto app — package, unpack, install, serve, build, or dev an agentproto app
 
@@ -100,6 +108,9 @@ Usage:
   agentproto app dev <appDir> [--port <n>] [--allow-origin <origin>] [--json] [-- <viteArgs...>]
   agentproto app init <template> [dir]
   agentproto app validate [dir] [--json]
+
+Every daemon-using app verb accepts --daemon <url|port> (overrides
+AGENTPROTO_DAEMON_URL / AGENTPROTO_DAEMON_PORT / config daemon.port).
   agentproto app data init-root <path>
   agentproto app data relocate <appId> [--to <path>] [--rollback] [--discard-new]
   agentproto app data purge <path> [--yes]
@@ -295,78 +306,108 @@ dev:
 
 // ── public entries ───────────────────────────────────────────────────────
 
+/** Pull `--daemon <url|port>` / `--daemon=<url|port>` out of args before any verb parser sees it. */
+function extractDaemonOption(args: readonly string[]): { args: string[]; option?: DaemonTargetOption } | { error: string } {
+  const rest: string[] = []
+  let raw: string | undefined
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string
+    if (arg === "--daemon") {
+      const next = args[i + 1]
+      if (next === undefined) return { error: "--daemon needs a URL or port" }
+      raw = next
+      i++
+      continue
+    }
+    if (arg.startsWith("--daemon=")) {
+      raw = arg.slice("--daemon=".length)
+      continue
+    }
+    rest.push(arg)
+  }
+  if (raw === undefined) return { args: rest }
+  try {
+    return { args: rest, option: daemonTargetOptionFromValue(raw) }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 /** Dispatcher for `agentproto app` — first non-flag token is the subverb. */
 export async function runApp(args: readonly string[]): Promise<number> {
-  const subVerb = args.find((a) => !a.startsWith("-"))
-  if (subVerb === "pack") {
-    return runAppPack(args.filter((a) => a !== subVerb))
+  const extracted = extractDaemonOption(args)
+  if ("error" in extracted) {
+    process.stderr.write(`agentproto app: ${extracted.error}\n`)
+    return 2
   }
-  if (subVerb === "unpack") {
-    return runAppUnpack(args.filter((a) => a !== subVerb))
-  }
-
-  if (subVerb === "serve") {
-    return runAppServe(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "install") {
-    return runAppInstall(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "resync") {
-    return runAppResync(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "catalog") {
-    return runAppCatalog(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "uninstall") {
-    return runAppUninstall(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "setup") {
-    return runAppSetupCommand(args.filter((a) => a !== subVerb), callDaemonAppToolRaw)
-  }
-  if (subVerb === "secret") {
-    // Loaded on demand: it pulls in the whole runtime, which no other verb needs at startup.
-    const { runAppSecret } = await import("./app-secret.js")
-    // By position: a secret may itself be named like the verb.
-    return runAppSecret(args.filter((_, i) => i !== args.indexOf(subVerb)))
-  }
-  if (subVerb === "license") {
-    // Loaded on demand, like `secret`.
-    const { runAppLicense } = await import("./app-license.js")
-    return runAppLicense(args.filter((_, i) => i !== args.indexOf(subVerb)))
-  }
-  if (subVerb === "update") {
-    return runAppUpdate(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "store") {
-    return runAppStore(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "tunnel") {
-    return runAppTunnel(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "list") {
-    return runAppList()
-  }
-  if (subVerb === "build") {
-    return runAppBuild(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "dev") {
-    return runAppDev(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "init") {
-    return runAppInit(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "validate") {
-    return runAppValidate(args.filter((a) => a !== subVerb))
-  }
-  if (subVerb === "data") {
-    return runAppData(args.filter((a) => a !== subVerb))
-  }
-
-  process.stderr.write(
-    `agentproto app: unknown sub-command${subVerb ? ` '${subVerb}'` : ""}.\n` +
-      `${USAGE}\n`,
-  )
-  return 2
+  const cleanArgs = extracted.args
+  const subVerb = cleanArgs.find((a) => !a.startsWith("-"))
+  return withDaemonTargetOption(extracted.option, async () => {
+    if (subVerb === "pack") {
+      return runAppPack(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "unpack") {
+      return runAppUnpack(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "serve") {
+      return runAppServe(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "install") {
+      return runAppInstall(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "resync") {
+      return runAppResync(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "catalog") {
+      return runAppCatalog(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "uninstall") {
+      return runAppUninstall(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "setup") {
+      return runAppSetupCommand(cleanArgs.filter((a) => a !== subVerb), callDaemonAppToolRaw)
+    }
+    if (subVerb === "secret") {
+      const { runAppSecret } = await import("./app-secret.js")
+      return runAppSecret(cleanArgs.filter((_, i) => i !== cleanArgs.indexOf(subVerb)))
+    }
+    if (subVerb === "license") {
+      const { runAppLicense } = await import("./app-license.js")
+      return runAppLicense(cleanArgs.filter((_, i) => i !== cleanArgs.indexOf(subVerb)))
+    }
+    if (subVerb === "update") {
+      return runAppUpdate(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "store") {
+      return runAppStore(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "tunnel") {
+      return runAppTunnel(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "list") {
+      return runAppList()
+    }
+    if (subVerb === "build") {
+      return runAppBuild(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "dev") {
+      return runAppDev(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "init") {
+      return runAppInit(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "validate") {
+      return runAppValidate(cleanArgs.filter((a) => a !== subVerb))
+    }
+    if (subVerb === "data") {
+      return runAppData(cleanArgs.filter((a) => a !== subVerb))
+    }
+    process.stderr.write(
+      `agentproto app: unknown sub-command${subVerb ? ` '${subVerb}'` : ""}.\n` +
+        `${USAGE}\n`,
+    )
+    return 2
+  })
 }
 
 /** Where an installed app's page is served: the origin of the daemon's MCP address, then `/apps/<id>/ui/`. Exported for tests. */
@@ -589,6 +630,12 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
   // Daemon down → run the same `performInstall` in-process against the same
   // apps.json. Both write the full record; only a failed CONNECT falls back.
   const daemonMcpUrl = await resolveDaemonMcpUrl()
+  const probeGuard = await guardAppDaemon("install", daemonMcpUrl)
+  process.stderr.write(probeGuard.targetLine)
+  if (!probeGuard.ok) {
+    process.stderr.write(probeGuard.message ?? "")
+    return 1
+  }
   const daemonUp = await createDaemonMcpClientGetter(daemonMcpUrl, "agentproto-app")().then(
     async (probe) => {
       await closeQuietly(probe)
@@ -768,30 +815,109 @@ export async function runAppDataPurge(args: readonly string[]): Promise<number> 
   })
 }
 
+/** The target line shown before a daemon-using app verb acts. */
+function appDaemonTargetLine(verb: string, mcpUrl: string, health: DaemonHealthInfo | undefined): string {
+  let origin = mcpUrl
+  let port: number | string = ""
+  try {
+    const u = new URL(mcpUrl)
+    origin = u.origin
+    port = u.port || (u.protocol === "https:" ? 443 : 80)
+  } catch {
+    // keep the URL as given
+  }
+  const details = [
+    `${origin} (port ${port})`,
+    ...(health?.home !== undefined ? [`home ${health.home}`] : []),
+    ...(health?.workspace !== undefined && health.workspace !== "" ? [`workspace ${health.workspace}`] : []),
+    ...(health?.instanceId !== undefined ? [`instance ${health.instanceId}`] : []),
+  ]
+  return `agentproto app ${verb}: targeting daemon ${details.join("  ")}\n`
+}
+
+interface AppDaemonGuardResult {
+  ok: boolean
+  message?: string
+  targetLine: string
+  health?: DaemonHealthInfo
+}
+
+/** Resolve the app daemon target, fetch its `/health` identity, refuse a foreign home before any MCP call, and build the display line. */
+async function guardAppDaemon(
+  verb: string,
+  mcpUrl: string,
+  opts: { action?: "use" | "write" } = {},
+): Promise<AppDaemonGuardResult> {
+  const health = await fetchDaemonHealthInfo(mcpUrl)
+  const targetLine = appDaemonTargetLine(verb, mcpUrl, health)
+  const verdict = await checkDaemonIdentity(mcpUrl, { health, action: opts.action ?? "write" }, `app ${verb}`)
+  if (!verdict.ok) return { ok: false, message: verdict.message, targetLine, ...(health ? { health } : {}) }
+  return { ok: true, targetLine, ...(health ? { health } : {}) }
+}
+
 /** `agentproto app list` — print every registered app id→dir mapping,
  *  with its data dir. */
 export async function runAppList(): Promise<number> {
-  // Seed the data plan from the config so a legacy record's displayed
-  // data dir honours `apps.dataRoot` exactly as the daemon resolves it;
-  // an unreadable config falls back to the env var / default root.
   const { loadConfig } = await import("@agentproto/runtime/config")
   const { setAppDataPlan } = await import("@agentproto/runtime/app-data-plan")
   await loadConfig()
     .then(config => setAppDataPlan(config.apps))
     .catch(() => setAppDataPlan(undefined))
-  const apps = listInstalledApps()
-  if (apps.length === 0) {
-    process.stdout.write("No apps installed. Browse: agentproto app store  (or: agentproto app catalog)\n")
-    return 0
+
+  const mcpUrl = await resolveDaemonMcpUrl()
+  const guard = await guardAppDaemon("list", mcpUrl, { action: "use" })
+  process.stderr.write(guard.targetLine)
+  if (!guard.ok) {
+    process.stderr.write(guard.message ?? "")
+    return 1
   }
 
-  // Best-effort update check: `app_updates` answers which installed apps
-  // have a newer catalog entry. A daemon that is down must not break the
-  // local list, so failures fall through to listing without update info.
+  // The daemon owns the registry for daemon verbs; query its app_list so list
+  // and mutations agree. Fall back to the local apps.json only when no daemon
+  // answer is available (offline / older daemon without the tool).
+  type ListedApp = NonNullable<ReturnType<typeof listInstalledApps>>[number]
+  let daemonApps: ListedApp[] | undefined
   const updatesByApp = new Map<string, AppUpdateRow>()
   try {
-    const client = await createDaemonMcpClientGetter(await resolveDaemonMcpUrl(), "agentproto-app")()
+    const client = await createDaemonMcpClientGetter(mcpUrl, "agentproto-app")()
     try {
+      const listRes = (await client.callTool({ name: "app_list", arguments: {} })) as {
+        isError?: boolean
+        content?: { type: string; text?: string }[]
+      }
+      if (listRes?.isError !== true) {
+        const text = listRes?.content?.find((c) => c.type === "text")?.text
+        if (text) {
+          const parsed = JSON.parse(text) as unknown
+          const rows = Array.isArray(parsed)
+            ? parsed
+            : parsed !== null && typeof parsed === "object" && Array.isArray((parsed as { items?: unknown }).items)
+              ? (parsed as { items: unknown[] }).items
+              : undefined
+          if (rows !== undefined) {
+            daemonApps = rows
+              .filter((r): r is Record<string, unknown> => r !== null && typeof r === "object" && typeof (r as { appId?: unknown }).appId === "string")
+              .map((r) => {
+                const src = r.source as { kind?: string; url?: string; catalogId?: { url?: string } } | undefined
+                return {
+                  appId: r.appId as string,
+                  dir: typeof r.dir === "string" ? r.dir : "",
+                  dataDir: typeof r.dataDir === "string" ? r.dataDir : "",
+                  ...(typeof r.version === "string" ? { version: r.version } : {}),
+                  ...(src !== undefined
+                    ? {
+                        source: {
+                          ...(src.kind !== undefined ? { kind: src.kind } : {}),
+                          ...(src.url !== undefined ? { url: src.url } : {}),
+                          ...(src.catalogId?.url !== undefined ? { catalogUrl: src.catalogId.url } : {}),
+                        },
+                      }
+                    : {}),
+                } as ListedApp
+              })
+          }
+        }
+      }
       const res = (await client.callTool({ name: "app_updates", arguments: {} })) as {
         isError?: boolean
         content?: { type: string; text?: string }[]
@@ -807,7 +933,13 @@ export async function runAppList(): Promise<number> {
       await closeQuietly(client)
     }
   } catch {
-    // daemon unreachable — list the records we have
+    // daemon unreachable — fall back to the local records below
+  }
+
+  const apps = daemonApps ?? listInstalledApps()
+  if (apps.length === 0) {
+    process.stdout.write("No apps installed. Browse: agentproto app store  (or: agentproto app catalog)\n")
+    return 0
   }
   for (const app of apps) {
     const update = updatesByApp.get(app.appId)
@@ -853,9 +985,10 @@ async function callDaemonAppTool(
   let text: string | undefined
   let isError = false
   const mcpUrl = await resolveDaemonMcpUrl()
-  const homeCheck = await checkDaemonWriteHome(mcpUrl, {}, `app ${verb}`)
-  if (!homeCheck.ok) {
-    process.stderr.write(homeCheck.message)
+  const guard = await guardAppDaemon(verb, mcpUrl)
+  process.stderr.write(guard.targetLine)
+  if (!guard.ok) {
+    process.stderr.write(guard.message ?? "")
     return 1
   }
   try {
@@ -1050,12 +1183,12 @@ async function callDaemonAppToolRaw(
   let content: { type: string; text?: string }[] = []
   let isError = false
   const mcpUrl = await resolveDaemonMcpUrl()
-  if (MUTATING_APP_TOOLS.has(tool)) {
-    const homeCheck = await checkDaemonWriteHome(mcpUrl, {}, `app ${verb}`)
-    if (!homeCheck.ok) {
-      if (printErrors) process.stderr.write(homeCheck.message)
-      return { code: 1, texts: printErrors ? [] : [homeCheck.message] }
-    }
+  const guard = await guardAppDaemon(verb, mcpUrl, { action: MUTATING_APP_TOOLS.has(tool) ? "write" : "use" })
+  process.stderr.write(guard.targetLine)
+  if (!guard.ok) {
+    const message = guard.message ?? ""
+    if (printErrors) process.stderr.write(message)
+    return { code: 1, texts: printErrors ? [] : [message] }
   }
   try {
     const client = await createDaemonMcpClientGetter(mcpUrl, "agentproto-app")()
@@ -1521,7 +1654,14 @@ export async function runAppStore(args: readonly string[]): Promise<number> {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  const storeUrl = `${(await resolveDaemonMcpUrl()).replace(/\/mcp$/, "")}/store`
+  const mcpUrl = await resolveDaemonMcpUrl()
+  const guard = await guardAppDaemon("store", mcpUrl, { action: "use" })
+  process.stderr.write(guard.targetLine)
+  if (!guard.ok) {
+    process.stderr.write(guard.message ?? "")
+    return 1
+  }
+  const storeUrl = `${mcpUrl.replace(/\/mcp$/, "")}/store`
   if (values.print === true) {
     process.stdout.write(storeUrl + "\n")
     return 0

@@ -75,6 +75,7 @@ workflows: []
 `
 
 beforeEach(async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline") }))
   home = await mkdtemp(join(tmpdir(), "app-install-catalog-home-"))
   process.env.HOME = home
   cwd = await mkdtemp(join(tmpdir(), "app-install-catalog-cwd-"))
@@ -86,6 +87,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.unstubAllGlobals()
   process.env.HOME = originalHome
   process.chdir(originalCwd)
   await rm(home, { recursive: true, force: true })
@@ -125,7 +127,7 @@ describe("app install @scope/name catalog resolution", () => {
     })
     const { code, out, err } = await of(async () => appModule!.runAppInstall(["@scope/name"]))
     expect(code).toBe(0)
-    expect(err).toBe("")
+    expect(err).toMatch(/^(?:agentproto app install: targeting daemon .*\n)*$/)
     expect(h.calls.map(c => c.name)).toEqual(["app_catalog", "app_install_plan", "app_install"])
     expect(h.calls[2]!.arguments).toEqual({
       url: "https://releases.example/name-1.2.0.agentapp",
@@ -149,7 +151,7 @@ describe("app install @scope/name catalog resolution", () => {
     })
     const { code, out, err } = await of(async () => appModule!.runAppInstall(["@scope/name", "--json"]))
     expect(code).toBe(0)
-    expect(err).toBe("")
+    expect(err).toMatch(/^(?:agentproto app install: targeting daemon .*\n)*$/)
     expect(out).toBe(JSON.stringify({ appId: "@scope/name", version: "1.2.0", dir: "/state/apps/name", dataDir: "/data/name" }) + "\n")
   })
 
@@ -422,7 +424,7 @@ describe("app install @scope/name catalog resolution", () => {
     catalogResponse(ENTRY)
     const { code, err } = await of(() => appModule!.runAppInstall(["@scope/name"]))
     expect(code).toBe(0)
-    expect(err).toBe("")
+    expect(err).toMatch(/^(?:agentproto app install: targeting daemon .*\n)*$/)
     expect(h.calls.map(c => c.name)).toEqual(["app_catalog", "app_install_plan", "app_install"])
   })
 
