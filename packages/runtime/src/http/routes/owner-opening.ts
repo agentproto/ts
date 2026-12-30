@@ -118,6 +118,12 @@ function json(res: ServerResponse, status: number, body: unknown, extra: Record<
   return true
 }
 
+/** `link-auth`'s side of "one proof, one use", on the same record as the door. Nothing without an app registry: there is no door. */
+export function linkProofUseFor(host: OwnerOpeningHost): OwnerOpening["useLinkProof"] | undefined {
+  const svc = ownerOpeningFor(host)
+  return svc && ((initData, botId, appId) => svc.useLinkProof(initData, botId, appId))
+}
+
 /** A tool call carrying a session key that is live for the app the path names. Synchronous. */
 export function ownerKeyLiveFor(host: OwnerOpeningHost, req: IncomingMessage, path: string): boolean {
   const key = req.headers[OWNER_KEY_HEADER]

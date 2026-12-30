@@ -9,7 +9,7 @@ import { holdCrossAppApproval } from "../../apps/cross-app/approval.js"
 import { handleModuleRoleCall } from "./module-role-call.js"
 import type { WorkflowRunner } from "../../orchestration/workflow-runner.js"
 import { errorResult } from "../../apps/install/tool-result.js"
-import { authorizeAppLink } from "../../apps/link-auth.js"
+import { authorizeAppLink, type AuthorizeAppLinkInput } from "../../apps/link-auth.js"
 import type { TelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
@@ -233,6 +233,7 @@ export async function handleAppLinkAuth(
   appId: string,
   telegramCreds: TelegramBotCredsStore | undefined,
   keyPath?: string,
+  useProof?: AuthorizeAppLinkInput["useProof"],
 ): Promise<void> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -253,6 +254,7 @@ export async function handleAppLinkAuth(
     initData: body.initData,
     telegramCreds,
     ...(keyPath ? { keyPath } : {}),
+    ...(useProof ? { useProof } : {}),
     ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
     ...(typeof req.headers["user-agent"] === "string" ? { userAgent: req.headers["user-agent"] } : {}),
   })

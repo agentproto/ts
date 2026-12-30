@@ -14,6 +14,8 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto"
 
+import { readProofParams } from "./telegram-init-data-ed25519.js"
+
 export interface TelegramInitDataUser {
   id: number
   [key: string]: unknown
@@ -33,7 +35,9 @@ export function validateTelegramInitData(
   if (!botToken) return { ok: false, error: "missing bot token" }
   if (!initData) return { ok: false, error: "missing initData" }
 
-  const params = new URLSearchParams(initData)
+  // A line break or a parameter named twice could give one signed text two readings: refused, as in the Ed25519 check.
+  const params = readProofParams(initData)
+  if (typeof params === "string") return { ok: false, error: params === "malformed" ? "malformed initData" : "duplicate parameter" }
   const hash = params.get("hash")
   if (!hash) return { ok: false, error: "missing hash" }
   params.delete("hash")

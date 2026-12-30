@@ -22,6 +22,12 @@ On `app_data_*` and `app_state_*` the app id of the route is forced. A value nam
 
 Every closed call answers `403 {"error":"host_only"}`, with no detail that could name another app. The reason is written to the audit line.
 
+## One proof, one use
+
+A Telegram proof serves one of these: the entry page without a button value, the entry page with one, the launcher, or `link-auth`. Any other use of the same proof is refused, in either order. The same use for the same app may come again (a page may run `link-auth` again with the proof it has), except the launcher's. The two names of a renamed app count as one at `link-auth`.
+
+`link-auth` records a use only while the owner opening is on; off, it is unchanged. It answers 403 for a proof already put to another use, and 503 when the use cannot be recorded. On or off, it refuses a proof with a line break inside a parameter or a parameter named twice, as the entry page does.
+
 ## The host's own button
 
 The session link and imported tools need a key opened from the host's own button. Reads do not: a button without a value keeps opening the app.

@@ -11,11 +11,11 @@
  * token or an operator bearer, and the one route that reads it is `POST /apps/:appId/tool-call`.
  */
 
-import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import { canonicalAppId, isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import type { KeyObject } from "node:crypto"
 
 import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
-import { verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
+import { proofIdentity, verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
 import { BUTTON_MAX_TTL_SECONDS, checkButtonValue, mintButtonValue } from "./button-value.js"
 import { DurableProofBindings } from "./proof-bindings.js"
 import { readOwnerOpeningFromConfig, type ImportedOpenGrant, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
@@ -65,6 +65,9 @@ export function defaultOwnerAuditLogger(entry: OwnerAuditEntry): void {
 export interface OwnerOpeningRegistry {
   getApp(appId: string): { access?: { remote?: boolean } } | undefined
 }
+
+/** What `link-auth` is told: go on, the proof already served another use, or the use cannot be recorded. */
+export type LinkProofUse = "ok" | "used" | "unavailable"
 
 export interface OwnerOpeningDeps {
   registry: OwnerOpeningRegistry
@@ -125,6 +128,8 @@ export interface OwnerOpening {
   launch(grant: string, appId: string, launcher: LauncherSetting, ip: string | undefined): Promise<Extract<ExchangeResult, { ok: true }> | LauncherError>
   /** `button` is what the host's button carried: absent, the code and its key are not marked; present and not valid, refused. */
   exchange(initData: string, appId: string, ip: string | undefined, button?: unknown): Promise<ExchangeResult>
+  /** `link-auth` about to use a proof it has checked: it is bound to that use while the opening is on; off, nothing is read or written. */
+  useLinkProof(initData: string, botId: string, appId: string): Promise<LinkProofUse>
   /** Makes a button value for a listed account and bot and an open app. The caller must already have proved it is the operator. */
   mintButton(input: Record<string, unknown>, ip: string | undefined): Promise<MintButtonResult>
   /** Was this key opened from the host's own button, under the current epoch? Unknown reads as no. Required for everything that is more than a read. */
@@ -279,7 +284,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       const check = checkButtonValue(button, { app: verdict.appId, account: proof.userId, bot: proof.botId, epoch: marked }, nowMs, deps.buttonKeyPath)
       if (!check.ok) return refuse("button_invalid", `button_${check.reason}`, proof.userId)
     }
-    const bound = bindings.bind(proof.proofHash, verdict.appId, proof.expiresAtMs, nowMs)
+    const bound = bindings.bind(proof.proofHash, verdict.appId, proof.expiresAtMs, nowMs, marked === undefined ? "app" : "button")
     if (bound === "other_app") return refuse("proof_bound", "proof_bound_to_other_app", proof.userId)
     if (bound !== "bound") return refuse("busy", bound === "full" ? "binding_table_full" : "binding_store_unavailable", proof.userId)
     const code = newSecret(CODE_PREFIX)
@@ -347,6 +352,16 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   return {
     auditLauncherIngressRefusal(route, reason) {
       if (launcherIngressAudit[reason].charge(now())) sink({ ok: false, route, reason })
+    },
+    async useLinkProof(initData, botId, appId) {
+      const setting = await readSetting()
+      if (setting.state === "off") return "ok"
+      if (setting.state !== "on") return "unavailable"
+      const proof = proofIdentity(initData, botId)
+      if (proof === undefined) return "unavailable"
+      // One name for a renamed app, under whichever id the link was made.
+      const bound = bindings.bind(proof.proofHash, canonicalAppId(appId), proof.expiresAtMs, now(), "link")
+      return bound === "bound" ? "ok" : bound === "other_app" ? "used" : "unavailable"
     },
     async launcherSetting() {
       const setting = await readSetting()
