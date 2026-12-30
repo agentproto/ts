@@ -4,6 +4,9 @@
  * Every view is rebuilt and swapped in whole; the pages are small.
  */
 
+import type { Lang } from "../lib/lang"
+import { statusText } from "../lib/status-text"
+
 export type Child = Node | string | null | undefined | false
 
 interface Props {
@@ -96,14 +99,9 @@ export function command(text: string): HTMLElement {
 }
 
 /** Where to get a QR: shown whenever there is nothing (usable) to open. */
-export function howToPair(): HTMLElement[] {
-  return [
-    p("On the computer running the agentproto daemon:"),
-    command("agentproto pair offer --qr"),
-    p(
-      "Scan the QR code with this phone's camera. The pairing link opens this daemon's own page, and you confirm its fingerprint against the one printed in the terminal.",
-    ),
-  ]
+export function howToPair(lang: Lang = "en"): HTMLElement[] {
+  const text = statusText(lang).howToPair
+  return [p(text.lead), command("agentproto pair offer --qr"), p(text.scan)]
 }
 
 export function errorText(message: string): HTMLElement {
