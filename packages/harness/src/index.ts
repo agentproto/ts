@@ -287,6 +287,8 @@ export type {
   SetEffortResult,
   SessionConfigOption,
   SessionMode,
+  AgentCliProgram,
+  AgentCliUserProgram,
 } from "./types.js"
 export { GUARDED_SESSION_ENV } from "./codex-shell-path.js"
 export { NATIVE_TOOLS_UNENFORCEABLE, NativeToolsUnenforceableError, nativeToolsOffProblem } from "./native-tools-off.js"
