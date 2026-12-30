@@ -9,10 +9,12 @@
  * The check runs on a worker thread because the main one may be the first thing
  * to hang. It reads one byte through descriptors opened at boot: only a dead
  * file fails that read, so a busy machine or a blocked event loop cannot trip
- * it, and neither can an upgrade that replaces the file on disk.
+ * it, and neither can an upgrade that replaces the file on disk. A network mount
+ * whose server hangs without an error is out of scope: the read just waits.
  */
 
-import { existsSync } from "node:fs"
+import { existsSync, lstatSync, statSync } from "node:fs"
+import { dirname } from "node:path"
 import { Worker } from "node:worker_threads"
 
 /** `EX_TEMPFAIL`. Non-zero, so launchd and systemd start the daemon again. */
@@ -75,31 +77,59 @@ export interface DiskLossWatchOptions {
   graceMs?: number
 }
 
-export function startDiskLossWatch(opts: DiskLossWatchOptions): { stop: () => Promise<void> } {
-  const worker = new Worker(WORKER_SOURCE, {
-    eval: true,
-    workerData: {
-      files: [...new Set(opts.files)],
-      intervalMs: opts.intervalMs ?? CHECK_INTERVAL_MS,
-      graceMs: opts.graceMs ?? SHUTDOWN_GRACE_MS,
-    },
-    resourceLimits: { maxOldGenerationSizeMb: 16, maxYoungGenerationSizeMb: 4 },
-  })
-  worker.on("message", opts.onLost)
-  worker.on("error", (error: Error) => {
-    process.stderr.write(`[disk-watch] stopped watching: ${error.message}\n`)
-  })
-  worker.unref()
-  return { stop: async () => void (await worker.terminate()) }
+export function startDiskLossWatch(opts: DiskLossWatchOptions): void {
+  const gaveUp = (error: unknown): void => {
+    process.stderr.write(`[disk-watch] not watching: ${error instanceof Error ? error.message : String(error)}\n`)
+  }
+  try {
+    const worker = new Worker(WORKER_SOURCE, {
+      eval: true,
+      workerData: {
+        files: [...new Set(opts.files)],
+        intervalMs: opts.intervalMs ?? CHECK_INTERVAL_MS,
+        graceMs: opts.graceMs ?? SHUTDOWN_GRACE_MS,
+      },
+      resourceLimits: { maxOldGenerationSizeMb: 16, maxYoungGenerationSizeMb: 4 },
+    })
+    worker.on("message", opts.onLost)
+    worker.on("error", gaveUp)
+    worker.unref()
+  } catch (error) {
+    // The watch is a safety net: a daemon without it is better than no daemon.
+    gaveUp(error)
+  }
 }
 
-/** The mount point `path` lives under when that volume is not mounted. */
-export function missingVolume(
-  path: string,
-  exists: (path: string) => boolean = existsSync,
-): string | undefined {
+/** What the volume check asks of the file system. */
+export interface VolumeProbe {
+  exists: (path: string) => boolean
+  /** Is a volume mounted at this mount point? */
+  mounted: (mount: string) => boolean
+}
+
+const realProbe: VolumeProbe = {
+  exists: existsSync,
+  mounted: mount => {
+    try {
+      // The mount point may well exist while nothing is mounted there, so its
+      // presence proves nothing. A mounted volume is another device than its
+      // parent directory. macOS lists the boot volume as a symlink to "/".
+      return lstatSync(mount).isSymbolicLink() || statSync(mount).dev !== statSync(dirname(mount)).dev
+    } catch {
+      return false
+    }
+  },
+}
+
+/**
+ * The mount point `path` is waiting for: `path` is not there, and neither is the
+ * volume that should hold it. A path that exists is never waited for, since a
+ * plain directory under `/mnt` is a legitimate workspace.
+ */
+export function missingVolume(path: string, probe: VolumeProbe = realProbe): string | undefined {
   const mount = /^(?:\/Volumes\/[^/]+|\/mnt\/[^/]+|(?:\/run)?\/media\/[^/]+\/[^/]+)(?=\/|$)/.exec(path)?.[0]
-  return mount !== undefined && !exists(mount) ? mount : undefined
+  if (mount === undefined || probe.exists(path) || probe.mounted(mount)) return undefined
+  return mount
 }
 
 const FIRST_WAIT_MS = 2_000
@@ -113,7 +143,7 @@ const LONGEST_WAIT_MS = 60_000
 export async function waitForVolume(
   path: string,
   deps: {
-    exists?: (path: string) => boolean
+    probe?: VolumeProbe
     sleep?: (ms: number) => Promise<void>
     log?: (line: string) => void
   } = {},
@@ -121,13 +151,13 @@ export async function waitForVolume(
   const sleep = deps.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)))
   const log = deps.log ?? (line => void process.stderr.write(`${line}\n`))
   let wait = FIRST_WAIT_MS
-  let volume = missingVolume(path, deps.exists)
+  let volume = missingVolume(path, deps.probe)
   if (volume === undefined) return
   while (volume !== undefined) {
     log(`[disk-watch] volume ${volume} is not mounted, next check in ${wait / 1000}s`)
     await sleep(wait)
     wait = Math.min(wait * 2, LONGEST_WAIT_MS)
-    volume = missingVolume(path, deps.exists)
+    volume = missingVolume(path, deps.probe)
   }
   log(`[disk-watch] volume is back, starting`)
 }

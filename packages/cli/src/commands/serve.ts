@@ -356,7 +356,8 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // `<workspace>/.agentproto/*`; launchd's default cwd is `/`).
   const configuredWorkspace = values.workspace ?? cfgDaemon.workspace
   const workspace = resolvePath(configuredWorkspace ?? process.cwd())
-  await waitForVolume(workspace)
+  // Someone at a terminal gets the error below at once; a supervised daemon waits.
+  if (!process.stdin.isTTY) await waitForVolume(workspace)
   try {
     const stat = await fs.stat(workspace)
     if (!stat.isDirectory()) {

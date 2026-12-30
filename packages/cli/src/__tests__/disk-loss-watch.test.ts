@@ -50,9 +50,10 @@ ${body}`,
 }
 
 // Closing the watched descriptor from the main thread makes the worker's read
-// fail for good, as a dropped volume does.
-const LOSE = `setTimeout(() => { for (const fd of fs.readdirSync("/dev/fd").map(Number)) {
-  try { if (fs.fstatSync(fd).ino === fs.statSync(FILE).ino) fs.closeSync(fd) } catch {} } }, 300)`
+// fail for good, as a dropped volume does. Repeated until the worker holds one.
+const LOSE = `const lose = setInterval(() => { for (const fd of fs.readdirSync("/dev/fd").map(Number)) {
+  try { if (fs.fstatSync(fd).ino === fs.statSync(FILE).ino) { fs.closeSync(fd); clearInterval(lose); lost() } } catch {} } }, 50)
+let lost = () => {}`
 
 describe("startDiskLossWatch", () => {
   it("runs the orderly shutdown once a watched file is dead", async () => {
@@ -75,7 +76,7 @@ describe("startDiskLossWatch", () => {
   it("kills the process when its main thread is stuck", async () => {
     const file = join(tempDir(), "entry.mjs")
     writeFileSync(file, "x")
-    const run = watcher(file, `const FILE = ${JSON.stringify(file)}\n${LOSE}\nsetTimeout(() => { for (;;); }, 320)`)
+    const run = watcher(file, `const FILE = ${JSON.stringify(file)}\n${LOSE}\nlost = () => { for (;;); }`)
     expect(await run.ended).toEqual({ code: null, signal: "SIGKILL" })
     expect(run.output()).toContain("killing the process")
   })
@@ -125,19 +126,29 @@ describe("startDiskLossWatch", () => {
 })
 
 describe("waitForVolume", () => {
+  const nothing = { exists: () => false, mounted: () => false }
+
   it("only cares about volumes that are not mounted", () => {
-    const none = (): boolean => false
-    expect(missingVolume("/Volumes/Disk/work", none)).toBe("/Volumes/Disk")
-    expect(missingVolume("/run/media/me/disk/work", none)).toBe("/run/media/me/disk")
-    expect(missingVolume("/home/me/work", none)).toBeUndefined()
-    expect(missingVolume("/Volumes/Disk/work", path => path === "/Volumes/Disk")).toBeUndefined()
+    expect(missingVolume("/Volumes/Disk/work", nothing)).toBe("/Volumes/Disk")
+    expect(missingVolume("/run/media/me/disk/work", nothing)).toBe("/run/media/me/disk")
+    expect(missingVolume("/home/me/work", nothing)).toBeUndefined()
+    expect(missingVolume("/Volumes/Disk/work", { ...nothing, mounted: () => true })).toBeUndefined()
+  })
+
+  it("waits when the mount point is there but nothing is mounted on it", () => {
+    const probe = { ...nothing, exists: (path: string) => path === "/mnt/disk" }
+    expect(missingVolume("/mnt/disk/work", probe)).toBe("/mnt/disk")
+  })
+
+  it("does not wait for a plain directory under a mount root", () => {
+    expect(missingVolume("/mnt/disk/work", { ...nothing, exists: () => true })).toBeUndefined()
   })
 
   it("waits longer each time, up to a minute, then lets the boot go on", async () => {
     const waits: number[] = []
     const lines: string[] = []
     await waitForVolume("/Volumes/Disk/work", {
-      exists: () => waits.length >= 7,
+      probe: { exists: () => false, mounted: () => waits.length >= 7 },
       sleep: async ms => void waits.push(ms),
       log: line => void lines.push(line),
     })
