@@ -1,3 +1,5 @@
+import type { SandboxEgressCredentials } from "./egress-credentials.js"
+
 /**
  * AIP-36 sandbox-backed `AgentSessionHost`.
  *
@@ -563,6 +565,7 @@ export interface SandboxUsageWindow {
  * vendor SDK dependencies — see `@agentproto/sandbox-e2b`.
  */
 export interface SandboxProvider {
+  readonly egressCredentials?: SandboxEgressCredentials
   boot(spec: SandboxSpec, opts: SandboxBootOpts): Promise<BootedSandbox>
   /** Supports `config.retain` at boot and removes paused expiry on an
    *  existing box. Returns a warning if provider-side protection is partial. */
