@@ -22,6 +22,7 @@ import type { WorkflowRun, WorkflowRunner } from "../orchestration/workflow-runn
 import { MAX_READ_ARTIFACT_BYTES } from "../orchestration/workflow-runner.js"
 import { appOfCaller } from "../apps/session-refusals/refusal.js"
 import { hideIsolatedRuns } from "../apps/isolated/reach.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 /** COMPACT `workflow_list` row — the run summary; per-stage detail stays behind `full: true`. */
 export const compactWorkflowRun = (r: WorkflowRun) => ({
@@ -307,6 +308,7 @@ export function registerWorkflowTools(server: McpServer, opts: RegisterWorkflowT
     async input => {
       try {
         const { concurrencyGroup, concurrencyLimit, ...startInput } = input
+        refuseSecretRead(startInput.path)
         const run = await workflowRunner.startFromFile({
           ...startInput,
           ...appOfCaller(callerSessionId),

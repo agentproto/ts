@@ -58,6 +58,16 @@ export interface CreateMcpServerOptions {
    * `self_inspect` included, not only those added afterwards.
    */
   wrap?: (server: McpServer) => McpServer
+  /**
+   * Asked before a spec verb writes (`create_X`, `update_X`) or removes
+   * (`delete_X`) a file, with the path it is about to change. Throws to refuse.
+   */
+  assertWritable?: (path: string, how: { removes: boolean }) => void
+  /**
+   * Asked before a spec verb reads (`load_X`, `list_X`, `resolve_X` with a
+   * `file` block) at a path its caller gave. Throws to refuse.
+   */
+  assertReadable?: (path: string, how?: { subtree: boolean }) => void
 }
 
 export interface CreateMcpServerResult {
@@ -97,7 +107,7 @@ export async function createMcpServer(
     isAbsolute(p) || !opts.workspace ? p : join(opts.workspace, p)
 
   for (const spec of allSpecs) {
-    registerVerbs(server, spec, anchor)
+    registerVerbs(server, spec, anchor, opts.assertWritable, opts.assertReadable)
   }
 
   // self_inspect: contextual tool injected when a workspace is provided so
@@ -183,6 +193,8 @@ function registerVerbs(
   server: McpServer,
   spec: AnySpec,
   anchor: (p: string) => string,
+  assertWritable: CreateMcpServerOptions["assertWritable"],
+  assertReadable: CreateMcpServerOptions["assertReadable"],
 ): void {
   const verbs = createVerbs(spec)
   // Tool name uses snake_case to match MCP convention; spec.name may
@@ -215,6 +227,11 @@ function registerVerbs(
     },
     async ({ params, dir, body, dryRun }) => {
       try {
+        if (assertWritable && !dryRun) {
+          // Rendered without writing, to ask about the very file it would write.
+          const planned = await verbs.create(params, { dir: anchor(dir), body, dryRun: true })
+          assertWritable(planned.path, { removes: false })
+        }
         const result = await verbs.create(params, {
           dir: anchor(dir),
           body,
@@ -243,6 +260,7 @@ function registerVerbs(
       path: z.string().describe("Absolute or workspace-relative path to the .md file."),
     },
     async ({ path }) => {
+      assertReadable?.(anchor(path))
       const result = await verbs.load(anchor(path))
       return contentText({ path: result.path, handle: result.handle })
     },
@@ -263,6 +281,7 @@ function registerVerbs(
         .describe("Subdir names to skip (default: node_modules, .git, dist)."),
     },
     async ({ dir, skipDirs }) => {
+      assertReadable?.(anchor(dir), { subtree: true })
       const handles = await verbs.list(anchor(dir), { skipDirs })
       return contentText({ count: handles.length, handles })
     },
@@ -283,6 +302,7 @@ function registerVerbs(
       body: z.string().optional().describe("New body markdown (default: keep existing)."),
     },
     async ({ path, patch, body }) => {
+      assertWritable?.(anchor(path), { removes: false })
       const result = await verbs.update(
         anchor(path),
         (existing: Record<string, unknown>) => ({ ...existing, ...patch }),
@@ -315,6 +335,7 @@ function registerVerbs(
         .describe("Base dir for `file:` references."),
     },
     async ({ block, baseDir }) => {
+      if ("file" in block) assertReadable?.(resolve(baseDir ? anchor(baseDir) : process.cwd(), block.file))
       const handle = await verbs.resolve(block, {
         baseDir: baseDir ? anchor(baseDir) : undefined,
       })
@@ -331,6 +352,7 @@ function registerVerbs(
     },
     async ({ path }) => {
       const target = anchor(path)
+      assertWritable?.(target, { removes: true })
       await verbs.delete(target)
       return contentText({ deleted: target })
     },

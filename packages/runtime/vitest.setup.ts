@@ -2,7 +2,7 @@ import { afterEach, beforeEach } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { setDataLocationTempRoots } from "./src/apps/data-location.js"
+import { setDataLocationTempRoots } from "./src/apps/data-temp-roots.js"
 import { initDataRoot } from "./src/apps/data-markers.js"
 
 // Package-wide hermetic gate: every `~/.agentproto/*` store in this package

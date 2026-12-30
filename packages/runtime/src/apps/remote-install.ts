@@ -22,6 +22,7 @@ import { safeId, unpackApp } from "@agentproto/app"
 import { isSameApp } from "@agentproto/apps"
 import type { AppCatalogPackageSource } from "./catalog.js"
 import type { AppSource, InstalledAppLicense } from "./registry.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 export const DOWNLOAD_TIMEOUT_MS = 30_000
 export const DOWNLOAD_MAX_BYTES = 200 * 1024 * 1024
@@ -242,6 +243,7 @@ const plainRequest: DownloadRequest = (url, signal) => fetch(url, { signal, redi
 export async function downloadTo(url: string, destFile: string, request: DownloadRequest = plainRequest): Promise<void> {
   if (url.startsWith("file:")) {
     const src = fileURLToPath(url)
+    refuseSecretRead(src)
     if ((await stat(src)).size > DOWNLOAD_MAX_BYTES) {
       throw new Error(`${url} exceeds the ${DOWNLOAD_MAX_BYTES / 1024 / 1024} MB cap.`)
     }
@@ -333,6 +335,7 @@ export async function stageAgentApp(input: {
     let url: string
     if (input.file !== undefined) {
       bundle = resolve(input.file)
+      refuseSecretRead(bundle)
       url = pathToFileURL(bundle).href
     } else if (input.url !== undefined) {
       url = input.url

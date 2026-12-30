@@ -353,9 +353,11 @@ describe("AIP-53 owner opening: the session link", () => {
       const win: any = { history, crypto: globalThis.crypto, TelegramWebviewProxy: { postEvent: () => {} } }
       win.parent = win
       const el = (): any => ({ attrs: {}, children: [], style: {}, setAttribute() {}, appendChild(c: any) { return c }, attachShadow() { return el() } })
+      const notices: string[] = []
+      const noted = (): any => ({ ...el(), setAttribute(name: string) { if (name === "data-agentproto-notice") notices.push(name) } })
       vm.runInNewContext(bridge!, {
         window: win, location: loc, history, navigator: { language: "en-US" },
-        document: { documentElement: el(), body: el(), createElement: el, addEventListener: () => {} },
+        document: { documentElement: el(), body: el(), createElement: noted, addEventListener: () => {} },
         addEventListener: () => {}, setTimeout, clearTimeout, AbortController, Date, URL, URLSearchParams, Promise, JSON, Error, encodeURIComponent, decodeURIComponent,
         fetch: (url: string, init: any = {}) => { const abs = new URL(String(url), `${base}/apps/${SC}/ui`).href; seen.push({ url: abs, init }); return fetch(abs, { ...init, headers: { ...FORWARDED, origin: base, ...(init.headers ?? {}) } }) },
       })
@@ -367,6 +369,10 @@ describe("AIP-53 owner opening: the session link", () => {
       expect(JSON.stringify(out)).not.toMatch(/aok_/)
       expect((await linkCall(base, out.token, "agent_prompt", { sessionId: "sess_agent", prompt: "hi" })).status).toBe(200)
       await expect(conn.openSession("sess_term")).rejects.toMatchObject({ code: "session_not_found" })
+      // Why a session does not open is the page's to say: the bridge adds no notice of its own.
+      setting.value = on({ telegramIds: ["7"] })
+      await expect(conn.openSession("sess_agent")).rejects.toMatchObject({ code: "owner_access_withdrawn" })
+      expect(notices).toEqual([])
       const call = seen.find(s => s.url.endsWith("/open/telegram/session-link"))!
       expect(call.url).toBe(`${base}/apps/${SC}/open/telegram/session-link`)
       expect(JSON.parse(call.init.body)).toEqual({ sessionId: "sess_agent" })

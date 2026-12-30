@@ -76,3 +76,21 @@ describe("apps.ownerOpening.importedOpen", () => {
     expect(read({ "@acme/viewer": { alias: "a", tools: ["*"] } }, false)).toMatchObject({ state: "invalid" })
   })
 })
+
+describe("apps.ownerOpening.buttonEpoch", () => {
+  const read = (buttonEpoch: unknown) => readOwnerOpeningSetting({ ownerOpening: { enabled: true, telegramIds: ["1"], telegramBotIds: ["2"], buttonEpoch } })
+
+  it("takes a whole number of 0 or more, 0 being the default", () => {
+    for (const epoch of [undefined, 0]) {
+      expect(read(epoch)).toMatchObject({ state: "on" })
+      expect(read(epoch)).not.toHaveProperty("buttonEpoch")
+    }
+    expect(read(3)).toMatchObject({ state: "on", buttonEpoch: 3 })
+  })
+
+  it("closes the opening on anything else", () => {
+    for (const bad of [-1, 1.5, "1", true, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 2, {}]) {
+      expect(read(bad), String(bad)).toMatchObject({ state: "invalid" })
+    }
+  })
+})

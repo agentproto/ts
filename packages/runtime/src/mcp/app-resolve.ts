@@ -23,7 +23,7 @@ import { homedir } from "node:os"
 import { dirname, resolve as resolvePath } from "node:path"
 import type { AcpMcpServer } from "@agentproto/acp"
 import { readCodexMcpServers } from "../config/codex-config.js"
-import type { McpConnectionConfig } from "./client-pool.js"
+import { markOwnMount, type McpConnectionConfig } from "./client-pool.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
 import { parseMcpServerEntry, type DiscoveredMcp } from "./discovery.js"
 import { connectionOf, resolveImportConnection } from "./import-resolve.js"
@@ -66,12 +66,9 @@ export async function resolveMcpServer(
   // 1. The session's own mcpServers.
   const own = session.mcpServers?.find(s => s.name === alias)
   if (own) {
-    return {
-      alias,
-      source: "session",
-      origin: `session:${sessionId}`,
-      config: await fromAcpMcpServer(own, opts),
-    }
+    const config = await fromAcpMcpServer(own, opts)
+    markOwnMount(config)
+    return { alias, source: "session", origin: `session:${sessionId}`, config }
   }
 
   const claudeJsonPath = resolvePath(home, ".claude.json")

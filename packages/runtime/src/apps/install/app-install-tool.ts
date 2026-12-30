@@ -20,6 +20,7 @@ import { isCopyableAppId, licenseAddAdvice } from "../entitled/copyable-command.
 import { EntitlementRefusedError, readEntitlementFile, type InstallLicensing } from "../entitled/licensing.js"
 import { errorResult, textResult, insteadOfPayload } from "./tool-result.js"
 import type { ImportedToolLookup } from "./ui-tool-check.js"
+import { refuseSecretRead } from "../../access/protected-files.js"
 
 /** What the install tool reads from the registration closure of `registerAppTools`. */
 export interface AppInstallToolContext {
@@ -144,6 +145,7 @@ export function registerAppInstallTool(
     const announced = announcedPackage(await ctx.licensing.entries(input.catalogUrl), input)
     if (announced === undefined) throw new Error("the catalog does not list this package")
     if (!isCopyableAppId(announced.appId)) throw new Error("the catalog lists this package under an id that is not of the form @scope/name")
+    refuseSecretRead(licenseFile)
     const accepted = await ctx.licensing.accept({ token: await readEntitlementFile(licenseFile), appId: announced.appId, catalogUrl: input.catalogUrl })
     if (accepted.ok) return
     const { refusal, confirm } = accepted

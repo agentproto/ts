@@ -10,7 +10,7 @@ import type { AccessRegistry, Binding } from "../format.js"
 import { keepsAnOwner } from "../guards.js"
 import { MAX_JOURNAL_BYTES, accessJournalPath, appendAccessJournal, readAccessJournal } from "../journal.js"
 import { accessRegistryCopyPath, accessRegistryPath, MAX_REGISTRY_BYTES, readAccessRegistry } from "../read.js"
-import { AccessWriteError, accessDrift, inspectAccessRepair, planAccessChange, withAccessLock, type RegistryChange } from "../write.js"
+import { AccessWriteError, accessDrift, inspectAccessDrift, inspectAccessRepair, planAccessChange, withAccessLock, type RegistryChange } from "../write.js"
 import { binding, identity, person } from "./fixtures.js"
 
 const OLD_APP = Object.keys(RENAMED_APPS)[0]!
@@ -43,7 +43,8 @@ afterEach(() => {
 const create = (change: RegistryChange = first) => withAccessLock(a => a.create(change, ACT), { replaceDirectory: true })
 const write = (change: RegistryChange) => withAccessLock(a => a.write(change, ACT))
 /** A write that goes on from a file the journal does not vouch for (edited by hand, or an act cut short). */
-const over = (change: RegistryChange) => withAccessLock(a => a.write(change, ACT, { acceptDrift: true }))
+const over = (change: RegistryChange) =>
+  withAccessLock(async a => a.write(change, ACT, { acceptDrift: inspectAccessDrift(await registry())?.seen }))
 const restore = () => withAccessLock(a => a.repair({ restore: true }, ACT), { replaceDirectory: true })
 const renew = () => withAccessLock(a => a.repair({ change: first }, ACT), { replaceDirectory: true })
 
@@ -307,11 +308,11 @@ const WRITE_MODULE = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)),
 
 /** Adds `count` bindings of its own, one write each; `count` 0 writes until killed. */
 const WRITER = `${HOOK}
-const { withAccessLock } = await import(${JSON.stringify(WRITE_MODULE)})
+const { inspectAccessDrift, withAccessLock } = await import(${JSON.stringify(WRITE_MODULE)})
 const [name, count] = process.argv.slice(1)
 for (let i = 0; count === "0" || i < Number(count); i++) {
   const added = { id: name + "-" + i, who: "user://bob", role: "role://owner", on: "host/folders/a", given_by: "system", given_at: "2026-01-02T03:04:05Z", origin: "manual" }
-  await withAccessLock(a => a.write(c => ({ ...c, bindings: [...c.bindings, added] }), { act: "test", via: "machine" }, { acceptDrift: true }), { waitMs: 60000 })
+  await withAccessLock(async a => a.write(c => ({ ...c, bindings: [...c.bindings, added] }), { act: "test", via: "machine" }, { acceptDrift: inspectAccessDrift((await a.read()).registry)?.seen }), { waitMs: 60000 })
   console.log("wrote")
 }
 `
@@ -671,4 +672,69 @@ describe("a repair killed at each step", () => {
     }
     expect(at).toBeGreaterThan(6)
   }, 240_000)
+})
+
+describe("an accepted drift", () => {
+  const drifted = async (): Promise<NonNullable<ReturnType<typeof inspectAccessDrift>>> => {
+    await create()
+    byHand(r => ({ ...r, persons: r.persons.map(p => ({ ...p, name: `${p.name}!` })) }))
+    return inspectAccessDrift(await registry())!
+  }
+  const writeOn = (seen: ReturnType<typeof inspectAccessDrift>) => withAccessLock(a => a.write(add(deny("d", { who: "user://bob" })), ACT, { acceptDrift: seen?.seen }))
+
+  it("is the one that was shown: a journal line added since refuses it", async () => {
+    const seen = await drifted()
+    appendAccessJournal({ at: NOW.toISOString(), act: "other", ids: [], from: 1, to: 2, via: "machine" })
+    await expect(writeOn(seen)).rejects.toMatchObject({ code: "changed" })
+  })
+
+  it("is the one that was shown: a file changed since refuses it", async () => {
+    const seen = await drifted()
+    byHand(r => ({ ...r, persons: r.persons.map(p => ({ ...p, name: `${p.name}?` })) }))
+    await expect(writeOn(seen)).rejects.toMatchObject({ code: "changed" })
+    await writeOn(inspectAccessDrift(await registry()))
+  })
+
+  it("counts a torn last line of the journal", async () => {
+    await create()
+    writeFileSync(accessJournalPath(), "{", { flag: "a" })
+    expect(accessDrift(await registry())).toMatch(/cut short/)
+    await expect(write(add(deny("d", { who: "user://bob" })))).rejects.toMatchObject({ code: "drift" })
+  })
+})
+
+describe("what repair looks at", () => {
+  const brokenAt = async (text: string): Promise<number> => {
+    writeFileSync(accessRegistryPath(), text)
+    return (await inspectAccessRepair()).nextRevision
+  }
+
+  it("takes no revision from a file that is too large, absurd, or behind a link", async () => {
+    await create()
+    expect(await brokenAt('{"revision":41,"x":1}')).toBe(42)
+    expect(await brokenAt(`{"revision":41,"x":"${"a".repeat(MAX_REGISTRY_BYTES)}"}`)).toBe(2)
+    expect(await brokenAt('{"revision":10000000000000}')).toBe(2)
+    unlinkSync(accessRegistryPath())
+    writeFileSync(join(home, "elsewhere"), '{"revision":41}')
+    symlinkSync(join(home, "elsewhere"), accessRegistryPath())
+    expect((await inspectAccessRepair()).nextRevision).toBe(2)
+    unlinkSync(accessRegistryPath())
+    mkdirSync(accessRegistryPath())
+    expect((await inspectAccessRepair()).nextRevision).toBe(2)
+  })
+
+  it("goes above the copy's revision when the journal is gone", async () => {
+    await create()
+    writeFileSync(accessRegistryCopyPath(), '{"revision":17}')
+    unlinkSync(accessJournalPath())
+    expect(await brokenAt("{")).toBe(18)
+  })
+
+  it("is not repaired when the journal changed since it was shown", async () => {
+    await create()
+    writeFileSync(accessRegistryPath(), "{")
+    const { shown } = await inspectAccessRepair()
+    appendAccessJournal({ at: NOW.toISOString(), act: "other", ids: [], from: 1, to: 2, via: "machine" })
+    await expect(withAccessLock(a => a.repair({ change: first }, ACT, shown), { replaceDirectory: true })).rejects.toMatchObject({ code: "changed" })
+  })
 })

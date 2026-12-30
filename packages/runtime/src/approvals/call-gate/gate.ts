@@ -18,7 +18,7 @@ import { resolvePolicy } from "../rules/resolve.js"
 import { letsThrough } from "../rules/types.js"
 import type { AgentIdentity, ExceptionSpec, PolicyCall, PolicyResolution, ResponderStep, RuleReport, RulesInput, Verdict } from "../rules/types.js"
 import { ApprovalError, type ResponderStepRecord } from "../types.js"
-import type { ApprovalHostFacts } from "../classification.js"
+import type { ApprovalControl, ApprovalHostFacts, ApprovalSource } from "../classification.js"
 import { buildRefusal, codeOfResolution } from "./refusal.js"
 import { holdForApproval, type HoldEngine } from "./hold.js"
 import type { NoticeInput } from "../notices.js"
@@ -37,7 +37,7 @@ export interface CallGateDeps {
   attestedOperatorOf: (sessionId: string) => string | undefined
   /** The no that still binds this content for this requester, if any (a call under `allow` is held to it too). */
   findRefusal?: (query: RefusalQuery) => { id: string } | undefined
-  findApprovalForCall: (query: ApprovalForCallQuery) => { record: { id: string; policyRuleId?: string; policyRuleIds?: string[] }; class: RequestClass } | undefined
+  findApprovalForCall: (query: ApprovalForCallQuery) => { record: { id: string; policyRuleId?: string; policyRuleIds?: string[]; control?: ApprovalControl; source?: ApprovalSource }; class: RequestClass } | undefined
   /** Uses an approval once, for the session that holds it. Throws when the content differs or it was used. */
   consume?: (id: string, sessionId: string | undefined, payload: unknown) => void
   /** The engine a daemon tool opens its request on and waits on. */
@@ -153,7 +153,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
   }
 
   const policyCallOf = (call: GateCall | AssessCall): PolicyCall => {
-    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, incomparable: _c, ...rest } = call
+    const { site: _s, sessionId: _i, unidentified: _u, payload: _p, hookDeny: _h, hardenOnly: _o, alwaysAsk: _a, policyVerdict: _v, operationId: _op, peek: _k, look: _l, shown: _w, incomparable: _c, acceptApproval: _aa, noException: _ne, pageOnly: _po, ...rest } = call
     return rest
   }
 
@@ -212,8 +212,11 @@ export function createCallGate(deps: CallGateDeps): CallGate {
     const base = { operationId, reports, ...(resolution !== undefined ? { source: resolution.source } : {}) }
     const subjects = normalizeSubjects(call.target, (call.subjects ?? []).map(s => s.target))
     const demandeur: Demandeur = demandeurOfRequester(call.sessionId !== undefined ? { sessionId: call.sessionId } : call.unidentified !== undefined ? { sessionId: call.unidentified } : { operator: true }, deps.attestedOperatorOf)
-    const found = (): ReturnType<CallGateDeps["findApprovalForCall"]> =>
-      deps.findApprovalForCall({ demandeur, target: call.target, payloadHash: sha256Hex(canonicalPayloadFor(call.payload)), subjects })
+    const found = (): ReturnType<CallGateDeps["findApprovalForCall"]> => {
+      const hit = deps.findApprovalForCall({ demandeur, target: call.target, payloadHash: sha256Hex(canonicalPayloadFor(call.payload)), subjects })
+      if (hit === undefined || call.acceptApproval === undefined) return hit
+      return call.acceptApproval({ class: hit.class, control: hit.record.control, source: hit.record.source }) ? hit : undefined
+    }
 
     // A refusal: a final one no rule changes, a rule's `deny`, or the `deny` of hooks.json (the stricter wins; a rule's own exception first).
     let denial: { code: ReturnType<typeof codeOfResolution> | "hook_denied"; rule?: string; ruleIds: string[]; final: boolean; exception: ExceptionSpec } | undefined
@@ -238,7 +241,7 @@ export function createCallGate(deps: CallGateDeps): CallGate {
       }
       // Only a caller the daemon can recognise can be found again by its next call: no one else is offered an exception.
       const recognisable = call.sessionId !== undefined && demandeur.sessionId !== undefined
-      const exception = recognisable ? denial.exception : "none"
+      const exception = recognisable && call.noException !== true ? denial.exception : "none"
       const refusalId = !denial.final && exception !== "none" && call.peek !== true
         ? remember({ sessionId: call.sessionId, target: call.target, payload: call.payload, subjects, rule: denial.rule, ruleIds: denial.ruleIds, exception, operationId })
         : undefined

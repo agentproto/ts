@@ -39,6 +39,7 @@ import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { openAnswering } from "./helpers/open-answering.js"
+import { driverAsks, idOf, noteParked } from "./helpers/driver-request-ids.js"
 
 const OPTIONS = [
   { optionId: "opt-once", name: "Allow once", kind: "allow_once" },
@@ -91,6 +92,7 @@ function holdSession(
       release?.()
     },
   }
+  driverAsks(session, requestId)
   return { session, responded }
 }
 
@@ -114,6 +116,7 @@ async function spawnAndPark(
     if (registry.listPendingPermissions({ sessionId: desc.id }).length > 0) break
     await new Promise(r => setTimeout(r, 5))
   }
+  noteParked(registry, desc.id, fake.session)
   return desc.id
 }
 
@@ -154,7 +157,7 @@ describe("pending-permissions inbox — registry", () => {
     const pending = registry.listPendingPermissions()
     expect(pending).toHaveLength(1)
     expect(pending[0]).toMatchObject({
-      id: "perm-1",
+      id: idOf("perm-1"),
       sessionId: id,
       toolName: "Write",
       text: 'Allow "Write"?',
@@ -168,7 +171,7 @@ describe("pending-permissions inbox — registry", () => {
     expect(registry.get(id)?.awaitingPermission).toBe(true)
     // Bus announced the request.
     const req = events.find(e => e.type === "session:permission-request")
-    expect(req).toMatchObject({ sessionId: id, permissionId: "perm-1", toolName: "Write" })
+    expect(req).toMatchObject({ sessionId: id, permissionId: idOf("perm-1"), toolName: "Write" })
 
     registry.shutdown()
   })
@@ -181,7 +184,7 @@ describe("pending-permissions inbox — registry", () => {
     const pending = registry.listPendingPermissions()
     expect(pending).toHaveLength(1)
     expect(pending[0]).toMatchObject({
-      id: "perm-raw",
+      id: idOf("perm-raw"),
       sessionId: id,
       rawInput: { command: "rm -rf /tmp/x" },
     })
@@ -197,7 +200,7 @@ describe("pending-permissions inbox — registry", () => {
 
     const pending = registry.listPendingPermissions()
     expect(pending).toHaveLength(1)
-    expect(pending[0]).toMatchObject({ id: "perm-meta", sessionId: id, _meta: meta })
+    expect(pending[0]).toMatchObject({ id: idOf("perm-meta"), sessionId: id, _meta: meta })
 
     registry.shutdown()
   })
@@ -217,11 +220,11 @@ describe("pending-permissions inbox — registry", () => {
     const fake = holdSession("acp-typed", "perm-typed", undefined, "submit_plan", undefined, typed)
     const id = await spawnAndPark(registry, fake)
 
-    expect(registry.listPendingPermissions()[0]).toMatchObject({ id: "perm-typed", ...typed })
-    await registry.respondPermission("perm-typed", { decision: "approve" })
+    expect(registry.listPendingPermissions()[0]).toMatchObject({ id: idOf("perm-typed"), ...typed })
+    await registry.respondPermission(idOf("perm-typed"), { decision: "approve" })
     await new Promise(r => setTimeout(r, 20))
     const prompt = readTranscript(transcriptDir, id).find(r => r.kind === "agent-prompt")
-    expect(prompt).toMatchObject({ toolCallId: "perm-typed", ...typed })
+    expect(prompt).toMatchObject({ toolCallId: idOf("perm-typed"), ...typed })
 
     registry.shutdown()
   })
@@ -230,7 +233,7 @@ describe("pending-permissions inbox — registry", () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir })
     const fake = holdSession("acp-fb", "perm-fb")
     await spawnAndPark(registry, fake)
-    const r = await registry.respondPermission("perm-fb", {
+    const r = await registry.respondPermission(idOf("perm-fb"), {
       decision: "deny",
       feedback: "reject, but do X instead",
     })
@@ -247,7 +250,7 @@ describe("pending-permissions inbox — registry", () => {
     // approve (default scope) → allow_once
     const a = holdSession("acp-a", "perm-a")
     const idA = await spawnAndPark(registry, a)
-    const rA = await registry.respondPermission("perm-a", { decision: "approve" })
+    const rA = await registry.respondPermission(idOf("perm-a"), { decision: "approve" })
     expect(rA.ok).toBe(true)
     expect(a.responded).toEqual([{ requestId: "perm-a", resolution: { optionId: "opt-once" } }])
     expect(registry.listPendingPermissions()).toHaveLength(0)
@@ -256,13 +259,13 @@ describe("pending-permissions inbox — registry", () => {
     // approve scope:always → allow_always
     const b = holdSession("acp-b", "perm-b")
     await spawnAndPark(registry, b)
-    await registry.respondPermission("perm-b", { decision: "approve", scope: "always" })
+    await registry.respondPermission(idOf("perm-b"), { decision: "approve", scope: "always" })
     expect(b.responded).toEqual([{ requestId: "perm-b", resolution: { optionId: "opt-always" } }])
 
     // deny → reject_once
     const c = holdSession("acp-c", "perm-c")
     await spawnAndPark(registry, c)
-    await registry.respondPermission("perm-c", { decision: "deny" })
+    await registry.respondPermission(idOf("perm-c"), { decision: "deny" })
     expect(c.responded).toEqual([{ requestId: "perm-c", resolution: { optionId: "opt-reject" } }])
 
     registry.shutdown()
@@ -275,7 +278,7 @@ describe("pending-permissions inbox — registry", () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir, sessionEvents: bus })
     const fake = holdSession("acp-x", "perm-x")
     await spawnAndPark(registry, fake)
-    const r = await registry.respondPermission("perm-x", { decision: "deny", optionId: "opt-always" })
+    const r = await registry.respondPermission(idOf("perm-x"), { decision: "deny", optionId: "opt-always" })
     expect(r.ok).toBe(true)
     expect(fake.responded).toEqual([{ requestId: "perm-x", resolution: { optionId: "opt-always" } }])
     // What is recorded is what was sent: an option that allows is an approval, whatever word came with it.
@@ -291,11 +294,11 @@ describe("pending-permissions inbox — registry", () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir, sessionEvents: bus })
     const fake = holdSession("acp-r", "perm-r")
     const id = await spawnAndPark(registry, fake)
-    await registry.respondPermission("perm-r", { decision: "approve" })
+    await registry.respondPermission(idOf("perm-r"), { decision: "approve" })
     const resolved = events.find(e => e.type === "session:permission-resolved")
     expect(resolved).toMatchObject({
       sessionId: id,
-      permissionId: "perm-r",
+      permissionId: idOf("perm-r"),
       decision: "approve",
       optionId: "opt-once",
     })
@@ -306,7 +309,7 @@ describe("pending-permissions inbox — registry", () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir })
     const fake = holdSession("acp-transcript", "perm-t")
     const id = await spawnAndPark(registry, fake)
-    await registry.respondPermission("perm-t", { decision: "approve" })
+    await registry.respondPermission(idOf("perm-t"), { decision: "approve" })
 
     // The write stream flushes asynchronously — poll rather than assume
     // it's already durable the instant respondPermission resolves.
@@ -318,8 +321,8 @@ describe("pending-permissions inbox — registry", () => {
     }
     const ask = records.find(r => r.kind === "agent-prompt")
     const resolved = records.find(r => r.kind === "permission-resolved")
-    expect(ask).toMatchObject({ toolCallId: "perm-t" })
-    expect(resolved).toMatchObject({ toolCallId: "perm-t", decision: "approve", optionId: "opt-once" })
+    expect(ask).toMatchObject({ toolCallId: idOf("perm-t") })
+    expect(resolved).toMatchObject({ toolCallId: idOf("perm-t"), decision: "approve", optionId: "opt-once" })
 
     registry.shutdown()
   })
@@ -331,8 +334,8 @@ describe("pending-permissions inbox — registry", () => {
 
     const fake = holdSession("acp-d", "perm-d")
     await spawnAndPark(registry, fake)
-    await registry.respondPermission("perm-d", { decision: "approve" })
-    const r2 = await registry.respondPermission("perm-d", { decision: "approve" })
+    await registry.respondPermission(idOf("perm-d"), { decision: "approve" })
+    const r2 = await registry.respondPermission(idOf("perm-d"), { decision: "approve" })
     expect(r2).toMatchObject({ ok: false, error: "not_found" })
     registry.shutdown()
   })
@@ -351,7 +354,7 @@ describe("pending-permissions inbox — registry", () => {
     expect(registry.listPendingPermissions()).toHaveLength(0)
     expect(fake.responded).toEqual([{ requestId: "perm-k", resolution: { cancelled: true } }])
     const resolved = events.find(
-      e => e.type === "session:permission-resolved" && e.permissionId === "perm-k",
+      e => e.type === "session:permission-resolved" && e.permissionId === idOf("perm-k"),
     )
     expect(resolved).toMatchObject({ decision: "cancelled" })
 
@@ -362,7 +365,7 @@ describe("pending-permissions inbox — registry", () => {
       await new Promise(r => setTimeout(r, 5))
     }
     expect(records.find(r => r.kind === "permission-resolved")).toMatchObject({
-      toolCallId: "perm-k",
+      toolCallId: idOf("perm-k"),
       decision: "cancelled",
     })
 
@@ -456,7 +459,7 @@ describe('pending-permissions inbox — action:"gate" auto-resolve', () => {
     expect(registry.listPendingPermissions()).toHaveLength(0)
     expect(registry.get(id)?.awaitingPermission).toBeUndefined()
     const resolved = events.find(e => e.type === "session:permission-resolved")
-    expect(resolved).toMatchObject({ permissionId: "perm-gate-ok", decision: "approve" })
+    expect(resolved).toMatchObject({ permissionId: expect.stringMatching(/^perm_/), decision: "approve" })
 
     registry.shutdown()
   })
@@ -476,7 +479,7 @@ describe('pending-permissions inbox — action:"gate" auto-resolve', () => {
     ])
     expect(registry.listPendingPermissions()).toHaveLength(0)
     const resolved = events.find(e => e.type === "session:permission-resolved")
-    expect(resolved).toMatchObject({ permissionId: "perm-gate-fail", decision: "deny" })
+    expect(resolved).toMatchObject({ permissionId: expect.stringMatching(/^perm_/), decision: "deny" })
 
     registry.shutdown()
   })
@@ -542,7 +545,7 @@ describe("pending-permissions inbox — MCP tools", () => {
     const listed = parse(await client.callTool({ name: "permissions_list", arguments: {} }))
     expect(listed.permissions).toHaveLength(1)
     expect(listed.permissions[0]).toMatchObject({
-      id: "perm-mcp",
+      id: idOf("perm-mcp"),
       sessionId: id,
       adapter: "claude-code",
       toolName: "Write",
@@ -552,10 +555,10 @@ describe("pending-permissions inbox — MCP tools", () => {
     const responded = parse(
       await client.callTool({
         name: "permissions_respond",
-        arguments: { id: "perm-mcp", decision: "approve" },
+        arguments: { id: idOf("perm-mcp"), decision: "approve" },
       }),
     )
-    expect(responded).toMatchObject({ ok: true, id: "perm-mcp", decision: "approve", optionId: "opt-once" })
+    expect(responded).toMatchObject({ ok: true, id: idOf("perm-mcp"), decision: "approve", optionId: "opt-once" })
     expect(fake.responded).toEqual([{ requestId: "perm-mcp", resolution: { optionId: "opt-once" } }])
     expect(registry.listPendingPermissions()).toHaveLength(0)
 
@@ -581,10 +584,10 @@ describe("pending-permissions inbox — MCP tools", () => {
     await client.connect(ct)
 
     const listed = parse(await client.callTool({ name: "permissions_list", arguments: {} }))
-    expect(listed.permissions[0]).toMatchObject({ id: "perm-mcp-q", request: "question" })
+    expect(listed.permissions[0]).toMatchObject({ id: idOf("perm-mcp-q"), request: "question" })
     const full = parse(await client.callTool({ name: "permissions_list", arguments: { full: true } }))
     const rows = (full.permissions ?? full.items) as Array<Record<string, unknown>>
-    expect(rows[0]).toMatchObject({ id: "perm-mcp-q", request: "question", question })
+    expect(rows[0]).toMatchObject({ id: idOf("perm-mcp-q"), request: "question", question })
 
     registry.shutdown()
   })
@@ -746,16 +749,16 @@ describe("pending-permissions inbox — REST routes", () => {
       expect(listRes.status).toBe(200)
       const list = (await listRes.json()) as { permissions: Array<Record<string, unknown>> }
       expect(list.permissions).toHaveLength(1)
-      expect(list.permissions[0]).toMatchObject({ id: "perm-http", sessionId: id, adapter: "claude-code" })
+      expect(list.permissions[0]).toMatchObject({ id: idOf("perm-http"), sessionId: id, adapter: "claude-code" })
 
-      const postRes = await fetch(`${base}/permissions/perm-http`, {
+      const postRes = await fetch(`${base}/permissions/${idOf("perm-http")}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ decision: "approve", scope: "always" }),
       })
       expect(postRes.status).toBe(200)
       const body = (await postRes.json()) as Record<string, unknown>
-      expect(body).toMatchObject({ ok: true, id: "perm-http", decision: "approve", optionId: "opt-always" })
+      expect(body).toMatchObject({ ok: true, id: idOf("perm-http"), decision: "approve", optionId: "opt-always" })
       expect(fake.responded).toEqual([{ requestId: "perm-http", resolution: { optionId: "opt-always" } }])
     })
     registry.shutdown()
@@ -770,8 +773,8 @@ describe("pending-permissions inbox — REST routes", () => {
     await withServer(registry, async base => {
       const list = (await (await fetch(`${base}/permissions`)).json()) as { permissions: Array<Record<string, unknown>> }
       const byId = (id: string) => list.permissions.find(p => p.id === id)!
-      expect(byId("perm-named")).toMatchObject({ toolName: "Write new.txt", resolvedToolName: "Write" })
-      expect("resolvedToolName" in byId("perm-bare")).toBe(false)
+      expect(byId(idOf("perm-named"))).toMatchObject({ toolName: "Write new.txt", resolvedToolName: "Write" })
+      expect("resolvedToolName" in byId(idOf("perm-bare"))).toBe(false)
     })
     registry.shutdown()
   })
@@ -814,9 +817,9 @@ describe("pending-permissions inbox — REST routes", () => {
     await withServer(registry, async base => {
       const listRes = await fetch(`${base}/permissions`)
       const list = (await listRes.json()) as { permissions: Array<Record<string, unknown>> }
-      expect(list.permissions[0]).toMatchObject({ id: "perm-http-meta", _meta: meta })
+      expect(list.permissions[0]).toMatchObject({ id: idOf("perm-http-meta"), _meta: meta })
 
-      const postRes = await fetch(`${base}/permissions/perm-http-meta`, {
+      const postRes = await fetch(`${base}/permissions/${idOf("perm-http-meta")}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ decision: "deny", feedback: "do X instead" }),
@@ -842,7 +845,7 @@ describe("pending-permissions inbox — REST routes", () => {
       const list = (await (await fetch(`${base}/permissions`)).json()) as {
         permissions: Array<Record<string, unknown>>
       }
-      expect(list.permissions[0]).toMatchObject({ id: "perm-http-q", ...typed })
+      expect(list.permissions[0]).toMatchObject({ id: idOf("perm-http-q"), ...typed })
     })
     registry.shutdown()
   })
@@ -989,13 +992,13 @@ describe("pending-permissions inbox: multi-field questions", () => {
       options: ["Postgres", "SQLite"],
       source: "structured",
       kind: "harness",
-      requestId: "perm-q",
+      requestId: idOf("perm-q"),
       fields: QUESTION_FIELDS,
     })
     expect(registry.listPendingPermissions()[0]?.question?.fields).toEqual(QUESTION_FIELDS)
 
     const answers = { question_0: { selected: ["SQLite"] }, question_1: { selected: ["Logs"], text: "profiles" } }
-    const result = await registry.respondPermission("perm-q", { decision: "approve", answers })
+    const result = await registry.respondPermission(idOf("perm-q"), { decision: "approve", answers })
     expect(result).toMatchObject({ ok: true, decision: "approve" })
     expect(fake.responded).toEqual([{ requestId: "perm-q", resolution: { answers } }])
     expect(registry.get(id)?.awaitingQuestion).toBeUndefined()
@@ -1004,7 +1007,7 @@ describe("pending-permissions inbox: multi-field questions", () => {
       sessionId: id,
       answer: "Database: SQLite; Features: Logs, profiles",
       answers,
-      question: { requestId: "perm-q" },
+      question: { requestId: idOf("perm-q") },
     })
     registry.shutdown()
   })
@@ -1013,7 +1016,7 @@ describe("pending-permissions inbox: multi-field questions", () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir })
     const fake = questionSession("perm-bad")
     await spawnAndPark(registry, fake)
-    const result = await registry.respondPermission("perm-bad", {
+    const result = await registry.respondPermission(idOf("perm-bad"), {
       decision: "approve",
       answers: { question_0: { selected: ["Oracle"] } },
     })
@@ -1032,13 +1035,13 @@ describe("pending-permissions inbox: multi-field questions", () => {
       { decision: "approve" as const, optionId: "submit" },
       { decision: "approve" as const },
     ]) {
-      const result = await registry.respondPermission("perm-bare", input)
+      const result = await registry.respondPermission(idOf("perm-bare"), input)
       expect(result).toMatchObject({ ok: false, error: "invalid_answers" })
     }
     expect(fake.responded).toEqual([])
     expect(registry.listPendingPermissions()).toHaveLength(1)
 
-    const skipped = await registry.respondPermission("perm-bare", { decision: "deny" })
+    const skipped = await registry.respondPermission(idOf("perm-bare"), { decision: "deny" })
     expect(skipped).toMatchObject({ ok: true })
     expect(fake.responded).toEqual([{ requestId: "perm-bare", resolution: { optionId: "skip" } }])
     registry.shutdown()
@@ -1060,7 +1063,7 @@ describe("pending-permissions inbox: multi-field questions", () => {
       meta: { workspace: process.cwd(), registered: [] },
     })
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/permissions/perm-http-bare`, {
+      const res = await fetch(`http://127.0.0.1:${port}/permissions/${idOf("perm-http-bare")}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ decision: "approve", optionId: "submit" }),
@@ -1078,12 +1081,12 @@ describe("pending-permissions inbox: multi-field questions", () => {
     const registry = createSessionsRegistry({ persist: false, transcriptDir })
     const q = questionSession("perm-skip")
     await spawnAndPark(registry, q)
-    await registry.respondPermission("perm-skip", { decision: "deny" })
+    await registry.respondPermission(idOf("perm-skip"), { decision: "deny" })
     expect(q.responded).toEqual([{ requestId: "perm-skip", resolution: { optionId: "skip" } }])
 
     const plain = holdSession("acp-plain", "perm-plain")
     await spawnAndPark(registry, plain)
-    const result = await registry.respondPermission("perm-plain", {
+    const result = await registry.respondPermission(idOf("perm-plain"), {
       decision: "approve",
       answers: { x: { text: "y" } },
     })
@@ -1104,7 +1107,7 @@ describe("pending-permissions inbox: multi-field questions", () => {
     await client.connect(ct)
 
     const answers = { question_1: { selected: ["Traces"] } }
-    const res = await client.callTool({ name: "permissions_respond", arguments: { id: "perm-mcp-q", answers } })
+    const res = await client.callTool({ name: "permissions_respond", arguments: { id: idOf("perm-mcp-q"), answers } })
     expect(res.isError).toBeFalsy()
     expect(fake.responded).toEqual([{ requestId: "perm-mcp-q", resolution: { answers } }])
     registry.shutdown()
@@ -1127,7 +1130,7 @@ describe("pending-permissions inbox: multi-field questions", () => {
     })
     try {
       const post = (body: unknown) =>
-        fetch(`http://127.0.0.1:${port}/permissions/perm-http-answers`, {
+        fetch(`http://127.0.0.1:${port}/permissions/${idOf("perm-http-answers")}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),

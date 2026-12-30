@@ -60,6 +60,7 @@ import { createReviewPackLoader } from "./pack-loader.js"
 import type { ReviewRecoveryConfig } from "./reviewer-host.js"
 import { resolveRepo, type ReviewRun, type ReviewRunInput, type ReviewRunner } from "./runner.js"
 import { adapterDeprecation } from "../harness-alias.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 export const DECISION_WORKFLOW_ID = "decision-route"
 
@@ -188,6 +189,7 @@ export async function stageCollectEvidence(input: CollectStageInput, deps: Decis
   const policyPath = input.policyPath ?? (policyText === undefined ? DEFAULT_POLICY_PATH : undefined)
   if (policyText === undefined && policyPath) {
     try {
+      refuseSecretRead(resolve(input.cwd, policyPath))
       policyText = await readFile(resolve(input.cwd, policyPath), "utf8")
     } catch (e) {
       return { ok: false as const, step: "collect-evidence", error: `policy not readable: ${e instanceof Error ? e.message : String(e)}` }
@@ -603,6 +605,7 @@ export async function stageSelectReview(input: SelectStageInput, deps: DecisionW
 async function defaultLoadManifest(cwd: string, manifestPath?: string): Promise<ReviewManifest> {
   const { root } = await resolveRepo(cwd)
   const path = manifestPath ? resolve(cwd, manifestPath) : join(root, "REVIEW.md")
+  refuseSecretRead(path)
   const source = await readFile(path, "utf8")
   const parsed = parseReviewManifest(source)
   const loader = createReviewPackLoader({ repoRoot: root, manifestDir: dirname(path) })

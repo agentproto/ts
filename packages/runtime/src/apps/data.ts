@@ -70,6 +70,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, stat, writeFile } fr
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { refuseProtectedPath, refuseSecretRead } from "../access/protected-files.js"
 import type { AppRegistry, AppRegistryIssue, InstalledApp } from "./registry.js"
 import {
   appDataPlanDir,
@@ -730,6 +731,8 @@ function errorResult(text: string): {
 }
 
 async function atomicWrite(filePath: string, data: string): Promise<void> {
+  // The rename replaces what stands at the path, a link included.
+  refuseProtectedPath(filePath, { subtree: true })
   await mkdir(dirname(filePath), { recursive: true })
   // An unpredictable name, created exclusively: a link left at a guessable name is never followed.
   const tmp = `${filePath}.tmp.${randomBytes(8).toString("hex")}`
@@ -904,6 +907,7 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
           )
         }
         target = (await locateAppDataPath(roots, input.path)).target
+        refuseSecretRead(target)
       } catch (err) {
         return errorResult(`app_data_read: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -992,6 +996,7 @@ export function registerAppDataTools(server: McpServer, opts: RegisterAppDataToo
         // A link may have appeared since the path was located: check again
         // before anything is created, and once more after the folders exist.
         await assertRealInside(targetRoot, target)
+        refuseProtectedPath(target, { subtree: true })
         await mkdir(dirname(target), { recursive: true })
         await assertRealInside(targetRoot, target)
         await atomicWrite(target, payload)

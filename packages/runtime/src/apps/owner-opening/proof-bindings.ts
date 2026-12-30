@@ -9,6 +9,7 @@ export class DurableProofBindings implements ProofBindingStore {
   constructor(private readonly path: string, private readonly max = MAX_PROOF_BINDINGS) {}
 
   bind(hash: string, appId: string, expiresAtMs: number, nowMs: number, mode: ProofBindingMode = "app"): ProofBindingResult {
+    if (expiresAtMs <= nowMs) return "expired"
     let db: DatabaseSync | undefined
     try {
       const sqlite = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite") | undefined
@@ -46,7 +47,7 @@ export class DurableProofBindings implements ProofBindingStore {
 
   private bindInTransaction(db: DatabaseSync, hash: string, appId: string, expiresAtMs: number, nowMs: number, mode: ProofBindingMode): ProofBindingResult {
     const binding = db.prepare("SELECT app_id, mode FROM proof_bindings WHERE hash = ? AND expires_at_ms > ?").get(hash, nowMs)
-    if (binding) return mode === "app" && binding.mode === mode && binding.app_id === appId ? "bound" : "other_app"
+    if (binding) return mode !== "launcher" && binding.mode === mode && binding.app_id === appId ? "bound" : "other_app"
 
     db.prepare("DELETE FROM proof_bindings WHERE expires_at_ms <= ?").run(nowMs)
     const count = db.prepare("SELECT COUNT(*) AS count FROM proof_bindings").get()?.count as number

@@ -29,6 +29,7 @@ import { resolveRoutineEventBinding, type ResolvedEventBinding } from "../action
 import { appOwner, loadReconcilerState, saveReconcilerState, WORKSPACE_OWNER } from "./routine-owners/owner-state.js"
 import { createReconcileGate } from "./routine-owners/reconcile-gate.js"
 import { RoutineError } from "../routines/routine-error.js"
+import { fireByHand } from "../operator-proof/context.js"
 import { resolveWorkflowRef, type WorkflowRefOptions } from "../routines/workflow-ref.js"
 import type { AgentRoutineEntry, AgentRoutineRead } from "../routines/agent-routine-source.js"
 import { agentRoutineFingerprint, compareConsent, fingerprintFilePart, isStaleFingerprintFormat, legacyRoutineFingerprint, loadAgentRoutineConsent, saveAgentRoutineConsent, workflowFileState } from "../routines/agent-routine-consent.js"
@@ -937,7 +938,7 @@ export function createRoutineRegistrar(opts: {
         throw new RoutineError("ROUTINE_INVALID", `routine '${routineId}' is an ${found.agent ? "agent" : "app"} routine that is switched off; switch it on with routine_set_enabled first`)
       }
       const call = routineTargetToToolCall(found.frontmatter.target, routineId, targetOptions(found))
-      const result = await dispatchTool(call.tool, call.inputs)
+      const result = await fireByHand(() => dispatchTool(call.tool, call.inputs))
       const r = result as { content?: Array<{ text?: string }>; isError?: boolean } | undefined
       const text = (r?.content ?? []).map(c => c.text ?? "").join("\n").trim()
       const ok = !r?.isError

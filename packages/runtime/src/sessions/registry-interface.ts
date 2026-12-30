@@ -4,6 +4,7 @@
  * Import it from `./types.js`, which re-exports it with the rest of the contract.
  */
 
+import type { QueueBatchResult } from "./queue-batch.js"
 import type {
   AdapterCacheRetentionOptions,
   AdapterCacheRetentionResult,
@@ -510,6 +511,10 @@ export interface SessionsRegistry {
     id: string,
     queueId: string
   ): Promise<{ delivered: boolean; reason?: string; interrupted?: boolean }>
+  /** Deliver several queued items NOW as ONE turn, in queue order, with at
+   *  most one interrupt (see `queue-batch.ts`). `null`: no such session.
+   *  Throws, leaving the queue untouched, when delivery is held (compaction). */
+  deliverQueuedBatch(id: string, queueIds: readonly string[]): Promise<QueueBatchResult | null>
   /** A currently-RUNNING background task's info plus a tail of its output
    *  file, for the UI's "click a live background-task row to peek at its
    *  output" affordance. Scoped to `SessionDescriptor.backgroundTasks` on

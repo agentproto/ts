@@ -319,3 +319,20 @@ describe("removeImportedSkill", () => {
     expect(r.removed).toBe(false)
   })
 })
+
+describe("an id written into the registry by hand", () => {
+  it.each(["../access", "..", "../config.json"])("%s names no folder: nothing is removed or replaced", async id => {
+    const kept = [join(base, "config.json"), join(base, "access", "registry.json")]
+    await mkdir(join(base, "access"), { recursive: true })
+    await mkdir(paths.root!, { recursive: true })
+    for (const file of kept) await writeFile(file, "kept")
+    const sourcePath = await makeSkill("ap-planted")
+    const planted = { id, alias: "ap-planted", sourcePath, sha: "", addedAt: new Date().toISOString() }
+    await writeFile(paths.registryPath!, JSON.stringify({ version: 1, imports: [planted] }))
+
+    expect(() => skillImportDir(id, paths.root)).toThrow(/is invalid/)
+    expect((await removeImportedSkill(id, paths)).removed).toBe(false)
+    expect((await resyncImportedSkill(id, paths)).changed).toBe(false)
+    for (const file of kept) expect(await readFile(file, "utf8")).toBe("kept")
+  })
+})

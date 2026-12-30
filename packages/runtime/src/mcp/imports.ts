@@ -379,6 +379,11 @@ export function addImport(
   return { ...config, imports: [...others, next] }
 }
 
+/** The entry an import of `snapshot` would write, secrets still in place: what the launch guard judges before anything is saved. */
+export function importPreview(snapshot: DiscoveredMcp, alias?: string): ImportedMcpEntry {
+  return addImport({ version: IMPORTED_MCPS_VERSION, imports: [] }, { snapshot, ...(alias ? { alias } : {}) }).imports[0]!
+}
+
 /**
  * `addImport` + move literal header/env values behind keychain refs (via the
  * `storeMcpSecret` hook). Hook absent → literals kept and a warning returned.

@@ -16,11 +16,13 @@
  *   - a client never presents it from inside a session the daemon launched
  *     (`AGENTPROTO_SESSION_ID` in its environment, or a caller session id on
  *     the URL it dials);
+ *   - a process the daemon started never presents it either: the daemon puts
+ *     its own pid in {@link DAEMON_PID_ENV}, which every child inherits;
  *   - an unreadable file means the call goes out without it, as anonymous.
  *
- * Limit: a process running as the same operating-system user and not
- * confined can read the file. The protection holds for confined sessions
- * (their `$HOME` is closed to them).
+ * Limit: this protects confined sessions (their `$HOME` is closed to them). A
+ * program of the same operating-system user that is not confined is outside
+ * its scope.
  *
  * This module is a runtime package subpath (`@agentproto/runtime/operator-credential`)
  * so the CLI can use it without the rest of the daemon.
@@ -35,6 +37,8 @@ import { EMPTY_BODY_SHA256, keyOfSecret, sha256Hex, signOperatorProof } from "./
 
 export const OPERATOR_CREDENTIAL_HEADER = "x-agentproto-operator-credential"
 export const OPERATOR_CREDENTIAL_FILE = "operator-credential"
+/** The daemon's pid, set in its own environment so that everything it starts carries it. */
+export const DAEMON_PID_ENV = "AGENTPROTO_DAEMON_PID"
 
 /** The shape of a stored secret: what {@link generateOperatorCredential} makes. */
 const SHAPE = /^[A-Za-z0-9_-]{32,128}$/
@@ -131,6 +135,12 @@ export function insideDaemonSession(env: Readonly<Record<string, string | undefi
   return id !== undefined && id.trim() !== ""
 }
 
+/** Was this process started by a daemon? The daemon itself is not: the pid is its own. */
+export function startedByDaemon(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const pid = env[DAEMON_PID_ENV]
+  return pid !== undefined && pid !== "" && pid !== String(process.pid)
+}
+
 /** Does this URL name a caller session (`?callerSessionId=` or `/mcp/caller/<id>`)? */
 export function urlNamesCallerSession(url: string | undefined): boolean {
   if (!url) return false
@@ -159,6 +169,7 @@ export function operatorCredentialHeaders(opts: {
   origin?: string
 }): Record<string, string> {
   if (insideDaemonSession(opts.env ?? process.env)) return {}
+  if (startedByDaemon(opts.env ?? process.env)) return {}
   if (urlNamesCallerSession(opts.url)) return {}
   let u: URL
   try {

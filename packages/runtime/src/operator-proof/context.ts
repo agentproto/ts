@@ -12,7 +12,8 @@ export interface ProofHandle {
   client?: ClientKind
 }
 
-const storage = new AsyncLocalStorage<ProofHandle>()
+// What runs under a context may carry no proof at all (`fireByHand`), so a stored handle may answer undefined.
+const storage = new AsyncLocalStorage<Omit<ProofHandle, "current"> & { current(): CallerProof | undefined }>()
 
 /** The proof of the request this code runs under; undefined outside an HTTP request. */
 export function currentCallerProof(): CallerProof | undefined {
@@ -32,6 +33,28 @@ export function runWithProof<T>(handle: ProofHandle, fn: () => T): T {
 /** Run `fn` with no proof of any request: for what is built once and outlives the request that asked for it. */
 export function outsideProof<T>(fn: () => T): T {
   return exits.reduce<() => T>((inner, exit) => () => exit(inner), () => storage.exit(fn))()
+}
+
+/**
+ * The proofs that answer for their caller, so a job does not take them. Any other kind, a future one included, is kept.
+ * `app` is here because a gate allows it, as it does a session, where the job alone would be refused.
+ */
+const LEFT_AT_A_HAND_FIRE: ReadonlySet<CallerProof["kind"]> = new Set(["operator", "paired", "session", "scope", "app"])
+
+/**
+ * Start a job from a request (fired by hand, or by an event the request emitted): it has its own rights, not the caller's. A proof of {@link LEFT_AT_A_HAND_FIRE} does not go
+ * into the run, which then reads no proof, as on the automatic tick. Any other one stays, because a gate reads no proof as the
+ * daemon's own call and may allow it where that caller is refused. Judged lazily: a proof is complete once the body was read.
+ * Only the proof changes: run launchers and the request's reach stay, so a routine of an isolated app is fired by hand from that app only.
+ */
+export function fireByHand<T>(fn: () => T): T {
+  const held = storage.getStore()
+  if (held === undefined) return fn()
+  const current = (): CallerProof | undefined => {
+    const proof = held.current()
+    return proof === undefined || LEFT_AT_A_HAND_FIRE.has(proof.kind) ? undefined : proof
+  }
+  return storage.run({ ...held, current }, fn)
 }
 
 const exits: Array<<T>(fn: () => T) => T> = []

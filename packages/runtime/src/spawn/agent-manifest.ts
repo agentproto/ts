@@ -34,6 +34,7 @@ import { parseAgentClerkHook, type ClerkHookConfig } from "@agentproto/clerk"
 import { agentOnEnablesClerk } from "../action-hooks/clerk-on-entry.js"
 import { parseAgentMemoryBinding, type AgentMemoryBinding } from "../memory/stores.js"
 import { resolveManifestDelegatesTo, type ManifestDelegates } from "../permissions/delegation-gate.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 export interface AgentManifestRef {
   /** Logical agent id, resolved under `<root>/.agents/<id>/AGENT.md` or
@@ -153,6 +154,7 @@ export async function loadAgentManifestDefaults(
 ): Promise<AgentManifestDefaultsResult | AgentManifestRefError> {
   let loaded: Awaited<ReturnType<typeof loadAgent>>
   try {
+    refuseSecretRead(path)
     loaded = await loadAgent(path)
   } catch (err) {
     return {

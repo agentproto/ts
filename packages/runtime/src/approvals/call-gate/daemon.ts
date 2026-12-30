@@ -14,6 +14,9 @@ import { createCallGate, type CallGate, type CallGateDeps, type LoadedRules } fr
 import type { SessionEventBus } from "../../sessions/event-bus.js"
 import { recoverRulesApply } from "../rules-change/apply.js"
 import { installCallGate } from "./installed.js"
+import { installedLaunchGuard, installLaunchGuard, type LaunchGuard } from "../../mcp/client-pool.js"
+import { createLaunchGuard } from "../../mcp/launch-guard.js"
+import { DAEMON_PID_ENV } from "../../operator-proof/client.js"
 import { daemonMountNamesOf, installDaemonMounts, type MountEntry } from "./daemon-served.js"
 import { forgetRuledPermission } from "./ruled-permissions.js"
 import { createHarnessRequests, type HarnessRequestsEngine } from "../harness-requests/requests.js"
@@ -96,14 +99,33 @@ export function createDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   })
 }
 
+/** What the marker held before the first gateway of this process set it. */
+let markerBefore: string | undefined
+
+/** `dispose` removes this gateway's launch guard, and the marker once no gateway of the process has one. */
+function installStartGuard(guard: LaunchGuard): () => void {
+  if (installedLaunchGuard() === undefined) markerBefore = process.env[DAEMON_PID_ENV]
+  const remove = installLaunchGuard(guard)
+  const marker = String(process.pid)
+  process.env[DAEMON_PID_ENV] = marker
+  return () => {
+    remove()
+    if (installedLaunchGuard() !== undefined || process.env[DAEMON_PID_ENV] !== marker) return
+    if (markerBefore === undefined) delete process.env[DAEMON_PID_ENV]
+    else process.env[DAEMON_PID_ENV] = markerBefore
+  }
+}
+
 /** The daemon's gate, built and installed for every site to read (`installedCallGate`). */
-export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
+export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate & { dispose(): void } {
   const gate = createDaemonCallGate(opts)
   installCallGate(gate)
   // What computes the native lines of a session reads the same rules and chains.
   installNativeLines(daemonRulesReader(opts))
   // The server the daemon mounted for a session, read from the descriptor its launch, resume or restart wrote. Without the daemon's own URL nothing is recognised.
   const daemonMcpUrl = opts.daemonMcpUrl
+  // What the daemon starts on its own is asked through this gate, and what it starts is marked as not the operator's tool.
+  const dispose = installStartGuard(createLaunchGuard({ gate, ...(opts.stateDir !== undefined ? { stateDir: opts.stateDir } : {}), ...(daemonMcpUrl !== undefined ? { daemonMcpUrl } : {}), ...(opts.log ? { log: opts.log } : {}) }))
   installDaemonMounts(daemonMcpUrl === undefined ? undefined : sessionId => daemonMountNamesOf(opts.registry.get(sessionId)?.mcpServers, daemonMcpUrl, sessionId))
   // A held `ask` opens its request when the engine can take it (a minimal engine, as in a test, keeps the wait it had).
   const requests = opts.engine !== undefined && isRequestsEngine(opts.engine) ? createHarnessRequests({ engine: opts.engine, log: opts.log ?? (line => console.warn(line)) }) : undefined
@@ -114,7 +136,7 @@ export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   const reminder = opts.reminders !== undefined && opts.events !== undefined ? createRefusalReminder({ registry: opts.reminders, log: opts.log ?? (line => console.warn(line)) }) : undefined
   installRefusalReminder(reminder)
   if (reminder !== undefined && opts.events !== undefined) watchForReminders(opts.events, reminder)
-  return gate
+  return Object.assign(gate, { dispose })
 }
 
 const isRequestsEngine = (e: object): e is HarnessRequestsEngine => ["get", "list", "cancel", "recordApplied", "request", "wait", "consume"].every(k => typeof (e as Record<string, unknown>)[k] === "function")
