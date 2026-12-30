@@ -14,7 +14,7 @@
  * `url` and `stop()` — the rest of the surface lives on the HTTP
  * server.
  */
-import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"
+import { agentprotoHome, ensureDefaultAgentprotoHome } from "./agentproto-home.js"; import { isolationInputOf, isolatedIdsOf } from "./http/edge.js"; import { installIsolation, installRoutines, installRunApps } from "./apps/isolated/reach.js"; import { readIsolationSetting, announceIsolation } from "./apps/isolated/settings.js"; import { installApprovalPageApp } from "./apps/link-gate.js"; import { heldApprovalSources } from "./approvals/isolated-view.js"; import { startDeviceGrants } from "./apps/device-grant/service.js"; import { linkAnswerBotsOf } from "./apps/link-owner-answer.js"
 import { withNativeLinesOptions } from "./approvals/native-lines/index.js"; import { cameThroughDoor, createAppDoors, readDoorSetting, withDoorTools } from "./apps/door/index.js"
 import { runBoot } from "./lifecycle/boot-prompt.js"
 import { dropDesktopCommandGuardEnv, withSessionCommandGuardEnv } from "./command-guard-shim.js"
@@ -6200,7 +6200,7 @@ export async function createGateway(
     // Same dispatch pair registerAppTools gets above — the REST
     // /apps/:appId/tool-call twin must run the exact chain the MCP
     // app_tool_call verb runs.
-    appToolCallDeps: { linkOwner: { telegramIds: approvalsHumanTelegramIds, botAliases: [telegramApprovalFacts(approvalWiring.facts).botAlias, ...(permissionTelegramCfg?.linkAnswerBots ?? [])] }, dispatchTool, dispatchToolHint, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
+    appToolCallDeps: { linkOwner: { telegramIds: approvalsHumanTelegramIds, botAliases: [telegramApprovalFacts(approvalWiring.facts).botAlias, ...linkAnswerBotsOf(permissionTelegramCfg?.linkAnswerBots)] }, dispatchTool, dispatchToolHint, callImportedTool: callImportedAppTool, approvals: approvalsEngine, approvalTimeoutMs: opts.appToolApprovalTimeoutMs, toolApprovalPolicy: defaultToolApprovalPolicy },
     sessionScreencast, browserTabHistory: browserTabs.history,
     // AIP-53 link-token scoping: backs `POST /apps/:appId/link-auth`
     // (app-link-auth.ts) — the same store `telegram_bot_token_set`/

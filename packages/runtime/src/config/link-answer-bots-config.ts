@@ -7,7 +7,7 @@ import type { ConfigKeyEntry } from "./config-schema.js"
 export const LINK_ANSWER_BOTS_CONFIG_KEYS: readonly ConfigKeyEntry[] = [
   {
     path: "approvals.linkAnswerBots",
-    schema: z.array(z.string()),
+    schema: z.array(z.string().min(1)),
     apply: "restart",
     writable: false,
     section: "daemon",

@@ -58,6 +58,8 @@ proves itself with the operator credential). A CLI pointed at a daemon on
 another machine, a CLI run inside an agent session and any other local program
 are refused with `operator_proof_required`, on every way to answer: the tools,
 `POST /permissions/:id`, the MCP 2026-07-28 form and a parked workflow step.
+A supervising agent session answers its child through its delegation
+(`/mcp/orchestrator`), not with its session token alone.
 This stops a caller that proves nothing, not a program running under your own
 system account. See `defaults.identity.anonymousOperator` in the
 [config schema](../reference/config-schema.md).

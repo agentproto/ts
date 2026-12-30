@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { parkHeld } from "../../__tests__/helpers/held-permission.js"
 import { mintAppLinkSessionToken } from "../../apps/link-token.js"
+import { answerAuthority } from "../../approvals/delegated.js"
 import { initDataRoot } from "../../apps/data-markers.js"
 import { createGateway, type GatewayHandle } from "../../index.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
@@ -225,6 +226,108 @@ describe("a parked workflow step", { timeout: 30_000 }, () => {
   })
 })
 
+/** A session that presents its own token, with or without naming itself, answers none of these: the request stays as it was. */
+describe.each([
+  ["its token alone", (_id: string) => ""],
+  ["its token and its id", (id: string) => `?callerSessionId=${id}`],
+])("an agent session with %s", { timeout: 30_000 }, (_n, queryOf) => {
+  const as = async (): Promise<{ id: string; who: Who; query: string; call: (name: string, args: Json, extra?: string) => Promise<string> }> => {
+    const { sessionId: id } = await park()
+    const who = provenSession(id)
+    const query = queryOf(id)
+    return {
+      id,
+      who,
+      query,
+      call: async (name, args, extra = "") => {
+        const url = `${gw.url}/mcp${query || "?"}${extra}`
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...who(url, "POST", undefined) },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+        })
+        return res.text()
+      },
+    }
+  }
+  const openApproval = async (): Promise<string> => {
+    const out = await call(await mcp(operator), "approval_request", { kind: "trial", title: "Harmless", preview: { summary: "nothing" }, payload: {} })
+    return /apr_[a-z0-9]+/.exec(out)![0]
+  }
+  const approvalStatus = async (id: string): Promise<string> => {
+    const url = `${gw.url}/approvals/${id}`
+    return ((await (await fetch(url, { headers: operator(url, "GET", undefined) })).json()) as { status: string }).status
+  }
+
+  it("gets no ticket and no yes on the card surface", async () => {
+    const s_ = await as()
+    const id = await openApproval()
+    const listed = await s_.call("approval_card_list", { approvalId: id }, "&surface=approval-cards")
+    expect(listed).not.toContain("ticket\\\\")
+    await s_.call("approval_card_decide", { approvalId: id, decision: "approve", ticket: "x" }, "&surface=approval-cards")
+    expect(await approvalStatus(id)).toBe("pending")
+  })
+
+  it("does not answer a permission request", async () => {
+    const s_ = await as()
+    const held = await park()
+    await s_.call("permissions_respond", { id: held.pending.id, decision: "approve" })
+    expect(stillPending(held.pending.id)).toBe(true)
+  })
+
+  it("does not answer its own permission request", async () => {
+    const s_ = await as()
+    const own = gw.sessions.listPendingPermissions().find(p => p.sessionId === s_.id)!
+    await s_.call("permissions_respond", { id: own.id, decision: "approve" })
+    expect(stillPending(own.id)).toBe(true)
+  })
+
+  it("does not resolve a parked workflow step", async () => {
+    const s_ = await as()
+    const run = await parkWorkflow()
+    await s_.call("workflow_escalation_resolve", { runId: run.runId, approvalId: run.approvalId, approved: true })
+    expect((await run.status()).awaitingApproval?.approvalId).toBe(run.approvalId)
+  })
+
+  it("does not answer through an app's tool call", async () => {
+    const { defineApp } = await import("@agentproto/app")
+    initDataRoot(join(home, "app-data"))
+    const appDir = await mkdtemp(join(tmpdir(), "owner-doors-app-"))
+    dirs.push(appDir)
+    await defineApp({ id: "@trial/answers", name: "answers", ui: { html: "<!doctype html><p></p>", tools: ["permissions_respond"] } } as never).emit(appDir)
+    await (await mcp(operator)).callTool({ name: "app_install", arguments: { dir: appDir } })
+    const s_ = await as()
+    const held = await park()
+    const url = `${gw.url}/apps/${encodeURIComponent("@trial/answers")}/tool-call`
+    const body = JSON.stringify({ tool: "permissions_respond", args: { id: held.pending.id, decision: "approve" } })
+    await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${gw.token}`, ...s_.who(url, "POST", body) }, body })
+    expect(stillPending(held.pending.id)).toBe(true)
+  })
+
+  it("does not withdraw another's approval request, by tool or over HTTP", async () => {
+    const s_ = await as()
+    const id = await openApproval()
+    await s_.call("approval_cancel", { id })
+    const url = `${gw.url}/approvals/${id}/cancel`
+    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${gw.token}`, ...s_.who(url, "POST", "{}") }, body: "{}" })
+    expect(res.status).toBe(403)
+    expect(await approvalStatus(id)).toBe("pending")
+  })
+
+  it("is not offered the 2026-07-28 form", async () => {
+    const s_ = await as()
+    const held = await park()
+    expect((await form(s_.who, held.sessionId, s_.query)).resultType).not.toBe("input_required")
+  })
+})
+
+it("answerAuthority: an orchestrator's scope still delegates; a session without one is refused", async () => {
+  const at = <T>(kind: CallerProof["kind"], fn: () => T): T => runWithProof({ current: (): CallerProof => ({ kind }) as CallerProof }, fn)
+  expect(at("session", () => answerAuthority({ callerScope: { ownerSessionId: "sess_orch" } } as never))).toEqual({ kind: "delegate", sessionId: "sess_orch" })
+  for (const kind of ["session", "claim", "app"] as const) expect(at(kind, () => answerAuthority({})).kind).toBe("refused")
+  expect(at("operator", () => answerAuthority({})).kind).toBe("operator")
+})
+
 describe("an app opened from a Telegram link", () => {
   const APP = "@trial/answers"
 
@@ -288,6 +391,20 @@ describe("an app opened from a Telegram link", () => {
     expect(r.out).toContain("approvals.linkAnswerBots")
     expect(logged).toHaveLength(1)
     expect(logged[0]).not.toMatch(/other-bot|\b42\b/)
+  }, 30_000)
+
+  it("says nothing about bots for a token that names none", async () => {
+    await install()
+    const r = await viaLink(sessionId => ({ sessionId, telegramUserId: OWNER_ID }))
+    expect(r.out).not.toContain("linkAnswerBots")
+  }, 30_000)
+
+  it.each([[5], ["second-bot"], [[7]]])("starts, with no bot added, when linkAnswerBots is %j", async bad => {
+    await gw.stop()
+    await boot({ approvals: { humanTelegramIds: [OWNER_ID], linkAnswerBots: bad } })
+    await install()
+    const r = await viaLink(sessionId => ({ sessionId, telegramUserId: OWNER_ID, authBot: "s" }))
+    expect(r.pending).toBe(true)
   }, 30_000)
 
   it("says nothing about bots to another account", async () => {

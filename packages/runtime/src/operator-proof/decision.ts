@@ -18,6 +18,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import { wouldBeRefused, type CallerProof } from "./caller.js"
+import { DEFAULT_REFUSED_ACTS } from "./acts.js"
 import type { ReservedAct } from "./acts.js"
 import { classifyClaim, type ClaimClass } from "./counts.js"
 import { parseAnonymousOperator, peekRefusedActs, readIdentityStrictSync, refusedActs } from "./policy.js"
@@ -57,7 +58,7 @@ const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
     "From VS Code: update the agentproto extension, or use that command. " +
     "From an app opened by a Telegram link: your Telegram id must be in `approvals.humanTelegramIds`. " +
     "A workflow step: its approval card, or `agentproto workflow resolve <runId>` on that machine. " +
-    "A supervising agent session answers its child with the `permissions_respond` tool.",
+    "A supervising agent session answers its child with the `permissions_respond` tool, within its delegation.",
 }
 
 export function operatorProofRequired(act: ReservedAct): OperatorProofRequired {
@@ -90,7 +91,9 @@ export function wouldRefuseNow(act: ReservedAct, proof: CallerProof | undefined)
   let refused = peekRefusedActs()
   if (!refused) {
     const read = readIdentityStrictSync()
-    refused = parseAnonymousOperator(read.state === "ok" ? read.identity?.anonymousOperator : undefined).refused
+    const parsed = parseAnonymousOperator(read.state === "ok" ? read.identity?.anonymousOperator : undefined)
+    // A setting that cannot be read in full never opens: the default acts stay closed, as at the answer itself.
+    refused = read.state === "unreadable" || parsed.problems.length > 0 ? new Set([...parsed.refused, ...DEFAULT_REFUSED_ACTS]) : parsed.refused
   }
   return refused.has(act) && proof.kind !== "session" && proof.kind !== "scope" && proof.kind !== "app" && callVerdict(proof).refuse
 }
@@ -112,12 +115,12 @@ export function runWithRefusalNote<T>(note: string, fn: () => T): T {
  * The refusal this call gets, if any. `proof` is evaluated by the caller (for
  * an HTTP request, once the body was read). Counts the refusal.
  */
-export async function refusalFor(act: ReservedAct, proof: CallerProof | undefined): Promise<OperatorProofRequired | undefined> {
+export async function refusalFor(act: ReservedAct, proof: CallerProof | undefined, ownerOnly = false): Promise<OperatorProofRequired | undefined> {
   if (!proof) return undefined
   const link = act === "permission_answer" ? linkOwner.getStore() : undefined
   if (link === true) return undefined
   if (!(await refusedActs()).has(act)) return undefined
-  const refusal = refuseIf(act, proof)
+  const refusal = refuseIf(act, proof, ownerOnly)
   if (!refusal || link === undefined) return refusal
   console.warn(`[app-link] permission answer refused. ${link}`)
   return { ...refusal, message: `${refusal.message} ${link}` }

@@ -11,6 +11,7 @@
  * leaves an unsigned audit line (`ApprovalsEngine.recordDelegatedAnswer`).
  */
 
+import { currentCallerProof } from "../operator-proof/context.js"
 import type { ApprovalsEngine, DelegatedAnswerInput } from "./engine.js"
 import { installedHarnessRequests } from "./harness-requests/installed.js"
 
@@ -37,7 +38,9 @@ export function answerAuthority(caller: AnswerCaller): AnswerAuthority {
     const sessionId = caller.callerScope.ownerSessionId
     return sessionId ? { kind: "delegate", sessionId } : { kind: "refused" }
   }
-  return caller.callerSessionId ? { kind: "refused" } : { kind: "operator" }
+  // Without a delegation, an agent's own proof (its session token, its claim, an app's key) never stands for the operator, named or not.
+  const proof = currentCallerProof()?.kind
+  return caller.callerSessionId || proof === "session" || proof === "claim" || proof === "app" ? { kind: "refused" } : { kind: "operator" }
 }
 
 /** MCP tool result for a caller without delegation. */

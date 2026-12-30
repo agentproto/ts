@@ -128,6 +128,8 @@ export interface ApprovalsHttpAuth {
    *  allow-list the host wires from its config). Empty/absent ⇒ every link is
    *  refused. */
   linkActorIds?: readonly string[]
+  /** The bots whose verification of that account counts. Absent: the default bot alone. */
+  linkBots?: readonly string[]
   /** The channel an approval link decides as. Absent ⇒ a link decide always
    *  refuses `channel_disabled`. */
   linkChannel?: ApprovalChannel
@@ -341,7 +343,7 @@ async function handleApprovalLink(
     logAppLinkApprovalAccess({ request: link, allowed: false, reason, ...(ip ? { ip } : {}) })
     json(res, 403, { error: "approval_link_forbidden" })
   }
-  const refusal = appLinkApprovalRefusal(link, auth.linkActorIds ?? [], await currentApprovalPageApp())
+  const refusal = appLinkApprovalRefusal(link, auth.linkActorIds ?? [], await currentApprovalPageApp(), auth.linkBots ?? ["default"])
   if (refusal) return deny(refusal)
   const actorId = link.actorId
 

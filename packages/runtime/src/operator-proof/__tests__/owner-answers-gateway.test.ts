@@ -215,6 +215,13 @@ describe("an approval", () => {
     expect(await statusOf(id)).toBe("pending")
   })
 
+  it("a session with its own token is not served the card surface", async () => {
+    const id = await openApproval()
+    const held = await park()
+    await expect(approveByCard(session(held.sessionId), id)).rejects.toThrow(/forbidden_surface/)
+    expect(await statusOf(id)).toBe("pending")
+  })
+
   it("an invented Origin, and a session, cannot decide it by web click even with the daemon token", async () => {
     const id = await openApproval()
     const held = await park()

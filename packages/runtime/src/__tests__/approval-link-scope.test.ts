@@ -10,6 +10,7 @@
  * carrying `X-Forwarded-For` reads as "crossed the network").
  */
 
+import { appLinkApprovalRefusal } from "../apps/link-gate.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createServer, type IncomingMessage } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -149,7 +150,7 @@ function linkToken(claims: Record<string, string>, appId: string = PAGE_APP): st
 }
 
 function ownerToken(approvalId: string): string {
-  return linkToken({ approvalId, telegramUserId: OWNER_TG })
+  return linkToken({ approvalId, telegramUserId: OWNER_TG, authBot: "default" })
 }
 
 async function getApproval(base: string, id: string, token: string, extra: Record<string, string> = {}) {
@@ -231,6 +232,33 @@ describe("approval link: allowed", () => {
       expect(engine.get(a.id)!.decision?.actorId).toBe(OWNER_TG)
       expect((await decide(base, a.id, token, "approve")).status).toBe(403)
       expect(engine.get(a.id)!.status).toBe("denied")
+    })
+  })
+})
+
+describe("approval link: the bot that verified the account", () => {
+  it.each([
+    ["another bot", { authBot: "other" }],
+    ["no bot named", {}],
+  ])("%s: neither reads nor decides, and the request stays pending", async (_n, extra) => {
+    await withServer([OWNER_TG], async base => {
+      const a = requestApproval()
+      const token = linkToken({ approvalId: a.id, telegramUserId: OWNER_TG, ...extra })
+      expect((await getApproval(base, a.id, token)).status).toBe(403)
+      expect((await decide(base, a.id, token, "approve")).body).toEqual(FORBIDDEN)
+      expect(engine.get(a.id)!.status).toBe("pending")
+      expect(auditLines().at(-1)).toContain("reason=wrong_bot")
+    })
+  })
+
+  it("a bot of approvals.linkAnswerBots, and the owner opening, are accepted", async () => {
+    await withServer([OWNER_TG], async base => {
+      for (const extra of [{ authBot: "second" }, { ownerKeyBound: "1" }] as Record<string, string>[]) {
+        const a = requestApproval()
+        const res = appLinkApprovalRefusal({ action: "decide", approvalId: a.id, auth: { appId: PAGE_APP, telegramUserId: OWNER_TG, claims: { approvalId: a.id, ...extra } } }, [OWNER_TG], PAGE_APP, ["default", "second"])
+        expect(res).toBeUndefined()
+      }
+      expect(base).toBeTruthy()
     })
   })
 })
@@ -483,7 +511,7 @@ describe("approval link: the token must come from the approval page app", () => 
           const a = name === "the app that opened the request"
             ? engine.request({ kind: "send", title: "t", preview: { note: PREVIEW_MARKER }, payload: { x: 1 }, appId: APP_ID }, { operator: true })
             : requestApproval()
-          const token = linkToken({ approvalId: a.id, telegramUserId: OWNER_TG }, appId)
+          const token = linkToken({ approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default" }, appId)
           const res =
             action === "read" ? await fetch(`${base}/approvals/${a.id}`, { headers: { ...FORWARDED, authorization: `Bearer ${token}` } })
             : action === "files" ? await files(base, a.id, token)
@@ -524,7 +552,7 @@ describe("approval link: the token must come from the approval page app", () => 
     try {
       await withServer([OWNER_TG], async base => {
         const a = requestApproval()
-        const status = async (appId: string) => (await getApproval(base, a.id, linkToken({ approvalId: a.id, telegramUserId: OWNER_TG }, appId))).status
+        const status = async (appId: string) => (await getApproval(base, a.id, linkToken({ approvalId: a.id, telegramUserId: OWNER_TG, authBot: "default" }, appId))).status
         expect([await status(APP_ID), await status(PAGE_APP)]).toEqual([200, 403])
         current = undefined
         expect([await status(APP_ID), await status(PAGE_APP)]).toEqual([403, 200])
