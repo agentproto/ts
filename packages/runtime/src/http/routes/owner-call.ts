@@ -14,6 +14,7 @@ import { journalCrossAppCall } from "../../apps/cross-app/journal.js"
 import { decideOwnerCrossAppTool, decideOwnerTool, type OwnerAppFacts, type OwnerDecision } from "../../apps/owner-opening/decide.js"
 import { importAliasOwner, ownerAppFacts } from "../../apps/owner-opening/facts.js"
 import { projectOwnerResult, scrubUrlsIn } from "../../apps/owner-opening/project.js"
+import { redactOwnerResult } from "../../apps/owner-opening/redact.js"
 import { OWNER_DATA_PLANE_TOOLS } from "../../apps/owner-opening/closed-set.js"
 import { ownAppProblem } from "../../apps/owner-opening/own-app.js"
 import { ownerHostToolRefusal } from "../../apps/owner-opening/host-gate.js"
@@ -171,7 +172,9 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
     if (failure?.kind === "changed") return { kind: "closed", reason: "runner_changed", tool: call.tool }
     if (failure !== undefined) return { kind: "answer", status: 200, body: failure.body }
     // An app's own answer, and the data plane of the app (run by the host, but the app's own data), are handed over as they are; any other host read is projected and scrubbed.
-    const clean = decision.runner === "imported" ? scrubOwnerResult(result) : decision.runner === "host" && !OWNER_DATA_PLANE_TOOLS.includes(decision.tool) ? scrubOwnerResult(projectOwnerResult(decision.tool, result)) : result
+    const shown = decision.runner === "imported" ? scrubOwnerResult(result) : decision.runner === "host" && !OWNER_DATA_PLANE_TOOLS.includes(decision.tool) ? scrubOwnerResult(projectOwnerResult(decision.tool, result)) : result
+    // Whatever ran: no link token and no button value leaves for the key (the other answers of this function are fixed words).
+    const clean = redactOwnerResult(shown)
     if (Buffer.byteLength(JSON.stringify(clean), "utf8") > OWNER_CALL_MAX_RESULT_BYTES) return { kind: "answer", status: 502, body: { ok: false, error: "result_too_large" } }
     return { kind: "answer", status: 200, body: clean }
   } catch {

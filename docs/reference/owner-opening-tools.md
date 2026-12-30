@@ -30,7 +30,8 @@ The session link and imported tools need a key opened from the host's own button
 - A value is made for one app, one account and one bot, has an expiry of 30 days at most, and counts only together with a proof of that account and bot. It is an HMAC under a key of its own (`keys/owner_button_hmac` in the host's home, mode 0600).
 - Without a value the code and the key are not marked. A value that is present and not valid (another app, account, bot or epoch, expired, altered, blank, given twice) is refused with `button_invalid`: "Open this again from the chat." A marked key never marks another one; keys from the launcher are not marked.
 - Without the mark, `session-link` answers 403 `button_required` and an agreed imported tool stays closed (`host_only`).
-- To withdraw every value made so far, raise `apps.ownerOpening.buttonEpoch` (a whole number, default 0) or replace the key file. A new epoch also ends what marked keys could do beyond reads.
+- To withdraw every value made so far, raise `apps.ownerOpening.buttonEpoch` (a whole number, default 0) or replace the key file.
+- In an incident, raise `buttonEpoch`: from the next use it cuts what relies on the button value (session links and imported tools), keys and links already open included. Never lower it again. Replacing the key file, or the expiry of a value, does not cut a key already open, and unlisting a bot does not cut the keys already open yet.
 
 ### Making a value
 
@@ -94,6 +95,8 @@ The data plane of the app itself (`app_data_list`, `app_data_read`, `app_state_g
 `session_list` always runs with `kind: "agent-cli"`: with no kind, or `all`, it is narrowed to agent sessions (the tool's own default would include terminal rows); `terminal`, `command` and `external` are refused. `fields` only picks among the compact columns (the call runs with `compact: true`), and the projection runs after it, so it cannot bring back a removed field. `full` is dropped, except on `catalog_provider_models` (a static catalogue), `app_status` and `workflow_status`, which accept it (the projection still removes the command line, argv and env of a session descriptor).
 
 Any other argument is refused (`host_only`, reason `host_read_args`). The answer of an app's own tool is the app's data and is handed over as it is; only a host read is projected and has URL credentials removed. A projection per read removes the fields above, wherever they sit in the answer (`apps/owner-opening/project.ts`).
+
+One thing is removed from every answer, whatever ran (a host read, the app's own tool, its data or state, an imported tool, a read of another app): signed link tokens and button values, whole or cut, in any string or object key, are replaced by `[removed]` (`apps/owner-opening/redact.ts`). What goes: a run of base64url characters holding the start those values share, a run after `obv1.`, and any run followed by a dot and 64 hex characters, so a name such as `x.<sha256>` is removed too. The rest of the text stays.
 
 The lists are in `apps/owner-opening/closed-set.ts` and are frozen by a test: a new host read is closed until someone classifies it by hand. The closed set states rule 8 and nothing more: accounts and credentials, devices and pairing, tunnels, host configuration, host files and directories, terminals and command output, imported MCP servers, approvals, and anything that spends, starts an agent, installs, updates or removes. A host read that no screen uses and rule 8 does not close stays closed in its own group, `NOT_OPENED_YET`: `conversation_read`, `session_evidence`, `session_usage`, `session_context_status`, `session_capabilities`, `session_queue_list`, `agent_sessions_list`, `cron_get`, `app_modules`, and `app_session_tree`.
 
