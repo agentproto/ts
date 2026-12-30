@@ -28,6 +28,7 @@ import {
   checkDataLocation,
   setDataLocationTempRoots,
 } from "../apps/data-location.js"
+import { refuseProtectedPath } from "../access/protected-files.js"
 import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
 import { registerAppTools, resolveInstallDataDir } from "../apps/tools.js"
 import { registerAppDataTools } from "../apps/data.js"
@@ -436,6 +437,53 @@ describe("a data dir in an agentproto home", () => {
       if (before === undefined) delete process.env["HOME"]
       else process.env["HOME"] = before
       await rm(user, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ["nested in the default home's keys", 1],
+    ["linked to the default home's keys", 1],
+    // The innermost home wins: its `app-data` is written by the tools, so there is nothing to report.
+    ["nested in the default home's app-state", 0],
+  ])(
+    "judges the default data root of a home %s as the tools do",
+    async (where, issues) => {
+      const before = process.env["HOME"]
+      const user = await mkdtemp(join(tmpdir(), "location-user-"))
+      process.env["HOME"] = user
+      try {
+        const at = join(user, ".agentproto", where.endsWith("keys") ? "keys" : "app-state", "daemon")
+        await mkdir(at, { recursive: true })
+        const own = where.startsWith("linked") ? join(home, "own") : at
+        if (own !== at) await symlink(at, own)
+        process.env["AGENTPROTO_HOME"] = own
+        await mkdir(join(own, "app-data"))
+        expect(await audited()).toBe(issues)
+        const write = (): void => refuseProtectedPath(join(own, "app-data", "a", "file"))
+        if (issues === 0) expect(write).not.toThrow()
+        else expect(write).toThrow("no tool writes there")
+      } finally {
+        if (before === undefined) delete process.env["HOME"]
+        else process.env["HOME"] = before
+        await rm(user, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it("does not let `derived` open anything but the default data root", async () => {
+    const before = process.env["HOME"]
+    const user = await mkdtemp(join(tmpdir(), "location-user-"))
+    const outside = await mkdtemp(join(tmpdir(), "location-outside-"))
+    process.env["HOME"] = user
+    try {
+      await mkdir(join(user, ".agentproto"))
+      await symlink(outside, join(user, ".agentproto", "keys"))
+      expect(() => refuseProtectedPath(outside, { derived: true })).toThrow("no tool writes there")
+    } finally {
+      if (before === undefined) delete process.env["HOME"]
+      else process.env["HOME"] = before
+      await rm(user, { recursive: true, force: true })
+      await rm(outside, { recursive: true, force: true })
     }
   })
 

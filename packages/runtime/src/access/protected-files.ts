@@ -36,7 +36,7 @@
 import { existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
 import { copyFile, mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, isAbsolute, join, parse, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path"
 import { agentprotoHome, agentprotoHomeFor } from "../agentproto-home.js"
 
 const NOT_WRITTEN = "is, or contains, something this host keeps to itself: no tool writes there"
@@ -435,7 +435,13 @@ function refuse(path: string, held: readonly string[], act: Act, why: string, of
  * against that home only and the default one is not looked into.
  */
 export function refuseProtectedPath(path: string, opts: Act = {}): void {
-  const of = opts.derived === true && !isLink(path) ? [agentprotoHome()] : homes()
+  // Left out, as a daemon with its own home does not read the default one: a default home or user home that is itself a
+  // link, and a link of the default home leading into this daemon's `app-data`.
+  const derived = opts.derived === true && resolve(path) === resolve(agentprotoHome(), "app-data") && !isLink(path)
+  // The default home is spelled, not resolved: only what holds the user's home is, so nothing of either is read.
+  const theirs = (): string => agentprotoHomeFor({}, join(resolved(dirname(homedir()), []), basename(homedir())))
+  const inDefault = (): boolean => `${fold(resolved(path, []))}/`.startsWith(`${fold(theirs())}/`)
+  const of = derived && !inDefault() ? [agentprotoHome()] : homes()
   refuse(path, protectedPaths(of), opts, NOT_WRITTEN, of)
 }
 
