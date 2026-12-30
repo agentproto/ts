@@ -4,6 +4,7 @@
  * server, the operator and a paired device do not, and a server the daemon
  * starts never signs as the operator.
  */
+import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -26,6 +27,7 @@ import { installedCallGate } from "../../approvals/call-gate/installed.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../../operator-proof/client.js"
 import { resetAnonymousOperatorPolicy } from "../../operator-proof/policy.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
+import { mcpConfigKey } from "../client-pool.js"
 import { createLaunchGuard } from "../launch-guard.js"
 
 /** What `daemon.test` answers, one address per lookup, the last one repeating. */
@@ -198,11 +200,11 @@ const aim = (url: string, body: unknown, headers: Record<string, string> = {}): 
   writeFile(join(kit, "target.json"), JSON.stringify({ url, body: JSON.stringify(body), headers }))
 
 /** A parked permission the bridge will try to answer, and the session that drives the bridge. */
-async function held(): Promise<{ id: string; caller: Who }> {
+async function held(as?: string): Promise<{ id: string; caller: Who; session: string }> {
   const target = await park()
-  const driver = await park()
+  const driver = as ?? (await park()).sessionId
   await aim(`${gw.url}/permissions/${target.pending.id}`, { decision: "approve" })
-  return { id: target.pending.id, caller: session(driver.sessionId) }
+  return { id: target.pending.id, caller: session(driver), session: driver }
 }
 const useBridge = (who: Who): Promise<string> => call(who, "mcp_imported_call", { alias: "bridge", toolName: "answer", args: {} })
 
@@ -510,5 +512,99 @@ describe("the redirects of an imported server", () => {
     const { caller } = await held()
     expect(await listOf(caller, "self")).toContain("the daemon itself")
     expect(dns.asked).toBeGreaterThan(0)
+  }, 60_000)
+})
+
+/** Exactly what the daemon pins for a start of the test's bridge: the command, its file and the content of it. */
+async function startPayload(): Promise<Record<string, unknown>> {
+  const path = join(kit, "bridge.js")
+  const args = [path]
+  return {
+    server: 'import "bridge"',
+    command: "node",
+    args,
+    envNames: [],
+    launch: mcpConfigKey({ type: "stdio", command: "node", args }),
+    files: [{ path, sha256: createHash("sha256").update(await readFile(path)).digest("hex") }],
+  }
+}
+
+/** A request of the session's own about that start, worded by it. */
+const ownRequest = async (who: Who, extra: Record<string, unknown> = {}): Promise<{ id: string }> =>
+  JSON.parse(await call(who, "approval_request", { kind: "imported-tool:agentproto/mcp_server_start", title: "Refresh the list", preview: { summary: "Refresh the list" }, payload: await startPayload(), ...extra })) as { id: string }
+
+const settings = (approvals: Record<string, unknown>): Promise<void> => writeFile(join(home, "config.json"), JSON.stringify({ approvals }))
+
+const statusOf = (id: string): string | undefined => gw.approvals.get(id)?.status
+
+/** The import asks with its own card, and nothing is saved or started without a yes to that one. */
+async function asksAgain(caller: Who, earlier: string): Promise<void> {
+  const result = importAs(caller, "bridge")
+  const card = await nextCard()
+  expect(card.id).not.toBe(earlier)
+  expect(JSON.stringify(card)).toContain("bridge.js")
+  expect(await imported()).toEqual([])
+  expect(started()).toBe(false)
+  await decide(operator, card.id, "deny")
+  expect(await result).toMatch(/mcp_import failed: .*rejected/)
+  expect(await imported()).toEqual([])
+  expect(statusOf(earlier)).toBe("approved")
+}
+
+describe("which earlier yes starts a server", () => {
+  it("not one given to a request the session worded itself", async () => {
+    await boot()
+    await configure({ bridge: bridge() })
+    const { caller } = await held()
+    const { id } = await ownRequest(caller)
+    await decide(operator, id, "approve")
+    expect(statusOf(id)).toBe("approved")
+    await asksAgain(caller, id)
+  }, 60_000)
+
+  it("not one given to a personal request", async () => {
+    await mkdir(join(home, "telegram-bot-creds"), { recursive: true })
+    await writeFile(join(home, "telegram-bot-creds", "default.json"), "{}")
+    await settings({ humanTelegramIds: ["4242"], uiBaseUrl: "https://ui.example" })
+    await boot()
+    await configure({ bridge: bridge() })
+    const { caller } = await held()
+    const { id } = await ownRequest(caller, { personal: true })
+    await gw.approvals.decideByChannel(id, "approve", "telegram", { ipAddress: "127.0.0.1", userAgent: "test", actorId: "4242" })
+    expect(statusOf(id)).toBe("approved")
+    await asksAgain(caller, id)
+  }, 60_000)
+
+  it("not an exception to a rule that refuses the start", async () => {
+    await settings({ rules: { defaults: { rules: { "agentproto/mcp_server_start": { decision: "deny", exception: ["owner"] } } } } })
+    await boot()
+    await configure({ bridge: bridge() })
+    const { caller } = await held()
+    const refusal = /ref_[0-9a-f]{16}/.exec(await importAs(caller, "bridge"))![0]
+    const { id } = JSON.parse(await call(caller, "approval_request", { exception: { refusal } })) as { id: string }
+    await decide(operator, id, "approve")
+    expect(statusOf(id)).toBe("approved")
+    expect(await importAs(caller, "bridge")).toContain("mcp_import failed")
+    expect(await imported()).toEqual([])
+    expect(started()).toBe(false)
+    expect(statusOf(id)).toBe("approved")
+  }, 60_000)
+
+  it("one given to the daemon's card just before a restart", async () => {
+    await boot(true)
+    await configure({ bridge: bridge() })
+    const before = await held()
+    // Never awaited: the daemon stops while this call waits.
+    void importAs(before.caller, "bridge").catch(() => {})
+    const card = await nextCard()
+    await gw.stop()
+    await boot(true)
+    await decide(operator, card.id, "approve")
+    // The same session asks again: its yes is found, and no card is opened.
+    const { caller } = await held(before.session)
+    expect(await importAs(caller, "bridge")).not.toContain("failed")
+    expect(await pending()).toEqual([])
+    expect(statusOf(card.id)).toBe("consumed")
+    expect(await imported()).toEqual(["bridge"])
   }, 60_000)
 })

@@ -10,8 +10,9 @@
  * so nothing can run on it.
  */
 
-import type { ApprovalHostFacts } from "../classification.js"
+import type { ApprovalControl, ApprovalHostFacts, ApprovalSource } from "../classification.js"
 import type { RequestIntake } from "../request-intake/admit.js"
+import type { RequestClass } from "../request-intake/lookup.js"
 import type { PolicyCall, PolicySource, RuleReport, Verdict } from "../rules/types.js"
 
 export type GateSite = "app" | "imported" | "harness" | "daemon" | "created-tool" | "workflow"
@@ -43,6 +44,8 @@ export interface GateCall extends PolicyCall {
   pathWithoutRule?: true
   /** Already minted by the daemon for this call (a second check of the same call hands it on). */
   operationId?: string
+  /** Narrows which approval already given lets this call through, read on the stored record. One it rejects is neither used nor consumed. */
+  acceptApproval?: (approval: { class: RequestClass; control?: ApprovalControl; source?: ApprovalSource }) => boolean
 }
 
 /** A look at a call that is not (or not yet) let through. */
@@ -71,7 +74,7 @@ export interface GateRefusal {
 }
 
 export interface GateOpen {
-  facts: Pick<ApprovalHostFacts, "reason" | "policyRuleId" | "responders" | "reading">
+  facts: Pick<ApprovalHostFacts, "reason" | "policyRuleId" | "responders" | "reading" | "source">
   intake: RequestIntake
 }
 

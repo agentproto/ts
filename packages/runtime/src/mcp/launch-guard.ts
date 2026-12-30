@@ -14,6 +14,8 @@
  *     file argument: a changed file is asked again.
  *
  * A record that is missing or unreadable admits nothing: the owner is asked.
+ * A yes already given counts only when the daemon itself wrote the card for
+ * that start, since that card shows the command.
  *
  * An imported http/sse server that points at this daemon is reached only for a
  * call that carries the operator's proof or comes from a paired device: the
@@ -48,6 +50,8 @@ import { loadImportedMcps, type ImportedMcpEntry } from "./imports.js"
 
 export const LAUNCH_APPROVALS_FILE = "mcp-launch-approvals.json"
 const TARGET = "mcp_server_start"
+/** Marks the cards this guard writes: no caller can set the source of a request. */
+const CARD_SOURCE = { type: "host", id: "mcp-launch", verified: true } as const
 
 interface LaunchFile {
   path: string
@@ -228,14 +232,16 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
       declaredDefault: "auto",
       alwaysAsk: true,
       input: shown,
+      acceptApproval: a => a.class === "ordinary" && a.control === "host" && a.source?.type === CARD_SOURCE.type && a.source.id === CARD_SOURCE.id,
       ...(sessionId !== undefined ? { sessionId } : { unidentified: claimed ?? "unproved-caller" }),
     }
     const g = await opts.gate.check(call)
     if (g.kind === "refuse") throw new Error(g.refusal.message)
     if (g.kind === "approved") opts.gate.consume(g.id, sessionId ?? call.unidentified, payload)
     else if (g.kind === "ask") {
-      // Only the owner answers, whatever a written rule delegates elsewhere.
-      const held = await opts.gate.hold(call, { ...g, open: { ...g.open, facts: { ...g.open.facts, responders: [{ who: "owner" }] } } })
+      // Only the owner answers, whatever a written rule delegates elsewhere. No reuse: the card waited on is one written here.
+      const open = { facts: { ...g.open.facts, source: CARD_SOURCE, responders: [{ who: "owner" as const }] }, intake: { ...g.open.intake, reuse: false } }
+      const held = await opts.gate.hold(call, { ...g, open })
       if (!held.allow) throw new Error(held.reason)
     } else throw new Error(`${label}: starting it needs the owner's yes and none could be asked; nothing was run.`)
     // What was accepted is what gets started: a file that moved while the card was open is a refusal.
