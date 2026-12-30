@@ -34,6 +34,7 @@ import { resolveMode, toolModesFromConfig } from "../tool-mode/index.js"
 import { approvalCardResourceUri } from "./card.js"
 import type { ApprovalsEngine } from "./engine.js"
 import { registerDelegatedDecideTool } from "./delegate-tool.js"
+import { createSuperseding, type SupersedeOutcome } from "./supersede.js"
 import { applyRulesChange, registerRulesProposeTool, settleRulesChange } from "./rules-change/index.js"
 import type { RulesChangeHooks } from "./rules-change/engine-glue.js"
 import { defaultApprovalsHomeDir } from "./store.js"
@@ -170,7 +171,8 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       "target's schema, writes `kind`, `title` and `preview` itself (yours are ignored), ignores `reach: false`, " +
       "caps `expiresAt` at 2 hours, and reads who may decide from the operator's `tools.modes` pin on that target: " +
       "a human unless the pin names an agent (`approve` with approver `agent` or `any`), and then an agent holding " +
-      "an `approval:decide` grant for the target, never yourself or your own operator. A missing, `auto` or `bypass` pin leaves it to a human.",
+      "an `approval:decide` grant for the target, never yourself or your own operator. A missing, `auto` or `bypass` pin leaves it to a human. " +
+      "With `supersedes`, the new request replaces a pending one: the old id is checked with the same right as `approval_cancel` before anything is created, then cancelled with `supersedeBy` set to the new id; the answer carries `superseded: \"<old id>\"`, or `supersedeFailed` if the old one stays open, and reusing the same old card cancels nothing (`supersedeSkipped: \"same_request\"`).",
     {
       target: z.string().min(1).optional().describe('A requestable target id, e.g. "action:pull-request:merge". Absent for a free request.'),
       kind: z.string().min(1).optional().describe('Free string naming the action class, e.g. "send", "spend", "publish". Required without `target`.'),
@@ -199,6 +201,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       exception: z.object({ refusal: z.string().min(1) }).strict().optional().describe("The ready request a refusal gave you (`request.input`): ask for one exception to the rule that refused your call. Send nothing else with it, `wake` included: an exception always wakes the session that asked, because it is how a blocked agent gets going again. The responders the rule names answer; a yes lets your next identical call through once. Refused (`exception_closed`) when the rule admits none."),
       reopens: z.string().min(1).optional().describe("The id of a request that was refused. Only with `reopenReason`: a new reason, for this same content, sent to whoever said no."),
       reopenReason: z.string().min(1).optional().describe("The new reason for `reopens`."),
+      supersedes: z.string().min(1).optional().describe("Id of a pending approval this request replaces. The old card is checked with the same right as `approval_cancel` before anything is created, then cancelled with `supersedeBy` set to the new id. Refused as `approval_not_pending`, `not_requester` or `approval_not_found` before creating anything; not with `exception` or `reopens`."),
       expiresAt: z.iso.datetime().optional().describe("Optional ISO timestamp after which a pending request auto-expires."),
       wake: z
         .boolean()
@@ -230,6 +233,13 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
       }
       try {
         refuseDaemonOnlyFields(input)
+        if (input.supersedes !== undefined && (input.exception !== undefined || input.reopens !== undefined || input.reopenReason !== undefined)) {
+          throw new ApprovalError("field_not_allowed", "`supersedes` cannot be combined with `exception` or `reopens`")
+        }
+        if (input.supersedes !== undefined) {
+          if (refusedForApp(input.supersedes)) return jsonContent({ error: "app_isolated", message: "this app is served on its own address; open it there" })
+          engine.assertCancelable(input.supersedes, requester())
+        }
         if (input.exception !== undefined) {
           // The content, the rule and the responders come from the refusal the daemon kept, never from this call.
           // The refusal says everything: a field sent beside it would be dropped without a word.
@@ -281,7 +291,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           if (!workspace) throw new Error(`${CREATED_TOOL_APPROVAL_KIND}: no workspace on this surface, refusing.`)
           ;({ title, preview } = await describeCreatedToolApproval(workspace, payload))
         }
-        const { record, reused } = engine.openRequest(
+        const create = () => engine.openRequest(
           {
             kind: kind!,
             ...(input.target !== undefined || kind === CREATED_TOOL_APPROVAL_KIND
@@ -323,6 +333,9 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           },
           requester(),
         )
+        const outcome: { record: ApprovalRecord; reused: boolean } & SupersedeOutcome =
+          input.supersedes === undefined ? create() : await createSuperseding(engine, input.supersedes, requester(), create)
+        const { record, reused, ...supersedeFields } = outcome
         const previewWarning =
           input.target === undefined && kind !== CREATED_TOOL_APPROVAL_KIND && !followsPreviewConvention(input.preview)
             ? PREVIEW_CONVENTION_WARNING
@@ -332,6 +345,7 @@ export function registerApprovalTools(server: McpServer, opts: RegisterApprovalT
           ...(reused ? { reused: true } : {}),
           ...(input.wake !== false ? wakeReport(record, reused) : {}),
           ...(previewWarning !== undefined ? { warning: previewWarning } : {}),
+          ...supersedeFields,
         })
       } catch (err) {
         if (err instanceof ApprovalError) {

@@ -1337,7 +1337,7 @@
   },
   {
     "name": "approval_request",
-    "description": "Raise an approval gate before an irreversible action (send/spend/publish/…). Pins the exact `payload` (sha256, canonical JSON) behind a decision — `approval_consume` later re-hashes and rejects any drift. Returns immediately with status \"pending\"; poll `approval_get` or block on `approval_wait`. Nothing you can call decides it. Without `target`, only a human decides, through a declared channel. With a requestable `target` (today `action:pull-request:merge`, payload `{repo: \"owner/name\", number, headSha}` with a 40-hex sha), the daemon validates the payload against the target's schema, writes `kind`, `title` and `preview` itself (yours are ignored), ignores `reach: false`, caps `expiresAt` at 2 hours, and reads who may decide from the operator's `tools.modes` pin on that target: a human unless the pin names an agent (`approve` with approver `agent` or `any`), and then an agent holding an `approval:decide` grant for the target, never yourself or your own operator. A missing, `auto` or `bypass` pin leaves it to a human.",
+    "description": "Raise an approval gate before an irreversible action (send/spend/publish/…). Pins the exact `payload` (sha256, canonical JSON) behind a decision — `approval_consume` later re-hashes and rejects any drift. Returns immediately with status \"pending\"; poll `approval_get` or block on `approval_wait`. Nothing you can call decides it. Without `target`, only a human decides, through a declared channel. With a requestable `target` (today `action:pull-request:merge`, payload `{repo: \"owner/name\", number, headSha}` with a 40-hex sha), the daemon validates the payload against the target's schema, writes `kind`, `title` and `preview` itself (yours are ignored), ignores `reach: false`, caps `expiresAt` at 2 hours, and reads who may decide from the operator's `tools.modes` pin on that target: a human unless the pin names an agent (`approve` with approver `agent` or `any`), and then an agent holding an `approval:decide` grant for the target, never yourself or your own operator. A missing, `auto` or `bypass` pin leaves it to a human. With `supersedes`, the new request replaces a pending one: the old id is checked with the same right as `approval_cancel` before anything is created, then cancelled with `supersedeBy` set to the new id; the answer carries `superseded: \"<old id>\"`, or `supersedeFailed` if the old one stays open, and reusing the same old card cancels nothing (`supersedeSkipped: \"same_request\"`).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1422,6 +1422,11 @@
         },
         "reopenReason": {
           "description": "The new reason for `reopens`.",
+          "type": "string",
+          "minLength": 1
+        },
+        "supersedes": {
+          "description": "Id of a pending approval this request replaces. The old card is checked with the same right as `approval_cancel` before anything is created, then cancelled with `supersedeBy` set to the new id. Refused as `approval_not_pending`, `not_requester` or `approval_not_found` before creating anything; not with `exception` or `reopens`.",
           "type": "string",
           "minLength": 1
         },
