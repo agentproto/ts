@@ -51,6 +51,7 @@ export class RuntimeConfigError extends Error {
     | "unsupported_continuation"
     | "model_denied"
     | "missing_auth_credential"
+    | "user_program_unavailable"
   readonly path: string
   constructor(
     code: RuntimeConfigError["code"],

@@ -121,6 +121,22 @@ export const claudeCode: AgentCliHandle = defineHarness({
     range: "=0.120.1",
     timeout_ms: 15_000,
   },
+  // A session on the user's own login (see `authSubscription.nativeLogin`
+  // below) runs the `claude` they installed, not the copy the Agent SDK ships.
+  // `minVersion` is `minimumClaudeCodeVersion` in the pinned wrapper's
+  // package.json: read it again when the pin above moves.
+  userProgram: {
+    bin: "claude",
+    label: "Claude Code",
+    env: "CLAUDE_CODE_EXECUTABLE",
+    minVersion: "2.1.327",
+    homeDirs: [".local/bin", ".claude/local"],
+    install: {
+      posix: "curl -fsSL https://claude.ai/install.sh | bash",
+      win32: "irm https://claude.ai/install.ps1 | iex",
+    },
+    update: "claude update",
+  },
   auth: {
     ref: "./SECRETS.md",
     state: { env: ["ANTHROPIC_API_KEY"] },

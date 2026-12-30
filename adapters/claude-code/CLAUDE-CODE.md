@@ -173,6 +173,17 @@ fresh install isn't strictly required if `npx` is available.
 Claude Code reads `ANTHROPIC_API_KEY` at boot. The runner forwards it
 via `sandbox.env.set` (never argv).
 
+## Which `claude` runs
+
+A session on your own Claude login (the `claude-code-oauth` source, or a
+profile imported from it) runs the `claude` installed on the machine, found on
+PATH, `~/.local/bin`, `~/.claude/local`, `~/.agentproto/npm/bin` and the usual
+system directories. It needs Claude Code 2.1.327 or newer; a missing or older
+one fails the start. `CLAUDE_CODE_EXECUTABLE`, when set, is used instead and
+version-checked. API keys, stored tokens, gateways, confined sessions, remote
+boxes and sessions without built-in tools run the copy bundled with the Agent
+SDK. The session descriptor's `program` field says which ran, and why.
+
 ## Permissions
 
 Permission profiles are not modes. Pass them as the session `posture`

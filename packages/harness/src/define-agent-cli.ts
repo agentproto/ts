@@ -61,6 +61,7 @@ import {
 import { terminateChildTree } from "./process-tree.js"
 import { assertStartTimeoutMs, createStartBudget, DEFAULT_START_TIMEOUT_MS } from "./start-timeout.js"
 import { registerChildPid, unregisterChildPid } from "./child-registry.js"
+import { installedProgram, operatorProgram } from "./user-program.js"
 import { outsideHidden } from "./confined-node-paths.js"
 import { findPinnedPackage, resolveInstalledLaunch, resolveNpxFastPath } from "./npx-fast-path.js"
 import { resolveWindowsBatchSpawn, windowsBatchShellOption } from "./win32-spawn.js"
@@ -72,6 +73,7 @@ import {
   type ArmSessionControls,
 } from "./session-controls.js"
 import type {
+  AgentCliProgram,
   AgentCliClient,
   AgentCliDefinition,
   AgentCliHandle,
@@ -1063,17 +1065,52 @@ export function createAgentCliRuntime(
       // `AgentCliAuthSubscription.nativeLogin`). Decided here, once it is known
       // whether this spawn can reach that login. A bearer the caller set
       // itself in `opts.env` is not ours to remove.
-      if (
-        authSpec?.nativeLogin &&
+      const usesOwnLogin =
+        authSpec?.nativeLogin !== undefined &&
         engageAuth &&
         !(authSpec.setEnv in (opts?.env ?? {})) &&
         !(await willConfine())
-      ) {
+      if (usesOwnLogin && authSpec?.nativeLogin) {
         delete env[authSpec.setEnv]
         for (const [key, value] of Object.entries(authSpec.nativeLogin.env)) {
           env[key] = value
           pinnedEnv.add(key)
         }
+      }
+      // Which copy of the CLI runs (`AgentCliDefinition.userProgram`): the
+      // user's own on the CLI's own login, the wrapper's everywhere else.
+      let program: AgentCliProgram | undefined
+      const userProgram = definition.userProgram
+      if (userProgram) {
+        const named =
+          env[userProgram.env]?.trim() || (usesOwnLogin ? process.env[userProgram.env]?.trim() : undefined)
+        if (named) {
+          program = await operatorProgram(userProgram, named, env)
+          env[userProgram.env] = named
+        } else if (usesOwnLogin && !nativeToolsOff) {
+          program = await installedProgram(userProgram, env)
+          if (program.source !== "bundled") env[userProgram.env] = program.path
+        } else {
+          program = {
+            source: "bundled",
+            reason: nativeToolsOff
+              ? "no-native-tools"
+              : (await willConfine())
+                ? "confined"
+                : hasGatewayAuthToken || hasGatewayBaseUrl || resolverCoupledGateway
+                  ? "gateway"
+                  : authSpec?.mode === "api-key"
+                    ? "api-key"
+                    : "not-own-login",
+          }
+        }
+        if (program.source !== "bundled") pinnedEnv.add(userProgram.env)
+        console.info(
+          `[agent-cli] ${definition.id}: ` +
+            (program.source === "bundled"
+              ? `runs the copy of ${userProgram.label} shipped with its wrapper (${program.reason})`
+              : `runs ${userProgram.label} ${program.version} at ${program.path} (${program.source})`),
+        )
       }
       // Never let a Seatbelt-confined agent launch the macOS system Chrome
       // bundle (it aborts in TransformProcessType under the profile and pops
@@ -1598,6 +1635,7 @@ export function createAgentCliRuntime(
       return {
         sessionId,
         pid: child?.pid,
+        ...(program ? { program } : {}),
         // Expose the connect-time rejection to the HOST even for adapters the
         // derived-from-model guard does not refuse: the runtime records it on
         // the descriptor so the session stops claiming the requested model.

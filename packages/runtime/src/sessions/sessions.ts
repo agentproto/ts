@@ -4577,7 +4577,7 @@ export function createSessionsRegistry(opts?: {
    * one-line subscription rather than a second copy of the liveness rules.
    */
   const bindAgentSession = (rt: SessionRuntime, session: AgentSessionLike): void => {
-    rt.agentSession = session
+    rt.desc.program = (rt.agentSession = session).program
     if (rt.desc.remote === true && typeof session.sessionId === "string" && session.sessionId.length > 0) {
       rt.desc.sandboxRemoteSessionId = session.sessionId
     }

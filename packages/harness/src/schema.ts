@@ -627,6 +627,15 @@ export const agentCliFrontmatterSchema = z
     env: z.record(z.string(), z.string()).optional(),
     install: z.array(installMethodSchema).min(1),
     version_check: versionCheckSchema,
+    userProgram: z.object({
+      bin: z.string().regex(BIN_PATTERN),
+      label: z.string().min(1),
+      env: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+      minVersion: z.string().regex(/^\d+\.\d+\.\d+$/),
+      homeDirs: z.array(sessionRelativePath).optional(),
+      install: z.object({ posix: z.string().min(1), win32: z.string().min(1) }).strict(),
+      update: z.string().min(1),
+    }).strict().optional(),
     // In-place harness upgrade recipe — see AgentCliUpgrade. Optional: a
     // pinned-npx adapter (or a curl-only install) declares nothing here and
     // `harness upgrade` refuses it rather than improvising an installer.

@@ -99,6 +99,33 @@ export interface AgentCliUpgrade {
   rollback?: string[]
 }
 
+/** See {@link AgentCliDefinition.userProgram}. */
+export interface AgentCliUserProgram {
+  /** Command name searched on PATH and in the install directories. */
+  bin: string
+  /** Name shown to the user in messages. */
+  label: string
+  /** Env var through which the wrapper takes another program. An operator who set it is respected. */
+  env: string
+  /** The oldest version (`x.y.z`) the pinned wrapper can drive. */
+  minVersion: string
+  /** Install directories of this CLI, relative to `$HOME`. */
+  homeDirs?: readonly string[]
+  /** The command that installs it. */
+  install: { posix: string; win32: string }
+  /** The command that updates it. */
+  update: string
+}
+
+/**
+ * Which program a session of a {@link AgentCliDefinition.userProgram} adapter
+ * runs. `user`: the one found installed. `operator`: the one named by the env
+ * var. `bundled`: the copy the wrapper ships, and `reason` says why.
+ */
+export type AgentCliProgram =
+  | { source: "user" | "operator"; path: string; version: string }
+  | { source: "bundled"; reason: "no-native-tools" | "confined" | "api-key" | "gateway" | "not-own-login" }
+
 export interface AgentCliAuth {
   ref?: string
   state?: { paths?: string[]; env?: string[] }
@@ -900,6 +927,13 @@ export interface AgentCliDefinition {
   env?: Record<string, string>
   install: AgentCliInstallMethod[]
   version_check: AgentCliVersionCheck
+  /**
+   * For a wrapper that ships its own copy of a CLI: how to find the one the
+   * user installed. A spawn on the CLI's own stored login
+   * ({@link AgentCliAuthSubscription.nativeLogin}) runs that one instead; see
+   * `user-program.ts`.
+   */
+  userProgram?: AgentCliUserProgram
   /**
    * How `agentproto harness upgrade <slug>` updates the INSTALLED harness
    * binary on this machine — latest-version source + in-place upgrade argv
@@ -2083,6 +2117,8 @@ export interface TurnContext {
 
 export interface AgentCliRuntimeSession {
   readonly sessionId: string
+  /** See {@link AgentCliProgram}. Absent for an adapter without `userProgram`. */
+  readonly program?: AgentCliProgram
   /**
    * OS-level process id of the spawned child, when the runtime owns a
    * real subprocess (every current arm — ACP, print — does). Lets a
