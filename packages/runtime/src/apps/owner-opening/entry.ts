@@ -11,8 +11,11 @@ export interface OwnerOpeningRegistry {
   getApp(appId: string): { access?: { remote?: boolean }; ui?: { linkRoute?: unknown } } | undefined
 }
 
+/** What the records allow once inside: every page tool of the owner, or the screen only. */
+export type ToolAccess = "owner" | "screen"
+
 export type Verdict =
-  | { ok: true; appId: string; access?: DoorAudit }
+  | { ok: true; appId: string; access?: DoorAudit; toolAccess?: ToolAccess }
   | { ok: false; refusal: AccessRefusal; access?: DoorAudit; message?: string; /** Set by the service when the host's link policy refused. */ linkPolicyRefusal?: "on" | "invalid" }
 
 /** The entry checks used at opening, at withdrawal, and in the local preview. */
@@ -23,6 +26,7 @@ export function evaluateOwnerEntry(
   registry: OwnerOpeningRegistry,
   isolation: (() => IsolationInput | undefined) | undefined,
   now: () => number,
+  checkTools = false,
 ): Verdict {
   if (setting.state !== "on" || setting.telegramIds.length === 0 || setting.telegramBotIds.length === 0) return { ok: false, refusal: "switch_off" }
   if (!setting.telegramIds.includes(telegramUserId)) return { ok: false, refusal: "not_listed" }
@@ -41,12 +45,12 @@ export function evaluateOwnerEntry(
   const remoteDenied = app.access?.remote === false
   // The registry is one more condition, never a replacement: an account must pass the checks of this function AND be allowed by its records.
   // It is asked before the closed checks below so that the audit line of those also says what it answered.
-  const allowed = judgeDoor(door, { subject: telegramUserId, appId, closedApps: setting.closedApps, remoteDenied, isolated, now: now() })
+  const allowed = judgeDoor(door, { subject: telegramUserId, appId, closedApps: setting.closedApps, remoteDenied, isolated, now: now() }, checkTools)
   const access = allowed.audit ? { access: allowed.audit } : {}
   if (setting.closedApps.some(closed => isSameApp(closed, appId))) return { ok: false, refusal: "app_closed", ...access }
   if (remoteDenied) return { ok: false, refusal: "remote_denied", ...access }
   if (isolated) return { ok: false, refusal: "app_isolated", ...access }
   // Anything but a plain yes refuses.
   if (allowed.ok !== true) return { ok: false, refusal: allowed.refusal, ...access, ...(allowed.message ? { message: allowed.message } : {}) }
-  return { ok: true, appId, ...access }
+  return { ok: true, appId, ...access, ...(allowed.toolAccess ? { toolAccess: allowed.toolAccess } : {}) }
 }

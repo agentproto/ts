@@ -17,6 +17,9 @@ import { maskedPreview } from "../../approvals/masked-preview.js"
 import { appTarget } from "../../permissions/target-id.js"
 import type { AppToolApprovals } from "../tool-approval.js"
 
+/** What `holdCrossAppApproval` answers when the request was opened and no one answered before its end. */
+export const CROSS_APP_APPROVAL_TIMED_OUT = "approval timed out; tool was not executed"
+
 const DEFAULT_APPROVAL_TIMEOUT_MS = 45_000
 
 export interface CrossAppApprovalCall {
@@ -49,7 +52,7 @@ export async function holdCrossAppApproval(approvals: AppToolApprovals, call: Cr
     payload,
     expiresAt: new Date(deadline).toISOString(),
   }, requester, { deadline, ...(call.signal ? { signal: call.signal } : {}) })
-  if (outcome.outcome === "expired") return "approval timed out; tool was not executed"
+  if (outcome.outcome === "expired") return CROSS_APP_APPROVAL_TIMED_OUT
   if (outcome.outcome === "cancelled") return "approval cancelled; tool was not executed"
   if (outcome.outcome === "disappeared") return "approval disappeared; tool was not executed"
   if (outcome.status !== "approved") return `approval ${outcome.status}; tool was not executed`

@@ -9,12 +9,23 @@ export type HoldEngine = HumanApprovalEngine & { consume(id: string, requester: 
 
 const DEFAULT_TTL_MS = 10 * 60_000
 
+export interface HoldOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
+  /** Stop waiting earlier than the card's expiry, leaving its decision available to the gate. */
+  waitUntil?: number
+  /** The caller rechecks its authority before consuming. */
+  deferConsumption?: boolean
+}
+
+export type HoldResult = { allow: true; approvalId?: string } | { allow: false; reason: string; pending?: true }
+
 export async function holdForApproval(
   engine: HoldEngine,
   call: GateCall,
   g: Extract<GateDecision, { kind: "ask" }>,
-  opts: { timeoutMs?: number; signal?: AbortSignal } = {},
-): Promise<{ allow: true } | { allow: false; reason: string }> {
+  opts: HoldOptions = {},
+): Promise<HoldResult> {
   const label = call.target
   const requester: ApprovalRequester = call.sessionId ? { sessionId: call.sessionId } : call.unidentified ? { sessionId: call.unidentified } : { operator: true }
   const ttl = opts.timeoutMs ?? DEFAULT_TTL_MS
@@ -28,9 +39,13 @@ export async function holdForApproval(
       preview: { target: label, args: maskedPreview(call.input ?? {}), ...(call.pageOnly ? { presentation: "webview" } : {}) },
       payload: call.payload,
       expiresAt: new Date(Date.now() + ttl).toISOString(),
-    }, requester, { deadline, ...(opts.signal ? { signal: opts.signal } : {}) })
+    }, requester, { deadline: Math.min(deadline, opts.waitUntil ?? deadline), leavePending: opts.waitUntil !== undefined, ...(opts.signal ? { signal: opts.signal } : {}) })
+    if (outcome.outcome === "expired" && outcome.pending) {
+      return { allow: false, pending: true, reason: "Approval is pending." }
+    }
     if (outcome.outcome !== "decided") return { allow: false, reason: `${label}: no decision (${outcome.outcome}); nothing was run.` }
     if (outcome.status !== "approved") return { allow: false, reason: `${label} was ${outcome.status === "denied" ? "rejected" : outcome.status}; nothing was run.` }
+    if (opts.deferConsumption) return { allow: true, approvalId: outcome.id }
     engine.consume(outcome.id, requester, call.payload)
     return { allow: true }
   } catch (err) {

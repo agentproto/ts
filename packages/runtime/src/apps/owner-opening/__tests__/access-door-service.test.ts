@@ -643,6 +643,8 @@ describe('switch "registry": what an unwelcome caller can make the host do or sa
     if (!launched.ok) throw new Error(launched.error)
     const key = await r.svc.redeem(launched.code, APP, undefined)
     if (!key.ok) throw new Error(key.error)
+    expect(await r.svc.checkTargetApp(key.key, OTHER, true)).toEqual({ ok: false })
+    expect(await r.svc.checkTargetApp(key.key, APP, true)).toMatchObject({ ok: true, toolAccess: "owner" })
     await writeConfig(SWITCH_ON, { closedApps: [LAUNCHER] })
     expect((await r.svc.checkKey(key.key, APP)).ok).toBe(false)
     expect((await r.svc.launch(start.grant, APP, launcher, undefined)).ok).toBe(false)

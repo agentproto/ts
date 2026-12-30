@@ -97,6 +97,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
         "`toolName` is the server's own name, not a namespaced one.",
         "The daemon does not validate `args`; the upstream does, and its error comes back as the result.",
         "A tool outside `allowTools`, an unknown alias or a connection failure is returned as a tool error naming the alias and tool.",
+        "A registry owner's app page calls under its owner-opening account. The import guard refuses approvals and local file resolution on that route.",
       ],
     },
     mcp_login_start: {

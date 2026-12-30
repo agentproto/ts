@@ -21,6 +21,8 @@ it works on the files of this machine and needs no daemon.
 The [Telegram door](../../reference/owner-opening-tools.md#who-may-enter-accessdoorstelegram)
 can require the registry to authorize a Telegram Mini App account in addition to
 `apps.ownerOpening.telegramIds`.
+`app.screen.open` admits the account to the screen and `app.tools.use` allows the app's
+page tools under the owner-opening checks. The built-in `role://owner` covers both.
 
 ## Where it is
 

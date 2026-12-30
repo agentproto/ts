@@ -22,6 +22,8 @@ import { TELEGRAM_PROVIDER } from "../../messaging/telegram-channel-adapter.js"
 
 /** What a person needs on an app to enter it from a channel. */
 export const OPEN_APP_PERMISSION = "app.screen.open"
+/** Covered by the built-in owner role's wildcard. Screen-only bindings do not grant it. */
+export const USE_APP_TOOLS_PERMISSION = "app.tools.use"
 
 export const SWITCH_INVALID_MESSAGE =
   "The access setting cannot be used. All access is refused until it is repaired on the machine that runs the host."
@@ -90,7 +92,7 @@ export interface DoorAudit {
 
 export type DoorVerdict =
   /** No `audit`: the door is not switched on. */
-  | { ok: true; audit?: DoorAudit }
+  | { ok: true; audit?: DoorAudit; toolAccess?: "owner" | "screen" }
   /** `message`: a fixed sentence for a proved owner, set when the records or the switch cannot be used. */
   | { ok: false; refusal: "access_refused" | "access_unavailable"; audit: DoorAudit; message?: string }
 
@@ -139,7 +141,7 @@ function derivedDenies(question: DoorQuestion): { denies: Binding[] } | { malfor
   return { denies }
 }
 
-export function judgeDoor(state: DoorState, question: DoorQuestion): DoorVerdict {
+export function judgeDoor(state: DoorState, question: DoorQuestion, checkTools = false): DoorVerdict {
   if (state.switch === "absent") return { ok: true }
   const identity = { provider: TELEGRAM_PROVIDER, subject: question.subject }
   const who = `${identity.provider}:${identity.subject}`
@@ -168,9 +170,14 @@ export function judgeDoor(state: DoorState, question: DoorQuestion): DoorVerdict
   const derived = derivedDenies(question)
   if ("malformed" in derived) return refused(`derived-deny-malformed:${derived.malformed}:everyone-is-refused`)
 
-  const act = { identity, permission: OPEN_APP_PERMISSION, resource }
-  const decision = decide({ ...act, registry, context: { now: new Date(question.now) }, agent: null, extraDenies: derived.denies })
+  const ask = (permission: string) => {
+    const act = { identity, permission, resource }
+    const decision = decide({ ...act, registry, context: { now: new Date(question.now) }, agent: null, extraDenies: derived.denies })
+    return { decision, allowed: isAllowedDecision(decision, act) }
+  }
+  const { decision, allowed } = ask(OPEN_APP_PERMISSION)
   const { reason, bindingId } = decision
-  if (!isAllowedDecision(decision, act)) return refused(reason, bindingId)
-  return { ok: true, audit: audit(reason, bindingId) }
+  if (!allowed) return refused(reason, bindingId)
+  const toolAccess = checkTools ? (ask(USE_APP_TOOLS_PERMISSION).allowed ? "owner" : "screen") : undefined
+  return { ok: true, audit: audit(reason, bindingId), ...(toolAccess ? { toolAccess } : {}) }
 }

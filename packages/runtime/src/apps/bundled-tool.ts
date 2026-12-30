@@ -16,7 +16,7 @@ import { APP_DATA_BINDINGS_ENV, resolveToolBindings } from "./data-bindings.js"
 import type { InstalledApp } from "./registry.js"
 import { driverRequestedSecrets, mergeDeclaredSecrets, type AppSecretSource } from "./secret-resolution.js"
 import { reachableNames } from "./reachable-names.js"
-import { ApprovalRefusal, authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
+import { ApprovalRefusal, authorizeAppTool, type AppToolApprovals, type OwnerAppApproval, type ToolApprovalPolicy } from "./tool-approval.js"
 
 /**
  * Run one of the app's OWN bundled TOOL.md contracts through its DRIVER.md
@@ -33,7 +33,7 @@ export async function runBundledAppTool(
   appDataDir?: string,
   secrets?: Record<string, string>,
   callerSessionId?: string,
-  approvalContext?: { unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp; recheckBeforeRun?: RecheckBeforeRun; /** A person already said yes to this call before it got here (a cross-app `approve`). */ yesGiven?: boolean },
+  approvalContext?: { ownerApproval?: OwnerAppApproval; unidentified?: string; callerDenyGrants?: readonly Grant[]; callerInherited?: InheritedNow; appId: string; hostProblem?: string | undefined; approvals?: AppToolApprovals; policy?: ToolApprovalPolicy; signal?: AbortSignal; timeoutMs?: number; appSecrets?: AppSecretSource; installed?: InstalledApp; recheckBeforeRun?: RecheckBeforeRun; /** A person already said yes to this call before it got here (a cross-app `approve`). */ yesGiven?: boolean },
 ): Promise<{ found: false } | { found: true; output: unknown }> {
   // Taken before the first await: a session that retires while the manifest loads or the approval is awaited
   // must not be handed a token afterwards.
@@ -55,6 +55,7 @@ export async function runBundledAppTool(
   await authorizeAppTool(bundledTool, approvalContext?.appId ?? "", args, {
     reachable: reachableNames(approvalContext?.installed, bundledTool.id, approvalContext?.appId ?? ""),
     approvals: approvalContext?.approvals, policy: approvalContext?.policy, callerSessionId, ...(approvalContext?.callerDenyGrants ? { callerDenyGrants: approvalContext.callerDenyGrants } : {}), ...(approvalContext?.callerInherited ? { callerInherited: approvalContext.callerInherited } : {}),
+    ...(approvalContext?.ownerApproval ? { ownerApproval: approvalContext.ownerApproval } : {}),
     signal: approvalContext?.signal, timeoutMs: approvalContext?.timeoutMs,
     ...(approvalContext?.unidentified !== undefined ? { unidentified: approvalContext.unidentified } : {}),
     onApproved: (id, exception) => { approvalId = id; lifted = exception },
@@ -63,7 +64,7 @@ export async function runBundledAppTool(
     ...(linkSession !== undefined ? { linkSession, onHeld: (id: string) => { held = id } } : {}),
   })
   } catch (err) {
-    throw err instanceof ApprovalRefusal || err instanceof CallGateRefusal ? Object.assign(err, { errorCode: "approval_required" as const }) : err
+    throw err instanceof ApprovalRefusal || err instanceof CallGateRefusal ? Object.assign(err, { errorCode: err instanceof ApprovalRefusal && err.pending ? "approval_pending" : "approval_required" }) : err
   }
   // Held for this call and given back if the tool never starts; once it starts, the yes is the call's (or lost).
   let started = false

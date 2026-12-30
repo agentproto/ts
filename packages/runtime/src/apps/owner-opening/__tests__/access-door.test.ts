@@ -12,6 +12,7 @@ import {
   readDoorState,
   readTelegramDoorSwitch,
   SWITCH_INVALID_MESSAGE,
+  USE_APP_TOOLS_PERMISSION,
   telegramDoorSwitch,
   type DoorQuestion,
   type DoorState,
@@ -84,6 +85,15 @@ describe("what the door answers", () => {
 
   it("allows a recorded owner, naming the person and the binding", () => {
     expect(judgeDoor(on(), ask())).toEqual({ ok: true, audit: { identity: `telegram:${SUBJECT}`, personId: "ada", decision: "allowed", bindingId: "own" } })
+  })
+
+  it("asks for page tools separately from entry and honours a deny of just that permission", () => {
+    expect(judgeDoor(on(), ask(), true)).toMatchObject({ ok: true, toolAccess: "owner" })
+    expect(judgeDoor(on({ bindings: [binding("open", { permissions: ["app.screen.open"] })] }), ask(), true))
+      .toMatchObject({ ok: true, toolAccess: "screen" })
+    const deny = binding("deny", { permissions: [USE_APP_TOOLS_PERMISSION], effect: "deny" })
+    expect(judgeDoor(on({ bindings: [owner, deny] }), ask(), true)).toMatchObject({ ok: true, toolAccess: "screen" })
+    expect(judgeDoor({ switch: "absent" }, ask(), true)).toEqual({ ok: true })
   })
 
   it("refuses an identity no record knows, with no message", () => {

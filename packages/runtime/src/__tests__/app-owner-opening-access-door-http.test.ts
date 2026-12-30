@@ -190,15 +190,12 @@ describe("the access door over HTTP", () => {
     })
   })
 
-  it("leaves what a call may run as it was, switched on or not", async () => {
+  it("preserves the door-off refusal for session actions", async () => {
     await withServer(async base => {
-      await writeRegistry()
-      for (const access of [undefined, ON]) {
-        await writeConfig(access)
-        const key = await openKey(base)
-        const res = await post(base, `/apps/${enc(SC)}/tool-call`, { tool: "agent_prompt", args: { sessionId: "sess_1" } }, { "x-agentproto-owner-key": key })
-        expect(await res.json()).toEqual({ ok: false, error: "host_only" })
-      }
+      await writeConfig(undefined)
+      const key = await openKey(base)
+      const res = await post(base, `/apps/${enc(SC)}/tool-call`, { tool: "agent_prompt", args: { sessionId: "sess_1" } }, { "x-agentproto-owner-key": key })
+      expect(await res.json()).toEqual({ ok: false, error: "host_only" })
       expect(dispatched).toEqual([])
     })
   })

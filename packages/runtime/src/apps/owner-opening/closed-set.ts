@@ -1,9 +1,10 @@
 /**
- * AIP-53, owner opening, rule 8: the host's closed set, and the host reads that ARE open.
+ * Tool classifications for the owner opening. The first section applies to the screen-access path;
+ * the registry owner's page-tool boundary follows it.
  *
  * The closed set states rule 8 and nothing more: spending, starting agents, installing, updating or removing apps, approvals, credentials and
  * accounts, devices and pairing, tunnels, host configuration, host files and terminals, and the reads of those. One explicit list with a reason
- * per entry. It wins over everything: a tool in it is never open to the owner's key, whatever the app's `ui.tools`, `exposes` or
+ * per entry. It wins for screen access: a tool in it is never open there, whatever the app's `ui.tools`, `exposes` or
  * `ui.remote.open` say. It is closed by NAME even for a tool of an app that bears the same name: a deliberate, stricter choice than the spec asks
  * for (the spec says the name decides nothing for an app tool), so the names of the host's own tools are not the apps' to reuse.
  *
@@ -255,4 +256,129 @@ const CLOSED_BY_NAME: ReadonlyMap<string, string> = new Map(CLOSED_HOST_TOOLS.ma
 /** Why this tool name is in the closed set (rule 8), or undefined when it is not. Exact names only: a host tool that is in no list is closed anyway (it is not an open host read). */
 export function closedHostReason(tool: string): string | undefined {
   return CLOSED_BY_NAME.get(tool)
+}
+
+
+export type OwnerRefusalWhere = "approval-card" | "paired-browser" | "reopen"
+
+interface OwnerPageClosedEntry extends ClosedEntry {
+  readonly where: OwnerRefusalWhere
+}
+
+const pageGroup = (where: OwnerRefusalWhere, reason: string, tools: readonly string[]): OwnerPageClosedEntry[] =>
+  group(reason, tools).map(entry => ({ ...entry, where }))
+
+/** Known daemon tools the registry owner may reach through the normal page dispatcher.
+ * Each still needs the applicable page declaration, tool gates and argument checks.
+ */
+export const OWNER_PAGE_SESSION_ARGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["agent_start", new Set("harness adapter presetId workspaceSlug cwd prompt label labelAddressing exclusiveLabel mode boardId taskId idempotencyKey dedupe permissionHold sentinel allowSharedCwd keepAlive skills bundles bundleValidation daemonMount model effort route inference access posture contextProfile wait maxCostUsd full fields".split(" "))],
+  ["agent_prompt", new Set("sessionId id prompt interrupt queue steer deliverWithin deliverWithinVia dedupeKey".split(" "))],
+  ["agent_kill", new Set("sessionId id reason outcome".split(" "))],
+  ["agent_interrupt", new Set("sessionId id".split(" "))],
+  ["agent_set_model", new Set("sessionId id model".split(" "))],
+  ["agent_set_effort", new Set("sessionId id effort".split(" "))],
+  ["agent_set_posture", new Set("sessionId id posture".split(" "))],
+  ["session_restart", new Set("sessionId idOrName cols rows model effort access route posture contextProfile harness mode maxCostUsd preferNativeTerminal".split(" "))],
+  ["session_archive", new Set("sessionId idOrName".split(" "))],
+  ["session_unarchive", new Set("sessionId idOrName".split(" "))],
+  ["session_rename", new Set("sessionId idOrName label title newSlug".split(" "))],
+  ["session_set_pinned", new Set("sessionId idOrName pinned".split(" "))],
+  ["session_reorder_pinned", new Set("ids".split(" "))],
+  ["session_mark_completed", new Set("sessionId idOrName verdict summary note".split(" "))],
+  ["session_continue_fresh", new Set("sessionId idOrName harness adapter model access notes askSource".split(" "))],
+  ["session_compact", new Set("sessionId idOrName".split(" "))],
+  ["session_queue_list", new Set("sessionId idOrName limit cursor fields full".split(" "))],
+  ["session_queue_deliver", new Set("sessionId idOrName queueId queueIds".split(" "))],
+  ["session_queue_drop", new Set("sessionId idOrName queueId".split(" "))],
+  ["session_queue_promote", new Set("sessionId idOrName queueId".split(" "))],
+])
+
+export const OWNER_PAGE_HOST_TOOLS: ReadonlySet<string> = new Set([
+  ...OWNER_PAGE_SESSION_ARGS.keys(),
+  "user_preset_save", "user_preset_delete",
+  "account_health_list", "account_slots_list", "activities_list", "adapter_list", "adapter_models", "agent_output",
+  "agent_sessions_list", "agentproto_agents_overview", "agentproto_bureau_sessions", "agentproto_reviews",
+  "agentproto_session_story", "agentproto_sessions", "agentproto_store", "agentproto_work_board", "app_artifact_get",
+  "app_catalog", "app_data_list", "app_data_read", "app_data_write", "app_install", "app_install_plan",
+  "app_install_plan_apply", "app_list", "app_list_applied", "app_modules", "app_resync", "app_run", "app_session_events",
+  "app_session_tree", "app_setup_status", "app_skill_get", "app_state_append", "app_state_get", "app_state_list", "app_status",
+  "app_stop", "app_tool_call", "app_uninstall", "app_updates", "auth_profile_list", "batch_list", "batch_results",
+  "batch_status", "catalog_diff", "catalog_models", "catalog_provider_models", "conversation_read", "conversation_status",
+  "cron_delete", "cron_get", "cron_list", "cron_run", "cron_runs", "daemon_health",
+  "decision_collect_evidence", "decision_select_review", "decision_stage_classify", "decision_stage_escalate",
+  "decision_stage_rules", "decision_validate_verdict", "desktop_conversation_list", "desktop_conversation_read", "device_list",
+  "directory_list", "file_info", "file_read", "followup_get", "followup_list", "harness_capabilities", "harness_list",
+  "harness_models", "harness_preset_list", "host_load", "inbox_ack", "inbox_list", "inbox_wait", "jury_status",
+  "list_eval_reporters", "list_provider_presets", "list_sandbox_providers", "list_sentinel_adapters", "list_voice_providers",
+  "mcp_app_ui_index", "mcp_app_ui_read", "mcp_discovered_list", "mcp_imported_call", "mcp_imported_list",
+  "mcp_imported_status", "mcp_imported_tool_list", "memory_archive", "memory_dismiss", "memory_list", "memory_read",
+  "memory_recall", "memory_search", "memory_supersede", "memory_write", "model_roles", "permissions_explain",
+  "permissions_list", "policy_list", "policy_status", "quota_status", "review_ledger", "review_status", "routine_list",
+  "routine_reconcile", "routine_set_enabled", "routine_trigger", "run_events", "session_artifact_get", "session_artifact_list",
+  "session_capabilities", "session_commands", "session_context_status", "session_events_poll", "session_evidence",
+  "session_flag_status", "session_follows", "session_gc_status", "session_labels", "session_list",
+  "session_recap", "session_search", "session_stats", "session_transcript", "session_tree", "session_usage",
+  "session_wrapup_status", "sessions_report", "summarize_session", "task_claim", "task_create", "task_list",
+  "task_steward_status", "task_update", "tool_calls_list", "tool_help", "tool_job_cancel", "tool_job_get", "tool_job_list",
+  "transcript_read", "transcript_search", "usage_rollup", "user_preset_list", "user_preset_resolve", "workflow_artifact_get",
+  "workflow_cancel", "workflow_definition_get", "workflow_definition_list", "workflow_list", "workflow_retry",
+  "workflow_run_file", "workflow_status", "workspace_brain_ingest", "workspace_brain_query", "workspace_brain_status",
+])
+
+/**
+ * Tools that install or update an app. From the page they always ask a person on an approval card: the page's own confirm step is the only other check,
+ * and an update can change the app's source or widen its rights without that being known before it is written. `app_uninstall` is not here.
+ */
+export const OWNER_PAGE_ALWAYS_ASK: ReadonlySet<string> = new Set(["app_install", "app_install_plan_apply", "app_resync"])
+
+/**
+ * The registry owner's tool boundary. Keep this explicit: new daemon tools
+ * need a reviewed disposition before they can be reached through this door.
+ */
+const OWNER_PAGE_SPECIAL_REFUSALS: readonly OwnerPageClosedEntry[] = [
+  ...pageGroup("approval-card", "Answers to approvals and permission requests belong to their own card.", [
+    "approval_cancel", "approval_consume", "permissions_respond", "run_request_input", "workflow_escalation_resolve",
+  ]),
+  ...pageGroup("paired-browser", "The host manages approvals, policy and permission settings separately from app tool calls.", [
+    "approval_get", "approval_request", "approval_routing_explain", "approval_rules_propose", "approval_wait", "policy_ack",
+    "policy_attach", "policy_cancel",
+  ]),
+  ...pageGroup("paired-browser", "This tool handles session identity, lineage or a session-scoped capability.", [
+    "agent_export",
+    "agent_set_operator_label", "agent_set_prompt_policy", "session_adopt",
+    "session_checkpoint", "session_command_self", "session_continue_interrupted",
+    "session_follow", "session_gc", "session_handoff", "session_judge_jev", "session_migrate",
+    "session_monitor",
+    "session_role_refresh", "session_role_watch", "session_screencast_frame",
+    "session_set_keepalive", "session_unfollow", "session_wrapup_apply",
+    "session_wrapup_plan",
+  ]),
+  ...pageGroup("paired-browser", "This dispatcher cannot carry the owner's tool restrictions and approval recheck.", [
+    "app_call", "app_module_call", "created_tool_call",
+  ]),
+  ...pageGroup("paired-browser", "This tool can attach to session lineage or install a job that runs arbitrary host actions.", [
+    "cron_create", "cron_update",
+  ]),
+  // The connected-tool guard must cover this entry before it can move to OWNER_PAGE_HOST_TOOLS.
+  ...pageGroup("paired-browser", "The connected-tool host requires the same guard as other imported calls.", [
+    "mcp_app_tool_call",
+  ]),
+  ...pageGroup("paired-browser", "The tool can run host commands without app confinement.", [
+    "command_execute", "terminal_input", "terminal_start",
+  ]),
+]
+
+const specialNames = new Set(OWNER_PAGE_SPECIAL_REFUSALS.map(entry => entry.tool))
+const OWNER_PAGE_CLOSED_TOOLS: readonly OwnerPageClosedEntry[] = [
+  ...OWNER_PAGE_SPECIAL_REFUSALS,
+  ...CLOSED_HOST_TOOLS
+    .filter(entry => !OWNER_PAGE_HOST_TOOLS.has(entry.tool) && !specialNames.has(entry.tool))
+    .map(entry => ({ ...entry, where: "paired-browser" as const })),
+]
+
+const OWNER_PAGE_CLOSED_BY_NAME = new Map(OWNER_PAGE_CLOSED_TOOLS.map(entry => [entry.tool, entry]))
+
+export function ownerPageClosedTool(tool: string): OwnerPageClosedEntry | undefined {
+  return OWNER_PAGE_CLOSED_BY_NAME.get(tool)
 }

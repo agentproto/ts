@@ -110,6 +110,23 @@ export const PROJECTIONS: Readonly<Record<string, (value: Json) => Json>> = {
 export function projectOwnerResult(tool: string, result: Json): Json {
   const project = PROJECTIONS[tool]
   if (project === undefined) return result
+  return projectMcpResult(result, project)
+}
+
+/** Preserve the page result's shape while removing credential fields, including in the native tool envelope. */
+const PAGE_CREDENTIAL_KEY = /^(?:authorization|password|passwd|cookie|secret|api[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|bearer[-_]?token|private[-_]?key|ptyResumeEnv)$/i
+
+function maskPageCredentials(value: Json): Json {
+  if (Array.isArray(value)) return value.map(maskPageCredentials)
+  if (value === null || typeof value !== "object") return value
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, PAGE_CREDENTIAL_KEY.test(key) ? "[removed]" : maskPageCredentials(child)]))
+}
+
+export function projectOwnerPageResult(result: Json): Json {
+  return projectMcpResult(result, maskPageCredentials, true)
+}
+
+function projectMcpResult(result: Json, project: (value: Json) => Json, preserveText = false): Json {
   const once = (v: Json): Json => {
     const projected = project(v)
     if (projected === null || typeof projected !== "object") return projected
@@ -118,7 +135,11 @@ export function projectOwnerResult(tool: string, result: Json): Json {
     return { ...(projected as object), content: content.map(block => {
       const text = (block as { text?: unknown } | null)?.text
       if (typeof text !== "string") return block
-      try { return { ...(block as object), text: JSON.stringify(once(JSON.parse(text))) } } catch { return block }
+      try {
+        const parsed = JSON.parse(text) as Json
+        const clean = JSON.stringify(once(parsed))
+        return preserveText && clean === JSON.stringify(parsed) ? block : { ...(block as object), text: clean }
+      } catch { return block }
     }) }
   }
   return once(result)

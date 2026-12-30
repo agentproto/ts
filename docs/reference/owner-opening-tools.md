@@ -2,7 +2,7 @@
 
 When the owner opens an app from a messaging client (AIP-53, "Owner opening from a messaging client"), the page gets a session key. The key is a kind of its own, sent in its own header, and it reaches one route: `POST /apps/<appId>/tool-call`. This page says what that route does with a call that carries one.
 
-The key adds no right. A call it opens runs through the same path as a call from the app's own page, with the same action gate. No session is named, and no human approval can be asked: a call that would need one is refused. App tools are judged for `owner-opening:<account>`, never as the operator, and so are host tools: before a host tool runs, the action gate and the written approval rules are read for that subject. A deny rule refuses it, and a rule that would ask a person refuses it too (`host_only`, reason `host_gate_rule` or `host_gate_needs_approval` in the audit line). Only the owner's key goes through this; a page call keeps its own path.
+The key proves which account opened the app. A call uses either the screen-access rules or the registry owner's page-tool rules below. Both paths use the app page dispatcher and carry no caller session.
 
 Bounds. A call is answered after at most 60 seconds, and an answer over 2 MiB (counted in bytes) is replaced by `result_too_large`. A call that fails answers the stable code `call_failed` (or `approval_required`), never the message of the error. At most 8 calls run at once per key: the ninth answers `429 {"error":"too_many_calls"}`. A slot is held until the underlying work really ends, not until the answer is given. The abort signal reaches an app's driver; a host tool's dispatch accepts none, so there the held slot is the bound. A refused call is charged to the same budget as the refusals of the opening's own POSTs, and the key is checked in its cheap form (exists, not expired, right app) before the body is read.
 
@@ -41,11 +41,21 @@ A button value is made only for an account the registry allows on that app, and 
 
 With an `access` section in `config.json`, a key written twice anywhere in the file also stops every writer (`config_set`, the CLI, the editor extension): saving would keep only the last one. The phone connection setting reads as invalid then.
 
-What a call may run does not change with the switch: the reads of the rules below, and nothing more. For a call to another app, the calling app's share is still its own `ui.crossApp` list: apps hold no bindings of their own yet.
-
 An audit line of a judged entry adds `identity=telegram:<account> person=<id> decision=<reason> binding=<id>` (the last three when known): ids and fixed words, no name and no argument (a value that is not plain prints as `(unprintable)`). With the switch absent an opening's line adds only `door=off`.
 
-## The decision
+## Registry owner page tools
+
+When the registry door is on, the host also asks for `app.tools.use` on the exact installed app. The built-in `role://owner` covers this permission. An account with only `app.screen.open` gets the screen-access reads. With the door absent, the screen-access rules below are used as before.
+
+Registry owners can call tools available to the app's own page, including its `ui.pageTools` on its own route. The host checks `ui.remote.close` on the tool inside an `app_tool_call` envelope. A tool whose read status is unknown requires an opening from the host's own menu button, as does a write. The stable code `owner_button_required` asks the page to reopen from the menu.
+
+Normal approval cards and deny rules apply. After a yes, the host checks the key, button, door and permission again before running the tool. The request carries no caller session. Page-declared session controls and user preset changes require a button opening. Session controls accept ordinary targets and a limited set of arguments, including an existing access profile where the tool supports it. The app can start its own declared workflow file and stop work that belongs to it. Direct host commands and dispatchers that cannot carry the checks stay in the paired browser. The answer keeps the page's result envelopes, with credential fields, owner links and button values redacted.
+
+A pending native or rule-based app-tool approval can return `approval_required` before the call deadline. The card retains its usual expiry. After approval, repeat the same call with the same opening key. The daemon checks access again and consumes the approval once. When there is no pending card to use, follow the paired-browser guidance.
+
+Approval and permission answers belong on their cards in the chat. Pairing and trust, access records, host settings, tool modes, approval rules, credentials and account changes belong in the paired browser or on the computer. Link and button minting retain their own routes. Registry tool refusals carry a short `message` and, when there is a destination, `where` set to `approval-card`, `paired-browser` or `reopen`. The owner call audit records the account, app, inner tool and outcome of each call outside the known reads, subject to the existing refusal log cap.
+
+## Screen-access tool rules
 
 One pure function (`apps/owner-opening/decide.ts`) answers open or closed, in this order:
 
@@ -59,7 +69,7 @@ One pure function (`apps/owner-opening/decide.ts`) answers open or closed, in th
 
 On `app_data_*` and `app_state_*` the app id of the route is forced. A value naming another app is refused, never rewritten.
 
-Every closed call answers `403 {"error":"host_only"}`, with no detail that could name another app. The reason is written to the audit line.
+A closed call answers `403` with `error: "host_only"`. The reason is written to the audit line. These rules refuse calls that would ask for approval. App tools and host reads are judged for `owner-opening:<account>`.
 
 ## One proof, one use
 
@@ -69,7 +79,7 @@ A Telegram proof serves one of these: the entry page without a button value, the
 
 ## The host's own button
 
-The session link and imported tools need a key opened from the host's own button. Reads do not: a button without a value keeps opening the app.
+The session link, imported tools and registry owner calls outside the known reads need a key opened from the host's own button. A button without a value still opens the app for reads.
 
 - The button's address is the entry page with `?button=<value>`: `<public base>/apps/<appId>/open/telegram[/<page>]?button=<value>`. The page takes the value out of the address before it sends anything, sends it to the exchange (`{ "initData": "...", "button": "..." }`), and never passes it to the app's page.
 - A value is made for one app, one account and one bot, has an expiry of 30 days at most, and counts only together with a proof of that account and bot. It is an HMAC under a key of its own (`keys/owner_button_hmac` in the host's home, mode 0600).
@@ -96,7 +106,7 @@ answers
 
 ## One exception: a link for one agent session
 
-The closed set says the owner's key never sends a message, interrupts a session or answers a permission. One route deliberately steps around that, and only that route: `POST /apps/@agentproto/session-chat/open/telegram/session-link` with `{ "sessionId": "<id>" }`, the key in its own header. It needs a key opened from the host's own button (above). It trades the key of the session app (never another app's) for the same link-session token that the link a chat message carries yields: the same claims, the same `ui.toolScope`, the same reads of that one session, nothing more. The key itself opens no tool it did not open before.
+A page that needs a session-scoped authorization uses `POST /apps/@agentproto/session-chat/open/telegram/session-link` with `{ "sessionId": "<id>" }`, the key in its own header. It needs a key opened from the host's own button (above). It trades the key of the session app (never another app's) for the same link-session token that the link a chat message carries yields: the same claims, the same `ui.toolScope`, the same reads of that one session, nothing more. The key itself opens no tool it did not open before.
 
 What the route adds, each with a test:
 
@@ -108,13 +118,13 @@ What the route adds, each with a test:
 
 ## Another app, through `ui.crossApp`
 
-With the key, a call to another app's tool (`?crossApp=<target>`) is open only if: the key's app declares the tool in `ui.crossApp`; the target exposes it with `access: read` and its TOOL.md agrees (the stricter wins); it is outside the closed set and the target's `ui.remote.close`; and the target is installed, not closed by the owner, not isolated and not `access.remote: false`. A write is refused. Link and device tokens keep being refused there.
+For `?crossApp=<target>`, the host checks the target before evaluating the `ui.crossApp` declaration and the target's exposed tool rules. With the registry door on, a key from the launcher also requires the target to be in the launcher's `allowedApps`. The target's `ui.remote.close`, `closedApps`, `access.remote: false` and isolation apply. When the registry grants `app.tools.use` on both apps, the shared page rules for writes and approvals apply. Screen access supports only an exposed read whose tool card also declares a read. Page-only tools are reserved to the target's own route.
 
 ## Files a page shows
 
 An image or a PDF loaded from a host folder comes from `GET /apps/<appId>/external-blob`, through an `<img>` or an `<iframe>` that cannot send a header. The key never goes in a URL, so this route stays closed to it.
 
-## Host reads that are open
+## Host reads under screen access
 
 The data plane of the app itself (`app_data_list`, `app_data_read`, `app_state_get`, `app_state_list`, with the route's app id forced), the runner pickers (`adapter_list`, `adapter_models`, `catalog_models`, `harness_capabilities`, `harness_list`, `harness_models`, `harness_preset_list`), the plain status of the host (`daemon_health`, `host_load`, `tool_help`), and these lists, in their compact shape only:
 
@@ -153,11 +163,17 @@ An app tool that bears the name of a host tool in the closed set stays closed by
 
 ## The install and update plans
 
+From the paired page of a registry owner, `app_install`, `app_install_plan_apply` and `app_resync` always ask a person on an approval card, after the page's own confirm step; the preview call asks nothing. An answer that comes too late cannot run the call: ask again for a new card. `app_uninstall` asks no card, as in the paired page. Judging an update by what it changes (its source or the rights its manifest adds) before it is written is not done: every update asks.
+
 `app_install_plan` lists, on a step read from a local directory, `ownerOpens`: the tools of `ui.remote.open`. `app_resync` answers `ownerOpens` and, when the update adds one, `ownerOpensAdded`. Install also warns about an `ui.remote.open` entry the host will never open.
 
-## Imported tools the operator agreed to
+## Imported tools
 
-An imported tool (`imported:<alias>/<tool>`) is closed to the owner's key by default, with the audit reason `imported`. The agreement below counts only for a key opened from the host's own button. The operator can open some of them, app by app, in the daemon's configuration file (hand-edited, like the rest of `apps.ownerOpening`; `config_set` never writes it):
+A registry owner can use a listed `imported:<alias>/<tool>` or `mcp_imported_call` from a button opening. Both forms use the existing import guard with `owner-opening:<account>`. The import's tool limits apply. Calls that ask for approval or use local file resolution are refused, and `mcp_app_tool_call` stays closed. Discovery and inventory lists provide their compact entries through the owner opening.
+
+### Screen-access agreement
+
+With the registry door absent, an imported tool (`imported:<alias>/<tool>`) is closed by default, with the audit reason `imported`. The agreement below counts only for a key opened from the host's own button. The operator can open selected tools for each app by editing `apps.ownerOpening` in the daemon's configuration file.
 
 ```json
 {
