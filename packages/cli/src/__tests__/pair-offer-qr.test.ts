@@ -182,7 +182,7 @@ describe("agentproto pair offer --url", () => {
   it("refuses --url with --host before minting", async () => {
     expect(await runPair(["offer", "--url", "--host"])).toBe(2)
     expect(err.join("")).toContain(
-      "--host offers are accepted with `agentproto pair accept`; use them without --url",
+      "--host offers are accepted with `agentproto devices add` or `pair accept`; use them without --url",
     )
     expect(httpPostJson).not.toHaveBeenCalled()
   })

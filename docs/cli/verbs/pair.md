@@ -87,8 +87,8 @@ short code, compare it with the code on the client's screen, then run
   confirmation and pending instructions instead. `--url --json` returns the
   same JSON as `--qr --json`. `--qr`, `--url` and `--no-qr` are mutually
   exclusive. `--url` cannot be combined with `--host`: a HOST-scoped offer is
-  only accepted by `agentproto pair accept` on another machine, which needs the
-  `agentproto://` link that `--url` omits.
+  accepted by `agentproto devices add` (or `pair accept`) on another machine,
+  which needs the `agentproto://` link that `--url` omits.
 - `--pair-page <url|template>` (with `--qr` or `--url`) picks the pair page for
   this offer. It overrides `pairing.pairPage` in config, and the default is
   `https://{fp}.agentproto.cloud/pair`. It accepts two forms:

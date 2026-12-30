@@ -19,6 +19,7 @@
  * accept` against the same daemon replaces the legacy record (same fingerprint).
  */
 
+import { readHostsSnapshot } from "@agentproto/runtime"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mkdir, readFile, writeFile, chmod, unlink } from "node:fs/promises"
 import { join, dirname } from "node:path"
@@ -126,8 +127,8 @@ export async function findClientPairing(
 export async function findHostPairing(
   idOrName: string,
 ): Promise<ClientPairing | undefined> {
-  const { readHostsSnapshot } = await import("@agentproto/runtime")
-  const hosts = await readHostsSnapshot()
+  // Ended joined hosts are gone; `devices list` hides them too.
+  const hosts = (await readHostsSnapshot()).filter(h => !h.ended)
   const host =
     hosts.find(h => h.fingerprint === idOrName) ?? hosts.find(h => h.name === idOrName)
   if (!host) return undefined

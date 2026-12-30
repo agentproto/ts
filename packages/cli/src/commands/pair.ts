@@ -172,7 +172,7 @@ async function runOffer(args: readonly string[]): Promise<number> {
   }
   if (values.url && values.host) {
     process.stderr.write(
-      `agentproto pair offer: --host offers are accepted with \`agentproto pair accept\`; use them without --url\n`,
+      `agentproto pair offer: --host offers are accepted with \`agentproto devices add\` or \`pair accept\`; use them without --url\n`,
     )
     return 2
   }
@@ -621,7 +621,12 @@ async function removeLocalHalf(
   const paired = await findClientPairing(target)
   const host = await findHostPairing(paired?.fingerprint ?? target)
   if (host) {
-    await httpDelete(`${daemon.url}/devices/${encodeURIComponent(host.fingerprint)}`, daemon.token)
+    try {
+      await httpDelete(`${daemon.url}/devices/${encodeURIComponent(host.fingerprint)}`, daemon.token)
+    } catch (err) {
+      // 404: the daemon no longer has that host, so there is nothing to remove.
+      if (!(err instanceof Error && err.message.startsWith("HTTP 404"))) throw err
+    }
   }
   if (paired) await removeClientPairing(paired.fingerprint)
   return paired ?? host

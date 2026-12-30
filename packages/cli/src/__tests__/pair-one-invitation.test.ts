@@ -48,8 +48,8 @@ let prevHome: string | undefined
 let stdout: string[]
 let stderr: string[]
 
-const addHost = () =>
-  writeFile(join(home, "hosts.json"), JSON.stringify({ v: 1, hosts: [{ ...record, addedVia: "manual" }] }))
+const addHost = (extra: object = { addedVia: "manual" }) =>
+  writeFile(join(home, "hosts.json"), JSON.stringify({ v: 1, hosts: [{ ...record, ...extra }] }))
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "agentproto-pair-one-"))
@@ -91,6 +91,12 @@ describe("pair exec target", () => {
     expect(await findClientPairing(target)).toBeUndefined()
   })
 
+  it("ignores an ended joined host", async () => {
+    await addHost({ addedVia: "join", ended: true })
+    expect(await exec("my-host")).toBe(2)
+    expect(openPairChannel).not.toHaveBeenCalled()
+  })
+
   it("names both stores for an unknown target", async () => {
     await addHost()
     expect(await exec("nobody")).toBe(2)
@@ -124,6 +130,14 @@ describe("pair revoke on the accepting machine", () => {
     httpDelete.mockRejectedValueOnce(NOT_FOUND).mockResolvedValue({})
     expect(await runPair(["revoke", "my-host"])).toBe(0)
     expect(httpDelete).toHaveBeenLastCalledWith(`${DAEMON}/devices/${FP}`, "apt_test")
+  })
+
+  it("still drops the client record when the daemon no longer has the host", async () => {
+    await upsertClientPairing(record)
+    await addHost()
+    httpDelete.mockRejectedValue(NOT_FOUND)
+    expect(await runPair(["revoke", "my-host"])).toBe(0)
+    expect(await findClientPairing(FP)).toBeUndefined()
   })
 
   it("keeps the 404 error for an unknown target", async () => {
