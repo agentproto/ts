@@ -1,7 +1,7 @@
 ---
 "@agentproto/harness": minor
 "@agentproto/adapter-codex": patch
-"@agentproto/runtime": patch
+"@agentproto/runtime": minor
 "@agentproto/cli": minor
 ---
 

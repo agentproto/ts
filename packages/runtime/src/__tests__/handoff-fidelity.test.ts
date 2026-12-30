@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { continueAgentSessionFresh, resetContinueFreshMemoForTests, validateHandoffSpawnEligibility } from "../lifecycle/continue-fresh.js"
+import { continueAgentSessionFresh, resetContinueFreshMemoForTests } from "../lifecycle/continue-fresh.js"
 import { performSessionHandoff } from "../orchestration/session-handoff.js"
 import { carryNativeMcp, parseCodexMcpServers } from "../handoff/native-mcp.js"
 import {
@@ -327,5 +327,20 @@ describe("MCP transport filtering on handoff", () => {
     const [, input] = vi.mocked(spawnAgentSession).mock.calls[0]!
     expect(input.mcpServers?.map(s => s.name)).toEqual(["events"])
     expect(result.warnings).toBeUndefined()
+  })
+
+  it("treats an explicit empty mcpTransports list as accepting no MCP transports", async () => {
+    const prev = makePrev({
+      mcpServers: [{ name: "bureau", transport: "http", ref: "http://127.0.0.1:1/mcp/imported/bureau" }],
+    })
+    const resolveAgentAdapter = vi.fn(async () => ({ mcpTransports: [] as const }))
+    await expect(
+      continueAgentSessionFresh(
+        { registry, resolveAgentAdapter } as never,
+        prev,
+        { baseDir: "/tmp/checkpoints", harness: "codex", strictMcp: true, readNativeMcp: async () => ({ servers: [] }) },
+      ),
+    ).rejects.toMatchObject({ name: "ContinueFreshSpawnError", code: "mcp_transport_unsupported" })
+    expect(spawnAgentSession).not.toHaveBeenCalled()
   })
 })

@@ -444,6 +444,7 @@ function continuationRequestKey(opts: ContinueAgentSessionFreshOptions): string 
     askSource: opts.askSource,
     askTimeoutMs: opts.askTimeoutMs,
     stampHandoff: opts.stampHandoff,
+    strictMcp: opts.strictMcp,
     contextContinuity: opts.contextContinuity,
     spawn: opts.spawn,
   })
