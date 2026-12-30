@@ -1,6 +1,10 @@
 # `agentproto mcp`
 
 ```text
+agentproto mcp add <name> [--env KEY[=value]]... -- <command> <args...>
+agentproto mcp add <name> --url <http(s)://…> [--header "Name: value"]... [--sse]
+agentproto mcp list
+agentproto mcp remove <name|id> [--force]
 agentproto mcp migrate-secrets [--apply]
 agentproto mcp mount-default <adapter> <importId...>
 agentproto mcp login <alias|importId> [--url <url>] [--scope "a b"] [--no-open]
@@ -9,10 +13,10 @@ agentproto mcp login <alias|importId> [--url <url>] [--scope "a b"] [--no-open]
 agentproto mcp logout <alias|importId>
 ```
 
-Maintenance for **imported MCPs** — the MCP server pointers recorded in
+Add and maintain **imported MCPs** — the MCP server pointers recorded in
 `~/.agentproto/imported-mcps.json` (see [`settings.md`](./settings.md), which
-carries them between machines). `migrate-secrets` and `mount-default` operate
-on local files only and need no running daemon; `login`/`logout` manage the
+carries them between machines). `add`, `list`, `remove`, `migrate-secrets` and `mount-default` work
+on local files and need no running daemon; `login`/`logout` manage the
 OAuth credential for a remote import.
 
 When `AGENTPROTO_HOME` is set, the import registry is stored there.
@@ -30,6 +34,39 @@ the daemon's own MCP server with coding CLIs.
 
 `agentproto mcp`, `agentproto mcp --help`, `-h` and `help` print the usage text
 and exit `0`. An unknown subcommand prints the usage to stderr and exits `2`.
+
+## `add`
+
+```bash
+agentproto mcp add everything -- npx -y @modelcontextprotocol/server-everything@2.5.1
+DEMO_API_KEY=… agentproto mcp add demo --env DEMO_API_KEY -- npx -y some-server@1.2.3
+agentproto mcp add remote --url https://mcp.example.com/mcp --header "Authorization: Bearer ${TOKEN}"
+```
+
+Imports a server without a `.mcp.json` or a registered workspace. It prints the
+exact command and package version (with a warning when an `npx` / `bunx` / `dlx`
+package is not pinned to an exact version), starts the server, lists its tools,
+and only then saves the import. If the server does not start, nothing is saved.
+
+Secrets:
+
+- every `--env` and `--header` value is stored in the OS keychain, and the output
+  names the entry; `--env KEY` reads the value from your environment, which keeps
+  it out of the shell history;
+- a value that looks like a secret in the server arguments or in the URL is
+  refused, since both are stored in clear. This is a pattern check, not a
+  guarantee.
+
+The daemon starts the server with its own environment, so pass every variable the
+server needs with `--env`. `add` itself runs the server once, on this machine,
+with your shell's environment.
+
+## `list` and `remove`
+
+`list` shows each import's command or URL and the names of its variables and
+headers, never their values. `remove` deletes the import and its keychain
+entries; it refuses while a running session of the local daemon mounts it, unless
+`--force` is given.
 
 ## `migrate-secrets`
 

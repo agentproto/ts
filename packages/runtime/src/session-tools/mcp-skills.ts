@@ -139,7 +139,7 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
             isError: true,
           }
         }
-        await saveImportedMcps(removeImport(cfg, input.id))
+        await withImportsLock(async () => saveImportedMcps(removeImport(await loadImportedMcps(), input.id)))
         return {
           content: [
             { type: "text", text: JSON.stringify({ ok: true, id: input.id }) },

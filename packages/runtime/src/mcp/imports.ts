@@ -31,6 +31,7 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
+import { withConfigLock } from "../config/config-lock.js"
 import { randomUUID } from "node:crypto"
 import { promises as fs } from "node:fs"
 import { dirname, resolve as resolvePath } from "node:path"
@@ -294,10 +295,11 @@ export async function loadImportedMcps(
 
 let importsLock: Promise<unknown> = Promise.resolve()
 
-/** Run a load-modify-save of the imports file one at a time (in this daemon), so two writers
- *  (an install binding an app, `mcp_import`) cannot overwrite each other's change. */
-export function withImportsLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = importsLock.then(fn, fn)
+/** Run a load-modify-save of the imports file one at a time, so two writers (an install binding
+ *  an app, `mcp_import`, `agentproto mcp add` in another process) cannot overwrite each other's
+ *  change: queued in this process, then under the system lock of the configuration writers. */
+export function withImportsLock<T>(fn: () => Promise<T>, path: string = IMPORTED_MCPS_PATH()): Promise<T> {
+  const run = importsLock.then(() => withConfigLock(path, fn))
   importsLock = run.catch(() => undefined)
   return run
 }
