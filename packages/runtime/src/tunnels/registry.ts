@@ -727,7 +727,7 @@ export class TunnelRegistry {
           desc.health = health.reason
             ? { ...health, reason: redact(health.reason) }
             : health
-          if (unanswered && desc.status === "starting") settleUnanswered(desc)
+          if (unanswered && desc.status === "starting") settleUnanswered(entry)
           this.schedulePersist()
         },
       })
@@ -784,7 +784,7 @@ export class TunnelRegistry {
     desc.url = guardToken ? appendToken(result.publicUrl, guardToken) : result.publicUrl
     delete desc.stoppedAt
     desc.status = (unanswered = result.unanswered === true) ? "starting" : "active"
-    if (unanswered) settleUnanswered(desc)
+    if (unanswered) settleUnanswered(entry)
     this.schedulePersist()
   }
 

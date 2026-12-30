@@ -34,6 +34,11 @@ function shellArg(value: string): string {
   return quote + value.split(quote).join(`${quote}\\${quote}${quote}`) + quote
 }
 
+/** Compared as the bridge compares them: `https://host/` is `https://host`. */
+function originOf(value: string): string | undefined {
+  return URL.canParse(value) ? new URL(value).origin : undefined
+}
+
 export interface E2bHintInput {
   port: number
   listenHost: string
@@ -59,7 +64,7 @@ export function e2bHint(input: E2bHintInput): string | undefined {
 
   if (isLoopbackHost(input.listenHost)) {
     // A declared origin lets the public address through, with no token gate.
-    if (input.allowOrigins?.some(origin => `${origin}/` === url)) {
+    if (input.allowOrigins?.some(value => originOf(value) === originOf(url))) {
       return `${prefix} ${url} can call tools on this server without any token (--allow-origin).\n`
     }
     const args = [...input.serveArgs, "--host", "0.0.0.0", "--port", String(input.port)]

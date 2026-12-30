@@ -740,16 +740,20 @@ describe("TunnelRegistry: a URL that is not answering yet", () => {
 
   async function createUnanswered() {
     let report: ProviderStartOptions["onHealth"]
+    let guardPort = 0
     const mock = makeMockProvider()
     mock.start = async opts => {
       report = opts.onHealth
+      guardPort = opts.target.port
       return { publicUrl: "https://slow.trycloudflare.com", pid: 12345, unanswered: true }
     }
     const { reg } = makeRegistry(tmp, mock)
     const desc = await reg.create({ targetPort: 4000 })
     const answer = (state: "active" | "error", reason?: string) =>
       report!({ state, checkedAt: new Date().toISOString(), ...(reason ? { reason } : {}) })
-    return { reg, desc, answer }
+    const guardAnswers = () =>
+      fetch(`http://127.0.0.1:${guardPort}/`).then(() => true, () => false)
+    return { reg, desc, answer, guardAnswers }
   }
 
   it("stays starting until the provider reports it answers", async () => {
@@ -762,11 +766,13 @@ describe("TunnelRegistry: a URL that is not answering yet", () => {
     expect(reg.get(desc.id)?.status).toBe("active")
   })
 
-  it("turns to error when the provider gives up", async () => {
-    const { reg, desc, answer } = await createUnanswered()
+  it("turns to error, and closes the link guard, when the provider gives up", async () => {
+    const { reg, desc, answer, guardAnswers } = await createUnanswered()
+    expect(await guardAnswers()).toBe(true)
 
     answer("error", "never answered publicly")
 
     expect(reg.get(desc.id)).toMatchObject({ status: "error", lastError: "never answered publicly" })
+    await vi.waitFor(async () => expect(await guardAnswers()).toBe(false))
   })
 })

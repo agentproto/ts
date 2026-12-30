@@ -6,11 +6,20 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { Server } from "node:net"
+import { createServer, Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
 import { runAppServe } from "../app-serve.js"
+
+const freePort = () =>
+  new Promise<number>(resolve => {
+    const probe = createServer()
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as { port: number }
+      probe.close(() => resolve(port))
+    })
+  })
 
 describe("app serve in an E2B sandbox", () => {
   let dir: string
@@ -43,7 +52,7 @@ describe("app serve in an E2B sandbox", () => {
 
   const serve = async (args: string[] = []) => {
     expect(await runAppServe([dir, ...args])).toBe(0)
-    const server = listen.mock.contexts[0] as Server
+    const server = listen.mock.contexts.at(-1) as Server
     const address = server.address() as { address: string; port: number }
     return { ...address, stderr: errors.join("") }
   }
@@ -86,6 +95,15 @@ describe("app serve in an E2B sandbox", () => {
 
     expect(stderr).toContain("access token ($AGENTPROTO_APP_SERVE_TOKEN)")
     expect(stderr).not.toContain("a-token-from-the-environment")
+  })
+
+  it("sees the public origin in --allow-origin, trailing slash or not", async () => {
+    vi.stubEnv("E2B_SANDBOX_ID", "iabc123xyz")
+    const port = await freePort()
+
+    const { stderr } = await serve(["--port", String(port), "--allow-origin", `https://${port}-iabc123xyz.e2b.app/`])
+
+    expect(stderr).toContain("can call tools on this server without any token")
   })
 
   it("says nothing about e2b outside a sandbox", async () => {

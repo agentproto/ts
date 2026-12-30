@@ -266,7 +266,12 @@ export class RemoteController {
         },
         onHealth: health => {
           if (health.state === "active") this.pending = false
-          if (health.state === "error") this.lastError = health.reason
+          // The provider gave up and stopped its process: nothing is exposed.
+          if (health.state === "error" && this.provider === provider) {
+            void this.disable().then(() => {
+              this.lastError = health.reason
+            })
+          }
         },
       })
     } catch (err) {
@@ -344,6 +349,7 @@ export class RemoteController {
     this.bearerToken = null
     this.bearerTokenHash = null
     this.provider = null
+    this.pending = false
     if (provider) {
       try {
         await provider.stop()
