@@ -145,18 +145,7 @@ export class McpOAuthTokensRefusedError extends McpOAuthLoginRequiredError {
   }
 }
 
-const lastOAuthFailure = new Map<string, Error>()
-
-export function noteOAuthFailure(key: string, error: Error | undefined): void {
-  if (error) lastOAuthFailure.set(key, error)
-  else lastOAuthFailure.delete(key)
-}
-
-export function takeOAuthFailure(key: string): Error | undefined {
-  const err = lastOAuthFailure.get(key)
-  lastOAuthFailure.delete(key)
-  return err
-}
+export type OAuthFailureState = { current: Error | undefined }
 
 export function isMcpOAuthUnavailableError(error: unknown): error is McpOAuthUnavailableError {
   return error instanceof McpOAuthUnavailableError
@@ -167,12 +156,12 @@ export function isMcpOAuthTokensRefusedError(error: unknown): error is McpOAuthT
 }
 
 /** Wrap a transport fetch so transient token-endpoint failures and explicit
- *  refresh-token refusals become typed OAuth outcomes. */
-export function wrapOAuthFetch(base: typeof fetch, alias: string): typeof fetch {
+ *  refresh-token refusals become typed OAuth outcomes. Token requests are
+ *  recognized by body (grant_type), not by URL shape. */
+export function wrapOAuthFetch(base: typeof fetch, alias: string, failure?: OAuthFailureState): typeof fetch {
   return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const req = input instanceof Request ? input : undefined
     const method = (init?.method ?? req?.method ?? "GET").toUpperCase()
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : req?.url ?? ""
     const rawBody = init?.body
     const body =
       typeof rawBody === "string"
@@ -180,27 +169,29 @@ export function wrapOAuthFetch(base: typeof fetch, alias: string): typeof fetch 
         : rawBody instanceof URLSearchParams
           ? rawBody.toString()
           : ""
-    const isTokenPost = method === "POST" && /\/token(?:$|\?)/.test(url)
+    const isRefresh = method === "POST" && /(^|&)grant_type=refresh_token(&|$)/.test(body)
+    const isTokenGrantPost = method === "POST" && /(^|&)grant_type=(refresh_token|authorization_code)(&|$)/.test(body)
+    if (isTokenGrantPost && failure) failure.current = undefined
     let res: Response
     try {
       res = await base(input, init)
     } catch (err) {
-      if (isTokenPost) {
+      if (isTokenGrantPost) {
         const unavailable = new McpOAuthUnavailableError(
           `oauth token endpoint unreachable for import "${alias}": service cannot be reached`,
           err
         )
-        noteOAuthFailure(alias, unavailable)
+        if (failure) failure.current = unavailable
         throw unavailable
       }
       throw err
     }
-    if (!isTokenPost) return res
+    if (!isTokenGrantPost) return res
     if (res.status === 429 || res.status >= 500) {
       const unavailable = new McpOAuthUnavailableError(
         `oauth token endpoint unavailable for import "${alias}": service cannot be reached (HTTP ${res.status})`
       )
-      noteOAuthFailure(alias, unavailable)
+      if (failure) failure.current = unavailable
       throw unavailable
     }
     if (res.status === 400 || res.status === 401 || res.status === 403) {
@@ -211,17 +202,18 @@ export function wrapOAuthFetch(base: typeof fetch, alias: string): typeof fetch 
         const unavailable = new McpOAuthUnavailableError(
           `oauth token endpoint returned an unreadable response for import "${alias}": service cannot be reached`
         )
-        noteOAuthFailure(alias, unavailable)
+        if (failure) failure.current = unavailable
         throw unavailable
       }
-      if (bodyJson?.error === "invalid_grant") {
+      const code = typeof bodyJson?.error === "string" ? bodyJson.error : undefined
+      if (code === "invalid_grant" || code === "invalid_client" || code === "unauthorized_client") {
         const refused = new McpOAuthTokensRefusedError(alias, "refresh token expired or revoked")
-        noteOAuthFailure(alias, refused)
+        if (failure) failure.current = refused
         throw refused
       }
       return res
     }
-    noteOAuthFailure(alias, undefined)
+    if (failure) failure.current = undefined
     return res
   }) as typeof fetch
 }
@@ -244,6 +236,8 @@ export interface McpOAuthProviderOptions {
     redirectUrl: string
     onAuthorize: (url: URL) => void | Promise<void>
   }
+  /** Per-connection failure state shared with the wrapped transport fetch. */
+  failure?: OAuthFailureState
 }
 
 export class McpOAuthProvider implements OAuthClientProvider {
@@ -318,6 +312,15 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
   /** Drop everything stored for this import (fresh login starts here). */
   async reset(): Promise<void> {
+    if (!this.opts.interactive) {
+      // Non-interactive (daemon) connection: the SDK may call reset() via
+      // invalidateCredentials("all") on refusals such as invalid_client /
+      // unauthorized_client. Do not erase stored access; the refusal is reported
+      // and the person decides whether to re-login.
+      this.cache = undefined
+      this.loaded = false
+      return
+    }
     await this.opts.io.write(this.ref, JSON.stringify({ serverOrigin: this.origin }))
     this.cache = { serverOrigin: this.origin }
     this.loaded = true
@@ -357,8 +360,11 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
   async redirectToAuthorization(url: URL): Promise<void> {
     if (!this.opts.interactive) {
-      const noted = takeOAuthFailure(this.opts.alias)
-      if (noted) throw noted
+      const failure = this.opts.failure?.current
+      if (failure) {
+        this.opts.failure!.current = undefined
+        throw failure
+      }
       throw new McpOAuthTokensRefusedError(this.opts.alias, "authorization expired or revoked")
     }
     await this.opts.interactive.onAuthorize(url)
@@ -406,7 +412,8 @@ export class McpOAuthProvider implements OAuthClientProvider {
 export function createDaemonOAuthProvider(
   oauth: McpOAuthConfig,
   serverUrl: string,
-  io?: McpOAuthSecretIO
+  io?: McpOAuthSecretIO,
+  failure?: OAuthFailureState
 ): McpOAuthProvider {
   const resolved = io ?? fromCredentialDeps()
   if (!resolved) {
@@ -420,6 +427,7 @@ export function createDaemonOAuthProvider(
     serverUrl,
     ...(oauth.scope ? { scope: oauth.scope } : {}),
     io: resolved,
+    ...(failure ? { failure } : {}),
   })
 }
 

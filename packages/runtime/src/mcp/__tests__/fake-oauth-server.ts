@@ -51,12 +51,14 @@ const json = (res: ServerResponse, status: number, value: unknown): void => {
 }
 
 export async function startFakeOAuthServer(
-  opts: { deny?: boolean; tool?: string } = {}
+  opts: { deny?: boolean; tool?: string; tokenPath?: string } = {}
 ): Promise<FakeOAuthServer> {
   const pending = new Map<string, { challenge: string; redirect: string }>()
   const valid = new Set<string>()
   const refreshes = new Set<string>()
   let tokenFailures: { status: number; remaining: number } | undefined
+  let refreshRefusal: string | undefined
+  const tokenPath = opts.tokenPath ?? "/token"
   const state: FakeOAuthServer = {
     url: "",
     origin: "",
@@ -75,6 +77,9 @@ export async function startFakeOAuthServer(
     expireAccessTokens() {
       valid.clear()
     },
+    refuseRefreshAs(code: string) {
+      refreshRefusal = code
+    },
     close: async () => {},
   }
   const server: Server = createServer(async (req, res) => {
@@ -88,7 +93,7 @@ export async function startFakeOAuthServer(
       return json(res, 200, {
         issuer: state.origin,
         authorization_endpoint: `${state.origin}/authorize`,
-        token_endpoint: `${state.origin}/token`,
+        token_endpoint: `${state.origin}${tokenPath}`,
         registration_endpoint: `${state.origin}/register`,
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
@@ -117,7 +122,7 @@ export async function startFakeOAuthServer(
       res.writeHead(302, { location: back.toString() }).end()
       return
     }
-    if (u.pathname === "/token" && req.method === "POST") {
+    if (u.pathname === tokenPath && req.method === "POST") {
       state.counts.token++
       if (tokenFailures && tokenFailures.remaining > 0) {
         tokenFailures.remaining--
@@ -137,6 +142,7 @@ export async function startFakeOAuthServer(
         if (!ok) return json(res, 400, { error: "invalid_grant" })
         pending.delete(form.get("code") ?? "")
       } else if (grant === "refresh_token") {
+        if (refreshRefusal) return json(res, 400, { error: refreshRefusal })
         if (!refreshes.has(form.get("refresh_token") ?? "")) return json(res, 400, { error: "invalid_grant" })
       } else {
         return json(res, 400, { error: "unsupported_grant_type" })

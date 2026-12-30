@@ -136,4 +136,128 @@ describe("MCP OAuth auth-state truthfulness", () => {
     // No browser/authorization flow was started at any point.
     expect(server.counts.authorize).toBe(authorizeBefore)
   })
+
+  it("treats a 503 on refresh as unavailable for token endpoints without /token in the path", async () => {
+    for (const tokenPath of ["/login/oauth/access_token", "/oauth2/grant"]) {
+      await server.close()
+      server = await startFakeOAuthServer({ tokenPath })
+      io = memoryIO()
+      setMcpCredentialDeps({ resolveMcpSecret: io.read, storeMcpSecret: io.write })
+      await saveImportedMcps({ version: 1, imports: [entryFor(server)] }, IMPORTED_MCPS_PATH())
+      await login()
+      const reg = new McpProxyRegistry()
+
+      const connected = await reg.callTool("shop", "search_catalog", {})
+      expect(connected.ok).toBe(true)
+
+      server.expireAccessTokens()
+      server.failTokenNext(503, 1)
+      const authorizeBefore = server.counts.authorize
+
+      const unavailable = await reg.callTool("shop", "search_catalog", {})
+      expect(unavailable.ok).toBe(false)
+      if (!unavailable.ok) {
+        expect(unavailable.error).toMatch(/service cannot be reached|unavailable/i)
+        expect(unavailable.error).not.toMatch(/login required|expired or revoked|mcp_login_start/i)
+      }
+
+      expect(server.counts.authorize).toBe(authorizeBefore)
+    }
+  })
+
+  it("an invalid_client or unauthorized_client refusal does not erase stored tokens", async () => {
+    for (const code of ["invalid_client", "unauthorized_client"]) {
+      await server.close()
+      server = await startFakeOAuthServer()
+      io = memoryIO()
+      setMcpCredentialDeps({ resolveMcpSecret: io.read, storeMcpSecret: io.write })
+      await saveImportedMcps({ version: 1, imports: [entryFor(server)] }, IMPORTED_MCPS_PATH())
+      await login()
+      const reg = new McpProxyRegistry()
+      expect((await reg.listTools("shop")).ok).toBe(true)
+
+      server.expireAccessTokens()
+      server.refuseRefreshAs(code)
+      const authorizeBefore = server.counts.authorize
+
+      const failed = await reg.callTool("shop", "search_catalog", {})
+      expect(failed.ok).toBe(false)
+      if (!failed.ok) {
+        expect(failed.error).toMatch(/login required|expired or revoked/i)
+        expect(failed.error).not.toMatch(/service cannot be reached/i)
+      }
+
+      const ref = "agentproto/mcp-import/manual:test:shop#oauth:state"
+      const raw = await io.read(ref)
+      expect(raw).toBeTruthy()
+      const parsed = JSON.parse(raw!)
+      expect(parsed.tokens?.refresh_token).toBeTruthy()
+      expect(server.counts.authorize).toBe(authorizeBefore)
+    }
+  })
+
+  it("keeps refresh failures isolated per connection when the same alias fails in parallel", async () => {
+    const server2 = await startFakeOAuthServer()
+    try {
+      const entry1 = entryFor(server)
+      const entry2: ImportedMcpEntry = {
+        ...entryFor(server2),
+        id: "manual:test:shop2",
+        alias: "shop",
+        snapshot: { ...entryFor(server2).snapshot, id: "manual:test:shop2", name: "shop" },
+      }
+
+      await login()
+      const io2 = memoryIO()
+      await loginMcpOAuth({
+        importId: "manual:test:shop2",
+        alias: "shop",
+        serverUrl: server2.url,
+        io: io2,
+        onAuthorizationUrl: async url => {
+          const back = await browserApproves(url.toString())
+          void fetch(back).catch(() => {})
+        },
+        timeoutMs: 10_000,
+      })
+
+      const config1 = {
+        type: "http" as const,
+        url: server.url,
+        oauth: { importId: "manual:test:shop", alias: "shop" },
+      }
+      const config2 = {
+        type: "http" as const,
+        url: server2.url,
+        oauth: { importId: "manual:test:shop2", alias: "shop" },
+      }
+      const client1 = await openMcpClient(config1, { label: 'import "shop"', oauthSecrets: io })
+      const client2 = await openMcpClient(config2, { label: 'import "shop"', oauthSecrets: io2 })
+      try {
+        server.expireAccessTokens()
+        server2.expireAccessTokens()
+        server.failTokenNext(503, 10)
+        server2.revokeRefreshTokens()
+
+        const [r1, r2] = await Promise.allSettled([
+          client1.callTool({ name: "search_catalog", arguments: {} }),
+          client2.callTool({ name: "search_catalog", arguments: {} }),
+        ])
+        const msg = (r: PromiseSettledResult<unknown>) =>
+          r.status === "rejected"
+            ? String((r.reason as any)?.message ?? r.reason)
+            : JSON.stringify((r as PromiseFulfilledResult<unknown>).value)
+
+        expect(msg(r1)).toMatch(/service cannot be reached|unavailable/i)
+        expect(msg(r1)).not.toMatch(/login required|expired or revoked|mcp_login_start/i)
+        expect(msg(r2)).toMatch(/login required|expired or revoked/i)
+        expect(msg(r2)).not.toMatch(/service cannot be reached/i)
+      } finally {
+        await client1.close().catch(() => {})
+        await client2.close().catch(() => {})
+      }
+    } finally {
+      await server2.close()
+    }
+  })
 })

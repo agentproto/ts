@@ -275,14 +275,15 @@ export async function openMcpClient(
   const forward = opts.forwardCallHeaders || headerMounts.has(config) ? callerForwardingFetch() : undefined
   const guarded = ownMounts.has(config) ? undefined : installedLaunchGuard()?.guardFetch(forward ?? fetch)
   const ownFetch = guarded ?? forward
-  const transportFetch = config.oauth ? wrapOAuthFetch(ownFetch ?? fetch, config.oauth.alias) : ownFetch
+  const oauthFailure = config.oauth ? { current: undefined as Error | undefined } : undefined
+  const transportFetch = config.oauth ? wrapOAuthFetch(ownFetch ?? fetch, config.oauth.alias, oauthFailure) : ownFetch
   if (config.type === "http") {
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new StreamableHTTPClientTransport(new URL(config.url), {
       requestInit: { headers },
       ...(transportFetch ? { fetch: transportFetch } : {}),
       ...(config.oauth
-        ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets) }
+        ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets, oauthFailure) }
         : {}),
     })
     await client.connect(transport)
@@ -294,7 +295,7 @@ export async function openMcpClient(
       requestInit: { headers },
       ...(transportFetch ? { fetch: transportFetch } : {}),
       ...(config.oauth
-        ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets) }
+        ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets, oauthFailure) }
         : {}),
     })
     await client.connect(transport)
