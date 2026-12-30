@@ -25,6 +25,7 @@ import {
 } from "../mcp-modern/index.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { driverAsks, idOf, noteParked } from "./helpers/driver-request-ids.js"
 
 type Json = Record<string, any>
 
@@ -109,6 +110,7 @@ function holdSession(opts: {
       release?.()
     },
   }
+  driverAsks(session, requestId)
   return { session, responded, done }
 }
 
@@ -131,6 +133,7 @@ async function spawnAndPark(
     if (registry.listPendingPermissions({ sessionId: desc.id }).length > 0) break
     await new Promise(r => setTimeout(r, 5))
   }
+  noteParked(registry, desc.id, fake.session)
   return desc.id
 }
 
@@ -273,7 +276,7 @@ describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
     expect(fake.responded).toHaveLength(1)
     expect(fake.responded[0]?.resolution).toMatchObject({ optionId: "opt-once" })
     expect(rig.audits).toContainEqual(
-      expect.objectContaining({ principal: "operator", kind: "permission", entityId: "perm-approve", action: "accept", applied: true }),
+      expect.objectContaining({ principal: "operator", kind: "permission", entityId: idOf("perm-approve"), action: "accept", applied: true }),
     )
   })
 
@@ -408,8 +411,8 @@ describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
 
     const first = await callModernTool(rig.baseUrl, "permissions_list", { sessionId: sid }, { id: 1 })
     expect(first.json.result.resultType).toBe("input_required")
-    expect(Object.keys(first.json.result.inputRequests)).toEqual(["question_q-choice"])
-    const schema = first.json.result.inputRequests["question_q-choice"].params.requestedSchema
+    expect(Object.keys(first.json.result.inputRequests)).toEqual([`question_${idOf("q-choice")}`])
+    const schema = first.json.result.inputRequests[`question_${idOf("q-choice")}`].params.requestedSchema
     expect(schema.properties.answer.oneOf).toEqual([
       { const: "answer:0", title: "Red" },
       { const: "answer:1", title: "Blue" },
@@ -423,14 +426,14 @@ describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
       {
         id: 2,
         requestState: first.json.result.requestState,
-        inputResponses: { "question_q-choice": { action: "accept", content: { answer: "answer:1" } } },
+        inputResponses: { [`question_${idOf("q-choice")}`]: { action: "accept", content: { answer: "answer:1" } } },
       },
     )
     expect(replay.json.result.resultType).toBe("complete")
     await fake.done
     expect(fake.responded[0]?.resolution).toEqual({ optionId: "answer:1" })
     expect(rig.audits).toContainEqual(
-      expect.objectContaining({ kind: "question", entityId: "q-choice", action: "accept", applied: true }),
+      expect.objectContaining({ kind: "question", entityId: idOf("q-choice"), action: "accept", applied: true }),
     )
   })
 
@@ -458,7 +461,7 @@ describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
       {
         id: 2,
         requestState: first.json.result.requestState,
-        inputResponses: { "question_q-free": { action: "accept", content: { answer: "" } } },
+        inputResponses: { [`question_${idOf("q-free")}`]: { action: "accept", content: { answer: "" } } },
       },
     )
     expect(incomplete.json.result.resultType).toBe("input_required")
@@ -471,7 +474,7 @@ describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
       {
         id: 3,
         requestState: incomplete.json.result.requestState,
-        inputResponses: { "question_q-free": { action: "accept", content: { answer: "bonjour" } } },
+        inputResponses: { [`question_${idOf("q-free")}`]: { action: "accept", content: { answer: "bonjour" } } },
       },
     )
     expect(replay.json.result.resultType).toBe("complete")
@@ -504,7 +507,7 @@ describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
       {
         id: 2,
         requestState: first.json.result.requestState,
-        inputResponses: { "perm_plan-1": { action: "accept", content: { decision: "approve" } } },
+        inputResponses: { [`perm_${idOf("plan-1")}`]: { action: "accept", content: { decision: "approve" } } },
       },
     )
     expect(replay.json.result.resultType).toBe("complete")
@@ -579,7 +582,7 @@ describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
     expect(replay.json.result.resultType).toBe("complete")
     await fakeChild.done
     expect(rig.audits).toContainEqual(
-      expect.objectContaining({ principal: "operator", entityId: "perm-child", applied: true }),
+      expect.objectContaining({ principal: "operator", entityId: idOf("perm-child"), applied: true }),
     )
   })
 
