@@ -67,8 +67,8 @@ export interface SessionMessageFrom {
   agentSlug?: string
   adapter?: string
   relation: MessageRelation
-  /** Set on a `human` established by their device or account rather than at the operator's terminal. */
-  via?: "paired" | "telegram"
+  /** Proof used to attribute a human sender. */
+  via?: "operator" | "paired" | "telegram"
   /** True when this message came from a caller with no session identity
    *  (an identity-less MCP client let through by `mcp.noCallerIdentity:
    *  "accept"`). `label` is then the literal `claude-code`; the message is

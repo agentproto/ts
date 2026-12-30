@@ -87,7 +87,7 @@ const job = (principal: "operator" | "session"): Row["run"] => ids => async fn =
 }
 
 const rows: Row[] = [
-  { name: "operator", run: () => proof({ kind: "operator" }) },
+  { name: "operator", via: "operator", run: () => proof({ kind: "operator" }) },
   { name: "paired device", run: () => proof({ kind: "paired", origin: "paired:01234567" }), via: "paired" },
   { name: "owner link", run: () => fn => proof({ kind: "anonymous" })(() => runWithLinkSender({ ownerKeyBound: "1", telegramUserId: "42" }, fn)), via: "telegram" },
   { name: "session token", run: ids => proof({ kind: "session", sessionId: ids.other }), source: ids => `agent:${ids.other}` },
@@ -131,8 +131,7 @@ describe.each(["at once", "queued", "steered"] as const)("agent_prompt, %s", del
     const record = promptRecords(target.id).find(r => r.text === "the ask")!
     expect({ source: record.source, via: record.via }).toEqual({ source: row.source?.(ids), via: row.via })
     const received = target.sent.find(t => t.includes("the ask"))!
-    if (row.name === "operator") expect(received).toBe("the ask")
-    else expect(received).toContain("<agentproto-message")
+    expect(received).toContain("<agentproto-message")
     if (row.via) expect(received).toContain(`via="${row.via}"`)
     target.release()
   })

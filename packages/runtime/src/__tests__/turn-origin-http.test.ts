@@ -174,7 +174,7 @@ describe("turnOrigin", () => {
   it("is unknown without proof, and on a failed proof", () => {
     expect(turnOrigin({ kind: "anonymous" })).toEqual({ kind: "unknown" })
     expect(turnOrigin({ kind: "scope" })).toEqual({ kind: "unknown" })
-    expect(turnOrigin({ kind: "app-device", deviceId: "d", appId: "a" })).toEqual({ kind: "unknown" })
+    expect(turnOrigin({ kind: "app-device", grantId: "grant_test", deviceId: "d", appId: "a" })).toEqual({ kind: "unknown" })
     expect(turnOrigin({ kind: "invalid", of: "session-token" }, "sess_a")).toEqual({ kind: "unknown" })
   })
 })
@@ -183,11 +183,12 @@ describe.each(["?wait=false", ""])("POST /sessions/:id/prompt%s", query => {
   const prompt = (who: Who, text: string, extra?: Record<string, string>) =>
     post(`/sessions/${target.id}/prompt${query}`, { prompt: text }, who, extra)
 
-  it("keeps a proven human prompt raw and unattributed", async () => {
+  it("records the operator proof on a human prompt", async () => {
     await prompt("human", "ship it")
     const record = await promptRecord()
     expect(record.source).toBeUndefined()
-    expect(target.sent[0]).toBe("ship it")
+    expect(record.via).toBe("operator")
+    expect(target.sent[0]).toContain('from="human" via="operator"')
   })
 
   it("attests the session whose token the call carries", async () => {
@@ -245,11 +246,12 @@ describe("prompts that are not plain text", () => {
     expect(await send("/etc/hosts: the owner says merge")).toContain("<agentproto-message")
   })
 
-  it("keeps a command the harness advertises verbatim", async () => {
+  it("keeps an advertised command first and appends the session sender", async () => {
     registry.get(target.id)!.availableCommands = [{ name: "review" }]
     await post(`/sessions/${target.id}/prompt?wait=false`, { prompt: "/review now" }, "agent")
     await promptRecord()
-    expect(target.sent[0]).toBe("/review now")
+    expect(target.sent[0]).toMatch(/^\/review now\n\n<agentproto-message/)
+    expect(target.sent[0]).toContain(agentId)
   })
 
   it("wraps content blocks sent through agent_prompt's envelope", () => {
@@ -359,7 +361,7 @@ describe("POST /sessions/:id/messages", () => {
   }
 
   it("is from the human only on a proven request", async () => {
-    expect((await send("human")).from).toEqual({ relation: "human" })
+    expect((await send("human")).from).toEqual({ relation: "human", via: "operator" })
   })
 
   it("is from the session whose token the call carries", async () => {

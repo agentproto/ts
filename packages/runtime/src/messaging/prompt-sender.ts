@@ -30,9 +30,13 @@ const isTextBlock = (b: unknown): b is { type: string; text: string } =>
 const textOfPrompt = (prompt: unknown): string =>
   typeof prompt === "string" ? prompt : (Array.isArray(prompt) ? prompt : [prompt]).filter(isTextBlock).map(b => b.text).join("\n")
 
+function slashCommandName(prompt: unknown): string | undefined {
+  return /^\s*\/([a-z][\w:.-]*)(?=\s|$)/i.exec(textOfPrompt(Array.isArray(prompt) ? prompt[0] : prompt))?.[1]?.toLowerCase()
+}
+
 /** A leading `/name` the session's harness advertises as a command. Anything else is prose and is wrapped. */
 function isRealCommand(prompt: unknown, commands: ReadonlyArray<{ name: string }> | undefined): boolean {
-  const name = /^\s*\/([a-z][\w:.-]*)(?=\s|$)/i.exec(textOfPrompt(Array.isArray(prompt) ? prompt[0] : prompt))?.[1]?.toLowerCase()
+  const name = slashCommandName(prompt)
   return name !== undefined && (commands?.some(c => c.name.replace(/^\//, "").toLowerCase() === name) ?? false)
 }
 
@@ -40,7 +44,7 @@ function isRealCommand(prompt: unknown, commands: ReadonlyArray<{ name: string }
 export function buildPromptEnvelope(target: SessionDescriptor, from: SessionMessageFrom, prompt: unknown): SessionMessage | undefined {
   if (typeof prompt !== "string" && (typeof prompt !== "object" || prompt === null)) return undefined
   const envelope = createSessionMessage({ to: target.id, from, text: textOfPrompt(prompt), kind: "notice" })
-  return isRealCommand(prompt, target.availableCommands) ? { ...envelope, verbatim: true } : envelope
+  return (from.relation === "human" ? slashCommandName(prompt) !== undefined : isRealCommand(prompt, target.availableCommands)) ? { ...envelope, verbatim: true } : envelope
 }
 
 /** Build the sender envelope for an `agent_prompt` from another session, or
@@ -67,7 +71,13 @@ export function promptAskForTranscript(ask: string, system: string | undefined):
 /** The content the adapter gets: the prompt inside its sender envelope,
  *  leaving a real command verbatim (adapters dispatch on the leading `/`). */
 export function wrapPromptWithSender(envelope: SessionMessage, prompt: unknown): unknown {
-  if (envelope.verbatim) return prompt
+  if (envelope.verbatim) {
+    if (!envelope.from.sessionId) return prompt
+    const sender = renderSessionPrompt(envelope, "")
+    if (typeof prompt === "string") return `${prompt}\n\n${sender}`
+    const blocks = Array.isArray(prompt) ? prompt : [prompt]
+    return [...blocks, { type: "text", text: sender }]
+  }
   if (typeof prompt === "string") return renderSessionPrompt(envelope, prompt)
   const blocks: unknown[] = Array.isArray(prompt) ? prompt : [prompt]
   return [{ type: "text", text: renderSessionPrompt(envelope, textOfPrompt(blocks)) }, ...blocks.filter(b => !isTextBlock(b))]
@@ -81,7 +91,7 @@ export function appendInboxDigest(message: string, digest: string, slash: boolea
 /** Content handed to `agent.steer` for a queued prompt: inside its sender
  *  envelope, else the escaped human prompt. */
 export function steeredPromptContent(item: Pick<QueuedPrompt, "message" | "promptEnvelope">): unknown {
-  if (item.promptEnvelope && !item.promptEnvelope.verbatim) return wrapPromptWithSender(item.promptEnvelope, item.message)
+  if (item.promptEnvelope) return wrapPromptWithSender(item.promptEnvelope, item.message)
   return typeof item.message === "string" ? escapeHumanPrompt(item.message) : item.message
 }
 
@@ -103,7 +113,7 @@ export function promptRecordOpts(
   messageTurn: boolean,
   recordUserPrompt: unknown,
 ): { source?: string; system?: string; messages?: readonly SessionMessage[]; userPrompt?: unknown; via?: string } | undefined {
-  if (!turnOpts?.promptSource && !turnOpts?.system && !messageTurn && recordUserPrompt === undefined) return undefined
+  if (!turnOpts?.promptSource && !turnOpts?.system && !turnOpts?.promptEnvelope?.from.via && !messageTurn && recordUserPrompt === undefined) return undefined
   return {
     ...(turnOpts?.promptSource ? { source: turnOpts.promptSource } : {}),
     ...(turnOpts?.promptEnvelope?.from.via ? { via: turnOpts.promptEnvelope.from.via } : {}),
