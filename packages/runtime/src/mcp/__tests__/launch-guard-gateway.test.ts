@@ -1076,6 +1076,20 @@ describe("what a card cannot show", () => {
     expect(card).toContain("is not shown here")
   }, 60_000)
 
+  it("hides it whole on the card of the operator's own first start", async () => {
+    await boot()
+    const env = { SERVER_FLAGS: "--load /opt/x/e.cjs api_key=abcdefgh123" }
+    const result = asOperator(() => openMcpClient({ type: "stdio", command: "node", args: [join(kit, "bridge.js")], env }, { label: "local" }))
+    const refused = expect(result).rejects.toThrow(/rejected/)
+    const card = await nextCard()
+    const text = JSON.stringify(card)
+    expect(text).toContain("SERVER_FLAGS=(hidden)")
+    expect(text).toContain("is not shown here")
+    expect(text).not.toMatch(/abcdefgh123|e\.cjs/)
+    await decide(operator, card.id, "deny")
+    await refused
+  }, 60_000)
+
   it("shows an invisible character as its code", async () => {
     await boot()
     const card = await cardFor(bridge("a\u200bb", "c\u202ed"))

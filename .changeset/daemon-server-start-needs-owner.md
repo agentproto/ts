@@ -17,7 +17,8 @@ read back by its command line while hidden; once on record, sessions may use it,
 and the files such a variable names are not bound. Discovery and import answers
 name a server's variables and flag those that change what runs. An http or sse
 server that is the daemon itself, from an import or a config file, answers the
-operator and paired devices only.
+operator and paired devices only, outside a workflow step and not from an
+app's page.
 
 A process the daemon starts no longer presents the operator proof: it carries
 `AGENTPROTO_DAEMON_PID`. This protects confined sessions; a program of the same

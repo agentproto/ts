@@ -104,6 +104,9 @@ const reachesAsOwner = (): boolean => !actsForItself() && ["operator", "paired"]
 /** Text as the card can show it: nothing invisible, nothing that reads as another line. */
 const visible = (text: string): string => text.replace(/[\p{C}\p{Z}]/gu, c => (c === " " ? c : `\\u{${c.codePointAt(0)!.toString(16)}}`))
 const word = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : visible(JSON.stringify(text)))
+/** Hidden whole on a card: a value named like a secret, or looking like one. */
+const isHidden = (name: string, value: string): boolean => isSensitiveKey(name) || maskSecrets(value) !== value
+
 /** Why the card could not show what this environment does, or undefined. */
 function unshowableEnv(c: McpConnectionConfig): string | undefined {
   const line = [c.command ?? "", ...(c.args ?? [])].join(" ")
@@ -134,7 +137,7 @@ function cardOf(config: McpConnectionConfig, label: string, files: readonly Laun
     server: visible(label),
     command: [config.command ?? "", ...(config.args ?? [])].map(word).join(" "),
     ...(config.cwd !== undefined ? { folder: word(config.cwd) } : {}),
-    ...(env.length ? { environment: env.map(([name, value]) => `${word(name)}=${isSensitiveKey(name) ? "(hidden)" : word(value)}`).join(" ") } : {}),
+    ...(env.length ? { environment: env.map(([name, value]) => `${word(name)}=${isHidden(name, value) ? "(hidden)" : word(value)}`).join(" ") } : {}),
   }
   const lines = Object.values(card)
   if (lines.some(t => t.length > CARD_LINE_CHARS) || lines.join("").length > CARD_TOTAL_CHARS) {
@@ -142,7 +145,7 @@ function cardOf(config: McpConnectionConfig, label: string, files: readonly Laun
   }
   return {
     ...card,
-    ...(env.some(([name]) => isSensitiveKey(name)) ? { hiddenValues: "A value marked (hidden) is not shown here." } : {}),
+    ...(env.some(([name, value]) => isHidden(name, value)) ? { hiddenValues: "A value marked (hidden) is not shown here." } : {}),
     ...(runsUnbound(config, files) ? { laterChanges: "Later changes of the files this program runs or loads will not be asked again." } : {}),
   }
 }

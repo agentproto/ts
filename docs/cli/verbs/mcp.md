@@ -83,8 +83,8 @@ when it has it on record, in `mcp-launch-approvals.json` in the agentproto home:
 
 The card is read on the approval page: a chat card offers only a link to it. It
 shows the whole start: the server, the command and its args, the cwd and the
-environment as `NAME=value`. The value of a variable named like a secret shows as
-`(hidden)`, and the card says so. A line longer than 480 characters, or more
+environment as `NAME=value`. The value of a variable named like a secret, or looking
+like one, shows as `(hidden)`, and the card says so. A line longer than 480 characters, or more
 than 1500 in all, is refused: import that server from your own terminal.
 
 Only you add or change a server whose environment changes what runs (`PATH`,
@@ -114,7 +114,8 @@ that later changes of its files will not be asked again. A program of the same
 operating-system user that is not confined can write the record itself.
 
 An http or sse server the daemon opens that is the daemon itself, from an import
-or from a config file, answers only your own tools and paired devices. A
+or from a config file, answers only your own tools and paired devices,
+outside a workflow step and not from an app's page. A
 session's own mount is not affected.
 
 ## `list` and `remove`
