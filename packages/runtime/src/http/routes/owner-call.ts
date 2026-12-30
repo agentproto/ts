@@ -24,6 +24,7 @@ import type { AppRegistry } from "../../apps/registry.js"
 import { appRunProblem, performAppToolCall, type AppToolCallDeps } from "../../apps/tools.js"
 import type { DoorAudit } from "../../apps/owner-opening/access-door.js"
 import { loadImportedMcps, type ImportedMcpsConfig } from "../../mcp/imports.js"
+import { runWithLinkSender } from "../../messaging/turn-origin.js"
 import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 import { errorResult } from "../../apps/install/tool-result.js"
 import { ownerCallMessage } from "../../apps/owner-opening/bridge-script.js"
@@ -137,7 +138,9 @@ async function performOwnerPageCall(call: OwnerCall, { targetId, decision }: Pag
         return errorResult("The call was refused.", (error as { errorCode?: string }).errorCode ?? "call_failed")
       }
       signal.throwIfAborted()
-      return dispatch(tool, args)
+      // The tool itself, once the key, the grant and any card have been checked, runs as the owner's call from Telegram. The mark is built here from the
+      // verified account only (never from an argument, a header or the page) and ends with this call.
+      return runWithLinkSender({ telegramUserId: call.telegramUserId }, () => dispatch(tool, args), { owner: true })
     } }),
   }
   if (decision.approveCrossApp) {
@@ -322,7 +325,9 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
         const pending = decision.runner !== "imported" && failure.code === "approval_pending"
         const importReason = decision.runner === "imported" ? importedFailureReason(failure.result) : undefined
         const timedOut = failure.code === "approval_timed_out"
-        const code = pending || timedOut || importReason === "imported_guard_needs_approval" ? "approval_required" : failure.code === "access_withdrawn" || failure.code === "approval_required" ? failure.code : "call_failed"
+        // A compaction or a parked question that its session reserves to the operator keeps its own sentence, not the generic one.
+        const reserved = /reserves compaction to the operator|requires the operator's agreement to compact/.test(JSON.stringify(failure.result))
+        const code = reserved ? "compaction_reserved" : pending || timedOut || importReason === "imported_guard_needs_approval" ? "approval_required" : failure.code === "access_withdrawn" || failure.code === "approval_required" ? failure.code : "call_failed"
         audit(importReason ?? (timedOut ? "approval_timed_out" : code))
         return { kind: "answer", status: 200, body: pageError(call, code, code === "approval_required" ? pending || timedOut ? "approval-card" : "paired-browser" : code === "access_withdrawn" ? "reopen" : undefined, timedOut) }
       }
