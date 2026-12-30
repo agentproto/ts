@@ -109,7 +109,7 @@ export interface VolumeProbe {
   expected: (mount: string) => boolean
 }
 
-/** The mount points an fstab declares. */
+/** The mount points listed in an fstab, or in /proc/self/mounts (same format). */
 export function fstabMounts(text: string): string[] {
   return text
     .split("\n")
@@ -119,9 +119,20 @@ export function fstabMounts(text: string): string[] {
     .filter(mount => mount.startsWith("/"))
 }
 
+function mountsIn(file: string): string[] {
+  try {
+    return fstabMounts(readFileSync(file, "utf8"))
+  } catch {
+    return []
+  }
+}
+
 export const systemVolumes: VolumeProbe = {
   exists: existsSync,
   mounted: mount => {
+    // Linux says it outright, including a bind mount, which shares its
+    // parent's device and would otherwise be waited for without end.
+    if (mountsIn("/proc/self/mounts").includes(mount)) return true
     try {
       // The mount point may well exist while nothing is mounted there, so its
       // presence proves nothing. A mounted volume is another device than its
@@ -136,11 +147,7 @@ export const systemVolumes: VolumeProbe = {
     // macOS keeps /Volumes for volumes. Elsewhere a plain directory under /mnt
     // is a fair workspace, unless fstab says a volume belongs there.
     if (mount.startsWith("/Volumes/")) return true
-    try {
-      return fstabMounts(readFileSync("/etc/fstab", "utf8")).includes(mount)
-    } catch {
-      return false
-    }
+    return mountsIn("/etc/fstab").includes(mount)
   },
 }
 

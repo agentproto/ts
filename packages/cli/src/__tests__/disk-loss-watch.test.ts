@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -161,6 +161,13 @@ describe("waitForVolume", () => {
     expect(systemVolumes.mounted(dir)).toBe(false)
     expect(systemVolumes.mounted(join(dir, "dangling"))).toBe(false)
     expect(systemVolumes.mounted("/dev")).toBe(true)
+  })
+
+  it.runIf(process.platform === "linux")("believes the mount table when the device number does not tell", () => {
+    // Every mount is listed there, bind mounts included, whatever its device.
+    const listed = fstabMounts(readFileSync("/proc/self/mounts", "utf8"))
+    expect(listed.length).toBeGreaterThan(0)
+    expect(listed.filter(mount => !systemVolumes.mounted(mount))).toEqual([])
   })
 
   it("waits longer each time, up to a minute, then lets the boot go on", async () => {
