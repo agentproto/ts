@@ -5,7 +5,7 @@ import { createServer, request, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { ProcessSpawner } from "../../../remote-providers/process-supervisor.js"
 import { makeCloudflaredSpawner } from "../../../remote-providers/cloudflared-runner.js"
@@ -16,6 +16,32 @@ import { createPhoneConnectGate, type PhoneConnectGate } from "../gate.js"
 import { exchangeProvisioningAuthorization, revokeProvisioningAuthorization } from "../provisioning.js"
 import { FakeProvisioner, ROOT, signFor } from "./fake-provisioner.js"
 import { fakeSpawner, flush, ManualClock } from "./support.js"
+
+/**
+ * Why a record was not written, by workspace, for the failure message. In CI, a run now and then finds none for
+ * a connector that was started, and the reason is gone by the time the test looks.
+ */
+const notRecorded = vi.hoisted(() => new Map<string, string>())
+vi.mock("../connector-record.js", async importOriginal => {
+  const real = await importOriginal<typeof import("../connector-record.js")>()
+  const look = (pid: number | null): string => {
+    if (pid === null) return "no pid"
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+      return `state ${stat.slice(stat.lastIndexOf(")") + 2)[0]}, command line of ${readFileSync(`/proc/${pid}/cmdline`).length} bytes`
+    } catch (err) {
+      return `/proc not readable (${(err as NodeJS.ErrnoException).code})`
+    }
+  }
+  const recordConnector: typeof real.recordConnector = (workspace, proc) => {
+    const outcome = real.recordConnector(workspace, proc)
+    if (outcome !== "recorded") notRecorded.set(workspace, `${outcome}; just after, connector: ${look(proc.pid)}; daemon: ${look(process.pid)}`)
+    return outcome
+  }
+  return { ...real, recordConnector }
+})
+const expectRecord = (workspace: string): void =>
+  expect(existsSync(connectorRecordPath(workspace)), `no connector record: ${notRecorded.get(workspace) ?? "it was written, then removed"}`).toBe(true)
 
 const PROVISIONER = "https://provisioner.example.test"
 const target = { host: "127.0.0.1", port: 51_234 }
@@ -127,7 +153,7 @@ describe("a connector left by a daemon that was killed", () => {
     addresses.push(first)
     await first.open(target)
     const path = connectorRecordPath(w.workspace)
-    await until(() => existsSync(path))
+    expectRecord(w.workspace)
     const saved = JSON.parse(readFileSync(path, "utf8")) as Saved
     const pid = children.at(-1)!.pid!
     expect(saved.pid).toBe(pid)
@@ -159,7 +185,7 @@ describe("a connector left by a daemon that was killed", () => {
     const a = createGateAddress(w.opts)
     await a.open(target)
     const path = connectorRecordPath(w.workspace)
-    await until(() => existsSync(path))
+    expectRecord(w.workspace)
     await a.close("success")
     expect(existsSync(path)).toBe(false)
     writeFileSync(path, "{")
