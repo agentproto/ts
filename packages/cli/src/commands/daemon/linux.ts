@@ -231,7 +231,7 @@ export async function detectLinuxDaemonMode(
 export async function detectSystemdLinger(
   exec: LinuxExecFn = execCommand,
   user: string | undefined = process.env.USER ?? process.env.LOGNAME ?? "",
-): Promise<boolean> {
+): Promise<boolean | null> {
   if (!user) return null
   try {
     const out = await exec("loginctl", ["show-user", user, "--property=Linger"], { timeoutMs: 5_000 })
@@ -643,7 +643,6 @@ export async function runLinuxInstall(
   const previous = unit === null ? null : await readInstalledUnit(unitPath)
   const changed = previous !== null && previous !== unit
   const enable = changed ? ["enable"] : ["enable", "--now"]
-
 
   if (unit === null) {
     process.stdout.write(
