@@ -308,6 +308,15 @@ describe("review runner — verdicts over a real repo", () => {
     expect(run.attestation!.lanes[0]!.error).toMatch(/agent lanes are not available/)
   })
 
+  it("reads no secret of the host as a manifest", async () => {
+    const repo = await makeRepo(manifest(['{id: files, kind: command, run: "true"}']))
+    cleanup.push(repo.dir)
+    const runner = createReviewRunner({ ledger: createReviewLedger({ root: ledgerRoot }) })
+    const run = await runToEnd(runner, { cwd: repo.dir, manifestPath: agentprotoPath("config.json") })
+    expect(run.status).toBe("failed")
+    expect(JSON.stringify(run)).toContain("no tool reads or copies it")
+  })
+
   it("an agent lane with no verdict file, or a missing rubric, is skipped", async () => {
     const repo = await makeRepo(
       manifest([

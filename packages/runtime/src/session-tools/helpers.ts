@@ -1,3 +1,4 @@
+import { envNotes } from "../mcp/loader-env.js"
 import { agentprotoHome } from "../agentproto-home.js"
 import { type DesktopRowInfo } from "../desktop-row-info.js"
 import type { ReviewRunner } from "../review/runner.js"
@@ -795,6 +796,8 @@ export interface DiscoveredMcpCompactItem {
   scope: string
   name: string
   type: DiscoveredMcp["type"]
+  envNames?: string[]
+  loaderEnv?: string[]
 }
 
 export const compactDiscoveredMcp = (m: DiscoveredMcp): DiscoveredMcpCompactItem => ({
@@ -803,6 +806,7 @@ export const compactDiscoveredMcp = (m: DiscoveredMcp): DiscoveredMcpCompactItem
   scope: m.scope,
   name: m.name,
   type: m.type,
+  ...envNotes(m.env),
 })
 
 /** Default per-item shape for `mcp_imported_list`: the curated-set bookkeeping

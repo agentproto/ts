@@ -54,7 +54,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js"
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/app-bridge"
-import { buildUiToolIndex } from "../mcp/client-pool.js"
+import { buildUiToolIndex, installedLaunchGuard } from "../mcp/client-pool.js"; import { envNotes } from "../mcp/loader-env.js"
 import { WebSocketServer } from "ws"
 import { ZodError } from "zod"
 
@@ -178,6 +178,7 @@ import {
   saveImportedMcps,
   withImportsLock,
   addImportWithSecrets,
+  importPreview,
   parseCallTimeoutInput,
   MIN_CALL_TIMEOUT_MS,
   MAX_CALL_TIMEOUT_MS,
@@ -4165,14 +4166,13 @@ export async function startHttpServer(
           const snapshot = discovered.find(d => d.id === body.sourceMcpId)
           if (!snapshot) {
             res.writeHead(404, { "content-type": "application/json" })
-            res.end(
-              JSON.stringify({
-                error: "discovered_mcp_not_found",
-                sourceMcpId: body.sourceMcpId,
-              })
-            )
+            res.end(JSON.stringify({ error: "discovered_mcp_not_found", sourceMcpId: body.sourceMcpId }))
             return
           }
+          // Asked before anything is stored: a refused import leaves no entry
+          // and no secret behind.
+          const refused = await installedLaunchGuard()?.admitImport(importPreview(snapshot, body.alias)).then(() => undefined, (err: Error) => err.message)
+          if (refused !== undefined) return void res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "launch_not_approved", message: refused }))
           const added = await withImportsLock(async () => {
             const cfg = await loadImportedMcps()
             const out = await addImportWithSecrets(
@@ -4188,12 +4188,12 @@ export async function startHttpServer(
             return out
           })
           res.writeHead(201, { "content-type": "application/json" })
+          // Beside the stored entry, the answer adds the names of the variables
+          // of what was imported, and flags those that change what runs
+          // (a loader, a path, a launcher setting).
+          //
           res.end(
-            JSON.stringify(
-              added.warnings.length > 0
-                ? { ...added.entry, warnings: added.warnings }
-                : added.entry
-            )
+            JSON.stringify({ ...added.entry, ...envNotes(snapshot.env), ...(added.warnings.length > 0 ? { warnings: added.warnings } : {}) })
           )
           return
         }
@@ -6881,26 +6881,7 @@ code { color: #9ad; }
     json(200, { ok: true, id, queueId, position: result.position })
     return true
   }
-  // Deliver-now: interrupt whatever's mid-flight and dispatch THIS item as
-  // the new turn (`session_queue_deliver`). The "I need this NOW" op.
-  const queueDeliverMatch = path.match(/^\/sessions\/([^/]+)\/queue\/([^/]+)\/deliver$/)
-  if (queueDeliverMatch && req.method === "POST") {
-    const id = queueDeliverMatch[1]
-    const queueId = queueDeliverMatch[2]
-    if (!id || !queueId) return false
-    try {
-      const result = await registry.deliverQueuedPrompt(id, queueId)
-      if (!result.delivered) {
-        json(404, { error: "queued_item_not_found", id, queueId })
-        return true
-      }
-      json(200, { ok: true, id, queueId, interrupted: result.interrupted })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      json(msg.includes("no session") ? 404 : 409, { error: "deliver_queued_failed", message: msg })
-    }
-    return true
-  }
+  if (await handleQueueDeliver(req, path, registry, json)) return true
   // ── Typed session messages (AIP-46 §Session messages) ─────────────
   // POST /sessions/:id/messages: send a message TO :id. The sender is
   // resolved exactly as on `/mcp`: the `?callerSessionId=<id>` query, else
@@ -8865,6 +8846,7 @@ import { prepareOwnerLauncher } from "./routes/owner-launcher.js"; import { guar
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { linkProofUseFor, disposeOwnerOpening, handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
+import { handleQueueDeliver } from "./routes/queue-deliver.js"
 import { noteMcpRequest, observeMcpRequest } from "./mcp-request-timing.js"
 import { createRequestTiming, emitForwardedRequestDiagnostic } from "./request-timing.js"
 import { isJsonContentType } from "./content-type.js"

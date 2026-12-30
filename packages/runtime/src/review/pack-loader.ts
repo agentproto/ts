@@ -46,6 +46,7 @@ import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { GitPackRefError, parseGitPackRef, parsePackManifest, type PackLoader, type PackSource } from "@agentproto/review"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 export const defaultReviewPackCacheDir = (): string => join(agentprotoHome(), "review-packs")
 
@@ -63,6 +64,7 @@ function execFileP(
 }
 
 async function readSource(root: string): Promise<string> {
+  refuseSecretRead(join(root, "REVIEW.md"))
   try {
     return await readFile(join(root, "REVIEW.md"), "utf8")
   } catch (err) {
@@ -101,6 +103,7 @@ async function readRubricConfined(root: string, relPath: string): Promise<Uint8A
   if (!isRealPathInside(realResolved, realRoot)) {
     throw new Error(`resolves outside its pack root (${root}) — refusing to read it`)
   }
+  refuseSecretRead(realResolved)
   return readFile(realResolved)
 }
 

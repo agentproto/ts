@@ -32,6 +32,7 @@ import { appMarkerFileExists, readAppDataMarkerAt } from "../data-markers.js"
 import { alsoOutsideProof, currentCallerProof } from "../../operator-proof/context.js"
 import { currentRunApp, inRunStep } from "../../orchestration/run-launchers-context.js"
 import { appChainOf, type AppChain } from "../session-refusals/lookup.js"
+import { secretRefusal } from "../../access/protected-files.js"
 
 interface Reach {
   /** The browser `Origin` of the request, when it carried one. */
@@ -154,6 +155,9 @@ export async function manifestIdentityOf(dir: string): Promise<{ id: string; ver
 const manifestIdOf = async (dir: string): Promise<string | undefined> => (await manifestIdentityOf(dir))?.id
 /** The install refusal judged on the id the manifest declares, before the package's UI is built or anything else is done for it. */
 export async function earlyInstallRefusal(dir: string, installedDirOf: (id: string) => string | undefined): Promise<string | undefined> {
+  // An app's folder is read and served: one that holds a secret of this host is not an app.
+  const secret = secretRefusal(dir)
+  if (secret !== undefined) return secret
   const id = await manifestIdOf(dir)
   if (id !== undefined) return installRefusal(id, dir, installedDirOf(id))
   // A manifest that cannot be read, or names no id, is not judged on a name: while an app is isolated only a proven operator with no `Origin` goes on to build it.

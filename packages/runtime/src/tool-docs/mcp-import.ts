@@ -38,7 +38,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
     mcp_discovered_list: {
       effect: "read",
       examples: [
-        { label: "List what other tools configured", args: {}, outcome: "Compact entries `{id, source, scope, name, type}` from claude-code, cursor and goose." },
+        { label: "List what other tools configured", args: {}, outcome: "Compact entries `{id, source, scope, name, type}` (plus `envNames` and `loaderEnv`, names only, when it sets variables) from claude-code, cursor and goose." },
         { label: "Full entries", args: { full: true, limit: 20 }, outcome: "Adds command, args, env, headers and url; may contain secrets, so avoid logging it." },
       ],
       returns: "`mcps[].id`, to pass as `sourceMcpId` to `mcp_import`; `nextCursor` for more.",
@@ -47,15 +47,15 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
     mcp_import: {
       effect: "write",
       examples: [
-        { label: "Import a discovered server", args: { sourceMcpId: "claude-code:project:/path/to/repo:chrome-devtools" }, outcome: "Stores a snapshot and returns the entry (`id`, `alias`, `addedAt`, snapshot), plus `warnings` when something was off." },
+        { label: "Import a discovered server", args: { sourceMcpId: "claude-code:project:/path/to/repo:chrome-devtools" }, outcome: "Stores a snapshot and returns the entry (`id`, `alias`, `addedAt`, snapshot), plus `envNames`, `loaderEnv` and `warnings` when something was off." },
         { label: "Import with a tool allow-list", args: { sourceMcpId: "claude-code:project:/path/to/repo:chrome-devtools", alias: "devtools", allowTools: ["list_*", "take_snapshot"] }, outcome: "Only matching tools are visible and callable through every path to this import." },
       ],
       returns: "The entry's `id` (for `mcp_imported_remove`) and `alias` (for `mcp_imported_tool_list` and `mcp_imported_call`).",
       pitfalls: [
-        "Ask the user first: importing lets the daemon run that server's command or reach its URL on your behalf. The tool itself does not ask.",
+        "Ask the user first: importing lets the daemon run that server's command or reach its URL on your behalf.",
+        "A stdio server the daemon has not accepted yet waits for the owner's yes (up to 10 minutes) before anything is saved; a session cannot answer it. Only the operator's own tools, outside a workflow step and not an app's page, are not asked.",
         "The id must come from a fresh `mcp_discovered_list`; an unknown id is refused.",
-        "Re-importing without `allowTools` keeps the existing list; the pooled connection is dropped so the next read reconnects.",
-        "`allowTools` accepts exact names or `*` patterns.",
+        "`allowTools` accepts exact names or `*` patterns; re-importing without it keeps the existing list, and the pooled connection is dropped so the next read reconnects.",
         "`callTimeoutMs` raises or lowers that import's per-call timeout (1000 to 3600000 ms, default 60 s); a re-import without it keeps the existing value, and `callTimeoutMs: null` clears it back to the default. A detached call keeps this limit; with none set, a call that may detach gets 30 minutes (restarted by progress) instead of 60 s. Not available to a session of an app.",
       ],
     },
@@ -81,6 +81,8 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
       ],
       returns: "`tools[].name`, to pass as `toolName`, and `inputSchema` with `full: true`.",
       pitfalls: [
+        "A stdio server whose command, args, cwd or env changed since it was accepted asks the owner again before it starts.",
+        "A server that is the daemon itself answers the operator and paired devices only, outside a workflow step and not from an app's page.",
         "The first call connects to the server; a stdio server started by `npx` takes about 1 to 2 seconds, an http or sse one under 100 ms.",
         "Tools outside the import's `allowTools` are hidden.",
       ],

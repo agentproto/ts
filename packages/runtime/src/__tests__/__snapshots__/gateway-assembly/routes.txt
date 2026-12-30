@@ -230,6 +230,7 @@ POST /^\/sessions\/([^/]+)\/posture$/
 POST /^\/sessions\/([^/]+)\/prompt$/
 POST /^\/sessions\/([^/]+)\/queue\/([^/]+)\/deliver$/
 POST /^\/sessions\/([^/]+)\/queue\/([^/]+)\/promote$/
+POST /^\/sessions\/([^/]+)\/queue\/deliver$/
 POST /^\/sessions\/([^/]+)\/restart$/
 POST /^\/sessions\/([^/]+)\/terminal\/input$/
 POST /^\/sessions\/([^/]+)\/touch$/

@@ -12,7 +12,7 @@ import { describe, it, expect } from "vitest"
 import { createServer } from "node:http"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -763,6 +763,25 @@ describe("branch_gc + branch_gc_verdict — MCP tools", () => {
       expect(text(r)).toContain("branch_gc_restore is not enabled")
     } finally {
       await unwired.close()
+    }
+  })
+
+  it("branch_gc_restore hands no secret of the host to the restorer", async () => {
+    let restored = false
+    const client = await harness({
+      restoreBranchGc: async input => {
+        restored = true
+        return { logPath: input.logPath, repoRoot: "/repo", outcomes: [], unmatched: [] }
+      },
+    })
+    try {
+      const logPath = join(homedir(), ".agentproto", "config.json")
+      const r = await client.callTool({ name: "branch_gc_restore", arguments: { repoRoot: "/repo", logPath } })
+      expect(isError(r)).toBe(true)
+      expect(text(r)).toContain("no tool reads or copies it")
+      expect(restored).toBe(false)
+    } finally {
+      await client.close()
     }
   })
 

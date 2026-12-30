@@ -61,6 +61,82 @@ The daemon starts the server with its own environment, so pass every variable th
 server needs with `--env`. `add` itself runs the server once, on this machine,
 with your shell's environment.
 
+## What the daemon starts
+
+A stdio server is a command the daemon runs on this machine. It starts one only
+when it has it on record, in `mcp-launch-approvals.json` in the agentproto home:
+
+- the first time, the stdio imports in place (as stored, not as their source
+  reads that day) and the servers of your harness configs under `$HOME`
+  (workspace and project files excluded, as are editor configs such as Cursor's,
+  which the daemon does not read at boot) are recorded without asking, and their
+  names are logged for you to review. A server whose environment changes what
+  runs (see below) is left out, and logged with the variable's name: import it
+  yourself once. This holds at every first start, so at every start of a daemon
+  that keeps no state;
+- an import through the daemon (`mcp_import`, `POST /mcps/imports`) made with
+  your own tools, outside a workflow step and not from an app's page, is
+  recorded;
+- anything else, including an import from a paired device, from a workflow step
+  or from an app's page, a server added with `agentproto mcp add` or one whose
+  command, args, cwd or env changed, asks the owner once, on an approval card (some starts are
+  only the owner's to ask: see below).
+
+On Telegram the card is only a link to the approval page, never an Approve
+button. The link needs `approvals.uiBaseUrl`: without it the Telegram notice has
+no button, says the request cannot be decided from Telegram and names that
+setting, and the owner answers on another channel, such as the approval card of
+an MCP client that shows one. The card shows the whole start: the server, the
+command and its args, the cwd and the
+environment as `NAME=value`. The value of a variable named like a secret, or looking
+like one, shows as `(hidden)`, and the card says so. A line longer than 480 characters, or more
+than 1500 in all, is refused: import that server from your own terminal.
+
+Nobody, you included, is offered a card that would hide the value of a variable
+whose environment changes what runs (`PATH`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`,
+`npm_config_*`, `PIP_*`, `UV_*`, `PYTHONPATH`, `JAVA_TOOL_OPTIONS`, `GIT_SSH*`,
+`HOME`, `XDG_CONFIG_HOME` and the others of `LOADER_ENV_NAMES`, in any case).
+Only your own start is offered a card that shows such a variable, that hides a
+secret-looking value under an ordinary name, or whose command line reads a
+hidden value back (the card names that variable; the spellings it recognises are
+a help, not a guarantee). Anyone else is refused. Your card shows a hidden
+value by its name only, so read the name. Once on record, sessions may use the
+server: one you recorded and a session starts is the intended case. The files
+such a variable names are not bound, so a later change to them does not ask.
+
+After you update, an existing server whose environment sets a variable that
+changes what runs (`PATH` and `HOME` are the likely ones) is not taken on its
+own: the daemon log names it, and sessions are refused until you import it again,
+or start it yourself and say yes. The same holds for one added later with
+`agentproto mcp add`: your own first start asks, a session's does not.
+
+Known limit: a server written with `agentproto mcp add` whose environment is too
+long for the card, or whose loader variable has a hidden value, cannot be
+accepted today: shorten it.
+
+`mcp_discovered_list` names the variables of each server and flags those that
+change what runs (`loaderEnv`), and the answer of an import does the same: check
+them before you import a server someone else wrote. The card is the only way to
+say yes to a start: a rule that refuses it admits no exception.
+
+The operator bridge (`agentproto mcp-bridge`, recognised by its command line)
+is not taken from harness configs into that first record and cannot be imported
+by a session.
+
+A yes given on a card is also bound to the content of the command file and of
+every file argument; a changed file asks again. It does not cover what those
+files load in turn, nor a native runtime found by name on the `PATH` (such as
+`node`), so that upgrading it asks nothing. If the record is deleted or cannot
+be read, every start asks again. When the program's own file is not named on the
+command line (`node <folder>`, `python -m …`, a bare command), the card says
+that later changes of its files will not be asked again. A program of the same
+operating-system user that is not confined can write the record itself.
+
+An http or sse server the daemon opens that is the daemon itself, from an import
+or from a config file, answers only your own tools and paired devices,
+outside a workflow step and not from an app's page. A
+session's own mount is not affected.
+
 ## `list` and `remove`
 
 `list` shows each import's command or URL and the names of its variables and

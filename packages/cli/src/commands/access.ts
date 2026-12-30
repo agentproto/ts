@@ -25,12 +25,15 @@ import {
   accessRegistryDigest,
   accessWasWritten,
   explain,
+  inspectAccessDrift,
   inspectAccessRepair,
   keepsAnOwner,
   ownsHostForGood,
   planAccessChange,
+  readAccessJournal,
   readAccessRegistry,
   withAccessLock,
+  type AcceptedDrift,
   type AccessRegistry,
   type AccessRepairState,
   type AccessWritten,
@@ -44,7 +47,7 @@ import {
 import { ConfigLockError, loadConfigStrict, updateConfig, type AgentprotoConfig } from "@agentproto/runtime/config"
 import { operatorCredentialState } from "@agentproto/runtime/operator-credential"
 
-import { plain } from "../util/plain-text.js"
+import { escapeUnits, plain } from "../util/plain-text.js"
 
 export const ACCESS_USAGE = `agentproto access — the persons of this host and what they may do
 
@@ -89,8 +92,48 @@ const realDeps = (): AccessDeps => ({
   out: t => void process.stdout.write(t),
   err: t => void process.stderr.write(t),
   interactive: () => process.stdin.isTTY === true && process.stdout.isTTY === true,
-  ask: question => askLine(question, process.stdin, process.stdout),
+  ask: async question => {
+    if (!(await discardTyped(process.stdin))) return ""
+    return askLine(question, process.stdin, process.stdout)
+  },
 })
+
+/**
+ * Throws away what was typed before now, so a command pasted with its "yes" does
+ * not confirm a change nobody has read. False when the input ended meanwhile, or
+ * Ctrl-C or Ctrl-D was typed: nothing is to be asked then.
+ */
+export async function discardTyped(
+  input: NodeJS.ReadableStream & { isTTY?: boolean; readableEnded?: boolean; setRawMode?: (raw: boolean) => unknown },
+  waitMs = 100,
+): Promise<boolean> {
+  if (input.readableEnded) return false
+  // A line that is not ended yet can only be read, and so dropped, in raw mode.
+  const raw = input.isTTY === true && input.setRawMode !== undefined
+  if (raw) input.setRawMode!(true)
+  let going = true
+  let done!: () => void
+  const waited = new Promise<void>(resolve => (done = resolve))
+  const timer = setTimeout(done, waitMs)
+  const stop = (): void => {
+    going = false
+    done()
+  }
+  // In raw mode Ctrl-C and Ctrl-D are bytes like any other: they are looked for.
+  const drop = (chunk: unknown): void => {
+    if (/[\u0003\u0004]/.test(String(chunk))) stop()
+  }
+  input.on("data", drop)
+  input.on("end", stop)
+  input.resume()
+  await waited
+  clearTimeout(timer)
+  input.off("data", drop)
+  input.off("end", stop)
+  input.pause()
+  if (raw) input.setRawMode!(false)
+  return going
+}
 
 /** One line typed at `input`; an input that ends instead (Ctrl-D) answers nothing. */
 export async function askLine(question: string, input: NodeJS.ReadableStream, output: NodeJS.WritableStream): Promise<string> {
@@ -115,7 +158,12 @@ class Refused extends Error {
   }
 }
 
-const oneLine = (text: string): string => plain(text).replace(/\n/g, "\\n")
+/**
+ * As `plain`, with every mark that sits on another character, format or ignorable
+ * character and space other than the plain one written out too: this is read before a "yes".
+ */
+const visible = (text: string): string => plain(text).replace(/[\p{M}\p{Cf}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/gu, escapeUnits)
+const oneLine = (text: string): string => visible(text).replace(/\n/g, "\\n")
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 const OPTIONS = {
@@ -180,8 +228,12 @@ const quoted = (text: string): string => JSON.stringify(text.length > 80 ? `${te
 
 const identityLine = (p: Person, i: Identity): string => oneLine(`identity ${i.provider} ${quoted(i.subject)} of ${p.id}: ${i.state}, ${i.origin}`)
 const personLine = (p: Person): string => oneLine(`person ${p.id} ${quoted(p.name)}: ${p.state}`)
+const roleLine = (r: AccessRegistry["roles"][number]): string => oneLine(`role ${r.id} ${quoted(r.title)} (${r.source}) on ${r.defined_on}: ${r.permissions.join(",")}`)
+const groupLine = (g: AccessRegistry["groups"][number]): string =>
+  oneLine(`group ${g.id} on ${g.defined_on}, ${g.open ? "open" : "closed"}: ${g.members.join(",")}${g.rule ? ` rule ${JSON.stringify(g.rule)}` : ""}`)
+const agentLine = (a: AccessRegistry["agents"][number]): string => oneLine(`agent ${a.id}: serves ${a.serves ?? "nobody"}, started by ${a.started_by}`)
 
-/** Every record a registry holds that this command writes: what tells it apart, and its line. */
+/** Every record a registry holds: what tells it apart, and its line. */
 function records(registry: AccessRegistry): Map<string, string> {
   return new Map([
     ...registry.persons.flatMap(p => [
@@ -189,6 +241,9 @@ function records(registry: AccessRegistry): Map<string, string> {
       ...p.identities.map(i => [JSON.stringify([p.id, i]), identityLine(p, i)] as const),
     ]),
     ...registry.bindings.map(b => [JSON.stringify(b), bindingLine(b)] as const),
+    ...registry.roles.map(r => [JSON.stringify(r), roleLine(r)] as const),
+    ...registry.groups.map(g => [JSON.stringify(g), groupLine(g)] as const),
+    ...registry.agents.map(a => [JSON.stringify(a), agentLine(a)] as const),
   ])
 }
 
@@ -207,11 +262,13 @@ const unusable = (read: Exclude<RegistryRead, { state: "ok" }>): string =>
     ? "there is no access registry: `agentproto access init` creates one, `agentproto access repair` brings back a lost one"
     : `the access registry cannot be used (${oneLine(read.reason)}): run \`agentproto access repair\``
 
-async function readRegistry(): Promise<AccessRegistry> {
+async function readRegistry(): Promise<Extract<RegistryRead, { state: "ok" }>> {
   const read = await readAccessRegistry()
   if (read.state !== "ok") throw new Refused(unusable(read))
-  return read.registry
+  return read
 }
+
+const warned = (warnings: readonly string[]): string => (warnings.length > 0 ? `warnings:\n${warnings.map(w => `  ${oneLine(w)}`).join("\n")}\n` : "")
 
 function said(deps: AccessDeps, done: AccessWritten): void {
   deps.out(`Written: revision ${done.registry.revision}.\n`)
@@ -231,10 +288,24 @@ async function confirm(deps: AccessDeps): Promise<void> {
 }
 
 /** Its own confirmation, before going on from a registry the journal does not vouch for. */
-async function acceptDrift(deps: AccessDeps, registry: AccessRegistry, drift: string): Promise<void> {
+async function acceptDrift(deps: AccessDeps, { registry, warnings }: Extract<RegistryRead, { state: "ok" }>): Promise<AcceptedDrift | undefined> {
+  const drift = inspectAccessDrift(registry)
+  if (drift === undefined) return undefined
   const words = `accept revision ${registry.revision}`
-  deps.out(`Warning: ${oneLine(drift)}.\n`)
+  const { last } = drift
+  deps.out(`Warning: ${oneLine(drift.why)}.\n`)
+  deps.out(`The file, at revision ${registry.revision}, holds:\n${lines(registry).map(l => `  ${l}`).join("\n")}\n${warned(warnings)}`)
+  deps.out(
+    `Going on from it may undo the journal's last act${last ? oneLine(` (revision ${last.to}: ${last.act} ${last.ids.join(" ")})`) : ""}.\n`,
+  )
   if ((await deps.ask(`Type "${words}" to go on from the file as it is: `)).trim() !== words) throw new Refused("nothing was changed.")
+  return drift.seen
+}
+
+/** Why no change can be written at all, if so: said before anything is asked. */
+function journalProblem(): string | undefined {
+  const { unreadable } = readAccessJournal()
+  return unreadable === undefined ? undefined : `${unreadable} (${accessJournalPath()}), so the access registry cannot be changed`
 }
 
 // ── the changes ────────────────────────────────────────────────────
@@ -288,19 +359,21 @@ function firstOwner(name: string, telegram: string | undefined, at: string): Reg
 
 /** Shows an ordinary change, asks, and writes it on the very registry shown. */
 async function change(deps: AccessDeps, act: string, apply: RegistryChange, notes: (current: AccessRegistry) => string[] = () => []): Promise<number> {
-  const current = await readRegistry()
+  const read = await readRegistry()
+  const current = read.registry
   const next = planAccessChange(current, apply)
   const shown = difference(current, next)
   if (shown === "") {
     deps.out("Nothing to change.\n")
     return 0
   }
-  const drift = accessDrift(current)
-  if (drift !== undefined) await acceptDrift(deps, current, drift)
+  const problem = journalProblem()
+  if (problem !== undefined) throw new Refused(`${problem}.`)
+  const accepted = await acceptDrift(deps, read)
   deps.out(`Change to the access registry (revision ${current.revision}):\n${shown}\n`)
   for (const note of notes(current)) deps.out(`${note}\n`)
   await confirm(deps)
-  const on = { shown: accessRegistryDigest(current), acceptDrift: drift !== undefined }
+  const on = { shown: accessRegistryDigest(current), ...(accepted ? { acceptDrift: accepted } : {}) }
   said(deps, await withAccessLock(access => access.write(apply, { act, via: VIA }, on)))
   return 0
 }
@@ -384,6 +457,34 @@ function identityNotes(verb: IdentityVerb, values: Values): (current: AccessRegi
   }
 }
 
+/** The denies each of which alone keeps `ok` from holding, when it holds without any. */
+function deniesInTheWay(registry: AccessRegistry, ok: (r: AccessRegistry) => boolean): Binding[] {
+  const others = registry.bindings.filter(b => b.effect !== "deny")
+  if (!ok({ ...registry, bindings: others })) return []
+  return registry.bindings.filter(b => b.effect === "deny" && !ok({ ...registry, bindings: [...others, b] }))
+}
+
+const activeOwners = (registry: AccessRegistry): Person[] => registry.persons.filter(p => p.state === "active" && ownsHostForGood(registry, p))
+
+/** Whether an owner gets in through this machine's identity. */
+const getsInFromHere = (registry: AccessRegistry, now: Date): boolean =>
+  keepsAnOwner({ ...registry, persons: registry.persons.map(p => ({ ...p, identities: p.identities.filter(isMachine) })) }, now)
+
+/**
+ * What the denies between an owner and a way in are, owner by owner. One owner is
+ * enough, so those of two owners are never said to be lifted together.
+ */
+function denyAdvice(registry: AccessRegistry, ways: readonly { owner: string; ok: (r: AccessRegistry) => boolean }[], whom: string): string | undefined {
+  const found = ways.map(w => ({ owner: w.owner, denies: deniesInTheWay(registry, w.ok) })).filter(w => w.denies.length > 0)
+  const [first] = found
+  if (first === undefined) return undefined
+  const said = (denies: readonly Binding[]): string => denies.map(bindingLine).join("; ")
+  if (new Set(found.map(w => said(w.denies))).size === 1) {
+    return `as a deny stops ${whom}: ${said(first.denies)}. Lift ${first.denies.length === 1 ? "it" : "them"} first (agentproto access remove <binding id>)`
+  }
+  return `as denies stop each owner: ${found.map(w => `for ${w.owner}: ${said(w.denies)}`).join(" | ")}. One owner is enough: lift what is named for one of them only (agentproto access remove <binding id>)`
+}
+
 // ── withdraw ───────────────────────────────────────────────────────
 
 const holdsAccount = (registry: AccessRegistry, id: string): boolean =>
@@ -404,6 +505,34 @@ const names = (list: unknown, id: string): boolean => Array.isArray(list) && lis
 
 const OLD_LIST = "apps.ownerOpening.telegramIds"
 const OTHER_SETTINGS = ["approvals.humanTelegramIds", "approvals.permissionTelegramUserIds", "accounts.phoneConnect.telegramIds"]
+
+/** What to do before the account that is the last owner's way in can be taken out. */
+function lastWayIn(registry: AccessRegistry, id: string, why: string): string {
+  const now = new Date()
+  const without = withoutAccount(id)
+  const owners = activeOwners(registry)
+  /** Whether `owner` gets in, by any identity they hold. */
+  const getsIn = (owner: string, r: AccessRegistry): boolean =>
+    keepsAnOwner({ ...r, persons: r.persons.map(p => (p.id === owner ? p : { ...p, identities: [] })) }, now)
+  const held = denyAdvice(
+    registry,
+    owners.map(o => ({ owner: o.id, ok: r => getsIn(o.id, without(r)) })),
+    "them",
+  )
+  if (held !== undefined) return `${why}, ${held}`
+  const holder = registry.persons.find(p => p.identities.some(i => i.provider === "telegram" && i.subject === id))!
+  const mine = holder.identities.find(isMachine)
+  const taken = mine === undefined && registry.persons.some(p => p.identities.some(isMachine))
+  if (taken || !owners.includes(holder)) return `${why}. Run \`agentproto access repair\` first: it gives this machine to an owner`
+  if (mine?.state === "active") return why
+  const verb = mine === undefined ? "add" : "activate"
+  const command = `agentproto access identity ${verb} --person ${holder.id} --provider machine --subject ${MACHINE_SUBJECT}`
+  const step = `${verb} this machine's identity ${mine === undefined ? "to" : "of"} that person (${command})`
+  // With this machine theirs, a deny may still stand in the way.
+  const give = identityChange(verb, { person: holder.id, provider: "machine", subject: MACHINE_SUBJECT })
+  const still = denyAdvice(registry, [{ owner: holder.id, ok: r => getsIn(holder.id, give(without(r))) }], "them")
+  return still === undefined ? `${why}. First ${step}` : `${why}, ${still}, then ${step}`
+}
 
 /** Takes the account out of the list the registry replaces. An emptied list stays, and lets nobody in. */
 function removeFromOldList(id: string): Promise<boolean> {
@@ -430,36 +559,50 @@ async function withdraw(deps: AccessDeps, id: string): Promise<number> {
   const inOldList = config !== undefined && names(setting(config, OLD_LIST.split(".")), id)
 
   const others = config === undefined ? [] : OTHER_SETTINGS.filter(key => names(setting(config, key.split(".")), id))
+  // Taken out of the file by hand, the account may still be in the copy `repair` would restore.
+  let inCopy = false
+  if (read.state === "ok" && !inRegistry && accessDrift(read.registry) !== undefined) {
+    const { restorable, copy } = await inspectAccessRepair()
+    inCopy = restorable && copy !== undefined && holdsAccount(copy, id)
+  }
   if (others.length > 0) deps.out(`These settings also name this account, and are NOT changed:\n${others.map(k => `  ${k}`).join("\n")}\n`)
   const unrepaired = (): number => {
     deps.err(`agentproto access: ${unusable(read as Exclude<RegistryRead, { state: "ok" }>)}. Then run this command again: the registry may still hold the account.\n`)
     return 1
   }
+  /** Where the account may still come back from, once everything else is done. */
+  const elsewhere = (): number => {
+    if (pending) return unrepaired()
+    if (!inCopy) return 0
+    deps.err(
+      "agentproto access: the access registry does not name this account, but the file is not what the journal last wrote, and the copy " +
+        "`agentproto access repair` would restore still does. The next change written from this file (it asks you to accept it first) replaces that copy.\n",
+    )
+    return 1
+  }
   if (!inRegistry && !inOldList) {
-    if (config === undefined) return pending ? unrepaired() : 1
-    deps.out(`Neither the access registry nor ${OLD_LIST} names this account.\n`)
-    return pending ? unrepaired() : 0
+    if (config !== undefined) deps.out(`Neither the access registry nor ${OLD_LIST} names this account.\n`)
+    return elsewhere() || (config === undefined ? 1 : 0)
   }
 
   // The registry may refuse (the account is the last owner's only way in): the old list is offered all the same.
   let refusedBy: string | undefined
-  let drift: string | undefined
   let preview = ""
   if (inRegistry) {
-    try {
+    refusedBy = journalProblem()
+    if (refusedBy !== undefined) {
+      deps.err(`agentproto access: the access registry will NOT be changed: ${oneLine(refusedBy)}.\n`)
+      if (!inOldList) return 1
+    } else try {
       preview = difference(read.registry, planAccessChange(read.registry, withoutAccount(id)))
-      drift = accessDrift(read.registry)
     } catch (err) {
       if (!(err instanceof AccessWriteError)) throw err
-      const holder = read.registry.persons.find(p => p.identities.some(i => i.provider === "telegram" && i.subject === id))!
-      refusedBy =
-        `${err.message}. Add this machine's identity to that person first ` +
-        `(agentproto access identity add --person ${holder.id} --provider machine --subject ${MACHINE_SUBJECT})`
+      refusedBy = lastWayIn(read.registry, id, err.message)
       deps.err(`agentproto access: the access registry will NOT be changed: ${oneLine(refusedBy)}.\n`)
       if (!inOldList) return 1
     }
   }
-  if (drift !== undefined) await acceptDrift(deps, (read as Extract<RegistryRead, { state: "ok" }>).registry, drift)
+  const accepted = inRegistry && refusedBy === undefined ? await acceptDrift(deps, read as Extract<RegistryRead, { state: "ok" }>) : undefined
   deps.out("Withdrawing this Telegram account:\n")
   if (preview !== "") deps.out(`${preview}\n`)
   if (inOldList) deps.out(`  - ${id} in ${OLD_LIST} of config.json\n`)
@@ -479,13 +622,17 @@ async function withdraw(deps: AccessDeps, id: string): Promise<number> {
   const clearRegistry = async (access: LockedAccess): Promise<void> => {
     if (inRegistry) {
       if (refusedBy !== undefined) return
-      const on = { shown: accessRegistryDigest(read.registry), acceptDrift: drift !== undefined }
+      const on = { shown: accessRegistryDigest(read.registry), ...(accepted ? { acceptDrift: accepted } : {}) }
       said(deps, await access.write(withoutAccount(id), { act: "withdraw", via: VIA }, on))
       return
     }
     // It was not there when shown: look again under the lock.
     const now = await access.read()
-    if (now.state === "ok" && holdsAccount(now.registry, id)) registryFailure = "it changed meanwhile and now holds the account"
+    if (now.state === "ok") {
+      if (holdsAccount(now.registry, id)) registryFailure = "it changed meanwhile and now holds the account"
+    } else if (!pending && (now.state === "invalid" || accessWasWritten() !== undefined)) {
+      registryFailure = `it changed meanwhile: ${unusable(now)}`
+    }
   }
   try {
     // The registry first, then the configuration under its own lock, inside the registry's.
@@ -512,8 +659,9 @@ async function withdraw(deps: AccessDeps, id: string): Promise<number> {
   if (registryFailure !== undefined) {
     deps.err(`agentproto access: the access registry was not changed and may still hold the account (${oneLine(registryFailure)}).\n`)
   }
-  if (listFailure !== undefined || registryFailure !== undefined) return 1
-  return pending ? unrepaired() : 0
+  // Named whatever else failed: it is one more place the account may still be.
+  const left = elsewhere()
+  return listFailure !== undefined || registryFailure !== undefined ? 1 : left
 }
 
 // ── repair ─────────────────────────────────────────────────────────
@@ -527,27 +675,45 @@ function whyNotRestored(state: AccessRepairState): string {
 
 /** A registry that reads, where no owner gets in from this machine: the machine is given back to one. */
 async function repairMachine(deps: AccessDeps, values: Values, registry: AccessRegistry): Promise<number> {
-  const machineOnly = { ...registry, persons: registry.persons.map(p => ({ ...p, identities: p.identities.filter(isMachine) })) }
-  if (keepsAnOwner(machineOnly, new Date())) throw new Refused("the access registry reads and an owner gets in from this machine: there is nothing to repair.")
-  const owner = registry.persons.find(p => p.state === "active" && ownsHostForGood(registry, p))
+  const now = new Date()
+  const getsIn = (r: AccessRegistry): boolean => getsInFromHere(r, now)
+  if (getsIn(registry)) throw new Refused("the access registry reads and an owner gets in from this machine: there is nothing to repair.")
+  const owners = activeOwners(registry)
   const account = values["telegram-id"] === undefined ? undefined : telegramId(values)
-  if (owner !== undefined && (account !== undefined || values.name !== undefined)) {
+  if (owners.length > 0 && (account !== undefined || values.name !== undefined)) {
     throw new Refused("an owner is on record: repair only gives them this machine, and takes no option here", 2)
   }
-  const at = new Date().toISOString()
+  const at = now.toISOString()
   // `system` links identities of the first person on record only.
   const added = firstOwner(values.name ?? "Owner", account, at)(EMPTY_REGISTRY)
   const linkedBy = (p: Person): string => (p.id === registry.persons[0]?.id || registry.persons.length === 0 ? "system" : p.id)
   const fresh = { ...added, persons: added.persons.map(p => ({ ...p, identities: p.identities.map(i => ({ ...i, linked_by: linkedBy(p) })) })) }
-  return change(deps, "repair-machine", current => {
-    const persons = current.persons.map(p => {
-      const identities = p.identities.filter(i => !isMachine(i))
-      return { ...p, identities: p.id === owner?.id ? [...identities, identityRecord("machine", MACHINE_SUBJECT, linkedBy(p), at)] : identities }
-    })
-    return owner !== undefined
-      ? { ...current, persons }
-      : { ...current, persons: [...persons, ...fresh.persons], bindings: [...current.bindings, ...fresh.bindings] }
-  })
+  /** The machine taken from whoever holds it, and given to `owner`, or to a new owner without one. */
+  const giveTo =
+    (owner: Person | undefined): RegistryChange =>
+    current => {
+      const persons = current.persons.map(p => {
+        const identities = p.identities.filter(i => !isMachine(i))
+        return { ...p, identities: p.id === owner?.id ? [...identities, identityRecord("machine", MACHINE_SUBJECT, linkedBy(p), at)] : identities }
+      })
+      return owner !== undefined
+        ? { ...current, persons }
+        : { ...current, persons: [...persons, ...fresh.persons], bindings: [...current.bindings, ...fresh.bindings] }
+    }
+  const targets: readonly (Person | undefined)[] = owners.length > 0 ? owners : [undefined]
+  const ways = targets.map(owner => ({ owner: owner?.id ?? "a new owner", give: giveTo(owner) }))
+  const apply = ways.find(way => getsIn(way.give(registry)))?.give
+  if (apply === undefined) {
+    const advice = denyAdvice(
+      registry,
+      ways.map(way => ({ owner: way.owner, ok: r => getsIn(way.give(r)) })),
+      "it",
+    )
+    throw new Refused(`nothing was changed: this machine would still not get in${advice === undefined ? "" : `, ${advice}`}.`)
+  }
+  return change(deps, "repair-machine", apply, current => [
+    `The registry would then hold:\n${lines(planAccessChange(current, apply)).map(l => `  ${l}`).join("\n")}`,
+  ])
 }
 
 async function repair(deps: AccessDeps, values: Values): Promise<number> {
@@ -568,8 +734,11 @@ async function repair(deps: AccessDeps, values: Values): Promise<number> {
       deps.out("Note: with these records NO OWNER CAN ENTER, as a deny stops them. Lift it afterwards with `agentproto access remove <binding id>`.\n")
     }
     await confirm(deps)
-    kept(await withAccessLock(access => access.repair({ restore: true }, { ...act, act: "repair-restore" }, state.shown), { replaceDirectory: true }))
-    return 0
+    const done = await withAccessLock(access => access.repair({ restore: true }, { ...act, act: "repair-restore" }, state.shown), { replaceDirectory: true })
+    kept(done)
+    if (getsInFromHere(done.registry, new Date())) return 0
+    deps.err("agentproto access: the registry is restored as shown, but this machine does not get in with it yet: run `agentproto access repair` again.\n")
+    return 1
   }
 
   deps.out(`${whyNotRestored(state)} It is not restored.\n`)
@@ -594,14 +763,14 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
     const read = await readAccessRegistry()
     const drift = read.state === "ok" ? accessDrift(read.registry) : undefined
     if (values.json) {
-      deps.out(`${plain(JSON.stringify({ ...read, ...(drift === undefined ? {} : { drift }) }, null, 2))}\n`)
+      deps.out(`${visible(JSON.stringify({ ...read, ...(drift === undefined ? {} : { drift }) }, null, 2))}\n`)
       return read.state === "ok" ? 0 : 1
     }
     if (read.state !== "ok") throw new Refused(unusable(read))
     const { registry, warnings } = read
     deps.out(`access registry, revision ${registry.revision}\n${lines(registry).map(l => `  ${l}`).join("\n")}\n`)
     if (drift !== undefined) deps.out(`WARNING: ${oneLine(drift)}.\n`)
-    if (warnings.length > 0) deps.out(`warnings:\n${warnings.map(w => `  ${oneLine(w)}`).join("\n")}\n`)
+    deps.out(warned(warnings))
     return 0
   }
   if (sub === "explain") {
@@ -619,7 +788,7 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
       agent: null,
     })
     if (values.json) {
-      deps.out(`${plain(JSON.stringify(decision, null, 2))}\n`)
+      deps.out(`${visible(JSON.stringify(decision, null, 2))}\n`)
       return 0
     }
     const binding = registry.state === "ok" ? registry.registry.bindings.find(b => b.id === decision.bindingId) : undefined
@@ -686,7 +855,7 @@ export async function runAccess(args: readonly string[], over: Partial<AccessDep
     return await run(deps, sub, rest)
   } catch (err) {
     if (!(err instanceof Refused || err instanceof AccessWriteError || err instanceof ConfigLockError)) throw err
-    deps.err(`agentproto access ${oneLine(sub)}: ${plain(err.message)}\n`)
+    deps.err(`agentproto access ${oneLine(sub)}: ${visible(err.message)}\n`)
     return err instanceof Refused ? err.exit : 1
   }
 }

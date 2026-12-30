@@ -19,6 +19,7 @@ import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { openAnswering } from "./helpers/open-answering.js"
+import { driverAsks, idOf, noteParked } from "./helpers/driver-request-ids.js"
 
 const SECRET = "sk-live-0123456789abcdef"
 const OPTIONS = [{ optionId: "opt-once", name: "Allow once", kind: "allow_once" }, { optionId: "opt-reject", name: "Reject", kind: "reject_once" }]
@@ -38,7 +39,7 @@ afterEach(() => {
 
 function holdSession(requestId: string, extra: Record<string, unknown>): AgentSessionLike {
   let release: (() => void) | null = null
-  return {
+  const session: AgentSessionLike = {
     sessionId: `acp-${requestId}`,
     pid: 987_654_242,
     async *send() {
@@ -55,12 +56,15 @@ function holdSession(requestId: string, extra: Record<string, unknown>): AgentSe
       release?.()
     },
   }
+  driverAsks(session, requestId)
+  return session
 }
 
 async function park(registry: SessionsRegistry, session: AgentSessionLike): Promise<string> {
   const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: "/tmp", agentSession: session, adapterSlug: "claude-code", permissionHold: true })
   void registry.sendPrompt(desc.id, "go").catch(() => {})
   for (let i = 0; i < 100 && registry.listPendingPermissions({ sessionId: desc.id }).length === 0; i++) await new Promise(r => setTimeout(r, 5))
+  noteParked(registry, desc.id, session)
   return desc.id
 }
 
@@ -114,8 +118,8 @@ describe("GET /approvals/inbox through the daemon server", () => {
       expect(body.history).toBe("approvals-only")
       expect(body.items.map(i => i.source).sort()).toEqual(["approval", "harness-permission", "question"])
       const tool = body.items.find(i => i.source === "harness-permission")
-      expect(tool).toMatchObject({ id: "perm-tool", sessionId: toolSession, answer: { method: "POST", path: "/permissions/perm-tool" } })
-      expect(body.items.find(i => i.source === "question")).toMatchObject({ id: "perm-question", sessionId: questionSession })
+      expect(tool).toMatchObject({ id: idOf("perm-tool"), sessionId: toolSession, answer: { method: "POST", path: `/permissions/${idOf("perm-tool")}` } })
+      expect(body.items.find(i => i.source === "question")).toMatchObject({ id: idOf("perm-question"), sessionId: questionSession })
       expect(body.items.find(i => i.source === "approval")).toMatchObject({ id: request.id, answer: { path: `/approvals/${request.id}/decision` } })
       const text = JSON.stringify(body)
       expect(text).not.toContain(SECRET)
@@ -124,7 +128,7 @@ describe("GET /approvals/inbox through the daemon server", () => {
       const answered = await fetch(`${base}${tool.answer.path}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer test-daemon-token" }, body: JSON.stringify({ decision: "deny" }) })
       expect(answered.status).toBe(200)
       const after = (await (await fetch(`${base}/approvals/inbox`)).json()) as { items: any[] }
-      expect(after.items.map(i => i.id)).not.toContain("perm-tool")
+      expect(after.items.map(i => i.id)).not.toContain(idOf("perm-tool"))
     })
   })
 

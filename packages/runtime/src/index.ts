@@ -4335,11 +4335,11 @@ export async function createGateway(
     publish: ev => sessionEvents.emit(ev),
   })
   mcpProxy.setAppEventSink((appId, params) => void appEventRouter.accept(appId, params))
-  void mcpProxy.connectAppImports().catch(() => {})
   // Action decision shared by the native, imported and app tool sites: `observe` (default) journals what `enforce` would refuse, nothing more.
   const daemonActionGate = createActionGate({ journal: createFileActionJournal() })
-  installActionGate(daemonActionGate)
-  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) }), readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  installActionGate(daemonActionGate); const daemonCallGate = installDaemonCallGate({ registry: sessions, reminders: sessions, events: sessionEvents, daemonMcpUrl, engine: approvalsEngine, findApprovalForCall: q => approvalsEngine.findApprovalForCall(q), findRefusal: q => approvalsEngine.findRefusal(q), consume: (id, sid, payload) => void approvalsEngine.consume(id, sid ? { sessionId: sid } : { operator: true }, payload), ...(approvalsHomeDir ? { stateDir: approvalsHomeDir } : {}) })
+  mcpProxy.setCallGuard(createImportedCallGuard({ registry: sessions, workspace, subsessions, exposedNames: (alias, tool) => importedExposedNames(installedApps(), alias, tool), approvals: approvalsEngine, actionGate: daemonActionGate, callGate: daemonCallGate, readOnlyHint: (a, t) => mcpProxy.cachedReadOnlyHint(a, t) }))
+  void mcpProxy.connectAppImports().catch(() => {}) // after the guards: nothing starts before them
   // Bureau's W3 result opens an approval. Its decision is relayed to W2.
   // The sessions registry attests the origin operator for designated approvals.
   const bureauApprovals = createBureauApprovalBridge({
@@ -6932,7 +6932,7 @@ export async function createGateway(
       await llmEndpoint?.shutdown()
       await remote.shutdown()
       await reachConnect.stop()
-      await http.stop(); gatewayTmp.dispose()
+      await http.stop(); gatewayTmp.dispose(); daemonCallGate.dispose() // last: no start of this gateway escapes the guard
     },
   }
 }

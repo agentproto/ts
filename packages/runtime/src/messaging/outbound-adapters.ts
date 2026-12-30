@@ -10,6 +10,7 @@ import { basename, extname } from "node:path"
 
 import type { McpProxyRegistry } from "../mcp/proxy.js"
 import type { TelegramBotCredsStore } from "./telegram-bot-creds.js"
+import { refuseSecretRead } from "../access/protected-files.js"
 
 export type OutboundProvider =
   | "agentpush"
@@ -125,6 +126,7 @@ async function sendAgentpush(
     for (const att of input.attachments) {
       let buffer: Buffer
       try {
+        refuseSecretRead(att.path)
         buffer = Buffer.from(await readFile(att.path))
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -258,6 +260,7 @@ async function sendTelegram(
   for (const att of input.attachments) {
     let data: Buffer
     try {
+      refuseSecretRead(att.path)
       data = Buffer.from(await readFile(att.path))
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)

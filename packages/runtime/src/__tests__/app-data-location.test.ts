@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest"
-import { mkdtemp, mkdir, symlink, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -28,6 +28,7 @@ import {
   checkDataLocation,
   setDataLocationTempRoots,
 } from "../apps/data-location.js"
+import { refuseProtectedPath } from "../access/protected-files.js"
 import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
 import { registerAppTools, resolveInstallDataDir } from "../apps/tools.js"
 import { registerAppDataTools } from "../apps/data.js"
@@ -391,5 +392,109 @@ describe("forbidden locations (AIP-53)", () => {
       await auditAppDataLocations(registry)
       expect(registry.listIssues()).toEqual([])
     })
+  })
+})
+
+describe("a data dir in an agentproto home", () => {
+  let before: string | undefined
+  let home: string
+  beforeEach(async () => {
+    before = process.env["AGENTPROTO_HOME"]
+    setDataLocationTempRoots([])
+    home = await mkdtemp(join(tmpdir(), "location-home-"))
+    process.env["AGENTPROTO_HOME"] = home
+  })
+  afterEach(async () => {
+    if (before === undefined) delete process.env["AGENTPROTO_HOME"]
+    else process.env["AGENTPROTO_HOME"] = before
+    setDataLocationTempRoots(undefined)
+    await rm(home, { recursive: true, force: true })
+  })
+
+  it.each(["runs", "runs/r/data", "app-state", "app-state/a"])("is never at %s", async path => {
+    expect(await checkDataLocation(join(home, path))).toMatchObject({ ok: false, rule: "access-records" })
+  })
+
+  it("is refused where the data plan configures it for an app", async () => {
+    setAppDataPlan({ dataDirs: { "@t/app": join(home, "keys", "data") } })
+    try {
+      const res = await resolveInstallDataDir({ appId: "@t/app", dir: join(tmpdir(), "a-code") })
+      expect(res).toMatchObject({ ok: false })
+      expect((res as { error: string }).error).toContain("no tool writes there")
+    } finally {
+      resetAppDataPlan()
+    }
+  })
+
+  it("adds nothing to the boot audit of a plain separate home", async () => {
+    await mkdir(join(home, "app-data"))
+    expect(await auditAppDataLocations(createAppRegistry())).toEqual([])
+  })
+
+  it.each(["the user's home", "the default home"])(
+    "refuses a write below a data root nested in the default home's keys when %s is a link",
+    async linked => {
+      const before = process.env["HOME"]
+      const root = await mkdtemp(join(tmpdir(), "location-linked-"))
+      try {
+        const user = join(root, "user")
+        const data = linked === "the default home" ? join(root, "data") : join(user, ".agentproto")
+        await mkdir(join(data, "keys", "daemon", "app-data"), { recursive: true })
+        if (linked === "the default home") {
+          await mkdir(user)
+          await symlink(data, join(user, ".agentproto"))
+          process.env["HOME"] = user
+        } else {
+          await symlink(user, join(root, "link"))
+          process.env["HOME"] = join(root, "link")
+        }
+        const own = join(process.env["HOME"], ".agentproto", "keys", "daemon")
+        process.env["AGENTPROTO_HOME"] = own
+        for (const at of [own, join(data, "keys", "daemon")]) {
+          expect(() => refuseProtectedPath(join(at, "app-data", "a", "file"))).toThrow("no tool writes there")
+        }
+      } finally {
+        if (before === undefined) delete process.env["HOME"]
+        else process.env["HOME"] = before
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it("refuses a write where a closed entry of the default home leads into another home's app-data", async () => {
+    const before = process.env["HOME"]
+    const user = await mkdtemp(join(tmpdir(), "location-user-"))
+    process.env["HOME"] = user
+    try {
+      await mkdir(join(home, "app-data", "s"), { recursive: true })
+      await mkdir(join(user, ".agentproto"))
+      await symlink(join(home, "app-data", "s"), join(user, ".agentproto", "sessions"))
+      for (const at of [join(home, "app-data", "s"), join(user, ".agentproto", "sessions")]) {
+        expect(() => refuseProtectedPath(join(at, "file"))).toThrow("no tool writes there")
+      }
+      expect(() => refuseProtectedPath(join(home, "app-data", "a", "file"))).not.toThrow()
+    } finally {
+      if (before === undefined) delete process.env["HOME"]
+      else process.env["HOME"] = before
+      await rm(user, { recursive: true, force: true })
+    }
+  })
+
+  it("is not a folder that holds where a linked entry of the home leads", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "location-outside-"))
+    try {
+      await mkdir(join(outside, "sessions"))
+      await symlink(join(outside, "sessions"), join(home, "sessions"))
+      expect(await checkDataLocation(outside)).toMatchObject({ ok: false, rule: "access-records" })
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it("is not there through a link either, and its usual place stays accepted", async () => {
+    await mkdir(join(home, "runs"))
+    await symlink(join(home, "runs"), join(home, "elsewhere"))
+    expect((await checkDataLocation(join(home, "elsewhere", "d"))).ok).toBe(false)
+    expect(await checkDataLocation(join(home, "app-data", "a"))).toEqual({ ok: true })
   })
 })
