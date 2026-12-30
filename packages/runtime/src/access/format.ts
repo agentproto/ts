@@ -1,9 +1,11 @@
 /**
  * The format of the access registry (`<agentproto home>/access/registry.json`):
- * its records and the strict reading of their SHAPE. An unknown field, a wrong
- * type or a duplicate refuses the whole file. One file, one `revision` and (for
- * a writer) one lock cover all five lists. A well-shaped binding that this
- * version cannot evaluate passes here; see `evaluated.ts`.
+ * its records and the strict reading of them. An unknown field, a wrong type, a
+ * duplicate or a wrong VALUE for a known key refuses the whole file, and that
+ * holds for the known keys of `when` too. An unknown KEY of `when`, or a
+ * well-shaped part not implemented yet (another role, a group, `hours`,
+ * `identity_origin`), passes and is reported as not evaluated (`evaluated.ts`).
+ * One file, one `revision` and (for a writer) one lock cover all five lists.
  */
 
 export const IDENTITY_ORIGINS = ["proved", "linked"] as const
@@ -225,6 +227,8 @@ function parseWhen(raw: unknown, where: string): Record<string, unknown> {
     check(names.length > 0, at, "is empty")
     names.forEach(c => provider(c, at))
   }
+  // `proved` means "only through an identity its holder proved". No condition says "only through one someone else
+  // linked", so `linked` here is a mistake in the file: `IDENTITY_ORIGINS` is the vocabulary of a record, not of this.
   if (Object.hasOwn(o, "identity_origin")) oneOf(o.identity_origin, `${where}.identity_origin`, ["proved"] as const)
   if (Object.hasOwn(o, "hours")) {
     const hours = text(o.hours, `${where}.hours`)

@@ -1,5 +1,6 @@
+import { RENAMED_APPS } from "@agentproto/apps"
 import { describe, expect, it } from "vitest"
-import { decodeResource, encodeResource, type ResourceRef } from "../resource-path.js"
+import { decodeResource, encodeResource, resourceAliases, type ResourceRef } from "../resource-path.js"
 
 describe("resource paths", () => {
   it("writes an app as one segment", () => {
@@ -79,6 +80,15 @@ describe("resource paths", () => {
     const deep = (names: number) => ({ kind: "folder" as const, folder: "f", path: Array<string>(names).fill("abcdefghi") })
     expect(decodeResource(encodeResource(deep(200)))).toEqual(deep(200))
     expect(() => encodeResource(deep(210))).toThrow(/too long/)
+  })
+
+  it.each([2046, 2047, 2048])("skips the longer id of a renamed app when its path of %i characters leaves no room", length => {
+    const [shorter, longer] = Object.entries(RENAMED_APPS)[0]!.slice().sort((a, b) => a.length - b.length)
+    const at = (part: string) => encodeResource({ kind: "app-data", app: shorter!, part })
+    const path = at("a".repeat(length - at("a").length + 1))
+    expect(path).toHaveLength(length)
+    expect(longer!.length - shorter!.length).toBeGreaterThanOrEqual(3)
+    expect(resourceAliases(path)).toEqual([path])
   })
 
   it.each(["", ".", "..", "a%2Fb"])("cannot encode the id %j", id => {

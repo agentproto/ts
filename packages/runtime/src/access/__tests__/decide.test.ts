@@ -121,6 +121,7 @@ const UNEVALUATED: Array<[name: string, part: Partial<Binding>]> = [
   ["a group", { who: "group://friends" }],
   ["a person not on record", { who: "user://ghost" }],
   ["an unknown principal scheme", { who: "bot://b1" }],
+  ["a scheme as long as user, before a person on record", { who: "abcd://ada" }],
   ["when.identity_origin", { when: { identity_origin: "proved" } }],
   ["when.hours", { when: { hours: "00:00-23:59" } }],
   ["an unknown when key", { when: { weather: "rain" } }],

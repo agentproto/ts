@@ -136,5 +136,13 @@ export function resourceAliases(path: string): string[] | undefined {
   const ref = decodeResource(path)
   if (!ref) return undefined
   if (!("app" in ref)) return [path]
-  return [...new Set([path, ...appIdAliases(ref.app).map(app => encodeResource({ ...ref, app }))])]
+  const names = new Set([path])
+  for (const app of appIdAliases(ref.app)) {
+    try {
+      names.add(encodeResource({ ...ref, app }))
+    } catch {
+      // Too long under this id: no request can name it.
+    }
+  }
+  return [...names]
 }
