@@ -1,0 +1,34 @@
+name: Phone connection (Windows)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packages/runtime/src/accounts/phone-connect/**"
+      - "packages/runtime/src/tunnels/process-identity.ts"
+      - ".github/workflows/phone-connect-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phone-connect-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - shell: bash
+        run: |
+          export npm_config_script_shell="$(cygpath -m "$(command -v bash)")"
+          pnpm --filter "@agentproto/runtime^..." -r build
+      - run: pnpm --filter @agentproto/runtime exec vitest run src/accounts/phone-connect/__tests__/connector-record.test.ts --reporter=verbose
