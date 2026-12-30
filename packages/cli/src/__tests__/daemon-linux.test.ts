@@ -271,7 +271,7 @@ describe("detectLinuxDaemonMode / detectSystemdLinger", () => {
 
 describe("runLinuxInstall", () => {
   it("--dry-run prints the unit and the systemctl commands, touches nothing", async () => {
-    setDaemonEnv({ EXAMPLE_FLAG: "private-fixture-value" })
+    setDaemonEnv({ EXAMPLE_FLAG: "private-fixture-value\ninvalid-for-systemd" })
     const home = tempHome()
     try {
       const calls: string[][] = []
@@ -329,7 +329,10 @@ describe("runLinuxInstall", () => {
     const systemctl = vi.fn<SystemdFn>().mockResolvedValue(OK)
     const out = captureStdout()
     try {
-      const deps = { home, systemctl, exec: sessionExec() }
+      const deps = {
+        home, systemctl, exec: sessionExec(),
+        health: async () => ({ url: "http://127.0.0.1:18790", version: "0.31.0" }),
+      }
       expect(await runLinuxInstall([], deps)).toBe(0)
       const unitPath = systemdUnitPath(home)
       chmodSync(unitPath, 0o644)
@@ -509,6 +512,41 @@ describe("runLinuxUninstall", () => {
 })
 
 describe("runLinuxStart / restart / stop (systemd mode)", () => {
+  it.each(["invalid env", "failed reload"])("reports %s without exposing configured values", async failure => {
+    const home = tempHome()
+    try {
+      const systemctl = vi.fn<SystemdFn>(async () => OK)
+      const deps = { home, systemctl, exec: sessionExec() }
+      expect(await runLinuxInstall([], deps)).toBe(0)
+      systemctl.mockClear()
+      const unitPath = systemdUnitPath(home)
+      const before = readFileSync(unitPath, "utf8")
+      const secret = "private-fixture-value"
+      setDaemonEnv({ EXAMPLE_FLAG: failure === "invalid env" ? secret + "\ninvalid" : secret })
+      systemctl.mockImplementation(async ([command]) =>
+        command === "daemon-reload" ? { code: 1, stdout: "", stderr: secret } : OK,
+      )
+      const err = captureStderr()
+      try {
+        expect(await runLinuxRestart(deps, 1)).toBe(0)
+        const message = err.chunks.join("")
+        expect(message).toContain("systemctl --user daemon-reload")
+        expect(message).not.toContain(secret)
+        expect(message.trim().split("\n")).toHaveLength(1)
+        expect(systemctl.mock.calls.map(([args]) => args)).toEqual(
+          failure === "invalid env"
+            ? [["restart", SYSTEMD_UNIT_NAME]]
+            : [["daemon-reload"], ["restart", SYSTEMD_UNIT_NAME]],
+        )
+        expect(readFileSync(unitPath, "utf8")).toBe(before)
+      } finally {
+        err.restore()
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it("start runs `systemctl --user start` and reports started", async () => {
     const home = tempHome()
     try {

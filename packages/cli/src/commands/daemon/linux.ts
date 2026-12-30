@@ -231,7 +231,7 @@ export async function detectLinuxDaemonMode(
 export async function detectSystemdLinger(
   exec: LinuxExecFn = execCommand,
   user: string | undefined = process.env.USER ?? process.env.LOGNAME ?? "",
-): Promise<boolean | null> {
+): Promise<boolean> {
   if (!user) return null
   try {
     const out = await exec("loginctl", ["show-user", user, "--property=Linger"], { timeoutMs: 5_000 })
@@ -451,8 +451,14 @@ export async function refreshUnitPathIfNeeded(opts: {
   // The running service definition is in memory — daemon-reload makes the
   // manager pick up the rewritten unit (start/restart then load the new
   // argv/env, like the launchd branch's bootout+bootstrap).
-  const reload = await opts.run(["daemon-reload"])
-  if (reload.code !== 0) throw new Error(`systemctl daemon-reload failed (exit ${reload.code})`)
+  try {
+    const reload = await opts.run(["daemon-reload"])
+    if (reload.code !== 0) throw new Error("systemctl daemon-reload failed")
+  } catch {
+    // Restore the old definition so the next start or restart retries the reload.
+    await writeFile(opts.unitPath, opts.currentUnit)
+    throw new Error("systemctl daemon-reload failed")
+  }
   return true
 }
 
@@ -467,6 +473,17 @@ async function readInstalledUnit(unitPath: string): Promise<string | null> {
 
 /** Real wiring for {@link refreshUnitPathIfNeeded}. */
 async function selfHealLinuxUnitPath(run: SystemdFn, home: string): Promise<boolean> {
+  try {
+    return await refreshInstalledLinuxUnit(run, home)
+  } catch {
+    process.stderr.write(
+      "agentproto daemon: could not refresh the systemd user unit. Check daemon.env for invalid values and verify that `systemctl --user daemon-reload` succeeds, then retry.\n",
+    )
+    return false
+  }
+}
+
+async function refreshInstalledLinuxUnit(run: SystemdFn, home: string): Promise<boolean> {
   const unitPath = systemdUnitPath(home)
   const currentUnit = await readInstalledUnit(unitPath)
   if (currentUnit === null) return false
@@ -606,18 +623,14 @@ export async function runLinuxInstall(
     home,
     workingDir: cfg.daemon?.workspace ?? home,
   }
-  const unit = mode === "systemd" ? renderSystemdUnit({ ...unitOpts, env }) : null
-  const previous = unit === null ? null : await readInstalledUnit(unitPath)
-  const changed = previous !== null && previous !== unit
-  const enable = changed ? ["enable"] : ["enable", "--now"]
   const linger = mode === "systemd" ? await detectSystemdLinger(exec) : null
 
   if (values["dry-run"]) {
     process.stdout.write(
       `# Would install a systemd --user unit running:\n${renderServiceTarget(p.argv[0], process.argv[1] ?? null, "linux")}\n` +
         `# Would write ${unitPath}:\n\n${renderSystemdUnit({ ...unitOpts, env: previewDaemonEnv(env) })}\n` +
-        `# systemctl --user daemon-reload\n# systemctl --user ${enable.join(" ")} ${SYSTEMD_UNIT_NAME}\n` +
-        (changed ? `# systemctl --user restart ${SYSTEMD_UNIT_NAME}\n` : "") +
+        `# systemctl --user daemon-reload\n# systemctl --user enable --now ${SYSTEMD_UNIT_NAME}\n` +
+        `# An existing unit with changes would be restarted.\n` +
         (mode === "pidfile"
           ? `# NOTE: no usable systemd user session on this machine — install would fall back to a detached serve (pidfile ${linuxPidfilePath(home)})\n`
           : ""),
@@ -625,6 +638,12 @@ export async function runLinuxInstall(
     process.stdout.write(renderLingerNote(linger))
     return 0
   }
+
+  const unit = mode === "systemd" ? renderSystemdUnit({ ...unitOpts, env }) : null
+  const previous = unit === null ? null : await readInstalledUnit(unitPath)
+  const changed = previous !== null && previous !== unit
+  const enable = changed ? ["enable"] : ["enable", "--now"]
+
 
   if (unit === null) {
     process.stdout.write(
