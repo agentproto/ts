@@ -40,6 +40,7 @@ import {
   type SessionIndexEntry,
 } from "./index-store.js"
 import { defaultTranscriptBaseDir } from "../transcripts/transcript-writer.js"
+import { toList, type StringOrList } from "./list-filters.js"
 import type { SessionDescriptor, SessionKind, SessionStatus, SessionsRegistry } from "./types.js"
 
 /** How long one cold scan is reused before the store is re-read. */
@@ -206,18 +207,46 @@ export function coldSessionRows(
   return scan
 }
 
-/** Prefer complete snapshot records over transcript summaries for the same id. */
-export async function listSessionHistory(
-  registry: Pick<SessionsRegistry, "get" | "hasSessionForHistory" | "list" | "transcriptBaseDir">,
+/** Drop the rows the registry says it can no longer open. */
+async function keepVisible(
+  registry: Pick<SessionsRegistry, "get" | "hasSessionForHistory">,
+  rows: readonly SessionDescriptor[],
 ): Promise<SessionDescriptor[]> {
-  const cold = await coldSessionRows(registry.transcriptBaseDir)
-  const visible = await mapSessionIndexBatches(cold, async row =>
+  const visible = await mapSessionIndexBatches(rows, async row =>
     registry.hasSessionForHistory?.(row.id) ?? registry.get(row.id) !== undefined,
   )
-  const rows = new Map<string, SessionDescriptor>()
-  cold.forEach((row, i) => {
-    if (visible[i]) rows.set(row.id, row)
+  return rows.filter((_, i) => visible[i])
+}
+
+/** The on-disk rows of `ids` only: one sidecar read each, never the store scan. */
+async function coldSessionRowsById(ids: readonly string[], baseDir: string): Promise<SessionDescriptor[]> {
+  const entries = await mapSessionIndexBatches(ids, async id => {
+    if (!isSafeSessionDirName(id) || await isForgottenSessionAsync(id, baseDir)) return undefined
+    const entry = (await readSessionIndexAsync(id, baseDir)) ?? await deriveIndexFromTranscriptAsync(id, baseDir)
+    return entry?.id === id ? entry : undefined
   })
+  return entries.filter(entry => entry !== undefined).map(sessionDescriptorFromIndexEntry)
+}
+
+/**
+ * Prefer complete snapshot records over transcript summaries for the same id.
+ * With `ids`, only those sessions are returned and only their own files are
+ * read: the scan costs tens of seconds on a store of 100k sessions, and a
+ * caller naming its sessions needs none of the others.
+ */
+export async function listSessionHistory(
+  registry: Pick<SessionsRegistry, "get" | "hasSessionForHistory" | "list" | "transcriptBaseDir">,
+  ids?: StringOrList,
+): Promise<SessionDescriptor[]> {
+  const wanted = new Set(toList(ids))
+  if (wanted.size > 0) {
+    const held = registry.list({ includeArchived: true, includeCold: true }).filter(row => wanted.has(row.id))
+    for (const row of held) wanted.delete(row.id)
+    const disk = await coldSessionRowsById([...wanted], registry.transcriptBaseDir)
+    return [...held, ...await keepVisible(registry, disk)]
+  }
+  const cold = await keepVisible(registry, await coldSessionRows(registry.transcriptBaseDir))
+  const rows = new Map(cold.map(row => [row.id, row]))
   for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
   return [...rows.values()]
 }

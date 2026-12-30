@@ -60,7 +60,9 @@ it off by default.
 older ones keep their `index.json` sidecar and `events.jsonl` transcript on
 disk but are invisible to the live list. `includeCold: true` merges them back
 in, and a `q` that matches NOTHING live falls back to them automatically —
-an empty page is a worse answer than the session you remember.
+an empty page is a worse answer than the session you remember. Naming sessions
+with `ids` falls back too, and reads only those sessions' files, so it stays
+fast on a store of any size.
 
 Cold rows are terminal records: `pid: null`, `alive: false`, flagged
 `cold: true`. They are not promptable or attachable (use `conversation_read`

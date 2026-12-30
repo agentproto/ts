@@ -165,7 +165,7 @@ export function registerListingTools(ctx: SessionToolsContext): void {
       // membership (its parent chain may not be held by the registry
       // either), so it never sees cold rows.
       if (wantCold && !callerScope) {
-        rows = narrow(await listSessionHistory(registry))
+        rows = narrow(await listSessionHistory(registry, filters.ids))
       }
 
       if (input.kind === "external" || input.includeExternal) {
