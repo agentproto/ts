@@ -406,14 +406,15 @@ export function createAcpProtocolArm(
               refusePermission: (params: unknown, mode: string | undefined) => {
                 const tool = () => resolvePermissionToolName(params as AcpPermissionRequestParams, announced)
                 if (!claudeCodeAutoRefuses(params, mode, widenedLines, tool)) return undefined
+                const cause = autoRefusalCause(params)
                 logAutoRefusal({
-                  cause: autoRefusalCause(params),
+                  cause,
                   tool: tool(),
                   daemonSessionId: options.daemonSessionId,
                   acpSessionId: (params as { sessionId?: string }).sessionId,
                   mode,
                 })
-                return autoRefusalMessage(params)
+                return autoRefusalMessage(cause)
               },
             }
           : {}),

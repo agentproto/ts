@@ -193,13 +193,14 @@ describe("what a refusal says and records", () => {
     expect(text).not.toContain("absolute paths")
   })
 
-  it("gives the forms that usually pass for any other check, with the check's own wording, cut short", async () => {
+  it("says for any other check what to do if the action was asked for, and nothing of the check's wording", async () => {
     const session = await startSession("auto")
-    const text = message(await session.ask(OPTIONS, "execute", { reason: `${SAFETY_REASON} ${"x".repeat(1000)}` }))
-    expect(text).toContain("absolute paths")
-    expect(text).toContain("Never use them to get past what a check protects")
-    expect(text).toContain(`The check said: ${SAFETY_REASON}`)
-    expect(text).not.toContain("x".repeat(300))
+    const text = message(await session.ask(OPTIONS, "execute", { reason: SAFETY_REASON }))
+    expect(text).toContain("this is not a person saying no")
+    expect(text).toContain("If this action is the one you were asked to do, use absolute paths and one command per call")
+    expect(text).toContain("otherwise report it to your parent session")
+    expect(text).not.toContain(SAFETY_REASON)
+    expect(text).not.toMatch(/script|redirection/)
   })
 
   it("logs the cause, the tool and the sessions, and nothing of the call", async () => {
