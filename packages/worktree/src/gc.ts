@@ -261,9 +261,61 @@ export function resolveGcNoise(noisePaths: readonly string[] | undefined): {
  * snapshot-based holds. `classify-failed`: the plan could not finish reading
  * this worktree (a git/forge call failed or hung past
  * `PlanGcInput.worktreeTimeoutMs`); `GcPlanEntry.holdDetail` says why. A
- * worktree nobody could classify is never removed.
+ * worktree nobody could classify is never removed. `locked`: someone ran
+ * `git worktree lock` on it, so it is kept on purpose.
  */
-export type GcHoldReason = "live-session-cwd" | "canary-branch" | "recent-activity" | "classify-failed"
+export type GcHoldReason = "live-session-cwd" | "canary-branch" | "locked" | "recent-activity" | "classify-failed"
+
+/**
+ * Why a worktree is kept, set on EVERY hold. `GcHoldReason` only covers the
+ * guards of this module, and callers read its absence as "a reviewer may still
+ * settle this one", so the ordinary holds are explained here instead.
+ */
+export type GcHeldBecause =
+  | GcHoldReason
+  /** A session is bound to it. */
+  | "live-session"
+  /** Modified, staged or untracked files. */
+  | "uncommitted-changes"
+  /** Only gitignored files that are not known build artifacts. */
+  | "ignored-files"
+  | "open-pr"
+  /** Its PR merged, but the branch carries commits that PR does not have. */
+  | "commits-beyond-merged-pr"
+  | "pr-closed-unmerged"
+  /** Commits on no merged PR (pushed or not). */
+  | "unmerged-commits"
+  | "detached-head"
+  /** The forge could not be asked, or the entry carries no axis to explain. */
+  | "unknown"
+
+/** The one reason to report for a held worktree: what someone would have to settle first. */
+export function heldBecause(entry: Pick<GcPlanEntry, "holdReason" | "tree" | "integration" | "liveness">): GcHeldBecause {
+  if (entry.holdReason) return entry.holdReason
+  const { tree, integration, liveness } = entry
+  if (liveness?.state === "sessions") return "live-session"
+  if (tree?.state === "dirty") {
+    return tree.modified + tree.staged + tree.untracked === 0 && tree.preciousIgnored?.length ? "ignored-files" : "uncommitted-changes"
+  }
+  switch (integration?.state) {
+    case "open":
+      return "open-pr"
+    case "partial":
+      return "commits-beyond-merged-pr"
+    case "closed-unmerged":
+      return "pr-closed-unmerged"
+    case "pushed-no-pr":
+    case "unpushed":
+    case "local-only":
+    case "gone-unexplained":
+    case "diverged":
+      return "unmerged-commits"
+    case "detached":
+      return "detached-head"
+    default:
+      return "unknown"
+  }
+}
 
 /**
  * `true` iff `worktreePath` itself, or a subdirectory of it, is named by
@@ -741,8 +793,10 @@ export interface GcPlanEntry {
   reclaimReason?: GcReclaimReason
   /** Set only when `class === "hold"` via `protectedPaths` (`isProtectedPath`) or the recent-activity guard (`activeMinutes`) — distinguishes this from an ordinary snapshot-based hold. */
   holdReason?: GcHoldReason
-  /** Set only with `holdReason: "classify-failed"`: the error or timeout that stopped classification. */
+  /** With `holdReason: "classify-failed"`, the error or timeout that stopped classification; with `"locked"`, the reason given to `git worktree lock`, if any. */
   holdDetail?: string
+  /** Set on every `hold` entry `planGc` returns: why it is kept, whichever rule decided. */
+  heldBecause?: GcHeldBecause
   /**
    * Set only with `reclaimReason: "dirty-no-work"`: which sub-cases explained
    * the dirt and how many paths a removal will put back first, so a dry run
@@ -1189,6 +1243,9 @@ async function toPlanEntry(
   }
   // canary/* is read-only CI evidence: a worktree on it is never reclaimed.
   if (isCanaryBranch(worktree.branch)) return { ...entry, class: "hold", holdReason: "canary-branch" }
+  if (worktree.locked !== undefined) {
+    return { ...entry, class: "hold", holdReason: "locked", ...(worktree.locked ? { holdDetail: worktree.locked } : {}) }
+  }
   // Recent activity wins before classification even runs — it can only ever
   // hold, so there is no point paying the dep-bump/in-base git spawns for a
   // worktree that isn't leaving either way (same shape as the protectedPaths
@@ -1331,7 +1388,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
     const orphanPaths = await scanOrphanWorktreePaths(input.repoRoot, input.worktreesRoot)
     for (const path of orphanPaths) entries.push(makeOrphanPlanEntry(path, input.protectedPaths))
   }
-  return entries
+  return entries.map((e) => (e.class === "hold" ? { ...e, heldBecause: heldBecause(e) } : e))
 }
 
 // ── apply ────────────────────────────────────────────────────────────
@@ -1421,11 +1478,11 @@ export interface ApplyGcOptions {
 export type GcApplyOutcome =
   | { path: string; branch: string | null; result: "reclaimed"; reclaimReason?: GcReclaimReason; localFilesBackedUp?: string[] }
   | { path: string; branch: string | null; result: "salvaged"; salvageDir: string; localFilesBackedUp?: string[] }
-  | { path: string; branch: string | null; result: "held"; holdReason?: GcHoldReason }
+  | { path: string; branch: string | null; result: "held"; holdReason?: GcHoldReason; holdDetail?: string; heldBecause: GcHeldBecause }
   /** Salvage-class, but `--salvage-dirty` was not passed: left untouched by design. */
   | { path: string; branch: string | null; result: "skipped-dirty" }
   /** Layer 2: re-classified at apply time to something other than the plan said — refuses rather than acting on a stale plan. */
-  | { path: string; branch: string | null; result: "aborted-reclassified"; from: GcClass; to: GcClass; holdReason?: GcHoldReason }
+  | { path: string; branch: string | null; result: "aborted-reclassified"; from: GcClass; to: GcClass; holdReason?: GcHoldReason; heldBecause?: GcHeldBecause }
   /** The worktree named in the plan no longer exists (already removed by something else since the plan was made). */
   | { path: string; branch: string | null; result: "aborted-vanished" }
   /**
@@ -1659,8 +1716,8 @@ function staleSincePlan(entry: Pick<GcPlanEntry, "branch" | "head" | "indexMtime
 }
 
 function canaryRefusal(entry: GcPlanEntry): GcApplyOutcome {
-  if (entry.class === "hold") return { path: entry.path, branch: entry.branch, result: "held", holdReason: "canary-branch" }
-  return { path: entry.path, branch: entry.branch, result: "aborted-reclassified", from: entry.class, to: "hold", holdReason: "canary-branch" }
+  if (entry.class === "hold") return { path: entry.path, branch: entry.branch, result: "held", holdReason: "canary-branch", heldBecause: "canary-branch" }
+  return { path: entry.path, branch: entry.branch, result: "aborted-reclassified", from: entry.class, to: "hold", holdReason: "canary-branch", heldBecause: "canary-branch" }
 }
 
 async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<GcApplyOutcome> {
@@ -1671,7 +1728,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   // started using this cwd after the plan was made but before apply ran).
   if (isProtectedPath(entry.path, options.protectedPaths)) {
     if (entry.class === "hold") {
-      return { path: entry.path, branch: entry.branch, result: "held", holdReason: "live-session-cwd" }
+      return { path: entry.path, branch: entry.branch, result: "held", holdReason: "live-session-cwd", heldBecause: "live-session-cwd" }
     }
     return {
       path: entry.path,
@@ -1680,6 +1737,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
       from: entry.class,
       to: "hold",
       holdReason: "live-session-cwd",
+      heldBecause: "live-session-cwd",
     }
   }
   // canary/* is read-only CI evidence: whatever the (possibly stale or
@@ -1705,8 +1763,16 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   if (entry.class === "hold") {
     // Already held by the plan — nothing to re-check (a hold never removes
     // anything), but carry the plan's reason through to the outcome so a
-    // reader of the apply run sees WHY (live-session-cwd / recent-activity).
-    return { path: entry.path, branch: entry.branch, result: "held", ...(entry.holdReason ? { holdReason: entry.holdReason } : {}) }
+    // reader of the apply run sees WHY.
+    return {
+      path: entry.path,
+      branch: entry.branch,
+      result: "held",
+      ...(entry.holdReason ? { holdReason: entry.holdReason } : {}),
+      ...(entry.holdDetail ? { holdDetail: entry.holdDetail } : {}),
+      // A plan that crossed a transport has no axes left to explain it again.
+      heldBecause: entry.heldBecause ?? heldBecause(entry),
+    }
   }
   if (entry.class === "salvage" && !options.salvageDirty) {
     return { path: entry.path, branch: entry.branch, result: "skipped-dirty" }
@@ -1731,6 +1797,11 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
   }
   // The worktree may have flipped onto a canary branch since the plan.
   if (isCanaryBranch(fresh.branch)) return canaryRefusal({ ...entry, branch: fresh.branch })
+  // Locked since the plan: git would refuse the removal anyway, but only after
+  // a salvage had archived it, and it would read as a failure.
+  if (fresh.locked !== undefined) {
+    return { path: entry.path, branch: fresh.branch, result: "aborted-reclassified", from: entry.class, to: "hold", holdReason: "locked", heldBecause: "locked" }
+  }
   const status = await computeWorktreeStatus({
     repoRoot: options.repoRoot,
     repoName: options.repoName,
@@ -1769,6 +1840,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
       from: entry.class,
       to: "hold",
       holdReason: "recent-activity",
+      heldBecause: "recent-activity",
     }
   }
   if (resolved.class !== entry.class) {
@@ -1778,6 +1850,7 @@ async function applyOne(entry: GcPlanEntry, options: ApplyGcOptions): Promise<Gc
       result: "aborted-reclassified",
       from: entry.class,
       to: resolved.class,
+      ...(resolved.class === "hold" ? { heldBecause: heldBecause(status) } : {}),
     }
   }
   // Same class is not the same worktree: a branch flip between two merged
@@ -1877,6 +1950,7 @@ export async function removeWorktreeKeepBranch(
   const { worktree: fresh, status } = read
   const stale = staleSincePlan(entry, fresh, indexActivity.mtimeMs)
   if (stale) return skip(stale, fresh.branch)
+  if (fresh.locked !== undefined) return skip("locked on purpose (git worktree lock)", fresh.branch)
   if (status.tree.state !== "clean") return skip(`tree is ${status.tree.state}`, fresh.branch)
   if (status.liveness.state !== "idle" || livenessSessionCount(status.liveness) > 0) {
     return skip(`not idle (liveness ${status.liveness.state})`, fresh.branch)

@@ -26,6 +26,11 @@ describe("maintain report: worktree yield", () => {
     expect(s.holdReasons).toEqual({ "recent-activity": 3, "not-merged-or-dirty": 2 })
   })
 
+  it("names the ordinary holds when the engine explains them", () => {
+    const s = summarizeWorktreePlan({ plan: [{ class: "hold", heldBecause: "open-pr" }, { class: "hold", holdReason: "locked", heldBecause: "locked" }] })
+    expect(s.holdReasons).toEqual({ "open-pr": 1, locked: 1 })
+  })
+
   it("flags a large pool that lost almost nothing, naming the main hold reason", () => {
     const s = summarizeWorktreePlan({ plan: [...held(200, "recent-activity"), ...held(50)] })
     expect(lowYieldLine(s, removed(3))).toMatch(/LOW YIELD.*3 of 250.*recent-activity.*200/)

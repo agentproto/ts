@@ -83,16 +83,23 @@ export interface WorktreeGcPlanEntryView {
    * (its path is or contains a live session's cwd), `canary-branch`
    * (it is on a read-only `canary/*` CI branch, never touched), `recent-activity`
    * (its own git index was written within the active window, so someone is
-   * working in it right now) or `classify-failed` (the plan could not read
+   * working in it right now), `locked` (someone ran `git worktree lock` on
+   * it) or `classify-failed` (the plan could not read
    * it: a git/forge call failed or ran past the per-worktree deadline; see
    * `holdDetail`, and `tree`/`integration`/`liveness` are the literal
    * `"unknown"`). The engine's other holds (open PR, dirty tree,
-   * unresolved verdict) leave it absent — those are already explained by the
-   * tree/integration/liveness axes this entry carries.
+   * unresolved verdict) leave it absent; `heldBecause` names those too.
    */
   holdReason?: string
-  /** Set only with `holdReason: "classify-failed"`: the error or timeout that stopped classification. */
+  /** The error behind `classify-failed`, or the reason given to `git worktree lock`. */
   holdDetail?: string
+  /**
+   * Set on every `hold` entry: a `holdReason`, or `live-session`,
+   * `uncommitted-changes`, `ignored-files`, `open-pr`,
+   * `commits-beyond-merged-pr`, `pr-closed-unmerged`, `unmerged-commits`,
+   * `detached-head`, `unknown`.
+   */
+  heldBecause?: string
   /** Set only with `reclaimReason: "dirty-no-work"`: the sub-cases that explained the dirt and how many paths removal puts back first. */
   dirtyNoWork?: { cases: string[]; paths: number }
   /**
@@ -154,10 +161,14 @@ export interface WorktreeGcOutcomeView {
   to?: WorktreeGcClass
   /**
    * Set when the entry was held (or refused at apply time) because of a
-   * specific hold reason — `live-session-cwd`, `canary-branch` or `recent-activity` (the
+   * specific hold reason — `live-session-cwd`, `canary-branch`, `locked` or `recent-activity` (the
    * worktree's own git index was written within the active window).
    */
   holdReason?: string
+  /** See `WorktreeGcPlanEntryView.holdDetail`. */
+  holdDetail?: string
+  /** Set on every `held` outcome; see `WorktreeGcPlanEntryView.heldBecause`. */
+  heldBecause?: string
   /** Set only for `failed`. */
   message?: string
   /** Set only for `skipped-stale`: what changed between the plan and the apply (branch, HEAD, or git index). */

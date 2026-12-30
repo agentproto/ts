@@ -106,6 +106,7 @@ async function idleWorktree(path: string, sha: string, options: ResolveLeftovers
   const read = await freshGcStatus(path, options, registry)
   if (!read) throw later("the worktree is gone")
   const { worktree, status } = read
+  if (worktree.locked !== undefined) throw later("locked on purpose (git worktree lock)")
   if (worktree.head !== sha) throw later(`the tip moved to ${worktree.head.slice(0, 9)} since the plan`)
   if (status.liveness.state !== "idle") throw later(`not idle (${status.liveness.state})`)
   if (activeAt === null) throw human("its files could not all be read, so its age is unknown")

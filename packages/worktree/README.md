@@ -328,6 +328,14 @@ also promoted to `reclaim`. An **open** PR or live-session worktree is always
 **held**, and a **dirty** integrated worktree is only ever archived — never
 discarded — and only when `salvageDirty` is `true`.
 
+Every kept worktree says why, in the plan and in the apply outcomes
+(`heldBecause`): `live-session-cwd` or `live-session`, `canary-branch`,
+`locked`, `recent-activity`, `uncommitted-changes`, `ignored-files`, `open-pr`,
+`commits-beyond-merged-pr`, `pr-closed-unmerged`, `unmerged-commits`,
+`detached-head`, `classify-failed` or `unknown`. To keep a worktree on purpose,
+run `git worktree lock --reason "<why>" <path>`: gc holds it as `locked`, with
+your reason, until `git worktree unlock <path>`.
+
 ## Worktree gc rules (layered)
 
 `agentproto worktree gc`, the `worktree_gc` tool and `POST /worktrees/gc` resolve their rules from three layers, merged in order:

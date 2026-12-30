@@ -539,6 +539,11 @@ export interface GitWorktreeRef {
    * `existsSync` or any other filesystem check of our own.
    */
   prunable?: string
+  /**
+   * Set when someone ran `git worktree lock` on it: the reason they gave, or
+   * `""` when they gave none. git refuses to remove a locked worktree.
+   */
+  locked?: string
 }
 
 /** Pure parser for `git worktree list --porcelain` output — split out so the line format can be unit-tested without a real repo. */
@@ -557,6 +562,8 @@ export function parseGitWorktreePorcelain(stdout: string): GitWorktreeRef[] {
       current.branch = null
     } else if (current && line.startsWith("prunable ")) {
       current.prunable = line.slice("prunable ".length)
+    } else if (current && (line === "locked" || line.startsWith("locked "))) {
+      current.locked = line.slice("locked ".length)
     }
   }
   if (current) entries.push(current)

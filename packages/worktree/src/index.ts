@@ -247,6 +247,8 @@ export {
   resolveGcNoise,
   DEFAULT_GC_ACTIVE_MINUTES,
   DEFAULT_GC_WORKTREE_TIMEOUT_MS,
+  heldBecause,
+  type GcHeldBecause,
   type GcHoldReason,
   type ClassifyForGcOptions,
   type ResolveGcClassOptions,
