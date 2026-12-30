@@ -704,10 +704,13 @@ export async function applySettingsBundle(
   }
 
   // ── config — only fill keys that are UNSET locally; never overwrite ──
+  // The profiles, presets and MCPs above took time (and a TTY prompt may have come before): read the file again, strictly, right before the
+  // keys are decided and written, so a change made meanwhile by another writer is built on, not overwritten with the copy read at the start.
+  const baseConfig = dryRun ? localConfig : await deps.loadConfig()
   const config = emptyOutcome()
-  let nextConfig = localConfig
+  let nextConfig = baseConfig
   for (const { path, value } of flattenConfig(bundle.config)) {
-    const current = getConfigKey(localConfig, path)
+    const current = getConfigKey(baseConfig, path)
     if (current !== undefined) {
       config.skipped.push({ item: path, reason: "already set locally" })
       continue

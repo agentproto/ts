@@ -17,12 +17,17 @@ export class ConfigUnreadableError extends Error {
  * its `{}` would erase everything else in the file. Every command or tool that loads, changes and saves the file uses this one.
  */
 export async function loadConfigStrict(path?: string): Promise<AgentprotoConfig> {
+  return (await loadConfigStrictWithRaw(path)).config
+}
+
+/** The same strict read, with the exact text it came from (`null` for an absent file): a writer that commits only over those bytes compares with it. */
+export async function loadConfigStrictWithRaw(path?: string): Promise<{ config: AgentprotoConfig; raw: string | null }> {
   const target = path ?? CONFIG_FILE_PATH()
   let raw: string
   try {
     raw = await fs.readFile(target, "utf8")
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {}
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { config: {}, raw: null }
     throw new ConfigUnreadableError(target, "cannot be read")
   }
   let parsed: unknown
@@ -32,5 +37,5 @@ export async function loadConfigStrict(path?: string): Promise<AgentprotoConfig>
     throw new ConfigUnreadableError(target, "is not valid JSON")
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new ConfigUnreadableError(target, "is not a JSON object")
-  return parsed as AgentprotoConfig
+  return { config: parsed as AgentprotoConfig, raw }
 }
