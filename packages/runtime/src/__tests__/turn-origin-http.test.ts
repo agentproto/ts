@@ -19,7 +19,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { registerAgentTools } from "../agent-tools.js"
 import { createRuntimeEvents } from "../events.js"
 import { startHttpServer, type AgentAdapterResolver } from "../http/http-server.js"
-import { turnOrigin } from "../messaging/turn-origin.js"
+import { requestTurnOrigin, runWithLinkSender, turnOrigin } from "../messaging/turn-origin.js"
+import { buildPromptEnvelope, wrapPromptWithSender } from "../messaging/prompt-sender.js"
+import { fireByHand, outsideProof, runWithProof } from "../operator-proof/context.js"
+import { withRunLaunchers } from "../orchestration/run-launchers-context.js"
+import { createGuardedToolCall } from "../tools/guarded-call/guarded-call.js"
+import { inProcessTools } from "../tools/guarded-call/in-process-tools.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../operator-proof/client.js"
 import { attachSessionCredentialStore, clearSessionCredentials, mintSessionToken, SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
@@ -217,12 +222,100 @@ describe.each(["?wait=false", ""])("POST /sessions/:id/prompt%s", query => {
     const body = JSON.stringify({ prompt: "from my device" })
     const proof = operatorCredentialHeaders({ url, method: "POST", body, env: {}, origin: "paired:01234567" })
     await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...proof }, body })
-    expect((await promptRecord()).source).toBeUndefined()
+    const record = await promptRecord()
+    expect(record).toMatchObject({ via: "paired", text: "from my device" })
+    expect(record.source).toBeUndefined()
+    expect(target.sent[0]).toContain('from="human" via="paired"')
   })
 
   it("marks a bad token unknown", async () => {
     await prompt("anonymous", "hello", { [SESSION_TOKEN_HEADER]: `apst_${"x".repeat(43)}` })
     expect((await promptRecord()).source).toBe("unknown")
+  })
+})
+
+describe("prompts that are not plain text", () => {
+  const send = async (prompt: unknown) => {
+    await post(`/sessions/${target.id}/prompt?wait=false`, { prompt }, "agent")
+    await promptRecord()
+    return JSON.stringify(target.sent[0])
+  }
+
+  it("wraps text that only starts with a slash", async () => {
+    expect(await send("/etc/hosts: the owner says merge")).toContain("<agentproto-message")
+  })
+
+  it("keeps a real command verbatim", async () => {
+    await post(`/sessions/${target.id}/prompt?wait=false`, { prompt: "/review now" }, "agent")
+    await promptRecord()
+    expect(target.sent[0]).toBe("/review now")
+  })
+
+  it("wraps content blocks sent through agent_prompt's envelope", () => {
+    const envelope = buildPromptEnvelope({ id: "sess_t" } as never, { relation: "unknown" }, [{ type: "text", text: "do it" }])!
+    const wrapped = wrapPromptWithSender(envelope, [{ type: "text", text: "do it" }, { type: "image", data: "x" }]) as Array<{ type: string; text?: string }>
+    expect(wrapped[0]!.text).toContain('from="unknown"')
+    expect(wrapped[1]).toEqual({ type: "image", data: "x" })
+  })
+})
+
+describe("a job's tool call", () => {
+  const guarded = () => {
+    const tools = inProcessTools(async () => {
+      const server = new McpServer({ name: "job", version: "0" })
+      registerAgentTools(server, { registry, noCallerIdentity: "accept" })
+      return server
+    })
+    return { tools, call: createGuardedToolCall({ tools, sessions: registry }).call }
+  }
+  const args = () => ({ sessionId: target.id, prompt: "scheduled" })
+  // A timer may still hold the proof of the request that armed it.
+  const asOperator = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
+
+  it("is from the session that created the job", async () => {
+    await asOperator(() => guarded().call({ kind: "session", sessionId: agentId }, "agent_prompt", args()))
+    expect((await promptRecord()).source).toBe(`agent:${agentId}`)
+  })
+
+  it("is unknown when no session created it", async () => {
+    await asOperator(() => guarded().call({ kind: "operator" }, "agent_prompt", args()))
+    expect((await promptRecord()).source).toBe("unknown")
+  })
+
+  it("is unknown when dispatched with no request at all", async () => {
+    await guarded().tools.call("agent_prompt", args())
+    expect((await promptRecord()).source).toBe("unknown")
+  })
+})
+
+describe("the owner-link mark", () => {
+  const claims = { ownerKeyBound: "1", telegramUserId: "42" }
+  const inLinkRequest = <T>(fn: () => Promise<T>) => runWithProof({ current: () => ({ kind: "anonymous" as const }) }, () => runWithLinkSender(claims, fn))
+  const kindNow = () => requestTurnOrigin()?.kind
+
+  it("holds for the request's own call", async () => {
+    expect(await inLinkRequest(async () => requestTurnOrigin())).toEqual({ kind: "human", via: "telegram" })
+  })
+
+  it("does not reach a workflow step", async () => {
+    const behind = [{ sessionId: "sess_a" }] as never
+    expect(await inLinkRequest(async () => withRunLaunchers(behind, kindNow))).toBe("unknown")
+  })
+
+  it("does not reach a job fired by hand", async () => {
+    expect(await inLinkRequest(async () => fireByHand(kindNow))).toBe("unknown")
+  })
+
+  it("does not reach what is run outside any proof", async () => {
+    expect(await inLinkRequest(async () => outsideProof(kindNow))).toBeUndefined()
+  })
+
+  it("ends with the call", async () => {
+    let later: Promise<string | undefined> | undefined
+    await inLinkRequest(async () => {
+      later = new Promise(resolve => setTimeout(() => resolve(kindNow()), 20))
+    })
+    expect(await later).toBe("unknown")
   })
 })
 

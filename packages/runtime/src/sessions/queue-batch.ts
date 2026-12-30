@@ -69,22 +69,16 @@ export function planQueueBatch(
   return { batch, remaining, gone }
 }
 
-const isTextBlock = (b: unknown): b is { type: string; text: string } =>
-  typeof b === "object" && b !== null && typeof (b as { text?: unknown }).text === "string"
-
 /** What the adapter receives for one item: a string, or content blocks. */
 function itemContent(item: QueuedPrompt, envelope: SessionMessage | undefined): unknown {
   if (envelope) return renderSessionMessage(envelope)
-  if (typeof item.message === "string") return steeredPromptContent(item)
+  if (typeof item.message === "string" || item.promptEnvelope) return steeredPromptContent(item)
   const blocks = Array.isArray(item.message) ? item.message : [item.message]
-  const sender = item.promptEnvelope
-  if (!sender) return blocks.map(b => (isTextBlock(b) ? { ...b, text: escapeHumanPrompt(b.text) } : b))
-  const text = blocks.filter(isTextBlock).map(b => b.text).join("\n")
-  return [
-    { type: "text", text: renderSessionMessage({ ...sender, text }) },
-    ...blocks.filter(b => !isTextBlock(b)),
-  ]
+  return blocks.map(b => (isTextBlock(b) ? { ...b, text: escapeHumanPrompt(b.text) } : b))
 }
+
+const isTextBlock = (b: unknown): b is { type: string; text: string } =>
+  typeof b === "object" && b !== null && typeof (b as { text?: unknown }).text === "string"
 
 export interface QueueBatchTurn {
   items: readonly QueuedPrompt[]
@@ -138,6 +132,7 @@ export function recordQueueBatch(
       ...first,
       userPrompt: ask,
       ...(item.source ? { source: item.source } : {}),
+      ...(item.promptEnvelope?.from.via ? { via: item.promptEnvelope.from.via } : {}),
     })
   })
 }

@@ -14,6 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
+import { runWithProof } from "../operator-proof/context.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import type { AgentAdapterResolver } from "../http/http-server.js"
 
@@ -37,10 +38,18 @@ async function makeMcpClient(registry: ReturnType<typeof createSessionsRegistry>
   registerAgentTools(server, { registry })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
-  const client = new Client({ name: "agent-prompt-content-block-client", version: "0.0.0" })
+  const client = asOperator(new Client({ name: "agent-prompt-content-block-client", version: "0.0.0" }))
   await client.connect(clientTransport)
   return client
 }
+
+/** These calls are the operator's: without a proof the daemon records them as of unknown origin. */
+function asOperator(client: Client): Client {
+  const call = client.callTool.bind(client)
+  client.callTool = (...args) => runWithProof({ current: () => ({ kind: "operator" }) }, () => call(...args))
+  return client
+}
+
 
 describe("agent_prompt (MCP): content-block prompt", () => {
   it("accepts a content-block array (text + image) and forwards it verbatim, not stringified", async () => {
@@ -133,7 +142,7 @@ describe("agent_start (MCP): content-block initial prompt", () => {
     registerAgentTools(server, { registry, resolveAgentAdapter })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.connect(serverTransport)
-    const client = new Client({ name: "agent-start-content-block-client", version: "0.0.0" })
+    const client = asOperator(new Client({ name: "agent-start-content-block-client", version: "0.0.0" }))
     await client.connect(clientTransport)
 
     const blocks = [

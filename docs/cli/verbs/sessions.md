@@ -1249,8 +1249,8 @@ daemon-attested `<agentproto-message>` tag, and routed by `--urgency` like
 any other message (see the tier table below). The daemon decides who it is
 from, here and for `sessions prompt`:
 
-- from your own terminal (the call carries an operator proof) or a paired
-  device: `human`;
+- from your own terminal (the call carries an operator proof): `human`; from
+  a paired device, `human` with `via="paired"`;
 - from inside a session that holds a session token: that session, under
   the same rules as `message_send`;
 - anything else: `unknown`. It is never shown as the human.

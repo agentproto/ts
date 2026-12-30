@@ -17,6 +17,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
+import { runWithProof } from "../operator-proof/context.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions/sessions.js"
 import { routeInboundMessage } from "../messaging/inbound-router.js"
 import type { InboundRouterDeps } from "../messaging/inbound-router.js"
@@ -112,10 +113,18 @@ async function makeMcpClient(
   })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
-  const client = new Client({ name: "agent-prompt-queue-client", version: "0.0.0" })
+  const client = asOperator(new Client({ name: "agent-prompt-queue-client", version: "0.0.0" }))
   await client.connect(clientTransport)
   return client
 }
+
+/** These calls are the operator's: without a proof the daemon records them as of unknown origin. */
+function asOperator(client: Client): Client {
+  const call = client.callTool.bind(client)
+  client.callTool = (...args) => runWithProof({ current: () => ({ kind: "operator" }) }, () => call(...args))
+  return client
+}
+
 
 describe("agent_prompt (MCP): queue by default", () => {
   it("queues a prompt on a mid-turn session (no flag needed) and dispatches it at turn end", async () => {

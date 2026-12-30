@@ -20,6 +20,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
+import { runWithProof } from "../operator-proof/context.js"
 import {
   createSessionsRegistry,
   type AgentSessionLike,
@@ -77,7 +78,7 @@ async function toolsAs(registry: SessionsRegistry, callerSessionId?: string) {
   })
   const [ct, st] = InMemoryTransport.createLinkedPair()
   await server.connect(st)
-  const client = new Client({ name: "sender-envelope-client", version: "0.0.0" })
+  const client = asOperator(new Client({ name: "sender-envelope-client", version: "0.0.0" }))
   await client.connect(ct)
   return {
     call: async (name: string, args: Record<string, unknown>): Promise<Record<string, any>> => {
@@ -107,6 +108,14 @@ function records(tmp: string, id: string, kind: string): Array<Record<string, un
     .map(l => JSON.parse(l) as Record<string, unknown>)
     .filter(r => r.kind === kind)
 }
+
+/** These calls are the operator's: without a proof the daemon records them as of unknown origin. */
+function asOperator(client: Client): Client {
+  const call = client.callTool.bind(client)
+  client.callTool = (...args) => runWithProof({ current: () => ({ kind: "operator" }) }, () => call(...args))
+  return client
+}
+
 
 describe("agent_prompt from another session: attested sender + inbox digest order", () => {
   let tmp: string

@@ -19,6 +19,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 
 import { registerAgentTools } from "../agent-tools.js"
+import { runWithProof } from "../operator-proof/context.js"
 import {
   createSessionsRegistry,
   INTERRUPT_SETTLE_TIMEOUT_MS,
@@ -150,6 +151,14 @@ function instantAgentSession(): AgentSessionLike {
     async close() {},
   }
 }
+
+/** These calls are the operator's: without a proof the daemon records them as of unknown origin. */
+function asOperator(client: Client): Client {
+  const call = client.callTool.bind(client)
+  client.callTool = (...args) => runWithProof({ current: () => ({ kind: "operator" }) }, () => call(...args))
+  return client
+}
+
 
 describe("enqueuePrompt({interrupt: true}) — registry", () => {
   it("cancels the in-flight turn, awaits it settling, then delivers the new prompt on the same live session", async () => {
@@ -450,7 +459,7 @@ describe("agent_prompt (MCP): interrupt", () => {
     registerAgentTools(server, { registry })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.connect(serverTransport)
-    const client = new Client({ name: "prompt-interrupt-client", version: "0.0.0" })
+    const client = asOperator(new Client({ name: "prompt-interrupt-client", version: "0.0.0" }))
     await client.connect(clientTransport)
 
     const first = (await client.callTool({

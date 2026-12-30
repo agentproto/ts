@@ -5299,12 +5299,12 @@ export async function startHttpServer(
             }
             const { callerId: toolCallerId, toolLists, anonymousOperator } = resolveAppUiCaller(req, routeAppId, isLoopback(req), sessionRunning,
               !!linkAuth || deviceAuth.kind === "ok", resolveCallerSessionId, parseToolListQuery, id => opts.sessions?.get(id)?.toolRestrictions, credentialSessionOf(req), () => opts.appRegistry?.listApps() ?? [])
-            const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined
+            const toolCallerDesc = toolCallerId ? opts.sessions?.get(toolCallerId) : undefined; const apps = opts.appRegistry
             await runWithLinkSender(linkAuth?.claims, async () => handleAppUiToolCall(
               req,
               res,
               routeAppId,
-              opts.appRegistry,
+              apps,
               {
                 // Scoped `permissions_respond` checks the id against the
                 // same inbox `permissions_list` reads (app-tools.ts,
@@ -5318,7 +5318,7 @@ export async function startHttpServer(
                       caller: {
                         sessionId: toolCallerId,
                         optIn: toolCallerDesc?.exposedToolOptIn,
-                        grants: exposedToolGrantsFor(opts.appRegistry, toolCallerDesc?.meta),
+                        grants: exposedToolGrantsFor(apps, toolCallerDesc?.meta),
                         ...(await callerRefusalsNow(toolCallerDesc?.toolDenyGrants, opts.sessions ?? { get: () => undefined }, toolCallerId)),
                       },
                     }

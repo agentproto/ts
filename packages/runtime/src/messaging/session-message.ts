@@ -87,6 +87,8 @@ export interface SessionMessageFrom {
 }
 
 export interface SessionMessage {
+  /** Sender envelope of a real slash command: carried with the prompt, never written into it. */
+  verbatim?: true
   /** `msg_<uuid8>`, daemon-minted. */
   id: string
   ts: string
@@ -498,6 +500,7 @@ export function escapeHumanPrompt(text: string): string {
 export function renderSessionMessage(msg: SessionMessage): string {
   const relation = normalizeMessageRelation(msg.from.relation) ?? msg.from.relation
   const attrs: string[] = [`id="${attr(msg.id)}"`, `from="${relation}"`]
+  if (msg.from.via) attrs.push(`via="${attr(msg.from.via)}"`)
   if (msg.from.sessionId) attrs.push(`session="${attr(msg.from.sessionId)}"`)
   if (msg.from.anonymous) attrs.push(`anonymous="true"`)
   if (msg.from.unverified) attrs.push(`unverified="true"`)

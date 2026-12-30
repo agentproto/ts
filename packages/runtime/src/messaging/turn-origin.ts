@@ -16,10 +16,11 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import type { CallerProof } from "../operator-proof/caller.js"
-import { currentCallerProof } from "../operator-proof/context.js"
+import { currentCallerProof, currentProofHandle } from "../operator-proof/context.js"
 import type { SessionDescriptor } from "../sessions/types.js"
-import { buildPromptSenderEnvelope } from "./prompt-sender.js"
-import { createSessionMessage, type SessionMessage, type SessionMessageFrom } from "./session-message.js"
+import { isInProcessDispatch } from "../tools/guarded-call/in-process-tools.js"
+import { buildPromptEnvelope, buildPromptSenderEnvelope } from "./prompt-sender.js"
+import type { SessionMessage, type SessionMessageFrom } from "./session-message.js"
 
 /** `source` of a turn whose author could not be proven. */
 export const UNKNOWN_ORIGIN_SOURCE = "unknown"
@@ -32,7 +33,14 @@ export type TurnOrigin =
   | { kind: "session"; sessionId: string; verified: boolean }
   | { kind: "unknown" }
 
-const ownerLink = new AsyncLocalStorage<true>()
+/** The request that presented an owner-key link: its proof handle, and whether its call is still running. */
+const ownerLink = new AsyncLocalStorage<{ proof: object | undefined; live: boolean }>()
+
+/** True only for the code serving that very request: a run step, a job fired by hand or anything left behind is not it. */
+function underOwnerLink(): boolean {
+  const mark = ownerLink.getStore()
+  return mark !== undefined && mark.live && mark.proof === currentProofHandle()
+}
 
 /**
  * Run a link token's tool call as the owner's when the daemon itself marked the
@@ -40,8 +48,24 @@ const ownerLink = new AsyncLocalStorage<true>()
  * `telegramUserId` alone proves nothing: an ordinary shared link carries it.
  * Reads the verified claims only, never an argument of the call.
  */
-export function runWithLinkSender<T>(claims: Readonly<Record<string, string>> | undefined, run: () => T): T {
-  return claims?.ownerKeyBound === "1" && claims.telegramUserId !== undefined ? ownerLink.run(true, run) : run()
+export function runWithLinkSender<T>(claims: Readonly<Record<string, string>> | undefined, run: () => Promise<T>): Promise<T> {
+  if (claims?.ownerKeyBound !== "1" || claims.telegramUserId === undefined) return run()
+  const mark = { proof: currentProofHandle(), live: true }
+  return ownerLink.run(mark, async () => {
+    try {
+      return await run()
+    } finally {
+      mark.live = false
+    }
+  })
+}
+
+/** A call the daemon makes for a job: the session that created the job, or nobody. */
+const task = new AsyncLocalStorage<{ sessionId: string | undefined }>()
+
+/** Run a job's tool call under its creator, over whatever request proof the job's timer may still hold. */
+export function runAsTask<T>(sessionId: string | undefined, run: () => T): T {
+  return task.run({ sessionId }, run)
 }
 
 export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
@@ -52,17 +76,21 @@ export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
   // Naming a session wins over a human proof: it only ever lowers the trust.
   if (claim !== undefined) return { kind: "session", sessionId: claim, verified: false }
   if (proof.kind === "operator" || proof.kind === "paired") return { kind: "human", via: proof.kind }
-  if (proof.kind === "anonymous" && ownerLink.getStore()) return { kind: "human", via: "telegram" }
+  if (proof.kind === "anonymous" && underOwnerLink()) return { kind: "human", via: "telegram" }
   return { kind: "unknown" }
 }
 
 /**
- * The origin of the request being served; `undefined` outside a request (a
- * turn the daemon itself starts keeps its own attribution).
+ * The origin of the request or job being served; `undefined` for a turn the
+ * daemon itself starts, which keeps its own attribution. A tool the daemon
+ * calls in-process with no request behind it has no proven author.
  */
 export function requestTurnOrigin(claimedId?: string): TurnOrigin | undefined {
+  const job = task.getStore()
+  if (job) return job.sessionId === undefined ? { kind: "unknown" } : { kind: "session", sessionId: job.sessionId, verified: true }
   const proof = currentCallerProof()
-  return proof ? turnOrigin(proof, claimedId) : undefined
+  if (proof) return turnOrigin(proof, claimedId)
+  return isInProcessDispatch() ? { kind: "unknown" } : undefined
 }
 
 /** `source` of a turn of that origin: none for the human. */
@@ -74,8 +102,8 @@ export function turnSourceOf(origin: TurnOrigin | undefined): string | undefined
 
 /** `session:prompt`'s caller for a request that named none: a raw session id, `unknown`, or nothing for the human. */
 export function unnamedPromptCaller(): string | undefined {
-  const origin = requestTurnOrigin()
-  if (!origin || origin.kind === "human") return undefined
+  const origin = requestTurnOrigin() ?? { kind: "unknown" }
+  if (origin.kind === "human") return undefined
   return origin.kind === "session" ? origin.sessionId : UNKNOWN_ORIGIN_SOURCE
 }
 
@@ -87,9 +115,9 @@ export interface TurnAttribution {
 }
 
 /**
- * The fields to add to a `sendPrompt` / `enqueuePrompt` call for the request
- * being served: empty for the human, else the provenance and, for a plain
- * text prompt, the sender envelope.
+ * The fields to add to a `sendPrompt` / `enqueuePrompt` call for a prompt:
+ * the provenance and the sender envelope. Empty for the operator. A human on a
+ * device or account gets no `source`, only an envelope that says which.
  */
 export function promptAttribution(input: {
   registry: { get(id: string): SessionDescriptor | undefined }
@@ -97,11 +125,11 @@ export function promptAttribution(input: {
   prompt: unknown
   claimedId?: string | undefined
 }): TurnAttribution {
-  const origin = requestTurnOrigin(input.claimedId)
-  const source = turnSourceOf(origin)
-  if (!origin || !source) return {}
+  const origin: TurnOrigin = requestTurnOrigin(input.claimedId) ?? { kind: "unknown" }
+  if (origin.kind === "human" && origin.via === "operator") return {}
   const target = input.registry.get(input.targetId)
   const { prompt } = input
+  const source = turnSourceOf(origin)
   let envelope: SessionMessage | undefined
   if (origin.kind === "session") {
     envelope = buildPromptSenderEnvelope({
@@ -111,12 +139,11 @@ export function promptAttribution(input: {
       prompt,
     })
     if (envelope && !origin.verified) envelope = { ...envelope, from: { ...envelope.from, unverified: true } }
-  } else if (target && typeof prompt === "string" && !prompt.trimStart().startsWith("/")) {
-    envelope = createSessionMessage({ to: target.id, from: { relation: "unknown" }, text: prompt, kind: "notice" })
+  } else if (target) {
+    envelope = buildPromptEnvelope(target, humanOrUnknownFrom(origin), prompt)
   }
   return {
-    source,
-    origin: origin.kind === "session" ? "agent" : UNKNOWN_ORIGIN_SOURCE,
+    ...(source ? { source, origin: origin.kind === "session" ? "agent" : UNKNOWN_ORIGIN_SOURCE } : {}),
     ...(envelope ? { promptEnvelope: envelope } : {}),
   }
 }

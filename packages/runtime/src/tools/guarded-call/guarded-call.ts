@@ -5,6 +5,7 @@
  * policy engine: this only composes what `/mcp` applies.
  */
 
+import { runAsTask } from "../../messaging/turn-origin.js"
 import type { ActionGate } from "../../permissions/action-gate.js"
 import type { SessionsRegistry } from "../../sessions/types.js"
 import { effectiveToolLists } from "../session-restrictions/restrictions.js"
@@ -73,7 +74,7 @@ export function createGuardedToolCall(deps: {
       const why = await refusal(principal, tool, inputs)
       if (why !== undefined && principal.kind === "session") throw new ToolCallRefused(tool, principal.sessionId, why)
       if (why !== undefined) throw new NativeApprovalRefused(tool, why)
-      return deps.tools.call(tool, inputs)
+      return runAsTask(principal.kind === "session" ? principal.sessionId : undefined, () => deps.tools.call(tool, inputs))
     },
   }
 }

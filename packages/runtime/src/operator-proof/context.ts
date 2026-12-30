@@ -20,6 +20,11 @@ export function currentCallerProof(): CallerProof | undefined {
   return storage.getStore()?.current()
 }
 
+/** Identity of the proof context this code runs under: a new one wherever the proof is replaced or left. */
+export function currentProofHandle(): object | undefined {
+  return storage.getStore()
+}
+
 /** The declared client kind of the request this code runs under, for counts. */
 export function currentClientKind(): ClientKind | undefined {
   return storage.getStore()?.client

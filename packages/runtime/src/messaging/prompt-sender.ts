@@ -15,6 +15,7 @@ import {
   renderSessionPrompt,
   resolveRelation,
   type MessageTreeNode,
+  type SessionMessageFrom,
   type SessionMessage,
 } from "./session-message.js"
 import { isSlashCommandPrompt, type QueuedPrompt } from "../sessions/prompt-queue.js"
@@ -23,8 +24,29 @@ import { promptTextForIndex } from "../sessions/prompt-text.js"
 
 export const isSlashPrompt = isSlashCommandPrompt
 
+const isTextBlock = (b: unknown): b is { type: string; text: string } =>
+  typeof b === "object" && b !== null && typeof (b as { text?: unknown }).text === "string"
+
+const textOfPrompt = (prompt: unknown): string =>
+  typeof prompt === "string" ? prompt : (Array.isArray(prompt) ? prompt : [prompt]).filter(isTextBlock).map(b => b.text).join("\n")
+
+/** A leading `/name` the session's harness runs as a command (any name when it advertises none). A path or prose is not one. */
+function isRealCommand(prompt: unknown, commands: ReadonlyArray<{ name: string }> | undefined): boolean {
+  const name = /^\s*\/([a-z][\w:.-]*)(?=\s|$)/i.exec(textOfPrompt(Array.isArray(prompt) ? prompt[0] : prompt))?.[1]?.toLowerCase()
+  if (name === undefined) return false
+  if (name === "compact" || name === "compress" || !commands?.length) return true
+  return commands.some(c => c.name.replace(/^\//, "").toLowerCase() === name)
+}
+
+/** The envelope of a prompt (text or content blocks) from `from`. A real command carries it without being wrapped. */
+export function buildPromptEnvelope(target: SessionDescriptor, from: SessionMessageFrom, prompt: unknown): SessionMessage | undefined {
+  if (typeof prompt !== "string" && (typeof prompt !== "object" || prompt === null)) return undefined
+  const envelope = createSessionMessage({ to: target.id, from, text: textOfPrompt(prompt), kind: "notice" })
+  return isRealCommand(prompt, target.availableCommands) ? { ...envelope, verbatim: true } : envelope
+}
+
 /** Build the sender envelope for an `agent_prompt` from another session, or
- *  `undefined` for an operator prompt, a self-prompt, or a slash command. */
+ *  `undefined` for an operator prompt or a self-prompt. */
 export function buildPromptSenderEnvelope(input: {
   callerId: string | undefined
   target: SessionDescriptor | undefined
@@ -33,15 +55,9 @@ export function buildPromptSenderEnvelope(input: {
 }): SessionMessage | undefined {
   const { callerId, target, sender, prompt } = input
   if (callerId === undefined || !target || callerId === target.id) return undefined
-  if (typeof prompt !== "string" || prompt.trimStart().startsWith("/")) return undefined
   const senderNode: MessageTreeNode = sender ?? { id: callerId }
   const relation = resolveRelation(senderNode, target) ?? "granted"
-  return createSessionMessage({
-    to: target.id,
-    from: messageFrom(senderNode, relation),
-    text: prompt,
-    kind: "notice",
-  })
+  return buildPromptEnvelope(target, messageFrom(senderNode, relation), prompt)
 }
 
 /** The caller's own ask for the transcript/index: strip a spawn-composed
@@ -50,10 +66,13 @@ export function promptAskForTranscript(ask: string, system: string | undefined):
   return system && ask.startsWith(system) ? ask.slice(system.length).replace(/^\n\n/, "") : ask
 }
 
-/** Wrap a session-driven prompt in its sender envelope, leaving a slash
- *  command verbatim (adapters dispatch on the leading `/`). */
-export function wrapPromptWithSender(envelope: SessionMessage, prompt: string, slash: boolean): string {
-  return slash ? prompt : renderSessionPrompt(envelope, prompt)
+/** The content the adapter gets: the prompt inside its sender envelope,
+ *  leaving a real command verbatim (adapters dispatch on the leading `/`). */
+export function wrapPromptWithSender(envelope: SessionMessage, prompt: unknown): unknown {
+  if (envelope.verbatim) return prompt
+  if (typeof prompt === "string") return renderSessionPrompt(envelope, prompt)
+  const blocks: unknown[] = Array.isArray(prompt) ? prompt : [prompt]
+  return [{ type: "text", text: renderSessionPrompt(envelope, textOfPrompt(blocks)) }, ...blocks.filter(b => !isTextBlock(b))]
 }
 
 /** Append an `fyi` inbox digest after a non-slash prompt, in its own block. */
@@ -61,25 +80,23 @@ export function appendInboxDigest(message: string, digest: string, slash: boolea
   return slash ? message : `${message}\n\n${digest}`
 }
 
-/** Content handed to `agent.steer` for a queued prompt: the sender envelope
- *  (unless slash), else the escaped human prompt. */
+/** Content handed to `agent.steer` for a queued prompt: inside its sender
+ *  envelope, else the escaped human prompt. */
 export function steeredPromptContent(item: Pick<QueuedPrompt, "message" | "promptEnvelope">): unknown {
-  if (typeof item.message !== "string") return item.message
-  if (item.promptEnvelope && !isSlashCommandPrompt(item.message)) {
-    return renderSessionPrompt(item.promptEnvelope, item.message)
-  }
-  return escapeHumanPrompt(item.message)
+  if (item.promptEnvelope && !item.promptEnvelope.verbatim) return wrapPromptWithSender(item.promptEnvelope, item.message)
+  return typeof item.message === "string" ? escapeHumanPrompt(item.message) : item.message
 }
 
 /** Record metadata for `transcriptWriter.recordPrompt`. */
 export function promptRecordOpts(
-  turnOpts: { promptSource?: string; system?: string; messages?: readonly SessionMessage[] } | undefined,
+  turnOpts: { promptSource?: string; system?: string; messages?: readonly SessionMessage[]; promptEnvelope?: SessionMessage } | undefined,
   messageTurn: boolean,
   recordUserPrompt: unknown,
-): { source?: string; system?: string; messages?: readonly SessionMessage[]; userPrompt?: unknown } | undefined {
+): { source?: string; system?: string; messages?: readonly SessionMessage[]; userPrompt?: unknown; via?: string } | undefined {
   if (!turnOpts?.promptSource && !turnOpts?.system && !messageTurn && recordUserPrompt === undefined) return undefined
   return {
     ...(turnOpts?.promptSource ? { source: turnOpts.promptSource } : {}),
+    ...(turnOpts?.promptEnvelope?.from.via ? { via: turnOpts.promptEnvelope.from.via } : {}),
     ...(turnOpts?.system ? { system: turnOpts.system } : {}),
     ...(messageTurn ? { messages: turnOpts?.messages } : {}),
     ...(recordUserPrompt !== undefined ? { userPrompt: recordUserPrompt } : {}),

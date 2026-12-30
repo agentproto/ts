@@ -4981,11 +4981,11 @@ export function createSessionsRegistry(opts?: {
 
   /** Synchronous admission check for a compaction prompt: a session whose
    *  policy sets `compactRequiresOperator` takes it only from the operator
-   *  (a source-less prompt): never from a session, itself included, nor unproven. */
+   *  (a source-less prompt): never a session, an unproven caller, a paired device or a link. */
   function assertCompactionAllowed(rt: SessionRuntime, message: unknown, source: string | undefined, caller: string): void {
     if (!rt.desc.contextContinuity?.compactRequiresOperator) return
     if (!isCompactPrompt(message)) return
-    if (source === undefined || !(source.startsWith("agent:") || source === UNKNOWN_ORIGIN_SOURCE)) return
+    if (source === undefined || !(source.startsWith("agent:") || [UNKNOWN_ORIGIN_SOURCE, "paired", "telegram"].includes(source))) return
     throw new Error(
       `${caller}: session "${rt.desc.id}" requires the operator's agreement to compact its context — a compaction prompt from ${source} is refused`,
     )
@@ -6129,7 +6129,7 @@ export function createSessionsRegistry(opts?: {
     // it must run before `busy` is taken — a throw inside the turn would mark
     // the session errored. No checkpoint, no compaction.
     if (compactionTurn) {
-      assertCompactionAllowed(rt, message, turnOpts?.promptSource, "runAgentTurn")
+      assertCompactionAllowed(rt, message, turnOpts?.promptSource ?? turnOpts?.promptEnvelope?.from.via, "runAgentTurn")
       // A handoff turn is opt-in (`compactHandoffTurn`), and the rescue never
       // asks: default `/compact` writes the checkpoint from the transcript
       // alone, with no billed model turn before the harness compacts in place.
@@ -6163,11 +6163,11 @@ export function createSessionsRegistry(opts?: {
         rt.desc.messagePreambleSent = true
         schedulePersist()
       }
-    } else if (!turnOpts?.queueBatch && typeof message === "string") {
+    } else if (!turnOpts?.queueBatch && (typeof message === "string" || promptEnvelope)) {
       // A human line opening with the envelope sentinel is escaped; the ask is kept for the transcript.
-      const ask = escapeHumanPrompt(message)
-      recordUserPrompt = promptSender.promptAskForTranscript(ask, turnOpts?.system)
-      message = promptEnvelope ? promptSender.wrapPromptWithSender(promptEnvelope, ask, slashPrompt) : ask
+      const ask = typeof message === "string" ? escapeHumanPrompt(message) : message
+      recordUserPrompt = typeof ask === "string" ? promptSender.promptAskForTranscript(ask, turnOpts?.system) : ask
+      message = promptEnvelope ? promptSender.wrapPromptWithSender(promptEnvelope, ask) : ask
     }
     // This turn was delivered by cutting the previous one — say so first,
     // as a `system-prompt` slice, so the model doesn't read the cancel as a
@@ -8684,7 +8684,7 @@ export function createSessionsRegistry(opts?: {
     },
     async sendPrompt(id, message, opts) {
       const rtPre = sessions.get(id) ?? restoreHistory(id)
-      if (rtPre) assertCompactionAllowed(rtPre, message, opts?.source, "sendPrompt")
+      if (rtPre) assertCompactionAllowed(rtPre, message, opts?.source ?? opts?.promptEnvelope?.from.via, "sendPrompt")
       const internal = opts?.source === HANDOFF_PROMPT_SOURCE || opts?.source === "runtime:auto-compact"
       const park = (rt: SessionRuntime) => {
         const done = blockingPrompts.park(rt.desc, message, opts)
@@ -8768,7 +8768,7 @@ export function createSessionsRegistry(opts?: {
       if (dedupeKey !== undefined && findPromptDedupe(rtPre.desc.promptDedupe, dedupeKey, Date.now())) {
         return duplicateResult()
       }
-      assertCompactionAllowed(rtPre, message, opts?.source, "enqueuePrompt")
+      assertCompactionAllowed(rtPre, message, opts?.source ?? opts?.promptEnvelope?.from.via, "enqueuePrompt")
       // Compaction takes precedence even over an explicit interrupt.
       const interrupted = opts?.interrupt === true && rtPre.busy && !holdsPrompts(rtPre)
       if (interrupted) {
