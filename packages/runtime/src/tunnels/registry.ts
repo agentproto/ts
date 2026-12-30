@@ -253,6 +253,8 @@ interface TunnelEntry {
   identityRetry?: IdentityRetryHandle
   /** Live pid from a previous run that could not be identified (may still be up). */
   unidentifiedLivePid?: number
+  /** cloudflare-token: descriptor state was moved to error by a health report. */
+  healthError?: boolean
 }
 
 export interface CreateTunnelInput {
@@ -783,6 +785,7 @@ export class TunnelRegistry {
     delete desc.health
     delete desc.retryAt
     delete desc.retryAttempt
+    entry.healthError = undefined
     const secrets = await credentialSecretsFor(this.readCreds, desc)
     if (!isActive()) return
     entry.secrets = secrets
@@ -830,16 +833,26 @@ export class TunnelRegistry {
         tunnel: identityOf(desc),
         onSpawnPid: pid => this.recordSpawnedPid(entry, generation, pid),
         onHealth: health => {
+          // A cloudflare-token tunnel whose health went to error may recover on
+          // a later "active" report; every other provider keeps its old status.
+          const recovering = entry.healthError === true && desc.status === "error"
           // Ignore late probes landing after a stop.
-          if (!isActive() || (desc.status !== "active" && desc.status !== "starting")) return
-            desc.health = health.reason
+          if (!isActive() || (desc.status !== "active" && desc.status !== "starting" && !recovering)) return
+          desc.health = health.reason
             ? { ...health, reason: redact(health.reason) }
             : health
-          if (health.state === "error") {
-            desc.status = "error"
-            if (desc.health.reason) desc.lastError = desc.health.reason
-          }
           if (unanswered && desc.status === "starting") settleUnanswered(entry)
+          if (this.isTokenProvider(desc.provider)) {
+            if (health.state === "error") {
+              desc.status = "error"
+              if (desc.health.reason) desc.lastError = desc.health.reason
+              entry.healthError = true
+            } else if (health.state === "active" && entry.healthError) {
+              desc.status = "active"
+              delete desc.lastError
+              entry.healthError = false
+            }
+          }
           this.schedulePersist()
         },
       })
@@ -891,7 +904,6 @@ export class TunnelRegistry {
     }
     desc.url = guardToken ? appendToken(result.publicUrl, guardToken) : result.publicUrl
     delete desc.stoppedAt
-    delete desc.stoppedByOwner
     desc.status = (unanswered = result.unanswered === true) ? "starting" : "active"
     if (unanswered) settleUnanswered(entry)
     this.schedulePersist()
@@ -1182,6 +1194,12 @@ export class TunnelRegistry {
     }
     if (entry.deleting) throw new Error(`tunnel "${idOrName}" is being deleted`)
     this.assertTokenOperatorProof(entry.desc.provider, "started")
+    if (entry.desc.stoppedByOwner) {
+      // The owner asked for this start: forget the remembered stop at once,
+      // even if the start itself later fails.
+      delete entry.desc.stoppedByOwner
+      this.persistNow()
+    }
     if (entry.desc.status === "active" || entry.desc.status === "starting") {
       throw new Error(`tunnel "${idOrName}" is already active`)
     }
@@ -1242,6 +1260,14 @@ export class TunnelRegistry {
     const generation = this.advanceGeneration(entry)
     this.bootRetry.cancel(entry)
     this.reapOrphan(entry)
+    if (this.isTokenProvider(entry.desc.provider)) {
+      // Owner stop: remembered across boots and saved at once, before any
+      // await, so a daemon shutdown during provider.stop() cannot lose it.
+      // Also records the stop for an entry that is already "stopped".
+      entry.desc.stoppedByOwner = true
+      this.schedulePersist()
+      this.persistNow()
+    }
     if (entry.desc.status === "stopped") return true
 
     const { provider, guard } = entry
@@ -1250,13 +1276,7 @@ export class TunnelRegistry {
     if (this.ownsAttempt(entry, generation)) {
       entry.guard = undefined
       this.markStopped(entry.desc)
-      if (this.isTokenProvider(entry.desc.provider)) {
-        // Owner stop: remembered across boots and saved at once so a daemon
-        // shutdown right after this cannot lose it.
-        entry.desc.stoppedByOwner = true
-        this.schedulePersist()
-        this.persistNow()
-      }
+      if (this.isTokenProvider(entry.desc.provider)) this.persistNow()
     }
     return true
   }
