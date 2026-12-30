@@ -212,7 +212,7 @@ test("write mode generates all artifacts and is idempotent (second run = no diff
     assert.doesNotMatch(df, /\/home\/user\/\.npm-global/)
     assert.match(df, /^RUN mkdir -p \/usr\/local \/usr\/local\/bin \/usr\/local\/lib \/usr\/local\/lib\/node_modules \\$/m)
     assert.match(df, /chmod 0777 \/usr\/local \/usr\/local\/bin \/usr\/local\/lib \/usr\/local\/lib\/node_modules/)
-    assert.match(df, /printf 'prefix=\/usr\/local\\n' > \/home\/user\/\.npmrc/)
+    assert.match(df, /echo 'prefix=\/usr\/local' > \/home\/user\/\.npmrc/)
     assert.match(df, /chown user:"\$\(id -gn user\)" \/home\/user\/\.npmrc/)
     assert.match(df, /^RUN su -s \/bin\/sh user -c 'env -u NPM_CONFIG_PREFIX HOME=\/home\/user PATH=\/usr\/local\/bin:\/usr\/bin:\/bin sh -c /m)
     assert.match(df, /test \\"\$\(npm config get prefix\)\\" = \\"\/usr\/local\\"/)
