@@ -35,11 +35,14 @@ export function outsideProof<T>(fn: () => T): T {
   return exits.reduce<() => T>((inner, exit) => () => exit(inner), () => storage.exit(fn))()
 }
 
-/** The proofs that answer for their caller, so a hand fire leaves them behind. Any other kind, a future one included, is kept. */
+/**
+ * The proofs that answer for their caller, so a job does not take them. Any other kind, a future one included, is kept.
+ * `app` is here because a gate allows it, as it does a session, where the job alone would be refused.
+ */
 const LEFT_AT_A_HAND_FIRE: ReadonlySet<CallerProof["kind"]> = new Set(["operator", "paired", "session", "scope", "app"])
 
 /**
- * Fire a job by hand: it has the rights of the job, not those of whoever asked. A proof of {@link LEFT_AT_A_HAND_FIRE} does not go
+ * Start a job from a request (fired by hand, or by an event the request emitted): it has its own rights, not the caller's. A proof of {@link LEFT_AT_A_HAND_FIRE} does not go
  * into the run, which then reads no proof, as on the automatic tick. Any other one stays, because a gate reads no proof as the
  * daemon's own call and may allow it where that caller is refused. Judged lazily: a proof is complete once the body was read.
  * Only the proof changes: run launchers and the request's reach stay, so a routine of an isolated app is fired by hand from that app only.

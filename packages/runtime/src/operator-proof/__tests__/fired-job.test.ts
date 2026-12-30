@@ -7,6 +7,14 @@ import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import {
+  createActionRegistry,
+  createReactionReceiptStore,
+  createReactionRunner,
+  createReactionWiring,
+  sessionFactsOf,
+  wireSessionCompletion,
+} from "../../action-hooks/index.js"
 import { inRequest } from "../../apps/isolated/reach.js"
 import { createCronScheduler, type CronScheduler } from "../../automation/cron-scheduler.js"
 import { startHeartbeat } from "../../automation/heartbeat.js"
@@ -166,6 +174,13 @@ describe("a job fired by hand", () => {
     expect(seen.map(s => s.proof)).toEqual([undefined])
   })
 
+  it("an app's own access firing an owner act is refused, as on the tick", async () => {
+    const c = await cron()
+    await as("app", () => c.scheduler.run(c.job.id))
+    expect(c.answers()[0]?.error).toContain("operator_proof_required")
+    expect(seen).toEqual([])
+  })
+
   it("two requests at once do not mix", async () => {
     const a = await cron()
     const b = await cron()
@@ -192,6 +207,48 @@ describe("a job fired by hand", () => {
     const unasked = await registrar.trigger("answer")
     expect(unasked.summary).toContain("operator_proof_required")
     expect(await as("operator", () => registrar.trigger("answer"))).toEqual(unasked)
+  })
+
+  it.each(["operator", "paired", "app", undefined] as const)("an event routine is refused an owner act when the event came from a %s request", async kind => {
+    const bus = createSessionEventBus()
+    const registry = createSessionsRegistry({ sessionEvents: bus, persist: false, transcriptDir: join(home, "transcripts") })
+    wireSessionCompletion({ bus, getSession: id => registry.get(id) })
+    const store = createReactionReceiptStore({ filePath: join(home, "receipts.json"), debounceMs: 60_000, log: () => {} })
+    const runner = createReactionRunner({ bus, store, bindings: [], log: () => {} })
+    const dispatchTool = daemonTools().call
+    const wiring = createReactionWiring({
+      runner,
+      builtin: [],
+      eventBindings: () => registrar.eventBindings(),
+      conversion: {
+        registry: createActionRegistry(),
+        dispatchTool,
+        getSessionFacts: id => {
+          const desc = registry.get(id)
+          return desc ? sessionFactsOf(desc) : undefined
+        },
+        workspaceRoot: home,
+      },
+      log: () => {},
+    })
+    const { scheduler } = await cron()
+    const registrar = createRoutineRegistrar({ workspace: home, cronScheduler: scheduler, dispatchTool, onReconciled: () => wiring.refresh() })
+    const dir = join(home, ".routines", "on-done")
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "ROUTINE.md"), "---\nschema: routine/v1\nid: on-done\ndescription: test\nschedule:\n  kind: event\n  on: agentproto:session-completed\ntarget:\n  tool: permissions_respond\n---\n")
+    runner.start()
+    try {
+      await registrar.reconcile()
+      const session = registry.spawnAgent({ workspaceSlug: "default", cwd: home, adapterSlug: "mock", agentSession: { sessionId: "live", async close() {} } as never })
+      const end = (): unknown => registry.closeWithOutcome(session.id, { verdict: "done", source: "declared" })
+      if (kind === undefined) end()
+      else as(kind, end)
+      await vi.waitFor(() => expect(store.rows().map(r => r.status)).toEqual([expect.stringMatching(/failed|dead|done/)]))
+      expect(store.rows()[0]!.status).not.toBe("done")
+      expect(seen).toEqual([])
+    } finally {
+      runner.stop()
+    }
   })
 
   // Real timers: a faked one does not run its callback in the context that set it.
