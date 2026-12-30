@@ -171,6 +171,10 @@ export interface OpenPairChannelOptions {
   dialTimeoutMs?: number
   /** Handshake ceiling per attempt. */
   handshakeTimeoutMs?: number
+  /** Record `lastSeen` in the client store after connecting. Default true; pass
+   *  false for a pairing that lives elsewhere (a `devices add` host), so its
+   *  secret isn't copied into the client store. */
+  persist?: boolean
 }
 
 /**
@@ -222,7 +226,9 @@ export async function openPairChannel(
       const client = createTunnelClient({ sink: wrapped })
       await client.ready()
       // Refresh lastSeen (best-effort).
-      await upsertClientPairing({ ...pairing, lastSeen: new Date().toISOString() }).catch(() => {})
+      if (opts.persist !== false) {
+        await upsertClientPairing({ ...pairing, lastSeen: new Date().toISOString() }).catch(() => {})
+      }
       return { client, close: () => client.close() }
     } catch (err) {
       lastErr = err

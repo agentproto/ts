@@ -19,6 +19,7 @@
  * accept` against the same daemon replaces the legacy record (same fingerprint).
  */
 
+import { readHostsSnapshot } from "@agentproto/runtime"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { mkdir, readFile, writeFile, chmod, unlink } from "node:fs/promises"
 import { join, dirname } from "node:path"
@@ -115,6 +116,33 @@ export async function findClientPairing(
     file.pairings.find(p => p.fingerprint === idOrName) ??
     file.pairings.find(p => p.name === idOrName)
   )
+}
+
+/**
+ * A host registered with `devices add` (`hosts.json`), viewed as a client
+ * pairing. Both are the client half of the same pair/v2 handshake, so one
+ * accepted `--host` offer is enough to connect. Read-only and in memory: the
+ * pair root stays in `hosts.json` only.
+ */
+export async function findHostPairing(
+  idOrName: string,
+): Promise<ClientPairing | undefined> {
+  // Ended joined hosts are gone; `devices list` hides them too.
+  const hosts = (await readHostsSnapshot()).filter(h => !h.ended)
+  const host =
+    hosts.find(h => h.fingerprint === idOrName) ?? hosts.find(h => h.name === idOrName)
+  if (!host) return undefined
+  return {
+    fingerprint: host.fingerprint,
+    name: host.name,
+    daemonX25519Pub: host.daemonX25519Pub,
+    daemonEd25519Pub: host.daemonEd25519Pub,
+    rendezvousUrl: host.rendezvousUrl,
+    pairRoot: host.pairRoot,
+    createdAt: host.createdAt,
+    lastSeen: host.lastSeen,
+    ...(host.legacy ? { legacy: true as const } : {}),
+  }
 }
 
 /** Remove a pairing by fingerprint or name. Returns the removed record. */
