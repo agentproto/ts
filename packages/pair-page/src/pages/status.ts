@@ -21,9 +21,11 @@ import {
   registerPairingWorker,
   serviceWorkersSupported,
 } from "../lib/worker-client"
-import { describePersistence, ensurePersistence, STORAGE_WARNING, type PersistenceState } from "../lib/storage"
+import { describePersistence, ensurePersistence, type PersistenceState } from "../lib/storage"
 import { handoffLooped } from "../lib/redirect-guard"
-import { isTelegramWebview } from "../lib/telegram"
+import { currentLang } from "../lib/lang"
+import { statusText } from "../lib/status-text"
+import { isTelegramWebview, telegramLanguage } from "../lib/telegram"
 import { button, code, errorText, fingerprint, howToPair, linkButton, p, render, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
 
@@ -63,6 +65,9 @@ function safeSessionStorage(): Storage | undefined {
 }
 
 export function startStatusPage(root: HTMLElement, id: string, deep: boolean): void {
+  const lang = currentLang(telegramLanguage(telegramEnv()))
+  const text = statusText(lang)
+  if (typeof document !== "undefined") document.documentElement.lang = lang
   let name: string | null = null
   let fp: string | null = null
   let reg: ServiceWorkerRegistration | null = null
@@ -83,8 +88,9 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     const key = JSON.stringify([view.state, view.error?.message ?? "", name, fp, storageNote, persistence])
     if (key === shown) return
     shown = key
-    const daemon = name ?? "your daemon"
-    const warn = persistence === "best-effort" ? errorText(STORAGE_WARNING) : null
+    const daemon = name ?? text.daemonFallback
+    const warn = persistence === "best-effort" ? errorText(text.storageWarning) : null
+    const inTelegram = isTelegramWebview(telegramEnv())
     switch (view.state) {
       case "loading":
       case "connecting":
@@ -92,9 +98,9 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         render(
           root,
           shell(
-            { eyebrow: "paired · connecting", title: `Connecting to ${daemon}…`, tone: "warn" },
+            { eyebrow: text.connecting.eyebrow, title: text.connecting.title(daemon), tone: "warn" },
             fp ? fingerprint(fp) : null,
-            p("Opening the end-to-end tunnel through the rendezvous. The Control Center loads from the daemon itself."),
+            p(text.connecting.body),
             warn,
           ),
         )
@@ -103,9 +109,9 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         render(
           root,
           shell(
-            { eyebrow: "connected", title: `Connected to ${daemon}`, tone: "ok" },
-            warn ?? p("Opening the Control Center…"),
-            warn ? linkButton("Open the Control Center", nextUrl) : null,
+            { eyebrow: text.open.eyebrow, title: text.open.title(daemon), tone: "ok" },
+            warn ?? p(text.open.opening),
+            warn ? linkButton(text.open.openControlCenter, nextUrl) : null,
           ),
         )
         return
@@ -116,10 +122,10 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         render(
           root,
           shell(
-            { eyebrow: "connected · page not opened", title: `Connected to ${daemon}`, tone: "warn" },
-            p("The pairing works, but this window did not open the page."),
+            { eyebrow: text.stuck.eyebrow, title: text.stuck.title(daemon), tone: "warn" },
+            p(text.stuck.body),
             warn,
-            isTelegramWebview(telegramEnv()) ? telegramNotice(location.origin + nextUrl) : linkButton("Open the page", nextUrl),
+            inTelegram ? telegramNotice(location.origin + nextUrl, [], lang) : linkButton(text.stuck.openPage, nextUrl),
           ),
         )
         return
@@ -127,11 +133,11 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         render(
           root,
           shell(
-            { eyebrow: "daemon offline · retrying", title: `${daemon} is unreachable`, tone: "danger" },
-            p("Retrying on its own. Check that the computer is awake and the daemon is running (", code("agentproto serve"), ")."),
+            { eyebrow: text.offline.eyebrow, title: text.offline.title(daemon), tone: "danger" },
+            p(text.offline.bodyBefore, code("agentproto serve"), text.offline.bodyAfter),
             view.error ? errorText(view.error.message) : null,
             warn,
-            button("Retry now", () => reg && postToWorker(reg, { type: "agentproto-pair:reconnect" }), {
+            button(text.offline.retryNow, () => reg && postToWorker(reg, { type: "agentproto-pair:reconnect" }), {
               variant: "secondary",
             }),
           ),
@@ -141,10 +147,10 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         render(
           root,
           shell(
-            { eyebrow: "revoked", title: `This phone was unpaired from ${daemon}`, tone: "danger" },
-            p("The daemon revoked this device, so it can't reconnect. To use it again, pair from a new QR."),
-            ...howToPair(),
-            button("Forget this daemon", () => void forget(), { variant: "danger" }),
+            { eyebrow: text.revoked.eyebrow, title: text.revoked.title(daemon), tone: "danger" },
+            p(text.revoked.body),
+            ...howToPair(lang),
+            button(text.revoked.forgetDaemon, () => void forget(), { variant: "danger" }),
           ),
         )
         return
@@ -152,12 +158,10 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         render(
           root,
           shell(
-            { eyebrow: "not paired · outdated pairing", title: "Pair this phone again", tone: "danger" },
-            p(
-              `This phone was paired with ${daemon} using an older pairing protocol, which the daemon no longer accepts. Make sure agentproto is up to date on the computer, then pair again from a new QR.`,
-            ),
-            ...howToPair(),
-            button("Forget the old pairing", () => void forget(), { variant: "danger" }),
+            { eyebrow: text.outdated.eyebrow, title: text.outdated.title, tone: "danger" },
+            p(text.outdated.body(daemon)),
+            ...howToPair(lang),
+            button(text.outdated.forgetOldPairing, () => void forget(), { variant: "danger" }),
           ),
         )
         return
@@ -165,14 +169,14 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         render(
           root,
           shell(
-            { eyebrow: "not paired", title: "This phone isn't paired with that daemon" },
-            isTelegramWebview(telegramEnv()) ? telegramNotice(window.location.href) : null,
-            p("If this phone was paired before, this browser erased the pairing. Pair again from a new QR; the daemon does not need any change."),
+            { eyebrow: text.notPaired.eyebrow, title: text.notPaired.title },
+            inTelegram ? telegramNotice(window.location.href, [], lang) : null,
+            p(text.notPaired.body),
             warn,
             storageNote ? p(code(storageNote)) : null,
-            ...howToPair(),
-            button("Pair again", () => window.location.assign("/pair")),
-            button("See paired daemons", () => window.location.assign("/pair"), { variant: "secondary" }),
+            ...howToPair(lang),
+            button(text.notPaired.pairAgain, () => window.location.assign("/pair")),
+            button(text.notPaired.seePairedDaemons, () => window.location.assign("/pair"), { variant: "secondary" }),
           ),
         )
         return
@@ -180,8 +184,8 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         render(
           root,
           shell(
-            { eyebrow: "error", title: "Couldn't start the Control Center", tone: "danger" },
-            errorText(view.error?.message ?? "unknown error"),
+            { eyebrow: text.error.eyebrow, title: text.error.title, tone: "danger" },
+            errorText(view.error?.message ?? text.error.unknownError),
           ),
         )
         return
@@ -199,15 +203,21 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     render(
       root,
       shell(
-        { eyebrow: "wrong address", title: "This address serves another daemon", tone: "danger" },
-        p("This address belongs to daemon ", code(mode.fingerprint), " only. Daemon ", code(id), " has its own:"),
-        linkButton(`Open ${new URL(link).host}`, link),
+        { eyebrow: text.wrongAddress.eyebrow, title: text.wrongAddress.title, tone: "danger" },
+        p(
+          text.wrongAddress.bodyBefore,
+          code(mode.fingerprint),
+          text.wrongAddress.bodyBetween,
+          code(id),
+          text.wrongAddress.bodyAfter,
+        ),
+        linkButton(text.wrongAddress.openHost(new URL(link).host), link),
       ),
     )
     return
   }
   if (!serviceWorkersSupported()) {
-    draw({ state: "error", error: { code: "unsupported", message: "This browser has no service workers." } })
+    draw({ state: "error", error: { code: "unsupported", message: text.error.noServiceWorkers } })
     return
   }
 

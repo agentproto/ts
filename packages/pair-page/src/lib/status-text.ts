@@ -1,0 +1,174 @@
+/**
+ * Texts of the `/d/<id>` status page (and the few helpers it shares with the
+ * pair page: how-to-pair instructions, the Telegram notice, the storage
+ * warning). Kept free of DOM imports so both languages are unit-testable under
+ * node. English is the default and stays the reference wording.
+ */
+
+import type { Lang } from "./lang"
+
+export interface StatusText {
+  daemonFallback: string
+  storageWarning: string
+  connecting: { eyebrow: string; title: (daemon: string) => string; body: string }
+  open: { eyebrow: string; title: (daemon: string) => string; opening: string; openControlCenter: string }
+  stuck: { eyebrow: string; title: (daemon: string) => string; body: string; openPage: string }
+  offline: { eyebrow: string; title: (daemon: string) => string; bodyBefore: string; bodyAfter: string; retryNow: string }
+  revoked: { eyebrow: string; title: (daemon: string) => string; body: string; forgetDaemon: string }
+  outdated: { eyebrow: string; title: string; body: (daemon: string) => string; forgetOldPairing: string }
+  notPaired: { eyebrow: string; title: string; body: string; pairAgain: string; seePairedDaemons: string }
+  error: { eyebrow: string; title: string; unknownError: string; noServiceWorkers: string }
+  wrongAddress: { eyebrow: string; title: string; bodyBefore: string; bodyBetween: string; bodyAfter: string; openHost: (host: string) => string }
+  howToPair: { lead: string; scan: string }
+  telegram: { warning: string; openInBrowser: string; orOpenAsLink: string }
+}
+
+const EN: StatusText = {
+  daemonFallback: "your daemon",
+  storageWarning:
+    "This browser may erase the pairing. Add this page to the home screen (browser menu, \"Add to Home screen\" or \"Install app\") and open it from there, so the pairing is kept.",
+  connecting: {
+    eyebrow: "paired · connecting",
+    title: daemon => `Connecting to ${daemon}…`,
+    body: "Opening the end-to-end tunnel through the rendezvous. The Control Center loads from the daemon itself.",
+  },
+  open: {
+    eyebrow: "connected",
+    title: daemon => `Connected to ${daemon}`,
+    opening: "Opening the Control Center…",
+    openControlCenter: "Open the Control Center",
+  },
+  stuck: {
+    eyebrow: "connected · page not opened",
+    title: daemon => `Connected to ${daemon}`,
+    body: "The pairing works, but this window did not open the page.",
+    openPage: "Open the page",
+  },
+  offline: {
+    eyebrow: "daemon offline · retrying",
+    title: daemon => `${daemon} is unreachable`,
+    bodyBefore: "Retrying on its own. Check that the computer is awake and the daemon is running (",
+    bodyAfter: ").",
+    retryNow: "Retry now",
+  },
+  revoked: {
+    eyebrow: "revoked",
+    title: daemon => `This phone was unpaired from ${daemon}`,
+    body: "The daemon revoked this device, so it can't reconnect. To use it again, pair from a new QR.",
+    forgetDaemon: "Forget this daemon",
+  },
+  outdated: {
+    eyebrow: "not paired · outdated pairing",
+    title: "Pair this phone again",
+    body: daemon =>
+      `This phone was paired with ${daemon} using an older pairing protocol, which the daemon no longer accepts. Make sure agentproto is up to date on the computer, then pair again from a new QR.`,
+    forgetOldPairing: "Forget the old pairing",
+  },
+  notPaired: {
+    eyebrow: "not paired",
+    title: "This phone isn't paired with that daemon",
+    body: "If this phone was paired before, this browser erased the pairing. Pair again from a new QR; the daemon does not need any change.",
+    pairAgain: "Pair again",
+    seePairedDaemons: "See paired daemons",
+  },
+  error: {
+    eyebrow: "error",
+    title: "Couldn't start the Control Center",
+    unknownError: "unknown error",
+    noServiceWorkers: "This browser has no service workers.",
+  },
+  wrongAddress: {
+    eyebrow: "wrong address",
+    title: "This address serves another daemon",
+    bodyBefore: "This address belongs to daemon ",
+    bodyBetween: " only. Daemon ",
+    bodyAfter: " has its own:",
+    openHost: host => `Open ${host}`,
+  },
+  howToPair: {
+    lead: "On the computer running the agentproto daemon:",
+    scan: "Scan the QR code with this phone's camera. The pairing link opens this daemon's own page, and you confirm its fingerprint against the one printed in the terminal.",
+  },
+  telegram: {
+    warning: "This Telegram window does not keep the pairing: open this link in Chrome.",
+    openInBrowser: "Open in browser",
+    orOpenAsLink: "Or open as a link",
+  },
+}
+
+const FR: StatusText = {
+  daemonFallback: "votre ordinateur",
+  storageWarning:
+    "Ce navigateur peut effacer l'appairage. Ajoute cette page à l'écran d'accueil (menu du navigateur, « Ajouter à l'écran d'accueil » ou « Installer l'application »), puis ouvre-la depuis là pour le conserver.",
+  connecting: {
+    eyebrow: "appairé · connexion",
+    title: daemon => `Connexion à ${daemon}…`,
+    body: "Ouverture du tunnel chiffré de bout en bout. Le Control Center se charge directement depuis l'ordinateur.",
+  },
+  open: {
+    eyebrow: "connecté",
+    title: daemon => `Connecté à ${daemon}`,
+    opening: "Ouverture du Control Center…",
+    openControlCenter: "Ouvrir le Control Center",
+  },
+  stuck: {
+    eyebrow: "connecté · page non ouverte",
+    title: daemon => `Connecté à ${daemon}`,
+    body: "L'appairage fonctionne, mais cette fenêtre n'a pas ouvert la page.",
+    openPage: "Ouvrir la page",
+  },
+  offline: {
+    eyebrow: "ordinateur hors ligne · nouvelle tentative",
+    title: daemon => `${daemon} ne répond pas`,
+    bodyBefore: "Nouvelle tentative automatique. Vérifie que l'ordinateur est allumé et que le service tourne (",
+    bodyAfter: ").",
+    retryNow: "Réessayer maintenant",
+  },
+  revoked: {
+    eyebrow: "appairage révoqué",
+    title: daemon => `Cet appareil a été dissocié de ${daemon}`,
+    body: "L'ordinateur a retiré cet appareil : il ne peut plus se reconnecter. Pour l'utiliser à nouveau, refais l'appairage avec un nouveau QR code.",
+    forgetDaemon: "Oublier cet ordinateur",
+  },
+  outdated: {
+    eyebrow: "appareil non appairé · appairage obsolète",
+    title: "Refais l'appairage de cet appareil",
+    body: daemon =>
+      `Cet appareil était appairé à ${daemon} avec une ancienne version du protocole d'appairage, que l'ordinateur n'accepte plus. Vérifie qu'agentproto est à jour sur l'ordinateur, puis refais l'appairage avec un nouveau QR code.`,
+    forgetOldPairing: "Oublier l'ancien appairage",
+  },
+  notPaired: {
+    eyebrow: "appareil non appairé",
+    title: "Cet appareil n'est pas appairé à cet ordinateur",
+    body: "Si cet appareil était appairé avant, ce navigateur a effacé l'appairage. Refais l'appairage avec un nouveau QR code ; rien ne change sur l'ordinateur.",
+    pairAgain: "Refaire l'appairage",
+    seePairedDaemons: "Voir les appareils appairés",
+  },
+  error: {
+    eyebrow: "erreur",
+    title: "Impossible de démarrer le Control Center",
+    unknownError: "erreur inconnue",
+    noServiceWorkers: "Ce navigateur ne prend pas en charge les service workers.",
+  },
+  wrongAddress: {
+    eyebrow: "mauvaise adresse",
+    title: "Cette adresse correspond à un autre ordinateur",
+    bodyBefore: "Cette adresse n'appartient qu'à l'ordinateur ",
+    bodyBetween: ". L'ordinateur ",
+    bodyAfter: " a la sienne :",
+    openHost: host => `Ouvrir ${host}`,
+  },
+  howToPair: {
+    lead: "Sur l'ordinateur où tourne agentproto :",
+    scan: "Scanne le QR code avec l'appareil photo de ce téléphone. Le lien d'appairage ouvre la page de cet ordinateur, puis tu vérifies que l'empreinte correspond à celle affichée dans le terminal.",
+  },
+  telegram: {
+    warning: "Cette fenêtre Telegram ne conserve pas l'appairage : ouvre ce lien dans Chrome.",
+    openInBrowser: "Ouvrir dans le navigateur",
+    orOpenAsLink: "Ou ouvrir comme lien",
+  },
+}
+
+export function statusText(lang: Lang): StatusText {
+  return lang === "fr" ? FR : EN
+}

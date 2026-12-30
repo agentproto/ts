@@ -13,7 +13,30 @@ export interface TelegramEnv {
   hash: string
   win?: {
     TelegramWebviewProxy?: { postEvent?: (eventType: string, eventData: string) => void }
-    Telegram?: { WebApp?: { openLink?: (url: string, options?: { try_browser?: string }) => void } }
+    Telegram?: {
+      WebApp?: {
+        openLink?: (url: string, options?: { try_browser?: string }) => void
+        initData?: string
+        initDataUnsafe?: { user?: { language_code?: string } }
+      }
+    }
+  }
+}
+
+/** The Telegram account's `language_code`, when the WebApp SDK exposes it. */
+export function telegramLanguage(env: TelegramEnv): string | undefined {
+  const webApp = env.win?.Telegram?.WebApp
+  const direct = webApp?.initDataUnsafe?.user?.language_code
+  if (typeof direct === "string" && direct.trim() !== "") return direct.trim()
+  const initData = webApp?.initData
+  if (typeof initData !== "string" || initData === "") return undefined
+  try {
+    const user = new URLSearchParams(initData).get("user")
+    if (!user) return undefined
+    const language = (JSON.parse(user) as { language_code?: unknown }).language_code
+    return typeof language === "string" && language.trim() !== "" ? language.trim() : undefined
+  } catch {
+    return undefined
   }
 }
 
