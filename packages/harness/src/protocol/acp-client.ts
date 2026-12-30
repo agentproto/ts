@@ -83,7 +83,8 @@ export type AcpPermissionHandler = ((
  * pass their own `onPermissionRequest`.
  *
  * NOT safe to use as-is for a `mode: "plan"` session — see
- * `planModePermissionHandler` below.
+ * `planModePermissionHandler` below. A claude-code session in `auto` mode never
+ * reaches it: see `claudeCodeRefusesInMode`.
  */
 export const autoAllowPermissionHandler: AcpPermissionHandler = ({
   options,
@@ -190,6 +191,19 @@ export function createPlanModePermissionHandler(allow: readonly string[] | undef
   return Object.assign(handler, { observeUpdate: announcements.observeUpdate })
 }
 
+/** Claude Code's modes whose permission requests are answered by the handler. */
+const CLAUDE_CODE_ANSWERED_MODES: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"])
+
+/**
+ * Claude Code in `auto` mode asks only after its own classifier has refused (three
+ * calls in a row), or for an explicit `ask` rule: a yes from the daemon would undo
+ * that, so the request is refused at once. An unknown or absent mode counts as
+ * `auto`, which is what Claude Code starts in when no mode is configured.
+ */
+function claudeCodeRefusesInMode(currentModeId: string | undefined): boolean {
+  return currentModeId === undefined || !CLAUDE_CODE_ANSWERED_MODES.has(currentModeId)
+}
+
 /** Picks the safe default permission handler for a requested AIP-45
  *  mode when the caller didn't supply their own `onPermissionRequest`.
  *  Only `"plan"` gets special handling today — other modes (accept-edits,
@@ -237,7 +251,8 @@ export interface AcpProtocolOptions {
   cwd: string
   clientInfo?: { name: string; title?: string; version?: string }
   /** Called when the agent asks for permission to run a tool (Write,
-   *  Bash, ...). Defaults to `autoAllowPermissionHandler`, or
+   *  Bash, ...). A claude-code session in `auto` (or an unknown) mode is refused
+   *  before this handler. Defaults to `autoAllowPermissionHandler`, or
    *  `planModePermissionHandler` when `requestedMode === "plan"`. Pass a
    *  custom handler to plumb requests through a UI / governance
    *  policy. Throwing or returning a rejected promise bubbles to the
@@ -359,6 +374,8 @@ export function createAcpProtocolArm(
         // Permission-hold mode: surface + park requests for the daemon inbox
         // instead of auto-answering them in-arm (see AcpProtocolOptions).
         ...(options.permissionHold ? { permissionHold: true } : {}),
+        // Applies to the requests nothing holds; `rulesLook` above it keeps the ones a rule speaks about.
+        ...(options.clientInfo?.name === "claude-code" ? { refuseInMode: claudeCodeRefusesInMode } : {}),
         ...(options.permissionHold && options.holdRelease
           ? {
               permissionRelease: async (params: unknown) => {
