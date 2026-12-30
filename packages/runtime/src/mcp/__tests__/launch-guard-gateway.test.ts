@@ -995,7 +995,7 @@ async function telegramButtons(approvalId: string): Promise<string[]> {
     events: createSessionEventBus(),
     // The bridge draws cards for the approvals that list it.
     engine: { ...gw.approvals, get: (id: string) => ({ ...gw.approvals.get(id)!, channels: ["telegram"] }) },
-    telegramCreds: { read: async () => ({ token: "TOKEN" }), write: async () => {}, exists: async () => true },
+    telegramCreds: { read: async () => ({ token: "TOKEN" }) },
     alias: "default",
     chatId: "4242",
     allowedUserIds: ["4242"],
