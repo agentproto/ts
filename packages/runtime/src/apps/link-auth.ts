@@ -157,6 +157,7 @@ export async function authorizeAppLink(input: AuthorizeAppLinkInput): Promise<Au
     claims: {
       ...linkClaims,
       telegramUserId: claimTelegramUserId,
+      authBot: botAlias, // which bot vouched for that account
       ...(input.ip ? { authIp: input.ip } : {}),
       ...(input.userAgent ? { authUaHash: createHash("sha256").update(input.userAgent).digest("hex").slice(0, 16) } : {}),
     },

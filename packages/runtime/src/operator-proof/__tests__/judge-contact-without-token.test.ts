@@ -182,11 +182,11 @@ describe("a judge session", () => {
     expect(await closedActRefused(g, id)).toBe(true)
   })
 
-  it("is refused nothing with the default settings", async () => {
+  it("cannot name itself without its token with the default settings: answering is closed", async () => {
     const g = await boot()
     const id = await startJudge(g, "claude-code")
     expect(sessionStartedWithoutToken(id)).toBe(false)
-    expect(await closedActRefused(g, id)).toBe(false)
+    expect(await closedActRefused(g, id)).toBe(true)
   })
 
   it("on an adapter that takes no token stays in the class of sessions that could not be given one", async () => {
@@ -217,11 +217,11 @@ describe("an inbound-contact session", () => {
     expect(await closedActRefused(g, id)).toBe(true)
   })
 
-  it("is refused nothing with the default settings", async () => {
+  it("cannot name itself without its token with the default settings: answering is closed", async () => {
     const g = await boot()
     const { id } = await startContact(g, "claude-code")
     expect(sessionStartedWithoutToken(id)).toBe(false)
-    expect(await closedActRefused(g, id)).toBe(false)
+    expect(await closedActRefused(g, id)).toBe(true)
   })
 
   it("on an adapter that takes no token stays in the class of sessions that could not be given one", async () => {

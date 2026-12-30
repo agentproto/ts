@@ -219,7 +219,7 @@ export function withRequestProof(handler: (req: IncomingMessage, res: ServerResp
     // When a proof may stand in for the token too, the body is complete before anything is judged (a refused request never reaches its route, so letting its body go early is harmless).
     const bodyIn = proofForToken && handle.presented ? admitBodyForProof(req, res, handle.tap ?? NO_BODY_TAP, handle.presented) : Promise.resolve(true)
     bodyIn
-      .then(inFull => (inFull ? admitHttpAct(route.act, req, res, () => handle.current(), handle.tap ?? NO_BODY_TAP, handle.presented) : undefined))
+      .then(inFull => (inFull ? admitHttpAct(route.act, req, res, () => handle.current(), handle.tap ?? NO_BODY_TAP, handle.presented, route.ownerOnly) : undefined))
       .then(allowed => {
         if (allowed === undefined) return undefined
         if (allowed) return run()

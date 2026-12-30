@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest"
+import { describe, it, expect, vi, beforeEach } from "vitest"
 import { createServer } from "node:http"
 import { AddressInfo } from "node:net"
 
@@ -14,6 +14,7 @@ import { DEFAULT_MESSAGING_DEFAULTS } from "../config/messaging-defaults.js"
 import { recordDelegation, resetDelegationObservations } from "../permissions/delegation-gate.js"
 import { recordProfileUse, resetProfileObservations } from "../accounts/profile-gate.js"
 import { recordStdioMount, resetStdioMountObservations } from "../permissions/stdio-mount-gate.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -49,6 +50,8 @@ function idle(sessionId: string): AgentSessionLike {
     async close() {},
   }
 }
+
+beforeEach(openAnswering)
 
 describe("GET /permissions/grants", () => {
   it("reports the grants derived from the messaging switches and allowPromptFrom", async () => {

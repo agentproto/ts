@@ -107,13 +107,13 @@ describe("reserved acts on a real gateway", () => {
   })
 
   /** Tools a plain boot does not register: they need a pairing registry, a workflow runner, the sudo gate or the cards surface. */
-  const CONDITIONAL = new Set(["approval_card_decide", "workflow_run_file", "pair_confirm", "pair_offer", "join_token_create", "device_add", "device_revoke", "pair_revoke", "pair_decline", "join_token_revoke", "sudo_request", "workflow_start", "workflow_cancel", "workflow_retry"])
+  const CONDITIONAL = new Set(["approval_card_decide", "approval_card_list", "workflow_run_file", "pair_confirm", "pair_offer", "join_token_create", "device_add", "device_revoke", "pair_revoke", "pair_decline", "join_token_revoke", "sudo_request", "workflow_start", "workflow_cancel", "workflow_retry", "workflow_escalation_resolve"])
 
   const checkTable = (): void => {
     const names = countedToolNames()
     const all = [...Object.keys(ACT_OF_TOOL), "agent_start"]
     // No typo: every name is a tool the daemon declares.
-    expect(all.filter(n => !(DAEMON_TOOL_NAMES as readonly string[]).includes(n) && n !== "approval_card_decide")).toEqual([])
+    expect(all.filter(n => !(DAEMON_TOOL_NAMES as readonly string[]).includes(n) && n !== "approval_card_decide" && n !== "approval_card_list")).toEqual([])
     // Every other name went through the counter on a real boot.
     expect(all.filter(n => !CONDITIONAL.has(n) && !names.has(n))).toEqual([])
   }

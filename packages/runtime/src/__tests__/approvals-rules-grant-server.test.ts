@@ -141,7 +141,7 @@ describe("the code route, through the daemon", () => {
       const bearer = { authorization: `Bearer ${BEARER}` }
       const signed = { ...rig.proof(GRANT, "POST"), ...bearer }
       const table: Array<[string, { method?: string; headers?: Record<string, string>; host?: string }]> = [
-        // Anonymous callers are served as the operator by default (`anonymousOperator` is `allow`): not by this route.
+        // Even where `anonymousOperator` is `allow`, this route takes only an operator proof.
         ["no proof, daemon token only", { method: "POST", headers: bearer }],
         ["a proof for another path", { method: "POST", headers: { ...rig.proof(RULES, "POST"), ...bearer } }],
         ["a proof for another method", { method: "POST", headers: { ...rig.proof(GRANT, "GET"), ...bearer } }],

@@ -49,6 +49,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { verifyAppLinkSessionToken, extractAppLinkBearer } from "./link-token.js"
 import { isSameApp } from "@agentproto/apps"
 import { resolvePublicBase } from "../public-origins.js"
+import { verifiedByOwnerBot } from "./link-owner-answer.js"
 
 export interface AppLinkSessionAuth {
   appId: string
@@ -341,16 +342,18 @@ export function installApprovalPageApp(read: () => Promise<string | undefined>):
   return () => { if (readUiBaseUrl === read) readUiBaseUrl = before }
 }
 
-export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegram_identity" | "not_allowlisted"
+export type AppLinkApprovalRefusal = "wrong_app" | "claim_mismatch" | "no_telegram_identity" | "not_allowlisted" | "wrong_bot"
 
 /** Why a link may not touch this approval, or `undefined` when it may: its token comes from the approval page app, its
  *  `approvalId` claim names exactly the route's id, it carries a verified
- *  `telegramUserId`, and that id is in `approvals.humanTelegramIds` (an
- *  empty list refuses everyone). */
+ *  `telegramUserId`, that id is in `approvals.humanTelegramIds` (an
+ *  empty list refuses everyone), and one of the owner's bots (`botAliases`), or
+ *  the owner opening, verified it. */
 export function appLinkApprovalRefusal(
   request: AppLinkApprovalRequest,
   humanTelegramIds: readonly string[],
   pageApp: string,
+  botAliases: readonly string[],
 ): AppLinkApprovalRefusal | undefined {
   if (!isSameApp(request.auth.appId, pageApp)) return "wrong_app"
   if (request.auth.claims.approvalId === undefined || request.auth.claims.approvalId !== request.approvalId) {
@@ -359,6 +362,7 @@ export function appLinkApprovalRefusal(
   const telegramUserId = request.auth.telegramUserId
   if (!telegramUserId) return "no_telegram_identity"
   if (!humanTelegramIds.includes(telegramUserId)) return "not_allowlisted"
+  if (!verifiedByOwnerBot(request.auth.claims, botAliases)) return "wrong_bot"
   return undefined
 }
 

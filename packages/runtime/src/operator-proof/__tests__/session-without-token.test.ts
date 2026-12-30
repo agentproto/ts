@@ -129,11 +129,13 @@ describe("a claim without a token, act closed", () => {
     expect(await closedActRefused(g, "sess_revoked")).toBe(true)
   })
 
-  it("nothing is closed by default: the same calls pass", async () => {
+  it("answering is closed by default, and \"allow\" opens it again", async () => {
     const g = await boot()
     liveRow(g, "sess_killed", "claude-code")
     handOver(g, "sess_killed", "claude-code")
     await g.sessions.kill("sess_killed")
+    expect(await closedActRefused(g, "sess_killed")).toBe(true)
+    await configure({ anonymousOperator: "allow" })
     expect(await closedActRefused(g, "sess_killed")).toBe(false)
   })
 })

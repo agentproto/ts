@@ -9,6 +9,10 @@
 
 import type { AgentPromptAnswers, AgentPromptField, AgentPromptQuestion } from "@agentproto/acp"
 import type { PendingPermission, SessionsRegistry } from "../sessions/types.js"
+import { answerAuthority } from "../approvals/delegated.js"
+import { currentCallerProof, currentClientKind } from "../operator-proof/context.js"
+import { refusalFor, wouldRefuseNow } from "../operator-proof/decision.js"
+import { observeReservedAct } from "../operator-proof/reserved-acts.js"
 import { BridgeError } from "./bridge.js"
 import { ERR_INVALID_PARAMS } from "./constants.js"
 import { canonicalArgsHash, type MrtrEntityKind, type MrtrStateStore } from "./mrtr-state.js"
@@ -733,6 +737,21 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
     }
   }
 
+  /** The same two rules as `permissions_respond`: an agent session holds no delegation here, and the act needs the owner's proof. */
+  const assertMayAnswer = async (callerSessionId: string | undefined): Promise<void> => {
+    if (answerAuthority({ callerSessionId }).kind === "refused") {
+      throw refusedRetry("Caller is not permitted to resolve this input request", { reason: "not_delegated" })
+    }
+    const proof = currentCallerProof()
+    observeReservedAct("permission_answer", proof, "mcp elicitation", currentClientKind())
+    const refusal = await refusalFor("permission_answer", proof)
+    if (refusal) throw refusedRetry(refusal.message, { reason: refusal.error })
+  }
+
+  /** Whether to put the question to this caller at all (sync: a task read offers it too). */
+  const mayBeAsked = (callerSessionId: string | undefined): boolean =>
+    answerAuthority({ callerSessionId }).kind !== "refused" && !wouldRefuseNow("permission_answer", currentCallerProof())
+
   const applyOnePermissionResponse = async (
     pending: PendingPermission,
     built: BuiltElicitation,
@@ -740,6 +759,9 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
     callerSessionId: string | undefined,
   ): Promise<"applied" | "incomplete" | "cancelled" | "gone"> => {
     const principal = callerSessionId ?? "operator"
+
+    // The one point both the replay and `tasks/update` go through: who may answer is judged here, on the request that answers.
+    if (elicitResult.action !== "cancel") await assertMayAnswer(callerSessionId)
 
     // CAS check: confirm the permission is still pending right before applying.
     const stillPending = sessions.listPendingPermissions({ sessionId: pending.sessionId }).find(p => p.id === pending.id)
@@ -909,6 +931,7 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
         : Array.isArray(sessionFilter) && sessionFilter.length > 0
           ? new Set(sessionFilter)
           : undefined
+    if (!mayBeAsked(callerSessionId)) return undefined
     const candidates = sessions.listPendingPermissions()
     for (const pending of candidates) {
       if (filterSet && !filterSet.has(pending.sessionId)) continue
@@ -977,6 +1000,7 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
       audit({ principal: "operator", kind: "run-input", entityId, action: response.action, applied: false, detail: "not_resumed" })
       return forward()
     }
+    if (response) await assertMayAnswer(callerSessionId)
     const coerced = response?.content ? coerceFormContent(built.schema, response.content) : undefined
     if (!coerced?.ok) {
       return mintRunInputRequired(built, tool, argsHash) as unknown as Record<string, unknown>
@@ -1079,7 +1103,7 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
       if (tool === "workflow_status") {
         // Only the operator observes a run; the parked step's own session is never asked.
         const runId = typeof args.runId === "string" ? args.runId : ""
-        if (callerSessionId === undefined && supportsForm && workflowRunner && (await resolveSurfaces()).runs) {
+        if (callerSessionId === undefined && mayBeAsked(callerSessionId) && supportsForm && workflowRunner && (await resolveSurfaces()).runs) {
           const view = workflowRunner.status(runId)
           const built = view?.status === "awaiting-input" && view.awaitingSuspend ? buildRunElicitation(runId, view.awaitingSuspend) : undefined
           if (built) return mintRunInputRequired(built, tool, argsHash) as unknown as Record<string, unknown>
@@ -1113,7 +1137,7 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
     },
 
     inspectPendingForSession(sessionId, callerSessionId, clientCapabilities) {
-      if (!clientSupportsElicitation(clientCapabilities, "form")) return undefined
+      if (!clientSupportsElicitation(clientCapabilities, "form") || !mayBeAsked(callerSessionId)) return undefined
       const pendingList = sessions.listPendingPermissions({ sessionId })
       const requests: InputRequests = {}
       for (const pending of pendingList) {

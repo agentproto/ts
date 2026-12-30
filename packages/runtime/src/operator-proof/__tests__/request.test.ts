@@ -13,6 +13,7 @@ import { clearSessionCredentials, mintSessionToken } from "../../sessions/creden
 import { configureClaimClassifier } from "../counts.js"
 import { reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
 import { HTTP_RESERVED_ROUTES, httpReservedActOf } from "../http-routes.js"
+import { openAnswering } from "../../__tests__/helpers/open-answering.js"
 
 let home: string
 let prev: string | undefined
@@ -24,6 +25,8 @@ beforeEach(async () => {
   prev = process.env.AGENTPROTO_HOME
   process.env.AGENTPROTO_HOME = home
   ensureOperatorCredentialFile()
+  // This suite is about the proof and the counts, not about who may answer: every act is open.
+  openAnswering()
   resetReservedActCounts()
   answers = []
   server = createServer(

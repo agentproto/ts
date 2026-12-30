@@ -1,4 +1,5 @@
-import { describe, it, expect, afterEach } from "vitest"
+import { openAnswering } from "./helpers/open-answering.js"
+import { describe, it, expect, afterEach, beforeEach } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -160,6 +161,9 @@ const newApproval = (engine: ReturnType<typeof createApprovalsEngine>) =>
   engine.request({ kind: "send", title: "Send the weekly digest", preview: {}, payload: { to: "a" } }, { operator: true })
 
 describe("MCP 2026-07-28 elicitation: approvals (url) and runs observed by the operator", () => {
+  // What the form does, not who may use it: that is `operator-proof/__tests__/owner-answers-doors-gateway.test.ts`.
+  beforeEach(openAnswering)
+
   it("points a pending approval to the human page, and an accept decides nothing", async () => {
     const rig = await startRig()
     const rec = newApproval(rig.engine)

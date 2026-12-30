@@ -1498,7 +1498,7 @@ export async function startHttpServer(
     }
     const denyTools = parseToolListQuery(req.url ?? "", "denyTools")
     const allowTools = parseToolListQuery(req.url ?? "", "allowTools")
-    const callerSessionId = resolveCallerSessionId(req)
+    const callerSessionId = resolveCallerSessionId(req) ?? credentialSessionOf(req)
     const origin = parseOriginQuery(req.url ?? "")
     const deferred = parseDeferredQuery(req.url ?? "")
     const profile = parseProfileQuery(req.url ?? "")
@@ -5026,7 +5026,7 @@ export async function startHttpServer(
             ...(approvalLink
               ? { link: approvalLink, ...(opts.approvalsLinkChannel ? { linkChannel: opts.approvalsLinkChannel } : {}) }
               : {}),
-            linkActorIds: opts.approvalsHumanTelegramIds ?? [], ...inboxAuthOf(opts.sessions),
+            linkActorIds: opts.approvalsHumanTelegramIds ?? [], linkBots: opts.appToolCallDeps?.linkOwner?.botAliases, ...inboxAuthOf(opts.sessions),
             ...(opts.approvalsAttachmentDir ? { attachmentDir: opts.approvalsAttachmentDir } : {}),
             ...(opts.sessions
               ? { sessionExists: (id: string) => opts.sessions?.get(id) !== undefined }

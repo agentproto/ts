@@ -17,6 +17,7 @@ import { httpReservedActOf } from "../http-routes.js"
 import { reservedActsReportFresh, resetReservedActCounts } from "../reserved-acts.js"
 import { refusalCounts } from "../decision.js"
 
+const DEFAULT = ["approval_card_decision", "permission_answer"]
 let home: string
 let prev: string | undefined
 beforeEach(() => {
@@ -38,10 +39,26 @@ const writeSetting = (value: unknown): void =>
   writeFileSync(join(home, "config.json"), JSON.stringify({ defaults: { identity: value === undefined ? {} : { anonymousOperator: value } } }))
 
 describe("the setting", () => {
-  it("is open by default: no key, \"allow\" and an absent config refuse nothing", async () => {
+  it("closes the two answering acts by default: no key and an absent config", async () => {
+    expect([...(await refusedActs())]).toEqual(DEFAULT)
+    expect(await anonymousOperatorSetting()).toEqual({ refuse: DEFAULT })
+    expect([...parseAnonymousOperator(undefined).refused]).toEqual(DEFAULT)
+  })
+
+  it("respects an explicit value: \"allow\" refuses nothing, a list replaces the default", async () => {
+    writeSetting("allow")
     expect([...(await refusedActs())]).toEqual([])
     expect(await anonymousOperatorSetting()).toBe("allow")
-    expect(parseAnonymousOperator("allow").refused.size).toBe(0)
+    noteAnonymousOperatorChange()
+    writeSetting({ refuse: ["config_write"] })
+    expect([...(await refusedActs())]).toEqual(["config_write"])
+  })
+
+  it("keeps the default on a broken file when no value was ever seen", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    writeFileSync(join(home, "config.json"), "{ broken")
+    expect([...(await refusedActs())]).toEqual(DEFAULT)
+    vi.restoreAllMocks()
   })
 
   it("applies the acts it understands, and reports the ones it does not", () => {
@@ -66,7 +83,7 @@ describe("the setting", () => {
     expect([...(await refusedActs())].sort()).toEqual(["config_write", "permission_answer"])
     expect(anonymousOperatorProblem()).not.toContain("bogus")
     writeSetting(undefined)
-    expect([...(await refusedActs())]).toEqual([])
+    expect([...(await refusedActs())]).toEqual(DEFAULT)
     expect(anonymousOperatorProblem()).toBeUndefined()
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
@@ -84,7 +101,7 @@ describe("the setting", () => {
       expect(anonymousOperatorProblem()).toBeTruthy()
     }
     rmSync(join(home, "config.json"))
-    expect([...(await refusedActs())]).toEqual([])
+    expect([...(await refusedActs())]).toEqual(DEFAULT)
     vi.restoreAllMocks()
   })
 
@@ -101,13 +118,13 @@ describe("the setting", () => {
     resetAnonymousOperatorPolicy({ now: () => (t += 2000) })
     writeSetting({ refuse: "x" })
     expect([...(await refusedActs())].sort()).toEqual(["config_write", "permission_answer"])
-    // and a plain operator removal clears it
+    // and a plain operator opening clears it
     resetAnonymousOperatorPolicy({ now: () => (t += 2000) })
-    writeSetting(undefined)
+    writeSetting("allow")
     expect([...(await refusedActs())]).toEqual([])
     resetAnonymousOperatorPolicy({ now: () => (t += 2000) })
     writeFileSync(join(home, "config.json"), "{ broken")
-    expect([...(await refusedActs())]).toEqual([])
+    expect([...(await refusedActs())]).toEqual(DEFAULT)
     vi.restoreAllMocks()
   })
 
@@ -299,10 +316,11 @@ describe("HTTP routes", () => {
     expect(src.match(/opts\.verifyOrchestratorScope\(/g)).toHaveLength(1)
   })
 
-  it("without any setting, everything works as before", async () => {
+  it("without any setting, the answering routes are closed and the other routes work as before", async () => {
     writeSetting(undefined)
     noteAnonymousOperatorChange()
-    for (const p of ["/permissions/a", "/approvals/a/decision", "/sessions/s/prompt"]) expect((await call(p, { body: "{}" })).status).toBe(200)
+    for (const p of ["/permissions/a", "/approvals/a/decision"]) expect((await call(p, { body: "{}" })).status).toBe(403)
+    expect((await call("/sessions/s/prompt", { body: "{}" })).status).toBe(200)
     expect(readFileSync(join(home, "config.json"), "utf8")).not.toContain("refuse")
   })
 })

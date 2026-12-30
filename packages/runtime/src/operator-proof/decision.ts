@@ -3,18 +3,25 @@
  * caller, count as "would be refused" / get refused?
  *
  * A call is refused when its act is in `defaults.identity.anonymousOperator`
- * and the caller is none of: a proven operator, a proven session, a verified
- * scope, a session of an app that came through its own access (kind `app`: that
+ * (by default the two answering acts) and the caller is none of: a proven
+ * operator, a proven session, a verified scope, a session of an app that came through its own access (kind `app`: that
  * access has its own closed list of tools), or a claim from a live session that
  * could not be given a token (rule 8: those are never refused whatever the
  * count says). A session that ended, was killed or lost its token is not one of
  * those.
+ *
+ * An owner-only route (the HTTP routes that answer an approval or a permission
+ * request) has no authority check of its own, so there only a proven operator
+ * or a paired device passes: never a session, proven or claimed.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks"
+
 import { wouldBeRefused, type CallerProof } from "./caller.js"
+import { DEFAULT_REFUSED_ACTS } from "./acts.js"
 import type { ReservedAct } from "./acts.js"
 import { classifyClaim, type ClaimClass } from "./counts.js"
-import { refusedActs } from "./policy.js"
+import { parseAnonymousOperator, peekRefusedActs, readIdentityStrictSync, refusedActs } from "./policy.js"
 
 export interface CallVerdict {
   /** A host that closed this act would refuse this call. */
@@ -39,13 +46,29 @@ export interface OperatorProofRequired {
   message: string
 }
 
+/** Why an answering act was refused, and where the owner can answer instead. */
+const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
+  approval_card_decision:
+    " Only the owner answers an approval. Answer it from its Telegram buttons, a paired device, " +
+    "or the approval cards in Claude Desktop (`agentproto install-mcp --approvals`).",
+  permission_answer:
+    " Only the owner answers a permission request or a parked workflow step. Answer a request from its Telegram buttons, a paired device, " +
+    "or `agentproto permissions approve|deny <id>` in a terminal on the machine that runs the daemon " +
+    "(a CLI pointed at a daemon on another machine is not proven). " +
+    "From VS Code: update the agentproto extension, or use that command. " +
+    "From an app opened by a Telegram link: your Telegram id must be in `approvals.humanTelegramIds`. " +
+    "A workflow step: its approval card, or `agentproto workflow resolve <runId>` on that machine. " +
+    "A supervising agent session answers its child with the `permissions_respond` tool, within its delegation.",
+}
+
 export function operatorProofRequired(act: ReservedAct): OperatorProofRequired {
   return {
     error: "operator_proof_required",
     act,
     message:
       `This daemon requires operator proof for "${act}". Use an up-to-date agentproto CLI or MCP bridge ` +
-      "(they present it automatically); `agentproto operator-credential status` says whether this machine has one.",
+      "(they present it automatically); `agentproto operator-credential status` says whether this machine has one." +
+      (WHERE_TO_ANSWER[act] ?? ""),
   }
 }
 
@@ -62,20 +85,54 @@ export function resetRefusalCounts(): void {
   refusals.clear()
 }
 
+/** {@link refusalFor} for a caller that cannot wait, without counting: from the last read, else the file itself (unreadable: the default list). */
+export function wouldRefuseNow(act: ReservedAct, proof: CallerProof | undefined): boolean {
+  if (!proof || proof.kind === "operator" || proof.kind === "paired") return false
+  let refused = peekRefusedActs()
+  if (!refused) {
+    const read = readIdentityStrictSync()
+    const parsed = parseAnonymousOperator(read.state === "ok" ? read.identity?.anonymousOperator : undefined)
+    // A setting that cannot be read in full never opens: the default acts stay closed, as at the answer itself.
+    refused = read.state === "unreadable" || parsed.problems.length > 0 ? new Set([...parsed.refused, ...DEFAULT_REFUSED_ACTS]) : parsed.refused
+  }
+  return refused.has(act) && proof.kind !== "session" && proof.kind !== "scope" && proof.kind !== "app" && callVerdict(proof).refuse
+}
+
+// `true`: the call is the owner's answer. A string: why a link of the owner's account is not, added to the refusal.
+const linkOwner = new AsyncLocalStorage<true | string>()
+
+/** Run `fn` as the owner answering through an app link: only a permission request, and only what `fn` dispatches (`apps/link-owner-answer.ts`). */
+export function runAsLinkOwner<T>(fn: () => T): T {
+  return linkOwner.run(true, fn)
+}
+
+/** Run `fn` as is: a refused permission answer also says, and logs, `note`. */
+export function runWithRefusalNote<T>(note: string, fn: () => T): T {
+  return linkOwner.run(note, fn)
+}
+
 /**
  * The refusal this call gets, if any. `proof` is evaluated by the caller (for
  * an HTTP request, once the body was read). Counts the refusal.
  */
-export async function refusalFor(act: ReservedAct, proof: CallerProof | undefined): Promise<OperatorProofRequired | undefined> {
+export async function refusalFor(act: ReservedAct, proof: CallerProof | undefined, ownerOnly = false): Promise<OperatorProofRequired | undefined> {
   if (!proof) return undefined
+  const link = act === "permission_answer" ? linkOwner.getStore() : undefined
+  if (link === true) return undefined
   if (!(await refusedActs()).has(act)) return undefined
-  return refuseIf(act, proof)
+  const refusal = refuseIf(act, proof, ownerOnly)
+  if (!refusal || link === undefined) return refusal
+  console.warn(`[app-link] permission answer refused. ${link}`)
+  return { ...refusal, message: `${refusal.message} ${link}` }
 }
 
-/** Same, when the set of refused acts is already known. */
-export function refuseIf(act: ReservedAct, proof: CallerProof): OperatorProofRequired | undefined {
-  if (proof.kind === "session" || proof.kind === "scope" || proof.kind === "operator" || proof.kind === "paired" || proof.kind === "app") return undefined
-  if (!callVerdict(proof).refuse) return undefined
+/** Same, when the set of refused acts is already known. `ownerOnly`: see the module header. */
+export function refuseIf(act: ReservedAct, proof: CallerProof, ownerOnly = false): OperatorProofRequired | undefined {
+  if (proof.kind === "operator" || proof.kind === "paired") return undefined
+  if (!ownerOnly) {
+    if (proof.kind === "session" || proof.kind === "scope" || proof.kind === "app") return undefined
+    if (!callVerdict(proof).refuse) return undefined
+  }
   const c = refusals.get(act) ?? { total: 0, byProof: {} }
   c.total++
   c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1

@@ -29,6 +29,7 @@ import { renderPendingApprovalsHtml } from "../approvals/card.js"
 import { runCardPage } from "./helpers/approvals-card-page.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 const PENDING_URI = "ui://agentproto/approval/pending"
 
@@ -38,6 +39,7 @@ let engine: ApprovalsEngine
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-pending-card-"))
   engine = createApprovalsEngine({ homeDir: home, sessionEvents: createSessionEventBus(), channels: [UI_CARD_CHANNEL], ticketChannel: UI_CARD_CHANNEL })
+  openAnswering()
 })
 
 afterEach(() => {

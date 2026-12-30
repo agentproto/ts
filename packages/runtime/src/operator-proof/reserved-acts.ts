@@ -58,9 +58,10 @@ import { RESERVED_ACT_IDS, type ReservedAct } from "./acts.js"
 
 /** MCP tool name -> the reserved act it performs. Checked against the real registrations by a test. */
 export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
-  approval_card_decide: "approval_card_decision",
+  approval_card_decide: "approval_card_decision", approval_card_list: "approval_card_decision", // the list hands out the decide tickets
   approval_cancel: "approval_card_decision",
   permissions_respond: "permission_answer",
+  workflow_escalation_resolve: "permission_answer", // approves a parked step in the owner's place
   config_set: "config_write",
   tool_modes_set: "config_write",
   agent_set_posture: "config_write",
@@ -236,6 +237,9 @@ export function refusedToolResult(refusal: OperatorProofRequired): { isError: tr
   return { isError: true, content: [{ type: "text", text: JSON.stringify(refusal) }] }
 }
 
+/** The approval cards: a session's own token is not the owner's answer, so only the operator or a paired device passes. */
+const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set(["approval_card_decide", "approval_card_list"])
+
 /**
  * Count reserved-act calls on a server's tool registrations, and refuse the
  * acts the operator closed (`defaults.identity.anonymousOperator`) to a call
@@ -262,7 +266,7 @@ export function withReservedActCounting(server: McpServer): McpServer {
               const act = gateActOf(name, args)
               const proof = currentCallerProof()
               observeReservedAct(act, proof, name, currentClientKind())
-              const refusal = await refusalFor(act, proof)
+              const refusal = await refusalFor(act, proof, OWNER_ONLY_TOOLS.has(name))
               if (refusal) return refusedToolResult(refusal)
               return (handler as (...a: unknown[]) => unknown)(...args)
             }

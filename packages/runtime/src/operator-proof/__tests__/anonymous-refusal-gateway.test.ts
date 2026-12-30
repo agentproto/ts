@@ -110,10 +110,11 @@ describe("refusal of MCP tools", () => {
     await signed.close()
   })
 
-  it("with no setting, a bare call to every act works as before", async () => {
+  it("with no setting, a bare call cannot answer; the other acts work as before", async () => {
     const g = await boot()
     const bare = await connect(g.url, false)
-    expect(refused(await bare.callTool({ name: "permissions_respond", arguments: { id: "nope", decision: "deny" } }))).toBe(false)
+    expect(refused(await bare.callTool({ name: "permissions_respond", arguments: { id: "nope", decision: "deny" } }))).toBe(true)
+    expect(refused(await bare.callTool({ name: "tool_modes_get", arguments: {} }))).toBe(false)
     await bare.close()
   })
 })
@@ -160,8 +161,10 @@ describe("who may change the setting", () => {
     const written = await set(signed, { key: KEY, value: { refuse: ["permission_answer"] } })
     expect((written as ToolResult).isError).not.toBe(true)
     expect(refused(await bare.callTool({ name: "permissions_respond", arguments: { id: "nope", decision: "deny" } }))).toBe(true)
-    // and the operator can open it again
+    // removing the key goes back to the default, which stays closed; "allow" is what opens it
     await set(signed, { key: KEY, unset: true })
+    expect(refused(await bare.callTool({ name: "permissions_respond", arguments: { id: "nope", decision: "deny" } }))).toBe(true)
+    await set(signed, { key: KEY, value: "allow" })
     expect(refused(await bare.callTool({ name: "permissions_respond", arguments: { id: "nope", decision: "deny" } }))).toBe(false)
     await bare.close()
     await signed.close()

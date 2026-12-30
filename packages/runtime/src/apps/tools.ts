@@ -37,7 +37,7 @@ import { agentprotoHome, expandHomePath } from "../agentproto-home.js"
 import { executeWithSecrets, type AppSecretSource } from "./secret-resolution.js"
 import { registerAppLinkMintTool } from "../tunnels/app-link-mint-tool.js"
 import type { AppShareDefaults } from "../tunnels/app-links.js"
-import { existsSync } from "node:fs"
+import { existsSync } from "node:fs"; import { dispatchForLink, type LinkOwnerFacts } from "./link-owner-answer.js"
 import { cp, mkdir, readFile, readdir, stat } from "node:fs/promises"
 
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
@@ -428,7 +428,7 @@ export interface AppToolCallDeps extends AppCallSeams {
    *  `permissions_list` reads, `SessionsRegistry.listPendingPermissions`),
    *  used by `LINK_OWNERSHIP_CHECKS` to check a `permissions_respond` under a
    *  link token. Absent = that check fails closed. */
-  findPendingPermission?: (id: string) => { sessionId: string } | undefined
+  findPendingPermission?: (id: string) => { sessionId: string } | undefined; linkOwner?: LinkOwnerFacts // absent: an app link never answers a permission as the owner (`link-owner-answer.ts`)
   /** Scoped secrets to forward to bundled app tools (`runTool({ secrets })`)
    *  without exposing them in the daemon's global `process.env`. */
   secrets?: Record<string, string>
@@ -628,7 +628,7 @@ async function dispatchAllowlistedAppTool(
     }
     if (pageOnly || deps.pinnedRunner === "app") return errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`, pageOnly ? undefined : "runner_changed") // `errorCode` runner_changed only when the owner opening pinned the runner: it reads the code, never the text
     if (!deps.dispatchTool) return notEnabled("app_tool_call"); const unchecked = seamRefusal(input.tool, deps, appRegistry); if (unchecked !== undefined) return errorResult(unchecked)
-    const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs, deps.dispatchToolHint, { recheck: deps.recheckBeforeRun, signal: deps.signal }) // judged once, on the payload that runs
+    const dispatch = deps.dispatchTool, result = await dispatchForLink(input.tool, linkScope?.claims, deps.linkOwner, () => dispatchDaemonToolFor(deps.caller, dispatch, input.tool, dispatchArgs, deps.dispatchToolHint, { recheck: deps.recheckBeforeRun, signal: deps.signal })) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
     // time. Installed apps and the builtin panel bridge
     // (packages/apps/src/panel-bridge.ts `_unwrapToolResult`) unwrap

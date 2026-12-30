@@ -56,6 +56,7 @@ describe("authorizeAppLink", () => {
     if (verified.ok) {
       expect(verified.payload.claims.sessionId).toBe("sess_abc")
       expect(verified.payload.claims.telegramUserId).toBe("42")
+      expect(verified.payload.claims.authBot).toBe("default")
     }
   })
 

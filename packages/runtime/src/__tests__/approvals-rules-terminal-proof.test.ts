@@ -124,10 +124,11 @@ describe("the confirmation route, with the operator's credential signed over the
     expect(engine.get(id)?.status).toBe("pending")
     expect(engine.get(other)?.status).toBe("pending")
   })
-  it("decides nothing with a body that is too large, and says 403 rather than what is wrong with the body", async () => {
+  it("decides nothing with a body that is too large, and tells an unproven caller 403 rather than what is wrong with the body", async () => {
     const id = await propose()
+    // The gate judged the operator's proof over the whole body, so the operator is told what is wrong with it.
     const r = await call("POST", `/approvals/rules/request/${id}/decision`, { decision: "deny", pad: "x".repeat(10_000) })
-    expect(r.status).toBe(403)
+    expect(r.status).toBe(400)
     expect(engine.get(id)?.status).toBe("pending")
     const none = await call("POST", `/approvals/rules/request/${id}/decision`, { decision: "deny", pad: "x".repeat(10_000) }, { unsigned: true })
     expect(none.status).toBe(403)

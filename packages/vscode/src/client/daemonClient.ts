@@ -30,6 +30,7 @@ import { homedir, hostname, networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
 
 import type { WorktreeField } from "@agentproto/runtime"
+import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credential"
 
 import { type DaemonConfig, buildAuthHeaders } from "../config.js"
 import { renestCatalog } from "./daemonCompat.js"
@@ -841,7 +842,8 @@ export class DaemonClient {
     id: string,
     input: RespondPermissionInput,
   ): Promise<{ ok: true; id: string; sessionId: string; decision: string; optionId?: string }> {
-    return this.postJson(`/permissions/${encodeURIComponent(id)}`, input)
+    // The daemon takes an answer from its owner only: this one carries the operator proof (loopback daemon only).
+    return this.postJson(`/permissions/${encodeURIComponent(id)}`, input, { asOperator: true })
   }
 
   // ── Tunnels ────────────────────────────────────────────────────────
@@ -1952,7 +1954,7 @@ export class DaemonClient {
     return this.request<T>("GET", path)
   }
 
-  private async postJson<T>(path: string, body: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
+  private async postJson<T>(path: string, body: unknown, opts: { timeoutMs?: number; asOperator?: boolean } = {}): Promise<T> {
     return this.request<T>("POST", path, body, opts)
   }
 
@@ -1983,6 +1985,7 @@ export class DaemonClient {
       headers: Record<string, string>
       body?: string | Uint8Array
       timeoutMs: number
+      asOperator?: boolean
     },
   ): Promise<Response> {
     const send = async (token: string | undefined): Promise<Response> =>
@@ -1991,6 +1994,8 @@ export class DaemonClient {
         headers: {
           ...init.headers,
           ...buildAuthHeaders(this.config.authHeaders, token),
+          // Signed per send: the proof is bound to this one request.
+          ...(init.asOperator ? operatorCredentialHeaders({ url: `${this.url}${path}`, method: init.method, body: init.body, path: join(agentprotoRoot(this.homeDir), "operator-credential") }) : {}),
         },
         body: init.body as BodyInit | undefined,
         signal: AbortSignal.timeout(init.timeoutMs),
@@ -2005,13 +2010,14 @@ export class DaemonClient {
     method: string,
     path: string,
     body?: unknown,
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; asOperator?: boolean } = {},
   ): Promise<T> {
     const res = await this.authedFetch(path, {
       method,
       headers: { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       timeoutMs: opts.timeoutMs ?? 30_000,
+      asOperator: opts.asOperator,
     })
     if (!res.ok) {
       throw new Error(`${method} ${path} failed: HTTP ${res.status} ${await describeError(res)}`)
@@ -2023,6 +2029,12 @@ export class DaemonClient {
 }
 
 // ── Token file helpers (no @agentproto/relay dep — hand-rolled, ~30 lines) ──
+
+/** The directory the daemon writes to: `$AGENTPROTO_HOME`, else `<home>/.agentproto`. */
+function agentprotoRoot(homeDir: string): string {
+  const own = process.env["AGENTPROTO_HOME"]
+  return own !== undefined && own.trim() !== "" ? resolve(own) : join(homeDir, ".agentproto")
+}
 
 /** The fields this client reads out of @agentproto/runtime's RuntimeMeta —
  *  the one shape behind BOTH `<workspace>/.agentproto/runtime.json` and
@@ -2082,9 +2094,7 @@ async function readPortRegistryToken(
   machine: MachineAddresses,
 ): Promise<string | undefined> {
   if (!port) return undefined
-  // The directory the daemon writes to: `$AGENTPROTO_HOME`, else `<home>/.agentproto`.
-  const own = process.env["AGENTPROTO_HOME"]
-  const root = own !== undefined && own.trim() !== "" ? resolve(own) : join(homeDir, ".agentproto")
+  const root = agentprotoRoot(homeDir)
   const meta = await readTokenMeta(join(root, "daemons", `${port}.json`))
   // An entry that names another port, or describes a daemon at another address, is not this daemon's.
   if (typeof meta?.port === "number" && String(meta.port) !== port) return undefined

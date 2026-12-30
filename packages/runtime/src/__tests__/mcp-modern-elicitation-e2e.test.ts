@@ -1,4 +1,5 @@
-import { describe, it, expect, afterEach } from "vitest"
+import { openAnswering } from "./helpers/open-answering.js"
+import { describe, it, expect, afterEach, beforeEach } from "vitest"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -235,6 +236,9 @@ async function startRig(opts: { enableHumanGate?: boolean; mrtrDir?: string; boo
 }
 
 describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
+  // What the form does, not who may use it: that is `operator-proof/__tests__/owner-answers-doors-gateway.test.ts`.
+  beforeEach(openAnswering)
+
   it("surfaces a parked permission as input_required, unblocks on accept replay, and logs principal", async () => {
     const rig = await startRig()
     const fake = holdSession({ requestId: "perm-approve", toolName: "Write" })
@@ -546,61 +550,36 @@ describe("MCP 2026-07-28 elicitation (MRTR) e2e over /mcp", () => {
     )
     expect(outsiderCall.json.result.resultType).toBe("complete")
 
-    // The parent in subtree CAN elicit and resolve its child's permission.
+    // Nor does the parent: an agent session holds no delegation to answer, as with `permissions_respond`.
     const parentCall = await callModernTool(
       rig.baseUrl,
       "permissions_list",
       { sessionId: childId },
       { id: 3, query: `?callerSessionId=${parent.id}` },
     )
-    expect(parentCall.json.result.resultType).toBe("input_required")
-    const reqKey = Object.keys(parentCall.json.result.inputRequests)[0]!
-    const stateForParent = parentCall.json.result.requestState as string
+    expect(parentCall.json.result.resultType).toBe("complete")
 
-    // Replaying parent's token from child or outsider is refused (-32602).
-    const stolenByChild = await callModernTool(
-      rig.baseUrl,
-      "permissions_list",
-      { sessionId: childId },
-      {
-        id: 4,
-        query: `?callerSessionId=${childId}`,
-        requestState: stateForParent,
-        inputResponses: { [reqKey]: { action: "accept", content: { decision: "approve" } } },
-      },
-    )
-    expect(stolenByChild.json.error?.code).toBe(-32602)
+    const operatorCall = await callModernTool(rig.baseUrl, "permissions_list", { sessionId: childId }, { id: 4 })
+    expect(operatorCall.json.result.resultType).toBe("input_required")
+    const reqKey = Object.keys(operatorCall.json.result.inputRequests)[0]!
+    const requestState = operatorCall.json.result.requestState as string
+    const inputResponses = { [reqKey]: { action: "accept", content: { decision: "approve" } } }
 
-    // Replaying parent's token with altered arguments is refused (-32602).
-    const alteredArgs = await callModernTool(
-      rig.baseUrl,
-      "permissions_list",
-      { sessionId: "other-session" },
-      {
-        id: 5,
-        query: `?callerSessionId=${parent.id}`,
-        requestState: stateForParent,
-        inputResponses: { [reqKey]: { action: "accept", content: { decision: "approve" } } },
-      },
-    )
-    expect(alteredArgs.json.error?.code).toBe(-32602)
+    // Replaying the operator's token from the child or the parent is refused (-32602), as is one with altered arguments.
+    for (const [id, query, sessionId] of [
+      [5, `?callerSessionId=${childId}`, childId],
+      [6, `?callerSessionId=${parent.id}`, childId],
+      [7, "", "other-session"],
+    ] as const) {
+      const stolen = await callModernTool(rig.baseUrl, "permissions_list", { sessionId }, { id, query, requestState, inputResponses })
+      expect(stolen.json.error?.code).toBe(-32602)
+    }
 
-    // Original parent succeeds.
-    const parentReplay = await callModernTool(
-      rig.baseUrl,
-      "permissions_list",
-      { sessionId: childId },
-      {
-        id: 6,
-        query: `?callerSessionId=${parent.id}`,
-        requestState: stateForParent,
-        inputResponses: { [reqKey]: { action: "accept", content: { decision: "approve" } } },
-      },
-    )
-    expect(parentReplay.json.result.resultType).toBe("complete")
+    const replay = await callModernTool(rig.baseUrl, "permissions_list", { sessionId: childId }, { id: 8, requestState, inputResponses })
+    expect(replay.json.result.resultType).toBe("complete")
     await fakeChild.done
     expect(rig.audits).toContainEqual(
-      expect.objectContaining({ principal: parent.id, entityId: "perm-child", applied: true }),
+      expect.objectContaining({ principal: "operator", entityId: "perm-child", applied: true }),
     )
   })
 

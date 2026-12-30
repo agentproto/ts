@@ -26,12 +26,14 @@ import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import { resolveApprovalOrigin } from "../approvals/origin.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 let home: string
 let engine: ApprovalsEngine
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-http-"))
+  openAnswering()
 })
 
 afterEach(() => {

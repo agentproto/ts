@@ -18,6 +18,7 @@ import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 const SECRET = "sk-live-0123456789abcdef"
 const OPTIONS = [{ optionId: "opt-once", name: "Allow once", kind: "allow_once" }, { optionId: "opt-reject", name: "Reject", kind: "reject_once" }]
@@ -27,6 +28,7 @@ let engine: ApprovalsEngine
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "approvals-inbox-server-"))
   vi.stubEnv("AGENTPROTO_HOME", home)
+  openAnswering()
 })
 afterEach(() => {
   vi.unstubAllEnvs()

@@ -1,8 +1,17 @@
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { tmpdir } from "node:os"
 import { createServer, type Server } from "node:http"
 import { type AddressInfo } from "node:net"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import {
+  checkOperatorProof,
+  ensureOperatorCredentialFile,
+  keyOfSecret,
+  OPERATOR_CREDENTIAL_HEADER,
+  readOperatorCredential,
+  sha256Hex,
+} from "@agentproto/runtime/operator-credential"
 
 import {
   ActivitiesUnavailableError,
@@ -2347,4 +2356,53 @@ describe("isLocalAddress: the table shared by the four clients (VS Code)", () =>
       expect(got).toBe(row)
     })
   }
+})
+
+describe.skipIf(!canBindLoopback)("DaemonClient: answering a permission as the owner", () => {
+  const ENV = ["AGENTPROTO_HOME", "AGENTPROTO_SESSION_ID"] as const
+  const saved: Record<string, string | undefined> = {}
+  let home: string
+  let daemon: Awaited<ReturnType<typeof mockDaemon>>
+
+  beforeEach(async () => {
+    for (const k of ENV) saved[k] = process.env[k]
+    home = mkdtempSync(join(tmpdir(), "vscode-owner-"))
+    process.env["AGENTPROTO_HOME"] = home
+    delete process.env["AGENTPROTO_SESSION_ID"]
+    ensureOperatorCredentialFile()
+    daemon = await mockDaemon(() => ({ status: 200, body: { ok: true, permissions: [] } }))
+  })
+  afterEach(async () => {
+    for (const k of ENV) {
+      if (saved[k] === undefined) delete process.env[k]
+      else process.env[k] = saved[k]
+    }
+    await new Promise<void>(resolve => daemon.server.close(() => resolve()))
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  const client = (): DaemonClient => new DaemonClient({ daemonUrl: daemon.url, tokenPath: "", pollIntervalMs: 5000 }, fetch, home)
+
+  it("signs the answer for this exact request, and no other call", async () => {
+    await client().listPermissions()
+    await client().respondPermission("perm-1", { decision: "approve" })
+    const list = daemon.requests.find(r => r.method === "GET" && r.url === "/permissions")
+    const answer = daemon.requests.find(r => r.method === "POST")
+    expect(list!.headers[OPERATOR_CREDENTIAL_HEADER]).toBeUndefined()
+    const proof = String(answer!.headers[OPERATOR_CREDENTIAL_HEADER])
+    const binding = {
+      method: "POST",
+      host: "127.0.0.1",
+      port: Number(new URL(daemon.url).port),
+      target: "/permissions/perm-1",
+      bodySha256: sha256Hex(JSON.stringify({ decision: "approve" })),
+    }
+    expect(checkOperatorProof(keyOfSecret(readOperatorCredential()!), proof, binding)).toEqual({ kind: "operator" })
+  })
+
+  it("does not sign from inside a daemon session", async () => {
+    process.env["AGENTPROTO_SESSION_ID"] = "sess_1"
+    await client().respondPermission("perm-1", { decision: "approve" })
+    expect(daemon.requests.find(r => r.method === "POST")!.headers[OPERATOR_CREDENTIAL_HEADER]).toBeUndefined()
+  })
 })

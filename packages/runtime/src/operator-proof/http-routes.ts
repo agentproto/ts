@@ -11,24 +11,27 @@ export interface HttpReservedRoute {
   act: ReservedAct
   /** The route proves a human by its own channel (shared secret, signed link): counted and refused never. */
   proven?: true
+  /** Answers in the owner's place with no authority check of its own: only a proven operator or a paired device passes, never an agent session. */
+  ownerOnly?: true
 }
 
 const SESSION_DRIVE =
   "(?:prompt|chat|kill|interrupt|restart|handoff|terminal\\/input|continue-fresh|migrate|reap|archive|unarchive|retire|messages|queue\\/[^/]+\\/(?:promote|deliver))"
 
 export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
-  { method: "POST", path: /^\/approvals\/[^/]+\/decision$/, label: "POST /approvals/:id/decision", act: "approval_card_decision" },
+  { method: "POST", path: /^\/approvals\/[^/]+\/decision$/, label: "POST /approvals/:id/decision", act: "approval_card_decision", ownerOnly: true },
   // An adapter channel (Telegram, signed link) carries its own proof: the channel's shared secret or the link session.
   { method: "POST", path: /^\/approvals\/[^/]+\/decision\/[^/]+$/, label: "POST /approvals/:id/decision/:channel", act: "approval_card_decision", proven: true },
   // A rules change answered at the terminal. The gate holds the body and hands it to the route whole, and the route judges the operator's proof once it has read it (`approvals/rules-change/confirm-route.ts`).
   { method: "POST", path: /^\/approvals\/rules\/request\/[^/]+\/decision$/, label: "POST /approvals/rules/request/:id/decision", act: "approval_card_decision" },
-  { method: "POST", path: /^\/permissions\/[^/]+$/, label: "POST /permissions/:id", act: "permission_answer" },
+  { method: "POST", path: /^\/permissions\/[^/]+$/, label: "POST /permissions/:id", act: "permission_answer", ownerOnly: true },
+  { method: "POST", path: /^\/workflows\/([^/]+)\/escalation\/resolve$/, label: "POST /workflows/:id/escalation/resolve", act: "permission_answer", ownerOnly: true },
   { method: "PATCH", path: /^\/config$/, label: "PATCH /config", act: "config_write" },
   { method: "POST", path: /^\/sessions(?:\/(?:agent|chat|browser|terminal))?$/, label: "POST /sessions (launch)", act: "operator_launch" },
   { method: "POST", path: new RegExp(`^\\/sessions\\/[^/]+\\/${SESSION_DRIVE}$`), label: "POST /sessions/:id/<drive>", act: "session_drive" },
   { method: "POST", path: /^\/sessions\/[^/]+\/(?:model|effort|posture|prompt-policy)$/, label: "POST /sessions/:id/<setting>", act: "config_write" },
   { method: "DELETE", path: /^\/sessions\/[^/]+\/queue\/[^/]+$/, label: "DELETE /sessions/:id/queue/:id", act: "session_drive" },
-  { method: "POST", path: /^\/approvals\/[^/]+\/cancel$/, label: "POST /approvals/:id/cancel", act: "approval_card_decision" },
+  { method: "POST", path: /^\/approvals\/[^/]+\/cancel$/, label: "POST /approvals/:id/cancel", act: "approval_card_decision", ownerOnly: true },
   { method: "POST", path: /^\/sessions\/continue-interrupted$/, label: "POST /sessions/continue-interrupted", act: "session_drive" },
   { method: "DELETE", path: /^\/sessions\/[^/]+$/, label: "DELETE /sessions/:id", act: "session_drive" },
   { method: "POST", path: /^\/auth\/profiles$/, label: "POST /auth/profiles", act: "host_exec_and_auth" },
