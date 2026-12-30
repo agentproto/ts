@@ -23,7 +23,7 @@ import type {
 } from "../types.js"
 import { loadWhenWriterReleased } from "./thread-active-writer.js"
 import { opencodeToolNames } from "./opencode-tool-names.js"
-import { autoRefusalCause, autoRefusalMessage, logAutoRefusal } from "./auto-refusal.js"
+import { autoRefusalCause, autoRefusalMessage, logAutoRefusal, permissionReason } from "./auto-refusal.js"
 import { createToolCallAnnouncements, resolvePermissionToolName } from "./permission-tool-name.js"
 
 export { resolvePermissionToolName } from "./permission-tool-name.js"
@@ -208,10 +208,11 @@ function reachesTool(tools: readonly string[], tool: string): boolean {
  * Claude Code starts in when no mode is configured.
  *
  * One exception: `widened` holds the daemon's own `ask` lines on a whole tool,
- * written where a rule could not be spelled more narrowly. They raise requests no
- * rule speaks about, which keep their answer, unless the classifier raised them.
- * A request does not say which `ask` rule matched, so the user's own `ask` on such
- * a tool cannot be told apart.
+ * written where a rule could not be spelled more narrowly. A request such a line
+ * raises for a call no rule speaks about keeps its answer, only when it carries no
+ * reason: one with a reason, whatever it says, is refused. A request does not say
+ * which `ask` rule matched, so the user's own `ask` on such a tool cannot be told
+ * apart.
  */
 function claudeCodeAutoRefuses(
   params: unknown,
@@ -220,7 +221,7 @@ function claudeCodeAutoRefuses(
   tool: () => string | undefined,
 ): boolean {
   if (currentModeId !== undefined && CLAUDE_CODE_ANSWERED_MODES.has(currentModeId)) return false
-  if (autoRefusalCause(params) === "classifier") return true
+  if (permissionReason(params) !== undefined) return true
   const name = tool()
   return name === undefined || !reachesTool(widened, name)
 }

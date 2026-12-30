@@ -7,11 +7,18 @@
  * `Tool permission request failed: Error: <message>`, and the call does not run.
  */
 
-/** Which of the two the request shows: the classifier handing a call over, or any other permission check. */
-export type AutoRefusalCause = "classifier" | "permission-check"
+/**
+ * What the request shows: the classifier handing a call over, an ordinary check
+ * recognised by its wording, or neither (no reason, or one not known here).
+ */
+export type AutoRefusalCause = "classifier" | "permission-check" | "unrecognised"
 
-/** The reasons of a request that stands in for the auto mode classifier, as Claude Code words them. */
-const CLASSIFIER_REASON = /^Reason: (?:\d+ (?:consecutive )?actions were blocked|Auto mode )/
+/** The classifier's reasons, as Claude Code words them. */
+const CLASSIFIER_REASON = /^Reason: .*(?:actions were blocked|auto mode|action was declined earlier|earlier request got no answer)/is
+
+/** The ordinary checks recognised as such. A wording missing here only gets the stricter text. */
+const CHECK_REASON =
+  /^Reason: (?:A nested command in this command can't be checked before it runs$|.* resolves through a symlink to |Claude requested permissions to write to .*, but you haven't granted it yet\.$)/s
 
 const HEAD = "Automatic refusal by the agentproto daemon. Nobody was asked: this is not a person saying no."
 
@@ -25,20 +32,25 @@ const ADVICE: Record<AutoRefusalCause, string> = {
   classifier:
     "Cause: the auto mode classifier handed this call over (it blocked it, or could not check it), and the daemon does not approve it in the user's place. " +
     `Do not look for another way to get the same effect: ${REPORT}.`,
+  unrecognised:
+    "Cause: not one this daemon recognises, so it is treated like a call the auto mode classifier stopped. " +
+    `Do not look for another way to get the same effect: ${REPORT}.`,
   "permission-check":
     "Cause: a permission check on this call (a tool safety check or a permission rule), and the daemon does not approve it. " +
     `If this action is the one you were asked to do, use absolute paths and one command per call; otherwise ${REPORT}.`,
 }
 
 /** The explanation claude-agent-acp adds to a request for a client that declares the AIR extension. */
-function permissionReason(params: unknown): string | undefined {
+export function permissionReason(params: unknown): string | undefined {
   const meta = (params as { _meta?: { jetbrains?: { air?: { permission?: { description?: unknown } } } } })._meta
   const description = meta?.jetbrains?.air?.permission?.description
   return typeof description === "string" ? description : undefined
 }
 
 export function autoRefusalCause(params: unknown): AutoRefusalCause {
-  return CLASSIFIER_REASON.test(permissionReason(params) ?? "") ? "classifier" : "permission-check"
+  const reason = permissionReason(params) ?? ""
+  if (CLASSIFIER_REASON.test(reason)) return "classifier"
+  return CHECK_REASON.test(reason) ? "permission-check" : "unrecognised"
 }
 
 /** The text the agent reads in place of the tool's result. */
