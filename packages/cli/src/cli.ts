@@ -69,6 +69,7 @@ import { runSteward } from "./commands/steward.js"
 import { runTask } from "./commands/task.js"
 import { runPermissions } from "./commands/permissions.js"
 import { runSudo } from "./commands/sudo.js"
+import { runAccess } from "./commands/access.js"
 import { runApprovals } from "./commands/approvals.js"
 import { runAcp } from "./commands/acp.js"
 import { runOperatorCredential } from "./commands/operator-credential.js"
@@ -94,6 +95,8 @@ Usage:
   agentproto tool-modes <list|set|unset> [args]
                                            how an app tool call runs (auto/human/bypass)
   agentproto sudo       request|status [args]
+  agentproto access     <init|show|explain|bind|deny|remove|identity|withdraw|repair>
+                                           persons of this host and what they may do (at this machine)
   agentproto approvals  panel [--print]    open the approvals panel (Rules tab, for the operator)
   agentproto approvals  routing <ls|get|set|unset|explain> [args]
                                            where the daemon delivers an approval
@@ -365,6 +368,7 @@ const VERBS = new Set([
   "task",
   "permissions",
   "approvals",
+  "access",
   "sudo",
   "app",
   "agent",
@@ -535,6 +539,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return runSudo(rest)
     case "approvals":
       return runApprovals(rest)
+    case "access":
+      return runAccess(rest)
     case "acp":
       return runAcp(rest)
     case "operator-credential":

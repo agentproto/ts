@@ -35,6 +35,11 @@ export function accessRegistryPath(): string {
   return agentprotoPath("access", "registry.json")
 }
 
+/** The writer's copy of the last revision it wrote. Read by repair only, never to decide. */
+export function accessRegistryCopyPath(): string {
+  return agentprotoPath("access", "registry.copy.json")
+}
+
 const invalid = (reason: string): RegistryRead => ({ state: "invalid", reason, message: INVALID_MESSAGE })
 
 /** Why these owner and mode bits cannot be trusted, if they cannot. */
@@ -59,6 +64,20 @@ export async function readAccessRegistry(): Promise<RegistryRead> {
     if (!directory.isDirectory()) return invalid("the access directory is not a directory")
     const distrust = untrusted(directory, "the access directory")
     if (distrust) return invalid(distrust)
+    return await readRegistryFile(path)
+  } catch (err) {
+    return failed(err)
+  }
+}
+
+const failed = (err: unknown): RegistryRead =>
+  (err as NodeJS.ErrnoException).code === "ENOENT"
+    ? { state: "missing", message: MISSING_MESSAGE }
+    : invalid("the registry cannot be read")
+
+/** One registry file, read as strictly as the registry itself; its directory is not looked at. Never throws. */
+export async function readRegistryFile(path: string): Promise<RegistryRead> {
+  try {
     const link = await lstat(path)
     if (!link.isFile()) return invalid("the registry is not a regular file")
     // NOFOLLOW and NONBLOCK: a symlink or a pipe swapped in after `lstat` neither redirects nor hangs the read.
@@ -89,8 +108,6 @@ export async function readAccessRegistry(): Promise<RegistryRead> {
       await file.close()
     }
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ENOENT"
-      ? { state: "missing", message: MISSING_MESSAGE }
-      : invalid("the registry cannot be read")
+    return failed(err)
   }
 }
