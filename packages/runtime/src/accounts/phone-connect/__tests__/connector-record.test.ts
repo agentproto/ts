@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import type { SupervisedProcess } from "../../../remote-providers/process-supervisor.js"
-import { connectorRecordPath, recordConnector } from "../connector-record.js"
+import { connectorRecordPath, recordConnector, type RecordConnectorDeps } from "../connector-record.js"
 import { ManualClock } from "./support.js"
 
 type TestProc = SupervisedProcess & { exit(): void }
@@ -27,6 +27,16 @@ function workspace(): string {
   return mkdtempSync(join(tmpdir(), "pc-record-"))
 }
 
+function deps(clock: ManualClock, extra: RecordConnectorDeps = {}): RecordConnectorDeps {
+  return {
+    isAlive: () => true,
+    after: (ms, fn) => clock.after(ms, fn),
+    now: () => clock.t,
+    warn: () => {},
+    ...extra,
+  }
+}
+
 describe("the connector record and a late identity read", () => {
   it("records the connector when the first read is null and the next one is readable", async () => {
     const clock = new ManualClock()
@@ -38,14 +48,7 @@ describe("the connector record and a late identity read", () => {
       if (pid === process.pid) return "daemon-id"
       return null
     }
-    recordConnector(dir, proc, {
-      fingerprint,
-      isAlive: () => true,
-      after: (ms, fn) => clock.after(ms, fn),
-      warn: () => {},
-      retryDelayMs: 10,
-      retryWindowMs: 30,
-    })
+    recordConnector(dir, proc, deps(clock, { fingerprint, retryDelaysMs: [10], retryWindowMs: 100 }))
     expect(existsSync(connectorRecordPath(dir))).toBe(false)
     await clock.run(10)
     expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toEqual({
@@ -65,64 +68,114 @@ describe("the connector record and a late identity read", () => {
       if (pid === process.pid) return ++ownerReads === 1 ? null : "daemon-id"
       return null
     }
-    recordConnector(dir, proc, {
-      fingerprint,
-      isAlive: () => true,
-      after: (ms, fn) => clock.after(ms, fn),
-      warn: () => {},
-      retryDelayMs: 10,
-      retryWindowMs: 30,
-    })
+    recordConnector(dir, proc, deps(clock, { fingerprint, retryDelaysMs: [10], retryWindowMs: 100 }))
     expect(existsSync(connectorRecordPath(dir))).toBe(false)
     await clock.run(10)
     expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toMatchObject({ identity: "connector-id" })
     expect(ownerReads).toBe(2)
   })
 
-  it("never readable: writes nothing, warns once, and stops trying", async () => {
+  it("reads the daemon identity only once after it succeeds", async () => {
     const clock = new ManualClock()
     const dir = workspace()
     const proc = testProc(4244)
+    let connectorReads = 0
+    let ownerReads = 0
+    const fingerprint = (pid: number): string | null => {
+      if (pid === proc.pid) return ++connectorReads <= 2 ? null : "connector-id"
+      if (pid === process.pid) {
+        ownerReads++
+        return "daemon-id"
+      }
+      return null
+    }
+    recordConnector(dir, proc, deps(clock, { fingerprint, retryDelaysMs: [10, 20], retryWindowMs: 100 }))
+    expect(connectorReads).toBe(1)
+    expect(ownerReads).toBe(1)
+    await clock.run(100)
+    expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toMatchObject({ identity: "connector-id" })
+    expect(connectorReads).toBe(3)
+    expect(ownerReads).toBe(1)
+  })
+
+  it("never readable: writes nothing, warns once, and stops trying", async () => {
+    const clock = new ManualClock()
+    const dir = workspace()
+    const proc = testProc(4245)
     let reads = 0
     const warnings: string[] = []
-    recordConnector(dir, proc, {
-      fingerprint: () => {
-        reads++
-        return null
-      },
-      isAlive: () => true,
-      after: (ms, fn) => clock.after(ms, fn),
-      warn: line => warnings.push(line),
-      retryDelayMs: 10,
-      retryWindowMs: 20,
-    })
+    const fingerprint = (pid: number): string | null => {
+      if (pid === proc.pid) reads++
+      return null
+    }
+    recordConnector(
+      dir,
+      proc,
+      deps(clock, { fingerprint, warn: line => warnings.push(line), retryDelaysMs: [10, 10], retryWindowMs: 100 }),
+    )
     expect(reads).toBe(1)
     await clock.run(200)
     expect(existsSync(connectorRecordPath(dir))).toBe(false)
-    expect(reads).toBe(2)
+    expect(reads).toBe(3)
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toMatch(/identity/)
     await clock.run(200)
-    expect(reads).toBe(2)
+    expect(reads).toBe(3)
+    expect(warnings).toHaveLength(1)
+  })
+
+  it("uses at most seven reads with the default growing delays", async () => {
+    const clock = new ManualClock()
+    const dir = workspace()
+    const proc = testProc(4246)
+    let reads = 0
+    const warnings: string[] = []
+    const fingerprint = (pid: number): string | null => {
+      if (pid === proc.pid) reads++
+      if (pid === process.pid) return "daemon-id"
+      return null
+    }
+    recordConnector(dir, proc, deps(clock, { fingerprint, warn: line => warnings.push(line) }))
+    await clock.run(10_000)
+    expect(existsSync(connectorRecordPath(dir))).toBe(false)
+    expect(reads).toBe(7)
+    expect(warnings).toHaveLength(1)
+  })
+
+  it("counts a slow read against the time limit and then warns", async () => {
+    const clock = new ManualClock()
+    const dir = workspace()
+    const proc = testProc(4247)
+    let reads = 0
+    const warnings: string[] = []
+    const fingerprint = (pid: number): string | null => {
+      if (pid === proc.pid) {
+        reads++
+        clock.t += 200
+        return null
+      }
+      if (pid === process.pid) return "daemon-id"
+      return null
+    }
+    recordConnector(dir, proc, deps(clock, { fingerprint, warn: line => warnings.push(line), retryWindowMs: 150 }))
+    expect(reads).toBe(1)
+    expect(warnings).toHaveLength(1)
+    await clock.run(10_000)
+    expect(existsSync(connectorRecordPath(dir))).toBe(false)
+    expect(reads).toBe(1)
     expect(warnings).toHaveLength(1)
   })
 
   it("process finished during the wait: writes nothing", async () => {
     const clock = new ManualClock()
     const dir = workspace()
-    const proc = testProc(4245)
+    const proc = testProc(4248)
     let reads = 0
-    recordConnector(dir, proc, {
-      fingerprint: () => {
-        reads++
-        return null
-      },
-      isAlive: () => true,
-      after: (ms, fn) => clock.after(ms, fn),
-      warn: () => {},
-      retryDelayMs: 10,
-      retryWindowMs: 30,
-    })
+    const fingerprint = (pid: number): string | null => {
+      if (pid === proc.pid) reads++
+      return null
+    }
+    recordConnector(dir, proc, deps(clock, { fingerprint, retryDelaysMs: [10], retryWindowMs: 100 }))
     proc.exit()
     await clock.run(100)
     expect(existsSync(connectorRecordPath(dir))).toBe(false)
@@ -132,8 +185,8 @@ describe("the connector record and a late identity read", () => {
   it("process replaced during the wait: only the new record remains", async () => {
     const clock = new ManualClock()
     const dir = workspace()
-    const oldProc = testProc(4246)
-    const newProc = testProc(4247)
+    const oldProc = testProc(4249)
+    const newProc = testProc(4250)
     let oldReads = 0
     const fingerprint = (pid: number): string | null => {
       if (pid === oldProc.pid) return ++oldReads === 1 ? null : "old-id"
@@ -141,27 +194,20 @@ describe("the connector record and a late identity read", () => {
       if (pid === process.pid) return "daemon-id"
       return null
     }
-    const deps = {
-      fingerprint,
-      isAlive: () => true,
-      after: (ms: number, fn: () => void) => clock.after(ms, fn),
-      warn: () => {},
-      retryDelayMs: 10,
-      retryWindowMs: 500,
-    }
-    recordConnector(dir, oldProc, deps)
-    recordConnector(dir, newProc, deps)
-    expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toMatchObject({ pid: 4247, identity: "new-id" })
+    const d = deps(clock, { fingerprint, retryDelaysMs: [10], retryWindowMs: 500 })
+    recordConnector(dir, oldProc, d)
+    recordConnector(dir, newProc, d)
+    expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toMatchObject({ pid: 4250, identity: "new-id" })
     await clock.run(100)
     oldProc.exit()
-    expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toMatchObject({ pid: 4247, identity: "new-id" })
+    expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toMatchObject({ pid: 4250, identity: "new-id" })
   })
 
   it("closed during the wait: a late retry does not recreate the record", async () => {
     const clock = new ManualClock()
     const dir = workspace()
-    const oldProc = testProc(4248)
-    const newProc = testProc(4249)
+    const oldProc = testProc(4251)
+    const newProc = testProc(4252)
     let oldReads = 0
     const fingerprint = (pid: number): string | null => {
       if (pid === oldProc.pid) return ++oldReads === 1 ? null : "old-id"
@@ -169,16 +215,9 @@ describe("the connector record and a late identity read", () => {
       if (pid === process.pid) return "daemon-id"
       return null
     }
-    const deps = {
-      fingerprint,
-      isAlive: () => true,
-      after: (ms: number, fn: () => void) => clock.after(ms, fn),
-      warn: () => {},
-      retryDelayMs: 10,
-      retryWindowMs: 500,
-    }
-    recordConnector(dir, oldProc, deps)
-    recordConnector(dir, newProc, deps)
+    const d = deps(clock, { fingerprint, retryDelaysMs: [10], retryWindowMs: 500 })
+    recordConnector(dir, oldProc, d)
+    recordConnector(dir, newProc, d)
     newProc.exit()
     expect(existsSync(connectorRecordPath(dir))).toBe(false)
     await clock.run(100)

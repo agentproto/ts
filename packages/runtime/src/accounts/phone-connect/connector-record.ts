@@ -36,22 +36,17 @@ function parseRecord(raw: string): ConnectorRecord | undefined {
   }
 }
 
-function readRaw(workspace: string): string | undefined {
+function read(workspace: string): ConnectorRecord | undefined {
   try {
-    return readFileSync(connectorRecordPath(workspace), "utf8")
+    return parseRecord(readFileSync(connectorRecordPath(workspace), "utf8"))
   } catch {
     return undefined
   }
 }
 
-function read(workspace: string): ConnectorRecord | undefined {
-  const raw = readRaw(workspace)
-  return raw === undefined ? undefined : parseRecord(raw)
-}
-
 const remove = (workspace: string): void => rmSync(connectorRecordPath(workspace), { force: true })
 
-const DEFAULT_RETRY_DELAY_MS = 100
+const DEFAULT_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1_600] as const
 const DEFAULT_RETRY_WINDOW_MS = 5_000
 
 /** The latest launch per workspace. A delayed retry of an older launch must never write over it or recreate it. */
@@ -64,10 +59,12 @@ export interface RecordConnectorDeps {
   isAlive?: (pid: number) => boolean
   /** Runs `fn` once after `ms` and returns a cancel function. Defaults to an unref'd timer. */
   after?: (ms: number, fn: () => void) => () => void
+  /** Clock used for the time budget. Defaults to `Date.now`. */
+  now?: () => number
   /** Warning sink. Defaults to `console.warn`. */
   warn?: (line: string) => void
-  /** Delay between two identity reads. Defaults to 100ms. */
-  retryDelayMs?: number
+  /** Delays between identity reads. Defaults to 50, 100, 200, 400, 800 and 1600ms. */
+  retryDelaysMs?: readonly number[]
   /** Total time budget for reading both identities. Defaults to 5000ms. */
   retryWindowMs?: number
 }
@@ -90,21 +87,22 @@ export function recordConnector(workspace: string, proc: SupervisedProcess, deps
   const fingerprint = deps.fingerprint ?? fingerprintProcess
   const alive = deps.isAlive ?? isPidAlive
   const after = deps.after ?? defaultAfter
+  const now = deps.now ?? Date.now
   const warn = deps.warn ?? defaultWarn
   if (pid === null || !alive(pid)) return
 
   const path = connectorRecordPath(workspace)
-  const snapshot = readRaw(workspace)
   const token = Symbol("connector-launch")
   latestLaunch.set(workspace, token)
+  const startedAt = now()
+  const retryDelaysMs = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
+  const retryWindowMs = deps.retryWindowMs ?? DEFAULT_RETRY_WINDOW_MS
 
   let exited = false
   let stopped = false
   let cancelTimer: (() => void) | null = null
-  let attempts = 0
-  const retryDelayMs = deps.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS
-  const retryWindowMs = deps.retryWindowMs ?? DEFAULT_RETRY_WINDOW_MS
-  const maxAttempts = Math.max(1, Math.ceil(retryWindowMs / retryDelayMs))
+  let retryIndex = 0
+  let ownerIdentity: string | null = null
 
   const stop = (): void => {
     stopped = true
@@ -114,6 +112,10 @@ export function recordConnector(workspace: string, proc: SupervisedProcess, deps
     }
   }
   const stillCurrent = (): boolean => !stopped && !exited && latestLaunch.get(workspace) === token
+  const giveUp = (): void => {
+    warn("[phone-connect] the connector identity could not be read; the connector will not be recorded")
+    stop()
+  }
 
   proc.onExit(() => {
     exited = true
@@ -124,12 +126,6 @@ export function recordConnector(workspace: string, proc: SupervisedProcess, deps
   })
 
   const write = (identity: string, owner: string): void => {
-    // A newer launch may have written and even closed its record during the wait: never undo that.
-    const currentRaw = readRaw(workspace)
-    if (currentRaw !== snapshot) {
-      const current = currentRaw === undefined ? undefined : parseRecord(currentRaw)
-      if (current === undefined || current.pid !== pid) return stop()
-    }
     if (!stillCurrent()) return stop()
     mkdirSync(dirname(path), { recursive: true })
     const record: ConnectorRecord = { pid, identity, owner: { pid: process.pid, identity: owner } }
@@ -141,15 +137,14 @@ export function recordConnector(workspace: string, proc: SupervisedProcess, deps
     if (!stillCurrent()) return stop()
     // After a failed read, the launched child may have exited and its pid been reused: never write then.
     if (!alive(pid)) return stop()
-    attempts++
+    if (now() - startedAt >= retryWindowMs) return giveUp()
     const identity = fingerprint(pid)
-    const owner = identity === null ? null : fingerprint(process.pid)
-    if (identity !== null && owner !== null) return write(identity, owner)
-    if (attempts >= maxAttempts) {
-      warn("[phone-connect] the connector identity could not be read; the connector will not be recorded")
-      return stop()
-    }
-    cancelTimer = after(retryDelayMs, () => {
+    if (ownerIdentity === null) ownerIdentity = fingerprint(process.pid)
+    if (identity !== null && ownerIdentity !== null) return write(identity, ownerIdentity)
+    if (now() - startedAt >= retryWindowMs) return giveUp()
+    const delay = retryDelaysMs[retryIndex++]
+    if (delay === undefined) return giveUp()
+    cancelTimer = after(delay, () => {
       cancelTimer = null
       attempt()
     })
