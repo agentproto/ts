@@ -129,6 +129,29 @@ describe("pairing confirmation", () => {
     expect([...(await refusedActs())].sort()).toEqual(["device_pairing", "host_exec_and_auth"])
   })
 
+  it("a list that refuses local_read and unclassified keeps both confirmation doors refused; config_write leaves them unchanged", async () => {
+    const strict = await start({ refuse: ["local_read", "unclassified"] })
+    expect(JSON.parse(await (await confirmTool(strict.gw, {})).text()).result).toMatchObject({ isError: true })
+    const httpRefused = await confirmHttp(strict.gw, { origin: strict.gw.url })
+    expect(httpRefused.status).toBe(403)
+    expect(await httpRefused.text()).toContain("operator_proof_required")
+    expect(strict.registry.confirmPending).not.toHaveBeenCalled()
+
+    for (const door of ["tool", "http"] as const) {
+      await gateway?.stop()
+      gateway = undefined
+      if (home) {
+        await rm(home, { recursive: true, force: true })
+        home = undefined
+      }
+      const open = await start({ refuse: ["config_write"] })
+      const response = door === "tool" ? await confirmTool(open.gw, {}) : await confirmHttp(open.gw, { origin: open.gw.url })
+      expect(response.status, door).toBe(200)
+      await response.text()
+      expect(await open.registry.list(), door).toHaveLength(1)
+    }
+  }, 30_000)
+
   it.each([
     ["an unproved tool call", "tool", false],
     ["an unproved HTTP call", "http", false],
