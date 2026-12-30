@@ -15,6 +15,41 @@ import type { AcpMcpServer } from "@agentproto/acp"
 /** Harnesses whose spawn takes extra `mcpServers` entries. */
 export const NATIVE_MCP_TARGETS: ReadonlySet<string> = new Set(["claude-code", "codex"])
 
+export type McpTransport = AcpMcpServer["transport"]
+
+/**
+ * Filter MCP servers the target harness cannot carry, by transport.
+ * When `supportedTransports` is undefined, no restriction is declared and
+ * all servers are kept (existing behavior preserved). When `strict` is
+ * true and any server would be dropped, the result carries a refusal
+ * instead of a silent drop.
+ */
+export function filterMcpServersForTarget(opts: {
+  servers: readonly AcpMcpServer[]
+  toHarness: string
+  supportedTransports: readonly McpTransport[] | undefined
+  strict?: boolean
+  source: "mounted" | "native"
+}): { kept: AcpMcpServer[]; dropped: AcpMcpServer[]; warnings: string[]; refused?: string } {
+  const supported = opts.supportedTransports
+  if (!supported) return { kept: [...opts.servers], dropped: [], warnings: [] }
+  const allowed = new Set<McpTransport>(supported)
+  const kept: AcpMcpServer[] = []
+  const dropped: AcpMcpServer[] = []
+  for (const s of opts.servers) {
+    if (allowed.has(s.transport)) kept.push(s)
+    else dropped.push(s)
+  }
+  if (dropped.length === 0) return { kept, dropped, warnings: [] }
+  const names = dropped.map(s => `${s.name} (${s.transport})`).join(", ")
+  const msg =
+    `${opts.source} MCP server(s) NOT carried to ${opts.toHarness} because the target does not support their transport: ${names}.`
+  if (opts.strict) {
+    return { kept, dropped, warnings: [], refused: msg + " Re-run without strict MCP transport filtering to drop them with a warning." }
+  }
+  return { kept, dropped, warnings: [msg] }
+}
+
 export interface NativeMcpRead {
   servers: AcpMcpServer[]
 }
@@ -136,7 +171,11 @@ export async function carryNativeMcp(opts: {
   cwd: string | undefined
   existing: readonly AcpMcpServer[] | undefined
   read?: NativeMcpReader
-}): Promise<{ mounts: AcpMcpServer[]; warnings: string[] }> {
+  /** Target harness's declared MCP transport support; undefined = no restriction. */
+  supportedTransports?: readonly McpTransport[]
+  /** When true, refuse instead of dropping incompatible servers. */
+  strictMcp?: boolean
+}): Promise<{ mounts: AcpMcpServer[]; warnings: string[]; refused?: string }> {
   if (opts.fromHarness === opts.toHarness) return { mounts: [], warnings: [] }
   const taken = new Set((opts.existing ?? []).map(s => s.name))
   const native = (await (opts.read ?? readNativeMcpServers)(opts.fromHarness, opts.cwd)).servers.filter(
@@ -152,8 +191,18 @@ export async function carryNativeMcp(opts: {
       ],
     }
   }
-  return {
-    mounts: native,
-    warnings: [`carried ${native.length} ${opts.fromHarness} native MCP server(s) to ${opts.toHarness}: ${native.map(s => s.name).join(", ")}.`],
+  const filtered = filterMcpServersForTarget({
+    servers: native,
+    toHarness: opts.toHarness,
+    supportedTransports: opts.supportedTransports,
+    strict: opts.strictMcp,
+    source: "native",
+  })
+  if (filtered.refused) return { mounts: [], warnings: [], refused: filtered.refused }
+  if (filtered.kept.length === 0) {
+    return { mounts: [], warnings: filtered.warnings }
   }
+  const warnings = [...filtered.warnings]
+  warnings.push(`carried ${filtered.kept.length} ${opts.fromHarness} native MCP server(s) to ${opts.toHarness}: ${filtered.kept.map(s => s.name).join(", ")}.`)
+  return { mounts: filtered.kept, warnings }
 }

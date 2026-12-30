@@ -553,6 +553,7 @@ export function spawnFailureStatus(code: string): number {
     code === "app_harness_unsupported" ||
     code === "app_host_too_old" ||
     code === "native_tools_unenforceable" ||
+    code === "mcp_transport_unsupported" ||
     code === "agent_native_tools_invalid" ||
     code === "browser_unsupported" ||
     code === "worktree_requires_explicit_repo" ||

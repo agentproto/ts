@@ -81,6 +81,9 @@ export interface SessionHandoffInput {
    *  — except when the source is the caller, which is mid-turn and cannot
    *  answer: then `notes` is the summary. */
   askSource?: boolean
+  /** When true, refuse instead of dropping MCP servers the target cannot
+   *  carry (by transport). Default false: drop them and warn. */
+  strictMcp?: boolean
 }
 
 export interface SessionHandoffDeps {
@@ -256,6 +259,7 @@ export async function performSessionHandoff(
       askSource: selfHandoff ? false : (askSourceDefault ?? true),
       ...(deps.sources ? { sources: deps.sources } : {}),
       ...(deps.readNativeMcp ? { readNativeMcp: deps.readNativeMcp } : {}),
+      ...(input.strictMcp ? { strictMcp: true } : {}),
     })
   } catch (err) {
     throw asHandoffError(err)
