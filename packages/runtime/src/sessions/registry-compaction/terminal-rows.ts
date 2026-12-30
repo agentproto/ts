@@ -60,7 +60,6 @@ export interface CompactableRuntime {
   bgWake?: { settled: readonly unknown[]; timer?: unknown }
   usageRefreshTimer?: unknown
   finalizingUsage?: boolean
-  maxCostUsd?: number
   costBudget?: unknown
   permissionHold?: boolean
 }
@@ -85,7 +84,7 @@ export function isDemotableRuntime(rt: CompactableRuntime, nowMs: number, graceM
   if (rt.steerInFlight || rt.dispatchingTicket || rt.autonomousTurn) return false
   if (rt.terminalInjectTimer || rt.usageRefreshTimer) return false
   if (rt.bgWake && (rt.bgWake.timer || rt.bgWake.settled.length > 0)) return false
-  if (rt.maxCostUsd !== undefined || rt.costBudget !== undefined || rt.permissionHold) return false
+  if (rt.costBudget !== undefined || rt.permissionHold) return false
   if ((desc.promptQueue?.length ?? 0) > 0) return false
   if (rt.emitter.eventNames().length > 0) return false
   const endedMs = Date.parse(desc.endedAt ?? desc.lastSeenAt ?? desc.startedAt)

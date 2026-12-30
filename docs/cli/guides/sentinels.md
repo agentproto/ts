@@ -90,7 +90,8 @@ To add a provider for another system, see
    If the session crashed or was torn down, a push provider (`webhook`,
    `agentpush`) restarts it before delivering. Under `local-gh` every event is a
    catch-up event and never resumes anything: it is parked. A session closed on
-   purpose, archived or replaced is never resumed by either. With a successor,
+   purpose, stopped by a limit or a policy (its cost cap, a full context),
+   archived or replaced is never resumed by either. With a successor,
    the notice goes to the successor and the watch moves there, when the
    successor is alive. When the successor is not alive, the notice is parked and
    the watch is marked orphaned, and it does NOT fall back to the parent: a
@@ -207,7 +208,7 @@ With neither configured, `--provider` omitted always resolves to `local-gh`.
   event in the session's inbox at the requested urgency. Whether that
   starts a new turn immediately, queues, or just sits in the inbox as `fyi`
   is ordinary inbox-delivery behaviour, not something sentinels add on top.
-- **A deliberately closed, archived or replaced session is never resumed**
+- **A deliberately closed, limit-stopped, archived or replaced session is never resumed**
   to receive an event - the notice goes to its successor when it is alive, or,
   when there is no successor, to its live parent; a successor that is not alive
   gets it parked, not forwarded to the parent. Never silently dropped, but also

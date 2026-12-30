@@ -149,7 +149,7 @@ import {
 import { createSessionsRegistry } from "./sessions/sessions.js"
 import { canResume, withSandboxEcho, SANDBOX_GONE_DEFAULT_RESTART_POLICY, SESSION_ID_ENV, WORKSPACE_SLUG_ENV, APP_AGENT_META_KEY, SessionRetiredError, type SessionsRegistry, type SessionDescriptor, type PtyFactory } from "./sessions/contract.js"
 import { resolveTerminalQueryOptions } from "./terminal-query-responder.js"
-import { isRetired, resolveSuccessor } from "./automation/session-retirement.js"
+import { isRetired, resolveDeliverySuccessor, resolveSuccessor, sentinelSessionInfo } from "./automation/session-retirement.js"
 import { sweepWiringLifecycle, wireRetirementCleanup } from "./automation/retirement-cleanup.js"
 import {
   attachSessionCredentialStore,
@@ -1861,8 +1861,9 @@ export function makeRestartForRouting(
     }
     // A retired row with a successor never restarts: route to the successor
     // (end of the `continuedTo` chain) — alive → use as-is, dead → revive
-    // THAT one (unless it is retired itself, which throws below).
-    const successorId = resolveSuccessor(sid => deps.sessions.get(sid), id)
+    // THAT one (unless it is retired itself, which throws below). An automated
+    // path also honours a declared successor (`agent_start.succeeds`).
+    const successorId = (config.allowDeliberateEnd ? resolveSuccessor : resolveDeliverySuccessor)(sid => deps.sessions.get(sid), id)
     if (successorId) {
       const successor = deps.sessions.get(successorId)
       if (successor && (successor.status === "running" || successor.status === "starting")) {
@@ -4507,19 +4508,7 @@ export async function createGateway(
     },
     isSessionAlive,
     restartSession: restartSentinelSession,
-    sessionInfo: id => {
-      const desc = sessions.get(id)
-      if (!desc) return undefined
-      const successorId = resolveSuccessor(sid => sessions.get(sid), id)
-      return {
-        endedReason: desc.endedReason,
-        parentSessionId: desc.parentSessionId,
-        archived: desc.archived,
-        continuedTo: desc.continuedTo,
-        retiredAt: desc.retiredAt,
-        ...(successorId ? { successorId } : {}),
-      }
-    },
+    sessionInfo: id => sentinelSessionInfo(sid => sessions.get(sid), id),
   })
 
   // Delivery supervision of push feeds (AIP-60 feeds, AIP-76). Opt-in

@@ -894,6 +894,8 @@ export interface SpawnAgentInput {
    *  is stopped (best-effort, turn-granular — caps continuation, can't abort
    *  a turn mid-flight). */
   maxCostUsd?: number
+  /** Cost the cap counts from, carried by a restart (see `cost-cap.ts`). */
+  costCapBaseUsd?: number
   /** Windowed cost-budget cap (phase 4). Stored on the runtime for read-back;
    *  the spawn layer auto-attaches a governance policy that enforces it. Never
    *  kills the session — see {@link SessionRuntime.costBudget}. */
