@@ -1,11 +1,11 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { DISK_LOST_EXIT_CODE, missingVolume, waitForVolume } from "../util/disk-loss-watch.js"
+import { DISK_LOST_EXIT_CODE, fstabMounts, missingVolume, systemVolumes, waitForVolume } from "../util/disk-loss-watch.js"
 
 const MODULE = fileURLToPath(new URL("../util/disk-loss-watch.ts", import.meta.url))
 const dirs: string[] = []
@@ -126,7 +126,7 @@ describe("startDiskLossWatch", () => {
 })
 
 describe("waitForVolume", () => {
-  const nothing = { exists: () => false, mounted: () => false }
+  const nothing = { exists: () => false, mounted: () => false, expected: () => false }
 
   it("only cares about volumes that are not mounted", () => {
     expect(missingVolume("/Volumes/Disk/work", nothing)).toBe("/Volumes/Disk")
@@ -140,15 +140,34 @@ describe("waitForVolume", () => {
     expect(missingVolume("/mnt/disk/work", probe)).toBe("/mnt/disk")
   })
 
-  it("does not wait for a plain directory under a mount root", () => {
+  it("does not take a leftover directory for the volume that belongs there", () => {
+    const leftover = { exists: () => true, mounted: () => false, expected: () => true }
+    expect(missingVolume("/mnt/disk", leftover)).toBe("/mnt/disk")
+    expect(missingVolume("/mnt/disk/work", leftover)).toBe("/mnt/disk")
+  })
+
+  it("does not wait for a plain directory nobody declared as a mount", () => {
     expect(missingVolume("/mnt/disk/work", { ...nothing, exists: () => true })).toBeUndefined()
+  })
+
+  it("reads the mount points out of an fstab", () => {
+    const text = "# comment\n\nUUID=1 / ext4 defaults 0 1\n/dev/sdb1\t/mnt/my\\040disk ext4 nofail 0 2\nUUID=2 none swap sw 0 0\n"
+    expect(fstabMounts(text)).toEqual(["/", "/mnt/my disk"])
+  })
+
+  it.skipIf(process.platform === "win32")("asks the real file system", () => {
+    const dir = tempDir()
+    symlinkSync(join(dir, "nowhere"), join(dir, "dangling"))
+    expect(systemVolumes.mounted(dir)).toBe(false)
+    expect(systemVolumes.mounted(join(dir, "dangling"))).toBe(false)
+    expect(systemVolumes.mounted("/dev")).toBe(true)
   })
 
   it("waits longer each time, up to a minute, then lets the boot go on", async () => {
     const waits: number[] = []
     const lines: string[] = []
     await waitForVolume("/Volumes/Disk/work", {
-      probe: { exists: () => false, mounted: () => waits.length >= 7 },
+      probe: { ...nothing, mounted: () => waits.length >= 7 },
       sleep: async ms => void waits.push(ms),
       log: line => void lines.push(line),
     })

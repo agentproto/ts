@@ -13,7 +13,7 @@
  * whose server hangs without an error is out of scope: the read just waits.
  */
 
-import { existsSync, lstatSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs"
 import { dirname } from "node:path"
 import { Worker } from "node:worker_threads"
 
@@ -100,21 +100,44 @@ export function startDiskLossWatch(opts: DiskLossWatchOptions): void {
   }
 }
 
-/** What the volume check asks of the file system. */
+/** What the volume check asks of the system. */
 export interface VolumeProbe {
   exists: (path: string) => boolean
   /** Is a volume mounted at this mount point? */
   mounted: (mount: string) => boolean
+  /** Is a volume supposed to be there, so that a plain directory is a leftover? */
+  expected: (mount: string) => boolean
 }
 
-const realProbe: VolumeProbe = {
+/** The mount points an fstab declares. */
+export function fstabMounts(text: string): string[] {
+  return text
+    .split("\n")
+    .map(line => line.trim())
+    .filter(line => line !== "" && !line.startsWith("#"))
+    .map(line => (line.split(/\s+/)[1] ?? "").replace(/\\040/g, " "))
+    .filter(mount => mount.startsWith("/"))
+}
+
+export const systemVolumes: VolumeProbe = {
   exists: existsSync,
   mounted: mount => {
     try {
       // The mount point may well exist while nothing is mounted there, so its
       // presence proves nothing. A mounted volume is another device than its
       // parent directory. macOS lists the boot volume as a symlink to "/".
-      return lstatSync(mount).isSymbolicLink() || statSync(mount).dev !== statSync(dirname(mount)).dev
+      const { dev } = statSync(mount)
+      return lstatSync(mount).isSymbolicLink() || dev !== statSync(dirname(mount)).dev
+    } catch {
+      return false
+    }
+  },
+  expected: mount => {
+    // macOS keeps /Volumes for volumes. Elsewhere a plain directory under /mnt
+    // is a fair workspace, unless fstab says a volume belongs there.
+    if (mount.startsWith("/Volumes/")) return true
+    try {
+      return fstabMounts(readFileSync("/etc/fstab", "utf8")).includes(mount)
     } catch {
       return false
     }
@@ -122,14 +145,15 @@ const realProbe: VolumeProbe = {
 }
 
 /**
- * The mount point `path` is waiting for: `path` is not there, and neither is the
- * volume that should hold it. A path that exists is never waited for, since a
- * plain directory under `/mnt` is a legitimate workspace.
+ * The mount point `path` is waiting for, when nothing is mounted there. A path
+ * that exists all the same is a leftover on the parent disk if a volume is
+ * expected at the mount point (starting there would write to the wrong disk),
+ * and a normal directory otherwise.
  */
-export function missingVolume(path: string, probe: VolumeProbe = realProbe): string | undefined {
+export function missingVolume(path: string, probe: VolumeProbe = systemVolumes): string | undefined {
   const mount = /^(?:\/Volumes\/[^/]+|\/mnt\/[^/]+|(?:\/run)?\/media\/[^/]+\/[^/]+)(?=\/|$)/.exec(path)?.[0]
-  if (mount === undefined || probe.exists(path) || probe.mounted(mount)) return undefined
-  return mount
+  if (mount === undefined || probe.mounted(mount)) return undefined
+  return probe.expected(mount) || !probe.exists(path) ? mount : undefined
 }
 
 const FIRST_WAIT_MS = 2_000

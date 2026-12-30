@@ -52,7 +52,7 @@ import {
 } from "../util/credentials.js"
 import { refreshTunnelToken } from "../util/tunnel-token-refresh.js"
 import { loadNodePtyFactory, type PtyFactory } from "../util/pty-factory.js"
-import { DISK_LOST_EXIT_CODE, startDiskLossWatch, waitForVolume } from "../util/disk-loss-watch.js"
+import { DISK_LOST_EXIT_CODE, missingVolume, startDiskLossWatch, waitForVolume } from "../util/disk-loss-watch.js"
 import {
   makeWorktreeProvisioner,
   makeWorktreeStatusLister,
@@ -356,8 +356,19 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // `<workspace>/.agentproto/*`; launchd's default cwd is `/`).
   const configuredWorkspace = values.workspace ?? cfgDaemon.workspace
   const workspace = resolvePath(configuredWorkspace ?? process.cwd())
-  // Someone at a terminal gets the error below at once; a supervised daemon waits.
-  if (!process.stdin.isTTY) await waitForVolume(workspace)
+  // Someone at a terminal is told at once; a supervised daemon waits.
+  if (process.stdin.isTTY) {
+    const volume = missingVolume(workspace)
+    if (volume !== undefined) {
+      process.stderr.write(
+        `agentproto serve: --workspace "${workspace}" is on ${volume}, which is not mounted.\n` +
+          `  Mount it, then start again.\n`,
+      )
+      return 2
+    }
+  } else {
+    await waitForVolume(workspace)
+  }
   try {
     const stat = await fs.stat(workspace)
     if (!stat.isDirectory()) {
