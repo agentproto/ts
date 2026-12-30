@@ -269,6 +269,33 @@ describe("an app opened from a Telegram link", () => {
     expect(r.pending).toBe(true)
   }, 30_000)
 
+  it("lets the owner answer through a bot listed in approvals.linkAnswerBots, and no other", async () => {
+    await gw.stop()
+    await boot({ approvals: { humanTelegramIds: [OWNER_ID], linkAnswerBots: ["second-bot"] } })
+    await install()
+    const listed = await viaLink(sessionId => ({ sessionId, telegramUserId: OWNER_ID, authBot: "second-bot" }))
+    expect(listed.pending, listed.out).toBe(false)
+    const other = await viaLink(sessionId => ({ sessionId, telegramUserId: OWNER_ID, authBot: "other-bot" }))
+    expect(other.pending).toBe(true)
+  }, 30_000)
+
+  it("tells the owner why when the link's bot may not answer, and logs it without the bot or the account", async () => {
+    await install()
+    const warn = vi.spyOn(console, "warn")
+    const r = await viaLink(sessionId => ({ sessionId, telegramUserId: OWNER_ID, authBot: "other-bot" }))
+    const logged = warn.mock.calls.map(c => c.join(" ")).filter(l => l.includes("approvals.linkAnswerBots"))
+    warn.mockRestore()
+    expect(r.out).toContain("approvals.linkAnswerBots")
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).not.toMatch(/other-bot|\b42\b/)
+  }, 30_000)
+
+  it("says nothing about bots to another account", async () => {
+    await install()
+    const r = await viaLink(sessionId => ({ sessionId, telegramUserId: "7", authBot: "other-bot" }))
+    expect(r.out).not.toContain("linkAnswerBots")
+  }, 30_000)
+
   it("refuses the owner's link for another session", async () => {
     await install()
     const other = await park()

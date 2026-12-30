@@ -35,3 +35,5 @@ list the pending requests, take the card ticket and say yes, and an invented
 - An explicit `anonymousOperator` value is respected as before.
 - The VS Code extension now proves itself when it answers a permission request;
   update it with the daemon.
+
+An app opened by a Telegram link answers through the approval bot only; list any other bot you open apps with in `approvals.linkAnswerBots`.

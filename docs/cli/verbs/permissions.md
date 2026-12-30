@@ -52,7 +52,8 @@ mutating `approve`/`deny`/`answer` routes; `ls` is read-only. Override with
 
 The daemon takes an answer from its owner: a Telegram tap, a paired device,
 an app opened from a Telegram link by an account of `approvals.humanTelegramIds`
-(for that link's session only), or this CLI on the daemon's own machine (it
+(for that link's session only, verified by the approval bot or one of
+`approvals.linkAnswerBots`), or this CLI on the daemon's own machine (it
 proves itself with the operator credential). A CLI pointed at a daemon on
 another machine, a CLI run inside an agent session and any other local program
 are refused with `operator_proof_required`, on every way to answer: the tools,

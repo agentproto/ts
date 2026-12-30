@@ -95,11 +95,17 @@ export function wouldRefuseNow(act: ReservedAct, proof: CallerProof | undefined)
   return refused.has(act) && proof.kind !== "session" && proof.kind !== "scope" && proof.kind !== "app" && callVerdict(proof).refuse
 }
 
-const linkOwner = new AsyncLocalStorage<true>()
+// `true`: the call is the owner's answer. A string: why a link of the owner's account is not, added to the refusal.
+const linkOwner = new AsyncLocalStorage<true | string>()
 
 /** Run `fn` as the owner answering through an app link: only a permission request, and only what `fn` dispatches (`apps/link-owner-answer.ts`). */
 export function runAsLinkOwner<T>(fn: () => T): T {
   return linkOwner.run(true, fn)
+}
+
+/** Run `fn` as is: a refused permission answer also says, and logs, `note`. */
+export function runWithRefusalNote<T>(note: string, fn: () => T): T {
+  return linkOwner.run(note, fn)
 }
 
 /**
@@ -108,9 +114,13 @@ export function runAsLinkOwner<T>(fn: () => T): T {
  */
 export async function refusalFor(act: ReservedAct, proof: CallerProof | undefined): Promise<OperatorProofRequired | undefined> {
   if (!proof) return undefined
-  if (act === "permission_answer" && linkOwner.getStore() === true) return undefined
+  const link = act === "permission_answer" ? linkOwner.getStore() : undefined
+  if (link === true) return undefined
   if (!(await refusedActs()).has(act)) return undefined
-  return refuseIf(act, proof)
+  const refusal = refuseIf(act, proof)
+  if (!refusal || link === undefined) return refusal
+  console.warn(`[app-link] permission answer refused. ${link}`)
+  return { ...refusal, message: `${refusal.message} ${link}` }
 }
 
 /** Same, when the set of refused acts is already known. `ownerOnly`: see the module header. */

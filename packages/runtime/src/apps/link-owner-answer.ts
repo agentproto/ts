@@ -3,26 +3,30 @@
  * owner? The one place that decides it, so an access registry can replace it.
  *
  * Yes only when the daemon verified the Telegram account itself and that
- * account is one of `approvals.humanTelegramIds`: through the owner's own
- * approval bot (`authBot`, stamped at the link exchange, since whoever mints a
- * link chooses the bot that verifies it), or through the owner opening
- * (`ownerKeyBound`). Which request may be answered is not decided here: the
+ * account is one of `approvals.humanTelegramIds`: through the approval bot or a
+ * bot of `approvals.linkAnswerBots` (`authBot`, stamped at the link exchange,
+ * since whoever mints a link chooses the bot that verifies it), or through the
+ * owner opening (`ownerKeyBound`). Which request may be answered is not decided here: the
  * link's ownership check limits it to the link's own session.
  */
-import { runAsLinkOwner } from "../operator-proof/decision.js"
+import { runAsLinkOwner, runWithRefusalNote } from "../operator-proof/decision.js"
 
 export interface LinkOwnerFacts {
   /** `approvals.humanTelegramIds`. */
   telegramIds: readonly string[]
-  /** The alias of the bot that verifies a link answer (`approvals.permissionTelegramAlias`). */
-  botAlias: string
+  /** The bots that may verify a link answer: the approval bot, then `approvals.linkAnswerBots`. */
+  botAliases: readonly string[]
 }
 
-export function linkOwnerMayAnswer(claims: Readonly<Record<string, string>>, owner: LinkOwnerFacts | undefined): boolean {
+/** `"wrong_bot"`: the account is the owner's, the bot that verified it is not one allowed to answer. */
+export function linkOwnerVerdict(claims: Readonly<Record<string, string>>, owner: LinkOwnerFacts | undefined): "owner" | "wrong_bot" | "no" {
   const who = claims.telegramUserId
-  if (owner === undefined || who === undefined || !owner.telegramIds.includes(who)) return false
-  return claims.ownerKeyBound === "1" || claims.authBot === owner.botAlias
+  if (owner === undefined || who === undefined || !owner.telegramIds.includes(who)) return "no"
+  return claims.ownerKeyBound === "1" || (claims.authBot !== undefined && owner.botAliases.includes(claims.authBot)) ? "owner" : "wrong_bot"
 }
+
+// Said to the owner and to the log: the setting's name, never the bot or the account.
+const WRONG_BOT = "This link was opened through a bot that is not allowed to answer; the owner can allow it in approvals.linkAnswerBots."
 
 /**
  * Run a scoped link's tool call, as the owner's own answer when it is a
@@ -35,6 +39,7 @@ export function dispatchForLink<T>(
   owner: LinkOwnerFacts | undefined,
   run: () => Promise<T>,
 ): Promise<T> {
-  const asOwner = tool === "permissions_respond" && claims !== undefined && linkOwnerMayAnswer(claims, owner)
-  return asOwner ? runAsLinkOwner(run) : run()
+  const verdict = tool === "permissions_respond" && claims !== undefined ? linkOwnerVerdict(claims, owner) : "no"
+  if (verdict === "owner") return runAsLinkOwner(run)
+  return verdict === "wrong_bot" ? runWithRefusalNote(WRONG_BOT, run) : run()
 }

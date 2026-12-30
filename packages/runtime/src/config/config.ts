@@ -701,6 +701,12 @@ export interface ApprovalsConfig {
    */
   humanTelegramIds?: string[]
   /**
+   * Bot aliases, besides `permissionTelegramAlias`, through which an account of
+   * `humanTelegramIds` answers a permission from an app link. Read at boot;
+   * lockout key (`writable: false`).
+   */
+  linkAnswerBots?: string[]
+  /**
    * Base URL of the authenticated human approval page (an external console).
    * The MCP `url` elicitation for a pending approval opens
    * `<uiBaseUrl>?approval=<id>`; it never carries a credential. Absent = no
