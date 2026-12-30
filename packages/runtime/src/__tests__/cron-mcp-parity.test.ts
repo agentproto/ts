@@ -26,6 +26,7 @@ import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createEventRing } from "../event-ring.js"
 import { agentStartInputShape } from "../spawn/agent-start-schema.js"
 import { runWithDetachMode } from "../tool-jobs/detach-context.js"
+import { runWithProof } from "../operator-proof/context.js"
 
 type DispatchTool = (name: string, inputs: Record<string, unknown>) => Promise<unknown>
 
@@ -803,6 +804,24 @@ describe("cron_get", () => {
     const got = await call(client, "cron_get", { jobId: "cron_does_not_exist" })
     expect(got.isError).toBe(true)
     expect(got.text).toContain("cron job not found: cron_does_not_exist")
+  })
+})
+
+describe("cron_update proof on action edit", () => {
+  it("keeps a proven operator's proof through cron_update under a proven operator request", async () => {
+    const { scheduler } = makeScheduler()
+    const job = await scheduler.create({
+      schedule: "0 0 1 1 *",
+      action: { kind: "tool", tool: "worktree_gc" },
+      createdBy: { kind: "operator", proven: true },
+    })
+    const client = await buildClient(scheduler)
+    const updated = await runWithProof({ current: () => ({ kind: "operator" as const }) }, () =>
+      call(client, "cron_update", { jobId: job.id, action: { kind: "tool", tool: "worktree_gc" } }),
+    )
+    expect(updated.isError).toBe(false)
+    expect(JSON.parse(updated.text).createdBy).toEqual({ kind: "operator", proven: true })
+    expect(scheduler.get(job.id)?.createdBy).toEqual({ kind: "operator", proven: true })
   })
 })
 

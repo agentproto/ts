@@ -33,6 +33,31 @@ export function operatorCronCreator(): Extract<CronCreator, { kind: "operator" }
   return requestTurnOrigin()?.kind === "human" ? { kind: "operator", proven: true } : { kind: "operator" }
 }
 
+/** The editor of a job update from the request being served: proven human, verified/claimed session, else an unproven operator. */
+export function cronEditorFromRequest(): CronCreator {
+  const origin = requestTurnOrigin()
+  if (origin?.kind === "human") return { kind: "operator", proven: true }
+  if (origin?.kind === "session") {
+    return { kind: "session", sessionId: origin.sessionId, proof: origin.verified === false ? "claimed" : "proven" }
+  }
+  return { kind: "operator" }
+}
+
+/** Proof kept after an action edit: a proven operator keeps it, the same verified session stays, anyone else loses it (never goes up). */
+export function creatorAfterEdit(creator: CronCreator | undefined, editor: CronCreator | undefined): CronCreator | undefined {
+  if (editor?.kind === "operator" && editor.proven === true) return creator
+  if (
+    editor?.kind === "session" &&
+    editor.proof === "proven" &&
+    creator?.kind === "session" &&
+    creator.proof === "proven" &&
+    creator.sessionId === editor.sessionId
+  ) return creator
+  if (creator?.kind === "operator") return creator.proven === undefined ? creator : { kind: "operator" }
+  if (creator?.kind === "session") return creator.proof === "claimed" ? creator : { ...creator, proof: "claimed" }
+  return creator
+}
+
 export function cronCreatorOf(input: {
   callerSessionId: string | undefined
   callerScopeOwnerId: string | undefined
