@@ -140,6 +140,12 @@ export interface TunnelDescriptor {
    * never default-autostarted (a relaunch gets a fresh random URL).
    */
   autostart?: boolean
+  /**
+   * `cloudflare-token` only: set when the owner stopped the tunnel through
+   * `stop`, so a later boot keeps it stopped until it is explicitly started
+   * again. Other providers never carry it.
+   */
+  stoppedByOwner?: boolean
   // ── named-provider fields (unset for quick) ──────────────────────
   /** Stable public hostname routed to this tunnel. */
   hostname?: string
@@ -826,9 +832,13 @@ export class TunnelRegistry {
         onHealth: health => {
           // Ignore late probes landing after a stop.
           if (!isActive() || (desc.status !== "active" && desc.status !== "starting")) return
-          desc.health = health.reason
+            desc.health = health.reason
             ? { ...health, reason: redact(health.reason) }
             : health
+          if (health.state === "error") {
+            desc.status = "error"
+            if (desc.health.reason) desc.lastError = desc.health.reason
+          }
           if (unanswered && desc.status === "starting") settleUnanswered(entry)
           this.schedulePersist()
         },
@@ -881,6 +891,7 @@ export class TunnelRegistry {
     }
     desc.url = guardToken ? appendToken(result.publicUrl, guardToken) : result.publicUrl
     delete desc.stoppedAt
+    delete desc.stoppedByOwner
     desc.status = (unanswered = result.unanswered === true) ? "starting" : "active"
     if (unanswered) settleUnanswered(entry)
     this.schedulePersist()
@@ -1059,6 +1070,9 @@ export class TunnelRegistry {
    */
   private shouldRestoreOnBoot(desc: TunnelDescriptor): boolean {
     if (desc.key !== undefined) return false
+    // cloudflare-token: an owner stop is remembered across daemon restarts;
+    // only an explicit start brings it back.
+    if (this.isTokenProvider(desc.provider) && desc.stoppedByOwner === true) return false
     if (desc.autostart === false) return false
     if (desc.autostart === true) return true
     return defaultAutostartForProvider(desc.provider)
@@ -1236,6 +1250,13 @@ export class TunnelRegistry {
     if (this.ownsAttempt(entry, generation)) {
       entry.guard = undefined
       this.markStopped(entry.desc)
+      if (this.isTokenProvider(entry.desc.provider)) {
+        // Owner stop: remembered across boots and saved at once so a daemon
+        // shutdown right after this cannot lose it.
+        entry.desc.stoppedByOwner = true
+        this.schedulePersist()
+        this.persistNow()
+      }
     }
     return true
   }
@@ -1277,6 +1298,11 @@ export class TunnelRegistry {
       }
       this.tunnels.delete(entry.desc.id)
       this.schedulePersist()
+      if (this.isTokenProvider(entry.desc.provider)) {
+        // Save the removal at once: a delete right before a shutdown must not
+        // come back as an autostart entry on the next boot.
+        this.persistNow()
+      }
       return true
     } finally {
       entry.deleting = false

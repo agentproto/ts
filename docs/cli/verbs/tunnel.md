@@ -210,6 +210,12 @@ the connector token of that one tunnel.
    refuses for this provider. `tunnel_delete` stops the local connector,
    forgets the descriptor, and does not delete the remote tunnel or the token
    file.
+6. Restart behaviour: at daemon startup, the daemon relaunches the tunnels
+   recorded in its own directory; anyone who can write that directory can
+   therefore change them. For `cloudflare-token` only, a tunnel stopped with
+   `tunnel_stop` stays stopped across daemon restarts until it is started again
+   with `tunnel_start` (other providers keep their existing boot behaviour),
+   and its stop and delete are saved immediately.
 
 **Provisioner contract (v1).** Every call carries
 `Authorization: Bearer <OIDC access token>`.
