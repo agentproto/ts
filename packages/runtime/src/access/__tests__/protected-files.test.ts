@@ -2,7 +2,7 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symli
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { ProtectedPathError, protectedPathSpellings, refuseProtectedPath } from "../protected-files.js"
+import { ProtectedPathError, protectedPathSpellings, refuseProtectedPath, refuseSecretRead } from "../protected-files.js"
 
 let previousHome: string | undefined
 let root: string
@@ -161,5 +161,38 @@ describe("the protected files", () => {
   it("refuses a link that loops", () => {
     link("loop", join(root, "work", "loop"))
     expect(refused(join(root, "work", "loop", "x"))).toBe(true)
+  })
+})
+
+const unreadable = (path: string, subtree = false): boolean => {
+  try {
+    refuseSecretRead(path, { subtree })
+    return false
+  } catch (err) {
+    if (err instanceof ProtectedPathError) return true
+    throw err
+  }
+}
+
+describe("the secrets", () => {
+  it.each(["config.json", "operator-credential", "keys/app_link_hmac", "daemons/x.json", "adapter-config/sess_x/mcp.json", "pairings.json", "tunnel-creds/x.json"])(
+    "%s is neither read nor written",
+    path => {
+      mkdirSync(join(home, "tunnel-creds"), { recursive: true })
+      expect(unreadable(join(home, path))).toBe(true)
+      expect(refused(join(home, path))).toBe(true)
+    },
+  )
+
+  it.each(["access/registry.json", "apps.json", "workspaces.json", "owner-opening/a", "cron-jobs.json"])("%s is read but not written", path => {
+    expect(unreadable(join(home, path))).toBe(false)
+    expect(refused(join(home, path))).toBe(true)
+  })
+
+  it("are found through a link, and in a folder that is read whole", () => {
+    expect(unreadable(link("shortcut", join(home, "config.json")))).toBe(true)
+    expect(unreadable(root)).toBe(false)
+    expect(unreadable(root, true)).toBe(true)
+    expect(unreadable(join(root, "work"), true)).toBe(false)
   })
 })

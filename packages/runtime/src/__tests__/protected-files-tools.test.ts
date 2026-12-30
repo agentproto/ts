@@ -14,14 +14,23 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMcpServer } from "../access/guarded-mcp-server.js"
+import { secretRefusal } from "../access/protected-files.js"
 import { agentprotoHome, agentprotoPath } from "../agentproto-home.js"
 import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
 import { purgeAppData, relocateAppData, rollbackAppData } from "../apps/data-relocate.js"
 import { registerAppDataTools } from "../apps/data.js"
+import { registerAppExternalTools } from "../apps/external.js"
+import { earlyInstallRefusal } from "../apps/isolated/reach.js"
 import { createAppRegistry } from "../apps/registry.js"
+import { stageAgentApp } from "../apps/remote-install.js"
 import { resolveInstallDataDir } from "../apps/tools.js"
+import { BatchService } from "../batch/service.js"
 import { registerFsTools } from "../fs-tools.js"
+import { sendOutbound } from "../messaging/outbound-adapters.js"
 import { HOST_CALLER } from "../permissions/caller-scope.js"
+import { stageCollectEvidence } from "../review/decision-workflow-tools.js"
+import { addSessionArtifact, setDefaultArtifactAllowedDirs } from "../sessions/artifacts.js"
+import { importSkill } from "../skill-imports.js"
 import { bootToolSurface } from "../tools/tool-surface.js"
 
 /** Refused by the tool. The note says where the refusal is shown. */
@@ -41,20 +50,41 @@ const GUARDED: Record<string, string> = {
   "delete_driver:path": "here",
 }
 
+/** Opens or copies what is at the path, and refuses a secret. The note says where that is shown. */
+const READ_GUARDED: Record<string, string> = {
+  "file_read:path": "here",
+  "file_info:path": "here",
+  "app_data_read:path": "here",
+  "app_external_read:path": "here",
+  "app_external_read:root": "here",
+  "session_artifact_add:sourcePath": "here",
+  "skill_import:path": "here",
+  "transmit_message:attachments[].path": "here (sendOutbound)",
+  "batch_submit:requestsFile": "here",
+  "decision_collect_evidence:policyPath": "here (stageCollectEvidence)",
+  "app_install:file": "here (stageAgentApp)",
+  "app_install:dir": "here (earlyInstallRefusal)",
+  "app_apply:dir": "here (earlyInstallRefusal)",
+  "app_provision:dir": "here (earlyInstallRefusal)",
+  "app_install_plan:dir": "here (secretRefusal)",
+  "load_driver:path": "here",
+  "list_driver:dir": "here",
+  "resolve_driver:baseDir": "here",
+  "resolve_driver:block.file": "here",
+  "app_install:licenseFile": "not shown: one call before the file is read, behind a catalog entry",
+  "branch_gc_restore:logPath": "not shown: one call before the host's restore runs",
+  "decision_run_review:manifestPath": "not shown: one call before the manifest is read",
+  "decision_select_review:manifestPath": "not shown: one call before the manifest is read",
+  "review_run:manifestPath": "not shown: one call before the manifest and each rubric is read",
+}
+
 const EXEMPT: ReadonlyArray<readonly [reason: string, args: string]> = [
+  ["answers with names and sizes only, never with what a file holds", "app_data_list:dir app_external_list:path app_external_list:root directory_list:path"],
   [
-    "only reads there",
-    "app_data_list:dir app_data_read:path app_external_list:path app_external_list:root app_external_read:path app_external_read:root " +
-      "app_install:file app_install:licenseFile app_install:subdir app_install_plan:dir app_tunnel:dir batch_submit:requestsFile " +
-      "branch_gc_restore:logPath conversation_locate:target decision_collect_evidence:policyPath decision_run_review:manifestPath " +
-      "decision_select_review:manifestPath directory_list:path file_info:path file_read:path list_driver:dir load_driver:path " +
-      "resolve_driver:baseDir resolve_driver:block.file review_export:cwd review_run:manifestPath session_artifact_add:sourcePath skill_get:path skill_import:path " +
-      "transmit_message:attachments[].path",
+    "compared as text with recorded paths, or a name inside a folder already judged: nothing is opened at it",
+    "app_install:subdir app_tunnel:dir conversation_locate:target skill_get:path",
   ],
-  [
-    "the folder an app's code is read from; its data dir is the guarded argument",
-    "app_apply:dir app_install:dir app_provision:dir",
-  ],
+  ["a directory git is run in", "review_export:cwd"],
   [
     "where a program runs or which repository is meant: what a program with a terminal writes is the documented limit",
     "agent_export:cwd agent_start:agentPath agent_start:cwd agentproto_reviews:cwd app_run:cwd command_execute:cwd command_log_tail:cwd " +
@@ -127,10 +157,12 @@ describe("the daemon's tools that take a path", () => {
     ])
     await surface.close()
     const exempt = EXEMPT.flatMap(([, args]) => args.split(" "))
-    const listed = new Set([...Object.keys(GUARDED), ...exempt])
+    const guarded = { ...GUARDED, ...READ_GUARDED }
+    const listed = new Set([...Object.keys(guarded), ...exempt])
     expect([...found].filter(a => !listed.has(a)).sort(), "path arguments that are neither guarded nor exempt").toEqual([])
     expect([...listed].filter(a => !found.has(a)).sort(), "listed arguments that no tool takes any more").toEqual([])
-    expect(exempt.filter(a => a in GUARDED)).toEqual([])
+    expect(exempt.filter(a => a in guarded)).toEqual([])
+    expect(Object.keys(GUARDED).filter(a => a in READ_GUARDED)).toEqual([])
   }, 60_000)
 })
 
@@ -294,5 +326,106 @@ describe("each guarded tool refuses", () => {
     expect(existsSync(agentprotoPath("access", "echo-x"))).toBe(false)
     await refuses(client, "update_driver", { path: agentprotoPath("config.json"), patch: {} })
     for (const path of [registry, agentprotoPath("config.json"), agentprotoHome()]) await refuses(client, "delete_driver", { path })
+  })
+})
+
+const NOT_READ = /no tool reads or copies it/
+const SECRET = "sk-not-to-be-answered"
+
+describe("each tool that opens a path refuses a secret", () => {
+  let previousHome: string | undefined
+  let root: string
+  let secret: string
+
+  beforeEach(() => {
+    previousHome = process.env.AGENTPROTO_HOME
+    root = mkdtempSync(join(tmpdir(), "protected-reads-"))
+    process.env.AGENTPROTO_HOME = join(root, "home")
+    mkdirSync(agentprotoPath("keys"), { recursive: true })
+    secret = agentprotoPath("config.json")
+    writeFileSync(secret, JSON.stringify({ key: SECRET }))
+    mkdirSync(join(root, "work"))
+  })
+
+  afterEach(() => {
+    if (previousHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = previousHome
+    setDefaultArtifactAllowedDirs(undefined)
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  async function refuses(client: Client, name: string, args: Record<string, unknown>): Promise<void> {
+    const result = await client.callTool({ name, arguments: args })
+    const said = JSON.stringify(result.content)
+    expect(result.isError, `${name} ${JSON.stringify(args)}`).toBe(true)
+    expect(said).toMatch(NOT_READ)
+    expect(said).not.toContain(SECRET)
+  }
+
+  it("file_read and file_info, also through a link inside the workspace", async () => {
+    const server = new McpServer({ name: "fs", version: "0.0.0" })
+    registerFsTools(server, { workspace: join(root, "work"), callerScope: HOST_CALLER })
+    symlinkSync(secret, join(root, "work", "innocent.txt"))
+    symlinkSync(agentprotoHome(), join(root, "work", "folder"))
+    const client = await connect(server)
+    for (const path of ["innocent.txt", "folder/config.json"]) {
+      await refuses(client, "file_read", { path })
+      await refuses(client, "file_info", { path })
+    }
+    writeFileSync(join(root, "work", "notes.txt"), "x")
+    expect((await client.callTool({ name: "file_read", arguments: { path: "notes.txt" } })).isError).toBeFalsy()
+  })
+
+  it("app_data_read and app_external_read", async () => {
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@x/a", dir: join(root, "work"), dataDir: agentprotoHome(), externalReadRoots: [agentprotoHome()], agents: [], workflows: [], unvalidatedAgentTools: [] })
+    const server = new McpServer({ name: "data", version: "0.0.0" })
+    registerAppDataTools(server, { appRegistry, callerScope: HOST_CALLER } as never)
+    registerAppExternalTools(server, { appRegistry, callerScope: HOST_CALLER })
+    const client = await connect(server)
+    await refuses(client, "app_data_read", { appId: "@x/a", path: "config.json" })
+    await refuses(client, "app_external_read", { appId: "@x/a", root: agentprotoHome(), path: "config.json" })
+  })
+
+  it("session_artifact_add and skill_import, of the file or of a folder that holds it", async () => {
+    setDefaultArtifactAllowedDirs([root])
+    for (const sourcePath of [secret, agentprotoHome(), root]) {
+      expect(() => addSessionArtifact("sess_x", { sourcePath }, join(root, "artifacts"))).toThrow(NOT_READ)
+    }
+    writeFileSync(join(root, "SKILL.md"), "---\nname: x\ndescription: x\n---\n")
+    const paths = { root: join(root, "skills"), registryPath: join(root, "skills.json") }
+    await expect(importSkill({ sourcePath: root }, paths)).rejects.toThrow(NOT_READ)
+    expect(existsSync(join(root, "skills", "x"))).toBe(false)
+  })
+
+  it("attachments, a batch's requests, a policy and a packaged app", async () => {
+    const sent = await sendOutbound(
+      "agentpush",
+      { alias: "a", source: "s", contactRef: "c", text: "t", attachments: [{ path: secret, type: "document" }] },
+      { mcpProxy: {} as never },
+    )
+    expect(sent).toMatchObject({ ok: false, error: expect.stringMatching(NOT_READ) })
+    const batches = new BatchService({ stateDir: join(root, "batches") })
+    const submitted = await batches.submit({ requestsFile: secret, profileRef: "p", maxCostUsd: 1, onComplete: { kind: "inbox", sessionId: "s" } })
+    expect(submitted).toMatchObject({ ok: false, message: expect.stringMatching(NOT_READ) })
+    await batches.stop()
+    expect(await stageCollectEvidence({ cwd: root, policyPath: secret } as never)).toMatchObject({ ok: false, error: expect.stringMatching(NOT_READ) })
+    await expect(stageAgentApp({ appsDir: join(root, "apps"), file: secret })).rejects.toThrow(NOT_READ)
+  })
+
+  it("an app folder that holds them", async () => {
+    for (const dir of [agentprotoHome(), root]) {
+      expect(await earlyInstallRefusal(dir, () => undefined)).toMatch(NOT_READ)
+      expect(secretRefusal(dir)).toMatch(NOT_READ)
+    }
+    expect(secretRefusal(join(root, "work"))).toBeUndefined()
+  })
+
+  it("the doctype verbs: load, list and resolve", async () => {
+    const { server } = await createMcpServer({ specs: [driverSpec], workspace: join(root, "work") })
+    const client = await connect(server)
+    await refuses(client, "load_driver", { path: secret })
+    await refuses(client, "list_driver", { dir: agentprotoPath("keys") })
+    await refuses(client, "resolve_driver", { block: { file: "config.json" }, baseDir: agentprotoHome() })
   })
 })

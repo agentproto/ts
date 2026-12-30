@@ -1,8 +1,14 @@
 /**
- * The files no tool of the daemon writes, deletes or moves: the access records
- * (`<agentproto home>/access/` and all below it), their journal, and
- * `config.json` with its lock. EVERY tool that writes at a path its caller chose
- * calls this one function on the path it is about to write
+ * The files of the agentproto home the daemon's tools are kept away from. Two
+ * lists, both made from the code that writes these files:
+ *
+ *  - secrets, what authenticates (credentials, keys, tokens): never read, copied
+ *    or written (`refuseSecretRead`, `refuseProtectedPath`);
+ *  - records, what grants access or says what gets run, with the configuration:
+ *    never written (`refuseProtectedPath`).
+ *
+ * EVERY tool that writes at, reads from or copies a path its caller chose calls
+ * one of the two on the path it is about to use
  * (`protected-files-tools.test.ts` lists them).
  *
  * Paths are compared by where they really lead: symbolic links (dangling ones
@@ -12,24 +18,105 @@
  * usual macOS and Windows disks do.
  *
  * Limit: this binds the daemon's tools. A program with a terminal, running as
- * the same user, writes these files directly.
+ * the same user, reads and writes these files directly.
  */
 
 import { lstatSync, readdirSync, readlinkSync, statSync } from "node:fs"
 import { copyFile, mkdir } from "node:fs/promises"
+import { homedir } from "node:os"
 import { dirname, isAbsolute, join, parse, resolve } from "node:path"
-import { agentprotoHome, agentprotoPath } from "../agentproto-home.js"
+import { agentprotoHome } from "../agentproto-home.js"
+
+const NOT_WRITTEN = "holds or contains the access records, the configuration or a secret of this host: no tool writes there"
+const NOT_READ = "holds or contains a secret of this host: no tool reads or copies it"
 
 export class ProtectedPathError extends Error {
-  constructor(path: string) {
-    super(`"${path}" holds or contains the access records or the configuration of this host: no tool writes there`)
+  constructor(path: string, why: string = NOT_WRITTEN) {
+    super(`"${path}" ${why}`)
     this.name = "ProtectedPathError"
   }
 }
 
-/** Read at each call: the home can differ from one process (or test) to the next. */
+/** What authenticates, by its name under a home. Directories count with all below them. */
+const SECRETS = [
+  "adapter-config", // each session's harness folder: its token file, MCP config and credentials
+  "auth-profiles.json",
+  "auth-providers.json",
+  "config.json", // holds API keys, tokens and webhook secrets
+  "daemons", // runtime records, each with the daemon's bearer token
+  "device-access.json",
+  "entitlements",
+  "hosts.json",
+  "identity.json",
+  "imported-mcps.json",
+  "inbound-endpoints.json",
+  "ingress-identity.json",
+  "join-tokens.json",
+  "keychain-dpapi",
+  "keychain-file",
+  "keys",
+  "mcp-credentials",
+  "mcp-mrtr",
+  "notify.json",
+  "operator-credential",
+  "pairings.json",
+  "providers.json",
+  "reach",
+  "runtime.json",
+  "sentinel-feeds.json",
+  "sentinel-webhooks.json",
+  "session-credentials.json",
+  "tunnels.json",
+]
+
+/** What is read but never written: who gets in, what was approved, what gets run. */
+const RECORDS = [
+  "access",
+  "anonymous-operator-state.json",
+  "app-device-grants.json",
+  "approvals",
+  "apps.json",
+  "command-guard",
+  "config.json.lock",
+  "cron-jobs.json",
+  "logs/access-audit.jsonl",
+  "origin-as-token-state.json",
+  "owner-opening",
+  "policies.json",
+  "routine-consent.json",
+  "routine-jobs.json",
+  "shims",
+  "workspaces.json",
+]
+
+/** This daemon's home, and the default one: another daemon's secrets are no less secret. Read at each call. */
+const homes = (): string[] => [...new Set([agentprotoHome(), join(homedir(), ".agentproto")])]
+
+/** The entries of a home found by the shape of their name. */
+function found(home: string, matches: (name: string, link: boolean) => boolean): string[] {
+  try {
+    return readdirSync(home, { withFileTypes: true })
+      .filter(entry => matches(entry.name, entry.isSymbolicLink()))
+      .map(entry => join(home, entry.name))
+  } catch {
+    return []
+  }
+}
+
+/** Never read: the secrets, the `<family>-creds` folders among them. */
+export function secretPaths(): string[] {
+  return homes().flatMap(home => [...SECRETS.map(name => join(home, name)), ...found(home, name => name.endsWith("-creds"))])
+}
+
+/**
+ * Never written: the secrets and the records, with what repair moved out of the
+ * place of the `access` directory (a link moved there holds nothing of its own).
+ */
 export function protectedPaths(): string[] {
-  return [...[["access"], ["config.json"], ["config.json.lock"], ["logs", "access-audit.jsonl"]].map(parts => agentprotoPath(...parts)), ...setAside()]
+  return [
+    ...secretPaths(),
+    ...homes().flatMap(home => [...RECORDS.map(name => join(home, name)), ...found(home, (name, link) => name.startsWith("access.broken-") && !link)]),
+  ]
 }
 
 /**
@@ -42,17 +129,6 @@ export function protectedPathSpellings(): string[] {
     return [path, physical(path, links), ...links]
   })
   return [...new Set(spellings)]
-}
-
-/** What repair moved out of the place of the `access` directory. A link moved there holds nothing of its own. */
-function setAside(): string[] {
-  try {
-    return readdirSync(agentprotoHome(), { withFileTypes: true })
-      .filter(entry => entry.name.startsWith("access.broken-") && !entry.isSymbolicLink())
-      .map(entry => agentprotoPath(entry.name))
-  } catch {
-    return []
-  }
 }
 
 const SEPARATOR = process.platform === "win32" ? /[\\/]/ : /\//
@@ -117,14 +193,31 @@ function atOrBelow(inner: Map<string, string[]>, outer: Map<string, string[]>): 
   })
 }
 
+function refuse(path: string, held: readonly string[], subtree: boolean, why: string): void {
+  // As given, and with `..` applied on the text first: a caller may act on either.
+  for (const spelling of new Set([path, resolve(path)])) {
+    const target = anchors(physical(spelling))
+    // What repair moved aside is a record: it is read, never written.
+    if (why === NOT_WRITTEN && movedAside(target)) throw new ProtectedPathError(path, why)
+    for (const one of held) {
+      const links: string[] = []
+      const guarded = anchors(physical(one, links))
+      const holds = subtree && [guarded, ...links.map(link => anchors(link, lstatSync))].some(at => atOrBelow(at, target))
+      if (atOrBelow(target, guarded) || holds) throw new ProtectedPathError(path, why)
+    }
+  }
+}
+
 /**
- * Whether `target` lies in what repair moved out of the home, told by its name:
+ * Whether `target` lies in what repair moved out of a home, told by its name:
  * a home that can be entered but not listed still hides nothing. A link moved
  * there was followed before this.
  */
 function movedAside(target: Map<string, string[]>): boolean {
-  const identity = [...anchors(physical(agentprotoHome()))].find(([, below]) => below.length === 0)?.[0]
-  return identity !== undefined && target.get(identity)?.[0]?.startsWith("access.broken-") === true
+  return homes().some(home => {
+    const identity = [...anchors(physical(home))].find(([, below]) => below.length === 0)?.[0]
+    return identity !== undefined && target.get(identity)?.[0]?.startsWith("access.broken-") === true
+  })
 }
 
 /**
@@ -134,17 +227,23 @@ function movedAside(target: Map<string, string[]>): boolean {
  * link the way to such a file goes through.
  */
 export function refuseProtectedPath(path: string, opts: { subtree?: boolean } = {}): void {
-  // As given, and with `..` applied on the text first: a caller may act on either.
-  for (const spelling of new Set([path, resolve(path)])) {
-    const target = anchors(physical(spelling))
-    if (movedAside(target)) throw new ProtectedPathError(path)
-    for (const held of protectedPaths()) {
-      const links: string[] = []
-      const guarded = anchors(physical(held, links))
-      const holds = opts.subtree === true && [guarded, ...links.map(link => anchors(link, lstatSync))].some(at => atOrBelow(at, target))
-      if (atOrBelow(target, guarded) || holds) throw new ProtectedPathError(path)
-    }
+  refuse(path, protectedPaths(), opts.subtree === true, NOT_WRITTEN)
+}
+
+/** The same for reading or copying a secret. `subtree`: everything below `path` is read. */
+export function refuseSecretRead(path: string, opts: { subtree?: boolean } = {}): void {
+  refuse(path, secretPaths(), opts.subtree === true, NOT_READ)
+}
+
+/** For an act that answers with a result: why it may not read all of this folder, if it may not. */
+export function secretRefusal(folder: string): string | undefined {
+  try {
+    refuseSecretRead(folder, { subtree: true })
+  } catch (err) {
+    if (err instanceof ProtectedPathError) return err.message
+    throw err
   }
+  return undefined
 }
 
 /**

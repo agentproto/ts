@@ -1,5 +1,5 @@
 import { addReviewWorktree, ownerRepoOfReviewWorktree, removeReviewWorktrees } from "../review/worktree.js"
-import { protectedPathSpellings } from "../access/protected-files.js"
+import { protectedPathSpellings, refuseSecretRead } from "../access/protected-files.js"
 import { z } from "zod"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { readSandboxLedger } from "../sandbox/ledger.js"
@@ -1110,6 +1110,7 @@ export function registerWorktreeGcTools(ctx: SessionToolsContext): void {
         return { content: [{ type: "text", text: JSON.stringify({ error: resolved.error }) }], isError: true }
       }
       try {
+        refuseSecretRead(input.logPath)
         const result = await restoreBranchGc({
           logPath: input.logPath,
           repoRoot: resolved.repoRoot,
