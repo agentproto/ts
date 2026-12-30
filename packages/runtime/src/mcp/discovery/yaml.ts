@@ -63,9 +63,11 @@ function splitKeyColon(content: string): number {
   return -1
 }
 
-function parseQuoted(value: string, lineNumber: number): string | undefined {
+function parseQuoted(value: string, lineNumber: number): string {
   const quote = value[0]
-  if (quote !== '"' && quote !== "'") return undefined
+  if (quote !== '"' && quote !== "'") {
+    throw new YamlError(lineNumber, "invalid quoted scalar")
+  }
   if (value.length < 2 || value[value.length - 1] !== quote) {
     throw new YamlError(lineNumber, "unterminated quoted scalar")
   }

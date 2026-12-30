@@ -161,7 +161,7 @@ import {
 import { configGet, configSet } from "../config/config-tools.js"
 import type { ConfigKeySection } from "../config/config-schema.js"
 import { discoverMcps } from "../mcp/discovery.js"
-import { redactDiscoveredMcps, redactImportedMcp } from "../mcp/discovery/redact.js"
+import { redactDiscoveredMcps, redactImportedMcp, redactImportedMcps } from "../mcp/discovery/redact.js"
 
 import { computeCapabilitiesInventory } from "../capabilities-inventory.js"
 
