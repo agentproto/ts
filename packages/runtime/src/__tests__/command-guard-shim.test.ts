@@ -93,6 +93,14 @@ function plantSlot(i: number, pid: number, base = SLOT_BASE()): void {
   writeFileSync(join(dir, "info.json"), JSON.stringify({ pid, startedAt: "2026-01-01T00:00:00.000Z", cwd: "/elsewhere", token: "t", command: "pnpm build" }))
 }
 
+/** What `agentproto host guard-exception` writes: by default for this test process, an ancestor of every shim run. */
+function grant(reason: string, opts: { pid?: number; ttlMs?: number; home?: string } = {}): void {
+  const dir = join(opts.home ?? home, "command-guard", "exceptions")
+  mkdirSync(dir, { recursive: true })
+  const expiresAt = new Date(Date.now() + (opts.ttlMs ?? 60_000)).toISOString()
+  writeFileSync(join(dir, "sess_test.json"), JSON.stringify({ sessionId: "sess_test", pid: opts.pid ?? process.pid, reason, expiresAt }))
+}
+
 /** A pid that is guaranteed dead: a child that already exited. */
 function deadPid(): number {
   return spawnSync(process.execPath, ["-e", "0"]).pid!
@@ -299,8 +307,9 @@ describe("active mode", () => {
     expect(readFileSync(join(root, "calls.log"), "utf8")).toContain("admitted=\n")
   })
 
-  it("honours a journaled bypass reason", () => {
-    const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY, AGENTPROTO_COMMAND_GUARD_ALLOW: "release hotfix" })
+  it("honours an operator exception, journaled with its reason", () => {
+    grant("release hotfix")
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...BUSY })
     expect(r.status).toBe(0)
     expect(journal()[0]).toMatchObject({ decision: "bypass", reason: "release hotfix" })
   })
@@ -369,7 +378,7 @@ describe("queue", () => {
     expect(r.stderr).toContain("charge 3.3 par coeur")
     expect(r.stderr).not.toContain("host-guard")
     expect(r.stderr).toContain("swap 10%")
-    expect(r.stderr).toContain("AGENTPROTO_COMMAND_GUARD_ALLOW=<raison>")
+    expect(r.stderr).toContain("agentproto host guard-exception --session sess_test")
     expect(journal()[0]).toMatchObject({ decision: "deny", reasonCode: "host_pressure" })
   })
 
@@ -690,11 +699,12 @@ describe("top-level wait", () => {
 })
 
 describe("bypass slots", () => {
-  const BYPASS = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_SLOTS: "1", AGENTPROTO_COMMAND_GUARD_ALLOW: "release hotfix" }
+  const BYPASS = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_SLOTS: "1" }
   const holderOf = (dir: string): Record<string, unknown> => JSON.parse(readFileSync(join(dir, "info.json"), "utf8"))
   let holder: ReturnType<typeof spawn>
   beforeEach(() => {
     holder = spawn("sleep", ["30"])
+    grant("release hotfix")
   })
   afterEach(() => {
     holder.kill()
@@ -713,7 +723,8 @@ describe("bypass slots", () => {
     const pending = runAsync("pnpm", ["build"], { ...BYPASS, ...CALM, FAKE_SLEEP: "2" })
     await vi.waitFor(() => expect(holderOf(OVERFLOW_BASE())).toMatchObject({ command: "pnpm build" }), { timeout: 5000 })
     rmSync(SLOT_BASE(), { recursive: true })
-    const normal = await runAsync("tsup", [], { ...BYPASS, ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    rmSync(join(home, "command-guard", "exceptions"), { recursive: true })
+    const normal = await runAsync("tsup", [], { ...BYPASS, ...CALM, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
     expect(normal.status).toBe(0)
     expect(existsSync(OVERFLOW_BASE())).toBe(true)
     expect((await pending).status).toBe(0)
@@ -741,7 +752,8 @@ describe("bypass slots", () => {
   it("passes a command whose ancestor holds an overflow slot", () => {
     plantSlot(0, holder.pid!)
     plantSlot(0, process.pid, OVERFLOW_BASE())
-    const r = run("pnpm", ["build"], { ...BYPASS, ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "", AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
+    rmSync(join(home, "command-guard", "exceptions"), { recursive: true })
+    const r = run("pnpm", ["build"], { ...BYPASS, ...CALM, AGENTPROTO_COMMAND_GUARD_MAX_WAIT: "0" })
     expect(r.status).toBe(0)
     expect(journal()[0]).toMatchObject({ decision: "nested" })
   })
@@ -1013,14 +1025,16 @@ describe("broad (workspace-wide) commands", () => {
     expect(last.broad).toBeUndefined()
   })
 
-  it("AGENTPROTO_COMMAND_GUARD_ALLOW lets one through", () => {
-    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "release dry run" }, ws)
+  it("an operator exception lets one through", () => {
+    grant("release dry run")
+    const r = run("pnpm", ["build"], { ...ACTIVE, ...CALM }, ws)
     expect(r.status).toBe(0)
     expect(r.ran).toBe(true)
   })
 
   it("journals the reason of an accepted command even when a calm host gave it a normal slot", () => {
-    const r = run("pnpm", ["-r", "build"], { AGENTPROTO_COMMAND_GUARD: "active", ...CALM, AGENTPROTO_COMMAND_GUARD_ALLOW: "release hotfix" })
+    grant("release hotfix")
+    const r = run("pnpm", ["-r", "build"], { AGENTPROTO_COMMAND_GUARD: "active", ...CALM })
     expect(r.status).toBe(0)
     // Nothing was waited for or denied: still "allow", not "bypass".
     expect(journal()[0]).toMatchObject({ decision: "allow", broad: true, slot: 0, reason: "release hotfix" })
@@ -1156,5 +1170,67 @@ describe("heavy packages", () => {
     expect(types("@agentproto/runtime").ran).toBe(true)
     writeFileSync(join(home, "command-guard", "heavy-packages"), "none\n")
     expect(types("@agentproto/runtime").ran).toBe(true)
+  })
+})
+
+describe("session-supplied overrides are ignored", () => {
+  const ENV = { AGENTPROTO_COMMAND_GUARD: "active", AGENTPROTO_COMMAND_GUARD_MEMORY: "10,60", AGENTPROTO_COMMAND_GUARD_LOAD: "1,8" }
+  const ALLOW = "AGENTPROTO_COMMAND_GUARD_ALLOW"
+
+  /** A shell running `script` in a workspace root, where `pnpm build` is broad and refused. */
+  function shell(script: string, env: Record<string, string> = {}): { status: number | null; stderr: string; ran: boolean } {
+    const ws = join(root, "ws")
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, "pnpm-workspace.yaml"), "packages: []\n")
+    const r = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8", cwd: ws, env: baseEnv({ ...ENV, ...env }) })
+    return { status: r.status, stderr: r.stderr, ran: existsSync(join(root, "calls.log")) }
+  }
+
+  it.each([
+    ["an export in the shell", `export ${ALLOW}=why; pnpm build`],
+    ["a prefix on the command", `${ALLOW}=why pnpm build`],
+    ["env VAR=...", `env ${ALLOW}=why pnpm build`],
+    ["a subshell", `(export ${ALLOW}=why; pnpm build)`],
+    ["a script written then run", `printf 'export ${ALLOW}=why\\npnpm build\\n' > go.sh && sh go.sh`],
+  ])("refuses despite %s, and says how to ask", (_label, script) => {
+    const r = shell(script)
+    expect(r.status).toBe(75)
+    expect(r.ran).toBe(false)
+    expect(r.stderr).toContain("agentproto host guard-exception --session sess_test")
+    expect(r.stderr).toContain(`${ALLOW} is ignored`)
+    expect(journal()[0]).not.toHaveProperty("reason")
+  })
+
+  it("applies an operator exception through nested shells", () => {
+    grant("release hotfix")
+    expect(shell("sh -c '(pnpm build)'").status).toBe(0)
+    expect(journal()[0]).toMatchObject({ decision: "allow", reason: "release hotfix" })
+  })
+
+  it("ignores an exception bound to another process, whatever session id the command claims", () => {
+    const other = spawn("sleep", ["30"])
+    grant("someone else's", { pid: other.pid! })
+    const r = shell("AGENTPROTO_SESSION_ID=sess_test pnpm build")
+    other.kill()
+    expect(r.status).toBe(75)
+  })
+
+  it("ignores an expired exception", () => {
+    grant("too late", { ttlMs: -1 })
+    expect(shell("pnpm build").status).toBe(75)
+  })
+
+  it("reads exceptions from the daemon's home only, not one named by the environment", () => {
+    const forged = join(root, "forged")
+    grant("forged", { home: forged })
+    expect(shell("pnpm build", { AGENTPROTO_COMMAND_GUARD_HOME: forged }).status).toBe(75)
+  })
+
+  it("does not take its ancestry from a ps found on PATH", () => {
+    grant("not mine", { pid: 999_999 })
+    writeFileSync(join(realDir, "ps"), "#!/bin/sh\necho \"$PPID 999999\"\necho \"999999 1\"\n")
+    chmodSync(join(realDir, "ps"), 0o755)
+    const r = shell("pnpm build", { PATH: [shimDir, realDir, "/usr/bin", "/bin"].join(delimiter) })
+    expect(r.status).toBe(75)
   })
 })

@@ -39,6 +39,21 @@ export const COMMAND_GUARD_BROAD_ENV = "AGENTPROTO_COMMAND_GUARD_BROAD"
 export const COMMAND_GUARD_HEAVY_PACKAGES_ENV = "AGENTPROTO_COMMAND_GUARD_HEAVY_PACKAGES"
 export { GH_PROVENANCE_ENABLE_ENV }
 
+/**
+ * Folder, under `<agentproto home>/command-guard/`, of the operator's
+ * exceptions: one `<sessionId>.json` per session ({@link CommandGuardException}).
+ */
+export const COMMAND_GUARD_EXCEPTIONS_DIR = "exceptions"
+
+/** Written by `agentproto host guard-exception`, read by the shim. */
+export interface CommandGuardException {
+  sessionId: string
+  /** The session's process as the daemon records it: the exception applies to its descendants only. */
+  pid: number
+  reason: string
+  expiresAt: string
+}
+
 export type CommandGuardMode = "off" | "observe" | "active"
 
 /** Parse a mode token; `enforce` is accepted as an alias of `active`. */

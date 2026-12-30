@@ -46,9 +46,15 @@
  *     `command-guard/classify.ts`) is refused at once in active mode, with no
  *     wait: that work belongs on CI. The message names what stays allowed
  *     (one package, one test file, a dependency-graph build).
- *     {@link COMMAND_GUARD_ALLOW_ENV} still lets one through, journaled.
+ *     An operator exception still lets one through, journaled.
  *     Observe mode journals it as `would-deny`.
- *   - a bypass ({@link COMMAND_GUARD_ALLOW_ENV}) never waits. It takes a normal
+ *   - an exception is a file the operator writes in the daemon's home
+ *     (`command-guard/exceptions/`, never the home named by the env), bound to
+ *     the session's process: it applies only when that pid is above the
+ *     command. The env grants nothing ({@link COMMAND_GUARD_ALLOW_ENV} is
+ *     ignored). Not a security boundary: an unconfined shell running as the
+ *     same user can write there, or skip the shim altogether.
+ *   - a bypass (a command under an exception) never waits. It takes a normal
  *     slot when one is free, else one of {@link COMMAND_GUARD_OVERFLOW_SLOTS}
  *     overflow slots, a separate pool that delays nobody and only makes the
  *     bypass visible; with that pool full too it runs without a slot. (An
@@ -105,6 +111,7 @@ import {
   COMMAND_GUARD_BROAD_ENV,
   COMMAND_GUARD_HEAVY_PACKAGES_ENV,
   COMMAND_GUARD_CALLER_ENV,
+  COMMAND_GUARD_EXCEPTIONS_DIR,
   COMMAND_GUARD_HOME_ENV,
   COMMAND_GUARD_MAX_WAIT_ENV,
   COMMAND_GUARD_MODE_ENV,
@@ -124,7 +131,7 @@ export * from "./command-guard/env.js"
 /** Names the guard shims: package managers, `npx`, and the heavy build tools. */
 export const COMMAND_GUARD_BINARIES = ["pnpm", "npm", "yarn", "npx", "turbo", "tsup", "tsc", "vitest"] as const
 
-/** Env: `<reason>` lets one command through, journaled with the reason. */
+/** Ignored by the shim (the session it watches can set it); read only to say so in a refusal. */
 export const COMMAND_GUARD_ALLOW_ENV = "AGENTPROTO_COMMAND_GUARD_ALLOW"
 /** Env hop counter: every run of the guard hands depth + 1 to its child. */
 export const COMMAND_GUARD_DEPTH_ENV = "AGENTPROTO_COMMAND_GUARD_DEPTH"
@@ -203,6 +210,7 @@ const MAX_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_MAX_WAIT_ENV)}
 const HOST_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_HOST_WAIT_ENV)}
 const TOP_WAIT_ENV = ${JSON.stringify(COMMAND_GUARD_TOP_WAIT_ENV)}
 const CALLER_ENV = ${JSON.stringify(COMMAND_GUARD_CALLER_ENV)}
+const EXCEPTIONS_DIR = ${JSON.stringify(COMMAND_GUARD_EXCEPTIONS_DIR)}
 const REFUSED_EXIT_CODE = ${COMMAND_GUARD_REFUSED_EXIT_CODE}
 const OVERFLOW_SLOTS = ${COMMAND_GUARD_OVERFLOW_SLOTS}
 const DEFAULT_HOST_WAIT_SEC = ${COMMAND_GUARD_DEFAULT_HOST_WAIT_SEC}
@@ -516,10 +524,10 @@ function health(now) {
 
 // Pids above this process (parent, grandparent...), for nested detection when
 // the env marker was stripped on the way down. null when ps fails: unknown.
-function ancestorPids() {
+function ancestorPids(ps) {
   const out = new Set()
   try {
-    const r = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
+    const r = spawnSync(ps || "ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: 2000 })
     if (r.status !== 0) return null
     const parent = new Map()
     for (const line of String(r.stdout || "").split("\n")) {
@@ -531,6 +539,35 @@ function ancestorPids() {
     for (let i = 0; i < 128 && pid > 1 && !out.has(pid); i++) { out.add(pid); pid = parent.get(pid) || 0 }
   } catch { return null }
   return out
+}
+
+// The reason of the operator's exception covering this command, or null. From
+// the daemon's home and the real process tree only: nothing here is taken from
+// the env, the session being watched controls it (hence ps by absolute path).
+function operatorException(now) {
+  const dir = path.join(BAKED_HOME, "command-guard", EXCEPTIONS_DIR)
+  const live = []
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      try {
+        const e = JSON.parse(readFileSync(path.join(dir, name), "utf8"))
+        if (e && e.pid > 1 && typeof e.reason === "string" && e.reason && Date.parse(e.expiresAt) > now) live.push(e)
+      } catch { /* unreadable: no exception */ }
+    }
+  } catch { return null }
+  if (live.length === 0) return null
+  const up = ancestorPids(["/bin/ps", "/usr/bin/ps"].find(function (p) { return fs.existsSync(p) }))
+  const found = up && live.find(function (e) { return up.has(e.pid) })
+  return found ? found.reason : null
+}
+
+// How a refused session asks: the operator decides, from their own terminal.
+function exceptionHelp() {
+  const session = process.env[SESSION_ID_ENV]
+  return (session
+    ? "Exception: ask the operator to run, from their own terminal: agentproto host guard-exception --session " + session + " --reason <why>."
+    : "Exception: only for a daemon session, granted by the operator (agentproto host guard-exception).") +
+    (process.env[ALLOW_ENV] ? " " + ALLOW_ENV + " is ignored." : "")
 }
 
 function journal(rec) {
@@ -630,7 +667,7 @@ async function admitAndRun() {
       const overflowPaths = slotKit.slotPaths(path.join(guardDir, "slot-locks", "overflow"), OVERFLOW_SLOTS)
       const installPaths = [path.join(os.homedir(), ".agentproto-install-admission", "lease")]
       const processGroup = installWorker ? process.pid : 0
-      const reason = process.env[ALLOW_ENV]
+      const reason = operatorException(Date.now())
       let decision = null
       let slot = null
       let overflow = null
@@ -767,7 +804,7 @@ async function admitAndRun() {
           "Ce travail tourne sur la CI : pousse ta branche et lis la CI. " +
           "Restent permis : un paquet (--filter <paquet> build, test ou check-types), un fichier de test, " +
           "et les dépendances d'un paquet (turbo run build --filter <paquet>^...). " +
-          "Exception justifiée : " + ALLOW_ENV + "=<raison>.\n"
+          exceptionHelp() + "\n"
         )
         deny(reasonCode)
       }
@@ -781,7 +818,7 @@ async function admitAndRun() {
             (top.length ? "Principaux consommateurs : " + top.join(", ") + ". " : "") +
             "Libère de la mémoire (ferme des sessions ou des processus orphelins), ou pousse ta branche et lis la CI. " +
             "Les tests ciblés (--filter <paquet> test, un fichier de test) restent permis. " +
-            "Exception justifiée : " + ALLOW_ENV + "=<raison>.\n"
+            exceptionHelp() + "\n"
           )
         } else process.stderr.write(
           "agentproto command guard: refusé après " + Math.round(limitMs / 1000) + " s d'attente : " + command + " (" + waitReason + "). " +

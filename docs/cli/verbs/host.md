@@ -393,11 +393,35 @@ may queue even when it is broad. A `command_execute` or cron command waits at
 most half its `timeoutMs`, so a wait ends in exit 75 rather than in a timeout.
 Neither ever raises a shorter max wait set on the host.
 
-**Bypass.** `AGENTPROTO_COMMAND_GUARD_ALLOW=<reason>` runs a heavy command
-without waiting. It takes a normal slot when one is free, else one of 4 overflow
-slots, a separate pool that never delays another command; when those are taken
-too, it runs without a slot. An install only skips the saturated-host check: it
-still queues for its slot.
+**Exception.** Only the operator lets a session past the guard, from their own
+terminal (not from a daemon session):
+
+```sh
+agentproto host guard-exception --session sess_1234 --reason "release hotfix"   # 60 min
+agentproto host guard-exception --session sess_1234 --reason "..." --minutes 15
+agentproto host guard-exception --session sess_1234 --revoke
+```
+
+It writes `command-guard/exceptions/<session>.json` in the daemon's home, bound
+to the process the daemon records for that session: the guard applies it only to
+commands running under that process, so a restarted session needs a new one. No
+environment variable grants an exception (`AGENTPROTO_COMMAND_GUARD_ALLOW` is
+ignored: a script that set it must be changed), and a command detached from its
+session loses it. Each exception granted or revoked is written to the guard's
+journal (`exception-granted`, `exception-revoked`). A heavy command
+under an exception does not wait. It takes a normal slot when one is free, else
+one of 4 overflow slots, a separate pool that never delays another command; when
+those are taken too, it runs without a slot. An install only skips the
+saturated-host check: it still queues for its slot. Commands with no daemon
+session (a Claude Desktop session, a plain shell) have no per-session exception.
+
+**What this does not protect.** The guard is a regulation aid, not a security
+boundary, and the other settings below are still read from the environment of the
+command. A session with an unconfined shell runs as the same user as the
+daemon: it can write in the daemon's home, or
+not go through the shim at all. Only a confined session (no write access to the
+agentproto home) cannot create an exception for itself, and confinement is what
+to use when a command must really be impossible.
 
 **Slots.** At most N heavy commands run at once, machine-wide (default 2). A
 slot is a lock directory holding its owner's pid: a killed command never leaks
@@ -426,7 +450,6 @@ running sessions:
 ```sh
 echo active > ~/.agentproto/command-guard/mode     # switch every session to active
 echo 3 > ~/.agentproto/command-guard/slots
-AGENTPROTO_COMMAND_GUARD_ALLOW="release hotfix" pnpm build   # one journaled bypass
 ```
 
 `AGENTPROTO_COMMAND_GUARD=off` in the daemon's own environment removes the
@@ -444,8 +467,8 @@ saturation `reasons` (`load`, `memory`), slot, wait seconds, and the decision:
 `pass` (a targeted command, or a failed `ps` lookup) or `error`. Two more lines
 share the decision's `attempt` id: `phase: "waiting"` when a wait starts, so a
 killed waiter leaves a trace, and `phase: "finished"` with `runMs` and the exit
-code when the command ends. An accepted command that carried
-`AGENTPROTO_COMMAND_GUARD_ALLOW` keeps its `reason`, whatever the decision;
+code when the command ends. An accepted command run under an exception keeps
+its `reason`, whatever the decision;
 `bypass` means a wait or a refusal was really skipped. The full command line and environment values are
 never written. A command that is neither heavy nor targeted (`lint`, `dev`...)
 is not journaled.
