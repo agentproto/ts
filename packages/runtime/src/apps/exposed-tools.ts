@@ -14,6 +14,7 @@
  * URI stays unknown, and `resources/list` only shows the allowlisted ones.
  */
 
+import { exposedToolBundleLoader } from "./exposed-tool-bundle-cache.js"
 import { isAppSessionCall, isolatedAppRefusal } from "./isolated/reach.js"
 import { isToolRegistered } from "../tools/guarded-call/in-process-tools.js"
 import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js"
@@ -123,8 +124,9 @@ export async function registerExposedAppTools(
   opts: RegisterExposedAppToolsOptions,
 ): Promise<string[]> {
 
+  const loadTools = exposedToolBundleLoader(opts.appRegistry, opts.mode !== "off")
   if (opts.mode === "off") return []
-  const { tools } = await planExposedTools(opts.appRegistry)
+  const { tools } = await planExposedTools(opts.appRegistry, [], loadTools)
   // One tool list per alias per request, from the import registry's cache.
   const importedLists = new Map<string, Promise<readonly ImportedToolMeta[] | undefined>>()
   const importedUiMeta = async (id: string): Promise<Record<string, unknown> | undefined> => {
