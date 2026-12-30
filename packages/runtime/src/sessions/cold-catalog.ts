@@ -17,7 +17,7 @@
  *    directory itself changed (a session created or deleted by any process),
  *    which also catches a session that never got a sidecar. A forgotten
  *    directory is recorded as dropped; an empty one is only remembered by
- *    this process, so it is read again after a restart.
+ *    this process, so it is read again after a reset or a restart.
  *
  * Built once, from the full scan, when the file is missing. Rewritten without
  * its superseded lines once they outnumber the live ones.
@@ -332,7 +332,10 @@ async function reconcile(
       rows.set(id, compact)
       appendLine(baseDir, JSON.stringify(compact))
     } else {
-      // Nothing yet: its first sidecar write is noted, a later listing reads it.
+      // Nothing yet. A sidecar this process writes for it is noted directly;
+      // one written by another process is read by the first listing after a
+      // reset or a restart. Not re-read on every listing: on a large store
+      // that would grow with the number of empty directories again.
       state.empty.add(id)
     }
   })
