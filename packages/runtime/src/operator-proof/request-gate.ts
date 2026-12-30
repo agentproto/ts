@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 
 import type { ReservedAct } from "./acts.js"
 import type { CallerProof } from "./caller.js"
-import { refuseIf, type OperatorProofRequired } from "./decision.js"
+import { namingRequest, refuseIf, type OperatorProofRequired } from "./decision.js"
 import { peekRefusedActs, refusedActs } from "./policy.js"
 import { EMPTY_BODY_SHA256 } from "./proof.js"
 
@@ -130,7 +130,7 @@ export async function admitHttpAct(
     tap.release()
     return true
   }
-  sendRefusal(res, refusal)
+  sendRefusal(res, namingRequest(refusal, /^\/approvals\/([^/?]+)\//.exec(req.url ?? "")?.[1]))
   req.resume()
   return false
 }

@@ -110,7 +110,7 @@ describe("agentproto approvals confirm", () => {
     }
     const old = rig({}, { get: { status: 404, body: "{}" } })
     expect(await runApprovalsConfirm([ID], old.deps)).toBe(2)
-    expect(old.text()).toMatch(/no such rules change/)
+    expect(old.text()).toMatch(/no such request/)
     const noWrite = rig({}, { post: { status: 200, body: JSON.stringify({ ok: true, status: "approved", outcome: { applied: false, reason: "seal_changed", message: "the sealed rules changed" } }) } })
     expect(await runApprovalsConfirm([ID], noWrite.deps)).toBe(0)
     expect(noWrite.text()).toMatch(/nothing was written: seal_changed: the sealed rules changed/)
@@ -226,5 +226,84 @@ describe("agentproto approvals confirm", () => {
     const r = rig({ discover: async () => found({ url: "http://203.0.113.9:4711", token: "t" }) })
     expect(await runApprovalsConfirm([ID], r.deps)).toBe(2)
     expect(r.calls.http).toEqual([])
+  })
+})
+
+describe("agentproto approvals confirm, an ordinary request", () => {
+  const record = (over: Record<string, unknown> = {}) => ({
+    id: ID, kind: "send", title: "Send the report", status: "pending", payloadHash: HASH, channels: ["ui_card"],
+    requestedBy: { sessionId: "sess_agent" }, preview: { summary: "To the accountant", text: "line one\nline two\u001b[2J" },
+    ...over,
+  })
+  const ordinary = (rec: Record<string, unknown> = record(), over: Partial<ConfirmDeps> = {}, typed = "yes") => {
+    const decided: Array<[string, string]> = []
+    const r = rig({
+      call: async (_b, _t, method, path) => {
+        r.calls.http.push({ method, path })
+        return path.startsWith("/approvals/rules/") ? { status: 404, body: "{}" } : { status: 200, body: JSON.stringify(rec) }
+      },
+      card: async (_b, _t, id, decision) => { decided.push([id, decision]); return { ok: true } },
+      ask: async () => { r.calls.asked++; return typed },
+      ...over,
+    })
+    return { ...r, decided }
+  }
+
+  it("shows the whole request, escaped, asks, and answers it", async () => {
+    const r = ordinary()
+    expect(await runApprovalsConfirm([ID], r.deps)).toBe(0)
+    const shown = r.out.join("")
+    for (const part of ["Send the report", "To the accountant", "line one", "line two", "sess_agent", HASH]) expect(shown).toContain(part)
+    expect(shown).not.toContain("\u001b")
+    expect(r.calls.asked).toBe(1)
+    expect(r.decided).toEqual([[ID, "approve"]])
+  })
+
+  it("refuses with `no`, and leaves it waiting on anything else", async () => {
+    const no = ordinary(record(), {}, "no")
+    await runApprovalsConfirm([ID], no.deps)
+    expect(no.decided).toEqual([[ID, "deny"]])
+    for (const typed of ["", "y", "YES", "oui"]) {
+      const r = ordinary(record(), {}, typed)
+      expect(await runApprovalsConfirm([ID], r.deps)).toBe(0)
+      expect(r.decided, typed).toEqual([])
+    }
+  })
+
+  it.each([
+    ["for the owner in person", { personal: true, channels: ["telegram"] }, /Telegram/],
+    ["with no card channel", { channels: ["telegram"] }, /not answered from a terminal/],
+    ["already decided", { status: "approved" }, /not waiting/],
+  ])("asks nothing for a request %s", async (_n, over, said) => {
+    const r = ordinary(record(over))
+    await runApprovalsConfirm([ID], r.deps)
+    expect(r.text()).toMatch(said)
+    expect(r.calls.asked).toBe(0)
+    expect(r.decided).toEqual([])
+  })
+
+  it("takes only a refusal when there are files it cannot show", async () => {
+    const r = ordinary(record({ preview: { summary: "s", attachments: [{ name: "report.pdf" }] } }))
+    await runApprovalsConfirm([ID], r.deps)
+    expect(r.text()).toMatch(/will not approve/)
+    expect(r.decided).toEqual([])
+  })
+
+  it("does not answer when the request changed while it was on screen", async () => {
+    let reads = 0
+    const r = ordinary(record(), {
+      call: async (_b, _t, _m, path) =>
+        path.startsWith("/approvals/rules/") ? { status: 404, body: "{}" } : { status: 200, body: JSON.stringify(record(reads++ === 0 ? {} : { payloadHash: "0".repeat(64) })) },
+    })
+    expect(await runApprovalsConfirm([ID], r.deps)).toBe(2)
+    expect(r.decided).toEqual([])
+  })
+
+  it("is refused to an agent session, even one with a pseudo-terminal, before anything is read", async () => {
+    const r = ordinary(record(), { env: { AGENTPROTO_SESSION_ID: "sess_agent" }, interactive: () => true })
+    expect(await runApprovalsConfirm([ID], r.deps)).toBe(2)
+    expect(r.calls.discover).toBe(0)
+    expect(r.calls.asked).toBe(0)
+    expect(r.decided).toEqual([])
   })
 })

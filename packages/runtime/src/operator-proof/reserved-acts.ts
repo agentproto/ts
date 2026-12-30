@@ -47,7 +47,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { actsAsOperatorToday, type CallerProof, type CallerProofKind } from "./caller.js"
 import { callerProofs, resetCallerProofs, startedAt, type ClaimClass } from "./counts.js"
 import { anonymousOperatorProblem, anonymousOperatorSetting, type AnonymousOperatorSetting } from "./policy.js"
-import { callVerdict, refusalFor, refusalCounts, resetRefusalCounts, type OperatorProofRequired } from "./decision.js"
+import { callVerdict, namingRequest, refusalFor, refusalCounts, resetRefusalCounts, type OperatorProofRequired } from "./decision.js"
 import { currentCallerProof, currentClientKind } from "./context.js"
 import { unaskedCommitRefusal } from "./policy-commit.js"
 import { answeringProof } from "./judged-proof.js"
@@ -272,7 +272,7 @@ export function withReservedActCounting(server: McpServer): McpServer {
               observeReservedAct(act, proof, name, currentClientKind())
               // `policy_attach` is judged by what it attaches.
               const refusal = (await refusalFor(act, proof, OWNER_ONLY_TOOLS.has(name))) ?? (name === "policy_attach" ? await unaskedCommitRefusal(args[0]) : undefined)
-              if (refusal) return refusedToolResult(refusal)
+              if (refusal) return refusedToolResult(namingRequest(refusal, (args[0] as { approvalId?: unknown; id?: unknown } | undefined)?.approvalId ?? (args[0] as { id?: unknown } | undefined)?.id))
               return (handler as (...a: unknown[]) => unknown)(...args)
             }
           }
