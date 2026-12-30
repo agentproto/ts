@@ -206,6 +206,7 @@ POST /^\/inbound\/([^/]+)$/
 POST /^\/inbound\/[^/]+$/
 POST /^\/mcps\/login$/
 POST /^\/mcps\/login\/[^/]+\/complete$/
+POST /^\/pairings\/confirm$/
 POST /^\/permissions\/([^/]+)$/
 POST /^\/permissions\/[^/]+$/
 POST /^\/policies\/([^/]+)\/ack$/
