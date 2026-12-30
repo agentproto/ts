@@ -4,17 +4,17 @@ id: opencode
 description: anomalyco/opencode — open-source coding agent with first-party ACP mode. Spawned as `npx -y @opencode/cli acp`, drives the agent over stdio JSON-RPC. Multi-provider (Anthropic, OpenAI, Groq, OpenRouter, OpenCode-hosted, …) — operator picks the underlying model via env-keyed provider auth.
 version: 0.1.0
 bin: npx
-bin_args: ["-y", "@opencode/cli@2.6.7", "--print-logs", "--log-level", "error", "acp"]
+bin_args: ["-y", "@opencode/cli@2.7.0", "--print-logs", "--log-level", "error", "acp"]
 install:
   - method: npm
-    package: "@opencode/cli@2.6.7"
+    package: "@opencode/cli@2.7.0"
     global: true
   - method: curl
     url: https://opencode.ai/v2/install
 version_check:
   cmd: opencode --version
   parse: "(\\d+\\.\\d+\\.\\d+)"
-  range: "=2.6.7"
+  range: "=2.7.0"
   timeout_ms: 15000
 auth:
   ref: ./SECRETS.md
@@ -130,7 +130,7 @@ about 33k chars, roughly 8k tokens.
 
 The `lean` context mode (`contextProfile: "lean"`) turns off exactly the
 agentproto-side parts: `OPENCODE_DISABLE_EXTERNAL_SKILLS`,
-`OPENCODE_DISABLE_PROJECT_CONFIG` (no `AGENTS.md` autoload; OpenCode 2.6.7
+`OPENCODE_DISABLE_PROJECT_CONFIG` (no `AGENTS.md` autoload; OpenCode 2.7.0
 still reads the project's `opencode.json`) and an inline config disabling the global `agentproto` MCP
 server. It is the default for **executor** sessions (a depth-0 spawn with no
 delegation reach). Opt out per spawn with `contextProfile: "full"`, or
