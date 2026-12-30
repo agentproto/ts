@@ -8,13 +8,21 @@
  * of the request can choose an origin, a device route, a privacy level or a
  * fallback, and only the fields read here reach the result.
  *
- * A link gives no right by itself. What is checked is the RECIPIENT's right: a
- * decision minted by `decide()` for `app.screen.open` on the app actually
- * installed and served (or, on this machine only, the operator proof). The
- * requester is checked apart: a person asking for themself, or an agent asking
- * for the person it is answering, as the server says. `decide()` is not asked
- * on behalf of the agent (it denies every agent in this version). Each route
- * checks the recipient again when the link is opened.
+ * A link gives no right by itself and proves nothing later: each route checks
+ * the recipient again when the link is opened. What is checked here is the
+ * RECIPIENT's right: a decision minted by `decide()` for `app.screen.open` on
+ * the app actually installed and served (or, on this machine only, the minted
+ * operator proof). The requester must be the recipient: the person asking for
+ * themself, or an agent asking for the person it is answering, as the server
+ * says. Anyone else is refused on every row. `decide()` is not asked on behalf
+ * of the agent (it denies every agent in this version).
+ *
+ * The host establishes the facts, calls `decide()` (with the installed app id,
+ * never the requested one) and calls `resolveLink` in one synchronous step, and
+ * caches none of it.
+ *
+ * Remote origins come from the configured pair page, tunnel provider or share;
+ * the list of refused host names below is only a safety net.
  *
  * Once a route is selected it is never changed: a route that is missing, down or
  * in an unknown state is a refusal naming it. A missing fact closes.
@@ -28,6 +36,7 @@ import { isAllowedDecision, type AccessDecision } from "../access/decide.js"
 import type { ProvedIdentity } from "../access/identity.js"
 import { encodeResource } from "../access/resource-path.js"
 import { parseOpenSubpath } from "../apps/ui-page-path.js"
+import { isLocalOperatorProof, type LocalOperatorProof } from "../operator-proof/local-operator.js"
 import { assertAppId, permanentDeviceAppUrl } from "../tunnels/app-links.js"
 
 export type LinkTarget =
@@ -46,7 +55,7 @@ export type DetailKind = Exclude<LinkTarget["kind"], "app">
 export type RouteState = "ready" | "not-set-up" | "unavailable"
 export type LinkRoute = "local" | "paired" | "telegram-owner-door" | "existing-share"
 
-/** Where the request comes from, as the channel adapter established it. */
+/** The chat or screen where the link will be delivered, as the channel adapter established it. */
 export type LinkChannel =
   | { kind: "local-console" }
   /** A paired browser or device. */
@@ -57,6 +66,7 @@ export type LinkChannel =
       action: "open" | "open-in-browser"
       privateChat?: boolean
       botListed?: boolean
+      /** Derived from the recipient's identity, never from the chat or the requester. */
       owner?: boolean
     }
   /** A browser that is not paired. */
@@ -81,12 +91,13 @@ export interface ShareFact {
 /** What the host establishes. Every part is optional because a missing one refuses. */
 export interface LinkFacts {
   recipient?: { ref: string; identity: ProvedIdentity }
+  /** An agent's `answering` is the author of the message being answered. */
   requester?: { kind: "person"; identity: ProvedIdentity } | { kind: "agent"; answering?: ProvedIdentity }
   channel?: LinkChannel
   /** From `decide()`, for the recipient. A hand-made object is refused. */
   decision?: AccessDecision
   /** The recipient proved they are the operator at the local console. */
-  operatorProved?: boolean
+  operatorProof?: LocalOperatorProof
   /** The installation that holds the target. */
   installation?: { fingerprint: string }
   app?: {
@@ -97,12 +108,15 @@ export interface LinkFacts {
     requiresEncrypted?: boolean
     telegramDoor?: "allowed" | "denied"
   }
-  /** The target was found in this installation. */
-  targetKnown?: boolean
+  /** The target as found: which app serves it, in which installation. */
+  found?: { target: LinkTarget; appId: string; installation: string }
   local?: { state?: RouteState; port?: number }
   /** `pairPage` is the `pairing.pairPage` setting; the address also uses `installation`. */
   paired?: { state?: RouteState; pairPage?: string }
   /**
+   * `ready` means the button value of the door is in effect on this host. The
+   * sender adds that value after the rule: it is never part of `Link`, a tool
+   * result, a log or a transcript.
    * `origin` comes from the authorized tunnel provider. `opensByPath`: the
    * details the served app can open by path through the door; none when absent.
    */
@@ -123,6 +137,8 @@ export type LinkReason =
   | "app_closed_remotely"
   | "requester_not_allowed"
   | "operator_not_proved"
+  /** What an agent gets for an unknown target and for missing access alike. */
+  | "not_available"
   | "access_denied"
   | "not_owner"
   | "app_not_allowed_on_telegram"
@@ -211,6 +227,27 @@ function targetSuffix(target: LinkTarget): { page: readonly string[]; query: str
 const targetKey = (target: LinkTarget): string | undefined => {
   const suffix = targetSuffix(target)
   return suffix && JSON.stringify([target.kind, suffix.page, suffix.query])
+}
+
+/** The target read once: what is checked is what is emitted. */
+function copyTarget(target: LinkTarget): LinkTarget {
+  const kind = target.kind
+  if (kind === "app") {
+    const { appId, page } = target as Extract<LinkTarget, { kind: "app" }>
+    return { kind, appId, page }
+  }
+  if (kind === "session") return { kind, sessionId: (target as Extract<LinkTarget, { kind: "session" }>).sessionId }
+  return { kind, approvalId: (target as Extract<LinkTarget, { kind: "approval" }>).approvalId }
+}
+
+function isFound(found: LinkFacts["found"], target: LinkTarget, appId: string, fingerprint: string): boolean {
+  return (
+    found !== undefined &&
+    found.appId === appId &&
+    found.installation === fingerprint &&
+    targetKey(found.target) === targetKey(target) &&
+    (target.kind !== "app" || (found.target.kind === "app" && isSameApp(found.target.appId, target.appId)))
+  )
 }
 
 const sameIdentity = (a: ProvedIdentity, b: ProvedIdentity): boolean =>
@@ -342,11 +379,11 @@ function doorLink(target: LinkTarget, facts: LinkFacts, at: Resolved): LinkResul
 
 const SHARE_PROTECTIONS: readonly string[] = ["expiring-link", "telegram-account", "code", "named-guest"]
 
-function shareLink(request: LinkRequest, facts: LinkFacts, share: ShareFact, at: Resolved, now: Date): LinkResult {
+function shareLink(person: string, target: LinkTarget, facts: LinkFacts, share: ShareFact, at: Resolved, now: Date): LinkResult {
   if (
-    share.for !== request.for ||
+    share.for !== person ||
     share.appId !== at.appId ||
-    targetKey(share.target) !== JSON.stringify([request.target.kind, at.suffix.page, at.suffix.query]) ||
+    targetKey(share.target) !== JSON.stringify([target.kind, at.suffix.page, at.suffix.query]) ||
     share.channel !== facts.channel?.kind ||
     !SHARE_PROTECTIONS.includes(share.protection)
   ) return no("share_not_matching", "ask_owner_for_share", "existing-share")
@@ -355,7 +392,9 @@ function shareLink(request: LinkRequest, facts: LinkFacts, share: ShareFact, at:
   const refusal = stateRefusal("existing-share", share.state)
   if (refusal) return refusal
   const url = publicHttpsUrl(share.url)
-  if (!url || share.installation !== at.fingerprint) return no("route_address_refused", "none", "existing-share")
+  // A share served under a paired daemon's path names that daemon: it must be this one.
+  const daemon = url && /^\/d\/([^/]*)/.exec(url.pathname)?.[1]
+  if (!url || share.installation !== at.fingerprint || (daemon !== undefined && daemon !== at.fingerprint)) return no("route_address_refused", "none", "existing-share")
   return {
     ok: true,
     route: "existing-share",
@@ -368,66 +407,68 @@ function shareLink(request: LinkRequest, facts: LinkFacts, share: ShareFact, at:
 }
 
 function judge(request: LinkRequest, facts: LinkFacts, now: Date): LinkResult {
-  // Preconditions: identity, channel, installation, target, authorization.
-  if (Number.isNaN(now.getTime()) || typeof request.for !== "string" || request.for === "") {
-    return no("invalid_request", "none")
-  }
-  const { recipient, channel, app } = facts
-  if (!recipient?.identity?.provider || !recipient.identity.subject || recipient.ref !== request.for) {
+  const person = request.for
+  const target = copyTarget(request.target)
+  // Preconditions, in this order: identity, channel, installation, requester, authorization, target.
+  if (Number.isNaN(now.getTime()) || typeof person !== "string" || person === "") return no("invalid_request", "none")
+  const { recipient, channel, app, requester } = facts
+  if (!recipient?.identity?.provider || !recipient.identity.subject || recipient.ref !== person) {
     return no("identity_unproved", "none")
   }
   const badChannel = channelRefusal(channel, recipient.identity.provider)
   if (badChannel || !channel) return badChannel ?? no("channel_unknown", "none")
   const fingerprint = facts.installation?.fingerprint
   if (typeof fingerprint !== "string" || !FINGERPRINT_RE.test(fingerprint)) return no("installation_unknown", "none")
-  const suffix = targetSuffix(request.target)
-  if (!app || facts.targetKnown !== true || !suffix) return no("target_unknown", "none")
-  const appId = assertAppId(app.id)
-  if (request.target.kind === "app" && !isSameApp(request.target.appId, appId)) return no("target_mismatch", "none")
-  const local = channel.kind === "local-console"
-  if (!local && app.remote !== "open") return no("app_closed_remotely", "open_on_machine")
-
-  const { requester } = facts
   const asker =
     requester?.kind === "person" ? requester.identity : requester?.kind === "agent" ? requester.answering : undefined
-  // Nobody established on the asking side is not "someone else": it closes, share or not.
-  if (!asker?.provider || !asker.subject) return no("requester_not_allowed", "none")
-  const self = sameIdentity(asker, recipient.identity)
+  if (!asker?.provider || !asker.subject || !sameIdentity(asker, recipient.identity)) {
+    return no("requester_not_allowed", "none")
+  }
 
+  // Authorization comes before anything that depends on whether the target
+  // exists, and an agent gets one answer for both.
+  const hidden = (refusal: LinkRefusal): LinkRefusal =>
+    requester?.kind === "agent" ? no("not_available", "none") : refusal
+  const appId = app && assertAppId(app.id)
+  const local = channel.kind === "local-console"
   if (local) {
-    if (facts.operatorProved !== true) return no("operator_not_proved", "open_on_machine")
+    if (!isLocalOperatorProof(facts.operatorProof)) return hidden(no("operator_not_proved", "open_on_machine"))
   } else if (
+    appId === undefined ||
     !isAllowedDecision(facts.decision, {
       identity: recipient.identity,
       permission: "app.screen.open",
       resource: encodeResource({ kind: "app", app: appId }),
     })
   ) {
-    return no("access_denied", "ask_owner_for_access")
+    return hidden(no("access_denied", "ask_owner_for_access"))
   }
+  const suffix = targetSuffix(target)
+  if (!app || appId === undefined || !suffix || !isFound(facts.found, target, appId, fingerprint)) {
+    return hidden(no("target_unknown", "none"))
+  }
+  if (target.kind === "app" && !isSameApp(target.appId, appId)) return no("target_mismatch", "none")
+  if (!local && app.remote !== "open") return no("app_closed_remotely", "open_on_machine")
 
   const at: Resolved = { appId, fingerprint, suffix }
   // The table, in order. A selected row is final, whatever its route answers.
+  if (local) return localLink(facts, at)
   const encrypted = app.requiresEncrypted !== false
-  if (self) {
-    if (local) return localLink(facts, at)
-    if (channel.kind === "paired") return pairedLink(facts, at)
-    if (channel.kind === "telegram") {
-      if (encrypted || channel.action === "open-in-browser") return pairedLink(facts, at)
-      // A fact that decides the row and is missing closes: it does not fall through to a share.
-      if (channel.owner !== true && channel.owner !== false) return no("not_owner", "open_from_paired_browser")
-      if (channel.owner) {
-        if (app.telegramDoor === "allowed") return doorLink(request.target, facts, at)
-        if (app.telegramDoor !== "denied") return no("app_not_allowed_on_telegram", "open_from_paired_browser")
-      }
+  if (channel.kind === "paired") return pairedLink(facts, at)
+  if (channel.kind === "telegram") {
+    if (encrypted || channel.action === "open-in-browser") return pairedLink(facts, at)
+    // A fact that decides the row and is missing closes: it does not fall through to a share.
+    if (channel.owner !== true && channel.owner !== false) return no("not_owner", "open_from_paired_browser")
+    if (channel.owner) {
+      if (app.telegramDoor === "allowed") return doorLink(target, facts, at)
+      if (app.telegramDoor !== "denied") return no("app_not_allowed_on_telegram", "open_from_paired_browser")
     }
   }
-  if (!local && facts.share) {
+  if (facts.share) {
     // A share goes through the tunnel.
     if (encrypted) return no("app_requires_encrypted_route", "open_from_paired_browser", "existing-share")
-    return shareLink(request, facts, facts.share, at, now)
+    return shareLink(person, target, facts, facts.share, at, now)
   }
-  if (!self) return no("requester_not_allowed", "none")
   if (channel.kind === "telegram" && channel.owner === true) {
     return no("app_not_allowed_on_telegram", "open_from_paired_browser")
   }
