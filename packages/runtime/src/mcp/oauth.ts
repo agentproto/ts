@@ -26,6 +26,7 @@ import {
   discoverOAuthServerInfo,
   type OAuthClientProvider,
 } from "@modelcontextprotocol/sdk/client/auth.js"
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
@@ -158,10 +159,9 @@ export function isMcpOAuthTokensRefusedError(error: unknown): error is McpOAuthT
 /** Wrap a transport fetch so transient token-endpoint failures and explicit
  *  refresh-token refusals become typed OAuth outcomes. Token requests are
  *  recognized by body (grant_type), not by URL shape. */
-export function wrapOAuthFetch(base: typeof fetch, alias: string, failure?: OAuthFailureState): typeof fetch {
-  return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const req = input instanceof Request ? input : undefined
-    const method = (init?.method ?? req?.method ?? "GET").toUpperCase()
+export function wrapOAuthFetch(base: FetchLike, alias: string, failure?: OAuthFailureState): FetchLike {
+  return async (input, init) => {
+    const method = (init?.method ?? "GET").toUpperCase()
     const rawBody = init?.body
     const body =
       typeof rawBody === "string"
@@ -214,7 +214,7 @@ export function wrapOAuthFetch(base: typeof fetch, alias: string, failure?: OAut
     }
     if (failure) failure.current = undefined
     return res
-  }) as typeof fetch
+  }
 }
 
 export interface McpOAuthProviderOptions {
