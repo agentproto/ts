@@ -11,7 +11,7 @@ import { withHiddenOutput } from "../../../automation/cron-redact.js"
 import { declaredFailureHostOf, setOperatorChannelProbe } from "../../../automation/declared-failure.js"
 import { createWebhookNotifier } from "../../../webhook-notifier.js"
 import { createRoutineRegistrar, type RoutineRegistrar } from "../../../automation/routine-registrar.js"
-import { isolationInputOf } from "../../../http/edge.js"
+import { isolationInputOf, ownOrigin } from "../../../http/edge.js"
 import { currentRunApp } from "../../../orchestration/run-launchers-context.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { createSessionsRegistry } from "../../../sessions/sessions.js"
@@ -202,6 +202,28 @@ describe("a routine an app declares fires with no request, and acts for that app
       // An id the registrar has never read, but that says whose it is.
       expect(runWithReach(page, () => appDoorRefusal("routine_set_enabled", { ref: `${RULES}/never-seen` }))).toBeDefined()
       expect(runWithReach(page, () => appDoorRefusal("routine_set_enabled", { ref: `${OTHER}/never-seen` }))).toBeUndefined()
+    } finally { scheduler.shutdown() }
+  })
+  it("a routine of an isolated app is fired by hand from that app only: the tick reaches it, the owner's hand fire without the app's origin does not", async () => {
+    vi.useFakeTimers({ now: new Date(2027, 0, 1, 3, 59, 30) })
+    let r: Awaited<ReturnType<typeof rig>>
+    try {
+      r = await rig()
+      await vi.advanceTimersByTimeAsync(61_000)
+    } finally { vi.useRealTimers() }
+    const { scheduler, inner, registrar, job, seen } = r
+    try {
+      await vi.waitFor(() => expect(inner.runs({ jobId: job.id }).runs.map(x => x.trigger)).toEqual(["schedule"]))
+      expect(seen.map(s => [s.app, s.refused])).toEqual([[RULES, false]])
+      seen.length = 0
+      await asOperator(() => scheduler.run(job.id))
+      await asOperator(() => registrar.trigger(`${RULES}/nightly`))
+      expect(seen.map(s => [s.app, s.refused])).toEqual([[undefined, true], [undefined, true]])
+      seen.length = 0
+      const own = { headers: { origin: ownOrigin(RULES, 4711) }, socket: { localPort: 4711 } } as unknown as IncomingMessage
+      await runWithReach(own, () => scheduler.run(job.id))
+      await runWithReach(own, () => registrar.trigger(`${RULES}/nightly`))
+      expect(seen.map(s => s.refused)).toEqual([false, false])
     } finally { scheduler.shutdown() }
   })
   it("a routine of an app that is not isolated is left as it was (no run identity is added)", async () => {
