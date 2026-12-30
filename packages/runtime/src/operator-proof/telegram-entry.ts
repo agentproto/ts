@@ -26,7 +26,8 @@ export const hasOwnerEntryProof = (): boolean => {
   return kind === "operator" || kind === "paired"
 }
 
-const answers = (e: EntryDefinition, config: string): boolean => e.provider === "telegram" && isApprovalBot(e.alias, config)
+export const isApprovalEntry = (e: EntryDefinition | undefined, config: string): boolean =>
+  e?.provider === "telegram" && typeof e.alias === "string" && isApprovalBot(e.alias, config)
 
 export const entryDefinitionChanged = (prev: EntryDefinition, next: EntryDefinition): boolean =>
   prev.provider !== next.provider ||
@@ -46,12 +47,12 @@ export const HOW_TO_SET_ENTRY =
 export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean }) | undefined, next: EntryDefinition, config: string): boolean {
   const owner = hasOwnerEntryProof()
   const changed = prev === undefined || entryDefinitionChanged(prev, next)
-  if (!owner && changed && (answers(next, config) || (prev !== undefined && answers(prev, config)))) {
+  if (!owner && changed && (isApprovalEntry(next, config) || isApprovalEntry(prev, config))) {
     throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to create or change. ${HOW_TO_SET_ENTRY}`)
   }
   if (!owner) return !changed && prev?.ownerProof === true
   const fresh = prev === undefined || prev.ownerProof === true || prev.secret !== next.secret
-  if (!fresh && answers(next, config)) {
+  if (!fresh && isApprovalEntry(next, config)) {
     throw new Error(`this entry was set without the owner's proof: give it a new secret. ${HOW_TO_SET_ENTRY}`)
   }
   return fresh
@@ -59,7 +60,7 @@ export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean 
 
 /** Deleting an entry of an approval bot takes the same proof: without it the owner's buttons stop working. */
 export function judgeEntryRemoval(prev: EntryDefinition | undefined, config: string): void {
-  if (prev !== undefined && !hasOwnerEntryProof() && answers(prev, config)) {
+  if (!hasOwnerEntryProof() && isApprovalEntry(prev, config)) {
     throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to delete. ${HOW_TO_SET_ENTRY}`)
   }
 }

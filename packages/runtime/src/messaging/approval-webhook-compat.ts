@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from "node:crypto"
-import { linkSync, readFileSync } from "node:fs"
-import { writeFileDurableSync } from "../durable-file.js"
+import { closeSync, linkSync, openSync, readFileSync, writeFileSync } from "node:fs"
+import { ensurePrivateFileModeSync, writeFileDurableSync } from "../durable-file.js"
 import { readApprovalBotAliases } from "../operator-proof/owner-keys.js"
 import type { InboundEndpoint, InboundEndpointStore } from "./inbound-endpoints.js"
 
 type ApprovalState = "owner-proven" | "carried-over"
 
 interface AcceptedEntry {
+  /** The entries file key, with the original slug recorded if it differs. */
   slug: string
+  entrySlug?: string
   provider: "telegram"
   alias: string
   secretHash: string
@@ -28,14 +30,18 @@ function hashSecret(secret: string): string {
   return createHash("sha256").update(secret).digest("hex")
 }
 
-function record(entry: InboundEndpoint | undefined, state: ApprovalState): AcceptedEntry | undefined {
-  if (entry?.provider !== "telegram" || typeof entry.slug !== "string" ||
+function record(slug: string, entry: InboundEndpoint | undefined, state: ApprovalState): AcceptedEntry | undefined {
+  if (entry?.provider !== "telegram" ||
       typeof entry.alias !== "string" || typeof entry.secret !== "string" || !entry.secret) return undefined
-  return { slug: entry.slug, provider: entry.provider, alias: entry.alias, secretHash: hashSecret(entry.secret), state }
+  return {
+    slug, provider: entry.provider, alias: entry.alias, secretHash: hashSecret(entry.secret), state,
+    ...(entry.slug !== slug ? { entrySlug: entry.slug } : {}),
+  }
 }
 
 function validRecord(entry: AcceptedEntry | null): boolean {
   return entry !== null && typeof entry === "object" && typeof entry.slug === "string" &&
+    (entry.entrySlug === undefined || typeof entry.entrySlug === "string") &&
     entry.provider === "telegram" && typeof entry.alias === "string" && typeof entry.secretHash === "string" &&
     /^[a-f0-9]{64}$/.test(entry.secretHash) && (entry.state === "owner-proven" || entry.state === "carried-over")
 }
@@ -46,7 +52,36 @@ function validTransition(data: Migration): boolean {
   if (!validRecord(previous)) return false
   const next = data.accepted.find(entry => entry.slug === previous.slug)
   return next?.state === "owner-proven" &&
-    (previous.alias !== next.alias || previous.secretHash !== next.secretHash)
+    differs(previous, next)
+}
+
+function differs(a: AcceptedEntry, b: AcceptedEntry): boolean {
+  return a.entrySlug !== b.entrySlug || a.alias !== b.alias || a.secretHash !== b.secretHash
+}
+
+function preserveDamagedState(path: string): void {
+  const backup = `${path}.damaged-${randomUUID()}`
+  try {
+    linkSync(path, backup)
+    return
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+  }
+
+  let contents: Buffer
+  try {
+    contents = readFileSync(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+    throw error
+  }
+  const fd = openSync(backup, "wx", 0o600)
+  try {
+    ensurePrivateFileModeSync(fd)
+    writeFileSync(fd, contents, { flush: true })
+  } finally {
+    closeSync(fd)
+  }
 }
 
 export function loadApprovalWebhookCompatibility(
@@ -81,9 +116,8 @@ export function loadApprovalWebhookCompatibility(
   const candidates = new Map((persisted?.candidates ?? []).map(entry => [entry.slug, entry]))
 
   function matches(saved: AcceptedEntry, slug: string, entry: InboundEndpoint): boolean {
-    const current = record(entry, saved.state)
-    return current !== undefined && slug === current.slug && saved.slug === current.slug &&
-      saved.provider === current.provider && saved.alias === current.alias && saved.secretHash === current.secretHash
+    const current = record(slug, entry, saved.state)
+    return current !== undefined && saved.slug === slug && saved.provider === current.provider && !differs(saved, current)
   }
 
   function apply(): void {
@@ -107,10 +141,10 @@ export function loadApprovalWebhookCompatibility(
 
   if (!persisted && !unreadable) {
     for (const [slug, entry] of endpoints) {
-      const proven = entry.ownerProof === true ? record(entry, "owner-proven") : undefined
-      const candidate = record(entry, "carried-over")
-      if (proven && slug === proven.slug) accepted.set(slug, proven)
-      else if (entry.approvalWriteVersion === undefined && candidate && slug === candidate.slug) candidates.set(slug, candidate)
+      const proven = entry.ownerProof === true ? record(slug, entry, "owner-proven") : undefined
+      const candidate = record(slug, entry, "carried-over")
+      if (proven) accepted.set(slug, proven)
+      else if (entry.approvalWriteVersion === undefined && candidate) candidates.set(slug, candidate)
     }
     dirty = true
   }
@@ -171,13 +205,11 @@ export function loadApprovalWebhookCompatibility(
   return {
     /** Stage a definition change before saving the entries file. */
     update(slug: string, entry?: InboundEndpoint): boolean {
-      const next = entry?.ownerProof === true ? record(entry, "owner-proven") : undefined
+      const next = entry?.ownerProof === true ? record(slug, entry, "owner-proven") : undefined
       if (unreadable) {
         if (!next) return true
         try {
-          // Keep the damaged inode under an exclusive name. The durable write
-          // replaces the original path only once the new state is ready.
-          linkSync(path, `${path}.damaged-${randomUUID()}`)
+          preserveDamagedState(path)
         } catch {
           console.warn("[inbound-endpoints] could not preserve the damaged approval webhook state.")
           return false
@@ -188,7 +220,9 @@ export function loadApprovalWebhookCompatibility(
         candidates.clear()
       }
       const current = accepted.get(slug)
-      if (next && current && (current.alias !== next.alias || current.secretHash !== next.secretHash)) {
+      if (previous?.slug === slug) {
+        if (!next || !differs(previous, next)) previous = undefined
+      } else if (!previous && next && current && differs(current, next)) {
         previous = current
       }
       if (next) accepted.set(slug, next)

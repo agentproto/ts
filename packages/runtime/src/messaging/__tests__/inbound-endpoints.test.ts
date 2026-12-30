@@ -2,10 +2,12 @@
  * Unit tests for InboundEndpointStore.
  */
 
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import * as durable from "../../durable-file.js"
+import { runWithProof } from "../../operator-proof/context.js"
 import { isUnsignedLegacyEndpoint } from "../inbound-endpoints.js"
 import { createInboundEndpointStore } from "../inbound-endpoints.js"
 
@@ -92,6 +94,50 @@ describe("InboundEndpointStore", () => {
       store.upsert({ insecure: true, slug: "a", provider: "generic", alias: "a", mode: "spawn" })
       expect(createInboundEndpointStore({ filePath }).get("a")?.slug).toBe("a")
     } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("loads an entry with no alias as written", () => {
+    const directory = mkdtempSync(join(tmpdir(), "inbound-endpoints-"))
+    try {
+      const filePath = join(directory, "entries.json")
+      const legacy = { slug: "old-slug", provider: "telegram", secret: "fixture", enabled: true }
+      writeFileSync(filePath, JSON.stringify({ legacy }))
+      const store = createInboundEndpointStore({ filePath })
+      expect(store.get("legacy")).toEqual(legacy)
+      store.flushSync()
+      expect(createInboundEndpointStore({ filePath }).get("legacy")).toEqual(legacy)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it.each(["ordinary caller", "owner"] as const)("retries ordinary creates and removals by the %s after a write failure", caller => {
+    const directory = mkdtempSync(join(tmpdir(), "inbound-endpoints-"))
+    const writer = vi.spyOn(durable, "writeFileDurableSync").mockImplementation(() => {
+      throw Object.assign(new Error("fixture directory is unwritable"), { code: "EACCES" })
+    })
+    vi.useFakeTimers()
+    try {
+      const filePath = join(directory, "entries.json")
+      writeFileSync(filePath, JSON.stringify({ old: { slug: "old", provider: "native" } }))
+      writeFileSync(join(directory, "config.json"), JSON.stringify({ approvals: { humanTelegramIds: ["42"] } }))
+      const store = createInboundEndpointStore({ filePath })
+      const changeEntries = () => {
+        expect(store.upsert({ slug: "first", provider: "native", alias: "test" }).slug).toBe("first")
+        expect(store.upsert({ slug: "second", provider: "telegram", alias: "ordinary", secret: "fixture" }).slug).toBe("second")
+        expect(store.remove("old")).toBe(true)
+      }
+      if (caller === "owner") runWithProof({ current: () => ({ kind: "operator" }) }, changeEntries)
+      else changeEntries()
+      expect(store.list().map(entry => entry.slug)).toEqual(["first", "second"])
+      writer.mockRestore()
+      vi.runOnlyPendingTimers()
+      expect(createInboundEndpointStore({ filePath }).list().map(entry => entry.slug)).toEqual(["first", "second"])
+    } finally {
+      writer.mockRestore()
+      vi.useRealTimers()
       rmSync(directory, { recursive: true, force: true })
     }
   })

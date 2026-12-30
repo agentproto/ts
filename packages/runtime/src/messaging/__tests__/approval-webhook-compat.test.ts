@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
@@ -9,6 +10,11 @@ import { isApprovalBot } from "../../operator-proof/owner-keys.js"
 import { approvalWebhookWarnings } from "../approval-webhook-compat.js"
 import { createInboundEndpointStore, type InboundEndpoint } from "../inbound-endpoints.js"
 import { handleProviderInbound } from "../http-inbound.js"
+
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof fs>()
+  return { ...actual, linkSync: vi.fn(actual.linkSync) }
+})
 
 const secret = "fixture-secret"
 const entry = { slug: "approval", provider: "telegram", alias: "default", secret, enabled: true, mode: "route-or-spawn", createdTs: 1 } as const
@@ -209,16 +215,32 @@ describe("approval webhook upgrade compatibility", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({})
   })
 
-  it("skips malformed entries with one warning without blocking a valid callback", async () => {
-    writeFileSync(file, JSON.stringify({
-      approval: entry, badNull: null, badString: "fixture-value", badNumber: 42, badArray: [],
-      badObject: { slug: "bad", provider: "telegram" },
-    }))
+  it("warns once and preserves skipped values through successive saves", async () => {
+    const skipped = { badNull: null, badString: "fixture-value", badNumber: 42, badArray: [] }
+    writeFileSync(file, JSON.stringify({ approval: entry, ...skipped }))
     const store = load()
     expect(store.list().map(value => value.slug)).toEqual(["approval"])
-    const warnings = vi.mocked(console.warn).mock.calls
-    expect(warnings).toEqual([["[inbound-endpoints] skipped invalid entries"]])
+    expect(vi.mocked(console.warn).mock.calls).toEqual([["[inbound-endpoints] skipped invalid entries"]])
     expect(await press(store)).toBe(true)
+    store.upsert({ slug: "__proto__", provider: "native", alias: "test" })
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject(skipped)
+    expect(load().get("__proto__")?.slug).toBe("__proto__")
+    store.remove("__proto__")
+    store.flushSync()
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject(skipped)
+  })
+
+  it.each([undefined, 42, "legacy-slug"])("accepts a legacy approval with stored slug %j and missing metadata", async slug => {
+    writeFileSync(file, JSON.stringify({
+      approval: { slug, provider: "telegram", alias: entry.alias, enabled: true, secret, ownerProof: true },
+    }))
+    const store = load()
+    expect(store.get("approval")?.slug).toBe(typeof slug === "string" ? slug : "approval")
+    expect(store.get("approval")?.mode).toBeUndefined()
+    expect(store.get("approval")?.createdTs).toBeUndefined()
+    expect(await press(store)).toBe(true)
+    store.flushSync()
+    expect(await press(load())).toBe(true)
   })
 
   it.each([1, 2, 3])("accepts the on-disk entry when proven write step %s fails", async failAt => {
@@ -230,7 +252,9 @@ describe("approval webhook upgrade compatibility", () => {
       if (++step === failAt) throw new Error("fixture write failure")
       realWrite(path, data, mode)
     })
-    asOwner(() => store.upsert({ ...entry, secret: "new-proven" }))
+    const change = () => asOwner(() => store.upsert({ ...entry, secret: "new-proven" }))
+    if (failAt < 3) expect(change).toThrow("could not save endpoint change")
+    else expect(change().secret).toBe("new-proven")
     writer.mockRestore()
     expect(step).toBe(failAt)
     const diskSecret = JSON.parse(readFileSync(file, "utf8")).approval.secret
@@ -250,7 +274,9 @@ describe("approval webhook upgrade compatibility", () => {
       if (++step === failAt) throw new Error("fixture write failure")
       realWrite(path, data, mode)
     })
-    asOwner(() => store.remove("approval"))
+    const remove = () => asOwner(() => store.remove("approval"))
+    if (failAt === 1) expect(remove).toThrow("could not save endpoint removal")
+    else expect(remove()).toBe(true)
     writer.mockRestore()
     expect(state().accepted).toHaveLength(1)
     const restarted = load()
@@ -262,7 +288,8 @@ describe("approval webhook upgrade compatibility", () => {
     writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
     const store = load()
     vi.spyOn(durable, "writeFileDurableSync").mockImplementationOnce(() => { throw new Error("fixture write failure") })
-    asOwner(() => store.upsert({ ...entry, provider: "native" }))
+    expect(() => asOwner(() => store.upsert({ ...entry, provider: "native" })))
+      .toThrow("could not save endpoint change")
     expect(store.get("approval")?.provider).toBe("telegram")
     expect(await press(load())).toBe(true)
   })
@@ -284,6 +311,25 @@ describe("approval webhook upgrade compatibility", () => {
     expect(await press(load())).toBe(failAt === 1)
   })
 
+  it("saves an unproven removal before withdrawing its approval record and retries after a failure", async () => {
+    const store = load()
+    writeFileSync(config, "{}")
+    const realWrite = durable.writeFileDurableSync
+    const writer = vi.spyOn(durable, "writeFileDurableSync").mockImplementationOnce(() => {
+      throw new Error("fixture write failure")
+    })
+    expect(store.remove("approval")).toBe(true)
+    expect(writer.mock.calls.map(([path]) => path)).toEqual([file])
+    expect(state().accepted).toHaveLength(1)
+    expect(await press(load())).toBe(true)
+    writer.mockClear()
+    writer.mockImplementation(realWrite)
+    store.flushSync()
+    expect(writer.mock.calls.map(([path]) => path)).toEqual([file, side])
+    expect(state().accepted).toEqual([])
+    expect(load().get("approval")).toBeUndefined()
+  })
+
   it("preserves a damaged side file and records only the newly proven endpoint", async () => {
     writeFileSync(file, JSON.stringify({ approval: entry, other: { ...entry, slug: "other", ownerProof: true } }))
     writeFileSync(side, "damaged")
@@ -298,6 +344,31 @@ describe("approval webhook upgrade compatibility", () => {
     expect(await press(restarted, "new-proven")).toBe(true)
     expect(restarted.get("other")?.ownerProof).toBeUndefined()
     expect(restarted.get("other")?.carriedOverApproval).toBeUndefined()
+  })
+
+  it("secures an approval after the damaged side file is removed", async () => {
+    writeFileSync(side, "damaged")
+    const store = load()
+    unlinkSync(side)
+    expect(asOwner(() => store.upsert({ ...entry, secret: "new-proven" })).ownerProof).toBe(true)
+    expect(readdirSync(directory).filter(name => name.includes(".damaged-"))).toHaveLength(0)
+    expect(await press(load(), "new-proven")).toBe(true)
+  })
+
+  it("copies damaged state privately when hard links are unavailable", async () => {
+    writeFileSync(side, "damaged", { mode: 0o644 })
+    const store = load()
+    const link = vi.mocked(fs.linkSync).mockClear().mockImplementationOnce(() => {
+      throw Object.assign(new Error("hard links unsupported"), { code: "ENOTSUP" })
+    })
+    asOwner(() => store.upsert({ ...entry, secret: "new-proven" }))
+    expect(link).toHaveBeenCalledOnce()
+    const preserved = readdirSync(directory).filter(name => name.startsWith("entries.json.approval-migration.damaged-"))
+    expect(preserved).toHaveLength(1)
+    const backup = join(directory, preserved[0]!)
+    expect(readFileSync(backup, "utf8")).toBe("damaged")
+    if (process.platform !== "win32") expect(statSync(backup).mode & 0o777).toBe(0o600)
+    expect(await press(load(), "new-proven")).toBe(true)
   })
 
   it("does not replace damaged state if it cannot be preserved", () => {
@@ -317,7 +388,8 @@ describe("approval webhook upgrade compatibility", () => {
       if (path === file) throw new Error("fixture write failure")
       realWrite(path, data, mode)
     })
-    asOwner(() => store.upsert({ ...entry, secret: "first" }))
+    expect(() => asOwner(() => store.upsert({ ...entry, secret: "first" })))
+      .toThrow("could not save endpoint change")
     expect(() => asOwner(() => store.upsert({ ...entry, secret: "second" })))
       .toThrow("could not finish saving the previous endpoint change")
     writer.mockRestore()

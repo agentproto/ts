@@ -16,7 +16,7 @@ import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
 import { writeFileDurableSync } from "../durable-file.js"
 import { loadApprovalWebhookCompatibility } from "./approval-webhook-compat.js"
-import { entryDefinitionChanged, hasOwnerEntryProof, judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
+import { entryDefinitionChanged, hasOwnerEntryProof, isApprovalEntry, judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -116,6 +116,8 @@ export function createInboundEndpointStore(
   let loadFailed = false
   let authorizationPending = false
   let persistTimer: ReturnType<typeof setTimeout> | null = null
+  const skippedEntries = new Map<string, unknown>()
+  const pendingWithdrawals = new Set<string>()
 
   // ── Load-on-construct ────────────────────────────────────────────────
 
@@ -144,17 +146,14 @@ export function createInboundEndpointStore(
 
     try {
       const parsed = JSON.parse(raw) as Record<string, InboundEndpoint>
-      let invalid = false
       for (const [key, endpoint] of Object.entries(parsed)) {
-        if (!endpoint || typeof endpoint !== "object" || Array.isArray(endpoint) ||
-            typeof endpoint.slug !== "string" || typeof endpoint.provider !== "string" ||
-            typeof endpoint.alias !== "string") {
-          invalid = true
+        if (!endpoint || typeof endpoint !== "object" || Array.isArray(endpoint)) {
+          skippedEntries.set(key, endpoint)
           continue
         }
-        out.set(key, endpoint)
+        out.set(key, typeof endpoint.slug === "string" ? endpoint : { ...endpoint, slug: key })
       }
-      if (invalid) console.warn("[inbound-endpoints] skipped invalid entries")
+      if (skippedEntries.size) console.warn("[inbound-endpoints] skipped invalid entries")
     } catch {
       loadFailed = true
       console.warn("[inbound-endpoints] corrupt file, starting empty")
@@ -236,11 +235,7 @@ export function createInboundEndpointStore(
 
   // ── Persistence (mirrors transmitter-bindings.ts) ───────────────────
 
-  const snapshot = (): Record<string, InboundEndpoint> => {
-    const out: Record<string, InboundEndpoint> = {}
-    for (const [key, endpoint] of endpoints.entries()) out[key] = endpoint
-    return out
-  }
+  const snapshot = (): Record<string, unknown> => Object.fromEntries([...skippedEntries, ...endpoints])
 
   const flushSync = (): boolean => {
     if (!persist) {
@@ -258,6 +253,12 @@ export function createInboundEndpointStore(
     }
     authorizationPending = false
     compatibility?.finish()
+    // Keep approval records until the entry deletion or replacement is durable.
+    if (pendingWithdrawals.size) {
+      for (const slug of pendingWithdrawals) compatibility?.update(slug)
+      pendingWithdrawals.clear()
+      compatibility?.flush()
+    }
     return true
   }
 
@@ -308,23 +309,32 @@ export function createInboundEndpointStore(
           ? { approvalWriteVersion: 1 } : {}),
       }
       if (authorizationChanged) {
-        if (authorizationPending && !flushSync()) throw new Error("could not finish saving the previous endpoint change")
-        const withdrawAfterSave = hasOwnerEntryProof() && previous !== undefined &&
+        const owner = hasOwnerEntryProof()
+        const mustSave = owner && (isApprovalEntry(previous, configPath) || isApprovalEntry(endpoint, configPath))
+        if (authorizationPending && !flushSync() && mustSave) throw new Error("could not finish saving the previous endpoint change")
+        const withdrawAfterSave = owner && previous !== undefined &&
           (!ownerProof || endpoint.provider !== "telegram" || !endpoint.secret)
         if (!withdrawAfterSave && compatibility?.update(e.slug, endpoint) === false) {
-          throw new Error("could not preserve approval webhook state")
+          if (mustSave) throw new Error("could not preserve approval webhook state")
+          delete endpoint.ownerProof
         }
+        skippedEntries.delete(e.slug)
+        pendingWithdrawals.delete(e.slug)
         endpoints.set(e.slug, endpoint)
         if (withdrawAfterSave) {
-          if (flushSync()) {
-            compatibility?.update(e.slug)
-            compatibility?.flush()
-          } else {
-            endpoints.set(e.slug, previous)
-          }
-        } else {
+          if (persist) pendingWithdrawals.add(e.slug)
+        } else if (endpoint.ownerProof && endpoint.provider === "telegram" && endpoint.secret) {
           authorizationPending = true
-          flushSync()
+        }
+        if (!flushSync()) {
+          if (mustSave) {
+            if (withdrawAfterSave) {
+              pendingWithdrawals.delete(e.slug)
+              endpoints.set(e.slug, previous)
+            }
+            throw new Error("could not save endpoint change")
+          }
+          schedulePersist()
         }
       } else {
         endpoints.set(e.slug, endpoint)
@@ -337,21 +347,18 @@ export function createInboundEndpointStore(
     remove(slug: string): boolean {
       const entry = endpoints.get(slug)
       judgeEntryRemoval(entry, configPath)
-      if (authorizationPending && !flushSync()) throw new Error("could not finish saving the previous endpoint change")
-      const owner = hasOwnerEntryProof()
-      const existed = endpoints.delete(slug)
-      if (existed) {
-        if (!owner) {
-          compatibility?.update(slug)
-          authorizationPending = true
-        }
-        if (!flushSync() && owner && entry) {
-          endpoints.set(slug, entry)
-          return false
-        }
-        if (owner) {
-          compatibility?.update(slug)
-          compatibility?.flush()
+      if (entry) {
+        const mustSave = hasOwnerEntryProof() && isApprovalEntry(entry, configPath)
+        if (authorizationPending && !flushSync() && mustSave) throw new Error("could not finish saving the previous endpoint change")
+        endpoints.delete(slug)
+        if (persist) pendingWithdrawals.add(slug)
+        if (!flushSync()) {
+          if (mustSave) {
+            pendingWithdrawals.delete(slug)
+            endpoints.set(slug, entry)
+            throw new Error("could not save endpoint removal")
+          }
+          schedulePersist()
         }
       }
       // Always forget the slug's seen ids, on disk too, so a re-created slug
@@ -361,7 +368,7 @@ export function createInboundEndpointStore(
         seen.delete(slug)
         writeSeenFile()
       }
-      return existed
+      return entry !== undefined
     },
 
     list(): InboundEndpoint[] {
