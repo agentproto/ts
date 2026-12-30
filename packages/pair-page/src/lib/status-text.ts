@@ -19,7 +19,12 @@ export interface SimplePairingText {
   /** No deep link: same instruction, minus the app sentence. */
   onceOnly: string
   connected: string
+  /** Quiet link under the button for people without a screen on the computer. */
+  otherWays: string
 }
+
+/** Existing public phone-pairing guide on the docs site. */
+export const PAIRING_DOCS_URL = "https://agentproto.sh/docs/cli/guides/phone-pairing"
 
 export interface StatusText {
   daemonFallback: string
@@ -55,6 +60,7 @@ const EN: StatusText = {
     once: "You only need to do this once. The app will open on its own afterwards.",
     onceOnly: "You only need to do this once.",
     connected: "I've connected it",
+    otherWays: "Other ways to connect",
   },
   connecting: {
     eyebrow: "paired · connecting",
@@ -133,6 +139,7 @@ const FR: StatusText = {
     once: "C'est à faire une seule fois. L'app s'ouvrira ensuite toute seule.",
     onceOnly: "C'est à faire une seule fois.",
     connected: "J'ai relié ce navigateur",
+    otherWays: "Autres façons de relier",
   },
   connecting: {
     eyebrow: "appairé · connexion",
@@ -210,6 +217,7 @@ export interface NotPairedCopy {
   steps: readonly [string, string, string]
   once: string
   button: string
+  otherWays: string
 }
 
 /** Every visible string of the simple not_paired screen. */
@@ -221,5 +229,6 @@ export function notPairedCopy(lang: Lang, device: DeviceKind, deep: boolean): No
     steps: device === "phone" ? simple.phone : simple.computer,
     once: deep ? simple.once : simple.onceOnly,
     button: simple.connected,
+    otherWays: simple.otherWays,
   }
 }

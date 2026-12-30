@@ -17,7 +17,8 @@ import {
 import { daemonOrigin } from "../lib/host"
 import { isOutdatedPairingError, statusPath } from "../lib/pair"
 import { selectResumablePending } from "../lib/pending"
-import { consumeResume, pageResumeStorage } from "../lib/resume"
+import { clearResume, forgetDaemonPairing, pageResumeStorage } from "../lib/resume"
+import { pairingCompletePath, pairingFailed } from "../lib/status-target"
 import {
   currentMode,
   forgetPairing,
@@ -164,6 +165,7 @@ export function startPairPage(root: HTMLElement): void {
     }
     const pairings = await pairStore().list()
     persistence = await ensurePersistence(navigator.storage)
+    if (persistence === "best-effort" && pairings.length > 0) clearResume(pageResumeStorage())
     const launch = new URLSearchParams(window.location.search).get("launch") === "1"
     // Home-screen launch with a single daemon: straight to it.
     if (launch && pairings.length === 1) {
@@ -204,7 +206,7 @@ export function startPairPage(root: HTMLElement): void {
               button(
                 "Forget",
                 () => {
-                  void forgetPairing(c.id).then(loadHome)
+                  void forgetDaemonPairing(c.id, pageResumeStorage(), forgetPairing).then(loadHome)
                 },
                 { variant: "secondary" },
               ),
@@ -270,15 +272,16 @@ export function startPairPage(root: HTMLElement): void {
       // A worker already running for this daemon (a re-pair after a revoke
       // or an outdated pairing) still holds the old credential's client.
       postToWorker(reg, { type: "agentproto-pair:reset" })
-      // The app this browser originally asked for (if any) opens right away;
-      // otherwise the status page takes over and opens the Control Center.
-      const resumed = consumeResume(pageResumeStorage(), credential.id, Date.now())
-      window.location.replace(resumed ?? statusPath(credential.id))
+      // Always go through the status page: it shows the storage warning when
+      // needed and then opens the remembered app (if any).
+      window.location.replace(pairingCompletePath(credential.id, pageResumeStorage(), Date.now()))
     } catch (err) {
       client.close()
-      // The attempt is dead (expired, revoked, outdated, or the credential was
-      // not kept): drop its pending record so a reload does not resume it.
+      // The attempt is dead (expired, revoked, declined, outdated, or the
+      // credential was not kept): drop its pending record and the remembered
+      // app path so nothing is left behind.
       await pendingStore().delete(credential.id).catch(() => {})
+      pairingFailed(pageResumeStorage())
       show(errorView(err))
     }
   }
@@ -342,6 +345,7 @@ export function startPairPage(root: HTMLElement): void {
       show(waitingView(record))
       await waitForApproval(record)
     } catch (err) {
+      pairingFailed(pageResumeStorage())
       show(errorView(err))
     }
   })()

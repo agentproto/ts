@@ -219,6 +219,19 @@ code {
   overflow-wrap: anywhere;
 }
 
+.quiet-link {
+  align-self: center;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.4;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.quiet-link:hover {
+  color: var(--muted);
+}
+
 .list {
   display: flex;
   flex-direction: column;

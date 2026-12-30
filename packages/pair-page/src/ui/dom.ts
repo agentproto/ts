@@ -123,3 +123,11 @@ export function externalLink(label: string, href: string): HTMLElement {
   a.setAttribute("rel", "noopener noreferrer")
   return a
 }
+
+/** A small quiet link under the main button (e.g. the public pairing docs). */
+export function quietLink(label: string, href: string): HTMLElement {
+  const a = h("a", { class: "quiet-link", href }, label)
+  a.setAttribute("target", "_blank")
+  a.setAttribute("rel", "noopener noreferrer")
+  return a
+}

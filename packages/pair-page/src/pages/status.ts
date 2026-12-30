@@ -25,12 +25,12 @@ import { ensurePersistence, type PersistenceState } from "../lib/storage"
 import { handoffLooped } from "../lib/redirect-guard"
 import { currentDeviceKind } from "../lib/device"
 import { currentLang } from "../lib/lang"
-import { consumeResume, pageResumeStorage, rememberResume } from "../lib/resume"
+import { forgetDaemonPairing, pageResumeStorage } from "../lib/resume"
 import { createPoller } from "../lib/poll"
-import { planStatusTargets } from "../lib/status-target"
-import { notPairedCopy, pairingSteps, statusText } from "../lib/status-text"
+import { chooseOpenTarget, planStatusTargets, rememberMissingTarget as rememberTarget } from "../lib/status-target"
+import { notPairedCopy, PAIRING_DOCS_URL, pairingSteps, statusText } from "../lib/status-text"
 import { isTelegramWebview, telegramLanguage } from "../lib/telegram"
-import { button, code, errorText, fingerprint, linkButton, orderedSteps, p, render, shell } from "../ui/dom"
+import { button, code, errorText, fingerprint, linkButton, orderedSteps, p, quietLink, render, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
 
 /** How often to ask the worker for its state. Each message also keeps a worker
@@ -77,8 +77,13 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   const resumeStorage = pageResumeStorage()
 
   const forget = async (): Promise<void> => {
-    await forgetPairing(id)
+    await forgetDaemonPairing(id, resumeStorage, forgetPairing)
     window.location.replace("/pair")
+  }
+
+  /** Remember the requested app only once a missing credential is confirmed. */
+  const rememberMissingTarget = (): void => {
+    rememberTarget(id, { requestedDeep, resumePath }, true, resumeStorage, Date.now())
   }
 
   // The worker answers every POLL_MS with the same state most of the time.
@@ -167,9 +172,6 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         )
         return
       case "not_paired": {
-        if (requestedDeep && resumePath && isPairingId(id)) {
-          rememberResume(resumeStorage, id, resumePath, Date.now())
-        }
         const copy = notPairedCopy(lang, device, requestedDeep)
         render(
           root,
@@ -179,6 +181,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
             orderedSteps(copy.steps),
             p(copy.once),
             button(copy.button, () => void recheck()),
+            quietLink(copy.otherWays, PAIRING_DOCS_URL),
           ),
         )
         return
@@ -221,6 +224,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
       } else {
         const hasRecovery = (await recoveryStore().get(id).catch(() => undefined)) !== undefined
         if (!shouldAttemptRecovery(false, hasRecovery)) {
+          rememberMissingTarget()
           draw({ state: "not_paired" })
           return
         }
@@ -238,10 +242,15 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     const status = event.data
     if (stopped || !isPairWorkerStatus(status) || status.id !== id) return
     if (status.daemonName) name = status.daemonName
-    draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
+    if (status.state === "not_paired") rememberMissingTarget()
     if (status.state === "open") {
       stopped = true
       poller.stop()
+      // The page's own requested app wins over any stored path; the stored
+      // path is only a fallback when no app was requested. Either way the
+      // slot is cleared now so no path is left behind.
+      const target = chooseOpenTarget(id, requestedDeep, nextUrl, resumeStorage, Date.now())
+      nextUrl = target
       // A browser that may erase the pairing: show the warning once per tab
       // session instead of passing straight through it.
       const ss = safeSessionStorage()
@@ -250,10 +259,11 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         draw({ state: "open" })
         return
       }
-      const target = consumeResume(resumeStorage, id, Date.now()) ?? nextUrl
       if (handoffLooped(safeSessionStorage(), id, target)) draw({ state: "stuck" })
       else window.location.replace(target)
+      return
     }
+    draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
   }
 
   if (!isPairingId(id)) {
@@ -313,6 +323,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
       // reattach QR-lessly. Only "neither" means the phone must pair again.
       const hasRecovery = (await recoveryStore().get(id).catch(() => undefined)) !== undefined
       if (!shouldAttemptRecovery(false, hasRecovery)) {
+        rememberMissingTarget()
         draw({ state: "not_paired" })
         return
       }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { DeviceKind } from "../lib/device"
 import { detectLang } from "../lib/lang"
-import { notPairedCopy, pairingSteps, statusText } from "../lib/status-text"
+import { notPairedCopy, PAIRING_DOCS_URL, pairingSteps, statusText } from "../lib/status-text"
 import { telegramLanguage } from "../lib/telegram"
 
 describe("detectLang", () => {
@@ -123,6 +123,12 @@ describe("simple not_paired screen copy", () => {
     expect(notPairedCopy("en", "phone", true).button).toBe("I've connected it")
   })
 
+  it("has the quiet other-ways link labels and the existing public pairing docs URL", () => {
+    expect(notPairedCopy("fr", "phone", true).otherWays).toBe("Autres façons de relier")
+    expect(notPairedCopy("en", "phone", true).otherWays).toBe("Other ways to connect")
+    expect(PAIRING_DOCS_URL).toBe("https://agentproto.sh/docs/cli/guides/phone-pairing")
+  })
+
   it("speaks to this device kind in step 1 and shares steps 2 and 3", () => {
     const frPhone = notPairedCopy("fr", "phone", true).steps
     const frComputer = notPairedCopy("fr", "computer", true).steps
@@ -186,7 +192,7 @@ describe("simple not_paired screen copy", () => {
       for (const device of devices) {
         for (const deep of [true, false]) {
           const copy = notPairedCopy(lang, device, deep)
-          const visible = [copy.title, ...copy.steps, copy.once, copy.button].join(" ")
+          const visible = [copy.title, ...copy.steps, copy.once, copy.button, copy.otherWays].join(" ")
           for (const pattern of forbidden) expect(visible, `${lang}/${device}/${deep}: ${pattern}`).not.toMatch(pattern)
         }
       }

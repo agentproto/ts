@@ -5,8 +5,15 @@
  * and direct deep-link cases are unit-testable under node.
  */
 
-import { controlCenterUrl, isPairingId } from "./pair"
-import { safePairingPath, validResumePath } from "./resume"
+import { controlCenterUrl, isPairingId, statusPath } from "./pair"
+import {
+  clearResume,
+  consumeResume,
+  rememberResume,
+  safePairingPath,
+  validResumePath,
+  type ResumeStorage,
+} from "./resume"
 
 /** Only ever send the user back inside this pairing's own scope. */
 export function resolveNext(
@@ -49,4 +56,55 @@ export function planStatusTargets(
     }
   }
   return { next, requestedDeep, resumePath }
+}
+
+/**
+ * Pick the target to open once the tunnel is open. A requested app (path or
+ * validated `next=`) always wins, with its query/session intact; the stored
+ * path is only a fallback when no app was requested. The slot is cleared in
+ * both cases so no path is left behind.
+ */
+export function chooseOpenTarget(
+  id: string,
+  requestedDeep: boolean,
+  nextUrl: string,
+  storage: ResumeStorage | undefined,
+  now: number = Date.now(),
+): string {
+  let target = nextUrl
+  if (!requestedDeep) {
+    const stored = consumeResume(storage, id, now)
+    if (stored) target = stored
+  }
+  clearResume(storage)
+  return target
+}
+
+/**
+ * Remember the requested app only once the missing credential is confirmed
+ * (not on the URL hint alone).
+ */
+export function rememberMissingTarget(
+  id: string,
+  plan: Pick<StatusTargets, "requestedDeep" | "resumePath">,
+  missingConfirmed: boolean,
+  storage: ResumeStorage | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (!missingConfirmed || !plan.requestedDeep || !plan.resumePath || !isPairingId(id)) return false
+  return rememberResume(storage, id, plan.resumePath, now)
+}
+
+/**
+ * After a pairing is confirmed, always go through the status page: it shows
+ * the storage warning first when the browser may erase the pairing, then
+ * opens the remembered app (if any). The slot is left untouched for it.
+ */
+export function pairingCompletePath(id: string, _storage?: ResumeStorage, _now: number = Date.now()): string {
+  return statusPath(id)
+}
+
+/** A failed or declined pairing must not leave a remembered app path behind. */
+export function pairingFailed(storage: ResumeStorage | undefined): void {
+  clearResume(storage)
 }

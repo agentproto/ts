@@ -21,6 +21,9 @@ export interface ResumeStorage {
  *  refused before the URL parser sees them. */
 const DEFAULT_ORIGIN = "https://pair.invalid"
 
+/** Longest path the resume slot will accept. */
+export const MAX_RESUME_PATH = 2048
+
 /** `window.localStorage`, or undefined when it is unavailable or denied. */
 export function pageResumeStorage(): ResumeStorage | undefined {
   try {
@@ -42,13 +45,55 @@ interface ResumeRecord {
   expiresAt: number
 }
 
+/** Decode one layer of valid %XX escapes; leave malformed `%` sequences alone
+ *  so a literal encoded percent sign (`100%25.txt`) is accepted. */
+function decodePercentOnce(value: string): string {
+  return value.replace(/%[0-9a-fA-F]{2}/g, seq => {
+    try {
+      return decodeURIComponent(seq)
+    } catch {
+      return seq
+    }
+  })
+}
+
+/** Does `value` contain a `.` or `..` segment, raw or up to double-encoded? */
+function hasDotSegment(value: string): boolean {
+  let current = value
+  for (let depth = 0; depth < 4; depth++) {
+    for (const segment of current.split(/[/\\?#]/)) {
+      if (segment === "." || segment === "..") return true
+    }
+    const decoded = decodePercentOnce(current)
+    if (decoded === current) return false
+    current = decoded
+  }
+  return false
+}
+
+/** An encoded `?` or `#` followed by dot segments: decoding the separator
+ *  would turn the dot segments into query/fragment text and hide them from a
+ *  second normalisation. Refuse it. */
+function encodedSeparatorBeforeDots(value: string): boolean {
+  const match = /%(?:3f|23)/i.exec(value)
+  if (!match) return false
+  return hasDotSegment(value.slice(match.index + 3))
+}
+
+function separatorBeforeDots(value: string): boolean {
+  const index = value.search(/[?#]/)
+  if (index < 0) return false
+  return hasDotSegment(value.slice(index + 1))
+}
+
 /**
  * Shared path check for the status page's hand-off (`resolveNext`) and the
  * resume slot: `candidate` must be a relative path inside this pairing's own
  * scope. Raw, percent-encoded and double-encoded dot segments are refused by
  * normalising `new URL(candidate, origin).pathname` (and its decoded form)
  * and checking it still starts with the pairing scope. Encoded slashes in app
- * ids (`%40scope%2Fname`) stay encoded and are allowed.
+ * ids (`%40scope%2Fname`) stay encoded and are allowed, as is an encoded
+ * percent sign (`100%25.txt`).
  */
 export function safePairingPath(
   id: string,
@@ -56,8 +101,10 @@ export function safePairingPath(
   origin: string = DEFAULT_ORIGIN,
 ): string | null {
   if (typeof candidate !== "string" || !isPairingId(id)) return null
+  if (candidate.length > MAX_RESUME_PATH) return null
   if (!candidate.startsWith("/") || candidate.startsWith("//")) return null
   if (candidate.includes("\\")) return null
+  if (encodedSeparatorBeforeDots(candidate)) return null
   const scope = pairingScope(id)
   let base: URL
   try {
@@ -69,6 +116,7 @@ export function safePairingPath(
   // Check the normalised pathname, then decode and normalise again so
   // percent-encoded and double-encoded dot segments cannot escape the scope.
   for (let depth = 0; depth < 4; depth++) {
+    if (encodedSeparatorBeforeDots(current)) return null
     let url: URL
     try {
       url = new URL(current, base)
@@ -77,12 +125,9 @@ export function safePairingPath(
     }
     if (url.origin !== base.origin) return null
     if (!url.pathname.startsWith(scope) || url.pathname.includes("//")) return null
-    let decoded: string
-    try {
-      decoded = decodeURIComponent(url.pathname)
-    } catch {
-      return null
-    }
+    if (encodedSeparatorBeforeDots(url.pathname)) return null
+    const decoded = decodePercentOnce(url.pathname)
+    if (separatorBeforeDots(decoded)) return null
     if (decoded === url.pathname) return candidate
     current = decoded
   }
@@ -93,12 +138,33 @@ export function safePairingPath(
  * The same rules the status page applies to its hand-off target: this
  * pairing's own scope, a relative path, no `//` or backslash (so never an
  * absolute or protocol-relative URL), no dot segments that could escape the
- * scope, and no query string or fragment.
+ * scope, no query string or fragment, and at most 2048 characters.
  */
 export function validResumePath(id: string, candidate: unknown, origin: string = DEFAULT_ORIGIN): candidate is string {
   if (typeof candidate !== "string") return false
+  if (candidate.length > MAX_RESUME_PATH) return false
   if (candidate.includes("?") || candidate.includes("#")) return false
   return safePairingPath(id, candidate, origin) !== null
+}
+
+/** Remove the remembered path (forget, decline, hand-off, storage warning). */
+export function clearResume(storage: ResumeStorage | undefined): void {
+  if (!storage) return
+  try {
+    storage.removeItem(RESUME_KEY)
+  } catch {
+    // Storage denied: nothing was remembered here anyway.
+  }
+}
+
+/** "Forget this daemon" (and the pair home Forget button): drop the slot too. */
+export async function forgetDaemonPairing(
+  id: string,
+  storage: ResumeStorage | undefined,
+  forget: (id: string) => Promise<void>,
+): Promise<void> {
+  clearResume(storage)
+  await forget(id)
 }
 
 /** Remember `path` for `id`; refuses anything outside the pairing's scope. */
@@ -120,8 +186,9 @@ export function rememberResume(
 
 /**
  * Read the remembered path and remove it in the same call: one use. Returns
- * null for a foreign daemon, an invalid/absolute/`//` path, an expired record
- * or a second read. A rejected record is dropped too, never retried.
+ * null for a foreign daemon, an invalid/absolute/`//` path, an expired or
+ * over-long-validity record, or a second read. A rejected record is dropped
+ * too, never retried.
  */
 export function consumeResume(
   storage: ResumeStorage | undefined,
@@ -133,10 +200,10 @@ export function consumeResume(
   try {
     raw = storage.getItem(RESUME_KEY)
     if (raw === null) return null
-    storage.removeItem(RESUME_KEY)
   } catch {
     return null
   }
+  clearResume(storage)
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -146,7 +213,7 @@ export function consumeResume(
   if (typeof parsed !== "object" || parsed === null) return null
   const { id: storedId, path, expiresAt } = parsed as Partial<ResumeRecord>
   if (storedId !== id) return null
-  if (typeof expiresAt !== "number" || !(expiresAt > now)) return null
+  if (typeof expiresAt !== "number" || !(expiresAt > now) || expiresAt > now + RESUME_TTL_MS) return null
   if (!validResumePath(id, path)) return null
   return path
 }

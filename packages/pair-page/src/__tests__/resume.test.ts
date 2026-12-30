@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   RESUME_KEY,
   RESUME_TTL_MS,
   consumeResume,
+  forgetDaemonPairing,
   rememberResume,
   validResumePath,
   type ResumeStorage,
@@ -101,6 +102,36 @@ describe("resume path", () => {
     }
   })
 
+  it("accepts a path with an encoded percent sign", () => {
+    const path = `/d/${A}/apps/100%25.txt`
+    expect(validResumePath(A, path), path).toBe(true)
+    const storage = memoryStorage()
+    expect(rememberResume(storage, A, path, NOW)).toBe(true)
+    expect(consumeResume(storage, A, NOW + 1_000)).toBe(path)
+  })
+
+  it("refuses an encoded ? or # followed by dot segments", () => {
+    for (const path of [
+      `/d/${A}/apps/x%3F/../pair`,
+      `/d/${A}/apps/x%3F/%2e%2e/%2e%2e/pair`,
+      `/d/${A}/apps/x%3F/%252e%252e/%252e%252e/pair`,
+      `/d/${A}/apps/x%23/../pair`,
+      `/d/${A}/apps/x%23/%252e%252e/%252e%252e/pair`,
+    ]) {
+      expect(validResumePath(A, path), path).toBe(false)
+      expect(rememberResume(memoryStorage(), A, path, NOW), path).toBe(false)
+      expect(consumeResume(stored(A, path, NOW + 60_000), A, NOW), path).toBeNull()
+    }
+  })
+
+  it("refuses paths over 2048 characters", () => {
+    const long = `/d/${A}/apps/` + "a".repeat(2049 - `/d/${A}/apps/`.length)
+    expect(long.length).toBe(2049)
+    expect(validResumePath(A, long)).toBe(false)
+    expect(rememberResume(memoryStorage(), A, long, NOW)).toBe(false)
+    expect(consumeResume(stored(A, long, NOW + 60_000), A, NOW)).toBeNull()
+  })
+
   it("rejects an expired record", () => {
     const storage = memoryStorage()
     rememberResume(storage, A, DEEP_A, NOW)
@@ -109,12 +140,26 @@ describe("resume path", () => {
     expect(storage.store.size).toBe(0)
   })
 
+  it("rejects an expiresAt beyond now + 10 minutes", () => {
+    expect(consumeResume(stored(A, DEEP_A, NOW + RESUME_TTL_MS + 1), A, NOW)).toBeNull()
+    expect(consumeResume(stored(A, DEEP_A, NOW + RESUME_TTL_MS), A, NOW)).toBe(DEEP_A)
+  })
+
   it("never trusts a query string or fragment in the remembered path", () => {
     for (const path of [`${DEEP_A}?next=//evil`, `${DEEP_A}#frag`]) {
       expect(validResumePath(A, path), path).toBe(false)
       expect(rememberResume(memoryStorage(), A, path, NOW), path).toBe(false)
       expect(consumeResume(stored(A, path, NOW + 60_000), A, NOW), path).toBeNull()
     }
+  })
+
+  it("forgetting a daemon clears the slot too", async () => {
+    const storage = memoryStorage()
+    rememberResume(storage, A, DEEP_A, NOW)
+    const forget = vi.fn(async () => {})
+    await forgetDaemonPairing(A, storage, forget)
+    expect(forget).toHaveBeenCalledWith(A)
+    expect(consumeResume(storage, A, NOW + 1_000)).toBeNull()
   })
 
   it("survives missing or throwing storage and malformed records", () => {
