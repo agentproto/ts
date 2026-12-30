@@ -7727,7 +7727,7 @@ export function createSessionsRegistry(opts?: {
         // can legitimately be "" (a fresh fallback spawn with no continuity),
         // so it's gated on `!== undefined` rather than truthiness — a truthy
         // gate would silently drop the empty-string case.
-        ...resumeLineage(input.resumedFrom),
+        ...resumeLineage(input.resumedFrom), ...(input.replaces ? { restartOf: input.replaces } : {}),
         ...(input.resumeVia !== undefined ? { resumeVia: input.resumeVia } : {}),
         ...(restartPolicy ? { restartPolicy } : {}),
         ...(input.turnRetry ? { turnRetry: input.turnRetry } : {}),
