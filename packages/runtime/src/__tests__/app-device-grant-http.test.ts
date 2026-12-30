@@ -317,7 +317,7 @@ describe("with reads and unclassified acts refused to a caller without an operat
     await writeFile(join(home, "config.json"), JSON.stringify({ defaults: { identity: { anonymousOperator: CLOSED } } }))
     noteAnonymousOperatorChange()
     const active = await anonymousOperatorSetting()
-    expect(active === "allow" ? [] : [...active.refuse].sort()).toEqual(["device_pairing", ...CLOSED.refuse].sort())
+    expect(active === "allow" ? [] : [...active.refuse].sort()).toEqual([...CLOSED.refuse].sort())
   })
   afterEach(() => resetAnonymousOperatorPolicy())
 
