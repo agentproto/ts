@@ -36,6 +36,11 @@ const input = (handle: AgentHandle, body = "You are a trip scout.") => ({
 const joined = (w: string[]) => w.join("\n")
 
 describe("projectAgentToSpawn", () => {
+  it("reads a bare `agentproto/<name>` item as the built-in `<name>`", () => {
+    const tools = ["agentproto/message_parent", "message_send", "other/tool"]
+    expect(projectAgentToSpawn(input(scout({ tools })), {}).tools).toEqual(["message_parent", "message_send", "other/tool"])
+  })
+
   it("a manifest-native adapter gets the AGENT.md path as its declared option, plus the gateway tool scope", () => {
     const p = projectAgentToSpawn(input(scout()), { agentManifestOption: "agent" })
     expect(p).toEqual({

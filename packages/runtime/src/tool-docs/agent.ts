@@ -160,7 +160,7 @@ export const agentToolDoc = defineToolFamilyDoc({
         },
       ],
       returns:
-        "`delivery` (`delivered`, `queued-mid-turn`, `duplicate`, ...), `pending`, `queueId`, and a `hint` when the prompt is parked behind a running turn. A prompt sent by another session reaches the target wrapped in the daemon-attested `<agentproto-message>` envelope (sender session id, label, relation — the same envelope `message_send` uses), while an operator prompt (UI, CLI, Telegram) stays raw text. A slash command is always sent verbatim with its leading `/`.",
+        "`delivery` (`delivered`, `queued-mid-turn`, `duplicate`, ...), `pending`, `queueId`, and a `hint` when the prompt is parked behind a running turn. A prompt sent by another session reaches the target wrapped in the daemon-attested `<agentproto-message>` envelope (sender session id, label, relation — the same envelope `message_send` uses), while a proven operator prompt (operator or paired-device proof, Telegram) stays raw text. A request that proves neither a session nor the operator arrives wrapped with `from=\"unknown\"`. A slash command is always sent verbatim with its leading `/`.",
       pitfalls: [
         "Compaction holds prompts until it finishes, even with `interrupt: true` or an expired `deliverWithin`.",
         "Stale operator and parent prompts move ahead of child wakes. The daemon retries opted-in steering on long turns.",

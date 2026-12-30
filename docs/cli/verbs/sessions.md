@@ -1243,11 +1243,18 @@ agentproto sessions message ses_abc12 "FYI: main was force-pushed" --urgency fyi
 agentproto sessions message ses_abc12 "stop, the spec changed" --urgency interrupt
 ```
 
-Sends a typed message to the session **as the human operator**. It's
-recorded as a `session-message` from `human` (never a `user-prompt`),
-rendered to the agent inside a daemon-attested `<agentproto-message>`
-tag, and routed by `--urgency` like any other message (see the tier
-table below). A human sender keeps `interrupt`. `--kind` is one of
+Sends a typed message to the session. It's recorded as a
+`session-message` (never a `user-prompt`), rendered to the agent inside a
+daemon-attested `<agentproto-message>` tag, and routed by `--urgency` like
+any other message (see the tier table below). The daemon decides who it is
+from, here and for `sessions prompt`:
+
+- from your own terminal (the call carries an operator proof): `human`;
+- from inside a session that holds a session token: that session, under
+  the same rules as `message_send`;
+- anything else: `unknown`. It is never shown as the human.
+
+A sender that is not a session keeps `interrupt`. `--kind` is one of
 `report` (default), `question`, `blocker`, `done`, `notice`.
 
 ### `checkpoint <id-or-name>`

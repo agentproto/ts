@@ -2,7 +2,10 @@
  * A person who writes to a session through the interfaces (the HTTP prompt route, which the CLI and the panels call) resets the
  * count of reminders, in both arms of the route; a prompt of another session does not.
  */
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createMcpServer } from "@agentproto/mcp-server"
@@ -13,6 +16,7 @@ import { createRuntimeEvents } from "../../../events.js"
 import { createRefusalReminder, watchForReminders } from "../index.js"
 import { HUMAN_PROMPT_SOURCES } from "../installed.js"
 import { PERSON_INBOUND_PROVIDERS } from "../../../messaging/inbound-adapters.js"
+import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../../../operator-proof/client.js"
 
 const idle = (): AgentSessionLike => ({ sessionId: "x", async *send() { yield { kind: "turn-end", reason: "completed" } }, async cancel() {}, async close() {} }) as never
 const freePort = (): Promise<number> => new Promise((resolve, reject) => {
@@ -21,7 +25,26 @@ const freePort = (): Promise<number> => new Promise((resolve, reject) => {
   srv.listen(0, "127.0.0.1", () => { const port = (srv.address() as AddressInfo).port; srv.close(() => resolve(port)) })
 })
 
+/** A daemon home of its own, holding the operator credential the proofs are signed with. */
+function useTempHome(): void {
+  let home = ""
+  let previousHome: string | undefined
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "reminder-home-"))
+    previousHome = process.env.AGENTPROTO_HOME
+    process.env.AGENTPROTO_HOME = home
+    ensureOperatorCredentialFile()
+  })
+  afterEach(() => {
+    if (previousHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = previousHome
+    rmSync(home, { recursive: true, force: true })
+  })
+}
+
 describe("the HTTP prompt route resets the reminders in a row", () => {
+  useTempHome()
+
   it.each([["wait=false (queued arm)", "?wait=false"], ["blocking arm", ""]] as const)("%s", async (_label, query) => {
     const bus = createSessionEventBus()
     const registry = createSessionsRegistry({ persist: false, sessionEvents: bus })
@@ -49,16 +72,25 @@ describe("the HTTP prompt route resets the reminders in a row", () => {
       sessions: registry, meta: { workspace: process.cwd(), registered: [] },
     })
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/sessions/${child.id}/prompt${query}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "carry on" }) })
-      expect(res.ok).toBe(true)
-      await new Promise(r => setTimeout(r, 30))
-      await round()
+      const url = `http://127.0.0.1:${port}/sessions/${child.id}/prompt${query}`
+      const body = JSON.stringify({ prompt: "carry on" })
+      const post = async (proof: Record<string, string>): Promise<void> => {
+        const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...proof }, body })
+        expect(res.ok).toBe(true)
+        await new Promise(r => setTimeout(r, 30))
+        await round()
+      }
+      // A call that proves no identity is not a person.
+      await post({})
+      expect(sent).toHaveLength(2)
+      await post(operatorCredentialHeaders({ url, method: "POST", body, env: {} }))
       expect(sent).toHaveLength(3)
     } finally { await http.stop(); registry.shutdown() }
   })
 })
 
 describe("the chat route and every source the daemon knows", () => {
+  useTempHome()
   const setup = () => {
     const bus = createSessionEventBus()
     const registry = createSessionsRegistry({ persist: false, sessionEvents: bus })
@@ -92,7 +124,9 @@ describe("the chat route and every source the daemon knows", () => {
     })
     const abort = new AbortController()
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/sessions/${child.id}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "carry on" }), signal: abort.signal })
+      const url = `http://127.0.0.1:${port}/sessions/${child.id}/chat`
+      const body = JSON.stringify({ prompt: "carry on" })
+      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...operatorCredentialHeaders({ url, method: "POST", body, env: {} }) }, body, signal: abort.signal })
       expect(res.ok).toBe(true)
       await new Promise(r => setTimeout(r, 30))
       abort.abort()

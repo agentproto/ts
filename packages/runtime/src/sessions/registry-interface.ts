@@ -256,6 +256,8 @@ export interface SessionsRegistry {
       source?: string
       system?: string
       forceResume?: boolean
+      /** Attested sender envelope of a non-human prompt (see `enqueuePrompt`). */
+      promptEnvelope?: SessionMessage
       /** Opt in to the cold-wake guard (see `enqueuePrompt`'s `coldWakeGuard`). */
       coldWakeGuard?: boolean
     }

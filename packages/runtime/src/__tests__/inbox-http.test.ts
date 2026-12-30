@@ -88,11 +88,11 @@ describe("typed-message HTTP routes", () => {
     const post = (path: string, body: unknown) =>
       fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
     try {
-      // Human operator → fyi (no wake).
+      // Unproven local caller (operator ACL, unknown sender) → fyi (no wake).
       const h = await post(`/sessions/${parent.id}/messages`, { text: "note from me", urgency: "fyi" })
       expect(h.status).toBe(200)
       const hb = (await h.json()) as { relation: string; messageId: string; delivered: { via: string } }
-      expect(hb).toMatchObject({ relation: "human", delivered: { via: "inbox" } })
+      expect(hb).toMatchObject({ relation: "unknown", delivered: { via: "inbox" } })
 
       // Child → parent via the trusted callerSessionId query.
       const c = await post(`/sessions/${parent.id}/messages?callerSessionId=${child.id}`, {
@@ -111,7 +111,7 @@ describe("typed-message HTTP routes", () => {
       const inbox = (await (await fetch(`${base}/sessions/${parent.id}/inbox`)).json()) as {
         inbox: Array<{ id: string; from: { relation: string } }>
       }
-      expect(inbox.inbox.map(m => m.from.relation)).toEqual(["human", "child"])
+      expect(inbox.inbox.map(m => m.from.relation)).toEqual(["unknown", "child"])
 
       const ack = await post(`/sessions/${parent.id}/inbox/ack`, { ids: [hb.messageId] })
       expect(await ack.json()).toMatchObject({ acked: [hb.messageId] })
@@ -179,7 +179,7 @@ describe("typed-message HTTP routes", () => {
         producer: "message",
         subscriptionId: "message:http",
         type: "message.blocker",
-        subject: "user",
+        subject: "unknown",
         target: { kind: "session", id: parent.id },
         eventId: pendingMessage!.id,
         messageId: pendingMessage!.id,

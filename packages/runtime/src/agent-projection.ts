@@ -133,6 +133,9 @@ export interface ServerToolFilter {
 /** The server a bare (legacy) tool name belongs to: the daemon's built-ins. */
 const BUILTIN_SERVER = "agentproto"
 
+/** A bare item may qualify a built-in as `agentproto/<name>`: the gateway knows `<name>`. */
+const builtinName = (ref: string): string => (ref.startsWith(`${BUILTIN_SERVER}/`) ? ref.slice(BUILTIN_SERVER.length + 1) : ref)
+
 interface McpToolItem {
   kind: "mcp"
   server: string
@@ -176,10 +179,11 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
   for (const r of refs ?? []) {
     if (typeof r === "string") {
       if (r.trim().length > 0) {
-        cited.add(r.trim())
+        const name = builtinName(r.trim())
+        cited.add(name)
         const s = slot(BUILTIN_SERVER)
         s.admitting = true
-        s.allow.add(r.trim())
+        s.allow.add(name)
       }
     } else if (isMcpToolItem(r)) {
       // `skill.<name>` entries on the daemon gateway are skill opt-ins/denies, not tool names: they

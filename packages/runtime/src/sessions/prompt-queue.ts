@@ -572,12 +572,13 @@ export class BlockingPrompts {
     reject: (error: Error) => void
   }>()
 
-  park(desc: SessionDescriptor, message: unknown, opts?: { source?: string; system?: string }): Promise<void> {
+  park(desc: SessionDescriptor, message: unknown, opts?: { source?: string; system?: string; promptEnvelope?: SessionMessage }): Promise<void> {
     const id = `q_${randomUUID()}`
     const item: QueuedPrompt = {
       id, message, queuedAt: new Date().toISOString(),
       ...(opts?.source ? { source: opts.source } : {}),
       ...(opts?.system ? { system: opts.system } : {}),
+      ...(opts?.promptEnvelope ? { promptEnvelope: opts.promptEnvelope } : {}),
     }
     desc.promptQueue = [...(desc.promptQueue ?? []), item]
     return new Promise<void>((resolve, reject) => {

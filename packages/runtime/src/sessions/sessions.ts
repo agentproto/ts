@@ -323,7 +323,7 @@ import {
 } from "../messaging/session-message.js"
 import { assertDecisionAllows, type Decision } from "../permissions/permissions.js"
 import { forgetSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
-import * as promptSender from "../messaging/prompt-sender.js"
+import * as promptSender from "../messaging/prompt-sender.js"; import { initialPromptSource } from "../messaging/turn-origin.js"
 import { INTERRUPT_CALLER_LABELS, killChildIfSpawned } from "./process-signals.js"
 import * as queueBatch from "./queue-batch.js"
 import { createQueueBatchDelivery, type BatchRuntime } from "./queue-batch-delivery.js"
@@ -7855,9 +7855,7 @@ export function createSessionsRegistry(opts?: {
           rt,
           input.initialPrompt,
           {
-            ...(desc.parentSessionId
-              ? { promptSource: `agent:${desc.parentSessionId}` }
-              : {}),
+            ...initialPromptSource(desc.parentSessionId),
             ...(input.initialPromptSystem ? { system: input.initialPromptSystem } : {}),
           }
         ).catch(err => {
@@ -8166,9 +8164,7 @@ export function createSessionsRegistry(opts?: {
           rt,
           outcome.initialPrompt,
           {
-            ...(rt.desc.parentSessionId
-              ? { promptSource: `agent:${rt.desc.parentSessionId}` }
-              : {}),
+            ...initialPromptSource(rt.desc.parentSessionId),
             ...(outcome.initialPromptSystem ? { system: outcome.initialPromptSystem } : {}),
           }
         ).catch(err => {
@@ -8727,7 +8723,7 @@ export function createSessionsRegistry(opts?: {
       }
       await runAgentTurn(rt, message, {
         ...(opts?.source ? { promptSource: opts.source } : {}),
-        ...(opts?.system ? { system: opts.system } : {}),
+        ...(opts?.system ? { system: opts.system } : {}), ...promptSender.promptEnvelopeField(opts?.promptEnvelope),
       })
     },
     async enqueuePrompt(id, message, opts) {

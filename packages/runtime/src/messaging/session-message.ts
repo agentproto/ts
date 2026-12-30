@@ -26,6 +26,8 @@ export type MessageRelation =
   | "granted"
   | "human"
   | "system"
+  /** Sent by a caller that proved no identity: never the human. */
+  | "unknown"
   /** @deprecated legacy value written before `granted` replaced it; never produced, read as `granted`. */
   | "peer"
 
@@ -41,6 +43,7 @@ export function normalizeMessageRelation(value: string): MessageRelation | undef
     case "granted":
     case "human":
     case "system":
+    case "unknown":
       return value
     default:
       return undefined
@@ -342,7 +345,7 @@ export function messageFrom(
   sender: MessageTreeNode | undefined,
   relation: MessageRelation,
 ): SessionMessageFrom {
-  if (!sender || relation === "human" || relation === "system") return { relation }
+  if (!sender || relation === "human" || relation === "system" || relation === "unknown") return { relation }
   const agentSlug = sender.agentSlug || sender.meta?.agentSlug || sender.meta?.agentId
   const unverified = sender.kind === "external" || sender.externalHost !== undefined
   return {

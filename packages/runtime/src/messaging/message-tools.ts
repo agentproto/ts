@@ -676,7 +676,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         to: recipient.id,
         from: self
           ? { ...messageFrom(self, relation), ...(declared ? { declaredSender: declared } : {}) }
-          : { relation: "human", label: "claude-code", anonymous: true },
+          : { relation: "unknown", label: "claude-code", anonymous: true },
         text: textPrefix + input.text,
         kind,
         urgency,
@@ -709,7 +709,7 @@ export function registerMessageTools(server: McpServer, opts: RegisterMessageToo
         messageId: r.messageId,
         to: routed.routedTo ?? recipient.id,
         ...(routed.routedTo ? { routedFrom: recipient.id } : {}),
-        relation,
+        relation: msg.from.relation,
         delivered: r.delivered,
         queued: r.queued,
         urgencyApplied: r.urgencyApplied,
