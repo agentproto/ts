@@ -168,4 +168,12 @@ describe("pair revoke on the accepting machine", () => {
     expect(stdout.join("")).toContain("no daemon was reachable")
     expect(await findClientPairing(FP)).toBeUndefined()
   })
+
+  it("points at a remaining added host when no daemon is reachable", async () => {
+    await upsertClientPairing(record)
+    await addHost()
+    discoverDaemon.mockResolvedValue({ found: null, stale: [] })
+    expect(await runPair(["revoke", "my-host"])).toBe(0)
+    expect(stdout.join("")).toContain(`agentproto devices revoke ${FP}`)
+  })
 })
