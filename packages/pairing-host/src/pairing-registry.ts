@@ -684,7 +684,8 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
             handler(frame)
             return
           }
-          if (frame.t === "http_request") {
+          if (!frame || typeof frame !== "object" || typeof frame.t !== "string") return
+          if (frame.t === "http_request" && typeof frame.reqId === "string") {
             inner.send({
               t: "http_response",
               reqId: frame.reqId,
@@ -693,7 +694,7 @@ export function createPairingRegistry(deps: PairingRegistryDeps): PairingHostReg
               body: refusal,
             })
           }
-          // Everything else (spawn, pty, ws_open) is dropped while pending.
+          // Everything else (malformed frames, spawn, pty, ws_open) is dropped while pending.
         })
       },
       onClose(handler) {

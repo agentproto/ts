@@ -1,10 +1,11 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest"
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest"
 import { createServer, type Server, type IncomingHttpHeaders } from "node:http"
 import type { AddressInfo } from "node:net"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { generateIdentity } from "@agentproto/secrets/identity"
+import type { E2eFrameSink, TunnelFrame } from "@agentproto/acp/tunnel"
 import { createPairingRegistry, serveLoopbackHttp, type ServeLoopbackHttpOptions } from "../index.js"
 import { FakeRendezvous, pairViaOffer } from "./fixtures.js"
 
@@ -91,6 +92,80 @@ describe("serveLoopbackHttp", () => {
     const ok = await client.forwardHttp({ method: "GET", path: "/mcp" })
     expect(ok.status).toBe(200)
     expect(seen).toHaveLength(1)
+  })
+
+  it("refuses or drops malformed http_request frames and keeps serving", async () => {
+    type Fake = {
+      sink: E2eFrameSink
+      sent: TunnelFrame[]
+      deliver(frame: unknown): void
+    }
+    const fakeSink = (): Fake => {
+      const sent: TunnelFrame[] = []
+      let handler: ((frame: TunnelFrame) => void) | null = null
+      const sink: E2eFrameSink = {
+        isOpen: true,
+        sentCount: 0,
+        recvCount: 0,
+        send: frame => sent.push(frame),
+        close: () => {},
+        onFrame: h => {
+          handler = h
+          return () => {}
+        },
+        onClose: () => () => {},
+      }
+      return { sink, sent, deliver: f => handler?.(f as TunnelFrame) }
+    }
+    const MISSING = Symbol("missing")
+
+    for (const allowPaths of [["/mcp"], undefined] as const) {
+      const fake = fakeSink()
+      const handle = serveLoopbackHttp({
+        target: upstreamUrl,
+        ...(allowPaths ? { allowPaths } : {}),
+      })(fake.sink, {} as never)
+      try {
+        fake.sent.length = 0
+        const badPaths = [MISSING, null, 42, { a: 1 }]
+        for (const [i, path] of badPaths.entries()) {
+          const frame =
+            path === MISSING
+              ? { t: "http_request", reqId: `bad-path-${i}`, method: "GET" }
+              : { t: "http_request", reqId: `bad-path-${i}`, method: "GET", path }
+          expect(() => fake.deliver(frame)).not.toThrow()
+          const reply = fake.sent.filter(f => f.t === "http_response" && f.reqId === `bad-path-${i}`)
+          expect(reply, JSON.stringify(path)).toHaveLength(1)
+          expect(reply[0]).toMatchObject({ status: 403, error: { code: "path_not_allowed" } })
+        }
+        fake.sent.length = 0
+
+        const badReqIds = [MISSING, null, 42, { a: 1 }]
+        for (const [i, reqId] of badReqIds.entries()) {
+          const frame =
+            reqId === MISSING
+              ? { t: "http_request", method: "GET", path: "/mcp" }
+              : { t: "http_request", reqId, method: "GET", path: "/mcp" }
+          expect(() => fake.deliver(frame), `reqId-${i}`).not.toThrow()
+          expect(() => fake.deliver({ t: "http_request_chunk", reqId, data: "", end: true })).not.toThrow()
+        }
+        expect(() => fake.deliver(null)).not.toThrow()
+        expect(() => fake.deliver({ t: 42 })).not.toThrow()
+        expect(fake.sent).toEqual([])
+
+        const before = seen.length
+        fake.deliver({ t: "http_request", reqId: "ok", method: "GET", path: "/mcp" })
+        await vi.waitFor(() => {
+          expect(
+            fake.sent.some(f => f.t === "http_response" && f.reqId === "ok" && f.status === 200),
+          ).toBe(true)
+        })
+        expect(seen.length).toBe(before + 1)
+        expect(seen.at(-1)?.path).toBe("/mcp")
+      } finally {
+        await handle.close()
+      }
+    }
   })
 
   it("rejects a non-loopback or non-http target at construction", () => {
