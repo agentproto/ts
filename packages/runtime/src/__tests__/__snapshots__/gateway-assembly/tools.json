@@ -32,7 +32,7 @@
           "type": "string"
         },
         "model": {
-          "description": "Model id string. Defaults to \"claude-sonnet-5\".",
+          "description": "Model id string. Omit to use this installation's default (model role `agent.default`, else the default harness presets' model); required when none is set.",
           "type": "string"
         },
         "force": {
