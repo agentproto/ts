@@ -215,6 +215,13 @@ describe("an approval", () => {
     expect(await statusOf(id)).toBe("pending")
   })
 
+  it("the refusal names the terminal command, with the request's id", async () => {
+    const id = await openApproval()
+    expect(await approveByCard(anonymous, id)).toContain(`agentproto approvals confirm ${id}`)
+    const r = await post(`/approvals/${id}/decision`, { decision: "approve" }, () => ({ origin: WEB_ORIGIN, authorization: `Bearer ${gw.token}` }))
+    expect(r.body.message).toContain(`agentproto approvals confirm ${id}`)
+  })
+
   it("a session with its own token is not served the card surface", async () => {
     const id = await openApproval()
     const held = await park()

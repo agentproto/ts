@@ -23,6 +23,7 @@ const code = (text: string): string =>
 const EXCEPTIONS: Record<string, { count: number; reason: string }> = {
   "app-serve.ts": { count: 2, reason: "serves an app's pages and tools to agents and browsers (its transport and the page script's own fetch): must not speak to the daemon as the operator" },
   "commands/_daemon-helpers.ts": { count: 6, reason: "the common point itself (daemonFetch and the HTTP helpers add the proof; the GET helper, wrapped over two lines, is a read)" },
+  "commands/approvals-card-call.ts": { count: 1, reason: "the approval cards transport: its fetch is daemonFetch, which adds the proof" },
   "commands/auth.ts": { count: 2, reason: "daemonFetch for the reload; the two others read public provider metadata" },
   "commands/browser.ts": { count: 1, reason: "health probe of a browser adapter, not the daemon" },
   "commands/catalog.ts": { count: 1, reason: "downloads a public catalog" },

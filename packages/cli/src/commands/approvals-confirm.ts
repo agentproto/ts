@@ -1,6 +1,8 @@
 /**
  * `agentproto approvals confirm <id>`
  *
+ * Also answers an ordinary approval request (`approvals-confirm-request.ts`) when the id is not a rules change.
+ *
  * Reads a request to change the approval rules, shows ALL of it, and asks for the answer at the keyboard. It is the operator's way to answer without the phone:
  * the proof is this machine's operator credential, signed for the request, and the answer carries the hash of the request it displayed, so a request that is not
  * the one on screen is refused. There is no option that answers for you (no `--yes`), and nothing is read from a pipe: it needs a real terminal and is refused
@@ -10,11 +12,13 @@
 import { createInterface } from "node:readline/promises"
 
 import { plain } from "../util/plain-text.js"
+import { decideByCard } from "./approvals-card-call.js"
+import { confirmRequest } from "./approvals-confirm-request.js"
 import { daemonFetch, discoverDaemon, describeDaemonError, printNoDaemonError, formatHttpError, type DaemonDiscoveryReport } from "./_daemon-helpers.js"
 
 export { plain }
 
-const USAGE = `agentproto approvals confirm — answer a request to change the approval rules, at the terminal
+const USAGE = `agentproto approvals confirm — answer an approval request, or a request to change the approval rules, at the terminal
 
 Usage:
   agentproto approvals confirm <id>
@@ -23,6 +27,9 @@ Shows the whole change (what it loosens and tightens, what the rules do before
 and after, the block) and the hash of the request, then asks. Type "yes" to
 approve, "no" to refuse; anything else leaves the request waiting. The first
 answer wins: the phone card and this command answer the same request.
+
+An ordinary request is shown with all the daemon says about it, then answered
+the same way. A request for the owner in person is answered in Telegram.
 
 There is no option to answer for you, and it needs a real terminal (nothing is
 read from a pipe). It is refused inside an agent session.
@@ -37,6 +44,8 @@ export interface ConfirmDeps {
   discover(): Promise<DaemonDiscoveryReport>
   /** GET or POST on the daemon, with the operator credential. Resolves to the status and body text. */
   call(base: string, token: string | undefined, method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; body: string }>
+  /** Answers an ordinary request through the approval cards surface. */
+  card(base: string, token: string | undefined, id: string, decision: "approve" | "deny"): Promise<{ ok: boolean; message?: string }>
   /** Reads one line the person types. */
   ask(question: string): Promise<string>
 }
@@ -56,6 +65,7 @@ const realDeps = (): ConfirmDeps => ({
     const res = await daemonFetch(`${base}${path}`, init)
     return { status: res.status, body: await res.text() }
   },
+  card: decideByCard,
   ask: async question => {
     const rl = createInterface({ input: process.stdin, output: process.stdout })
     try { return await rl.question(question) } finally { rl.close() }
@@ -175,11 +185,12 @@ export async function runApprovalsConfirm(args: readonly string[], over: Partial
   const path = `/approvals/rules/request/${encodeURIComponent(id)}`
   const refused = (status: number, body: string): number => {
     if (status === 403) return fail(deps, "the daemon did not accept this machine's operator credential for this request. Run the command from your own terminal, as the user the daemon runs as.")
-    if (status === 404) return fail(deps, "no such rules change on this daemon (or the daemon is too old for this command: update it).")
+    if (status === 404) return fail(deps, "no such rules change on this daemon.")
     return fail(deps, describeDaemonError(formatHttpError(status, body).message))
   }
   let read: { status: number; body: string }
   try { read = await deps.call(base.origin, endpoint.token, "GET", path) } catch (err) { return fail(deps, describeDaemonError(err instanceof Error ? err.message : String(err))) }
+  if (read.status === 404) return confirmRequest(id, base.origin, endpoint.token, deps)
   if (read.status < 200 || read.status >= 300) return refused(read.status, read.body)
   const look = lookOf(read.body)
   if (look === undefined) return fail(deps, "the daemon's answer is not a rules change.")

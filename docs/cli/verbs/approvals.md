@@ -11,7 +11,7 @@ agentproto approvals routing unset   <target> [--principal <p>] [--json]
 agentproto approvals routing explain <target> [--principal <p>] [--action <a>] [--json]
 ```
 
-Three parts: `panel` opens the approvals panel, `confirm` answers a request to change the approval rules at the terminal, and `routing` reads and writes where an approval is delivered.
+Three parts: `panel` opens the approvals panel, `confirm` answers an approval request, or a request to change the approval rules, at the terminal, and `routing` reads and writes where an approval is delivered.
 
 ## `panel`
 
@@ -43,6 +43,13 @@ The answer goes through the same engine as the phone card, with the same checks 
 It has no option that answers for you (no `--yes`), reads nothing from a pipe or a file, and is refused inside an agent session; the daemon accepts it only with this machine's
 operator proof (not an anonymous call, a session, an app, a device or a link) and no `Origin`. What the request carries is printed escaped: a rule name cannot hide a line or move the cursor.
 The words an agent wrote come last, after the whole block and just before the hash, with every line behind a `  | ` bar. The command reads the request as strictly as the approval page does (the keys and types it knows, a preview that says it is whole): when something does not fit it says what, and it takes only `no`. It never prints "nothing was written" unless the daemon said so, and it prints a warning an approval carries.
+
+### An ordinary approval request
+
+When the id is not a rules change, `confirm` shows everything the daemon says about the request, escaped, and asks the same way. The same gates apply: a real
+terminal, never inside an agent session, this machine's daemon and its operator proof, no `--yes`. The answer goes through the approval cards surface, so the
+record says it was decided on the `ui_card` channel, not at a terminal. A request for the owner in person is answered in Telegram, a request that does not list
+`ui_card` is answered on its own channel, and one with files the terminal cannot show can only be refused.
 
 ## `routing`
 

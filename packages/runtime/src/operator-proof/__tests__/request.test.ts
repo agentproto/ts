@@ -253,10 +253,12 @@ describe("the connection is gone when the response finishes", () => {
     ] as const) {
       const req = Object.assign(new EventEmitter(), { method: "POST", url: path, headers: { ...headers }, socket: { remoteAddress: "127.0.0.1", localPort: port } as unknown, push: () => true }) as never as import("node:http").IncomingMessage
       const res = Object.assign(new EventEmitter(), { statusCode: 200 }) as never as import("node:http").ServerResponse
-      withRequestProof(() => {})(req, res)
+      const ran = new Promise<void>(done => withRequestProof(() => done())(req, res))
       // the request is torn down before the response finishes: Node sets req.socket to null
       ;(req as unknown as { socket: unknown }).socket = null
       expect(() => res.emit("finish")).not.toThrow()
+      // The gate reads the setting asynchronously: let it finish while this test's home, which opens the act, still exists.
+      await ran
     }
     const act = reservedActsReport().reservedActs.permission_answer!
     expect(act.byProof.invalid).toBeUndefined()

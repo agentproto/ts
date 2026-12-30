@@ -50,7 +50,8 @@ export interface OperatorProofRequired {
 const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
   approval_card_decision:
     " Only the owner answers an approval. Answer it from its Telegram buttons, a paired device, " +
-    "or the approval cards in Claude Desktop (`agentproto install-mcp --approvals`). " +
+    "or the approval cards in Claude Desktop (`agentproto install-mcp --approvals`), " +
+    "or `agentproto approvals confirm <id>` in a terminal on the machine that runs the daemon. " +
     "A policy waiting to commit: `agentproto policy ack <id> --approve` in a terminal on that machine.",
   permission_answer:
     " Only the owner answers a permission request or a parked workflow step. Answer a request from its Telegram buttons, a paired device, " +
@@ -60,6 +61,12 @@ const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
     "From an app opened by a Telegram link: your Telegram id must be in `approvals.humanTelegramIds`. " +
     "A workflow step: its approval card, or `agentproto workflow resolve <runId>` on that machine. " +
     "A supervising agent session answers its child with the `permissions_respond` tool, within its delegation.",
+}
+
+/** Fill the request's id into the command an approval refusal names. Only a well-formed id is echoed. */
+export function namingRequest(refusal: OperatorProofRequired, id: unknown): OperatorProofRequired {
+  if (refusal.act !== "approval_card_decision" || typeof id !== "string" || !/^apr_[A-Za-z0-9]{1,64}$/.test(id)) return refusal
+  return { ...refusal, message: refusal.message.replace("confirm <id>", `confirm ${id}`) }
 }
 
 export function operatorProofRequired(act: ReservedAct): OperatorProofRequired {
