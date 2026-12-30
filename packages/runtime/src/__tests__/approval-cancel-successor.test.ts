@@ -15,6 +15,7 @@ import { createApprovalsEngine, type ApprovalsEngine, type ApprovalsEngineOption
 import { WEB_CLICK_CHANNEL, resetApprovalsRegistryForTests } from "../approvals/registry.js"
 import { ApprovalNotPendingError } from "../approvals/types.js"
 import type { GatewayHandle } from "../index.js"
+import { handoverLineage } from "../orchestration/lineage-handover.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { walkDeclaredSuccessors } from "../sessions/owner.js"
 import { attestedOperatorOf, namedOperatorOf, recognisedOperatorOf } from "../sessions/attested-identity.js"
@@ -95,7 +96,9 @@ describe("approval_cancel: a declared successor of an ended session withdraws it
               const row = registry.get(predecessor)
               if (!row || row.status === "running" || row.status === "starting") return undefined
               const walk = walkDeclaredSuccessors(predecessor, id => registry.get(id)?.succeededBy)
-              return walk.cycle ? undefined : walk.chain
+              return walk.cycle
+                ? undefined
+                : walk.chain.map(id => ({ sessionId: id, succeededByAgentId: registry.get(id)?.succeededByAgentId }))
             },
           }
         : {}),
@@ -115,6 +118,13 @@ describe("approval_cancel: a declared successor of an ended session withdraws it
 
   const handOver = (registry: SessionsRegistry, from: string, to: string): void => {
     registry.setLineageSuccessor(from, to)
+    registry.kill(from, undefined, "operator-stopped")
+  }
+
+  /** The real handover path followed by the label clear the daemon does after it. */
+  const relayByRealPath = (registry: SessionsRegistry, from: string, to: string): void => {
+    handoverLineage({ registry, from, to, reason: "succeeds", actor: "operator" })
+    registry.setOperatorLabel(from, undefined)
     registry.kill(from, undefined, "operator-stopped")
   }
 
@@ -173,6 +183,90 @@ describe("approval_cancel: a declared successor of an ended session withdraws it
     const cancelled = await engine.cancel(card, { sessionId: c })
     expect(cancelled.status).toBe("cancelled")
     expect(cancelled.cancelledBySuccessor).toBe(true)
+  })
+
+  it("three handovers through the real path that clears each old label still let the last successor cancel", async () => {
+    const registry = newRegistry()
+    const d = spawn(registry, AGENT_A)
+    const x = spawn(registry, AGENT_A)
+    const y = spawn(registry, AGENT_A)
+    const c = spawn(registry, AGENT_A)
+    const engine = newEngine(registry)
+    const card = openCard(engine, d)
+    relayByRealPath(registry, d, x)
+    relayByRealPath(registry, x, y)
+    relayByRealPath(registry, y, c)
+    expect(registry.get(x)?.operatorLabel).toBeUndefined()
+    expect(registry.get(y)?.operatorLabel).toBeUndefined()
+
+    const cancelled = await engine.cancel(card, { sessionId: c })
+    expect(cancelled.status).toBe("cancelled")
+    expect(cancelled.cancelledBySession).toBe(c)
+    expect(cancelled.cancelledBySuccessor).toBe(true)
+  })
+
+  it("refuses a middle link whose frozen identity is right but whose current label changed to another agent", async () => {
+    const registry = newRegistry()
+    const d = spawn(registry, AGENT_A)
+    const middle = spawn(registry, AGENT_A)
+    const c = spawn(registry, AGENT_A)
+    const engine = newEngine(registry)
+    const card = openCard(engine, d)
+    relayByRealPath(registry, d, middle)
+    relayByRealPath(registry, middle, c)
+    registry.setOperatorLabel(middle, AGENT_B)
+    expect(registry.get(middle)?.succeededByAgentId).toBe(AGENT_A)
+    expect(agentIdentityOf(registry.get(middle))).toBe(AGENT_B)
+
+    await expectRefused(engine, card, c)
+  })
+
+  it("refuses a middle link whose frozen identity is another agent and whose label was cleared", async () => {
+    const registry = newRegistry()
+    const d = spawn(registry, AGENT_A)
+    const middle = spawn(registry, AGENT_B)
+    const c = spawn(registry, AGENT_A)
+    const engine = newEngine(registry)
+    const card = openCard(engine, d)
+    relayByRealPath(registry, d, middle)
+    relayByRealPath(registry, middle, c)
+    expect(registry.get(middle)?.succeededByAgentId).toBe(AGENT_B)
+    expect(registry.get(middle)?.operatorLabel).toBeUndefined()
+
+    await expectRefused(engine, card, c)
+  })
+
+  it("refuses an older middle link without a frozen identity and with its label cleared", async () => {
+    const registry = newRegistry()
+    const d = spawn(registry, AGENT_A)
+    const middle = spawn(registry, AGENT_A)
+    const c = spawn(registry, AGENT_A)
+    const engine = newEngine(registry)
+    const card = openCard(engine, d)
+    relayByRealPath(registry, d, middle)
+    relayByRealPath(registry, middle, c)
+    delete (registry.get(middle) as { succeededByAgentId?: string }).succeededByAgentId
+    expect(registry.get(middle)?.operatorLabel).toBeUndefined()
+
+    await expectRefused(engine, card, c)
+  })
+
+  it("persists the frozen agent identity across a registry reload from disk", () => {
+    const persistPath = join(home, "sessions.json")
+    const first = createSessionsRegistry({ persistPath })
+    registries.push(first)
+    const d = spawn(first, AGENT_A)
+    const x = spawn(first, AGENT_A)
+    handoverLineage({ registry: first, from: d, to: x, reason: "succeeds", actor: "operator" })
+    first.setOperatorLabel(d, undefined)
+    expect(first.get(d)?.succeededByAgentId).toBe(AGENT_A)
+    first.shutdown()
+
+    const second = createSessionsRegistry({ persistPath })
+    registries.push(second)
+    expect(second.get(d)?.succeededBy).toBe(x)
+    expect(second.get(d)?.succeededByAgentId).toBe(AGENT_A)
+    expect(second.get(d)?.operatorLabel).toBeUndefined()
   })
 
   it("refuses the same agent identity with no declared succession", async () => {

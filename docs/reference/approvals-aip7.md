@@ -351,14 +351,20 @@ It also cancels a pending request when the requesting session has ended and
 the caller is on its declared `succeededBy` chain. The record must carry an
 `operationId` and name no operator (`originOperator` and `declaredOperator`
 absent), the predecessor must not be `running` or `starting`, the chain must
-not cycle, and every link from the first successor up to the caller must
-carry the same agent identity as the card (`requestedBy.agentId`, compared
-normalized). For the predecessor itself the identity frozen on the card is
-authoritative, since a handover may clear the old session's label. The caller
-must be a session, never the shared `claude-desktop` name, the operator or an
-app key. An absent identity, an absent link, a cycle or an unwired host check
-refuses `not_requester`. The same agent identity alone never suffices, and a
-declared succession alone never suffices.
+not cycle, and the caller's current agent identity must match the card's
+(`requestedBy.agentId`, compared normalized). For the predecessor itself the
+identity frozen on the card is authoritative, since a handover may clear the
+old session's label. For the caller only its current identity counts. For each
+middle link, the daemon reads both its current identity and the identity frozen
+on the row when its own succession was recorded (`succeededByAgentId`, written
+by `setLineageSuccessor` from `agentIdentityOf` before any handover label
+clear): at least one must be present and every present value must match the
+card. A label changed after handover therefore conflicts and is refused, and an
+older row with no frozen identity and a cleared label is refused too. The
+caller must be a session, never the shared `claude-desktop` name, the operator
+or an app key. An absent identity, an absent link, a cycle or an unwired host
+check refuses `not_requester`. The same agent identity alone never suffices,
+and a declared succession alone never suffices.
 
 In both widening cases the record names who withdrew it (`cancelledBySession`,
 with `cancelledBySuccessor: true` when it was not the requester itself) and

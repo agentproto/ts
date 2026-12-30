@@ -212,8 +212,8 @@ export interface ApprovalsEngineOptions {
    *  registry, never from a caller. Absent ⇒ no request can be
    *  `consumableByAgent`. */
   agentIdOfSession?: (sessionId: string) => string | undefined
-  /** Declared `succeededBy` chain of an ended session (neither `running` nor `starting`), oldest successor first; `undefined` when unknown, live or cyclic. Absent: no successor cancel. */
-  endedSuccessorChainOf?: (sessionId: string) => readonly string[] | undefined
+  /** Declared `succeededBy` chain of an ended session (neither `running` nor `starting`), oldest successor first, each with its frozen identity; `undefined` when unknown, live or cyclic. Absent: no successor cancel. */
+  endedSuccessorChainOf?: (sessionId: string) => readonly { sessionId: string; succeededByAgentId?: string }[] | undefined
   /** The attested launch operator of a session, from the host's own registry.
    *  Frozen on a request as `originOperator`. */
   operatorOfSession?: (sessionId: string) => string | undefined

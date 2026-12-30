@@ -74,18 +74,26 @@ const normalizeAgentId = (raw: string | undefined): string | undefined => {
   return value ? value : undefined
 }
 
+/** One link of a declared `succeededBy` chain: the session and the agent identity frozen on it
+ *  when its own successor was recorded. */
+export interface EndedSuccessorLink {
+  sessionId: string
+  succeededByAgentId?: string
+}
+
 /** Can `requester` withdraw `record` as a later session on the declared `succeededBy` chain of the
  *  session that asked? All of these must hold: the record carries an `operationId` and names a
  *  session; the caller is a session, never the shared Desktop name, the operator or an app key;
  *  the record names no operator; the predecessor is ended, the caller is on its declared chain and
- *  no cycle was met; the record carries the requester's agent identity and every link from the
- *  first successor up to the caller carries the same identity, as the daemon reads it. A missing
- *  value, a cycle or an unwired option refuses. Used by `cancel` only. */
+ *  no cycle was met; the record carries the requester's agent identity; the caller's current
+ *  identity matches; every middle link has at least one of its current and frozen identities, and
+ *  all present values match. A missing value, a cycle or an unwired option refuses. Used by
+ *  `cancel` only. */
 export function isEndedSuccessorCanceller(
   record: Pick<ApprovalRecord, "operationId" | "requestedBy" | "originOperator" | "declaredOperator">,
   requester: ApprovalRequester,
   agentIdOfSession: ((sessionId: string) => string | undefined) | undefined,
-  endedSuccessorChainOf: ((predecessor: string) => readonly string[] | undefined) | undefined,
+  endedSuccessorChainOf: ((predecessor: string) => readonly EndedSuccessorLink[] | undefined) | undefined,
 ): boolean {
   if (!agentIdOfSession || !endedSuccessorChainOf) return false
   if (record.operationId === undefined) return false
@@ -104,17 +112,21 @@ export function isEndedSuccessorCanceller(
     }
   }
   if (readAgent(requester.sessionId) !== ownerAgent) return false
-  let chain: readonly string[] | undefined
+  let chain: readonly EndedSuccessorLink[] | undefined
   try {
     chain = endedSuccessorChainOf(predecessor)
   } catch {
     return false
   }
   if (!chain) return false
-  const index = chain.indexOf(requester.sessionId)
+  const index = chain.findIndex(link => link.sessionId === requester.sessionId)
   if (index === -1) return false
-  for (const sessionId of chain.slice(0, index + 1)) {
-    if (readAgent(sessionId) !== ownerAgent) return false
+  for (const link of chain.slice(0, index)) {
+    const current = readAgent(link.sessionId)
+    const frozen = normalizeAgentId(link.succeededByAgentId)
+    if (current === undefined && frozen === undefined) return false
+    if (current !== undefined && current !== ownerAgent) return false
+    if (frozen !== undefined && frozen !== ownerAgent) return false
   }
   return true
 }
