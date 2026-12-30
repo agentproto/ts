@@ -11,7 +11,7 @@
  */
 
 import { daemonOrigin } from "../lib/host"
-import { controlCenterUrl, isPairWorkerStatus, isPairingId, pairingScope, shouldAttemptRecovery, type PairState } from "../lib/pair"
+import { controlCenterUrl, isPairWorkerStatus, isPairingId, shouldAttemptRecovery, type PairState } from "../lib/pair"
 import {
   currentMode,
   forgetPairing,
@@ -23,9 +23,11 @@ import {
 } from "../lib/worker-client"
 import { ensurePersistence, type PersistenceState } from "../lib/storage"
 import { handoffLooped } from "../lib/redirect-guard"
-import { isPhoneOrTablet, type DeviceKind } from "../lib/device"
+import { currentDeviceKind } from "../lib/device"
 import { currentLang } from "../lib/lang"
-import { consumeResume, rememberResume, type ResumeStorage } from "../lib/resume"
+import { consumeResume, pageResumeStorage, rememberResume } from "../lib/resume"
+import { createPoller } from "../lib/poll"
+import { planStatusTargets } from "../lib/status-target"
 import { notPairedCopy, pairingSteps, statusText } from "../lib/status-text"
 import { isTelegramWebview, telegramLanguage } from "../lib/telegram"
 import { button, code, errorText, fingerprint, linkButton, orderedSteps, p, render, shell } from "../ui/dom"
@@ -38,14 +40,6 @@ const POLL_MS = 2_500
 const WARNED_KEY = "agentproto-pair:storage-warned"
 
 type View = { state: PairState | "loading" | "error" | "stuck"; error?: { code: string; message: string } }
-
-/** Only ever send the user back inside this pairing's own scope. */
-function resolveNext(id: string, fromQuery: string | null, here: string | null): string {
-  for (const candidate of [fromQuery, here]) {
-    if (candidate && candidate.startsWith(pairingScope(id)) && !candidate.includes("//")) return candidate
-  }
-  return controlCenterUrl(id)
-}
 
 function isPairState(s: string | null): s is PairState {
   return (
@@ -66,32 +60,21 @@ function safeSessionStorage(): Storage | undefined {
   }
 }
 
-function safeLocalStorage(): ResumeStorage | undefined {
-  try {
-    return window.localStorage
-  } catch {
-    return undefined
-  }
-}
-
 export function startStatusPage(root: HTMLElement, id: string, deep: boolean): void {
   const lang = currentLang(telegramLanguage(telegramEnv()))
   const text = statusText(lang)
   if (typeof document !== "undefined") document.documentElement.lang = lang
-  const device: DeviceKind = isPhoneOrTablet({
-    userAgent: navigator.userAgent,
-    maxTouchPoints: navigator.maxTouchPoints,
-  })
-    ? "phone"
-    : "computer"
+  const device = currentDeviceKind()
   let name: string | null = null
   let fp: string | null = null
   let reg: ServiceWorkerRegistration | null = null
-  let pollTimer: ReturnType<typeof setInterval> | null = null
+  const poller = createPoller(POLL_MS)
   let persistence: PersistenceState = "unknown"
   let nextUrl = controlCenterUrl(id)
+  let requestedDeep = deep
+  let resumePath: string | null = null
   let stopped = false
-  const resumeStorage = safeLocalStorage()
+  const resumeStorage = pageResumeStorage()
 
   const forget = async (): Promise<void> => {
     await forgetPairing(id)
@@ -184,8 +167,10 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         )
         return
       case "not_paired": {
-        if (deep && isPairingId(id)) rememberResume(resumeStorage, id, window.location.pathname, Date.now())
-        const copy = notPairedCopy(lang, device, deep)
+        if (requestedDeep && resumePath && isPairingId(id)) {
+          rememberResume(resumeStorage, id, resumePath, Date.now())
+        }
+        const copy = notPairedCopy(lang, device, requestedDeep)
         render(
           root,
           shell(
@@ -217,11 +202,9 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
       if (stopped) return
     }
     postToWorker(reg, { type: "agentproto-pair:status" })
-    if (!pollTimer) {
-      pollTimer = setInterval(() => {
-        if (reg) postToWorker(reg, { type: "agentproto-pair:status" })
-      }, POLL_MS)
-    }
+    poller.start(() => {
+      if (reg) postToWorker(reg, { type: "agentproto-pair:status" })
+    })
   }
 
   /** The main button of the simple not_paired screen: look for a credential
@@ -258,6 +241,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
     if (status.state === "open") {
       stopped = true
+      poller.stop()
       // A browser that may erase the pairing: show the warning once per tab
       // session instead of passing straight through it.
       const ss = safeSessionStorage()
@@ -303,10 +287,16 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
 
   const search = new URLSearchParams(window.location.search)
   const hinted = search.get("state")
+  const plan = planStatusTargets(id, {
+    pathname: window.location.pathname,
+    search: window.location.search,
+    deep,
+    origin: window.location.origin,
+  })
+  nextUrl = plan.next
+  requestedDeep = plan.requestedDeep
+  resumePath = plan.resumePath
   draw({ state: isPairState(hinted) ? hinted : "loading" })
-  const next = resolveNext(id, search.get("next"), deep ? window.location.pathname + window.location.search : null)
-
-  nextUrl = next
   navigator.serviceWorker.addEventListener("message", onMessage)
   window.addEventListener("online", () => {
     if (reg) postToWorker(reg, { type: "agentproto-pair:reconnect" })

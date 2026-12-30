@@ -17,7 +17,7 @@ import {
 import { daemonOrigin } from "../lib/host"
 import { isOutdatedPairingError, statusPath } from "../lib/pair"
 import { selectResumablePending } from "../lib/pending"
-import { consumeResume, type ResumeStorage } from "../lib/resume"
+import { consumeResume, pageResumeStorage } from "../lib/resume"
 import {
   currentMode,
   forgetPairing,
@@ -34,14 +34,6 @@ import { button, code, errorText, fingerprint, h, howToPair, linkButton, p, rend
 import { telegramEnv, telegramNotice } from "../ui/telegram"
 
 const OFFER_PREFIX = "agentproto://pair?"
-
-function safeLocalStorage(): ResumeStorage | undefined {
-  try {
-    return window.localStorage
-  } catch {
-    return undefined
-  }
-}
 
 /**
  * Read the offer out of the fragment (`/pair#v=2&rv=…`) and wipe it from the
@@ -280,7 +272,7 @@ export function startPairPage(root: HTMLElement): void {
       postToWorker(reg, { type: "agentproto-pair:reset" })
       // The app this browser originally asked for (if any) opens right away;
       // otherwise the status page takes over and opens the Control Center.
-      const resumed = consumeResume(safeLocalStorage(), credential.id, Date.now())
+      const resumed = consumeResume(pageResumeStorage(), credential.id, Date.now())
       window.location.replace(resumed ?? statusPath(credential.id))
     } catch (err) {
       client.close()

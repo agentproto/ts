@@ -17,6 +17,19 @@ export interface ResumeStorage {
   removeItem(key: string): void
 }
 
+/** Only used to normalise a relative candidate; absolute candidates are
+ *  refused before the URL parser sees them. */
+const DEFAULT_ORIGIN = "https://pair.invalid"
+
+/** `window.localStorage`, or undefined when it is unavailable or denied. */
+export function pageResumeStorage(): ResumeStorage | undefined {
+  try {
+    return (globalThis as { localStorage?: ResumeStorage }).localStorage
+  } catch {
+    return undefined
+  }
+}
+
 /** One origin holds one daemon pairing, so one slot is enough. */
 export const RESUME_KEY = "agentproto-pair:resume"
 
@@ -30,16 +43,62 @@ interface ResumeRecord {
 }
 
 /**
+ * Shared path check for the status page's hand-off (`resolveNext`) and the
+ * resume slot: `candidate` must be a relative path inside this pairing's own
+ * scope. Raw, percent-encoded and double-encoded dot segments are refused by
+ * normalising `new URL(candidate, origin).pathname` (and its decoded form)
+ * and checking it still starts with the pairing scope. Encoded slashes in app
+ * ids (`%40scope%2Fname`) stay encoded and are allowed.
+ */
+export function safePairingPath(
+  id: string,
+  candidate: string | null | undefined,
+  origin: string = DEFAULT_ORIGIN,
+): string | null {
+  if (typeof candidate !== "string" || !isPairingId(id)) return null
+  if (!candidate.startsWith("/") || candidate.startsWith("//")) return null
+  if (candidate.includes("\\")) return null
+  const scope = pairingScope(id)
+  let base: URL
+  try {
+    base = new URL(origin)
+  } catch {
+    return null
+  }
+  let current = candidate
+  // Check the normalised pathname, then decode and normalise again so
+  // percent-encoded and double-encoded dot segments cannot escape the scope.
+  for (let depth = 0; depth < 4; depth++) {
+    let url: URL
+    try {
+      url = new URL(current, base)
+    } catch {
+      return null
+    }
+    if (url.origin !== base.origin) return null
+    if (!url.pathname.startsWith(scope) || url.pathname.includes("//")) return null
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(url.pathname)
+    } catch {
+      return null
+    }
+    if (decoded === url.pathname) return candidate
+    current = decoded
+  }
+  return null
+}
+
+/**
  * The same rules the status page applies to its hand-off target: this
  * pairing's own scope, a relative path, no `//` or backslash (so never an
- * absolute or protocol-relative URL), and no query string or fragment.
+ * absolute or protocol-relative URL), no dot segments that could escape the
+ * scope, and no query string or fragment.
  */
-export function validResumePath(id: string, candidate: unknown): candidate is string {
-  if (typeof candidate !== "string" || !isPairingId(id)) return false
-  if (!candidate.startsWith(pairingScope(id))) return false
-  if (candidate.includes("//") || candidate.includes("\\")) return false
+export function validResumePath(id: string, candidate: unknown, origin: string = DEFAULT_ORIGIN): candidate is string {
+  if (typeof candidate !== "string") return false
   if (candidate.includes("?") || candidate.includes("#")) return false
-  return true
+  return safePairingPath(id, candidate, origin) !== null
 }
 
 /** Remember `path` for `id`; refuses anything outside the pairing's scope. */

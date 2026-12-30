@@ -83,14 +83,14 @@ const EN: StatusText = {
   revoked: {
     eyebrow: "revoked",
     title: daemon => `This phone was unpaired from ${daemon}`,
-    body: "The daemon revoked this device, so it can't reconnect. To use it again, pair from a new QR.",
+    body: "The daemon revoked this device, so it can't reconnect. To use it again, follow these steps:",
     forgetDaemon: "Forget this daemon",
   },
   outdated: {
     eyebrow: "not paired · outdated pairing",
     title: "Pair this phone again",
     body: daemon =>
-      `This phone was paired with ${daemon} using an older pairing protocol, which the daemon no longer accepts. Make sure agentproto is up to date on the computer, then pair again from a new QR.`,
+      `This phone was paired with ${daemon} using an older pairing protocol, which the daemon no longer accepts. Make sure agentproto is up to date on the computer, then follow these steps:`,
     forgetOldPairing: "Forget the old pairing",
   },
   error: {
@@ -161,14 +161,14 @@ const FR: StatusText = {
   revoked: {
     eyebrow: "appairage révoqué",
     title: daemon => `Cet appareil a été dissocié de ${daemon}`,
-    body: "L'ordinateur a retiré cet appareil : il ne peut plus se reconnecter. Pour l'utiliser à nouveau, refais l'appairage avec un nouveau QR code.",
+    body: "L'ordinateur a retiré cet appareil : il ne peut plus se reconnecter. Pour l'utiliser à nouveau, suis ces étapes :",
     forgetDaemon: "Oublier cet ordinateur",
   },
   outdated: {
     eyebrow: "appareil non appairé · appairage obsolète",
     title: "Refais l'appairage de cet appareil",
     body: daemon =>
-      `Cet appareil était appairé à ${daemon} avec une ancienne version du protocole d'appairage, que l'ordinateur n'accepte plus. Vérifie qu'agentproto est à jour sur l'ordinateur, puis refais l'appairage avec un nouveau QR code.`,
+      `Cet appareil était appairé à ${daemon} avec une ancienne version du protocole d'appairage, que l'ordinateur n'accepte plus. Vérifie qu'agentproto est à jour sur l'ordinateur, puis suis ces étapes :`,
     forgetOldPairing: "Oublier l'ancien appairage",
   },
   error: {

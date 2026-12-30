@@ -78,6 +78,29 @@ describe("resume path", () => {
     }
   })
 
+  it("rejects raw, percent-encoded and double-encoded dot segments", () => {
+    for (const path of [
+      `/d/${A}/../pair`,
+      `/d/${A}/%2e%2e/other`,
+      `/d/${A}/%252e%252e/other`,
+      `/d/${A}/apps/%2e%2e/%2e%2e/pair`,
+      `/d/${A}/apps/%252e%252e/%252e%252e/pair`,
+    ]) {
+      expect(validResumePath(A, path), path).toBe(false)
+      expect(rememberResume(memoryStorage(), A, path, NOW), path).toBe(false)
+      expect(consumeResume(stored(A, path, NOW + 60_000), A, NOW), path).toBeNull()
+    }
+  })
+
+  it("keeps app ids with an encoded slash", () => {
+    for (const path of [`/d/${A}/apps/%40scope%2Fname/ui/`, `/d/${A}/apps/@scope%2Fname/ui/`]) {
+      expect(validResumePath(A, path), path).toBe(true)
+      const storage = memoryStorage()
+      expect(rememberResume(storage, A, path, NOW), path).toBe(true)
+      expect(consumeResume(storage, A, NOW + 1_000), path).toBe(path)
+    }
+  })
+
   it("rejects an expired record", () => {
     const storage = memoryStorage()
     rememberResume(storage, A, DEEP_A, NOW)

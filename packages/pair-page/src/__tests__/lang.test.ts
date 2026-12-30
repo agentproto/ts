@@ -205,4 +205,15 @@ describe("simple not_paired screen copy", () => {
       }
     }
   })
+
+  it("revoked and outdated bodies no longer mention a QR code in either language", () => {
+    for (const lang of ["en", "fr"] as const) {
+      const text = statusText(lang)
+      const bodies = [text.revoked.body, text.outdated.body("mon ordinateur")]
+      for (const body of bodies) {
+        expect(body).not.toMatch(/\bQR\b/i)
+        expect(body).toMatch(lang === "fr" ? /suis ces étapes/ : /follow these steps/)
+      }
+    }
+  })
 })
