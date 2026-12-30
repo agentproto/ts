@@ -108,6 +108,9 @@ export interface ExportedMcpImport {
   /** KEY names whose values live in the source machine's secret store —
    *  values/refs never leave it (like `headerKeys`). */
   secretRefKeys?: { headers?: string[]; env?: string[] }
+  /** The import's allowed tools (empty = none), `null` when it has no list.
+   *  Absent: the bundle was written without this information. */
+  allowTools?: string[] | null
   snapshot: {
     source: string
     scope: string
@@ -279,6 +282,7 @@ function redactMcpEntry(entry: ImportedMcpEntry): ExportedMcpImport {
     ...(entry.origin ? { origin: entry.origin } : {}),
     ...(entry.resolve ? { resolve: entry.resolve } : {}),
     ...(secretRefKeys(entry) ? { secretRefKeys: secretRefKeys(entry) } : {}),
+    allowTools: entry.allowTools ? [...entry.allowTools] : null,
     snapshot: {
       source: snapshot.source,
       scope: snapshot.scope,
@@ -504,6 +508,9 @@ export interface SettingsApplyReport {
    *  supply them locally (re-run `mcp_import` / set the values). Dangling by
    *  construction, reported like an auth profile's missing credential. */
   mcpDanglingSecrets: { id: string; headers?: string[]; env?: string[] }[]
+  /** Imports added from a bundle that says nothing about their allowed tools
+   *  (written by an older version): they are added without a list. */
+  mcpAllowToolsUnknown: string[]
   config: OutcomeList
 }
 
@@ -512,6 +519,13 @@ export interface ApplySettingsBundleOptions {
   /** Passphrase to unseal `bundle.secrets`. Omitted ⇒ every bundled profile
    *  is created as a disabled, secret-less stub (the safe default). */
   unsealPassphrase?: string
+}
+
+/** A bundle's list as written to the imports file. Anything present that is
+ *  not a list allows nothing, the rule the imports file itself follows. */
+function readAllowTools(raw: unknown): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined
+  return Array.isArray(raw) ? raw.filter((t): t is string => typeof t === "string" && t.length > 0) : []
 }
 
 function emptyOutcome(): OutcomeList {
@@ -680,6 +694,7 @@ export async function applySettingsBundle(
   // ── imported MCP servers ──
   const mcpServers = emptyOutcome()
   const mcpDanglingSecrets: SettingsApplyReport["mcpDanglingSecrets"] = []
+  const mcpAllowToolsUnknown: string[] = []
   let mcpConfig = await deps.loadImportedMcps()
   for (const entry of bundle.mcpServers) {
     if (findImport(mcpConfig, entry.id)) {
@@ -688,10 +703,13 @@ export async function applySettingsBundle(
     }
     mcpServers.added.push(entry.id)
     if (entry.secretRefKeys) mcpDanglingSecrets.push({ id: entry.id, ...entry.secretRefKeys })
+    if (entry.allowTools === undefined) mcpAllowToolsUnknown.push(entry.id)
     if (dryRun) continue
+    const allowTools = readAllowTools(entry.allowTools)
     const { envKeys, headerKeys, redacted: _redacted, ...snapshotRest } = entry.snapshot
     mcpConfig = addImport(mcpConfig, {
       alias: entry.alias,
+      ...(allowTools ? { allowTools } : {}),
       snapshot: {
         id: entry.id,
         ...snapshotRest,
@@ -745,6 +763,7 @@ export async function applySettingsBundle(
     llmEndpoints,
     mcpServers,
     mcpDanglingSecrets,
+    mcpAllowToolsUnknown,
     config,
   }
 }

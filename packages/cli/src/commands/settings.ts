@@ -281,6 +281,13 @@ function printReport(report: SettingsApplyReport, bundle: SettingsBundle): void 
           .join(""),
     )
   }
+  if (report.mcpAllowToolsUnknown.length > 0) {
+    process.stdout.write(
+      `\nWarning: this bundle does not say which tools these imported MCPs allow (written by an older version).\n` +
+        `They are imported with every tool allowed: check them, and set allowTools on those that had a list.\n` +
+        report.mcpAllowToolsUnknown.map(id => `  - ${id}\n`).join(""),
+    )
+  }
   const skippedDetails = [
     ...report.authProfiles.skipped,
     ...report.harnessPresets.skipped,

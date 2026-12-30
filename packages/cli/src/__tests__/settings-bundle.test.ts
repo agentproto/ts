@@ -581,3 +581,55 @@ describe("imported MCP secretRefs in settings bundles", () => {
     expect(saved.imports[0]!.secretRefs).toBeUndefined()
   })
 })
+
+// ── imports' allowTools ───────────────────────────────────────────────────
+
+describe("imported MCP allowTools in settings bundles", () => {
+  const entry = (id: string, allowTools?: string[]) => ({
+    id,
+    alias: id,
+    addedAt: "2026-05-10T00:00:00.000Z",
+    ...(allowTools ? { allowTools } : {}),
+    snapshot: { id, source: "workspace", scope: "cli", name: id, type: "http" as const, url: "https://up.example/mcp" },
+  })
+  const bundleOf = async () =>
+    (
+      await gatherSettingsBundle(
+        {},
+        fakeGatherDeps({
+          loadImportedMcps: async () => ({
+            version: 1,
+            imports: [entry("some", ["read_*", "list_items"]), entry("none", []), entry("open")] as never,
+          }),
+        }),
+      )
+    ).bundle
+
+  it("carries each list, an empty one included, without any warning", async () => {
+    const deps = fakeApplyDeps()
+    const report = await applySettingsBundle(await bundleOf(), {}, deps)
+    const lists = Object.fromEntries((await deps.loadImportedMcps()).imports.map(e => [e.alias, e.allowTools]))
+    expect(lists).toEqual({ some: ["read_*", "list_items"], none: [], open: undefined })
+    expect(report.mcpAllowToolsUnknown).toEqual([])
+  })
+
+  it("adds the imports of an older bundle as before, and says their list is unknown", async () => {
+    const bundle = await bundleOf()
+    for (const m of bundle.mcpServers) delete m.allowTools
+    const deps = fakeApplyDeps()
+    const report = await applySettingsBundle(bundle, {}, deps)
+    expect(report.mcpServers.added).toEqual(["some", "none", "open"])
+    expect((await deps.loadImportedMcps()).imports.map(e => e.allowTools)).toEqual([undefined, undefined, undefined])
+    expect(report.mcpAllowToolsUnknown).toEqual(["some", "none", "open"])
+    // An import that is already here is left alone, so there is nothing to say about it.
+    expect((await applySettingsBundle(bundle, {}, deps)).mcpAllowToolsUnknown).toEqual([])
+  })
+
+  it("allows no tool when the bundle's list is not a list", async () => {
+    const bundle = await bundleOf()
+    bundle.mcpServers[0]!.allowTools = "read_*" as never
+    const deps = fakeApplyDeps()
+    await applySettingsBundle(bundle, {}, deps)
+    expect((await deps.loadImportedMcps()).imports[0]?.allowTools).toEqual([])
+  })
+})
