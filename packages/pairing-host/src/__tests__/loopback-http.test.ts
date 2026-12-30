@@ -168,6 +168,77 @@ describe("serveLoopbackHttp", () => {
     }
   })
 
+  it("leaves string paths to the tunnel when allowPaths is unset, and refuses them when set", async () => {
+    const fakeSink = () => {
+      const sent: TunnelFrame[] = []
+      let handler: ((frame: TunnelFrame) => void) | null = null
+      const sink: E2eFrameSink = {
+        isOpen: true,
+        sentCount: 0,
+        recvCount: 0,
+        send: frame => sent.push(frame),
+        close: () => {},
+        onFrame: h => {
+          handler = h
+          return () => {}
+        },
+        onClose: () => () => {},
+      }
+      return { sink, sent, deliver: (frame: unknown) => handler?.(frame as TunnelFrame) }
+    }
+    const paths = ["/apps/%40scope%2Fapp/ui?x=%2F", "//x", "/a/%2e%2e/b"]
+
+    // No allowPaths: exactly the tunnel server's own behaviour for every string path.
+    const open = fakeSink()
+    const openHandle = serveLoopbackHttp({ target: upstreamUrl })(open.sink, {} as never)
+    try {
+      open.sent.length = 0
+      const before = seen.length
+      for (const [i, path] of paths.entries()) {
+        open.deliver({ t: "http_request", reqId: `open-${i}`, method: "GET", path })
+      }
+      await vi.waitFor(() => {
+        const responses = open.sent.filter(f => f.t === "http_response")
+        expect(responses.filter(f => f.reqId !== undefined)).toHaveLength(3)
+      })
+      const byId = new Map(
+        open.sent
+          .filter((f): f is Extract<TunnelFrame, { t: "http_response" }> => f.t === "http_response")
+          .map(f => [f.reqId, f]),
+      )
+      expect(byId.get("open-0")).toMatchObject({ status: 200 })
+      expect(byId.get("open-1")).toMatchObject({ status: 400, error: { code: "invalid_path" } })
+      expect(byId.get("open-2")).toMatchObject({ status: 200 })
+      expect(seen.length).toBe(before + 2)
+      expect(seen[before]?.path).toBe("/apps/%40scope%2Fapp/ui?x=%2F")
+      expect(seen[before + 1]?.path).toBe("/b")
+    } finally {
+      await openHandle.close()
+    }
+
+    // allowPaths set: the same strings are refused before reaching the target.
+    const guarded = fakeSink()
+    const guardedHandle = serveLoopbackHttp({ target: upstreamUrl, allowPaths: ["/apps/*"] })(
+      guarded.sink,
+      {} as never,
+    )
+    try {
+      guarded.sent.length = 0
+      for (const [i, path] of paths.entries()) {
+        guarded.deliver({ t: "http_request", reqId: `set-${i}`, method: "GET", path })
+      }
+      await vi.waitFor(() => {
+        expect(guarded.sent.filter(f => f.t === "http_response")).toHaveLength(3)
+      })
+      for (const [i, path] of paths.entries()) {
+        const reply = guarded.sent.find(f => f.t === "http_response" && f.reqId === `set-${i}`)
+        expect(reply, path).toMatchObject({ status: 403, error: { code: "path_not_allowed" } })
+      }
+    } finally {
+      await guardedHandle.close()
+    }
+  })
+
   it("rejects a non-loopback or non-http target at construction", () => {
     expect(() => serveLoopbackHttp({ target: "http://example.com" })).toThrow(/loopback/)
     expect(() => serveLoopbackHttp({ target: "ftp://127.0.0.1" })).toThrow(/http/)

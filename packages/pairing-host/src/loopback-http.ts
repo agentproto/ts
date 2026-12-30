@@ -126,10 +126,12 @@ function guardSink(sink: E2eFrameSink, allow?: readonly (string | RegExp)[]): E2
             deny(frame.reqId, "(invalid)")
             return
           }
-          const pathname = safePathname(frame.path)
-          if (pathname === null || (allow !== undefined && !pathAllowed(pathname, allow))) {
-            deny(frame.reqId, pathname ?? "(invalid)")
-            return
+          if (allow !== undefined) {
+            const pathname = safePathname(frame.path)
+            if (pathname === null || !pathAllowed(pathname, allow)) {
+              deny(frame.reqId, pathname ?? "(invalid)")
+              return
+            }
           }
         } else if (frame.t === "http_request_chunk") {
           if (typeof frame.reqId !== "string") return
