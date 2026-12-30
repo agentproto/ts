@@ -1539,7 +1539,12 @@ export async function runServe(args: readonly string[]): Promise<number> {
   process.once("SIGHUP", () => void shutdown("SIGHUP"))
   const servingEntry = resolveCliEntry(process.argv[1])
   startDiskLossWatch({
-    files: [process.execPath, ...(servingEntry ? [servingEntry] : [])],
+    files: [
+      process.execPath,
+      ...(servingEntry ? [servingEntry] : []),
+      // The workspace can sit on another disk than the code.
+      joinPath(opts.workspace, ".agentproto", "runtime.json"),
+    ],
     onLost: () => void shutdown("disk lost", DISK_LOST_EXIT_CODE),
   })
 
