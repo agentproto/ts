@@ -17,7 +17,7 @@ export async function updateConfig<T>(
 ): Promise<T> {
   const target = opts.path ?? CONFIG_FILE_PATH()
   return withConfigLock(target, async () => {
-    const { config, raw } = await loadConfigStrictWithRaw(opts.path, opts)
+    const { config, raw } = await loadConfigStrictWithRaw(opts.path, { ...opts, forWrite: true })
     const out = await mutate(config)
     if (out.config === undefined) return out.value
     await saveConfigIfUnchanged(out.config, raw, target, opts)

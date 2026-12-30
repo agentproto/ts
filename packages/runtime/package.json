@@ -120,6 +120,11 @@
       "import": "./dist/config-schema.mjs",
       "default": "./dist/config-schema.mjs"
     },
+    "./link-policy-config": {
+      "types": "./dist/link-policy-config.d.ts",
+      "import": "./dist/link-policy-config.mjs",
+      "default": "./dist/link-policy-config.mjs"
+    },
     "./providers-store": {
       "types": "./dist/providers-store.d.ts",
       "import": "./dist/providers-store.mjs",

@@ -353,7 +353,7 @@ async function mintRoute(svc: OwnerOpening, req: IncomingMessage, res: ServerRes
   if (currentCallerProof()?.kind !== "operator") return refuse(403, "operator_proof_required")
   if (body === null || typeof body !== "object" || Array.isArray(body)) return refuse(400, "bad_request")
   const out = await svc.mintButton(body as Record<string, unknown>, ipOf(req))
-  if (!out.ok) return json(res, out.status, { ok: false, error: out.error })
+  if (!out.ok) return json(res, out.status, { ok: false, error: out.error, ...(out.message ? { message: out.message } : {}) })
   return json(res, 200, { ok: true, value: out.value, param: BUTTON_PARAM, exp: out.exp, appId: out.appId })
 }
 

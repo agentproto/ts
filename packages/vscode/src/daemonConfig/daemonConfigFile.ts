@@ -12,7 +12,8 @@
  * without touching the real home directory.
  */
 
-import { promises as fs } from "node:fs"
+import { promises as fs, readFileSync, renameSync } from "node:fs"
+import { INVALID_LINK_POLICY_WRITE, linkPolicyOfFile, linkPolicyOfText } from "@agentproto/runtime/link-policy-config"
 import { withConfigLock } from "./config-lock.js"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -50,20 +51,16 @@ export async function readConfigFile(
  * Read config.json for a read-modify-write, STRICTLY: no file is `{}`, but a file that exists and cannot be read, is not JSON or is not a JSON
  * object throws (the message names the fault, never the content). `readConfigFile` stays tolerant for display; a write must not start from its `{}`.
  */
-export async function readConfigFileStrict(path: string = configFilePath()): Promise<Record<string, unknown>> {
-  let raw: string
-  try {
-    raw = await fs.readFile(path, "utf8")
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {}
-    throw new Error(`${path} exists but cannot be read; nothing was written. Fix or move the file, then try again.`)
-  }
+function parseConfigForWrite(raw: string | null, path: string): Record<string, unknown> {
+  if (raw === null) return {}
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
+    if (linkPolicyOfFile({ raw }).state === "invalid") throw new Error(INVALID_LINK_POLICY_WRITE)
     throw new Error(`${path} exists but is not valid JSON; nothing was written. Fix or move the file, then try again.`)
   }
+  if (linkPolicyOfFile({ config: parsed, raw }).state === "invalid") throw new Error(INVALID_LINK_POLICY_WRITE)
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error(`${path} exists but is not a JSON object; nothing was written. Fix or move the file, then try again.`)
   }
@@ -72,6 +69,10 @@ export async function readConfigFileStrict(path: string = configFilePath()): Pro
     throw new Error(`${path} exists but names a key twice while it has an access section; nothing was written. Fix or move the file, then try again.`)
   }
   return parsed as Record<string, unknown>
+}
+
+export async function readConfigFileStrict(path: string = configFilePath()): Promise<Record<string, unknown>> {
+  return parseConfigForWrite(await currentRaw(path), path)
 }
 
 /**
@@ -104,10 +105,18 @@ export async function writeConfigFile(
     }
     // The commit guard: the file still holds the text this write was computed from (`null`: no file). An editor, or a writer that does not take the
     // configuration lock, may have changed it since; then nothing is written.
-    if (opts.expectRaw !== undefined && (await currentRaw(path)) !== opts.expectRaw) {
+    let raw: string | null
+    try {
+      raw = readFileSync(path, "utf8")
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+      raw = null
+    }
+    if (raw !== null && linkPolicyOfText(raw).state === "invalid") throw new Error(INVALID_LINK_POLICY_WRITE)
+    if (opts.expectRaw !== undefined && raw !== opts.expectRaw) {
       throw new Error("config.json changed while it was being written; nothing was written, try again")
     }
-    await fs.rename(tmp, path)
+    renameSync(tmp, path)
   } catch (err) {
     await fs.unlink(tmp).catch(() => undefined)
     throw err
@@ -119,7 +128,7 @@ async function currentRaw(path: string): Promise<string | null> {
     return await fs.readFile(path, "utf8")
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null
-    throw err
+    throw new Error(`${path} exists but cannot be read; nothing was written. Fix or move the file, then try again.`)
   }
 }
 
@@ -131,6 +140,6 @@ async function currentRaw(path: string): Promise<string | null> {
 export async function writeConfigKey(dotted: string, value: unknown, path: string = configFilePath()): Promise<void> {
   await withConfigLock(path, async () => {
     const raw = await currentRaw(path)
-    await writeConfigFile(setConfigKey(await readConfigFileStrict(path), dotted, value), path, { expectRaw: raw })
+    await writeConfigFile(setConfigKey(parseConfigForWrite(raw, path), dotted, value), path, { expectRaw: raw })
   })
 }

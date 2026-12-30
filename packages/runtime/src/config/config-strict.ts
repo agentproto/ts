@@ -1,13 +1,14 @@
 import { promises as fs } from "node:fs"
 
 import { hasDuplicateKey } from "../access/json-keys.js"
+import { INVALID_LINK_POLICY_WRITE, linkPolicyOfFile } from "../links/settings.js"
 import type { AgentprotoConfig } from "./config.js"
 import { CONFIG_FILE_PATH } from "./save-config.js"
 
 /** `config.json` exists but cannot be read as a JSON object: a writer must stop, not start again from `{}`. */
 export class ConfigUnreadableError extends Error {
-  constructor(target: string, why: string) {
-    super(`${target} exists but ${why}; nothing was written. Fix or move the file, then try again.`)
+  constructor(target: string, why: string, advice = "Fix or move the file, then try again.") {
+    super(`${target} exists but ${why}; nothing was written. ${advice}`)
     this.name = "ConfigUnreadableError"
   }
 }
@@ -19,7 +20,7 @@ export class ConfigUnreadableError extends Error {
  * A file with an `access` section and a key written twice, at any depth, throws too: `JSON.parse` keeps the last one, and saving would make that
  * the file.
  */
-export async function loadConfigStrict(path?: string, opts?: { rejectDuplicateKeys?: boolean }): Promise<AgentprotoConfig> {
+export async function loadConfigStrict(path?: string, opts?: { rejectDuplicateKeys?: boolean; forWrite?: boolean }): Promise<AgentprotoConfig> {
   return (await loadConfigStrictWithRaw(path, opts)).config
 }
 
@@ -29,7 +30,7 @@ export async function loadConfigStrict(path?: string, opts?: { rejectDuplicateKe
  */
 export async function loadConfigStrictWithRaw(
   path?: string,
-  opts: { allowDuplicateKeys?: boolean; rejectDuplicateKeys?: boolean } = {},
+  opts: { allowDuplicateKeys?: boolean; rejectDuplicateKeys?: boolean; forWrite?: boolean } = {},
 ): Promise<{ config: AgentprotoConfig; raw: string | null }> {
   const target = path ?? CONFIG_FILE_PATH()
   let raw: string
@@ -43,7 +44,12 @@ export async function loadConfigStrictWithRaw(
   try {
     parsed = JSON.parse(raw)
   } catch {
-    throw new ConfigUnreadableError(target, "is not valid JSON")
+    if (!opts.forWrite || linkPolicyOfFile({ raw }).state !== "invalid") {
+      throw new ConfigUnreadableError(target, "is not valid JSON")
+    }
+  }
+  if (opts.forWrite && linkPolicyOfFile({ config: parsed, raw }).state === "invalid") {
+    throw new ConfigUnreadableError(target, "has an invalid app link policy", INVALID_LINK_POLICY_WRITE)
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new ConfigUnreadableError(target, "is not a JSON object")
   if ((opts.rejectDuplicateKeys || (!opts.allowDuplicateKeys && "access" in parsed)) && hasDuplicateKey(raw, parsed)) {

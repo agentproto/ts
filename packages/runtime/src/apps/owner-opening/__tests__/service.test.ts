@@ -1,12 +1,14 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { RENAMED_APPS } from "@agentproto/apps"
 
 import { DurableProofBindings } from "../proof-bindings.js"
 import { createOwnerOpening, KEY_TTL_MS, CODE_TTL_MS, type OwnerAuditEntry, type OwnerOpening, type OwnerOpeningRegistry } from "../service.js"
 import type { OwnerOpeningSetting } from "../settings.js"
 import { newTestTelegramKeys, proofFields, signProof } from "../../../__tests__/helpers/telegram-ed25519-fixture.js"
+import type { AgentprotoConfig } from "../../../config/config.js"
 import type { IsolationInput } from "../../../http/edge.js"
 
 const BOT = "7000000001"
@@ -19,7 +21,8 @@ interface Rig {
   svc: OwnerOpening
   audit: OwnerAuditEntry[]
   setting: { value: OwnerOpeningSetting | "throws" }
-  apps: Map<string, { access?: { remote?: boolean } }>
+  apps: Map<string, NonNullable<ReturnType<OwnerOpeningRegistry["getApp"]>>>
+  config: AgentprotoConfig
   clock: { ms: number }
   isolation: { value: IsolationInput | undefined }
   proof(over?: { userId?: number; ageS?: number; bot?: string }): string
@@ -36,6 +39,7 @@ const on = (over: Partial<Extract<OwnerOpeningSetting, { state: "on" }>> = {}): 
 let seq = 0
 function rig(proofBindingsPath?: string): Rig {
   const audit: OwnerAuditEntry[] = []
+  const config: AgentprotoConfig = {}
   const setting: Rig["setting"] = { value: on() }
   const apps: Rig["apps"] = new Map([[A, {}], [B, {}]])
   const clock = { ms: 1_800_000_000_000 }
@@ -49,14 +53,14 @@ function rig(proofBindingsPath?: string): Rig {
       return setting.value
     },
     // No file behind the injected setting: the switch is absent, and checks asked together keep their order.
-    readConfigFile: async () => ({ config: {}, raw: null }),
+    readConfigFile: async () => ({ config, raw: null }),
     now: () => clock.ms,
     audit: e => audit.push(e),
     telegramPublicKey: keys.publicKey,
     proofBindingsPath,
   })
   return {
-    svc, audit, setting, apps, clock, isolation,
+    svc, audit, setting, apps, clock, isolation, config,
     // A fresh query id each time: two proofs are two proofs (Ed25519 is deterministic, so equal fields would be the very same proof).
     proof: (over = {}) => signProof({ ...proofFields({ authDate: Math.floor(clock.ms / 1000) - (over.ageS ?? 1), userId: over.userId ?? 42 }), query_id: `q${++seq}` }, over.bot ?? BOT, keys),
   }
@@ -422,5 +426,55 @@ describe("owner launcher grants", () => {
       expect(results.filter(result => result.ok)).toHaveLength(expected)
       expect(results.filter(result => !result.ok).every(result => result.error === "launcher_limit")).toBe(true)
     }
+  })
+})
+
+describe("the enabled owner link policy", () => {
+  it("applies renamed overrides in both directions and warns once for an unmatched key", async () => {
+    const [oldId, newId] = Object.entries(RENAMED_APPS)[0]!
+    const unknownId = "@example/missing"
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      for (const [installedId, alias] of [[oldId, newId], [newId, oldId]] as const) {
+        const r = rig()
+        r.apps.set(installedId, { ui: { linkRoute: "telegram-allowed" } })
+        r.config.apps = { linkPolicy: { enabled: true, overrides: { [alias]: "end-to-end-only", [unknownId]: "end-to-end-only" } } }
+        for (const id of [installedId, alias]) {
+          expect(await r.svc.exchange(r.proof(), id, undefined)).toMatchObject({ ok: false, message: "Open it in the paired browser." })
+        }
+        r.config.apps.linkPolicy = { enabled: true, overrides: { [alias]: "end-to-end-only", [installedId]: "end-to-end-only" } }
+        expect(await r.svc.exchange(r.proof(), installedId, undefined)).toMatchObject({ ok: false })
+      }
+      expect(warn.mock.calls).toEqual(Array.from({ length: 2 }, () => [expect.stringContaining(unknownId)]))
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("includes a button-mint message only for a link policy refusal", async () => {
+    const r = rig()
+    const mint = () => r.svc.mintButton({ appId: A, accountId: OWNER, botId: BOT, ttlSeconds: 60 }, undefined)
+    Object.assign(r.config, { access: { doors: { telegram: "invalid" } } })
+    expect(await mint()).toEqual({ ok: false, status: 503, error: "access_unavailable" })
+    delete r.config.access
+    r.config.apps = { linkPolicy: { enabled: true } }
+    expect(await mint())
+      .toEqual({ ok: false, status: 403, error: "access_refused", message: "Open it in the paired browser." })
+  })
+  it("checks the manifest on exchange, redemption and key use", async () => {
+    const r = rig()
+    r.config.apps = { linkPolicy: { enabled: true } }
+    expect(await r.svc.exchange(r.proof(), A, undefined)).toEqual({
+      ok: false, error: "no_access", message: "Open it in the paired browser.",
+    })
+    r.apps.set(A, { ui: { linkRoute: "telegram-allowed" } })
+    const key = await open(r)
+    const exchange = await r.svc.exchange(r.proof(), A, undefined)
+    if (!exchange.ok) throw new Error(exchange.error)
+    r.config.apps.linkPolicy = { enabled: true, overrides: { [A]: "end-to-end-only" } }
+    expect(await r.svc.redeem(exchange.code, A, undefined)).toMatchObject({
+      ok: false, error: "access_withdrawn", message: "Open it in the paired browser.",
+    })
+    expect(await r.svc.checkKey(key, A)).toMatchObject({ ok: false, message: "Open it in the paired browser." })
   })
 })

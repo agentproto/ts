@@ -117,6 +117,7 @@ export async function resyncStaleLocalApps(
       await bindImports?.(result.record).catch(() => undefined)
       resynced.push(app.appId)
       console.warn(`[app-registry] re-synced "${app.appId}" from ${app.dir} (APP.md changed since its record)`)
+      if (result.linkRouteAdded) console.warn(`[app-registry] "${app.appId}" now declares ui.linkRoute: telegram-allowed.`)
     } else {
       console.warn(`[app-registry] "${app.appId}": APP.md changed but did not re-install; record left as is: ${result.error}`)
     }
@@ -165,6 +166,7 @@ export async function resyncLocalApp(
         ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
         ...(importBinding && importBinding.warnings.length > 0 ? { importBinding } : {}),
         ...ownerOpens,
+        ...(result.linkRouteAdded !== undefined ? { linkRouteAdded: result.linkRouteAdded } : {}),
       },
     }
   } catch (err) {

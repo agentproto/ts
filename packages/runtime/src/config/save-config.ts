@@ -1,12 +1,21 @@
+import { readFileSync } from "node:fs"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { agentprotoHome, ensureDefaultAgentprotoHome } from "../agentproto-home.js"
 import { writeFileDurable } from "../durable-file.js"
+import { INVALID_LINK_POLICY_WRITE, linkPolicyOfText } from "../links/settings.js"
 import type { AgentprotoConfig } from "./config.js"
 
 export const CONFIG_VERSION = 1 as const
 
 export const CONFIG_FILE_PATH = (): string => join(agentprotoHome(), "config.json")
+
+export class InvalidLinkPolicyWriteError extends Error {
+  constructor() {
+    super(INVALID_LINK_POLICY_WRITE)
+    this.name = "InvalidLinkPolicyWriteError"
+  }
+}
 
 /**
  * Write config.json atomically (tmp + rename) so a concurrent
@@ -32,7 +41,17 @@ export async function saveConfig(
   await writeFileDurable(target, JSON.stringify(payload, null, 2) + "\n", {
     mode: await configFileMode(target),
     // Checked right before the rename: `false` abandons the write and leaves the file as it is (the caller reads it back to know).
-    ...(opts.commitIf ? { commitIf: opts.commitIf } : {}),
+    commitIf: () => {
+      let raw: string
+      try {
+        raw = readFileSync(target, "utf8")
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+        return opts.commitIf?.() ?? true
+      }
+      if (linkPolicyOfText(raw).state === "invalid") throw new InvalidLinkPolicyWriteError()
+      return opts.commitIf?.() ?? true
+    },
   })
 }
 

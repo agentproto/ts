@@ -19,6 +19,7 @@ export function installedUiRecord(
     ...(ui?.description !== undefined ? { description: ui.description } : {}),
     ...(ui?.tools !== undefined ? { tools: ui.tools } : {}),
     ...(ui?.pageTools !== undefined ? { pageTools: ui.pageTools } : {}),
+    ...(ui?.linkRoute !== undefined ? { linkRoute: ui.linkRoute } : {}),
     ...(ui?.toolScope !== undefined ? { toolScope: ui.toolScope } : {}),
     ...(ui?.hidden !== undefined ? { hidden: ui.hidden } : {}),
     ...(ui?.crossApp !== undefined ? { crossApp: ui.crossApp } : {}),

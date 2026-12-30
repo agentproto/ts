@@ -124,6 +124,12 @@ export function unmetRequires(
   })
 }
 
+/** The current unmet requirements of an app in the registry. */
+export function unmetRequiresField(appRegistry: AppRegistry, app: InstalledApp): { unmetRequires?: UnmetRequirement[] } {
+  const unmet = unmetRequires(appRegistry, app.requiresApps)
+  return unmet.length > 0 ? { unmetRequires: unmet } : {}
+}
+
 /**
  * The install/reload check that needs the installed provider: each
  * `requires.apps[i].tools[j]` must equal the MCP name of one of the provider's

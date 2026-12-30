@@ -73,25 +73,22 @@ export function registerAppProvisionTool(server: McpServer, ctx: AppProvisionToo
               const r = await ctx.resolveInstallDataDir({ appId, dir, ...(previous !== undefined ? { previous } : {}) })
               return r.ok ? undefined : r.error
             },
-            installFromDir: async dir => {
-              const r = await ctx.performInstall(dir, appRegistry, ctx.listRegisteredToolIds, ctx.resolveAgentAdapter, {
+            installFromDir: dir =>
+              ctx.performInstall(dir, appRegistry, ctx.listRegisteredToolIds, ctx.resolveAgentAdapter, {
                 ...(ctx.workspacesConfigPath !== undefined ? { workspacesConfigPath: ctx.workspacesConfigPath } : {}),
                 ensureServices: ctx.ensureServices,
                 ...(ctx.importedTools ? { importedTools: ctx.importedTools } : {}),
-              })
-              return r.ok ? { ok: true, record: r.record, ...(r.warnings !== undefined ? { warnings: r.warnings } : {}) } : r
-            },
+              }),
             resolveDataDir: async (appId, dir) => {
               const r = await ctx.resolveInstallDataDir({ appId, dir })
               return r.ok ? r.dataDir : undefined
             },
             stageEntry: offer => stageCatalogEntry(offer, ctx),
-            installStaged: async (staged, offer) => {
+            installStaged: (staged, offer) => {
               // The rule of `app_resync`: a git app keeps building only if it was installed with consent, recorded as `ui.build` on its record. A new install never builds.
               const before = appRegistry.getApp(offer.entry.appId)
               const build = before?.source?.kind === "git" && before.ui?.build !== undefined
-              const r = await ctx.installStaged(staged, undefined, build, offer.catalogUrl)
-              return r.ok ? { ok: true, record: r.record, ...(r.warnings !== undefined ? { warnings: r.warnings } : {}) } : r
+              return ctx.installStaged(staged, undefined, build, offer.catalogUrl)
             },
             ...(ctx.check !== undefined ? { check: ctx.check } : {}),
           },

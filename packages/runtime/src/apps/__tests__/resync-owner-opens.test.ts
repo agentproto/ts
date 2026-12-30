@@ -4,8 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { resyncLocalApp } from "../local-resync.js"
-import type { InstalledApp } from "../registry.js"
+import { resyncLocalApp, resyncStaleLocalApps } from "../local-resync.js"
+import type { AppRegistry, InstalledApp } from "../registry.js"
+import { CONFIG_FILE_PATH } from "../../config/save-config.js"
+import { readLocalRequirements } from "../install/plan-tools.js"
+import { computeInstallPlan } from "../install/dependency-plan.js"
+import { linkRouteNote } from "../install/owner-opens.js"
 
 let dir = ""
 beforeEach(async () => {
@@ -38,5 +42,25 @@ describe("resyncLocalApp, ownerOpens", () => {
     const out = await resync(record(["a"]), record(["a", "b"]))
     expect((out as { payload: Record<string, unknown> }).payload).toMatchObject({ ownerOpens: ["a", "b"], ownerOpensAdded: ["b"] })
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("opens more tools to the owner"))
+  })
+
+  it("reports a manifest change to the Telegram route in the plan, resync and startup log", async () => {
+    const before = { ...record(), manifestMtimeMs: 0 }
+    const after: InstalledApp = { ...before, ui: { path: "ui.html", linkRoute: "telegram-allowed" } }
+    const registry = { getApp: () => before, listApps: () => [before] } as unknown as AppRegistry
+    await writeFile(join(dir, ".agentproto", "APP.md"), "---\nid: '@t/x'\nversion: 1.0.0\nui:\n  path: ui.html\n  linkRoute: telegram-allowed\n---\n")
+    const plan = () => computeInstallPlan({
+      root: { dir }, entries: [], localEntries: [], installed: [],
+      readLocalRequirements: path => readLocalRequirements(path, registry),
+    })
+    expect((await plan()).steps[0]).not.toHaveProperty("linkRouteAdded")
+    await writeFile(CONFIG_FILE_PATH(), '{"apps":{"linkPolicy":{"enabled":true}}}')
+    expect((await plan()).steps[0]).toMatchObject({ linkRouteAdded: "telegram-allowed" })
+    const install = async () => ({ ok: true as const, record: after, ...await linkRouteNote(before.ui?.linkRoute, after.ui?.linkRoute) })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    expect(await resyncLocalApp(before, install, async () => undefined))
+      .toMatchObject({ ok: true, payload: { linkRouteAdded: "telegram-allowed" } })
+    expect(await resyncStaleLocalApps(registry, install)).toEqual([before.appId])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("now declares ui.linkRoute: telegram-allowed"))
   })
 })

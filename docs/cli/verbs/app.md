@@ -89,6 +89,8 @@ error naming the path, same as before this existed.
 | `--data-dir <path>` | see below | Where the app's durable data — everything `app_data_read` / `app_data_write` / `app_data_list` touch — lives. Absolute, `~`-relative, or relative to `<appDir>` (a path that lands inside the app's code dir is a forbidden location — see below). This is what keeps multi-GB generated output out of the app's source tree. |
 | `--json` | off | Print the daemon's answer as JSON instead of the short human summary (`installed <id> <version>`, data dir, `open: <address>`). For a single app that is the full install record; for an app installed with its dependencies it is the plan answer `{ installed: [...], skipped: [...] }`. The summary also lists warnings, unmet requirements and services that did not start, and points to `--json` when there are any. |
 
+With the host link policy enabled, a local install while the daemon is stopped reports a newly declared Telegram route in the summary and as `linkRouteAdded` in JSON.
+
 The registered **data dir** is resolved by the AIP-53 data plan, in order:
 `--data-dir` → the operator's `apps.dataDirs.<appId>` config key → the
 entry's previously registered data dir (a bare re-install never moves an

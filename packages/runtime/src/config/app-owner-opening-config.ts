@@ -31,3 +31,20 @@ export const APPS_OWNER_OPENING_CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     default: {},
   },
 ]
+
+export const APPS_LINK_POLICY_CONFIG_KEYS: readonly ConfigKeyEntry[] = [
+  {
+    path: "apps.linkPolicy", schema: z.unknown(), apply: "hot", writable: false,
+    section: "advanced", label: "App link policy",
+    help: "Owner-only settings. Set enabled to true to apply the policy. Overrides map installed app IDs to end-to-end-only. Edit config.json by hand.",
+    default: {},
+  },
+  {
+    path: "apps.linkPolicy.enabled", schema: z.boolean(), apply: "hot", writable: false,
+    section: "advanced", label: "Enable app link policy", help: "Apply the app link policy to owner links.", default: false,
+  },
+  {
+    path: "apps.linkPolicy.overrides", schema: z.record(z.string(), z.literal("end-to-end-only")), apply: "hot", writable: false,
+    section: "advanced", label: "App link policy overrides", help: "Require a paired browser for the listed app IDs.", default: {},
+  },
+]

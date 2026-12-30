@@ -194,3 +194,13 @@ No entry, or an entry of another app, changes nothing: every imported tool stays
 
 A link-session token that reaches an `imported:` tool through the app's `ui.toolScope` is a call from a phone as well. The call is judged by the imported-call guard as `app-link:<account>` (`owner-opening:<account>` when the token was obtained with an owner key): what would ask a person is refused, a `bypass` line never applies, and a tool announcing `x-client-resolve` is refused. The alias must be bound to the token's app in the imports file, `mcp_imported_call` and `mcp_app_tool_call` are refused under any link token, and a token obtained with an owner key also needs the `importedOpen` agreement above for that exact tool. `ui.toolScope` stays the allowlist and still pins arguments. Where `approvals.rules` exists and has no rule for the tool, the call is refused: write a rule for it.
 
+
+## Host app link policy
+
+`apps.linkPolicy.enabled` defaults to `false`. When enabled, Telegram owner access requires the installed app to declare `ui.linkRoute: telegram-allowed`. A missing or unrecognized declaration is treated as `end-to-end-only`. The owner can set `apps.linkPolicy.overrides[installedAppId]` to `end-to-end-only` to require the paired browser for that app. An override applies under either ID of a renamed app. The host warns about override IDs that match no installed app.
+
+Telegram exchanges, key redemption and checks, and signed-link exchanges read the current host policy. The enabled policy directs requests to mint legacy signed app links, bearer phone links, and external approval console links to the paired browser. A previously minted signed link and sessions issued from it require a current route that allows Telegram. An invalid policy temporarily withholds access. Native Telegram approval decisions remain available when the full request reaches the chat.
+
+Edit `apps.linkPolicy` in `config.json` by hand. A malformed policy or a duplicate key in a file that mentions the policy closes the affected link routes and prevents daemon configuration writes until the file is corrected. While the daemon runs, an enabled policy ends only with a readable file that no longer enables it: a missing or unreadable file keeps the affected links closed.
+
+With the policy enabled, a new manifest declaration of `ui.linkRoute: telegram-allowed` is reported as `linkRouteAdded` in install, provision, and resync results, apply results that install an app, and install plans that can read the local manifest. The daemon warns when a startup reinstall or re-point finds the same change.

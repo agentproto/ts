@@ -139,7 +139,7 @@ export interface ApprovalTelegramBridgeOptions {
    *  form fails closed and the whole request goes out as successive messages
    *  closed by the native Approve / Refuse, with the receipt
    *  `approval-page-unavailable`. */
-  pageUrl?: (approvalId: string) => string | undefined
+  pageUrl?: (approvalId: string) => string | { refusal: string } | undefined | Promise<string | { refusal: string } | undefined>
   fetchImpl?: typeof fetch
   onError?: (err: unknown) => void
   /** Default true: every `approval:requested` is announced by the bridge
@@ -492,8 +492,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     files: FileNames | undefined,
     token: string,
     present: AnnounceOptions,
+    refusal?: string,
   ): Promise<ApprovalTelegramAnnounceResult> {
-    const { messages, hidden, incomplete: lost } = describeApprovalMessages(record, attachments, files)
+    const { messages, hidden, incomplete: lost } = describeApprovalMessages(record, attachments, files, undefined, refusal)
     messages[0] = withPreface(messages[0]!, present.preface)
     // One body message failing must not leave the request without a way to
     // find it: the failure is reported and the rest still goes out. But a
@@ -514,14 +515,14 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       await postCard(
         record.id,
         token,
-        `${last}\n\n<b>Cannot be decided from Telegram.</b> Part of this request was cut or could not be sent, and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel.`,
+        `${last}\n\n<b>Cannot be decided from Telegram.</b> Part of this request was cut or could not be sent${refusal ? `. ${escapeHtml(refusal)}` : ", and no approval page is configured. Configure approvals.uiBaseUrl, or decide it on another channel."}`,
         [],
         present.ordinal ?? 1,
       )
-      return { posted: true, fallback: "approval-page-unavailable" }
+      return refusal ? { posted: true } : { posted: true, fallback: "approval-page-unavailable" }
     }
     await postCard(record.id, token, last, nativeKeyboard(token), present.ordinal ?? 1)
-    return { posted: true, fallback: "approval-page-unavailable" }
+    return refusal ? { posted: true } : { posted: true, fallback: "approval-page-unavailable" }
   }
 
   async function announce(approvalId: string, present: AnnounceOptions = {}): Promise<ApprovalTelegramAnnounceResult> {
@@ -537,7 +538,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     //  - a card that needs the page with none configured: the page form
     //    fails closed, the full text goes out in successive messages and
     //    the last one carries the native Approve / Refuse.
-    const pageUrl = opts.pageUrl?.(record.id)
+    const page = await opts.pageUrl?.(record.id)
+    const pageUrl = typeof page === "string" ? page : undefined
+    const refusal = typeof page === "object" ? page.refusal : undefined
     const readNames = readAttachmentNames(record.preview)
     const listed = opts.sendAttachments === true ? undefined : readNames
     const files: FileNames | undefined = listed?.claimed
@@ -551,7 +554,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     // A request that MUST be read on the page, with no page: never an Approve
     // button. A notice only; it stays pending and can be decided elsewhere.
     if (pageOnly && !pageUrl) {
-      const notice = pageRequiredNoticeHtml(record)
+      const notice = pageRequiredNoticeHtml(record, refusal)
       await postCard(
         approvalId,
         token,
@@ -559,7 +562,11 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
         [],
         present.ordinal ?? 1,
       )
-      return { posted: true, fallback: "approval-page-required" }
+      return refusal ? { posted: true } : { posted: true, fallback: "approval-page-required" }
+    }
+    if (refusal) {
+      present = { ...present, preface: present.preface ? `${present.preface}\n\n${refusal}` : refusal }
+      return announceByFullText(record, attachments, files, token, present, refusal)
     }
     if (truncated && !pageUrl) {
       return announceByFullText(record, attachments, files, token, present)

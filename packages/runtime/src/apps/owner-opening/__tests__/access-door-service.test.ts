@@ -5,7 +5,7 @@
 
 import { RENAMED_APPS } from "@agentproto/apps"
 import { createHash } from "node:crypto"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
@@ -348,6 +348,29 @@ describe("a key whose button was withdrawn", () => {
 })
 
 describe("a re-read that gives no plain yes closes the key", () => {
+  it("withholds the key on an invalid policy and drops it on a valid refusal", async () => {
+    await writeConfig(undefined)
+    const r = rig()
+    const { sessionKey } = await issued(r)
+    const ref = sha(sessionKey)
+    const path = agentprotoPath("config.json")
+    const original = JSON.parse(await readFile(path, "utf8"))
+    const setPolicy = (linkPolicy: unknown) => writeFile(path, JSON.stringify({
+      ...original, apps: { ...original.apps, linkPolicy },
+    }))
+    await setPolicy(null)
+    await r.svc.linkRefSettle(ref)
+    expect(r.svc.linkRefLive(ref)).toBe(false)
+    expect(await r.svc.checkKey(sessionKey, SESSION_LINK_APP_ID)).toMatchObject({ error: "owner_access_withdrawn" })
+    await setPolicy({ enabled: false })
+    await r.svc.linkRefSettle(ref)
+    expect(r.svc.linkRefLive(ref)).toBe(true)
+    await setPolicy({ enabled: true })
+    await r.svc.linkRefSettle(ref)
+    await setPolicy({ enabled: false })
+    expect(await r.svc.checkKey(sessionKey, SESSION_LINK_APP_ID)).toMatchObject({ error: "owner_key_expired" })
+  })
+
   it.each([
     ["no verdict", undefined],
     ["an unknown shape", { ok: "yes" }],

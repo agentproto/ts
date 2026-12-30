@@ -4,7 +4,7 @@
  * and `authorizeAppLink` hands the non-reserved claims back.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -17,6 +17,9 @@ import { verifyAppLinkSessionToken, verifyAppLinkToken } from "../apps/link-toke
 import type { TelegramBotCredsStore } from "../messaging/telegram-bot-creds.js"
 import { FAKE_BOT_TOKEN, signInitData, buildInitDataFields } from "./helpers/telegram-init-data-fixture.js"
 
+const readLinkPolicy = vi.hoisted(() => vi.fn(async () => ({ state: "off" as string })))
+vi.mock("../links/read-settings.js", () => ({ readLinkPolicy }))
+
 const APP_ID = "@test/approvals"
 
 const telegramCreds: TelegramBotCredsStore = {
@@ -25,7 +28,7 @@ const telegramCreds: TelegramBotCredsStore = {
   exists: async alias => alias === "default",
 }
 
-async function setup(share: { sharePublicBase?: string; shareRouteId?: string } = {}, installedAs: string = APP_ID) {
+async function setup(share: { sharePublicBase?: string; shareRouteId?: string } = {}, installedAs: string = APP_ID, callerSessionId?: string) {
   const appRegistry = createAppRegistry()
   appRegistry.upsertApp({
     appId: installedAs,
@@ -48,6 +51,7 @@ async function setup(share: { sharePublicBase?: string; shareRouteId?: string } 
       throw new Error("not used")
     }) as never,
     waitForSessionTerminal: async () => {},
+    ...(callerSessionId ? { callerSessionId } : {}),
     ...(Object.keys(share).length > 0 ? { share } : {}),
   })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
@@ -73,6 +77,22 @@ describe("app_link_mint: optional sessionId and generic claims", () => {
     ;({ mint } = await setup())
   })
   afterEach(() => restorePageApp?.())
+
+  it("refuses legacy link issuance when the policy is enabled", async () => {
+    readLinkPolicy.mockResolvedValueOnce({ state: "on" })
+    const result = await mint({ sessionId: "sess_1", publicBase: "https://caller.example", deviceId: "caller" })
+    expect(isError(result)).toBe(true)
+    expect(text(result)).toBe("Open the app in the paired browser.")
+  })
+
+  it("reports invalid settings to session callers and keeps their off behavior", async () => {
+    const { mint: sessionMint } = await setup({}, APP_ID, "sess_example")
+    readLinkPolicy.mockResolvedValueOnce({ state: "invalid" })
+    expect(text(await sessionMint({ sessionId: "sess_example" }))).toBe("Fix the host app link policy settings.")
+    readLinkPolicy.mockResolvedValueOnce({ state: "on" })
+    expect(text(await sessionMint({ sessionId: "sess_example" }))).toBe("This link is not available.")
+    expect(isError(await sessionMint({ sessionId: "sess_example" }))).toBe(false)
+  })
 
   it("mints a claims-only link whose exchange yields a session token and the claims in the body", async () => {
     const minted = await mint({ claims: { approvalId: "a1" } })

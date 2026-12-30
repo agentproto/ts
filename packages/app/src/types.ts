@@ -154,6 +154,8 @@ export interface AppUiDefinition {
    * beyond what the publishing server decides by default.
    */
   readonly renders?: readonly string[]
+  /** Whether the host may provide a Telegram owner link when its app link policy is enabled. Defaults to end-to-end only. */
+  readonly linkRoute?: "telegram-allowed" | "end-to-end-only"
   /**
    * Argument-level refinement of `tools`: for each tool id (which MUST also
    * be in `tools`), a map of argument name → `"$link.<claim>"` reference

@@ -110,7 +110,7 @@ export interface LinkFacts {
   }
   /** The target as found: which app serves it, in which installation. */
   found?: { target: LinkTarget; appId: string; installation: string }
-  local?: { state?: RouteState; port?: number }
+  local?: { state?: RouteState; port?: number; installation?: string }
   /** `pairPage` is the `pairing.pairPage` setting; the address also uses `installation`. */
   paired?: { state?: RouteState; pairPage?: string }
   /**
@@ -122,6 +122,7 @@ export interface LinkFacts {
    */
   door?: { state?: RouteState; origin?: string; installation?: string; opensByPath?: readonly DetailKind[] }
   share?: ShareFact
+  shareProviderOrigin?: string
 }
 
 export type LinkReason =
@@ -146,6 +147,7 @@ export type LinkReason =
   | "no_share"
   | "share_not_matching"
   | "share_expired"
+  | "paired_address_not_configured"
   | "route_not_set_up"
   | "route_unavailable"
   | "route_state_unknown"
@@ -170,8 +172,6 @@ export interface Link {
   protection: "operator-proof" | "paired-device" | "owner-proof" | ShareFact["protection"]
   traffic: "on-this-machine" | "end-to-end" | "tunnel-operator"
   expiresAt?: string
-  /** The separate "open in the browser (end-to-end encrypted)" action can be offered. */
-  browserAction: boolean
 }
 
 export interface LinkRefusal {
@@ -182,7 +182,7 @@ export interface LinkRefusal {
   route?: LinkRoute
 }
 
-export type LinkResult = Link | LinkRefusal
+export type LinkResult = (Link | LinkRefusal) & { browser?: Link | LinkRefusal }
 
 const no = (reason: LinkReason, nextStep: LinkNextStep, route?: LinkRoute): LinkRefusal =>
   route === undefined ? { ok: false, reason, nextStep } : { ok: false, reason, nextStep, route }
@@ -193,8 +193,8 @@ const DETAIL_ID_RE = /^(?!\.+$)[A-Za-z0-9_.-]{1,128}$/
 /** Names that are this machine or its local network, a quick tunnel, or a sandbox's raw port. */
 const REFUSED_HOST_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa", ".trycloudflare.com", ".e2b.app", ".e2b.dev"]
 
-/** `url` parsed, when it is https on a public host name, with no userinfo, port, query or fragment. */
-function publicHttpsUrl(url: unknown): URL | undefined {
+/** `url` parsed, when it is https on a public host name, with no userinfo, query or fragment. Ports require explicit authorization. */
+function publicHttpsUrl(url: unknown, allowPort = false): URL | undefined {
   if (typeof url !== "string" || /[?#@\\\s]/.test(url)) return undefined
   let parsed: URL
   try {
@@ -203,7 +203,7 @@ function publicHttpsUrl(url: unknown): URL | undefined {
     return undefined
   }
   const host = parsed.hostname
-  if (parsed.protocol !== "https:" || parsed.port) return undefined
+  if (parsed.protocol !== "https:" || (parsed.port && !allowPort)) return undefined
   // Userinfo is refused above (`@`). An IPv4 literal, then a single label (`localhost`, any IPv6 literal), a trailing dot.
   if (/^[\d.]+$/.test(host) || !host.includes(".") || host.endsWith(".")) return undefined
   if (REFUSED_HOST_SUFFIXES.some(suffix => host.endsWith(suffix))) return undefined
@@ -219,7 +219,7 @@ function targetSuffix(target: LinkTarget): { page: readonly string[]; query: str
     const page = parseOpenSubpath(target.page)
     return page && { page, query: "" }
   }
-  const [name, id] = target.kind === "session" ? ["sessionId", target.sessionId] : ["approval", target.approvalId]
+  const [name, id] = target.kind === "session" ? ["session", target.sessionId] : ["approval", target.approvalId]
   if (target.kind !== "session" && target.kind !== "approval") return undefined
   return typeof id === "string" && DETAIL_ID_RE.test(id) ? { page: [], query: `?${name}=${id}` } : undefined
 }
@@ -304,7 +304,6 @@ function localLink(facts: LinkFacts, at: Resolved): LinkResult {
     url: appUrl(`http://127.0.0.1:${port}`, at),
     protection: "operator-proof",
     traffic: "on-this-machine",
-    browserAction: false,
   }
 }
 
@@ -312,7 +311,7 @@ function localLink(facts: LinkFacts, at: Resolved): LinkResult {
 function pairedOrigin(pairPage: string | undefined, fingerprint: string): string | undefined {
   if (typeof pairPage !== "string") return undefined
   try {
-    const page = publicHttpsUrl(resolvePairPageUrl(pairPage, fingerprint))
+    const page = publicHttpsUrl(resolvePairPageUrl(pairPage, fingerprint), true)
     if (!page) return undefined
     // A page on another installation's own origin.
     const label = page.hostname.split(".")[0]!
@@ -323,6 +322,9 @@ function pairedOrigin(pairPage: string | undefined, fingerprint: string): string
 }
 
 function pairedLink(facts: LinkFacts, at: Resolved): LinkResult {
+  if (facts.paired?.state === "not-set-up" && facts.paired.pairPage === undefined) {
+    return no("paired_address_not_configured", "activate_machine_address", "paired")
+  }
   const refusal = stateRefusal("paired", facts.paired?.state)
   if (refusal) return refusal
   const origin = pairedOrigin(facts.paired?.pairPage, at.fingerprint)
@@ -339,7 +341,6 @@ function pairedLink(facts: LinkFacts, at: Resolved): LinkResult {
     url: `${url}${at.suffix.query}`,
     protection: "paired-device",
     traffic: "end-to-end",
-    browserAction: false,
   }
 }
 
@@ -373,7 +374,6 @@ function doorLink(target: LinkTarget, facts: LinkFacts, at: Resolved): LinkResul
     url: `${origin.origin}/apps/${at.appId}/open/telegram${page.map(s => `/${s}`).join("")}`,
     protection: "owner-proof",
     traffic: "tunnel-operator",
-    browserAction: facts.paired?.state === "ready" && pairedOrigin(facts.paired.pairPage, at.fingerprint) !== undefined,
   }
 }
 
@@ -394,7 +394,7 @@ function shareLink(person: string, target: LinkTarget, facts: LinkFacts, share: 
   const url = publicHttpsUrl(share.url)
   // A share served under a paired daemon's path names that daemon: it must be this one.
   const daemon = url && /^\/d\/([^/]*)/.exec(url.pathname)?.[1]
-  if (!url || share.installation !== at.fingerprint || (daemon !== undefined && daemon !== at.fingerprint)) return no("route_address_refused", "none", "existing-share")
+  if (!url || url.origin !== facts.shareProviderOrigin || share.installation !== at.fingerprint || (daemon !== undefined && daemon !== at.fingerprint)) return no("route_address_refused", "none", "existing-share")
   return {
     ok: true,
     route: "existing-share",
@@ -402,7 +402,6 @@ function shareLink(person: string, target: LinkTarget, facts: LinkFacts, share: 
     protection: share.protection,
     traffic: "tunnel-operator",
     expiresAt: share.expiresAt,
-    browserAction: false,
   }
 }
 
@@ -422,21 +421,24 @@ function judge(request: LinkRequest, facts: LinkFacts, now: Date): LinkResult {
   const asker =
     requester?.kind === "person" ? requester.identity : requester?.kind === "agent" ? requester.answering : undefined
   if (!asker?.provider || !asker.subject || !sameIdentity(asker, recipient.identity)) {
-    return no("requester_not_allowed", "none")
+    return requester?.kind === "agent" ? no("not_available", "none") : no("requester_not_allowed", "none")
   }
 
   // Authorization comes before anything that depends on whether the target
   // exists, and an agent gets one answer for both.
   const hidden = (refusal: LinkRefusal): LinkRefusal =>
     requester?.kind === "agent" ? no("not_available", "none") : refusal
-  const appId = app && assertAppId(app.id)
+  const appId = typeof app?.id === "string" ? assertAppId(app.id) : undefined
   const local = channel.kind === "local-console"
   if (local) {
-    if (!isLocalOperatorProof(facts.operatorProof)) return hidden(no("operator_not_proved", "open_on_machine"))
+    if (requester?.kind === "agent") return hidden(no("operator_not_proved", "open_on_machine"))
+    if (facts.local?.installation !== fingerprint) return no("installation_unknown", "open_on_machine", "local")
+    if (!isLocalOperatorProof(facts.operatorProof, recipient.identity)) return hidden(no("operator_not_proved", "open_on_machine"))
   } else if (
     appId === undefined ||
     !isAllowedDecision(facts.decision, {
       identity: recipient.identity,
+      now,
       permission: "app.screen.open",
       resource: encodeResource({ kind: "app", app: appId }),
     })
@@ -456,21 +458,21 @@ function judge(request: LinkRequest, facts: LinkFacts, now: Date): LinkResult {
   const encrypted = app.requiresEncrypted !== false
   if (channel.kind === "paired") return pairedLink(facts, at)
   if (channel.kind === "telegram") {
-    if (encrypted || channel.action === "open-in-browser") return pairedLink(facts, at)
+    if (encrypted || channel.action === "open-in-browser") {
+      return channel.owner === true ? pairedLink(facts, at) : hidden(no("not_owner", "open_from_paired_browser"))
+    }
     // A fact that decides the row and is missing closes: it does not fall through to a share.
     if (channel.owner !== true && channel.owner !== false) return no("not_owner", "open_from_paired_browser")
     if (channel.owner) {
-      if (app.telegramDoor === "allowed") return doorLink(target, facts, at)
-      if (app.telegramDoor !== "denied") return no("app_not_allowed_on_telegram", "open_from_paired_browser")
+      const browser = pairedLink(facts, at)
+      if (app.telegramDoor === "allowed") return { ...doorLink(target, facts, at), browser }
+      return { ...no("app_not_allowed_on_telegram", "open_from_paired_browser"), browser }
     }
   }
   if (facts.share) {
     // A share goes through the tunnel.
     if (encrypted) return no("app_requires_encrypted_route", "open_from_paired_browser", "existing-share")
     return shareLink(person, target, facts, facts.share, at, now)
-  }
-  if (channel.kind === "telegram" && channel.owner === true) {
-    return no("app_not_allowed_on_telegram", "open_from_paired_browser")
   }
   return no(channel.kind === "telegram" ? "not_owner" : "no_share", "ask_owner_for_share")
 }

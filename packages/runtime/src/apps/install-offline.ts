@@ -11,13 +11,14 @@ import { createAppRegistry, type InstalledApp } from "./registry.js"
 import { performInstall } from "./tools.js"
 import { setAppDataPlan, configuredAppStateRoot } from "./data-plan.js"
 import { loadConfig } from "../config/config.js"
+import type { LinkRouteNote } from "./install/owner-opens.js"
 
 export const defaultAppsJsonPath = (): string => join(agentprotoHome(), "apps.json")
 
 export async function installAppDirOffline(
   dir: string,
   opts?: { dataDir?: string; persistPath?: string; repoint?: boolean; /** The release of the program that installs, for an app that declares a minimum. */ hostRelease?: string },
-): Promise<{ ok: true; record: InstalledApp } | { ok: false; error: string }> {
+): Promise<({ ok: true; record: InstalledApp } & LinkRouteNote) | { ok: false; error: string }> {
   // Same config the daemon boots with, so an offline install resolves the
   // data plan exactly as `app_install {dir}` would: `apps.dataRoot` /
   // `apps.dataDirs` / `apps.stateRoot` must hold with no daemon running.
