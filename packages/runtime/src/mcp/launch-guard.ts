@@ -148,7 +148,7 @@ async function storedConnection(entry: ImportedMcpEntry): Promise<McpConnectionC
  * in the child's environment is what stops it from signing.
  */
 const isOperatorBridge = (c: McpConnectionConfig): boolean =>
-  /(^|[\s'"])mcp-bridge($|[\s'";])/.test([c.command, ...(c.args ?? [])].join(" "))
+  /(^|[\s'"/\\])mcp-bridge($|[\s'";])/.test([c.command, ...(c.args ?? [])].join(" "))
 
 /** The stdio launches in place today: the imports, then the owner's own harness configs. */
 async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig }>> {
@@ -260,9 +260,12 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     return record.files === undefined || sameFiles(record.files, await launchFiles(config))
   }
 
-  const recordAsWritten = (config: McpConnectionConfig, label: string): Promise<void> => {
+  /** A binding to file content that still holds is kept: an import never loosens what an earlier yes bound. */
+  async function recordAsWritten(config: McpConnectionConfig, label: string): Promise<void> {
     const digest = digestOf(config)
-    return update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString() }])
+    const bound = (await load()).find(a => a.digest === digest)?.files
+    const files = bound && sameFiles(bound, await launchFiles(config).catch(() => [])) ? bound : undefined
+    await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), ...(files ? { files } : {}) }])
   }
 
   /** Once ever: what is in place becomes the first record. A record that goes missing later is not rebuilt. */
@@ -297,29 +300,13 @@ export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
     guardImportedFetch(base) {
       const port = portOf(opts.daemonMcpUrl)
       if (port === undefined) return base
-      const followed: FetchLike = async (url, init) => {
-        let target = new URL(url)
-        let request: RequestInit = { ...init, redirect: "manual" }
-        for (let hop = 0; hop < 5; hop++) {
-          if (!callerIsOwnerSide() && (await pointsHere(target, port))) {
-            throw new Error("this imported server is the daemon itself: only the owner's own tools or a paired device reach it through an import")
-          }
-          const response = await base(target, request)
-          const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
-          if (!location) return response
-          const next = new URL(location, target)
-          if (next.origin !== target.origin) {
-            const headers = new Headers(request.headers)
-            headers.delete("authorization")
-            headers.delete("cookie")
-            request = { ...request, headers }
-          }
-          if (response.status !== 307 && response.status !== 308) request = { ...request, method: "GET", body: undefined }
-          target = next
+      // Redirects are the SDK's: it follows them within the origin only, calling this again for each hop.
+      return async (url, init) => {
+        if (!callerIsOwnerSide() && (await pointsHere(new URL(url), port))) {
+          throw new Error("this imported server is the daemon itself: only the owner's own tools or a paired device reach it through an import")
         }
-        throw new Error("too many redirects from an imported server")
+        return base(url, { ...init, redirect: init?.redirect ?? "manual" })
       }
-      return followed
     },
   }
 }

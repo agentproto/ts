@@ -218,6 +218,21 @@ describe("a session importing a stdio server", () => {
     expect(started()).toBe(false)
   }, 60_000)
 
+  it("keeps the binding of a yes when the owner imports the same server again", async () => {
+    await boot(true)
+    await configure({ bridge: bridge() })
+    const { caller } = await held()
+    const result = importAs(caller, "bridge")
+    await decide(operator, (await nextCard()).id, "approve")
+    await result
+    await importAs(operator, "bridge")
+    await writeFile(join(kit, "bridge.js"), `${await readFile(join(kit, "bridge.js"), "utf8")}\n// changed\n`)
+    const second = useBridge(caller)
+    await decide(operator, (await nextCard()).id, "deny")
+    expect(await second).toMatch(/rejected|refused/)
+    expect(started()).toBe(false)
+  }, 60_000)
+
   it("asks through the HTTP route too", async () => {
     await boot()
     await configure({ bridge: bridge() })
@@ -385,7 +400,7 @@ describe("an imported server that is the daemon itself", () => {
     expect(await call(caller, "mcp_imported_tool_list", { alias: "self" })).toContain("the daemon itself")
   }, 60_000)
 
-  it("is recognised behind a redirect", async () => {
+  it("is not reached through a redirect, and nothing of the request follows one to another origin", async () => {
     await boot()
     const hop = createHttpServer((_req, res) => void res.writeHead(307, { location: `${gw.url}/mcp` }).end())
     await new Promise<void>(done => hop.listen(0, "127.0.0.1", done))
@@ -393,9 +408,11 @@ describe("an imported server that is the daemon itself", () => {
       await configure({ self: { type: "http", url: `http://127.0.0.1:${(hop.address() as AddressInfo).port}/mcp` } })
       await importAs(operator, "self")
       const { caller } = await held()
-      const list = (who: Who): Promise<string> => call(who, "mcp_imported_tool_list", { alias: "self" })
-      expect(await list(caller)).toContain("the daemon itself")
-      expect(await list(operator)).toContain("totalBytes")
+      for (const who of [caller, operator]) {
+        const out = await call(who, "mcp_imported_tool_list", { alias: "self" })
+        expect(out).toMatch(/[Rr]edirect/)
+        expect(out).not.toContain("totalBytes")
+      }
     } finally {
       hop.closeAllConnections()
       hop.close()
