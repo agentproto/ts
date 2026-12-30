@@ -96,6 +96,9 @@ function start(id: string, parentId?: string) {
   }
 }
 
+/** The one held prompt, by the id the daemon gave it; empty when none is held. */
+const heldId = (registry: ReturnType<typeof createSessionsRegistry>): string => registry.listPendingPermissions()[0]?.id ?? ""
+
 async function run(id: string) {
   const s = start(id)
   await s.ended()
@@ -133,7 +136,7 @@ describe("a hooks.json gate never lifts a rule, and a failing one refuses even w
     writeGate(0)
     const { registry, responded } = await run("tc-ask")
     expect(responded).toEqual([])
-    expect(registry.listPendingPermissions().map(p => p.id)).toEqual(["tc-ask"])
+    expect(registry.listPendingPermissions()).toHaveLength(1)
     registry.shutdown()
   })
 
@@ -208,16 +211,16 @@ describe("the rules are read again after the command, and the answer of that sec
     const { release, done } = writeControlledGate(0)
     const s = start("tc-allow-then-ask")
     await until("the first reading of the rules", () => loads > 0)
-    await until("the prompt to be marked while the command runs", () => ruledPermissionOf("tc-allow-then-ask")?.state === "checking")
-    expect(await delegateVerdict("tc-allow-then-ask")).toMatchObject({ ok: false, code: "retry" })
+    await until("the prompt to be marked while the command runs", () => ruledPermissionOf(heldId(s.registry))?.state === "checking")
+    expect(await delegateVerdict(heldId(s.registry))).toMatchObject({ ok: false, code: "retry" })
     rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } })
     writeFileSync(release, "")
     await s.ended()
     await until("the command to end", () => existsSync(done))
     expect(s.responded).toEqual([])
-    expect(s.registry.listPendingPermissions().map(p => p.id)).toEqual(["tc-allow-then-ask"])
-    expect(ruledPermissionOf("tc-allow-then-ask")?.state).toBe("ruled")
-    expect(await delegateVerdict("tc-allow-then-ask")).toMatchObject({ ok: false, code: "not_a_responder" })
+    expect(s.registry.listPendingPermissions()).toHaveLength(1)
+    expect(ruledPermissionOf(heldId(s.registry))?.state).toBe("ruled")
+    expect(await delegateVerdict(heldId(s.registry))).toMatchObject({ ok: false, code: "not_a_responder" })
     s.registry.shutdown()
   })
 
@@ -240,8 +243,8 @@ describe("the rules are read again after the command, and the answer of that sec
     rules = sealed({ defaults: { "*": "ask", approver: ["delegate"] } })
     const { release, done } = writeControlledGate(1)
     const s = start("tc-ask-delegate-fail")
-    await until("the prompt to be marked while the command runs", () => ruledPermissionOf("tc-ask-delegate-fail")?.state === "checking")
-    expect(await delegateVerdict("tc-ask-delegate-fail")).toMatchObject({ ok: false, code: "retry" })
+    await until("the prompt to be marked while the command runs", () => ruledPermissionOf(heldId(s.registry))?.state === "checking")
+    expect(await delegateVerdict(heldId(s.registry))).toMatchObject({ ok: false, code: "retry" })
     writeFileSync(release, "")
     await until("a refusal", () => s.responded.length > 0)
     await until("the command to end", () => existsSync(done))
@@ -254,12 +257,12 @@ describe("the rules are read again after the command, and the answer of that sec
     rules = sealed({ defaults: { "*": "ask", approver: ["delegate"] } })
     const { release, done } = writeControlledGate(0)
     const s = start("tc-ask-delegate-pass")
-    await until("the prompt to be marked while the command runs", () => ruledPermissionOf("tc-ask-delegate-pass")?.state === "checking")
+    await until("the prompt to be marked while the command runs", () => ruledPermissionOf(heldId(s.registry))?.state === "checking")
     writeFileSync(release, "")
     await s.ended()
     await until("the command to end", () => existsSync(done))
     expect(s.responded).toEqual([])
-    expect(ruledPermissionOf("tc-ask-delegate-pass")?.state).toBe("ruled")
+    expect(ruledPermissionOf(heldId(s.registry))?.state).toBe("ruled")
     s.registry.shutdown()
   })
 
@@ -270,7 +273,7 @@ describe("the rules are read again after the command, and the answer of that sec
     writeGate(0)
     const { registry, responded } = await run("tc-consume-fails")
     expect(responded).toEqual([])
-    expect(registry.listPendingPermissions().map(p => p.id)).toEqual(["tc-consume-fails"])
+    expect(registry.listPendingPermissions()).toHaveLength(1)
     registry.shutdown()
   })
 })
@@ -340,8 +343,9 @@ describe("every reading of the rules, with the command of a gate that passes or 
         } else {
           await until("the first reading of the rules", () => loads > 0)
           // (a) while the command runs: the prompt is `checking`, a delegate is told to retry, nothing is answered.
-          expect(ruledPermissionOf(id)?.state).toBe("checking")
-          expect(await respondAs(s.registry, s.parentId, id)).toMatchObject({ error: "retry" })
+          const held = heldId(s.registry)
+          expect(ruledPermissionOf(held)?.state).toBe("checking")
+          expect(await respondAs(s.registry, s.parentId, held)).toMatchObject({ error: "retry" })
           expect(s.responded).toEqual([])
         }
         writeFileSync(release, "")
@@ -356,10 +360,11 @@ describe("every reading of the rules, with the command of a gate that passes or 
           expect(consumed).toEqual(row.exception ? ["exc-1"] : [])
         } else {
           expect(s.responded).toEqual([])
-          expect(s.registry.listPendingPermissions().map(p => p.id)).toEqual([id])
-          const mark = ruledPermissionOf(id)
+          expect(s.registry.listPendingPermissions()).toHaveLength(1)
+          const held = heldId(s.registry)
+          const mark = ruledPermissionOf(held)
           if (mark?.state === "ruled") configOverride.value = grantAll(mark.target)
-          const after = await respondAs(s.registry, s.parentId, id)
+          const after = await respondAs(s.registry, s.parentId, held)
           if (row.delegateAfterPass === "approves") expect(after).toMatchObject({ ok: true })
           else expect(after).toMatchObject({ error: "not_a_responder" })
         }

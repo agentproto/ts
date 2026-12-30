@@ -117,6 +117,8 @@ export type MintButtonResult =
   | { ok: true; value: string; exp: number; appId: string }
   | { ok: false; status: 400 | 403 | 404 | 503; error: AccessRefusal | "bad_request" | "bot_not_listed" | "button_key_unavailable" }
 interface LauncherGrant extends Grant {
+  /** The launcher itself was opened from the host's own button, with the epoch of that value: the keys it gives are marked the same. */
+  button?: number
   botId: string
   launcher: LauncherSetting
   remaining: number
@@ -124,7 +126,8 @@ interface LauncherGrant extends Grant {
 
 export interface OwnerOpening {
   launcherSetting(): Promise<LauncherSetting | undefined>
-  startLauncher(proof: string, launcher: LauncherSetting, ip: string | undefined): Promise<{ ok: true; grant: string; expiresAtMs: number } | LauncherError>
+  /** `button`: as for `exchange`, with a value made for the launcher's own app. */
+  startLauncher(proof: string, launcher: LauncherSetting, ip: string | undefined, button?: unknown): Promise<{ ok: true; grant: string; expiresAtMs: number } | LauncherError>
   launch(grant: string, appId: string, launcher: LauncherSetting, ip: string | undefined): Promise<Extract<ExchangeResult, { ok: true }> | LauncherError>
   /** `button` is what the host's button carried: absent, the code and its key are not marked; present and not valid, refused. */
   exchange(initData: string, appId: string, ip: string | undefined, button?: unknown): Promise<ExchangeResult>
@@ -242,6 +245,14 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const fromButton = (grant: OpeningGrant | undefined, setting: OwnerOpeningSetting): boolean =>
     grant?.button !== undefined && setting.state === "on" && grant.button === (setting.buttonEpoch ?? 0)
 
+  /** The epoch to mark an opening with: none without a value, a refusal for a value that is not valid. */
+  function markOf(button: unknown, setting: { buttonEpoch?: number }, appId: string, proof: { userId: string; botId: string }, nowMs: number): { ok: true; epoch?: number } | { ok: false; reason: string } {
+    if (button === undefined) return { ok: true }
+    const epoch = setting.buttonEpoch ?? 0
+    const check = checkButtonValue(button, { app: appId, account: proof.userId, bot: proof.botId, epoch }, nowMs, deps.buttonKeyPath)
+    return check.ok ? { ok: true, epoch } : { ok: false, reason: `button_${check.reason}` }
+  }
+
   const sameLauncher = (a: LauncherSetting, b: LauncherSetting): boolean =>
     a.appId === b.appId && a.origin === b.origin && a.credentialFile === b.credentialFile
 
@@ -278,12 +289,9 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       return refuse(verdict.refusal === "app_unknown" ? "app_unknown" : "app_refused", verdict.refusal, proof.userId)
     }
     // Judged before the proof is bound, so a refused value changes nothing.
-    let marked: number | undefined
-    if (button !== undefined) {
-      marked = setting.buttonEpoch ?? 0
-      const check = checkButtonValue(button, { app: verdict.appId, account: proof.userId, bot: proof.botId, epoch: marked }, nowMs, deps.buttonKeyPath)
-      if (!check.ok) return refuse("button_invalid", `button_${check.reason}`, proof.userId)
-    }
+    const mark = markOf(button, setting, verdict.appId, proof, nowMs)
+    if (!mark.ok) return refuse("button_invalid", mark.reason, proof.userId)
+    const marked = mark.epoch
     const bound = bindings.bind(proof.proofHash, verdict.appId, proof.expiresAtMs, nowMs, marked === undefined ? "app" : "button")
     if (bound === "other_app") return refuse("proof_bound", "proof_bound_to_other_app", proof.userId)
     if (bound !== "bound") return refuse("busy", bound === "full" ? "binding_table_full" : "binding_store_unavailable", proof.userId)
@@ -367,7 +375,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       const setting = await readSetting()
       return setting.state === "on" ? setting.launcher : undefined
     },
-    async startLauncher(initData, launcher, ip) {
+    async startLauncher(initData, launcher, ip, button) {
       const route = "launcher_exchange"
       const refuse = (error: string) => launcherRefusal(route, error, ip)
       const setting = await readSetting()
@@ -377,11 +385,17 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       if (!proof.ok || proof.expiresAtMs <= t) return refuse("proof_invalid")
       const verdict = evaluate(setting, proof.userId, launcher.appId)
       if (!verdict.ok) return refuse("launcher_access_denied")
+      // Judged before the proof is bound, so a refused value changes nothing.
+      const mark = markOf(button, setting, verdict.appId, proof, t)
+      if (!mark.ok) {
+        audit({ ok: false, route, reason: mark.reason, appId: verdict.appId, telegramUserId: proof.userId, ip })
+        return { ok: false, error: "button_invalid" }
+      }
       const bound = bindings.bind(proof.proofHash, verdict.appId, proof.expiresAtMs, t, "launcher")
       if (bound === "other_app") return refuse("proof_bound")
       if (bound !== "bound") return launcherRefusal(route, "busy", ip, verdict.appId, proof.userId)
       const grant = newSecret("aol_")
-      launcherGrants.put(grant, { launcher, appId: verdict.appId, telegramUserId: proof.userId, botId: proof.botId, expiresAtMs: proof.expiresAtMs, remaining: 10 }, t)
+      launcherGrants.put(grant, { launcher, appId: verdict.appId, telegramUserId: proof.userId, botId: proof.botId, expiresAtMs: proof.expiresAtMs, remaining: 10, button: mark.epoch }, t)
       audit({ ok: true, route, appId: verdict.appId, telegramUserId: proof.userId, ip })
       return { ok: true, grant, expiresAtMs: proof.expiresAtMs }
     },
@@ -398,7 +412,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       grant.remaining -= 1
       const code = newSecret(CODE_PREFIX)
       const expiresAtMs = t + CODE_TTL_MS
-      codes.put(code, { appId: target.appId, telegramUserId: grant.telegramUserId, expiresAtMs, launcher: grant }, t)
+      codes.put(code, { appId: target.appId, telegramUserId: grant.telegramUserId, expiresAtMs, launcher: grant, button: grant.button }, t)
       audit({ ok: true, route, appId: target.appId, telegramUserId: grant.telegramUserId, ip })
       return { ok: true, code, appId: target.appId, expiresAtMs }
     },
