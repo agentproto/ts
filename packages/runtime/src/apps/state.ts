@@ -65,6 +65,7 @@
  */
 
 import { copyFile, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises"
+import { refuseProtectedPath } from "../access/protected-files.js"
 import { dirname, join } from "node:path"
 import { randomBytes } from "node:crypto"
 import { z } from "zod"
@@ -190,6 +191,9 @@ async function pendingLegacyLedger(app: LedgerApp): Promise<string | undefined> 
 
 /** Move a legacy ledger to `to` (rename; copy + unlink across devices). */
 async function moveLedger(from: string, to: string): Promise<void> {
+  // Both folders are read from the app's record.
+  refuseProtectedPath(from)
+  refuseProtectedPath(to)
   await mkdir(dirname(to), { recursive: true })
   try {
     await rename(from, to)

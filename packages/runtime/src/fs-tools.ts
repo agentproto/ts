@@ -39,6 +39,7 @@ import {
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+import { refuseProtectedPath } from "./access/protected-files.js"
 import { type AppBoundary, resolveBoundaryPath } from "./apps/boundary.js"
 import { assertServed, callerScopes, type CallerScope, type CallerScopes } from "./permissions/caller-scope.js"
 import { paginate } from "./tools/tool-envelope.js"
@@ -114,7 +115,9 @@ export function registerFsTools(
   }
   const writeAnchor = (input: string, subtree = false): string => {
     assertServed(opts.callerScope)
-    return visibleTo(boundary ? resolveBoundaryPath(boundary, input, "write") : workspaceAnchor(input), input, subtree)
+    const abs = visibleTo(boundary ? resolveBoundaryPath(boundary, input, "write") : workspaceAnchor(input), input, subtree)
+    refuseProtectedPath(abs, { subtree })
+    return abs
   }
 
   server.tool(

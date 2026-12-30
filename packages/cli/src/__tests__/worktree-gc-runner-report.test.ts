@@ -253,3 +253,19 @@ describe("worktree_gc dry run → maintain report", () => {
     expect(plan.find(e => e.path === gone)).toMatchObject({ class: "hold", holdReason: "canary-branch", prunable: true })
   })
 })
+
+describe("worktree_gc and the host's own files", () => {
+  it("keeps a worktree that holds the access records or the configuration", async () => {
+    const { repo, worktrees } = await makeRepoWithLinkedWorktrees()
+    // A tip on the default branch needs no forge to be classified.
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    const run = async () => {
+      const result = await makeWorktreeGcRunner()({ repoRoot: repo, apply: false, salvageDirty: false, includeDetached: false })
+      const plan = (result as { plan: Array<{ path: string; class: string }> }).plan
+      return plan.find(e => e.path === worktrees[0])?.class
+    }
+    expect(await run()).toBe("reclaim")
+    process.env["AGENTPROTO_HOME"] = join(worktrees[0]!, "state")
+    expect(await run()).toBe("hold")
+  })
+})

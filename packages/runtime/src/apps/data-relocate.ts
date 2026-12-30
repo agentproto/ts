@@ -38,6 +38,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { homedir } from "node:os"
 import { z } from "zod"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { protectedRefusal } from "../access/protected-files.js"
 import type { AppRegistry, InstalledApp } from "./registry.js"
 import { defaultAppStateDir } from "./registry.js"
 import {
@@ -542,6 +543,9 @@ export async function relocateAppData(deps: RelocationDeps, input: RelocateInput
         "a relocation cannot copy a tree into itself.",
     }
   }
+  // Before anything is copied or renamed: what is moved away, and where the state goes.
+  const moved = protectedRefusal(fromDataDir, app.stateDir, app.stateDir === undefined ? undefined : plannedStateDir(app.appId))
+  if (moved !== undefined) return { ok: false, error: moved }
   const dataLocation = await checkDataLocation(target, { appDir: app.dir })
   if (!dataLocation.ok) return { ok: false, error: dataLocation.message }
   const targetRoot = findDataRootOf(target)
@@ -859,6 +863,16 @@ export async function rollbackAppData(deps: RelocationDeps, input: RollbackInput
     }
   }
 
+  const moved = protectedRefusal(
+    entry.fromDataDir,
+    entry.toDataDir,
+    entry.retiredDataDir,
+    entry.fromStateDir,
+    entry.toStateDir,
+    entry.retiredStateDir,
+  )
+  if (moved !== undefined) return { ok: false, error: moved }
+
   let lock: RelocationLock
   try {
     lock = acquireRelocationLock(appRegistry, app.appId)
@@ -979,6 +993,8 @@ export async function purgeAppData(deps: PurgeDeps, input: PurgeInput): Promise<
   if (target === "/" || target === homedir() || dirname(target) === target) {
     return { ok: false, error: `refusing to purge "${target}": it is a filesystem root or the home directory.` }
   }
+  const held = protectedRefusal(target)
+  if (held !== undefined) return { ok: false, error: held }
   // Never delete a data or state ROOT (its marker, and every app under it).
   if (readDataRootMarkerAt(target) !== undefined) {
     return {

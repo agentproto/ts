@@ -110,8 +110,9 @@ const EMPTY: ImportedSkillsConfig = {
   imports: [],
 }
 
-/** Where a given import's copied tree lives. */
+/** Where a given import's copied tree lives. The id comes from a file: it must be a bare slug. */
 export function skillImportDir(id: string, root: string = IMPORTED_SKILLS_ROOT()): string {
+  if (!NAME_PATTERN.test(id)) throw new Error(`skill id "${id}" is invalid: it must match ${NAME_PATTERN.source}`)
   return join(root, id)
 }
 
@@ -653,8 +654,9 @@ function normalize(parsed: unknown): ImportedSkillsConfig {
       if (!entry || typeof entry !== "object") continue
       const e = entry as Record<string, unknown>
       const id = typeof e.id === "string" ? e.id : ""
-      if (!id) continue
+      // Both name a folder: an entry that is not two bare slugs is not an import.
       const alias = typeof e.alias === "string" && e.alias ? e.alias : id
+      if (!NAME_PATTERN.test(id) || !NAME_PATTERN.test(alias)) continue
       const sourcePath = typeof e.sourcePath === "string" ? e.sourcePath : ""
       const sha = typeof e.sha === "string" ? e.sha : ""
       const addedAt =

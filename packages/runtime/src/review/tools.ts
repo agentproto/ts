@@ -35,6 +35,7 @@ import {
   type ReviewLoopDeps,
   type ReviewLoops,
 } from "./loop.js"
+import { refuseProtectedPath } from "../access/protected-files.js"
 import { withPr, withPrStatus, type LedgerAnnotations, type LedgerEntry, type ReviewLedger } from "./ledger.js"
 import {
   execGh,
@@ -565,6 +566,7 @@ export function registerReviewTools(server: McpServer, opts: RegisterReviewTools
         } else {
           return errorContent("review_export: `outPath` is required (the manifest declares no `verdict.exportDir`)")
         }
+        refuseProtectedPath(outPath)
         await mkdir(dirname(outPath), { recursive: true })
         await writeFile(outPath, `${JSON.stringify(attestation, null, 2)}\n`, "utf8")
         return jsonContent({ path: outPath, runId: attestation.runId, verdict: attestation.verdict })

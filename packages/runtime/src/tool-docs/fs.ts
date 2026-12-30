@@ -62,6 +62,7 @@ export const fsToolDoc = defineToolFamilyDoc({
       returns: "The text `ok`.",
       pitfalls: [
         "An existing file is overwritten without a prompt or a backup.",
+        "The host's access records (`<agentproto home>/access/`, their journal) and `config.json` with its lock are refused, by any spelling or link.",
         "Content is written as UTF-8 text only: there is no base64 mode for writing.",
         "In an app-spawned session the path must fall in a writable zone of the app boundary; relative paths resolve against the app directory, not the workspace.",
       ],
@@ -107,6 +108,7 @@ export const fsToolDoc = defineToolFamilyDoc({
         },
       ],
       returns: "The text `ok`.",
+      pitfalls: ["A directory inside the host's access records (`<agentproto home>/access/`) is refused."],
     },
     file_delete: {
       effect: "write",
@@ -121,6 +123,7 @@ export const fsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "A directory is deleted recursively, with everything in it, and a missing path is not an error.",
         "There is no trash and no confirmation: check the path with `directory_list` first.",
+        "A file or folder holding the access records or `config.json` is refused, and so is any folder above them.",
       ],
     },
   },

@@ -58,6 +58,11 @@ export interface CreateMcpServerOptions {
    * `self_inspect` included, not only those added afterwards.
    */
   wrap?: (server: McpServer) => McpServer
+  /**
+   * Asked before a spec verb writes (`create_X`, `update_X`) or removes
+   * (`delete_X`) a file, with the path it is about to change. Throws to refuse.
+   */
+  assertWritable?: (path: string, how: { removes: boolean }) => void
 }
 
 export interface CreateMcpServerResult {
@@ -97,7 +102,7 @@ export async function createMcpServer(
     isAbsolute(p) || !opts.workspace ? p : join(opts.workspace, p)
 
   for (const spec of allSpecs) {
-    registerVerbs(server, spec, anchor)
+    registerVerbs(server, spec, anchor, opts.assertWritable)
   }
 
   // self_inspect: contextual tool injected when a workspace is provided so
@@ -183,6 +188,7 @@ function registerVerbs(
   server: McpServer,
   spec: AnySpec,
   anchor: (p: string) => string,
+  assertWritable: CreateMcpServerOptions["assertWritable"],
 ): void {
   const verbs = createVerbs(spec)
   // Tool name uses snake_case to match MCP convention; spec.name may
@@ -215,6 +221,11 @@ function registerVerbs(
     },
     async ({ params, dir, body, dryRun }) => {
       try {
+        if (assertWritable && !dryRun) {
+          // Rendered without writing, to ask about the very file it would write.
+          const planned = await verbs.create(params, { dir: anchor(dir), body, dryRun: true })
+          assertWritable(planned.path, { removes: false })
+        }
         const result = await verbs.create(params, {
           dir: anchor(dir),
           body,
@@ -283,6 +294,7 @@ function registerVerbs(
       body: z.string().optional().describe("New body markdown (default: keep existing)."),
     },
     async ({ path, patch, body }) => {
+      assertWritable?.(anchor(path), { removes: false })
       const result = await verbs.update(
         anchor(path),
         (existing: Record<string, unknown>) => ({ ...existing, ...patch }),
@@ -331,6 +343,7 @@ function registerVerbs(
     },
     async ({ path }) => {
       const target = anchor(path)
+      assertWritable?.(target, { removes: true })
       await verbs.delete(target)
       return contentText({ deleted: target })
     },
