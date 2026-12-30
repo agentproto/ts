@@ -2356,7 +2356,12 @@ describe("createSessionsRegistry", () => {
           argv: [process.execPath, "-e", script, outFile],
           env: { FOO: "from-caller" },
         })
-        return pollUntil(async () => (existsSync(outFile) ? readFileSync(outFile, "utf8") : null))
+        return pollUntil(async () => {
+          if (!existsSync(outFile)) return null
+          // The file can exist before the child has written to it.
+          const s = readFileSync(outFile, "utf8")
+          return s === "" ? null : s
+        })
           .then(output => expect(output).toBe("from-caller"))
           .finally(() => reg.shutdown())
       })
