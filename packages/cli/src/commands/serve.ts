@@ -52,6 +52,7 @@ import {
 } from "../util/credentials.js"
 import { refreshTunnelToken } from "../util/tunnel-token-refresh.js"
 import { loadNodePtyFactory, type PtyFactory } from "../util/pty-factory.js"
+import { DISK_LOST_EXIT_CODE, startDiskLossWatch, waitForVolume } from "../util/disk-loss-watch.js"
 import {
   makeWorktreeProvisioner,
   makeWorktreeStatusLister,
@@ -355,6 +356,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // `<workspace>/.agentproto/*`; launchd's default cwd is `/`).
   const configuredWorkspace = values.workspace ?? cfgDaemon.workspace
   const workspace = resolvePath(configuredWorkspace ?? process.cwd())
+  await waitForVolume(workspace)
   try {
     const stat = await fs.stat(workspace)
     if (!stat.isDirectory()) {
@@ -1503,11 +1505,11 @@ export async function runServe(args: readonly string[]): Promise<number> {
   const aborter = new AbortController()
   const bootedAt = Date.now()
   let shuttingDown = false
-  const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
+  const shutdown = async (reason: NodeJS.Signals | "disk lost", exitCode = 0): Promise<void> => {
     if (shuttingDown) return
     shuttingDown = true
     process.stderr.write(
-      `\n${color.dim}── shutting down (${signal}) · v${__CLI_VERSION__} · up ${formatDuration(Date.now() - bootedAt)} ──${color.reset}\n`,
+      `\n${color.dim}── shutting down (${reason}) · v${__CLI_VERSION__} · up ${formatDuration(Date.now() - bootedAt)} ──${color.reset}\n`,
     )
     // Tell the daemon we joined that we're leaving, so it captures our final
     // session output while we can still answer (bounded — never blocks exit).
@@ -1524,7 +1526,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
     // would clean it up anyway via the sweep above.
     await unlinkRuntimeMeta(opts.workspace, opts.port).catch(() => undefined)
     unlinkDaemonProcessRecord(agentprotoHome(), opts.port)
-    process.exit(0)
+    process.exit(exitCode)
   }
   process.once("SIGINT", () => void shutdown("SIGINT"))
   process.once("SIGTERM", () => void shutdown("SIGTERM"))
@@ -1535,6 +1537,11 @@ export async function runServe(args: readonly string[]): Promise<number> {
   // too, but firing the same logical path here gives a clean shutdown
   // banner + tunnel teardown.
   process.once("SIGHUP", () => void shutdown("SIGHUP"))
+  const servingEntry = resolveCliEntry(process.argv[1])
+  startDiskLossWatch({
+    files: [process.execPath, ...(servingEntry ? [servingEntry] : [])],
+    onLost: () => void shutdown("disk lost", DISK_LOST_EXIT_CODE),
+  })
 
   // ── interactive mode: chain into the watch TUI as a child ─────
   // Spawn `agentproto sessions --watch` in the same terminal,
