@@ -8,7 +8,7 @@
 
 import { HUMAN_PROMPT_SOURCES } from "../approvals/refusal-reminder/installed.js"
 import { escapeHumanPrompt, renderSessionMessage, type SessionMessage } from "../messaging/session-message.js"
-import { steeredPromptContent } from "../messaging/prompt-sender.js"
+import { itemRecordOpts, steeredPromptContent } from "../messaging/prompt-sender.js"
 import type { TranscriptWriter } from "../transcripts/transcript-writer.js"
 import { isSlashCommandPrompt, promptOriginLabel, type QueuedPrompt } from "./prompt-queue.js"
 
@@ -131,8 +131,7 @@ export function recordQueueBatch(
     writer.recordPrompt(sessionId, ask, {
       ...first,
       userPrompt: ask,
-      ...(item.source ? { source: item.source } : {}),
-      ...(item.promptEnvelope?.from.via ? { via: item.promptEnvelope.from.via } : {}),
+      ...itemRecordOpts(item),
     })
   })
 }

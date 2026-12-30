@@ -25,6 +25,12 @@ export function currentProofHandle(): object | undefined {
   return storage.getStore()
 }
 
+/** The same proof under a new handle: what was tied to the request itself (the owner-link mark) does not follow. */
+export function underNewProofHandle<T>(fn: () => T): T {
+  const held = storage.getStore()
+  return held === undefined ? fn() : storage.run({ ...held }, fn)
+}
+
 /** The declared client kind of the request this code runs under, for counts. */
 export function currentClientKind(): ClientKind | undefined {
   return storage.getStore()?.client

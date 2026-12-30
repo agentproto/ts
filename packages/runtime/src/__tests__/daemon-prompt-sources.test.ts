@@ -74,10 +74,11 @@ describe("a prompt that names no sender", () => {
     expect(await sourceOf(spawn({ initialPrompt: "review this" }))).toBe("unknown")
   })
 
-  it("cannot compact where the operator is required", async () => {
+  it("is decided on a compaction as before it was named: only a session or an unproven request is refused", async () => {
     const id = spawn({ contextContinuity: { mode: "manual", compactRequiresOperator: true } })
+    await expect(registry.sendPrompt(id, "/compact", { source: "agent:sess_a" })).rejects.toThrow(/operator's agreement/)
     for (const opts of [undefined, { source: "daemon:nudge" }, { source: "inbound:webhook" }]) {
-      await expect(registry.sendPrompt(id, "/compact", opts)).rejects.toThrow(/requires the operator/)
+      await expect(registry.sendPrompt(id, "/compact", opts)).resolves.toBeUndefined()
     }
   })
 })

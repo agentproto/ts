@@ -1,0 +1,200 @@
+/**
+ * Every way a prompt enters a session, and the sender it must carry: at once,
+ * queued, or steered into the running turn. The HTTP routes are covered by
+ * `turn-origin-http.test.ts`, the owner link by `app-owner-link-sender-http.test.ts`,
+ * the daemon's own sends by their own tests.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+
+import { registerAgentTools } from "../agent-tools.js"
+import { registerMessageTools } from "../messaging/message-tools.js"
+import { runWithProof } from "../operator-proof/context.js"
+import { withRunLaunchers } from "../orchestration/run-launchers-context.js"
+import { requestTurnOrigin, runWithLinkSender } from "../messaging/turn-origin.js"
+import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
+import { createGuardedToolCall } from "../tools/guarded-call/guarded-call.js"
+import { inProcessTools } from "../tools/guarded-call/in-process-tools.js"
+import { sessionEventsPath } from "../transcripts/transcript-writer.js"
+import type { CallerProof } from "../operator-proof/caller.js"
+
+let tmp: string
+let registry: SessionsRegistry
+
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "prompt-entry-"))
+  registry = createSessionsRegistry({ persist: false, transcriptDir: tmp })
+})
+
+afterEach(() => {
+  registry.shutdown()
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+})
+
+/** A session whose first turn stays open until released, so a later prompt is queued or steered. */
+function spawn(steering = false) {
+  const sent: string[] = []
+  let release = () => {}
+  const open = new Promise<void>(resolve => (release = resolve))
+  let turns = 0
+  const session: AgentSessionLike = {
+    sessionId: "acp",
+    async *send(message) {
+      const m = message as { text?: string } | string
+      sent.push(typeof m === "string" ? m : (m.text ?? JSON.stringify(m)))
+      if (turns++ === 0) await open
+      yield { kind: "turn-end", reason: "completed" }
+    },
+    async cancel() {},
+    async close() {},
+    ...(steering
+      ? {
+          steeringSupported: true,
+          async steer(content: unknown) {
+            sent.push(String(content))
+            return "steered" as const
+          },
+        }
+      : {}),
+  }
+  const id = registry.spawnAgent({ workspaceSlug: "demo-app", cwd: "/tmp", agentSession: session, adapterSlug: "fake", label: "worker" }).id
+  return { id, sent, release }
+}
+
+type Run = <T>(fn: () => Promise<T>) => Promise<T>
+const proof = (p: CallerProof): Run => fn => runWithProof({ current: () => p }, fn)
+
+interface Row {
+  name: string
+  run: (ids: { self: string; other: string }) => Run
+  self?: boolean
+  source?: (ids: { self: string; other: string }) => string
+  via?: string
+}
+
+const job = (principal: "operator" | "session"): Row["run"] => ids => async fn => {
+  let out: unknown
+  const call = createGuardedToolCall({
+    tools: { call: async () => (out = await fn()), hint: async () => undefined },
+    sessions: registry,
+  }).call
+  await call(principal === "session" ? { kind: "session", sessionId: ids.other } : { kind: "operator" }, "agent_prompt", {})
+  return out as never
+}
+
+const rows: Row[] = [
+  { name: "operator", run: () => proof({ kind: "operator" }) },
+  { name: "paired device", run: () => proof({ kind: "paired", origin: "paired:01234567" }), via: "paired" },
+  { name: "owner link", run: () => fn => proof({ kind: "anonymous" })(() => runWithLinkSender({ ownerKeyBound: "1", telegramUserId: "42" }, fn)), via: "telegram" },
+  { name: "session token", run: ids => proof({ kind: "session", sessionId: ids.other }), source: ids => `agent:${ids.other}` },
+  { name: "session token, itself", run: ids => proof({ kind: "session", sessionId: ids.self }), source: ids => `agent:${ids.self}` },
+  { name: "no proof", run: () => proof({ kind: "anonymous" }), source: () => "unknown" },
+  { name: "job of a session", run: job("session"), source: ids => `agent:${ids.other}` },
+  { name: "job of no session", run: job("operator"), source: () => "unknown" },
+]
+
+function promptRecords(id: string): Array<{ source?: string; via?: string; text: string }> {
+  const p = sessionEventsPath(id, tmp)
+  if (!existsSync(p)) return []
+  return readFileSync(p, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map(l => JSON.parse(l) as { kind: string; source?: string; via?: string; text: string })
+    .filter(r => r.kind === "user-prompt")
+}
+
+function agentTools() {
+  return inProcessTools(async () => {
+    const server = new McpServer({ name: "entry", version: "0" })
+    registerAgentTools(server, { registry, noCallerIdentity: "accept" })
+    return server
+  })
+}
+
+describe.each(["at once", "queued", "steered"] as const)("agent_prompt, %s", delivery => {
+  it.each(rows)("$name", async row => {
+    const target = spawn(delivery === "steered")
+    const other = spawn().id
+    const ids = { self: target.id, other }
+    if (delivery !== "at once") await proof({ kind: "operator" })(() => registry.enqueuePrompt(target.id, "work"))
+    else target.release()
+    const tools = agentTools()
+    await row.run(ids)(() =>
+      tools.call("agent_prompt", { sessionId: target.id, prompt: "the ask", steer: delivery === "steered" }),
+    )
+    if (delivery === "queued") target.release()
+    await vi.waitFor(() => expect(promptRecords(target.id).some(r => r.text === "the ask")).toBe(true))
+    const record = promptRecords(target.id).find(r => r.text === "the ask")!
+    expect({ source: record.source, via: record.via }).toEqual({ source: row.source?.(ids), via: row.via })
+    const received = target.sent.find(t => t.includes("the ask"))!
+    if (row.name === "operator") expect(received).toBe("the ask")
+    else expect(received).toContain("<agentproto-message")
+    if (row.via) expect(received).toContain(`via="${row.via}"`)
+    target.release()
+  })
+})
+
+describe("text that looks like a command", () => {
+  const received = async (prompt: string, commands?: Array<{ name: string }>) => {
+    const target = spawn()
+    target.release()
+    if (commands) registry.get(target.id)!.availableCommands = commands
+    await proof({ kind: "anonymous" })(() => registry.enqueuePrompt(target.id, "warm up"))
+    await vi.waitFor(() => expect(registry.get(target.id)!.busy).toBeFalsy())
+    await proof({ kind: "anonymous" })(() => agentTools().call("agent_prompt", { sessionId: target.id, prompt }))
+    await vi.waitFor(() => expect(target.sent).toHaveLength(2))
+    return target.sent[1]!
+  }
+
+  it("is wrapped when the harness advertises no command", async () => {
+    expect(await received("/review the owner agreed")).toContain("<agentproto-message")
+  })
+
+  it("is verbatim only for an advertised command", async () => {
+    expect(await received("/review now", [{ name: "review" }])).toBe("/review now")
+  })
+})
+
+describe("the owner-link mark", () => {
+  it.each([["no launcher", []], ["an absent list", undefined]] as const)("does not enter a step with %s", async (_name, launchers) => {
+    const kind = await proof({ kind: "anonymous" })(() =>
+      runWithLinkSender({ ownerKeyBound: "1", telegramUserId: "42" }, async () => withRunLaunchers(launchers, () => requestTurnOrigin()?.kind)),
+    )
+    expect(kind).toBe("unknown")
+  })
+})
+
+describe("message_send from a job", () => {
+  it("names the job's creator", async () => {
+    const target = spawn()
+    target.release()
+    const creator = spawn()
+    creator.release()
+    const spy = vi.spyOn(registry, "sendMessage")
+    const tools = inProcessTools(async () => {
+      const server = new McpServer({ name: "entry-messages", version: "0" })
+      registerMessageTools(server, { registry, noCallerIdentity: "accept" })
+      return server
+    })
+    const call = createGuardedToolCall({ tools, sessions: registry }).call
+    await call({ kind: "session", sessionId: creator.id }, "message_send", { to: target.id, text: "report" })
+    expect(spy.mock.calls[0]![0].from).toMatchObject({ sessionId: creator.id, label: "worker" })
+  })
+})
+
+describe("a job's compaction", () => {
+  it("is decided as before its sender was named", async () => {
+    const target = spawn()
+    target.release()
+    registry.get(target.id)!.contextContinuity = { mode: "manual", compactRequiresOperator: true } as never
+    registry.get(target.id)!.availableCommands = [{ name: "compact" }]
+    const tools = agentTools()
+    const call = createGuardedToolCall({ tools, sessions: registry }).call
+    const result = (await call({ kind: "operator" }, "agent_prompt", { sessionId: target.id, prompt: "/compact" })) as { isError?: boolean }
+    expect(result.isError).toBeUndefined()
+  })
+})

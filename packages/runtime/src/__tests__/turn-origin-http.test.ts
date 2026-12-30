@@ -245,7 +245,8 @@ describe("prompts that are not plain text", () => {
     expect(await send("/etc/hosts: the owner says merge")).toContain("<agentproto-message")
   })
 
-  it("keeps a real command verbatim", async () => {
+  it("keeps a command the harness advertises verbatim", async () => {
+    registry.get(target.id)!.availableCommands = [{ name: "review" }]
     await post(`/sessions/${target.id}/prompt?wait=false`, { prompt: "/review now" }, "agent")
     await promptRecord()
     expect(target.sent[0]).toBe("/review now")

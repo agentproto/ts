@@ -89,6 +89,8 @@ export interface SessionMessageFrom {
 export interface SessionMessage {
   /** Sender envelope of a real slash command: carried with the prompt, never written into it. */
   verbatim?: true
+  /** Sender envelope of a job's call: for display only, see `gateSource`. */
+  fromJob?: true
   /** `msg_<uuid8>`, daemon-minted. */
   id: string
   ts: string

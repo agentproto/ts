@@ -30,12 +30,10 @@ const isTextBlock = (b: unknown): b is { type: string; text: string } =>
 const textOfPrompt = (prompt: unknown): string =>
   typeof prompt === "string" ? prompt : (Array.isArray(prompt) ? prompt : [prompt]).filter(isTextBlock).map(b => b.text).join("\n")
 
-/** A leading `/name` the session's harness runs as a command (any name when it advertises none). A path or prose is not one. */
+/** A leading `/name` the session's harness advertises as a command. Anything else is prose and is wrapped. */
 function isRealCommand(prompt: unknown, commands: ReadonlyArray<{ name: string }> | undefined): boolean {
   const name = /^\s*\/([a-z][\w:.-]*)(?=\s|$)/i.exec(textOfPrompt(Array.isArray(prompt) ? prompt[0] : prompt))?.[1]?.toLowerCase()
-  if (name === undefined) return false
-  if (name === "compact" || name === "compress" || !commands?.length) return true
-  return commands.some(c => c.name.replace(/^\//, "").toLowerCase() === name)
+  return name !== undefined && (commands?.some(c => c.name.replace(/^\//, "").toLowerCase() === name) ?? false)
 }
 
 /** The envelope of a prompt (text or content blocks) from `from`. A real command carries it without being wrapped. */
@@ -46,7 +44,7 @@ export function buildPromptEnvelope(target: SessionDescriptor, from: SessionMess
 }
 
 /** Build the sender envelope for an `agent_prompt` from another session, or
- *  `undefined` for an operator prompt or a self-prompt. */
+ *  `undefined` for an operator prompt. A session prompting itself is a sender too. */
 export function buildPromptSenderEnvelope(input: {
   callerId: string | undefined
   target: SessionDescriptor | undefined
@@ -54,7 +52,7 @@ export function buildPromptSenderEnvelope(input: {
   prompt: unknown
 }): SessionMessage | undefined {
   const { callerId, target, sender, prompt } = input
-  if (callerId === undefined || !target || callerId === target.id) return undefined
+  if (callerId === undefined || !target) return undefined
   const senderNode: MessageTreeNode = sender ?? { id: callerId }
   const relation = resolveRelation(senderNode, target) ?? "granted"
   return buildPromptEnvelope(target, messageFrom(senderNode, relation), prompt)
@@ -85,6 +83,18 @@ export function appendInboxDigest(message: string, digest: string, slash: boolea
 export function steeredPromptContent(item: Pick<QueuedPrompt, "message" | "promptEnvelope">): unknown {
   if (item.promptEnvelope && !item.promptEnvelope.verbatim) return wrapPromptWithSender(item.promptEnvelope, item.message)
   return typeof item.message === "string" ? escapeHumanPrompt(item.message) : item.message
+}
+
+/** The source a permission gate reads. A job's sender is shown, never judged: the call is decided as it was before it had one. */
+export function gateSource(source: string | undefined, envelope: SessionMessage | undefined): string | undefined {
+  return envelope?.fromJob ? undefined : source
+}
+
+/** Record metadata of a queued prompt that was steered or batched: the same as at admission. */
+export function itemRecordOpts(item: Pick<QueuedPrompt, "source" | "promptEnvelope">): { source?: string; via?: string } | undefined {
+  const via = item.promptEnvelope?.from.via
+  if (!item.source && !via) return undefined
+  return { ...(item.source ? { source: item.source } : {}), ...(via ? { via } : {}) }
 }
 
 /** Record metadata for `transcriptWriter.recordPrompt`. */
