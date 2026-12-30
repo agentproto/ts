@@ -34,7 +34,7 @@ class FakeProc implements SupervisedProcess {
   constructor(pid = 987_654_242) {
     this.pid = pid
   }
-  emitExit(code = 1, signal: NodeJS.Signals | null = null): void {
+  emitExit(code: number | null = 1, signal: NodeJS.Signals | null = null): void {
     this.cbs.forEach(cb => cb(code, signal))
   }
   kill(signal?: NodeJS.Signals): void {

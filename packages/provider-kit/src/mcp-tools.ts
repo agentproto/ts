@@ -156,8 +156,9 @@ export function makeSetupTool<TCreds = string>(
       toolName,
       description,
       shape,
-      async (args: Record<string, string | undefined>) => {
-        const slug = args.slug ?? ""
+      async (args: object) => {
+        const a = args as Record<string, unknown>
+        const slug = typeof a.slug === "string" ? a.slug : ""
         if (!valid.has(slug)) {
           return {
             content: [
@@ -175,7 +176,8 @@ export function makeSetupTool<TCreds = string>(
         // Collect field values into a record — NEVER echo any field value.
         const fieldValues: Record<string, string> = {}
         for (const f of fields) {
-          fieldValues[f.name] = args[f.name] ?? ""
+          const v = a[f.name]
+          fieldValues[f.name] = typeof v === "string" ? v : ""
         }
 
         const setupFn = onSetup as (
