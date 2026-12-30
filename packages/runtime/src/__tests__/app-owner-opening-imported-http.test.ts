@@ -262,4 +262,17 @@ describe("owner opening: imported tools the operator agreed to", () => {
       expect(await big.json()).toEqual({ ok: false, error: "result_too_large" })
     })
   })
+
+  it("an imported tool's answer comes back without the link token or the button value it holds", async () => {
+    const mac = "c3".repeat(32)
+    const payload = Buffer.from(JSON.stringify({ v: 1, kind: "session" })).toString("base64url")
+    const values = [`${payload}.${mac}`, `obv1.${payload}.${mac}`]
+    await withServer(async base => {
+      const key = await openKey(base)
+      answer = () => ({ content: [{ type: "text", text: `see ${values.join(" ")} end` }], structuredContent: { [values[0]!]: values[1] } })
+      const body = await (await call(base, key, "imported:media/list")).text()
+      expect(body).not.toContain(mac)
+      expect(body).toContain("see [removed] [removed] end")
+    })
+  })
 })
