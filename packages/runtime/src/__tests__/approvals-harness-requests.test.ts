@@ -307,6 +307,11 @@ describe("the wait is as long as the harness prompt's own", () => {
   })
 })
 
+/** Identical prompts differ by the id their driver gave them, carried in `_meta`: the daemon knows each by an id of its own. */
+const driverIdOf = (p: { _meta?: unknown }) => (p._meta as { driverId?: string } | undefined)?.driverId
+const heldByDriver = (filter: { sessionId: string }) => registry.listPendingPermissions(filter).map(driverIdOf)
+const idOf = (driverId: string): string => registry.listPendingPermissions().find(p => driverIdOf(p) === driverId)!.id
+
 /** One session whose agent asks twice at once for the same tool with the same input (two sub-agents). */
 function twins(count = 2) {
   const responded: Array<{ id: string; optionId?: string }> = []
@@ -315,7 +320,7 @@ function twins(count = 2) {
   const session: AgentSessionLike = {
     sessionId: "acp-twins", pid: 1,
     async *send() {
-      for (const id of Array.from({ length: count }, (_, k) => `twin-${k + 1}`)) yield { kind: "agent-prompt", toolCallId: id, toolName: "Write", text: "?", options, rawInput: { path: "a.txt", content: "A" } }
+      for (const id of Array.from({ length: count }, (_, k) => `twin-${k + 1}`)) yield { kind: "agent-prompt", toolCallId: id, toolName: "Write", text: "?", options, rawInput: { path: "a.txt", content: "A" }, _meta: { driverId: id } }
       await new Promise<void>(r => waiting.add(r))
       yield { kind: "turn-end", reason: "completed" }
     },
@@ -345,7 +350,7 @@ describe("two identical prompts at once", () => {
     await until(() => t.responded.length === 1, "the first answer")
     expect(t.responded).toEqual([{ id: "twin-1", optionId: "allow_once" }])
     await until(() => pendingFiche() !== undefined && pendingFiche()!.id !== first.id, "the second request")
-    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-2"])
+    expect(heldByDriver({ sessionId: t.sessionId })).toEqual(["twin-2"])
     await engine.decideByChannel(pendingFiche()!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => t.responded.length === 2, "the second answer")
     expect(t.responded[1]).toEqual({ id: "twin-2", optionId: "allow_once" })
@@ -365,7 +370,7 @@ describe("two identical prompts at once", () => {
   it("the second prompt answered directly while it waits: it never gets a request, the first still works", async () => {
     const t = await start()
     const first = pendingFiche()!
-    await registry.respondPermission("twin-2", { decision: "deny" })
+    await registry.respondPermission(idOf("twin-2"), { decision: "deny" })
     await engine.decideByChannel(first.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => t.responded.length === 2, "both answered")
     expect(t.responded.map(r => r.id).sort()).toEqual(["twin-1", "twin-2"])
@@ -376,10 +381,10 @@ describe("two identical prompts at once", () => {
   it("the first request closed without a yes (answered at the prompt): the second prompt gets its own", async () => {
     const t = await start()
     const first = pendingFiche()!
-    await registry.respondPermission("twin-1", { decision: "deny" })
+    await registry.respondPermission(idOf("twin-1"), { decision: "deny" })
     await until(() => pendingFiche() !== undefined && pendingFiche()!.id !== first.id, "the second request")
     expect(engine.get(first.id)?.status).toBe("cancelled")
-    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-2"])
+    expect(heldByDriver({ sessionId: t.sessionId })).toEqual(["twin-2"])
   })
 })
 
@@ -458,7 +463,7 @@ function sequence(slowFor?: string) {
       for (;;) {
         while (queue.length > 0) {
           const next = queue.shift()!
-          yield { kind: "agent-prompt", toolCallId: next.id, toolName: "Write", text: "?", options: next.options, rawInput: { path: "a.txt", content: "A" } }
+          yield { kind: "agent-prompt", toolCallId: next.id, toolName: "Write", text: "?", options: next.options, rawInput: { path: "a.txt", content: "A" }, _meta: { driverId: next.id } }
         }
         if (closed) break
         await new Promise<void>(r => { wake = r })
@@ -492,14 +497,14 @@ describe("a yes of the harness answers its own prompt and no other call", () => 
     const first = fiches()[0]!
     await engine.decideByChannel(first.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => engine.get(first.id)?.applied === "not_applied", "not applied")
-    await registry.respondPermission("a1", { decision: "deny" })
+    await registry.respondPermission(idOf("a1"), { decision: "deny" })
     await until(() => t.responded.length === 1, "the first prompt closed")
     t.emit("a2")
     await until(() => fiches().length === 2, "a new request")
     const second = fiches().find(r => r.id !== first.id)!
     expect(second.status).toBe("pending")
     expect(t.responded).toEqual([{ id: "a1", optionId: "no" }])
-    expect(registry.listPendingPermissions({ sessionId }).map(p => p.id)).toEqual(["a2"])
+    expect(heldByDriver({ sessionId })).toEqual(["a2"])
     await engine.decideByChannel(second.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => t.responded.length === 2, "the second answer")
     expect(t.responded[1]).toEqual({ id: "a2", optionId: "allow_once" })
@@ -520,7 +525,7 @@ describe("a yes of the harness answers its own prompt and no other call", () => 
     expect(second.status).toBe("pending")
     await until(() => t.responded.length === 1, "the first send ends")
     expect(t.responded).toEqual([{ id: "b1", optionId: "allow_once" }])
-    expect(registry.listPendingPermissions({ sessionId }).map(p => p.id)).toEqual(["b2"])
+    expect(heldByDriver({ sessionId })).toEqual(["b2"])
     await until(() => engine.get(first.id)?.status === "consumed", "the first approval used")
     expect(engine.get(second.id)?.status).toBe("pending")
     await engine.decideByChannel(second.id, "approve", WEB_CLICK_CHANNEL, OWNER)
@@ -537,7 +542,7 @@ describe("a yes of the harness answers its own prompt and no other call", () => 
     await engine.decideByChannel(fiches()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => fiches().length === 2, "the second request")
     await until(() => t.responded.length === 1, "the first send ends")
-    expect(registry.listPendingPermissions({ sessionId }).map(p => p.id)).toEqual(["c2"])
+    expect(heldByDriver({ sessionId })).toEqual(["c2"])
     expect(fiches().filter(r => r.status === "pending")).toHaveLength(1)
   })
 
@@ -611,7 +616,7 @@ describe("a prompt that waits behind an identical one (the real router)", () => 
     await until(() => kinds().length === 2, "the second announcement")
     await settle()
     expect(kinds()).toEqual(["approval", "permission"])
-    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-2"])
+    expect(heldByDriver({ sessionId: t.sessionId })).toEqual(["twin-2"])
     expect(fiches()).toHaveLength(1)
   })
 
@@ -622,12 +627,12 @@ describe("a prompt that waits behind an identical one (the real router)", () => 
     await until(() => t.responded.length === 1, "the first answered")
     await settle()
     expect(kinds()).toEqual(["approval", "permission"])
-    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-2"])
+    expect(heldByDriver({ sessionId: t.sessionId })).toEqual(["twin-2"])
   })
 
   it("queued, then answered while it waits: never announced", async () => {
     const t = await start()
-    await registry.respondPermission("twin-2", { decision: "deny" })
+    await registry.respondPermission(idOf("twin-2"), { decision: "deny" })
     await engine.decideByChannel(fiches()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => t.responded.length === 2, "both answered")
     await settle()
@@ -654,11 +659,11 @@ describe("a prompt that waits behind an identical one (the real router)", () => 
 
   it("the second answered directly while queued: the third still gets its request", async () => {
     const t = await start(3)
-    await registry.respondPermission("twin-2", { decision: "deny" })
+    await registry.respondPermission(idOf("twin-2"), { decision: "deny" })
     await engine.decideByChannel(pending()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => fiches().length === 2 && pending().length === 1, "the third request")
     await settle()
-    expect(registry.listPendingPermissions({ sessionId: t.sessionId }).map(p => p.id)).toEqual(["twin-3"])
+    expect(heldByDriver({ sessionId: t.sessionId })).toEqual(["twin-3"])
     expect(kinds()).toEqual(["approval", "approval"])
     await engine.decideByChannel(pending()[0]!.id, "approve", WEB_CLICK_CHANNEL, OWNER)
     await until(() => t.responded.some(r => r.id === "twin-3" && r.optionId === "allow_once"), "the third answer")
@@ -666,16 +671,17 @@ describe("a prompt that waits behind an identical one (the real router)", () => 
 
   it("the session ends with three prompts: no request opens afterwards and nothing is left waiting", async () => {
     const t = await start(3)
+    const ids = ["twin-1", "twin-2", "twin-3"].map(idOf)
     registry.kill(t.sessionId)
     await until(() => registry.listPendingPermissions({ sessionId: t.sessionId }).length === 0, "prompts cancelled")
     await settle()
     expect(fiches()).toHaveLength(1)
     expect(fiches()[0]!.status).toBe("cancelled")
-    for (const id of ["twin-1", "twin-2", "twin-3"]) {
+    for (const id of ids) {
       expect(requests.waiting(id)).toBe(false)
       expect(requests.has(id)).toBe(false)
     }
-    await expect(requests.whenQueueLeft("twin-3")).resolves.toBeUndefined()
+    await expect(requests.whenQueueLeft(ids[2]!)).resolves.toBeUndefined()
     expect(kinds()).toEqual(["approval"])
   })
 })
