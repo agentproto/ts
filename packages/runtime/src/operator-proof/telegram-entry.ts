@@ -58,6 +58,13 @@ export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean 
   return fresh
 }
 
+/** Deleting an entry of an approval bot takes the same proof: without it the owner's buttons stop working. */
+export function judgeEntryRemoval(prev: EntryDefinition | undefined, config: string): void {
+  if (prev !== undefined && !proven() && answers(prev, config)) {
+    throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to delete. ${HOW_TO_SET_ENTRY}`)
+  }
+}
+
 /** Why this call may not point the webhook of bot `alias`, or undefined. */
 export function webhookRefusal(alias: string, config: string): string | undefined {
   assertBotAlias(alias)

@@ -27,8 +27,9 @@ Usage:
 Creates a new secret, reads the webhook address the bot has at Telegram, sets
 it again with that secret, and rewrites the entry. Messages waiting at Telegram
 are kept. It stops, changing nothing, if the address is empty or is not this
-daemon's public one, and puts the old state back if a step fails. The slug is
-only needed when more than one entry is waiting. It needs a real terminal and
+daemon's public one, and puts the old state back if a step is refused. You
+confirm by typing the address's host name. The slug is only needed when more
+than one entry is waiting, or to run it again on an entry already done. It needs a real terminal and
 is refused inside an agent session. No secret is printed.
 `
 
@@ -56,8 +57,8 @@ export interface SecureWebhookDeps {
   /** One Bot API method. Never throws with the token in the message. */
   telegram(token: string, method: "getWebhookInfo" | "setWebhook", body?: Record<string, unknown>): Promise<{ ok: boolean; result?: unknown; description?: string }>
   discover(): Promise<DaemonDiscoveryReport>
-  /** `inbound_endpoint_create` on the daemon, signed with the operator credential. */
-  writeEntry(base: string, token: string | undefined, args: Record<string, unknown>): Promise<{ ok: boolean; message?: string }>
+  /** `inbound_endpoint_create` on the daemon, signed with the operator credential. `refused`: the daemon answered no; without it, a failure leaves unknown whether it wrote. */
+  writeEntry(base: string, token: string | undefined, args: Record<string, unknown>): Promise<{ ok: boolean; refused?: boolean; message?: string }>
 }
 
 const readJson = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, "utf8"))
@@ -77,7 +78,7 @@ const realDeps = (): SecureWebhookDeps => ({
     const env = (config.daemon as { env?: Record<string, string> } | undefined)?.env
     return {
       bots: [config.approvals?.permissionTelegramAlias ?? "default", ...(Array.isArray(extra) ? extra.filter((a): a is string => typeof a === "string") : [])],
-      publicUrls: [config.ingress?.publicUrl, env?.AGENTPROTO_PUBLIC_HTTP_ORIGIN].filter((u): u is string => typeof u === "string" && u !== ""),
+      publicUrls: [env?.AGENTPROTO_PUBLIC_URL, config.ingress?.publicUrl, env?.AGENTPROTO_PUBLIC_HTTP_ORIGIN].filter((u): u is string => typeof u === "string" && u !== ""),
     }
   },
   entries: async () => {
@@ -109,7 +110,7 @@ const realDeps = (): SecureWebhookDeps => ({
     try {
       await client.connect(transport)
       const res = (await client.callTool({ name: "inbound_endpoint_create", arguments: args })) as { isError?: boolean; content?: Array<{ text?: string }> }
-      return res.isError === true ? { ok: false, message: (res.content ?? []).map(c => c.text ?? "").join("") } : { ok: true }
+      return res.isError === true ? { ok: false, refused: true, message: (res.content ?? []).map(c => c.text ?? "").join("") } : { ok: true }
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) }
     } finally {
@@ -123,11 +124,9 @@ const host = (url: string): string | undefined => {
   try { return new URL(url).host } catch { return undefined }
 }
 
-/** This daemon's: https, one of its public hosts, and the entry's own path. */
+/** This daemon's: https, and exactly one of its public addresses followed by the entry's path, with no query. */
 function isOurs(url: string, slug: string, publicUrls: readonly string[]): boolean {
-  let parsed: URL
-  try { parsed = new URL(url) } catch { return false }
-  return parsed.protocol === "https:" && publicUrls.some(u => host(u) === parsed.host) && parsed.pathname.endsWith(`/inbound/${slug}`)
+  return url.startsWith("https://") && publicUrls.some(base => url === `${base.replace(/\/+$/, "")}/inbound/${slug}`)
 }
 
 export async function runApprovalsSecureWebhook(args: readonly string[], over: Partial<SecureWebhookDeps> = {}): Promise<number> {
@@ -146,10 +145,10 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
   if (!deps.interactive()) return fail("this command needs a real terminal: it asks you at the keyboard.")
 
   const { bots, publicUrls } = await deps.settings()
-  const waiting = (await deps.entries()).filter(e => e.provider === "telegram" && bots.includes(e.alias) && !e.ownerProof && (args[0] === undefined || e.slug === args[0]))
+  const waiting = (await deps.entries()).filter(e => e.provider === "telegram" && bots.includes(e.alias) && (args[0] === undefined ? !e.ownerProof : e.slug === args[0]))
   const [entry, ...more] = waiting
   if (!entry) {
-    deps.out(`Nothing to do: no ${args[0] === undefined ? "" : "such "}Telegram entry of an approval bot is waiting for the owner's proof.\n`)
+    deps.out(`Nothing to do: no ${args[0] === undefined ? "" : "such "}Telegram entry of an approval bot is waiting for the owner's proof.${args[0] === undefined ? " To renew one that has it, give its slug." : ""}\n`)
     return 0
   }
   if (more.length > 0) return fail(`several entries are waiting, run it once for each: ${waiting.map(e => e.slug).join(", ")}.`)
@@ -180,7 +179,8 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
   if (info.has_custom_certificate) return fail("the webhook uses its own certificate, which this command cannot set again. Nothing was changed.")
 
   deps.out(`Entry "${plain(entry.slug)}", bot "${plain(entry.alias)}", webhook on ${plain(host(url)!)}.\nA new secret will be set at Telegram and on the entry. Waiting messages are kept.\n`)
-  if ((await deps.ask('Type "yes" to go on: ')).trim() !== "yes") {
+  const address = host(url)!
+  if ((await deps.ask(`${plain(address)} must be your own address. Type it to go on: `)).trim() !== address) {
     deps.out("Nothing was changed.\n")
     return 0
   }
@@ -206,7 +206,7 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
   const applied = await set(secret)
   if (!applied.ok) return putBack(`Telegram did not take the new secret (${applied.description ?? "no reason given"}).`)
   if ((await webhook())?.url !== url) return putBack("The webhook's address could not be checked afterwards.")
-  const written = await deps.writeEntry(base.origin, endpoint.token, {
+  const definition = {
     slug: entry.slug,
     provider: entry.provider,
     alias: entry.alias,
@@ -214,8 +214,19 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
     ...(entry.mode ? { mode: entry.mode } : {}),
     ...(entry.enabled === undefined ? {} : { enabled: entry.enabled }),
     secret,
-  })
-  if (!written.ok) return putBack(`The daemon did not rewrite the entry (${(written.message ?? "no reason given").split(secret).join("<secret>")}).`)
+  }
+  let written = await deps.writeEntry(base.origin, endpoint.token, definition)
+  // No answer is not a no: ask once more with the same secret.
+  if (!written.ok && !written.refused) written = await deps.writeEntry(base.origin, endpoint.token, definition)
+  const reason = (written.message ?? "no reason given").split(secret).join("<secret>")
+  if (!written.ok && written.refused) return putBack(`The daemon did not rewrite the entry (${reason}).`)
+  // Unknown: putting the old secret back could cut Telegram off from an entry already rewritten.
+  if (!written.ok) {
+    return fail(
+      `The daemon did not answer (${reason}): the entry may or may not have been rewritten. Telegram keeps the new secret and holds what it cannot deliver. ` +
+        `Run \`agentproto approvals secure-webhook ${entry.slug}\` again.`,
+    )
+  }
   deps.out(`Done: "${plain(entry.slug)}" now answers with a secret set with your proof.\n`)
   return 0
 }

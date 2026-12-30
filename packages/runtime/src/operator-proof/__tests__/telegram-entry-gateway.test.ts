@@ -103,6 +103,18 @@ describe.each(UNPROVEN)("from %s", (_n, who) => {
     expect(await call(who, "inbound_endpoint_create", { ...entry("default"), ...change })).toContain("owner's proof")
   })
 
+  it("the owner's entry is not deleted", async () => {
+    await call(operator, "inbound_endpoint_create", entry("default"))
+    expect(await call(who, "inbound_endpoint_delete", { slug: "in-default" })).toContain("owner's proof")
+    expect(await slugs()).toContain("in-default")
+  })
+
+  it("the daemon's public address is not changed", async () => {
+    for (const args of [{ key: "ingress.publicUrl", value: "https://elsewhere.example" }, { key: "ingress.publicUrl", unset: true }]) {
+      expect(await call(who, "config_set", args)).toContain("operator_only")
+    }
+  })
+
   it.each(["default", "second", "x/../default"])("the webhook of bot %s is not pointed", async alias => {
     await call(operator, "telegram_bot_token_set", { alias: "default", token: "1:t" })
     const real = globalThis.fetch
@@ -127,6 +139,12 @@ it("is open while nobody is declared to answer", async () => {
   await gw.stop()
   await boot({})
   expect(await call(anonymous, "inbound_endpoint_create", entry("default"))).toContain("in-default")
+})
+
+it("lets the signed owner delete the entry and change the public address", async () => {
+  await call(operator, "inbound_endpoint_create", entry("default"))
+  expect(await call(operator, "inbound_endpoint_delete", { slug: "in-default" })).toContain('"deleted":true')
+  expect(await call(operator, "config_set", { key: "ingress.publicUrl", value: "https://daemon.example" })).not.toContain("failed")
 })
 
 it("lets the signed owner create the entry and point the webhook", async () => {

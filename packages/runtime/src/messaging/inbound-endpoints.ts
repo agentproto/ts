@@ -15,7 +15,7 @@ import { join, resolve, dirname } from "node:path"
 import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync, promises as fsp } from "node:fs"
 import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
-import { judgeEntryWrite } from "../operator-proof/telegram-entry.js"
+import { judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -309,6 +309,7 @@ export function createInboundEndpointStore(
     },
 
     remove(slug: string): boolean {
+      judgeEntryRemoval(endpoints.get(slug), join(dirname(filePath), "config.json"))
       const existed = endpoints.delete(slug)
       // Always forget the slug's seen ids, on disk too, so a re-created slug
       // does not inherit stale duplicates after a restart.

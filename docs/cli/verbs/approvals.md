@@ -151,11 +151,14 @@ daemon's token-gated HTTP route.
 Takes over, with your proof, the `telegram` inbound entry of a bot that answers
 approvals. In one go it creates a new secret, reads the webhook address the bot
 has at Telegram, sets it again with that secret and rewrites the entry. It asks
-you to type `yes`, needs a real terminal and is refused inside an agent session.
+you to type the address's host name: it must be your own. It needs a real
+terminal and is refused inside an agent session.
 
-It stops and changes nothing when the address is empty or is not this daemon's
-public one (`ingress.publicUrl`, or `AGENTPROTO_PUBLIC_HTTP_ORIGIN` in
-`daemon.env`), or when the webhook uses its own certificate. Messages waiting at
-Telegram are not dropped: one refused during the swap is delivered again. If a
-step fails, the old secret is set again. No secret or token is printed.
-
+It stops and changes nothing unless the address is exactly this daemon's public
+one followed by `/inbound/<slug>` (`ingress.publicUrl`, or
+`AGENTPROTO_PUBLIC_URL` / `AGENTPROTO_PUBLIC_HTTP_ORIGIN` in `daemon.env`), and
+when the webhook uses its own certificate. Messages waiting at Telegram are not
+dropped: one refused during the swap is delivered again. If Telegram or the
+daemon refuses a step, the old secret is set again. If the daemon does not
+answer, the new secret is kept: run the command again with the slug. A slug also
+renews an entry that already has the proof. No secret or token is printed.

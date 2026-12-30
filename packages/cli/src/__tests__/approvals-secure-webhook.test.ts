@@ -11,7 +11,7 @@ const TOKEN = "123:bot-token"
 const OLD = "old-secret"
 
 /** The Bot API as far as this goes: one webhook, and updates that stay until the webhook answers 2xx. */
-function world(over: { url?: string; failing?: "set" | "check" | "write" } = {}) {
+function world(over: { url?: string; failing?: "set" | "check" | "write"; lost?: number } = {}) {
   const entry: Entry = { slug: "owner", provider: "telegram", alias: "default", secret: OLD, mode: "route-or-spawn", enabled: true }
   const hook = { url: over.url ?? URL_OURS, secret: OLD }
   const pending: number[] = []
@@ -20,6 +20,7 @@ function world(over: { url?: string; failing?: "set" | "check" | "write" } = {})
   let out = ""
   let next = 0
   let sets = 0
+  let lost = over.lost ?? 0
   const deliver = (): void => {
     for (let i = pending.length - 1; i >= 0; i--) if (hook.secret === entry.secret) delivered.push(...pending.splice(i, 1))
   }
@@ -33,7 +34,7 @@ function world(over: { url?: string; failing?: "set" | "check" | "write" } = {})
     out: t => void (out += t),
     err: t => void (out += t),
     interactive: () => true,
-    ask: async () => (message(), "yes"),
+    ask: async () => (message(), "daemon.example"),
     settings: async () => ({ bots: ["default"], publicUrls: ["https://daemon.example"] }),
     entries: async () => [{ ...entry }],
     token: async () => TOKEN,
@@ -51,9 +52,11 @@ function world(over: { url?: string; failing?: "set" | "check" | "write" } = {})
     discover: async () => ({ found: { url: "http://127.0.0.1:18791" } }) as never,
     writeEntry: async (_base, _token, args) => {
       message()
-      if (over.failing === "write") return { ok: false, message: `refused ${args.secret as string}` }
+      if (over.failing === "write") return { ok: false, refused: true, message: `refused ${args.secret as string}` }
       entry.secret = args.secret as string
       entry.ownerProof = true
+      // Written, and the answer lost on the way back.
+      if (lost > 0) return (lost--, { ok: false, message: "connection closed" })
       return { ok: true }
     },
   }
@@ -92,11 +95,38 @@ describe("approvals secure-webhook", () => {
     everyMessageArrived(w)
   })
 
+  it("asks again with the same secret when the daemon's answer is lost", async () => {
+    const w = world({ lost: 1 })
+    expect(await runApprovalsSecureWebhook([], w.deps)).toBe(0)
+    expect(w.hook.secret).toBe(w.entry.secret)
+    everyMessageArrived(w)
+  })
+
+  it("keeps the new secret and says so when no answer comes, and can be run again by slug", async () => {
+    const w = world({ lost: 2 })
+    expect(await runApprovalsSecureWebhook([], w.deps)).toBe(2)
+    expect(w.out()).toContain("may or may not have been rewritten")
+    expect(w.out()).not.toContain("nothing changed")
+    expect(w.hook.secret).toBe(w.entry.secret)
+    expect(await runApprovalsSecureWebhook(["owner"], w.deps)).toBe(0)
+    expect(w.hook.secret).toBe(w.entry.secret)
+    everyMessageArrived(w)
+  })
+
+  it('does not take "yes" for the address', async () => {
+    const w = world()
+    expect(await runApprovalsSecureWebhook([], { ...w.deps, ask: async () => "yes" })).toBe(0)
+    expect(w.calls.map(c => c.method)).toEqual(["getWebhookInfo"])
+    expect(w.entry.secret).toBe(OLD)
+  })
+
   it.each([
     ["is empty", ""],
     ["is another host", "https://elsewhere.example/inbound/owner"],
     ["is another path", "https://daemon.example/inbound/other"],
     ["is not https", "http://daemon.example/inbound/owner"],
+    ["is a longer path", "https://daemon.example/apps/x/inbound/owner"],
+    ["has a query", "https://daemon.example/inbound/owner?mode=spawn"],
   ])("changes nothing when the webhook address %s", async (_n, url) => {
     const w = world({ url })
     expect(await runApprovalsSecureWebhook([], w.deps)).toBe(2)

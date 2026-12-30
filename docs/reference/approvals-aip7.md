@@ -697,7 +697,8 @@ current responder is announced (`approval:responder`).
   other alias is stored as before. After naming a bot in those settings, store its token again with your proof:
   one stored earlier stays in place.
 - **The entry and the webhook of those bots.** Creating or changing their `telegram` inbound entry, and
-  `telegram_bot_set_webhook` for them, take the operator proof or a paired device. The approval bridge takes a
+  `telegram_bot_set_webhook` for them, take the operator proof or a paired device, and so does deleting the
+  entry. `ingress.publicUrl`, the address the takeover command accepts, takes the operator proof. The approval bridge takes a
   button press only from an entry set with it. Take over an entry that existed before with
   `agentproto approvals secure-webhook` on the daemon's machine: it sets a new secret at Telegram and on the
   entry, keeps waiting messages, and puts the old state back if a step fails. A webhook set before a bot is

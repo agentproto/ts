@@ -1881,7 +1881,8 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     help:
       "Public origin (for example https://hooks.example.com) that reaches this daemon alone and receives webhooks. " +
       "Designates the address instead of letting the daemon pick a tunnel; AGENTPROTO_PUBLIC_URL still wins. " +
-      "Use a hostname dedicated to webhooks: a hostname also served by another connector is reported as a conflict.",
+      "Use a hostname dedicated to webhooks: a hostname also served by another connector is reported as a conflict. " +
+      "Changing it takes the operator proof.",
   },
   {
     path: "tunnel.host",
