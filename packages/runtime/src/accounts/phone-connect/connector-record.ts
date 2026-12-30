@@ -38,19 +38,35 @@ function read(workspace: string): ConnectorRecord | undefined {
 
 const remove = (workspace: string): void => rmSync(connectorRecordPath(workspace), { force: true })
 
-/** Whether the record was written, or why not. */
-export type ConnectorRecordOutcome = "recorded" | "no pid" | "not running" | "connector unreadable" | "daemon unreadable"
+/** How long the identity of a process that was just started may stay unreadable. Seen in CI: up to 4 ms. */
+const IDENTITY_WAIT_MS = 200
 
-/** Writes the record of a connector that was just started, and removes it when the connector exits. */
-export function recordConnector(workspace: string, proc: SupervisedProcess): ConnectorRecordOutcome {
+/**
+ * The identity of a process that was just started. On Linux its command line reads as empty until the kernel is done
+ * loading the program, and the spawn returns a little before that: the process runs, and has no identity yet. So it is
+ * read again until it has one.
+ */
+function identityOfNew(pid: number): string | null {
+  const end = performance.now() + IDENTITY_WAIT_MS
+  for (;;) {
+    const identity = fingerprintProcess(pid)
+    if (identity !== null || performance.now() >= end) return identity
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1) // 1 ms; the caller needs the record before anything else runs
+  }
+}
+
+/**
+ * Writes the record of a connector that was just started, and removes it when the connector exits. Throws when a
+ * connector that runs cannot be recorded: the one who started it then stops it at once, since no later start could.
+ */
+export function recordConnector(workspace: string, proc: SupervisedProcess): void {
   const { pid } = proc
-  if (pid === null) return "no pid"
-  if (!isPidAlive(pid)) return "not running"
-  const identity = fingerprintProcess(pid)
+  if (pid === null || !isPidAlive(pid)) return // nothing runs, so nothing to stop later
+  const identity = identityOfNew(pid)
   const owner = fingerprintProcess(process.pid)
-  // could never be matched, so never stopped
-  if (identity === null) return "connector unreadable"
-  if (owner === null) return "daemon unreadable"
+  if (identity === null || owner === null) {
+    throw new Error(`phone-connect: the connector is stopped, it could not be recorded (the identity of ${identity === null ? "the connector" : "the daemon"} cannot be read)`)
+  }
   const path = connectorRecordPath(workspace)
   mkdirSync(dirname(path), { recursive: true })
   const record: ConnectorRecord = { pid, identity, owner: { pid: process.pid, identity: owner } }
@@ -58,7 +74,6 @@ export function recordConnector(workspace: string, proc: SupervisedProcess): Con
   proc.onExit(() => {
     if (read(workspace)?.pid === pid) remove(workspace)
   })
-  return "recorded"
 }
 
 /** Stops the connector a dead daemon left behind, if there is one. Called when the door is made, before any gesture. */

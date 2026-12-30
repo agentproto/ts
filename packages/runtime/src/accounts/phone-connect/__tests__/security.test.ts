@@ -17,31 +17,17 @@ import { exchangeProvisioningAuthorization, revokeProvisioningAuthorization } fr
 import { FakeProvisioner, ROOT, signFor } from "./fake-provisioner.js"
 import { fakeSpawner, flush, ManualClock } from "./support.js"
 
-/**
- * Why a record was not written, by workspace, for the failure message. In CI, a run now and then finds none for
- * a connector that was started, and the reason is gone by the time the test looks.
- */
-const notRecorded = vi.hoisted(() => new Map<string, string>())
-vi.mock("../connector-record.js", async importOriginal => {
-  const real = await importOriginal<typeof import("../connector-record.js")>()
-  const look = (pid: number | null): string => {
-    if (pid === null) return "no pid"
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
-      return `state ${stat.slice(stat.lastIndexOf(")") + 2)[0]}, command line of ${readFileSync(`/proc/${pid}/cmdline`).length} bytes`
-    } catch (err) {
-      return `/proc not readable (${(err as NodeJS.ErrnoException).code})`
-    }
+/** How many times the identity of a connector is still unreadable: what Linux answers right after a spawn. */
+const unreadable = vi.hoisted(() => ({ times: 0 }))
+vi.mock("../../../tunnels/process-identity.js", async importOriginal => {
+  const real = await importOriginal<typeof import("../../../tunnels/process-identity.js")>()
+  const fingerprintProcess: typeof real.fingerprintProcess = (pid, readInfo) => {
+    if (pid === process.pid || unreadable.times === 0) return real.fingerprintProcess(pid, readInfo)
+    unreadable.times--
+    return null
   }
-  const recordConnector: typeof real.recordConnector = (workspace, proc) => {
-    const outcome = real.recordConnector(workspace, proc)
-    if (outcome !== "recorded") notRecorded.set(workspace, `${outcome}; just after, connector: ${look(proc.pid)}; daemon: ${look(process.pid)}`)
-    return outcome
-  }
-  return { ...real, recordConnector }
+  return { ...real, fingerprintProcess }
 })
-const expectRecord = (workspace: string): void =>
-  expect(existsSync(connectorRecordPath(workspace)), `no connector record: ${notRecorded.get(workspace) ?? "it was written, then removed"}`).toBe(true)
 
 const PROVISIONER = "https://provisioner.example.test"
 const target = { host: "127.0.0.1", port: 51_234 }
@@ -51,6 +37,7 @@ const servers: Server[] = []
 const children: ChildProcess[] = []
 const addresses: GateAddress[] = []
 afterEach(async () => {
+  unreadable.times = 0
   for (const g of gates.splice(0)) await g.close("shutdown")
   for (const s of servers.splice(0)) await new Promise<void>(r => s.close(() => r()))
   for (const a of addresses.splice(0)) await a.close("shutdown") // or its supervisor starts the connector again
@@ -153,7 +140,6 @@ describe("a connector left by a daemon that was killed", () => {
     addresses.push(first)
     await first.open(target)
     const path = connectorRecordPath(w.workspace)
-    expectRecord(w.workspace)
     const saved = JSON.parse(readFileSync(path, "utf8")) as Saved
     const pid = children.at(-1)!.pid!
     expect(saved.pid).toBe(pid)
@@ -185,11 +171,29 @@ describe("a connector left by a daemon that was killed", () => {
     const a = createGateAddress(w.opts)
     await a.open(target)
     const path = connectorRecordPath(w.workspace)
-    expectRecord(w.workspace)
+    expect(existsSync(path)).toBe(true)
     await a.close("success")
     expect(existsSync(path)).toBe(false)
     writeFileSync(path, "{")
     expect(() => createGateAddress(w.opts)).not.toThrow()
+  })
+
+  it("is recorded even when its identity cannot be read right after the spawn", async () => {
+    unreadable.times = 3
+    const { pid } = await left(() => {})
+    expect(unreadable.times).toBe(0)
+    expect(isPidAlive(pid)).toBe(true)
+  })
+
+  it("is stopped at once, and the opening fails, when it cannot be recorded", async () => {
+    unreadable.times = Infinity
+    const w = world(PROVISIONER, { spawner: real })
+    const a = createGateAddress(w.opts)
+    addresses.push(a)
+    await expect(a.open(target)).rejects.toThrow("could not be recorded")
+    await until(() => children.every(c => !isPidAlive(c.pid!)))
+    expect(children).toHaveLength(1)
+    expect(existsSync(connectorRecordPath(w.workspace))).toBe(false)
   })
 })
 
