@@ -20,7 +20,7 @@ export const TEMPLATE_ALIASES = {
  */
 export const TEMPLATES = {
   stable: {
-    id: "53ybr99wdfgoebi9nee8",
+    id: "983sw7mh3ez3ctjoyg41",
     alias: "agentproto-workstation",
     baked: {
       "cli": "1.31.0",
@@ -34,7 +34,7 @@ export const TEMPLATES = {
       "tools": {
         "gh": "2.102.0"
       },
-      "builtAt": "2026-11-01T04:52:49.979Z"
+      "builtAt": "2026-12-30T23:14:02.227Z"
     },
   },
   dev: {
