@@ -64,6 +64,14 @@ Content-Type: application/json
    `{ "ok": true, "grant": "...", "expiresAtMs": 0 }`, with the actual
    expiration in epoch milliseconds. Store the grant server-side. The proof
    can start one grant and is then bound to launcher mode until its expiry.
+   When the launcher was opened from the host's own button, also send the
+   value its address carried: `{"proof":"...","button":"<value>"}`, made for
+   the launcher's app (see [The host's own button](../reference/owner-opening-tools.md#the-hosts-own-button)).
+   The apps started from this grant then count as opened from the button. A
+   value that is not valid answers 403 `button_invalid` and leaves the proof
+   unused: the service may send the same proof again without a value, and the
+   apps then open without that right. Take the value out of the page's address
+   at once, and keep it out of logs, cookies and storage.
 2. On an authorized tap, `POST /owner-launcher/launch` with
    `{"grant":"<server-side grant>","appId":"@example/notes"}` returns
    `{ "ok": true, "url": "...", "expiresAtMs": 0, "appId": "..." }`.
