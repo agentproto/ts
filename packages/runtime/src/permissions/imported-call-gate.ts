@@ -184,8 +184,8 @@ async function requireApproval(
 type JudgedCall = Parameters<ProxyCallGuard>[0] & { forLauncher?: string; unidentified?: string }
 
 /** The names a refusal may be written on for an imported tool: `<alias>/<tool>` first, then the names installed apps expose it under. */
-function namesOf(exposed: ImportedCallGuardOptions["exposedNames"], alias: string, toolName: string): string[] {
-  return [`${alias}/${toolName}`, ...(exposed?.(alias, toolName) ?? [])]
+function namesOf(exposed: ImportedCallGuardOptions["exposedNames"], alias: string, toolName: string, calledAs?: string): string[] {
+  return [`${alias}/${toolName}`, ...(calledAs !== undefined ? [`${calledAs}/${toolName}`] : []), ...(exposed?.(alias, toolName) ?? [])]
 }
 
 /**
@@ -202,7 +202,7 @@ function forRunLaunchers(inner: (call: JudgedCall) => ReturnType<ProxyCallGuard>
     const now = await launchersNow(launchers, registry)
     // The names an app exposes the tool under only matter to a launcher that is refused something (its own or inherited).
     const refused = now.launchers.some(l => (l.denyGrants?.length ?? 0) > 0 || (l.inheritedDenyGrants?.length ?? 0) > 0)
-    const names = namesOf(refused ? exposedNames : undefined, call.alias, call.toolName)
+    const names = namesOf(refused ? exposedNames : undefined, call.alias, call.toolName, call.calledAs)
     for (const l of now.launchers) {
       const refusal = names.map(n => toolDenyRefusal(grantsJudgedFor(l, n, now.mode), n, l.sessionId)).find(r => r !== undefined)
       if (refusal) return { allow: false, reason: `${refusal.reason}; nothing was sent.` }
@@ -223,7 +223,7 @@ export function createImportedCallGuard(opts: ImportedCallGuardOptions): ProxyCa
 }
 
 function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) => ReturnType<ProxyCallGuard> {
-  return async ({ alias, toolName, args, context, forLauncher, unidentified: unidentifiedIn }) => {
+  return async ({ alias, calledAs, toolName, args, context, forLauncher, unidentified: unidentifiedIn }) => {
     // The owner opening makes the call: judged for `owner-opening:<account>`, and what would ask a human is refused, never asked.
     const ownerOpening = context?.ownerOpening
     const unidentified = unidentifiedIn ?? ownerOpening
@@ -239,7 +239,7 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     // The exposed names are read only when the caller is refused something, its own or inherited.
     const own = caller?.toolDenyGrants ?? []
     const carries = own.length > 0 || inherited !== undefined
-    const refusal = namesOf(carries ? opts.exposedNames : undefined, alias, toolName).map(n => toolDenyRefusal(grantsForCall({ own, inherited, tool: n, sessionId: callerSessionId }), n, callerSessionId)).find(r => r !== undefined)
+    const refusal = namesOf(carries ? opts.exposedNames : undefined, alias, toolName, calledAs).map(n => toolDenyRefusal(grantsForCall({ own, inherited, tool: n, sessionId: callerSessionId }), n, callerSessionId)).find(r => r !== undefined)
     const action = opts.actionGate?.decide({
       site: "imported",
       tool: `${alias}/${toolName}`,
@@ -252,10 +252,13 @@ function importedCallGuard(opts: ImportedCallGuardOptions): (call: JudgedCall) =
     // rules, and a line on the imported target wins over them, exactly as it
     // does for an app tool.
     const settings = opts.toolModes ?? (await configuredToolModes())
-    const resolved = resolveMode(settings, target, callerSessionId ?? (unidentified !== undefined ? "unidentified" : "owner"))
+    // A line written on the import id counts too; between the two, one that asks wins.
+    const principal = callerSessionId ?? (unidentified !== undefined ? "unidentified" : "owner")
+    const lines = [target, ...(calledAs !== undefined ? [importedTarget(calledAs, toolName)] : [])].map(t => resolveMode(settings, t, principal))
+    const resolved = lines.find(line => line?.mode === "approve") ?? lines.find(line => line !== undefined)
     // The hooks rules only speak when the table has not already answered `auto`, `bypass` or `approve`.
     const hookRules = resolved?.mode === undefined ? loadHooksConfig(caller?.cwd ?? opts.workspace) : []
-    const hooks = [toolName, `imported:${alias}/${toolName}`]
+    const hooks = [toolName, ...[alias, ...(calledAs !== undefined ? [calledAs] : [])].map(name => `imported:${name}/${toolName}`)]
       .map(name => decideRule(hookRules, { tool: name }, "allow"))
       .filter(d => d.decision !== "allow")
     // A `deny` of hooks.json refuses. It is no longer a card for a human: the owner can still admit an exception.

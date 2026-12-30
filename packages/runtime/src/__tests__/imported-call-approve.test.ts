@@ -13,6 +13,7 @@ import { join } from "node:path"
 import { createSessionsRegistry, type SessionsRegistry } from "../sessions/sessions.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { seedImports } from "./helpers/seed-imports.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
 import { UI_CARD_CHANNEL, WEB_CLICK_CHANNEL } from "../approvals/registry.js"
@@ -69,6 +70,7 @@ describe("approve rules at the imported-call guard", () => {
     })
     proxy = new McpProxyRegistry()
     upstream = vi.fn(async () => ({ content: [{ type: "text", text: "done" }] }))
+    seedImports("payments", "ledger")
     vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({
       entry: {},
       client: { callTool: upstream },
