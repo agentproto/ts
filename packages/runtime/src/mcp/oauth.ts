@@ -545,6 +545,7 @@ export async function parseAuthorizationCallback(
  * client registration.
  */
 export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAuthLoginResult> {
+  const startedAt = Date.now()
   if (opts.clientId !== undefined && opts.clientMetadataUrl !== undefined) {
     throw new Error("oauth: pass either clientId or clientMetadataUrl, not both")
   }
@@ -682,10 +683,22 @@ export async function loginMcpOAuth(opts: McpOAuthLoginOptions): Promise<McpOAut
     const second = await auth(provider, { ...authOpts, authorizationCode: code })
     if (second !== "AUTHORIZED") throw new Error("oauth: authorization code exchange did not complete")
     const granted = await grantedOf(provider)
+    if (opts.signal?.aborted) throw new Error("oauth: login cancelled")
+    if (Date.now() - startedAt > (opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS)) {
+      throw new Error("oauth: login timed out before storing tokens")
+    }
     // Replace the stored tokens only after a successful login.
     const ref = mcpOAuthRef(opts.importId)
     const value = staged.get(ref)
-    if (value !== undefined) await realIO.write(ref, value)
+    if (value !== undefined) {
+      try {
+        await realIO.write(ref, value)
+      } catch (err) {
+        throw new Error(
+          `oauth: failed to store the new login (old access kept): ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
     // The browser page says "received" only once the code exchange succeeded.
     await callback.complete({ ok: true })
     return granted

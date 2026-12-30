@@ -147,4 +147,65 @@ describe("MCP re-login keeps the working access", () => {
     // Cleanup the pending session so it does not leak handles.
     await sessions.cancel(started.loginId).catch(() => {})
   })
+  it("keeps the old access and reports the error when storing the new login fails", async () => {
+    await login()
+    await expectWorkingAccess()
+
+    const failingIO: McpOAuthSecretIO = {
+      read: io.read,
+      write: async (ref, value) => {
+        const parsed = JSON.parse(value) as { tokens?: { access_token?: string } }
+        if (parsed.tokens?.access_token) throw new Error("disk full")
+        return io.write(ref, value)
+      },
+    }
+
+    await expect(loginMcpOAuth({
+      importId: "manual:test:shop",
+      alias: "shop",
+      serverUrl: server.url,
+      io: failingIO,
+      onAuthorizationUrl: async url => {
+        const back = await browserApproves(url.toString())
+        void fetch(back).catch(() => {})
+      },
+      timeoutMs: 10_000,
+    })).rejects.toThrow(/old access kept|disk full/)
+
+    await expectWorkingAccess()
+  })
+
+  it("prevents storing tokens when cancelled before the real-store write", async () => {
+    await login()
+    await expectWorkingAccess()
+
+    let writes = 0
+    const ac = new AbortController()
+    const countingIO: McpOAuthSecretIO = {
+      read: io.read,
+      write: async (ref, value) => {
+        writes++
+        return io.write(ref, value)
+      },
+    }
+
+    await expect(loginMcpOAuth({
+      importId: "manual:test:shop",
+      alias: "shop",
+      serverUrl: server.url,
+      io: countingIO,
+      onAuthorizationUrl: async url => {
+        const back = await browserApproves(url.toString())
+        void fetch(back).catch(() => {})
+        // Cancel after the browser returned to the callback but before the
+        // exchange+store completes.
+        ac.abort()
+      },
+      timeoutMs: 10_000,
+      signal: ac.signal,
+    })).rejects.toThrow(/cancel/)
+
+    expect(writes).toBe(0)
+    await expectWorkingAccess()
+  })
 })
