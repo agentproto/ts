@@ -53,12 +53,13 @@ function declaredType(entry: RawMcpEntry, url: string | undefined, command: stri
   const declared = typeof entry.type === "string" ? entry.type.toLowerCase() : null
   if (declared === "http" || declared === "sse" || declared === "stdio") return declared
   if (declared !== null) {
-    if (!strict) {
-      if (declared === "local" || declared === "streamable_http" || declared === "streamablehttp") {
-        return declared === "local" ? "stdio" : "http"
-      }
-      if (declared === "remote") return "http"
+    if (declared === "local" || declared === "streamable_http" || declared === "streamablehttp") {
+      return strict ? "unknown" : (declared === "local" ? "stdio" : "http")
     }
+    if (declared === "remote") return strict ? "unknown" : "http"
+    // Unrecognized declared type: fall back to entry shape.
+    if (url) return "http"
+    if (command) return "stdio"
     return "unknown"
   }
   if (url) return "http"

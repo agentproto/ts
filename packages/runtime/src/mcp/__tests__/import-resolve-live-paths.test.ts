@@ -16,11 +16,21 @@ function entry(source: string): ImportedMcpEntry {
 describe("liveSourcePaths uses the source registry", () => {
   it("returns registry-declared paths for every non-workspace source", async () => {
     const home = "/tmp/home"
-    const ctx = { home, platform: mcpPlatform(), env: {} as Record<string, string | undefined> }
+    const env = {} as Record<string, string | undefined>
+    const ctx = { home, platform: mcpPlatform(), env }
     for (const source of MCP_SOURCES) {
-      const paths = await liveSourcePaths(entry(source.id), home)
+      const paths = await liveSourcePaths(entry(source.id), home, env)
       expect(paths).toEqual(mcpSourcePaths(source.id, ctx))
       expect(paths.length).toBeGreaterThan(0)
     }
+  })
+
+  it("uses the same env as discovery (COPILOT_HOME)", async () => {
+    const home = "/tmp/home"
+    const env = { COPILOT_HOME: "/tmp/copilot-home" } as Record<string, string | undefined>
+    const ctx = { home, platform: mcpPlatform(), env }
+    const paths = await liveSourcePaths(entry("copilot"), home, env)
+    expect(paths).toEqual(mcpSourcePaths("copilot", ctx))
+    expect(paths.some(p => p.includes("/tmp/copilot-home"))).toBe(true)
   })
 })

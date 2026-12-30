@@ -24,6 +24,14 @@ describe("launch-approval source parsing stays strict", () => {
     expect(ok?.args).toEqual(["-y", "x"])
   })
 
+  it("falls back to entry shape for unrecognized declared type", () => {
+    for (const source of ["claude-code", "codex", "cursor"]) {
+      expect(parseMcpServerEntry({ source, scope: "global", name: "s", raw: { type: "streamable-http", url: "https://example.test/mcp" } })?.type).toBe("http")
+      expect(parseMcpServerEntry({ source, scope: "global", name: "c", raw: { type: "something-else", command: "npx" } })?.type).toBe("stdio")
+      expect(parseMcpServerEntry({ source, scope: "global", name: "n", raw: { type: "something-else" } })?.type).toBe("unknown")
+    }
+  })
+
   it("skips disabled servers", () => {
     expect(parseMcpServerEntry({ source: "cursor", scope: "global", name: "x", raw: { command: "npx", disabled: true } })).toBeNull()
     expect(parseMcpServerEntry({ source: "cursor", scope: "global", name: "y", raw: { command: "npx", enabled: false } })).toBeNull()

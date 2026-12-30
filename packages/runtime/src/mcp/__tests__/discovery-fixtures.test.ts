@@ -25,6 +25,11 @@ afterEach(async () => {
 })
 
 const EXPECTED: Record<string, Partial<Record<McpPlatform, string[]>>> = {
+  antigravity: {
+    linux: ["fixture-antigravity", "fixture-antigravity-http"],
+    macos: ["fixture-antigravity", "fixture-antigravity-http"],
+    windows: ["fixture-antigravity", "fixture-antigravity-http"],
+  },
   "claude-code": {
     linux: ["fixture-claude-code", "fixture-claude-code-project"],
     macos: ["fixture-claude-code", "fixture-claude-code-project"],
@@ -64,6 +69,11 @@ const EXPECTED: Record<string, Partial<Record<McpPlatform, string[]>>> = {
     linux: ["fixture-vscode-profile"],
     macos: ["fixture-vscode-profile"],
     windows: ["fixture-vscode-profile"],
+  },
+  windsurf: {
+    linux: ["fixture-windsurf-cortex", "fixture-windsurf-stable", "fixture-windsurf-next"],
+    macos: ["fixture-windsurf-cortex", "fixture-windsurf-stable", "fixture-windsurf-next"],
+    windows: ["fixture-windsurf-cortex", "fixture-windsurf-stable", "fixture-windsurf-next"],
   },
   zed: {
     linux: ["fixture-zed", "fixture-zed-http"],

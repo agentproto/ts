@@ -1,4 +1,7 @@
 import type { McpConfigLocation, McpSourceDefinition } from "./contract.js"
+
+// Docs (2026-12-30): https://cursor.com/docs/mcp
+// Global config: ~/.cursor/mcp.json (key: mcpServers)
 import { homePath } from "./paths.js"
 import { readJsonServerMap } from "./read.js"
 

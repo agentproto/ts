@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fixture-windsurf-next": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-windsurf-next-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-windsurf-next-macos"
+      }
+    }
+  }
+}

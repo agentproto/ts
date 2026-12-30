@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "fixture-antigravity": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-antigravity-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-antigravity-linux"
+      }
+    },
+    "fixture-antigravity-http": {
+      "serverUrl": "https://fixture.invalid/antigravity?token=fixture-fake-url-antigravity-linux",
+      "headers": {
+        "Authorization": "Bearer fixture-fake-header-antigravity-linux"
+      }
+    }
+  }
+}

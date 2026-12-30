@@ -30,7 +30,6 @@ export type { DiscoveredMcp } from "./parse.js"
 export { parseMcpServerEntry } from "./parse.js"
 export { MCP_SOURCES, MCP_SOURCE_IDS, getMcpSource, isMcpSourceId, isEditorSource, mcpSourcePaths } from "./registry.js"
 export { redactArgs, redactDiscoveredMcp, redactDiscoveredMcps, redactUrl } from "./redact.js"
-export { parseSimpleYaml } from "./yaml.js"
 
 export interface DiscoverMcpsOptions {
   /** Override the home dir — handy for tests that pin a tmpdir. */
