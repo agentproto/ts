@@ -1,5 +1,6 @@
 ---
 "@agentproto/worktree": minor
+"@agentproto/apps": patch
 "@agentproto/cli": patch
 "@agentproto/runtime": patch
 ---
