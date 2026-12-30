@@ -188,7 +188,7 @@ export interface AgentSessionLike {
    *  Lets posture surfaces report `spawn-config` instead of advisory. */
   readonly spawnEnforcedPostures?: readonly string[]
   /** Which program the session runs; recorded as `SessionDescriptor.program`. */
-  readonly program?: import("@agentproto/harness").AgentCliProgram
+  program?: import("@agentproto/harness").AgentCliProgram
   /** Whether the agent accepts steering — mirrors
    *  `@agentproto/driver-agent-cli`'s `AgentCliRuntimeSession.steeringSupported`
    *  (ACP `_session/steering`, advertised at initialize). */
