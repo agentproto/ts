@@ -274,12 +274,14 @@ describe("AIP-53 owner opening: the button value", () => {
     expect((await exchange({ button: value })).status).toBe(403)
   })
 
-  it("the mark never moves between keys: the same proof without the value, and the launcher, give unmarked keys", async () => {
+  it("the mark never moves between keys: the same proof is not taken without the value, and the launcher gives unmarked keys", async () => {
     const value = await minted()
     const initData = proof()
-    const open = async (body: Record<string, unknown>) => redeem(((await (await post(`/apps/${enc(SC)}/open/telegram/exchange`, { initData, ...body })).json()) as { code: string }).code)
-    const marked = await open({ button: value })
-    const unmarked = await open({})
+    const send = (body: Record<string, unknown>) => post(`/apps/${enc(SC)}/open/telegram/exchange`, { initData, ...body })
+    const open = async (res: Promise<Response>) => redeem(((await (await res).json()) as { code: string }).code)
+    const marked = await open(send({ button: value }))
+    expect((await send({})).status).toBe(403)
+    const unmarked = await open(exchange({}))
     const launcher = (path: string, body: unknown) =>
       fetch(`${base}${path}`, { method: "POST", headers: { origin: LAUNCHER_ORIGIN, authorization: `Launcher ${launcherSecret}`, "content-type": "application/json" }, body: JSON.stringify(body) })
     const { grant } = (await (await launcher("/owner-launcher/exchange", { proof: proof() })).json()) as { grant: string }

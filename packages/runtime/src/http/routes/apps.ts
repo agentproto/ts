@@ -9,7 +9,7 @@ import { holdCrossAppApproval } from "../../apps/cross-app/approval.js"
 import { handleModuleRoleCall } from "./module-role-call.js"
 import type { WorkflowRunner } from "../../orchestration/workflow-runner.js"
 import { errorResult } from "../../apps/install/tool-result.js"
-import { authorizeAppLink } from "../../apps/link-auth.js"
+import { authorizeAppLink, type AuthorizeAppLinkInput } from "../../apps/link-auth.js"
 import type { TelegramBotCredsStore } from "../../messaging/telegram-bot-creds.js"
 import { resolveBuiltinPanelUi } from "../../apps/builtin-apps.js"
 import type { AgentAdapterResolver } from "../http-adapter-types.js"
@@ -233,6 +233,7 @@ export async function handleAppLinkAuth(
   appId: string,
   telegramCreds: TelegramBotCredsStore | undefined,
   keyPath?: string,
+  useProof?: AuthorizeAppLinkInput["useProof"],
 ): Promise<void> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -252,21 +253,14 @@ export async function handleAppLinkAuth(
     linkToken: body.linkToken,
     initData: body.initData,
     telegramCreds,
+    routeAppId: appId,
     ...(keyPath ? { keyPath } : {}),
+    ...(useProof ? { useProof } : {}),
     ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
     ...(typeof req.headers["user-agent"] === "string" ? { userAgent: req.headers["user-agent"] } : {}),
   })
   if (!result.ok) {
     json(result.status, { ok: false, error: result.error })
-    return
-  }
-  // The token the opener now carries forward does NOT need to have come
-  // from `appId` (the token itself is appId-scoped) — but a mismatch here
-  // would mean the link was minted for a DIFFERENT app than the route it
-  // was opened under, which is never a legitimate flow, so it's refused
-  // rather than silently honoured.
-  if (!isSameApp(result.appId, appId)) {
-    json(401, { ok: false, error: `this link token is scoped to app "${result.appId}", not "${appId}".` })
     return
   }
   json(200, {
