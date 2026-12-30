@@ -16,7 +16,7 @@ export const devicesToolDoc = defineToolFamilyDoc({
     "Give a phone app a one-time connection link limited to some apps.",
   ],
   workflow: [
-    "On the host machine mint a host-scoped offer (`pair_offer` with `host: true`); a human there confirms the registration with `pair_confirm`.",
+    "On the host machine mint a host-scoped offer (`pair_offer` with `host: true`); its operator confirms the registration there with `agentproto pair confirm <code>`.",
     "Call `device_add` with that `offerUrl` and a `name`; the host then appears in `device_list` with `role: \"host\"`.",
     "Call `device_sessions` with the host's `target` to list its sessions, or with `sessionId` to tail one; `device_prompt` sends it a follow-up turn.",
     "For a phone app, call `device_offer`; a human confirms the request on the confirmation channel (see `device_pair_pending`).",
@@ -73,7 +73,7 @@ export const devicesToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "An offer that was not minted with `host: true` is refused before any dial: a plain remote-control offer does not allow registration.",
         "Failures come back as `{ ok: false, message }`, not as a tool error.",
-        "The offering machine holds its side pending until its operator runs `pair_confirm`; until then nothing can drive the host: it is registered on one side only.",
+        "The offering machine holds its side pending until its operator runs `agentproto pair confirm <code>`; until then nothing can drive the host: it is registered on one side only.",
         "`offerUrl` is a single-use secret; do not log or repeat it.",
       ],
       aip: [59],

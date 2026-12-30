@@ -196,7 +196,9 @@ the daemon, then confirm (or decline) it.
 ## `pending` / `confirm` / `decline` — daemon side
 
 A completed handshake is held in memory only, pending operator confirmation
-(AIP-59 §3.7). Nothing is persisted, listed, or served until you confirm; an
+(AIP-59 §3.7). Confirming takes the owner's proof: run it in a terminal on the
+daemon's machine, not in an agent session or a terminal the daemon opened, or
+confirm from a device that is already paired. Nothing is persisted, listed, or served until you confirm; an
 unconfirmed pending pairing is dropped when the offer TTL passes or the
 daemon restarts.
 

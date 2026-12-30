@@ -431,7 +431,7 @@ describe("a setting that leaves answering open", () => {
     await gw.stop()
     const warn = vi.spyOn(console, "warn")
     await boot(config)
-    expect(warn.mock.calls.filter(c => String(c[0]).includes("can answer in your place"))).toHaveLength(lines)
+    expect(warn.mock.calls.filter(c => String(c[0]).includes("open to calls without operator proof"))).toHaveLength(lines)
     warn.mockRestore()
   })
 })

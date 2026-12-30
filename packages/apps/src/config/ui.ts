@@ -280,7 +280,7 @@ function loadTool(tool, args) {
       return { ok: false, message: d, unknown: /unknown daemon tool/.test(d) };
     }
     if (d && typeof d === "object" && typeof d.error === "string") {
-      return { ok: false, message: d.error, unknown: /unknown daemon tool/.test(d.error) };
+      return { ok: false, message: typeof d.message === "string" && d.message ? d.message : d.error, unknown: /unknown daemon tool/.test(d.error) };
     }
     return { ok: true, data: d };
   }).catch(function (e) {

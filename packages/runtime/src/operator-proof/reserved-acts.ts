@@ -125,7 +125,7 @@ export const ACT_OF_TOOL: Readonly<Record<string, ReservedAct>> = {
   tunnel_add_hostname: "host_exec_and_auth",
   tunnel_remove_hostname: "host_exec_and_auth",
   remote_disable: "host_exec_and_auth",
-  pair_confirm: "host_exec_and_auth",
+  pair_confirm: "device_pairing",
   pair_offer: "host_exec_and_auth",
   pair_revoke: "host_exec_and_auth",
   pair_decline: "host_exec_and_auth",
@@ -241,8 +241,8 @@ export function refusedToolResult(refusal: OperatorProofRequired): { isError: tr
   return { isError: true, content: [{ type: "text", text: JSON.stringify(refusal) }] }
 }
 
-/** The approval cards and a policy's commit: a session's own token is not the owner's answer, so only the operator or a paired device passes. */
-const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set(["approval_card_decide", "approval_card_list", "policy_ack"])
+/** These tools require operator or paired-device proof when their act is refused, even for a proven session. */
+const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set(["approval_card_decide", "approval_card_list", "policy_ack", "pair_confirm"])
 
 /**
  * Count reserved-act calls on a server's tool registrations, and refuse the

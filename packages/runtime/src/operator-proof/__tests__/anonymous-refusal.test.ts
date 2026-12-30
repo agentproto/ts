@@ -17,7 +17,7 @@ import { httpReservedActOf } from "../http-routes.js"
 import { reservedActsReportFresh, resetReservedActCounts } from "../reserved-acts.js"
 import { refusalCounts } from "../decision.js"
 
-const DEFAULT = ["approval_card_decision", "permission_answer"]
+const DEFAULT = ["approval_card_decision", "permission_answer", "device_pairing"]
 let home: string
 let prev: string | undefined
 beforeEach(() => {
@@ -39,7 +39,7 @@ const writeSetting = (value: unknown): void =>
   writeFileSync(join(home, "config.json"), JSON.stringify({ defaults: { identity: value === undefined ? {} : { anonymousOperator: value } } }))
 
 describe("the setting", () => {
-  it("closes the two answering acts by default: no key and an absent config", async () => {
+  it("closes the default acts when the config or key is absent", async () => {
     expect([...(await refusedActs())]).toEqual(DEFAULT)
     expect(await anonymousOperatorSetting()).toEqual({ refuse: DEFAULT })
     expect([...parseAnonymousOperator(undefined).refused]).toEqual(DEFAULT)
@@ -63,7 +63,7 @@ describe("the setting", () => {
 
   it("applies the acts it understands, and reports the ones it does not", () => {
     const p = parseAnonymousOperator({ refuse: ["permission_answer", "bogus", "unclassified", 3] })
-    expect([...p.refused]).toEqual(["permission_answer", "unclassified"])
+    expect([...p.refused]).toEqual(["permission_answer", "unclassified", "device_pairing"])
     expect(p.problems).toEqual(["2 unknown act(s) ignored"])
   })
 
@@ -94,10 +94,10 @@ describe("the setting", () => {
     let t = 0
     resetAnonymousOperatorPolicy({ now: () => (t += 2000) })
     writeSetting({ refuse: ["host_exec_and_auth"] })
-    expect([...(await refusedActs())]).toEqual(["host_exec_and_auth"])
+    expect([...(await refusedActs())]).toEqual(["host_exec_and_auth", "device_pairing"])
     for (const broken of ["{ not json", "[]", "null", '{"defaults": "x"}', '{"defaults":{"identity":3}}']) {
       writeFileSync(join(home, "config.json"), broken)
-      expect([...(await refusedActs())]).toEqual(["host_exec_and_auth"])
+      expect([...(await refusedActs())]).toEqual(["host_exec_and_auth", "device_pairing"])
       expect(anonymousOperatorProblem()).toBeTruthy()
     }
     rmSync(join(home, "config.json"))
