@@ -300,6 +300,11 @@ export interface SentinelRuntimeOptions {
    *  is enqueued. Returns the `cursor` to put in the envelope (the safe
    *  watermark) and the event's journal position, or undefined for none. */
   webhookStamp?: (sentinelId: string, event: SentinelEvent) => { cursor: string | null; seq?: number } | undefined
+  /** Host observer: every event offered to a live sentinel that it has not
+   *  seen yet, before clause filtering and delivery. A retried delivery offers
+   *  the same event again and several sentinels can watch one subject, so the
+   *  host deduplicates. It must return at once; a throw is logged and ignored. */
+  onEvent?: (event: SentinelEvent) => void
   /** Poison-item quarantine JSONL (tests). Default
    *  `~/.agentproto/sentinel-quarantine.jsonl`; in-memory when the outbox is
    *  non-persistent (`deliverEvent` without `outboxPath`, or
@@ -1503,6 +1508,12 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
         // Still waiting on its flush: not delivered yet, so the poll must not ack it.
         heldForBatch = true
         continue
+      }
+
+      try {
+        opts.onEvent?.(incoming)
+      } catch (err) {
+        log(`[sentinel-runtime] event observer failed: ${describeError(err)}`)
       }
 
       // Superseded-head marking (webhook, agentpush and poll alike): a CI

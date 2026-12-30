@@ -177,6 +177,34 @@ describe("SentinelRuntime", () => {
     expect(updated?.handle.cursor).toBe("1")
   })
 
+  it("offers each new event once to the host observer, even one no clause matches, and survives its throw", async () => {
+    const store = createSentinelStore({ persist: false })
+    const provider = createFakeSentinelProvider()
+    newSentinel(store, { match: singleMatch("fake:widget-1", ["fake.widget.created"]) })
+    provider.emit(makeFakeEvent({ id: "evt_filtered", type: "fake.widget.closed", subject: "fake:widget-1" }))
+    provider.emit(makeFakeEvent({ id: "evt_matched", type: "fake.widget.created", subject: "fake:widget-1" }))
+    const registry = stubRegistry(async () => okResult())
+    const offered: string[] = []
+    const runtime = createSentinelRuntime({
+      store,
+      registry,
+      resolveProvider: resolverFor(provider),
+      isSessionAlive: () => true,
+      restartSession: async id => id,
+      log: () => {},
+      onEvent: event => {
+        offered.push(event.id)
+        throw new Error("observer broke")
+      },
+    })
+
+    await runtime.pollOnce()
+    await runtime.pollOnce()
+
+    expect(offered).toEqual(["evt_filtered", "evt_matched"])
+    expect(registry.calls).toHaveLength(1)
+  })
+
   it("writes exactly one observation ledger line and delivers the same sendMessage call", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sentinel-triage-runtime-"))
     const ledgerPath = join(dir, "delivery-ledger.jsonl")

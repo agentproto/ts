@@ -798,6 +798,14 @@ export interface PlanGcInput {
    */
   worktreesRoot?: string
   /**
+   * Restrict the whole sweep to the linked worktrees checked out on one of
+   * these branches. Every other worktree is left out of the plan: not read,
+   * not classified, not touched. Orphan scanning is skipped too (an orphan
+   * has no branch, and the scan prunes repo-wide). `[]` matches nothing;
+   * omitted ⇒ every worktree, as before.
+   */
+  onlyBranches?: readonly string[]
+  /**
    * Absolute paths (typically live session cwds) that must never be
    * classified `reclaim`/`salvage`, exact-or-subdirectory (`isProtectedPath`)
    * — see the "live-session-cwd protection" section above. Applies to both
@@ -863,6 +871,11 @@ export interface PlanGcInput {
 
 /** Default {@link PlanGcInput.worktreeTimeoutMs}: generous for a large tree plus a few forge round-trips. */
 export const DEFAULT_GC_WORKTREE_TIMEOUT_MS = 180_000
+
+/** `onlyBranches` (see `PlanGcInput`): undefined matches everything, a detached HEAD never matches a list. */
+function onBranches(branch: string | null, onlyBranches: readonly string[] | undefined): boolean {
+  return onlyBranches === undefined || (branch !== null && onlyBranches.includes(branch))
+}
 
 /** Every linked worktree of `repoRoot` except the main checkout itself — see the module docblock. */
 async function linkedWorktreesOf(repoRoot: string): Promise<GitWorktreeRef[]> {
@@ -1251,7 +1264,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
   const includeDetached = Boolean(input.includeDetached)
   // One frozen instant for the whole plan's recent-write checks.
   const nowMs = input.nowMs ?? Date.now()
-  const worktrees = await linkedWorktreesOf(input.repoRoot)
+  const worktrees = (await linkedWorktreesOf(input.repoRoot)).filter((w) => onBranches(w.branch, input.onlyBranches))
   const noise = resolveGcNoise(input.noisePaths)
   const ignoredArtifacts = resolveGcIgnoredArtifacts(input.ignoredArtifacts)
   // One registry read for the whole sweep: liveness and provenance each used
@@ -1314,7 +1327,7 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
       return entry
     },
   )
-  if (input.worktreesRoot) {
+  if (input.worktreesRoot && input.onlyBranches === undefined) {
     const orphanPaths = await scanOrphanWorktreePaths(input.repoRoot, input.worktreesRoot)
     for (const path of orphanPaths) entries.push(makeOrphanPlanEntry(path, input.protectedPaths))
   }
@@ -1390,6 +1403,14 @@ export interface ApplyGcOptions {
    * fails leaves the worktree untouched as `skipped-stale` with the reason.
    */
   reviewed?: { paths: readonly string[]; verdicts: BranchVerdictStore }
+  /** See `PlanGcInput.onlyBranches` — plan entries on any other branch are dropped, so an earlier full plan cannot widen the run. */
+  onlyBranches?: readonly string[]
+  /**
+   * The caller's last veto on a `reclaim` removal, asked after every check of
+   * this module has passed and right before the worktree is removed: a reason
+   * keeps it (`skipped-stale`), `null` lets it go. A throw keeps it too.
+   */
+  refuseRemoval?: (worktreePath: string) => Promise<string | null>
 }
 
 /**
@@ -1507,6 +1528,15 @@ async function reclaimOne(
   }
   const local = await keepLocalFiles(options, worktree)
   if ("failed" in local) return local.failed
+  if (options.refuseRemoval) {
+    let refused: string | null
+    try {
+      refused = await options.refuseRemoval(worktree.path)
+    } catch (err) {
+      refused = `removal check failed: ${err instanceof Error ? err.message : String(err)}`
+    }
+    if (refused !== null) return { path: worktree.path, branch: worktree.branch, result: "skipped-stale", reason: refused }
+  }
   try {
     if (tree?.state === "clean" && tree.noise?.length) await discardNoise(options.repoRoot, worktree.path, tree.noise)
     // Same posture as the noise discard: only the exact paths the fresh
@@ -1904,6 +1934,7 @@ export async function applyGc(plan: readonly GcPlanEntry[], options: ApplyGcOpti
   if (options.worktreesRoot) sweepWorktreeTrash(options.worktreesRoot)
   const outcomes: GcApplyOutcome[] = []
   for (const entry of plan) {
+    if (!onBranches(entry.branch, options.onlyBranches)) continue
     outcomes.push(await applyOne(entry, options))
   }
   return outcomes

@@ -253,6 +253,22 @@ export interface WorktreeGcRunInput {
    */
   reviewedPaths?: string[]
   /**
+   * Restrict the run to the worktrees checked out on one of these branches;
+   * every other worktree of the repo is left out of the plan and untouched.
+   * `[]` matches nothing. Omitted → every worktree. Not read with `leftovers`.
+   */
+  onlyBranches?: string[]
+  /**
+   * Least idle window this run may use, in hours: it raises a shorter layered
+   * or default window and never shortens a longer one. In-process callers only.
+   */
+  minIdleHoursFloor?: number
+  /**
+   * Last veto on a removal, asked right before a `reclaim` worktree is removed:
+   * a reason keeps it. In-process callers only.
+   */
+  refuseRemoval?: (worktreePath: string) => Promise<string | null>
+  /**
    * Exclusive: settle these idle leftovers and do nothing
    * else. `park` commits an idle worktree's uncommitted changes locally;
    * `publish` pushes a `salvage`-verdict tip, opens a draft PR and removes
@@ -277,6 +293,30 @@ export interface WorktreeGcRunInput {
  * lister.
  */
 export type WorktreeGcRunner = (input: WorktreeGcRunInput) => Promise<WorktreeGcResult>
+
+/**
+ * The list fields of a `POST /worktrees/gc` body. A non-array is dropped for the
+ * three widening-safe lists, as before. A malformed `onlyBranches` throws:
+ * dropping it would widen the run from a few branches to every worktree.
+ */
+export function parseGcBodyLists(
+  body: object,
+): Pick<WorktreeGcRunInput, "noisePaths" | "ignoredArtifacts" | "reviewedPaths" | "onlyBranches"> {
+  const raw = body as Record<string, unknown>
+  const out: ReturnType<typeof parseGcBodyLists> = {}
+  for (const key of ["noisePaths", "ignoredArtifacts", "reviewedPaths"] as const) {
+    const value = raw[key]
+    if (Array.isArray(value)) out[key] = value.filter((p): p is string => typeof p === "string")
+  }
+  const branches = raw["onlyBranches"]
+  if (branches !== undefined && branches !== null) {
+    if (!Array.isArray(branches) || !branches.every((b): b is string => typeof b === "string" && b.length > 0)) {
+      throw new Error("onlyBranches must be an array of branch names.")
+    }
+    out.onlyBranches = branches
+  }
+  return out
+}
 
 /**
  * Validate an `expectedPlan` arriving over a transport (MCP tool / HTTP body)

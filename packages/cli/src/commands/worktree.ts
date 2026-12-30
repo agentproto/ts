@@ -845,6 +845,9 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     activeMinutes: activeMinutesInput,
     expectedPlan,
     reviewedPaths,
+    onlyBranches,
+    minIdleHoursFloor,
+    refuseRemoval,
     leftovers,
     maxNewPrs,
     onProgress,
@@ -866,8 +869,15 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
     const ignoredArtifacts = ignoredArtifactsInput ?? layered.ignoredArtifacts
     const activeMinutes = activeMinutesInput ?? layered.activeMinutes
     // An explicit per-call window (even 0) overrides the layered idle window.
-    const minIdleHours = activeMinutesInput !== undefined ? undefined : layered.minIdleHours
-    const mergedIdleHours = minIdleHours !== undefined ? layered.mergedIdleHours : undefined
+    const layeredIdleHours = activeMinutesInput !== undefined ? undefined : layered.minIdleHours
+    // A floor only ever raises the window: the layered `activeMinutes` counts
+    // too, since an idle window replaces it.
+    const minIdleHours =
+      minIdleHoursFloor === undefined
+        ? layeredIdleHours
+        : Math.max(minIdleHoursFloor, layeredIdleHours ?? 0, (activeMinutes ?? 0) / 60)
+    const mergedIdleHours =
+      minIdleHoursFloor === undefined && minIdleHours !== undefined ? layered.mergedIdleHours : undefined
 
     // An empty list means "nothing to settle", never "run a gc instead".
     if (leftovers) {
@@ -891,6 +901,9 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
       return apply ? { mode: "apply", outcomes: [], leftovers: settled } : { mode: "plan", plan: [], leftovers: settled }
     }
 
+    // A targeted run also keeps a worktree an installed app runs from.
+    const keptPaths = onlyBranches ? [...(protectedPaths ?? []), ...(await installedAppDirs())] : protectedPaths
+
     // Applying a plan an earlier dry run produced: no re-plan, `applyGc` re-checks every
     // entry against it and skips whatever changed since (`skipped-stale`).
     const plan =
@@ -904,8 +917,9 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
             defaultBranchRef,
             includeDetached,
             worktreesRoot: join(worktreesRoot, repoName),
-            protectedPaths,
+            protectedPaths: keptPaths,
             liveSessionCwds: protectedPaths,
+            ...(onlyBranches ? { onlyBranches } : {}),
             ...(noisePaths ? { noisePaths } : {}),
             ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
             ...(activeMinutes !== undefined ? { activeMinutes } : {}),
@@ -926,8 +940,10 @@ export function makeWorktreeGcRunner(): WorktreeGcRunner {
       defaultBranchRef,
       includeDetached,
       salvageDirty,
-      protectedPaths,
+      protectedPaths: keptPaths,
       liveSessionCwds: protectedPaths,
+      ...(onlyBranches ? { onlyBranches } : {}),
+      ...(refuseRemoval ? { refuseRemoval } : {}),
       ...(noisePaths ? { noisePaths } : {}),
       ...(ignoredArtifacts ? { ignoredArtifacts } : {}),
       ...(activeMinutes !== undefined ? { activeMinutes } : {}),
