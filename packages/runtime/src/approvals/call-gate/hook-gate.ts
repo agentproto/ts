@@ -1,10 +1,9 @@
 /**
- * The `gate` action of hooks.json settles a held prompt from the exit code of a command. hooks.json lives in the
- * workspace, so an agent can write it: it may harden a rule (a failing command refuses, even where a rule allows), it
- * never lifts one. The command and the rules run side by side, so the prompt's check waits for the command before it
- * grants anything (`awaitHookGate`), and a passing command approves only a prompt no written rule has a say over: while
- * the rules are being read, when they could not be read, or when a rule reserved the request for its responders, the
- * prompt stays held and says why.
+ * The `gate` action of hooks.json runs a command on a held prompt. hooks.json only hardens: a failing command refuses,
+ * even where a rule allows, and a passing one approves nothing by itself. The command and the rules run side by side, so
+ * the prompt's check waits for the command before it grants anything (`awaitHookGate`). After a passing command, only an
+ * `allow` of `approvals.rules` (or a granted exception) approves, in `gateHarnessPrompt`; any other prompt stays held
+ * for a person and says why.
  */
 
 import { ruledPermissionOf } from "./ruled-permissions.js"
@@ -12,7 +11,7 @@ import { ruledPermissionOf } from "./ruled-permissions.js"
 export interface HookGateIo {
   /** The prompt is still registered (nobody answered it). */
   parked: () => boolean
-  answer: (decision: "approve" | "deny") => Promise<unknown>
+  answer: (decision: "deny") => Promise<unknown>
   say: (line: string) => void
 }
 
@@ -54,9 +53,7 @@ export async function settleHookGate(harnessGate: Promise<unknown>, toolCallId: 
     await io.answer("deny")
     return
   }
-  if (ruledPermissionOf(toolCallId) !== undefined) {
-    io.say("[gate] the command passed, but a rule of approvals.rules has a say over this request (or could not be read): it stays held for the people the rule names")
-    return
-  }
-  await io.answer("approve")
+  io.say(ruledPermissionOf(toolCallId) !== undefined
+    ? "[gate] the command passed, but a rule of approvals.rules has a say over this request (or could not be read): it stays held for the people the rule names"
+    : "[gate] the command passed: the request stays held for an answer (an `allow` in approvals.rules approves it without one)")
 }

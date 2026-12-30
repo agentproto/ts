@@ -1,6 +1,6 @@
 /**
- * hooks.json lives in the workspace, so an agent can write a `gate` whose command is `true`. A `gate` may refuse, never
- * lift a rule: a passing gate approves only a prompt no written rule has a say over. Real registry, real shell command.
+ * A `gate` of hooks.json may refuse, never approve: after a passing command only a rule of `approvals.rules` that allows
+ * (or a granted exception) approves, any other prompt stays held. Real registry, real shell command.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -187,11 +187,12 @@ describe("a hooks.json gate never lifts a rule, and a failing one refuses even w
     s.registry.shutdown()
   })
 
-  it("no written rule: a passing gate approves, as before", async () => {
+  it("no written rule: a passing gate approves nothing, the prompt stays held", async () => {
     rules = undefined
     writeGate(0)
     const { registry, responded } = await run("tc-none")
-    expect(responded).toEqual([{ requestId: "tc-none", resolution: { optionId: "opt-once" } }])
+    expect(responded).toEqual([])
+    expect(registry.listPendingPermissions()).toHaveLength(1)
     registry.shutdown()
   })
 
@@ -320,7 +321,7 @@ const grantAll = (scope = "harness:*/*") => ({ approvals: { grants: [{ principal
 describe("every reading of the rules, with the command of a gate that passes or fails: nobody but the owner answers before the command is over", () => {
   type Row = { name: string; setup: () => void; refusedAtOnce?: boolean; passes: "approved" | "held"; delegateAfterPass?: "approves" | "refused"; exception?: boolean }
   const rows: Row[] = [
-    { name: "no rule", setup: () => { rules = undefined }, passes: "approved" },
+    { name: "no rule", setup: () => { rules = undefined }, passes: "held", delegateAfterPass: "approves" },
     { name: "allow", setup: () => { rules = sealed({ defaults: { "*": "allow" } }) }, passes: "approved" },
     { name: "ask the owner", setup: () => { rules = sealed({ defaults: { "*": "ask", approver: ["owner"] } }) }, passes: "held", delegateAfterPass: "refused" },
     { name: "ask a delegate", setup: () => { rules = sealed({ defaults: { "*": "ask", approver: ["delegate"] } }) }, passes: "held", delegateAfterPass: "approves" },

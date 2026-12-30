@@ -21,9 +21,9 @@
  * ## THE `"gate"` ACTION
  *
  * `action:"gate"` runs a shell command (`HookRule.gate`, required for this
- * action) when the rule matches, and resolves the held permission request
- * from its exit code — 0 → approve, non-zero (or an allowlist miss / exec
- * exception) → deny. This is the first real ENFORCING action the engine
+ * action) when the rule matches. A non-zero exit (or an allowlist miss / exec
+ * exception) denies the held permission request; exit 0 leaves it held for an
+ * answer, unless a rule of `approvals.rules` allows it. This is the first real ENFORCING action the engine
  * ships (`"hold"` degrades to the human-hold path — see `sessions.ts`; `"deny"`
  * REFUSES the call (a harness prompt only when the session holds its requests), with or without an `approvals.rules` block: no card is opened, the
  * agent gets a stable refusal naming the rule and a ready request for an exception,
@@ -42,6 +42,9 @@
  *   "gate": { "command": "pnpm", "args": ["test"] }
  * }
  * ```
+ *
+ * A push whose tests pass then waits for an answer; an `allow` of `approvals.rules`
+ * limited to that command approves it without one.
  *
  * ## THE `"approve"` ACTION
  *
@@ -449,7 +452,7 @@ export function decideRule(
  * `decideRule()` for a prompt that also carries names the request DECLARES (OpenCode's `toolCall.name`, and the name it is judged under: an `execute` fetch is judged as `webfetch`), which are not proved. The rules are read as
  * today, on `input.tool` (the proved name, else the title): every decision stays exactly what it was. The declared name is read in addition, and only
  * to hold or refuse: a rule that says `hold` or `deny` for it wins when it is stricter than what the first reading said (`deny` over `hold` over
- * anything else). A rule that approves (`allow`, `approve`, `gate`) is never read on the declared name, so a name that is not proved gets no approval.
+ * anything else). A rule that is not a refusal (`allow`, `approve`, `gate`) is never read on the declared name, so a name that is not proved gets no approval.
  */
 export function decideRuleNamed(
   rules: readonly HookRule[],

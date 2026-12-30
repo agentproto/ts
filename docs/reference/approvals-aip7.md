@@ -873,8 +873,7 @@ a card).
   never announced.
   No request is opened for a question, for a `gate` or `hold` of hooks.json alone, for a `deny`, an `allow` or a `notify`, or when no rules block
   exists: those behave as before. `permission:<id>` keeps answering the prompt.
-- **A `gate` of hooks.json never lifts a rule.** hooks.json is in the workspace, so an agent can write it: it may
-  harden a rule, never loosen one. One rule covers every case: while a `gate` command runs, the prompt is marked
+- **A `gate` of hooks.json only hardens.** A failing command refuses; a passing one approves nothing by itself. One rule covers every case: while a `gate` command runs, the prompt is marked
   `checking` from the start to the end of the command, whatever the rules say, so a delegate answering through
   `permissions_respond` is told to `retry` (this includes a prompt no rule names: a delegate now waits for the command
   there too, a deliberate hardening). The first reading of the rules only serves to refuse at once (`deny`); any other
@@ -882,8 +881,8 @@ a card).
   where a rule or an exception allows it. A command that passes is followed by a second reading, the only one that
   counts: `refuse` refuses; `ask` reserves the prompt for the responders it names (or for the owner alone when it names
   nobody) and keeps it held, the session saying why; `pass` approves; an exception is consumed and approved only when it is
-  the one the first reading found, otherwise the prompt stays held for the owner alone; with no rule left, nothing
-  changes. A reading of the rules that fails leaves the prompt held for the owner alone, and a failing command still
+  the one the first reading found, otherwise the prompt stays held for the owner alone; with no rule left, the
+  prompt stays held for an answer, as any held prompt. A reading of the rules that fails leaves the prompt held for the owner alone, and a failing command still
   refuses. The owner (a human, through `POST /permissions/:id` or a reach channel) can answer at any time, during the
   command too: that is deliberate, and the command then settles nothing.
 - **Who answers a held prompt under an `ask`.** An orchestrator answering through

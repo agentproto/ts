@@ -114,11 +114,14 @@ a path glob:
 title a permission prompt displays (`Write new.txt`, the command itself, `srv: ok`). A rule written for a displayed title no longer matches; write it for
 the tool name. When a harness gives no tool name for a prompt, the displayed title is what is compared.
 
-Shipped actions on `main` today: `log | allow | hold | deny | approve` (`"log"` never
-changes the decision — it only tags a match for `tool_calls_list`). A
-`"gate"` action — run a shell command at the seam and auto-resolve the held
-permission from its exit code, with `git push` as the canonical first rule —
-is in flight as PR 5 (#630, open at the time of writing).
+Shipped actions: `log | allow | hold | deny | gate | approve` (`"log"` never
+changes the decision — it only tags a match for `tool_calls_list`). `"gate"`
+runs a shell command at the seam, with `git push` as the canonical first rule.
+A command that fails denies the held permission. A command that passes leaves
+it held for an answer: `hooks.json` can only harden. To approve without an
+answer, write an `allow` in `approvals.rules`, limited to the same command (on
+the whole tool it would approve its other calls too); the gate's command then
+still has to pass.
 
 #### A pinned, single-use approval for an imported tool
 
