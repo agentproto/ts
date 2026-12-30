@@ -88,6 +88,49 @@ describe("startHeapMonitor", () => {
     expect(unobserved).toBe(true)
   })
 
+  it("logs at once when the floor climbs, then only when it climbs again", () => {
+    vi.useFakeTimers()
+    const lines: string[] = []
+    let fireGc: () => void = () => {}
+    let heapUsed = 500 * MB
+    const monitor = startHeapMonitor({
+      intervalMs: 1000,
+      log: l => lines.push(l),
+      memoryUsage: () => mem(heapUsed),
+      activeResources: () => [],
+      observeGc: cb => {
+        fireGc = cb
+        return () => {}
+      },
+    })
+    const gcAt = (mb: number): void => {
+      heapUsed = mb * MB
+      fireGc()
+    }
+    gcAt(500)
+    gcAt(1100) // before any line: a boot only climbs
+    expect(lines).toHaveLength(0)
+    gcAt(500)
+    vi.advanceTimersByTime(1000)
+    expect(lines).toHaveLength(1)
+    gcAt(1011)
+    expect(lines).toHaveLength(1)
+    gcAt(1012)
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toMatch(/ climb=512MB$/)
+    // A floor that swings does not repeat the line: only a further rise does.
+    for (let i = 0; i < 20; i++) {
+      gcAt(500)
+      gcAt(1500)
+    }
+    expect(lines).toHaveLength(2)
+    gcAt(1524)
+    expect(lines).toHaveLength(3)
+    monitor.stop()
+    gcAt(4000)
+    expect(lines).toHaveLength(3)
+  })
+
   // Only meaningful under --expose-gc.
   const gc = (globalThis as { gc?: () => void }).gc
   it.runIf(gc !== undefined)("observes real major GCs by default", async () => {
