@@ -112,6 +112,13 @@ describe("redactDiscoveredMcp / redactImportedMcp", () => {
     url: `https://mcp.example.test/demo?token=${SECRET}`,
   }
 
+  it("redacts path secrets in unparseable URLs", () => {
+    const out = redactUrl("https://exa mple.test/hooks/sk-FAKESECRET-PATH-ONLY-1234567890abcd/ok")
+    expect(out).not.toContain("sk-FAKESECRET-PATH-ONLY-1234567890abcd")
+    expect(out).toContain("/hooks/")
+    expect(out).toContain("/ok")
+  })
+
   it("redacts every outward field without mutating the raw entry", () => {
     const out = redactDiscoveredMcp(mcp)
     expect(JSON.stringify(out)).not.toContain(SECRET)

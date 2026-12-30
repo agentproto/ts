@@ -8,6 +8,7 @@ import { codexSource } from "./codex.js"
 import { copilotSource } from "./copilot.js"
 import { cursorSource } from "./cursor.js"
 import { geminiCliSource } from "./gemini-cli.js"
+import { gooseSource } from "./goose.js"
 import { openCodeSource } from "./opencode.js"
 import { vscodeSource } from "./vscode.js"
 import { windsurfSource } from "./windsurf.js"
@@ -21,6 +22,7 @@ export const MCP_SOURCES: readonly McpSourceDefinition[] = [
   copilotSource,
   cursorSource,
   geminiCliSource,
+  gooseSource,
   openCodeSource,
   vscodeSource,
   windsurfSource,

@@ -26,6 +26,7 @@ export const claudeCodeSource: McpSourceDefinition = {
       source: source.id,
       scope: location.scope ?? "global",
       map: root.mcpServers,
+      strict: source.countsAsLaunchApproval === true,
     })
     if (isRecord(root.projects)) {
       for (const [projectPath, project] of Object.entries(root.projects)) {
@@ -35,6 +36,7 @@ export const claudeCodeSource: McpSourceDefinition = {
             source: source.id,
             scope: `project:${projectPath}`,
             map: project.mcpServers,
+            strict: source.countsAsLaunchApproval === true,
           }),
         )
       }

@@ -5,10 +5,11 @@
  * one only when it has it on record (`mcp-launch-approvals.json`). A record is
  * written in three ways:
  *
- *   - once, the first time: the stdio imports in place and the servers of the
- *     owner's harness configs under `$HOME` (never a workspace or project
- *     file, and no editor's own configuration, which the daemon does not read
- *     at boot). Only stored copies, and no environment that changes what runs.
+ *   - once, the first time: the stdio imports in place and the servers from the
+ *     owner's Claude Code (`claude-code`) and Codex (`codex`) harness configs
+ *     under `$HOME` (the only sources counted for launch approval; never a
+ *     workspace or project file, and no other discovered source is read at boot).
+ *     Only stored copies, and no environment that changes what runs.
  *     Their names are logged;
  *   - by an import made with the operator's proof, outside a workflow step and
  *     not from an app's page;

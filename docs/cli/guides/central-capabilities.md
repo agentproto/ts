@@ -27,8 +27,9 @@ bundles) and the artifacts route send `$AUTH`.
 
 ## 1. Import an MCP server once
 
-The daemon discovers MCP servers that are already configured for your other
-tools (Claude Code, Cursor, Codex, goose, and a workspace `.mcp.json`):
+The daemon discovers MCP servers that are already configured for supported
+local tools and editors (for example Claude Code, Codex, Cursor, Gemini CLI,
+OpenCode, VS Code, Zed, Copilot, and Goose presence, plus workspace `.mcp.json` files):
 
 ```bash
 curl -s $DAEMON/mcps/discovered

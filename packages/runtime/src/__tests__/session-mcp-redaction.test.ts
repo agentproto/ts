@@ -66,17 +66,22 @@ async function connect(register: (server: McpServer) => void) {
 }
 
 let prevHome: string | undefined
+let prevAgentprotoHome: string | undefined
 let home: string
 
 beforeEach(async () => {
   prevHome = process.env.HOME
+  prevAgentprotoHome = process.env.AGENTPROTO_HOME
   home = await mkdtemp(join(tmpdir(), "agp-mcp-redaction-"))
   process.env.HOME = home
+  process.env.AGENTPROTO_HOME = join(home, ".agentproto")
 })
 
 afterEach(async () => {
   if (prevHome === undefined) delete process.env.HOME
   else process.env.HOME = prevHome
+  if (prevAgentprotoHome === undefined) delete process.env.AGENTPROTO_HOME
+  else process.env.AGENTPROTO_HOME = prevAgentprotoHome
   await rm(home, { recursive: true, force: true })
 })
 

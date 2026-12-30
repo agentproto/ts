@@ -60,6 +60,11 @@ const EXPECTED: Record<string, Partial<Record<McpPlatform, string[]>>> = {
     macos: ["fixture-gemini", "fixture-gemini-http"],
     windows: ["fixture-gemini", "fixture-gemini-http"],
   },
+  goose: {
+    linux: ["(goose config detected)"],
+    macos: ["(goose config detected)"],
+    windows: ["(goose config detected)"],
+  },
   opencode: {
     linux: ["fixture-opencode", "fixture-opencode-http", "fixture-opencode-jsonc"],
     macos: ["fixture-opencode-direct", "fixture-opencode-http", "fixture-opencode-jsonc"],
@@ -81,6 +86,534 @@ const EXPECTED: Record<string, Partial<Record<McpPlatform, string[]>>> = {
     windows: ["fixture-zed", "fixture-zed-http"],
   },
 }
+
+const DETAILS: Record<string, Partial<Record<McpPlatform, Array<Record<string, unknown>>>>> = {
+      antigravity: {
+        linux: [
+          {
+            name: "fixture-antigravity",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-antigravity-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-antigravity-http",
+            type: "http",
+            url: "https://fixture.invalid/antigravity?token=fixture-fake-url-antigravity-linux",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-antigravity",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-antigravity-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-antigravity-http",
+            type: "http",
+            url: "https://fixture.invalid/antigravity?token=fixture-fake-url-antigravity-macos",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-antigravity",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-antigravity-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-antigravity-http",
+            type: "http",
+            url: "https://fixture.invalid/antigravity?token=fixture-fake-url-antigravity-windows",
+            headerKeys: ["Authorization"],
+          },
+        ],
+      },
+      "claude-code": {
+        linux: [
+          {
+            name: "fixture-claude-code",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-claude-code-mcp", "--api-key", "fixture-fake-arg-claude-code-linux"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-claude-code-project",
+            type: "http",
+            url: "https://fixture.invalid/claude-code?token=fixture-fake-url-claude-code-linux",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-claude-code",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-claude-code-mcp", "--api-key", "fixture-fake-arg-claude-code-macos"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-claude-code-project",
+            type: "http",
+            url: "https://fixture.invalid/claude-code?token=fixture-fake-url-claude-code-macos",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-claude-code",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-claude-code-mcp", "--api-key", "fixture-fake-arg-claude-code-windows"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-claude-code-project",
+            type: "http",
+            url: "https://fixture.invalid/claude-code?token=fixture-fake-url-claude-code-windows",
+            headerKeys: ["Authorization"],
+          },
+        ],
+      },
+      "claude-desktop": {
+        linux: [
+          {
+            name: "fixture-claude-desktop",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-claude-desktop-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-claude-desktop",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-claude-desktop-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-claude-desktop",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-claude-desktop-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+      },
+      codex: {
+        linux: [
+          {
+            name: "fixture-codex",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-codex-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-codex-http",
+            type: "http",
+            url: "https://fixture.invalid/codex?token=fixture-fake-url-codex-linux",
+            headerKeys: ["X-Fixture"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-codex",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-codex-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-codex-http",
+            type: "http",
+            url: "https://fixture.invalid/codex?token=fixture-fake-url-codex-macos",
+            headerKeys: ["X-Fixture"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-codex",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-codex-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-codex-http",
+            type: "http",
+            url: "https://fixture.invalid/codex?token=fixture-fake-url-codex-windows",
+            headerKeys: ["X-Fixture"],
+          },
+        ],
+      },
+      copilot: {
+        linux: [
+          {
+            name: "fixture-copilot",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-copilot-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-copilot",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-copilot-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-copilot",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-copilot-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+      },
+      cursor: {
+        linux: [
+          {
+            name: "fixture-cursor",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-cursor-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-cursor-http",
+            type: "http",
+            url: "https://fixture.invalid/cursor?token=fixture-fake-url-cursor-linux",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-cursor",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-cursor-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-cursor-http",
+            type: "http",
+            url: "https://fixture.invalid/cursor?token=fixture-fake-url-cursor-macos",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-cursor",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-cursor-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-cursor-http",
+            type: "http",
+            url: "https://fixture.invalid/cursor?token=fixture-fake-url-cursor-windows",
+            headerKeys: ["Authorization"],
+          },
+        ],
+      },
+      "gemini-cli": {
+        linux: [
+          {
+            name: "fixture-gemini",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-gemini-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-gemini-http",
+            type: "http",
+            url: "https://fixture.invalid/gemini?token=fixture-fake-url-gemini-linux",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-gemini",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-gemini-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-gemini-http",
+            type: "http",
+            url: "https://fixture.invalid/gemini?token=fixture-fake-url-gemini-macos",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-gemini",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-gemini-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-gemini-http",
+            type: "http",
+            url: "https://fixture.invalid/gemini?token=fixture-fake-url-gemini-windows",
+            headerKeys: ["Authorization"],
+          },
+        ],
+      },
+      goose: {
+        linux: [
+          {
+            name: "(goose config detected)",
+            type: "unknown",
+          },
+        ],
+        macos: [
+          {
+            name: "(goose config detected)",
+            type: "unknown",
+          },
+        ],
+        windows: [
+          {
+            name: "(goose config detected)",
+            type: "unknown",
+          },
+        ],
+      },
+      opencode: {
+        linux: [
+          {
+            name: "fixture-opencode",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-opencode-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-opencode-http",
+            type: "http",
+            url: "https://fixture.invalid/opencode?token=fixture-fake-url-opencode-linux",
+            headerKeys: ["Authorization"],
+          },
+          {
+            name: "fixture-opencode-jsonc",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-opencode-jsonc-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-opencode-direct",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-opencode-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-opencode-http",
+            type: "http",
+            url: "https://fixture.invalid/opencode?token=fixture-fake-url-opencode-macos",
+            headerKeys: ["Authorization"],
+          },
+          {
+            name: "fixture-opencode-jsonc",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-opencode-jsonc-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-opencode",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-opencode-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-opencode-http",
+            type: "http",
+            url: "https://fixture.invalid/opencode?token=fixture-fake-url-opencode-windows",
+            headerKeys: ["Authorization"],
+          },
+          {
+            name: "fixture-opencode-jsonc",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-opencode-jsonc-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+      },
+      vscode: {
+        linux: [
+          {
+            name: "fixture-vscode-profile",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-vscode-profile-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-vscode-profile",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-vscode-profile-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-vscode-profile",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-vscode-profile-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+        ],
+      },
+      windsurf: {
+        linux: [
+          {
+            name: "fixture-windsurf-cortex",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-windsurf-cortex-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-windsurf-next",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-windsurf-next-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-windsurf-stable",
+            type: "http",
+            url: "https://fixture.invalid/windsurf?token=fixture-fake-url-windsurf-linux",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-windsurf-cortex",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-windsurf-cortex-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-windsurf-next",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-windsurf-next-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-windsurf-stable",
+            type: "http",
+            url: "https://fixture.invalid/windsurf?token=fixture-fake-url-windsurf-macos",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-windsurf-cortex",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-windsurf-cortex-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-windsurf-next",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-windsurf-next-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-windsurf-stable",
+            type: "http",
+            url: "https://fixture.invalid/windsurf?token=fixture-fake-url-windsurf-windows",
+            headerKeys: ["Authorization"],
+          },
+        ],
+      },
+      zed: {
+        linux: [
+          {
+            name: "fixture-zed",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-zed-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-zed-http",
+            type: "http",
+            url: "https://fixture.invalid/zed?token=fixture-fake-url-zed-linux",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        macos: [
+          {
+            name: "fixture-zed",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-zed-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-zed-http",
+            type: "http",
+            url: "https://fixture.invalid/zed?token=fixture-fake-url-zed-macos",
+            headerKeys: ["Authorization"],
+          },
+        ],
+        windows: [
+          {
+            name: "fixture-zed",
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "fixture-zed-mcp"],
+            envKeys: ["FIXTURE_TOKEN"],
+          },
+          {
+            name: "fixture-zed-http",
+            type: "http",
+            url: "https://fixture.invalid/zed?token=fixture-fake-url-zed-windows",
+            headerKeys: ["Authorization"],
+          },
+        ],
+      },
+    }
 
 describe("MCP discovery fixtures", () => {
   it("covers the full source registry", async () => {
@@ -104,6 +637,19 @@ describe("MCP discovery fixtures", () => {
           .map(entry => entry.name)
           .sort()
         expect(names).toEqual([...(EXPECTED[source]?.[platform] ?? [])].sort())
+        const details = found
+          .filter(entry => entry.source === source)
+          .map(entry => ({
+            name: entry.name,
+            type: entry.type,
+            ...(entry.command !== undefined ? { command: entry.command } : {}),
+            ...(entry.args !== undefined ? { args: entry.args } : {}),
+            ...(entry.url !== undefined ? { url: entry.url } : {}),
+            ...(entry.env !== undefined ? { envKeys: Object.keys(entry.env).sort() } : {}),
+            ...(entry.headers !== undefined ? { headerKeys: Object.keys(entry.headers).sort() } : {}),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name))
+        expect(details).toEqual(DETAILS[source]?.[platform] ?? [])
         expect(found.some(entry => entry.source === "workspace")).toBe(false)
       })
     }

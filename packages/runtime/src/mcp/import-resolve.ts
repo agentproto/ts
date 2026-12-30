@@ -154,7 +154,8 @@ function sameIdentity(a: DiscoveredMcp, b: DiscoveredMcp): boolean {
  */
 export async function liveSourcePaths(
   entry: ImportedMcpEntry,
-  home: string = homedir()
+  home: string = homedir(),
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<string[]> {
   const src = entry.snapshot.source
   if (src === "workspace") {
@@ -172,7 +173,7 @@ export async function liveSourcePaths(
       return []
     }
   }
-  return mcpSourcePaths(src, { home, platform: mcpPlatform(), env: {} })
+  return mcpSourcePaths(src, { home, platform: mcpPlatform(), env })
 }
 
 export async function resolveImportConnection(

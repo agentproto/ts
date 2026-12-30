@@ -145,6 +145,7 @@ export function entriesFromServerMap(args: {
   source: string
   scope: string
   map: unknown
+  strict?: boolean
   normalize?: (raw: unknown) => unknown
 }): DiscoveredMcp[] {
   if (!isRecord(args.map)) return []
@@ -152,7 +153,7 @@ export function entriesFromServerMap(args: {
   for (const [name, raw] of Object.entries(args.map)) {
     const normalized = args.normalize ? args.normalize(raw) : raw
     if (normalized === undefined) continue
-    const mcp = parseMcpServerEntry({ source: args.source, scope: args.scope, name, raw: normalized })
+    const mcp = parseMcpServerEntry({ source: args.source, scope: args.scope, name, raw: normalized, strict: args.strict })
     if (mcp) out.push(mcp)
   }
   return out
@@ -164,6 +165,7 @@ export async function readJsonServerMap(input: {
   path: string
   keyPath: readonly string[]
   scope?: string
+  strict?: boolean
   warn: (message: string) => void
   normalize?: (raw: unknown) => unknown
   mapFromRoot?: (root: Record<string, unknown>) => unknown
@@ -175,6 +177,7 @@ export async function readJsonServerMap(input: {
     source: input.source,
     scope: input.scope ?? "global",
     map,
+    strict: input.strict,
     ...(input.normalize ? { normalize: input.normalize } : {}),
   })
 }

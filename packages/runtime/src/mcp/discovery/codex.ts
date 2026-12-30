@@ -31,6 +31,7 @@ export const codexSource: McpSourceDefinition = {
       source: source.id,
       scope: location.scope ?? "global",
       map,
+      strict: source.countsAsLaunchApproval === true,
     })
   },
 }

@@ -37,11 +37,62 @@ function looksRandom(value: string): boolean {
   return false
 }
 
+function redactPathSegments(pathname: string): { path: string; changed: boolean } {
+  const segments = pathname.split("/")
+  let previousKey: string | undefined
+  let changed = false
+  const redacted = segments.map(segment => {
+    if (segment === "") {
+      previousKey = undefined
+      return segment
+    }
+    const eq = segment.indexOf("=")
+    if (eq > 0) {
+      const key = segment.slice(0, eq)
+      const value = segment.slice(eq + 1)
+      previousKey = undefined
+      if (isSensitiveUrlKey(key) || looksLikeSecretValue(value) || looksRandom(value)) {
+        changed = true
+        return `${key}=${REDACTED}`
+      }
+      return segment
+    }
+    if (previousKey !== undefined && isSensitiveUrlKey(previousKey)) {
+      previousKey = undefined
+      changed = true
+      return REDACTED
+    }
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(segment)
+      } catch {
+        return segment
+      }
+    })()
+    previousKey = decoded
+    if (looksLikeSecretValue(decoded) || looksRandom(decoded)) {
+      changed = true
+      return REDACTED
+    }
+    return segment
+  })
+  return { path: redacted.join("/"), changed }
+}
+
 function redactUrlFallback(raw: string): string {
   const withoutUserinfo = raw.replace(/(\/\/)[^/?#]*@/, `$1${REDACTED}@`)
   const cut = withoutUserinfo.search(/[?#]/)
-  const stripped = cut >= 0 ? `${withoutUserinfo.slice(0, cut)}${REDACTED}` : withoutUserinfo
-  return maskSecrets(stripped)
+  const base = cut >= 0 ? withoutUserinfo.slice(0, cut) : withoutUserinfo
+  const suffix = cut >= 0 ? REDACTED : ""
+  const scheme = base.indexOf("://")
+  const pathStart = scheme >= 0 ? base.indexOf("/", scheme + 3) : base.indexOf("/")
+  if (pathStart >= 0) {
+    const prefix = base.slice(0, pathStart)
+    const path = base.slice(pathStart)
+    const redacted = redactPathSegments(path)
+    return maskSecrets(prefix + redacted.path + suffix)
+  }
+  return maskSecrets(base + suffix)
 }
 
 export function redactUrl(url: string): string {
@@ -66,44 +117,11 @@ export function redactUrl(url: string): string {
     }
 
     if (parsed.pathname && parsed.pathname !== "/") {
-      const segments = parsed.pathname.split("/")
-      let previousKey: string | undefined
-      const redacted = segments.map(segment => {
-        if (segment === "") {
-          previousKey = undefined
-          return segment
-        }
-        const eq = segment.indexOf("=")
-        if (eq > 0) {
-          const key = segment.slice(0, eq)
-          const value = segment.slice(eq + 1)
-          previousKey = undefined
-          if (isSensitiveUrlKey(key) || looksLikeSecretValue(value) || looksRandom(value)) {
-            changed = true
-            return `${key}=${REDACTED}`
-          }
-          return segment
-        }
-        if (previousKey !== undefined && isSensitiveUrlKey(previousKey)) {
-          previousKey = undefined
-          changed = true
-          return REDACTED
-        }
-        const decoded = (() => {
-          try {
-            return decodeURIComponent(segment)
-          } catch {
-            return segment
-          }
-        })()
-        previousKey = decoded
-        if (looksLikeSecretValue(decoded) || looksRandom(decoded)) {
-          changed = true
-          return REDACTED
-        }
-        return segment
-      })
-      if (changed) parsed.pathname = redacted.join("/")
+      const redacted = redactPathSegments(parsed.pathname)
+      if (redacted.changed) {
+        parsed.pathname = redacted.path
+        changed = true
+      }
     }
 
     if (parsed.hash && parsed.hash.length > 1) {
