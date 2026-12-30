@@ -23,6 +23,7 @@ import {
   withCallHeaders,
 } from "../mcp/client-pool.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { seedImports } from "./helpers/seed-imports.js"
 import { createSubsessionMinter } from "../subsession-minter.js"
 import { PERSO_ID, NOTES_ID, SESSION, buildCallerFixture, type CallerFixture } from "./caller-scope-fixture.js"
 
@@ -54,6 +55,7 @@ function proxyWith(
     seen.push(headers)
     return upstream(headers)
   })
+  seedImports("app")
   vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({
     alias: "app",
     client: { callTool },

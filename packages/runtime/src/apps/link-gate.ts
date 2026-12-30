@@ -46,8 +46,10 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { verifyAppLinkSessionToken, extractAppLinkBearer } from "./link-token.js"
-import { isSameApp } from "@agentproto/apps"
+import { verifyAppLinkSessionToken, extractAppLinkBearer, type VerifiedAppLinkToken } from "./link-token.js"
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import { readLinkPolicySync } from "../links/read-settings.js"
+import { telegramPolicyRefusal } from "../links/settings.js"
 import { resolvePublicBase } from "../public-origins.js"
 import { verifiedByOwnerBot } from "./link-owner-answer.js"
 
@@ -77,6 +79,77 @@ export interface OwnerKeyRefCheck {
 /** One check per signing-key path (a server): a new server on the same path replaces the old one, and a token is only ever judged by the server whose key signed it. */
 const ownerKeyRefChecks = new Map<string, OwnerKeyRefCheck>()
 const checkKeyOf = (keyPath: string | undefined): string => keyPath ?? ""
+type LinkRegistry = { getApp(id: string): { ui?: { linkRoute?: unknown } } | undefined }
+// Servers sharing a key path in one process use the latest registration.
+// An in-progress download of a recorded video finishes after a policy change.
+const linkRegistries = new Map<string, { registry: LinkRegistry }[]>()
+/** A valid policy refusal retires the token for the rest of its lifetime in this daemon process. */
+const revokedLegacyTokens = new Set<string>()
+const legacyRefusals = new WeakMap<IncomingMessage, boolean>()
+
+export function registerLinkPolicyRegistry(keyPath: string | undefined, registry: LinkRegistry): () => void {
+  const key = checkKeyOf(keyPath)
+  const registrations = linkRegistries.get(key) ?? []
+  const entry = { registry }
+  registrations.push(entry)
+  linkRegistries.set(key, registrations)
+  return () => {
+    const index = registrations.indexOf(entry)
+    if (index === -1) return
+    registrations.splice(index, 1)
+    if (registrations.length === 0) linkRegistries.delete(key)
+  }
+}
+
+function legacyTokenRouteApp(req: IncomingMessage, appId: string): string {
+  const rawId = /^\/apps\/(.+)\/tool-call$/.exec(req.url?.split("?")[0] ?? "")?.[1]
+  if (rawId === undefined) return appId
+  try {
+    const routeId = decodeURIComponent(rawId)
+    if (isSameApp(routeId, appId)) return routeId
+  } catch { /* The route handler will reject the malformed path. */ }
+  return appId
+}
+
+function legacyLinkPolicyRefuses(req: IncomingMessage, keyPath: string | undefined, token: string, payload: VerifiedAppLinkToken, fresh = false): boolean {
+  if (payload.claims.ownerKeyRef !== undefined) return false
+  const signature = Buffer.from(token.slice(token.indexOf(".") + 1), "hex").toString("hex")
+  if (revokedLegacyTokens.has(signature)) return true
+  const memo = legacyRefusals.get(req)
+  if (!fresh && memo !== undefined) return memo
+  const policy = readLinkPolicySync()
+  const registry = linkRegistries.get(checkKeyOf(keyPath))?.at(-1)?.registry
+  const id = policy.state === "on" && registry ? resolveInstalledAppId(registry, legacyTokenRouteApp(req, payload.appId)) : undefined
+  const app = id === undefined ? undefined : registry?.getApp(id)
+  const refused = telegramPolicyRefusal(policy, id ?? payload.appId, app?.ui?.linkRoute, isSameApp) !== undefined
+  if (refused && policy.state === "on" && app !== undefined) {
+    revokedLegacyTokens.add(signature)
+    setTimeout(() => revokedLegacyTokens.delete(signature), Math.max(0, payload.exp * 1000 - Date.now())).unref()
+  }
+  legacyRefusals.set(req, refused)
+  return refused
+}
+
+/** Refuse an unusable link bearer before local or tunnel routing can classify it as another kind of caller. */
+export function refusesLegacyLinkSession(req: IncomingMessage, keyPath?: string): boolean {
+  const token = extractAppLinkBearer(req)
+  if (!token?.includes(".")) return false
+  let verified: ReturnType<typeof verifyAppLinkSessionToken>
+  try {
+    verified = verifyAppLinkSessionToken(token, keyPath)
+  } catch {
+    return false
+  }
+  return verified.ok && legacyLinkPolicyRefuses(req, keyPath, token, verified.payload)
+}
+
+export function guardLegacyLinkSession(req: IncomingMessage, res: ServerResponse, keyPath?: string): boolean {
+  if (!refusesLegacyLinkSession(req, keyPath)) return false
+  res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" })
+  res.end(JSON.stringify({ ok: false, error: "app_link_policy_refused" }))
+  return true
+}
+
 export function registerOwnerKeyRefCheck(keyPath: string | undefined, check: OwnerKeyRefCheck): () => void {
   const k = checkKeyOf(keyPath)
   ownerKeyRefChecks.set(k, check)
@@ -99,21 +172,34 @@ export async function settleOwnerBoundToken(req: IncomingMessage, keyPath?: stri
 /**
  * A read of one session made with a token bound to an owner key (`ownerKeyRef`): the key's access is re-read and awaited BEFORE the read is served,
  * so a withdrawal that happened while the connection was idle refuses this very read (401), whatever the age of the last check. A long read (the
- * event stream, the live view, the screencast) is then watched until it ends. True when the request was answered here; a token with no binding
- * costs nothing.
+ * event stream, the live view, the screencast) is then watched until it ends. Streams opened with a legacy token re-check only the link policy,
+ * so a stream can keep running after the original token expires. True when the request was answered here.
  */
-export async function guardBoundSessionRead(req: IncomingMessage, res: ServerResponse, path: string, keyPath?: string): Promise<boolean> {
+export async function guardBoundSessionRead(req: IncomingMessage, res: ServerResponse, path: string, keyPath?: string, intervalMs = 10_000): Promise<boolean> {
   const token = extractAppLinkBearer(req)
   if (!token) return false
   const verified = verifyAppLinkSessionToken(token, keyPath)
-  if (!verified.ok || verified.payload.claims.ownerKeyRef === undefined) return false
+  if (!verified.ok) return false
+  const stream = req.method === "GET" && /\/(events\/stream|live\.mjpeg|screencast\.mjpg)$/.test(path)
+  if (verified.payload.claims.ownerKeyRef === undefined) {
+    if (stream && appLinkSessionReadAuth(req, path, "GET", keyPath)) {
+      const watch = setInterval(() => {
+        if (!legacyLinkPolicyRefuses(req, keyPath, token, verified.payload, true)) return
+        clearInterval(watch)
+        if (!res.writableEnded && !res.destroyed) res.end()
+      }, intervalMs)
+      watch.unref()
+      res.once("close", () => clearInterval(watch))
+    }
+    return false
+  }
   await settleOwnerBoundToken(req, keyPath)
   if (!appLinkSessionStillValid(req, keyPath)) {
     res.writeHead(401, { "content-type": "application/json" })
     res.end(JSON.stringify({ ok: false, error: "owner_key_expired" }))
     return true
   }
-  if (req.method === "GET" && /\/(events\/stream|live\.mjpeg|screencast\.mjpg)$/.test(path)) watchBoundStream(req, res, keyPath)
+  if (stream) watchBoundStream(req, res, keyPath, intervalMs)
   return false
 }
 
@@ -146,12 +232,13 @@ export function watchBoundStream(req: IncomingMessage, res: ServerResponse, keyP
   res.once("close", () => clearInterval(watch))
 }
 
-function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): AppLinkSessionAuth | undefined {
+function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined, policyCheck: "request" | "fresh" | "skip" = "request"): AppLinkSessionAuth | undefined {
   const token = extractAppLinkBearer(req)
   if (!token) return undefined
   const verified = verifyAppLinkSessionToken(token, keyPath)
   if (!verified.ok) return undefined
   const { appId, claims } = verified.payload
+  if (policyCheck !== "skip" && legacyLinkPolicyRefuses(req, keyPath, token, verified.payload, policyCheck === "fresh")) return undefined
   const sessionId = claims.sessionId
   if (claims.ownerKeyRef !== undefined && !ownerKeyRefLive(claims.ownerKeyRef, keyPath)) return undefined
   const { authIp: _authIp, authUaHash: _authUaHash, ownerKeyRef: _ownerKeyRef, ownerKeyBound: _forged, ...rest } = claims
@@ -166,7 +253,7 @@ function resolveSessionAuth(req: IncomingMessage, keyPath: string | undefined): 
 
 /** True when the request still presents a valid link-session token, read again now: for a stream that was admitted earlier and must end when the token expires or the key that issued it is withdrawn. */
 export function appLinkSessionStillValid(req: IncomingMessage, keyPath?: string): boolean {
-  return resolveSessionAuth(req, keyPath) !== undefined
+  return resolveSessionAuth(req, keyPath, "fresh") !== undefined
 }
 
 /** Whether the request presents a valid link-session token at all, on any
@@ -174,7 +261,7 @@ export function appLinkSessionStillValid(req: IncomingMessage, keyPath?: string)
  *  refuses such a request outright: a link proves one human for one
  *  approval's read and decide, never the operator. */
 export function presentsAppLinkSession(req: IncomingMessage, keyPath?: string): boolean {
-  return resolveSessionAuth(req, keyPath) !== undefined
+  return resolveSessionAuth(req, keyPath, "skip") !== undefined
 }
 
 /** A valid link-session token scoped to exactly `appId`'s own tool-call

@@ -29,7 +29,7 @@ const MACHINE: ProvedIdentity = { provider: "machine", subject: "local" }
 const SIGNED: ProvedIdentity = { provider: "signed-link", subject: "guest-1" }
 const STRANGER: ProvedIdentity = { provider: "telegram", subject: "999" }
 const PHONE: ProvedIdentity = { provider: "device", subject: "phone" }
-const OPERATOR = mintLocalOperatorProof()
+const OPERATOR = mintLocalOperatorProof(MACHINE)
 
 const registry = registryRead(
   raw({
@@ -71,9 +71,10 @@ function facts(who: ProvedIdentity, channel: LinkFacts["channel"], more: Partial
     installation: { fingerprint: FP },
     app: { id: APP, remote: "open", requiresEncrypted: false, telegramDoor: "allowed" },
     found: found(),
-    local: { state: "ready", port: 18790 },
+    local: { state: "ready", port: 18790, installation: FP },
     paired: { state: "ready", pairPage: "https://{fp}.agentproto.cloud/pair" },
     door: { state: "ready", origin: "https://door.example.com", installation: FP },
+    shareProviderOrigin: "https://share.example.com",
     ...more,
   }
 }
@@ -120,7 +121,6 @@ describe("the nine cases of use", () => {
       url: PAIRED,
       protection: "paired-device",
       traffic: "end-to-end",
-      browserAction: false,
     })
     const paged: LinkRequest = { for: "ada", target: { kind: "app", appId: APP, page: "i/default" } }
     expect(link(about(paged, onPaired()), paged)).toMatchObject({ url: `${PAIRED}/i/default` })
@@ -141,12 +141,12 @@ describe("the nine cases of use", () => {
       url: DOOR,
       protection: "owner-proof",
       traffic: "tunnel-operator",
-      browserAction: true,
+      browser: { ok: true, route: "paired", url: PAIRED, protection: "paired-device", traffic: "end-to-end" },
     })
     // The action needs both a ready paired route and an address for it.
     const down = { state: "unavailable" as const, pairPage: "https://{fp}.agentproto.cloud/pair" }
     for (const pairedFact of [down, { state: "ready" as const, pairPage: "http://pair.example.com" }]) {
-      expect(link(onTelegram({ paired: pairedFact }))).toMatchObject({ ok: true, browserAction: false })
+      expect(link(onTelegram({ paired: pairedFact }))).toMatchObject({ ok: true, browser: { ok: false } })
     }
     expect(link(onTelegram({ app: appWith({ requiresEncrypted: true }) }))).toMatchObject({ route: "paired" })
     expect(link(onTelegram({ app: appWith({ requiresEncrypted: undefined }) }))).toMatchObject({ route: "paired" })
@@ -155,6 +155,7 @@ describe("the nine cases of use", () => {
       reason: "route_unavailable",
       nextStep: "retry",
       route: "telegram-owner-door",
+      browser: { ok: true, route: "paired", url: PAIRED, protection: "paired-device", traffic: "end-to-end" },
     })
   })
 
@@ -190,9 +191,10 @@ describe("the nine cases of use", () => {
     const approval: LinkRequest = { for: "ada", target: { kind: "approval", approvalId: "apr_1" } }
     const of = (f: LinkFacts) => link(about(approval, f), approval)
     expect(of(onPaired())).toMatchObject({ route: "paired", url: `${PAIRED}?approval=apr_1` })
-    expect(of(onTelegram())).toEqual({
+    expect(of(onTelegram())).toMatchObject({
       ok: false,
       reason: "target_not_carried_by_route",
+      browser: { ok: true, url: `${PAIRED}?approval=apr_1` },
       nextStep: "open_from_paired_browser",
       route: "telegram-owner-door",
     })
@@ -211,7 +213,6 @@ describe("the nine cases of use", () => {
       protection: "code",
       traffic: "tunnel-operator",
       expiresAt: "2026-06-16T12:00:00Z",
-      browserAction: false,
     })
     expect(link(onWeb({ share: undefined }))).toEqual({ ok: false, reason: "no_share", nextStep: "ask_owner_for_share" })
     expect(link(onWeb({ share: share({ expiresAt: NOW.toISOString() }) }))).toMatchObject({ reason: "share_expired" })
@@ -246,8 +247,8 @@ describe("the nine cases of use", () => {
       route: "paired",
     })
     expect(link(onPaired({ paired: { state: "not-set-up" } }))).toMatchObject({
-      reason: "route_not_set_up",
-      nextStep: "pair_browser",
+      reason: "paired_address_not_configured",
+      nextStep: "activate_machine_address",
     })
     expect(link(onTelegram({ door: { state: "not-set-up" } }))).toMatchObject({
       reason: "route_not_set_up",
@@ -265,16 +266,15 @@ describe("who may ask, and for whom", () => {
       url: `http://127.0.0.1:18790/apps/${APP}/ui`,
       protection: "operator-proof",
       traffic: "on-this-machine",
-      browserAction: false,
     })
     for (const operatorProof of [undefined, true, {}, { ...OPERATOR }]) {
       expect(link(onConsole({ operatorProof: operatorProof as never }))).toMatchObject({ reason: "operator_not_proved" })
     }
     expect(link(onPaired({ operatorProof: OPERATOR, decision: undefined }))).toMatchObject({ reason: "access_denied" })
     for (const port of [0, 80.5, 65_536, undefined]) {
-      expect(link(onConsole({ local: { state: "ready", port } }))).toMatchObject({ reason: "route_address_refused" })
+      expect(link(onConsole({ local: { state: "ready", port, installation: FP } }))).toMatchObject({ reason: "route_address_refused" })
     }
-    expect(link(onConsole({ local: { state: "ready", port: 65_535 } }))).toMatchObject({ ok: true })
+    expect(link(onConsole({ local: { state: "ready", port: 65_535, installation: FP } }))).toMatchObject({ ok: true })
   })
 
   it("lets an agent ask for the person it is answering", () => {
@@ -301,14 +301,14 @@ describe("who may ask, and for whom", () => {
   it.each(ROWS)("refuses anyone else on the %s row, existing share or not", (_name, f) => {
     expect(link(f)).toMatchObject({ ok: true })
     for (const requester of OTHERS) {
-      expect(link({ ...f, requester })).toEqual({ ok: false, reason: "requester_not_allowed", nextStep: "none" })
+      expect(link({ ...f, requester })).toEqual({ ok: false, reason: requester?.kind === "agent" ? "not_available" : "requester_not_allowed", nextStep: "none" })
     }
   })
 
-  it("falls to a share when the door row is known not to apply, never when that is unknown", () => {
+  it("keeps a non-owner share and gives the owner the independent browser route", () => {
     const inChat = share({ channel: "telegram" })
     const denied = onTelegram({ share: inChat, app: appWith({ telegramDoor: "denied" }) })
-    expect(link(denied)).toMatchObject({ route: "existing-share" })
+    expect(link(denied)).toMatchObject({ reason: "app_not_allowed_on_telegram", browser: { ok: true, url: PAIRED } })
     expect(link(onTelegram({ share: inChat }, chat({ owner: false })))).toMatchObject({ route: "existing-share" })
     const unknown = onTelegram({ share: inChat, app: appWith({ telegramDoor: undefined }) })
     expect(link(unknown)).toMatchObject({ reason: "app_not_allowed_on_telegram" })
@@ -449,7 +449,7 @@ describe("addresses", () => {
       reason: "route_address_refused",
     })
     expect(link(onWeb({ share: share({ url: origin }) }))).toMatchObject({
-      ok: origin === "https://door.example.com/path",
+      ok: false,
     })
   })
 
@@ -480,7 +480,7 @@ describe("addresses", () => {
     const of = (f: LinkFacts, id: string) => link(about(session(id), f), session(id))
     const carries = onTelegram({ door: { ...onTelegram().door, opensByPath: ["session"] } })
     expect(of(carries, "sess_1")).toMatchObject({ url: `${DOOR}/s/sess_1` })
-    expect(of(onPaired(), "sess_1")).toMatchObject({ url: `${PAIRED}?sessionId=sess_1` })
+    expect(of(onPaired(), "sess_1")).toMatchObject({ url: `${PAIRED}?session=sess_1` })
     expect(of(onTelegram(), "sess_1")).toMatchObject({ reason: "target_not_carried_by_route" })
     for (const id of ["a/b", "..", ".", "a%2Fb", "100%", "a?b", "a&b=1", ""]) {
       for (const f of [carries, onPaired()]) {
@@ -569,7 +569,7 @@ describe("invariants over the generated facts", { timeout: 120_000 }, () => {
 
   it("never changes the route when the selected one breaks", () => {
     const broken: Record<string, Variant[]> = {
-      local: [set({ local: undefined }), set({ local: { state: "unavailable", port: 1 } })],
+      local: [set({ local: undefined }), set({ local: { state: "unavailable", port: 1, installation: FP } })],
       paired: [set({ paired: undefined }), set({ paired: { state: "unavailable" } }), set({ paired: { state: "ready" } })],
       "telegram-owner-door": [
         set({ door: undefined }),
@@ -618,5 +618,42 @@ describe("invariants over the generated facts", { timeout: 120_000 }, () => {
     }
     const hostile: LinkRequest = extra
     for (const f of rows) expect(link(f, hostile)).toEqual(link(f))
+  })
+})
+
+describe("link policy guards", () => {
+  it("binds local access to the installation and the operator", () => {
+    expect(link(onConsole({ local: { state: "ready", port: 18790, installation: OTHER_FP } })))
+      .toMatchObject({ ok: false, reason: "installation_unknown" })
+    expect(link(onConsole({ operatorProof: mintLocalOperatorProof({ provider: "machine", subject: "other" }) })))
+      .toMatchObject({ ok: false, reason: "operator_not_proved" })
+    expect(link(onConsole({ requester: { kind: "agent", answering: MACHINE } })))
+      .toMatchObject({ ok: false, reason: "not_available" })
+  })
+
+  it("refuses a malformed installed app id on the local route", () => {
+    expect(link(onConsole({ app: { id: "../notes" } }))).toMatchObject({ ok: false })
+  })
+
+  it("withholds the browser destination from a Telegram recipient who is not the owner", () => {
+    const channel = chat({ owner: false, action: "open-in-browser" })
+    expect(link(onTelegram({}, channel))).toEqual({
+      ok: false, reason: "not_owner", nextStep: "open_from_paired_browser",
+    })
+  })
+
+  it("requires a decision at the time of resolution", () => {
+    expect(resolveLink(request, onPaired(), new Date(NOW.getTime() + 1)))
+      .toMatchObject({ ok: false, reason: "access_denied" })
+  })
+
+  it("keeps the configured pair page port", () => {
+    expect(link(onTelegram({ paired: { state: "ready", pairPage: "https://pair.example.com:8443/pair" } })))
+      .toMatchObject({ browser: { ok: true, url: `https://pair.example.com:8443/d/${FP}/apps/${APP}/ui` } })
+  })
+
+  it("requires the share URL to match the provider origin", () => {
+    expect(link(onWeb({ shareProviderOrigin: "https://another.example.com" })))
+      .toMatchObject({ ok: false, reason: "route_address_refused" })
   })
 })

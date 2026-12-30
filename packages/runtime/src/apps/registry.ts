@@ -175,6 +175,7 @@ export interface InstalledApp {
      *  contract — carried here verbatim from `installed.ui.toolScope` at
      *  install time. */
     readonly toolScope?: Readonly<Record<string, Readonly<Record<string, string>>>>
+    readonly linkRoute?: "telegram-allowed" | "end-to-end-only"
     readonly csp?: {
       readonly connectDomains?: readonly string[]
       readonly resourceDomains?: readonly string[]

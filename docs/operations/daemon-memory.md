@@ -242,11 +242,17 @@ indexes), `hosts` (the host registry: hosts, pollers, in-flight forwards,
 snapshots with their output count and bytes, cached session bodies and bytes,
 handshake failures) and `pairing` (the pairing registry). `hosts` and
 `pairing` only appear when the daemon runs those registries. A probe that
-throws prints `<name>=error` instead of failing the line.
+throws prints `<name>=error` instead of failing the line. `openRequests` counts
+the requests still open, by route or `mcp:<tool>`, and `openRequestsOldestSec`
+gives the age in seconds of the oldest one of each route, streams left out.
 
 A floor that climbs while every structure count stays flat points at a
 retainer nothing counts yet; take a snapshot. A count that climbs with the
 floor names the owner.
+
+When `heapUsed` passes half of the heap limit, the line is written every
+10 seconds and ends with `heapLimit=`, until it is back under 40 %. If the
+daemon then runs out of memory, the last lines show what it was doing.
 
 `AGENTPROTO_HEAP_LOG_INTERVAL_MS` sets the cadence in ms (`0` or a negative
 value turns the line off; an unparsable value keeps the default). The same

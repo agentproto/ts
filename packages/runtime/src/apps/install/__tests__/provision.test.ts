@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { Readable } from "node:stream"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
@@ -11,10 +13,13 @@ import { defineApp, packApp } from "@agentproto/app"
 import { defineAgent } from "@agentproto/agent"
 import { defineWorkflow } from "@agentproto/workflow"
 
-import { registerAppTools } from "../../tools.js"
-import { createAppRegistry, type InstalledApp } from "../../registry.js"
+import { performInstall, registerAppTools, repairWorktreeMissingApps } from "../../tools.js"
+import { handleApps } from "../../../http/routes/apps.js"
+import * as gitIdentity from "../../../git/identity.js"
+import { createAppRegistry, type AppRegistry, type InstalledApp } from "../../registry.js"
 import { compareManifests, manifestDir } from "../../data-relocate.js"
 import { createSessionsRegistry } from "../../../sessions/sessions.js"
+import { CONFIG_FILE_PATH } from "../../../config/save-config.js"
 import type { AppCatalogEntry } from "../../catalog.js"
 import {
   decideProvision,
@@ -415,11 +420,12 @@ const isError = (r: unknown): boolean => (r as { isError?: boolean }).isError ==
 
 const APP = "@acme/provision-notes"
 
-async function emit(dir: string, version: string): Promise<void> {
+async function emit(dir: string, version: string, linkRoute?: "telegram-allowed"): Promise<void> {
   await defineApp({
     id: APP,
     name: "Notes",
     version,
+    ...(linkRoute ? { ui: { html: "<p>Notes</p>", linkRoute } } : {}),
     agents: [{ agent: defineAgent({ schema: "agent/v1", id: "scribe", description: "Writes notes.", model: "claude-sonnet-5", workflows: [{ ref: "note" }] }), body: "Write." }],
     workflows: [defineWorkflow({ id: "note", name: "Note", description: "Notes.", version: "0.1.0", inputs: {}, outputs: {}, steps: [{ id: "s", kind: "tool", tool: "known_tool" }] })],
   }).emit(dir)
@@ -429,6 +435,7 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
   let root: string
   let client: Client
   let persistPath: string
+  let appRegistry: AppRegistry
   const dataDirs: string[] = []
   // What the fake remote catalog answers: the entries, and whether they come from an old copy on disk.
   const catalogState: { entries: AppCatalogEntry[]; stale: boolean } = { entries: [], stale: false }
@@ -437,11 +444,12 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "provision-int-"))
     persistPath = join(root, "state", "apps.json")
+    appRegistry = createAppRegistry({ persistPath })
     const server = new McpServer({ name: "t", version: "0.0.0" })
     registerAppTools(server, {
       registry: createSessionsRegistry({ persist: false }),
       listRegisteredToolIds: async () => ["known_tool"],
-      appRegistry: createAppRegistry({ persistPath }),
+      appRegistry,
       appsDir: join(root, "state", "apps"),
       resolveAgentAdapter: async () => null,
       loadCatalogConfig: async () => ({ catalog: { defaultSource: false, sources: [{ url: CATALOG }] } }),
@@ -467,6 +475,53 @@ describe("app_provision with a real registry", { timeout: 60_000 }, () => {
   })
 
   const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args })
+
+  it.each(["app_apply", "app_provision", "HTTP apply"])("reports a new Telegram manifest route through %s", async surface => {
+    const dir = join(root, "fresh")
+    await emit(dir, "1.0.0", "telegram-allowed")
+    await writeFile(CONFIG_FILE_PATH(), '{"apps":{"linkPolicy":{"enabled":true}}}')
+    if (surface === "HTTP apply") {
+      const request = Object.assign(Readable.from([Buffer.from(JSON.stringify({ dir }))]), { method: "POST" })
+      let payload = ""
+      const response = { writeHead() {}, end(text: string) { payload = text } }
+      expect(await handleApps(request as unknown as IncomingMessage, response as unknown as ServerResponse,
+        `/apps/${encodeURIComponent(APP)}/apply`, appRegistry, performInstall, async () => ["known_tool"])).toBe(true)
+      expect(JSON.parse(payload)).toMatchObject({ linkRouteAdded: "telegram-allowed" })
+    } else {
+      expect(parse(await call(surface, { appId: APP, dir }))).toMatchObject({ linkRouteAdded: "telegram-allowed" })
+    }
+  })
+
+  it("warns when a startup re-point finds a new Telegram manifest route", async () => {
+    await handInstall()
+    appRegistry.upsertApp({ ...appRegistry.getApp(APP)!, dir: join(root, "gone", "notes") })
+    const mainDir = join(root, "main")
+    await emit(join(mainDir, "notes"), "1.1.0", "telegram-allowed")
+    const workspacesConfigPath = join(root, "workspaces.json")
+    const now = new Date().toISOString()
+    await writeFile(workspacesConfigPath, JSON.stringify({
+      version: 1, workspaces: [{ slug: "main", path: mainDir, addedAt: now, updatedAt: now }],
+    }))
+    await writeFile(CONFIG_FILE_PATH(), '{"apps":{"linkPolicy":{"enabled":true}}}')
+    const main = vi.spyOn(gitIdentity, "resolveMainRepoPath").mockReturnValue(mainDir)
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      expect(await repairWorktreeMissingApps(appRegistry, async () => ["known_tool"], undefined, { workspacesConfigPath })).toEqual([APP])
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("now declares ui.linkRoute: telegram-allowed"))
+    } finally {
+      main.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
+  it("reports a new Telegram manifest route in app_install and the local install plan", async () => {
+    const { dir } = await handInstall()
+    await emit(dir, "1.1.0", "telegram-allowed")
+    await writeFile(CONFIG_FILE_PATH(), '{"apps":{"linkPolicy":{"enabled":true}}}')
+    expect(parse(await call("app_install_plan", { dir })).steps[0]).toMatchObject({ linkRouteAdded: "telegram-allowed" })
+    expect(parse(await call("app_install", { dir }))).toMatchObject({ linkRouteAdded: "telegram-allowed" })
+    expect(parse(await call("app_install", { dir }))).not.toHaveProperty("linkRouteAdded")
+  })
 
   async function handInstall(version = "1.0.0"): Promise<{ dir: string; rec: any }> {
     const dir = join(root, `hand-${version}`)

@@ -76,27 +76,28 @@ declare const ACCESS_BRAND: unique symbol
 export type AccessDecision = Readonly<AccessDecisionBody> & { readonly [ACCESS_BRAND]: true }
 
 /** The brand is a type only, and a spread copy keeps it: this is what tells a minted object apart. */
-const MINTED = new WeakSet<object>()
+const MINTED = new WeakMap<object, number>()
 
-function mint(body: AccessDecisionBody): AccessDecision {
+function mint(body: AccessDecisionBody, at: number): AccessDecision {
   Object.freeze(body.identity)
-  MINTED.add(Object.freeze(body))
+  MINTED.set(Object.freeze(body), at)
   return body as AccessDecision
 }
 
 /**
  * The check before running something: `decision` was minted by `decide()` and
  * allows exactly this identity, this permission and this resource. It says
- * nothing of time passed since: decide again for each act.
+ * nothing of time passed since unless the caller supplies the evaluation time. Decide again for each act.
  */
 export function isAllowedDecision(
   decision: unknown,
-  act: { identity: ProvedIdentity; permission: string; resource: string },
+  act: { identity: ProvedIdentity; permission: string; resource: string; now?: Date },
 ): decision is AccessDecision {
   if (typeof decision !== "object" || decision === null || !MINTED.has(decision)) return false
   const minted = decision as AccessDecision
   return (
     minted.allow &&
+    (act.now === undefined || MINTED.get(minted) === act.now.getTime()) &&
     minted.identity.provider === act.identity.provider &&
     minted.identity.subject === act.identity.subject &&
     minted.permission === act.permission &&
@@ -223,9 +224,9 @@ export function decide(request: AccessRequest): AccessDecision {
       permission: string(permission),
       path: decodeResource(resource) ? resource : "",
     }
-    return mint(judge(request, judged))
+    return mint(judge(request, judged), request.context.now.getTime())
   } catch {
-    return mint({ allow: false, reason: "error", ...judged })
+    return mint({ allow: false, reason: "error", ...judged }, NaN)
   }
 }
 

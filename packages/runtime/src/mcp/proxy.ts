@@ -47,15 +47,16 @@ import {
   shouldForwardCallerHeaders,
   withCallHeaders,
 } from "./client-pool.js"
+import { isMcpOAuthUnavailableError, isMcpOAuthTokensRefusedError } from "./oauth.js"
 import { getMcpCredentialDeps } from "./credential-deps.js"
-import { liveSourcePaths, resolveImportConnection } from "./import-resolve.js"
+import { liveSourcePaths, resolveImportConnection, sameDecidedServer } from "./import-resolve.js"
 import {
   loadImportedMcps,
   secretRefKeys,
   IMPORTED_MCPS_PATH,
   type ImportedMcpEntry,
 } from "./imports.js"
-import type { DiscoveredMcp } from "./discovery.js"
+import { discoverMcps, type DiscoveredMcp } from "./discovery.js"
 import { mcpOAuthRef } from "./oauth.js"
 import { authRequiredHint, looksLikeAuthFailure, type AuthRequiredHint } from "./auth-required.js"
 import { matchesAnyToolPattern } from "../tools/tool-name-pattern.js"
@@ -176,7 +177,18 @@ export type ProxyCallGuard = (call: {
   toolName: string
   args: unknown
   context?: ProxyCallContext
+  /** The import id the caller named it by, when `alias` is not that. Rules written on it still apply. */
+  calledAs?: string
 }) => Promise<{ allow: true; headers?: Record<string, string> } | { allow: false; reason: string }>
+
+/** What the daemon decided about one call to an import. */
+export type ImportCallDecision = { allow: true; headers?: Record<string, string> } | { allow: false; reason: string }
+
+/** A call from a phone (an owner's key, a link token) never has the daemon read a local file for it: the path would be the phone's to choose. */
+export function phoneResolveRefusal(toolName: string, hint: unknown, context: ProxyCallContext | undefined): string | undefined {
+  if (hint === undefined || context?.ownerOpening === undefined) return undefined
+  return `tool "${toolName}" asks the daemon to read a client file (x-client-resolve), which a call from a phone may not use`
+}
 
 /**
  * Post-dispatch hook consulted by every successful `callTool`. It sees the
@@ -212,6 +224,19 @@ export interface McpProxyRegistryOptions {
 function importAllows(entry: Pick<ImportedMcpEntry, "allowTools">, name: string): boolean {
   if (!entry.allowTools) return true
   return matchesAnyToolPattern(new Set(entry.allowTools), name)
+}
+
+/** What of an import shapes its connection: any change in it means another connection. */
+export function importShape(entry: ImportedMcpEntry): string {
+  return JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId])
+}
+
+/** The server a call to `entry` would go to now; a `live` entry's is read from its source. Secrets are not
+ *  read: the refs are part of the shape, and no keychain is needed to say which server it is. */
+async function serverOf(entry: ImportedMcpEntry): Promise<string> {
+  if (entry.resolve !== "live") return importShape(entry)
+  const { config } = await resolveImportConnection(entry)
+  return JSON.stringify([importShape(entry), config])
 }
 
 export class McpProxyRegistry {
@@ -309,17 +334,7 @@ export class McpProxyRegistry {
         // of the connection's shape: it decides whether per-call
         // headers (the AIP-59 token) reach the upstream, and that flag
         // is fixed when the client opens.
-        if (
-          JSON.stringify([
-            existing.entry.snapshot,
-            existing.entry.secretRefs,
-            existing.entry.resolve,
-            existing.entry.auth,
-            existing.entry.subsession,
-            existing.entry.appId,
-          ]) !==
-          JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId])
-        ) {
+        if (importShape(existing.entry) !== importShape(entry)) {
           await safeClose(existing.client)
           this.clients.set(entry.id, freshPlaceholder(entry))
         } else {
@@ -518,7 +533,7 @@ export class McpProxyRegistry {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         if (handle.client === client) handle.lastError = msg
-        if (DEAD_CONNECTION_RE.test(msg)) {
+        if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
           await this.dropClient(handle, client, msg)
         }
       }
@@ -642,6 +657,97 @@ export class McpProxyRegistry {
     return handle.readOnlyTools.has(toolName) ? true : undefined
   }
 
+  /** The ONE decision for a call to an import: its `allowTools`, then the call guard. The guard may wait for a
+   *  human, so the list and the server are read again after its yes. */
+  private async decideCall(
+    alias: string,
+    entry: ImportedMcpEntry,
+    toolName: string,
+    args: unknown,
+    context: ProxyCallContext | undefined
+  ): Promise<ImportCallDecision> {
+    const notListed = (of: ImportedMcpEntry): ImportCallDecision =>
+      ({ allow: false, reason: `tool "${toolName}" is not available on import "${of.alias}" (not in its allowTools)` })
+    if (!importAllows(entry, toolName)) return notListed(entry)
+    if (!this.callGuard) return { allow: true }
+    const server = await serverOf(entry)
+    // An import is judged under its alias, however the caller named it.
+    const verdict = await this.callGuard({
+      alias: entry.alias,
+      toolName,
+      args,
+      ...(context ? { context } : {}),
+      ...(entry.alias !== alias ? { calledAs: alias } : {}),
+    })
+    if (!verdict.allow) return verdict
+    await this.ensureCurrent()
+    const current = this.clients.get(entry.id)?.entry
+    if (!current) return { allow: false, reason: `import "${entry.alias}" no longer exists; nothing was sent.` }
+    if (!importAllows(current, toolName)) return notListed(current)
+    if ((await serverOf(current)) !== server) {
+      return { allow: false, reason: `import "${entry.alias}" changed while the call was being decided; nothing was sent.` }
+    }
+    return verdict
+  }
+
+  /** The imports whose decision also covers a server configured elsewhere: same name (the import's, or the one it
+   *  had at its source), or same server (`sameDecidedServer`). */
+  async governingImports(
+    name: string,
+    config: Pick<DiscoveredMcp, "type" | "url" | "command" | "args">
+  ): Promise<Array<{ id: string; shape: string }>> {
+    await this.ensureCurrent()
+    const server = config as DiscoveredMcp
+    // One scan of the sources for all the `live` imports that need it.
+    let scan: Promise<DiscoveredMcp[]> | undefined
+    const discover = (): Promise<DiscoveredMcp[]> => (scan ??= discoverMcps())
+    const found: Array<{ id: string; shape: string }> = []
+    for (const { entry } of this.clients.values()) {
+      const matches =
+        entry.alias === name ||
+        entry.origin?.name === name ||
+        sameDecidedServer(server, entry.snapshot) ||
+        (entry.resolve === "live" &&
+          sameDecidedServer(server, (await resolveImportConnection(entry, undefined, { discover })).config as DiscoveredMcp))
+      if (matches) found.push({ id: entry.id, shape: importShape(entry) })
+    }
+    return found
+  }
+
+  /** `callTool`'s decision for a caller holding its own connection to the import
+   *  (the MCP Apps host). Nothing is connected; the list is read now. */
+  async authorizeImport(
+    importId: string,
+    toolName: string,
+    args: unknown,
+    context: ProxyCallContext | undefined,
+    /** `importShape` of the entry the caller's connection was built for. */
+    resolvedShape: string
+  ): Promise<ImportCallDecision> {
+    await this.ensureCurrent()
+    const entry = this.clients.get(importId)?.entry
+    if (!entry) return { allow: false, reason: `import "${importId}" no longer exists` }
+    if (importShape(entry) !== resolvedShape) {
+      return { allow: false, reason: `import "${entry.alias}" changed while the call was being decided; nothing was sent.` }
+    }
+    return this.decideCall(entry.alias, entry, toolName, args, context)
+  }
+
+  /** What a call to `toolName` rests on, read now: the import's shape and server. Undefined once the import
+   *  is gone or no longer lists the tool. Compared by a caller that sends the call itself, after its decision. */
+  async importState(importId: string, toolName: string): Promise<string | undefined> {
+    await this.ensureCurrent()
+    const entry = this.clients.get(importId)?.entry
+    return entry && importAllows(entry, toolName) ? serverOf(entry) : undefined
+  }
+
+  /** Which of an import's tools may be shown, read now; none once it is removed. */
+  async importFilter(importId: string): Promise<(toolName: string) => boolean> {
+    await this.ensureCurrent()
+    const entry = this.clients.get(importId)?.entry
+    return name => entry !== undefined && importAllows(entry, name)
+  }
+
   async callTool(
     alias: string,
     toolName: string,
@@ -652,20 +758,13 @@ export class McpProxyRegistry {
     // connection, so a refused tool never reaches the upstream.
     await this.ensureCurrent()
     const target = this.findByAlias(alias)
-    if (target && !importAllows(target.entry, toolName)) {
-      return {
-        ok: false,
-        error: `tool "${toolName}" is not available on import "${target.entry.alias}" (not in its allowTools)`,
-        answered: true,
-      }
-    }
-    let callHeaders: Record<string, string> | undefined
-    if (this.callGuard) {
-      const verdict = await this.callGuard({ alias, toolName, args, ...(context ? { context } : {}) })
-      if (!verdict.allow) return { ok: false, error: verdict.reason, answered: true }
-      callHeaders = verdict.headers
-    }
-    const handle = await this.connectIfNeeded(alias)
+    // A name no import has is refused before the guard: one created while it waited would not have its list read.
+    if (!target) return { ok: false, error: `unknown alias "${alias}"` }
+    const verdict = await this.decideCall(alias, target.entry, toolName, args, context)
+    if (!verdict.allow) return { ok: false, error: verdict.reason, answered: true }
+    const callHeaders = verdict.headers
+    // By the id that was decided: the alias may have passed to another import meanwhile.
+    const handle = await this.connectIfNeeded(target.entry.id)
     if (!handle) return { ok: false, error: `unknown alias "${alias}"` }
     if (!handle.client) {
       return {
@@ -693,10 +792,8 @@ export class McpProxyRegistry {
       ?._meta?.["x-client-resolve"] as
       | { read: string; inject: string }
       | undefined
-    // A call from a phone (an owner's key, a link token) never has the daemon read a local file for it: the path would be the phone's to choose.
-    if (hint !== undefined && context?.ownerOpening !== undefined) {
-      return { ok: false, error: `tool "${toolName}" asks the daemon to read a client file (x-client-resolve), which a call from a phone may not use`, answered: true }
-    }
+    const phoneRefusal = phoneResolveRefusal(toolName, hint, context)
+    if (phoneRefusal) return { ok: false, error: phoneRefusal, answered: true }
     const resolved = await applyClientResolve(hint, args)
     try {
       const params = {
@@ -763,7 +860,7 @@ export class McpProxyRegistry {
         handle.readOnlyTools = undefined
         handle.toolsFetchedAt = 0
         await this.refreshTools(handle)
-      } else if (DEAD_CONNECTION_RE.test(msg)) {
+      } else if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
         await this.dropClient(handle, client, msg)
       }
       return { ok: false, error: msg, ...(isTransportFailure(err) ? {} : { answered: true as const }) }
@@ -786,7 +883,7 @@ export class McpProxyRegistry {
       return { ok: true, result: await client.readResource({ uri }) }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      if (DEAD_CONNECTION_RE.test(msg)) {
+      if (isMcpOAuthUnavailableError(err) || DEAD_CONNECTION_RE.test(msg) || isMcpOAuthTokensRefusedError(err) || looksLikeAuthFailure(msg)) {
         await this.dropClient(handle, client, msg)
       }
       return { ok: false, error: msg }

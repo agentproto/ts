@@ -30,6 +30,7 @@ import { join } from "node:path"
 import { createSessionsRegistry, type AgentSessionLike, type SessionsRegistry } from "../sessions/sessions.js"
 import { createSessionEventBus, type SessionEvent } from "../sessions/event-bus.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { seedImports } from "./helpers/seed-imports.js"
 import { parkHeld } from "./helpers/held-permission.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { createApprovalsEngine, type ApprovalsEngine } from "../approvals/engine.js"
@@ -164,6 +165,7 @@ describe("createImportedCallGuard on McpProxyRegistry", () => {
       sessionEvents: createSessionEventBus(),
       channels: [UI_CARD_CHANNEL, WEB_CLICK_CHANNEL],
     })
+    seedImports("agentpush", "slack-ish")
     proxy = new McpProxyRegistry()
     upstream = vi.fn(async () => ({ content: [{ type: "text", text: "sent" }] }))
     vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({

@@ -10,6 +10,7 @@ import type { performInstall as PerformInstall } from "../tools.js"
 import type { InstallPlan, LocalRequirements, PlanStep } from "./dependency-plan.js"
 import { runInstallPreflight, type InstallPreflightCheck } from "./preflight.js"
 import type { RemoveAppResult } from "./remove-app.js"
+import type { LinkRouteNote } from "./owner-opens.js"
 
 type InstallOutcome = Awaited<ReturnType<typeof PerformInstall>>
 
@@ -30,7 +31,7 @@ export interface ApplyInstallPlanDeps {
   readonly onAppsChanged: (() => void) | undefined
 }
 
-export interface AppliedStep {
+export interface AppliedStep extends LinkRouteNote {
   appId: string
   version?: string
   dir: string
@@ -171,7 +172,7 @@ export async function applyInstallPlan(
   const total = plan.steps.length
   const lastIndex = total - 1
 
-  const installStep = async (step: PlanStep, isRoot: boolean): Promise<{ ok: true; record: InstalledApp; done: Done } | { ok: false; error: string }> => {
+  const installStep = async (step: PlanStep, isRoot: boolean): Promise<({ ok: true; record: InstalledApp; done: Done } & LinkRouteNote) | { ok: false; error: string }> => {
     if (step.source.kind === "dir") {
       const dir = step.source.dir
       const problem = receivedProblem(step, await deps.readLocalRequirements(dir), plan, appRegistry)
@@ -183,6 +184,7 @@ export async function applyInstallPlan(
       return {
         ok: true,
         record: result.record,
+        ...(result.linkRouteAdded !== undefined ? { linkRouteAdded: result.linkRouteAdded } : {}),
         done: { appId: step.appId, dataDir: result.record.dataDir, dataDirBefore: dataDir, dataExisted, stateDir: result.record.stateDir, codeDir: undefined, aside: undefined },
       }
     }
@@ -277,6 +279,7 @@ export async function applyInstallPlan(
     return {
       ok: true,
       record: result.record,
+      ...(result.linkRouteAdded !== undefined ? { linkRouteAdded: result.linkRouteAdded } : {}),
       done: {
         appId: step.appId,
         dataDir: result.record.dataDir,
@@ -354,6 +357,7 @@ export async function applyInstallPlan(
           appId: step.appId,
           ...(r.record.version !== undefined ? { version: r.record.version } : {}),
           dir: r.record.dir,
+          ...(r.linkRouteAdded !== undefined ? { linkRouteAdded: r.linkRouteAdded } : {}),
           ...(r.record.dataDir !== undefined ? { dataDir: r.record.dataDir } : {}),
           ...(importBinding ? { importBinding } : {}),
         })

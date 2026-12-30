@@ -15,7 +15,6 @@ import {
   COLD_TTL_MS,
   coldSessionDescriptor,
   coldSessionRows,
-  coldSessionRowsSince,
   isForgottenSession,
   listSessionHistory,
   mayHoldRecordsSince,
@@ -270,47 +269,7 @@ describe("coldSessionRows — the TTL-cached scan", () => {
   }, 60_000)
 })
 
-describe("coldSessionRowsSince: only what may hold records since then", () => {
-  const HOUR = 3_600_000
-
-  it("keeps a session whose file carries an old modification time (copied or restored)", async () => {
-    writeSidecar("sess_restored", entry({ id: "sess_restored", label: "L" }))
-    writeEvents("sess_restored", [{ seq: 1, kind: "user-prompt", text: "x", ts: new Date().toISOString() }])
-    const old = new Date("2020-01-01T00:00:00Z")
-    utimesSync(join(baseDir, "sess_restored", "events.jsonl"), old, old)
-    utimesSync(join(baseDir, "sess_restored", "index.json"), old, old)
-
-    const rows = await coldSessionRowsSince(Date.now() - HOUR, baseDir)
-    expect(rows).toEqual(await coldSessionRows(baseDir))
-    expect(rows.map(s => [s.id, s.label])).toEqual([["sess_restored", "L"]])
-  })
-
-  it("leaves out an untouched session without reading its sidecar", async () => {
-    writeSidecar("sess_a", entry({ id: "sess_a" }))
-    writeEvents("sess_a", [{ seq: 1, kind: "user-prompt", text: "x" }])
-    expect(await coldSessionRowsSince(Date.now() + HOUR, baseDir)).toEqual([])
-    expect(readFile).not.toHaveBeenCalled()
-  })
-
-  it("recovers a session with no sidecar and leaves out a forgotten one", async () => {
-    writeEvents("sess_bare", [{ seq: 1, ts: "2026-05-01T10:00:00.000Z", kind: "user-prompt", text: "x" }])
-    writeSidecar("sess_gone", entry({ id: "sess_gone" }))
-    writeEvents("sess_gone", [{ seq: 1, kind: "user-prompt", text: "x" }])
-    writeFileSync(join(baseDir, "sess_gone", ".forgotten"), "")
-    expect((await coldSessionRowsSince(Date.now() - HOUR, baseDir)).map(s => s.id)).toEqual(["sess_bare"])
-  })
-
-  it("reuses one scan for the pages of a sliding window, and scans again for an earlier start", async () => {
-    writeSidecar("sess_a", entry({ id: "sess_a" }))
-    writeEvents("sess_a", [{ seq: 1, kind: "user-prompt", text: "x" }])
-    const since = Date.now() - HOUR
-    const first = await coldSessionRowsSince(since, baseDir)
-    expect(await coldSessionRowsSince(since + 5_000, baseDir)).toBe(first)
-    expect(readdir).toHaveBeenCalledTimes(1)
-    await coldSessionRowsSince(since - HOUR, baseDir)
-    expect(readdir).toHaveBeenCalledTimes(2)
-  })
-
+describe("mayHoldRecordsSince", () => {
   it("takes the later of the modification and change times", () => {
     expect(mayHoldRecordsSince({ mtimeMs: 0, ctimeMs: 100_000 }, 100_000)).toBe(true)
     expect(mayHoldRecordsSince({ mtimeMs: 100_000, ctimeMs: 0 }, 100_000)).toBe(true)

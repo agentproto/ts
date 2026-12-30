@@ -174,6 +174,8 @@ function makeHost(opts: {
   const resolveCalls: string[] = []
   const host = new McpAppsHostService({
     pool,
+    // No allow-list and no guard: the imports here are only status fixtures.
+    imports: { authorizeImport: async () => ({ allow: true }), importFilter: async () => () => true, governingImports: async () => [], importState: async () => undefined },
     resolve: async (sessionId, alias) => {
       resolveCalls.push(`${sessionId}/${alias}`)
       if (opts.resolve) return opts.resolve(sessionId, alias)

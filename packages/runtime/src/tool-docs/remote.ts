@@ -46,7 +46,7 @@ export const remoteToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "Calling it while a tunnel is up is an error: only the token hash is kept, so rotating means `remote_disable` first.",
         "With `targetPort` set to another service, bearer auth is OFF and anyone with the URL reaches that service. Run `remote_disable` when done.",
-        "Phones do not need this: they pair end to end with `pair_offer`. `phoneLink: true` adds a `phoneUrl` with the bearer in the URL fragment, and Cloudflare can read that traffic.",
+        "Phones pair end to end with `pair_offer`. With the host app link policy enabled, a phone link request returns pairing instructions in `phoneLinkRefusal`. With it disabled, `phoneLink: true` adds a `phoneUrl` with the bearer in the URL fragment, and Cloudflare can read that traffic.",
         "Only the `quick` provider (an ephemeral URL) exists.",
         "Not available to a session of an app.",
       ],

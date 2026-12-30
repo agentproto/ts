@@ -1,7 +1,8 @@
 # `agentproto access`
 
 ```text
-agentproto access init     --telegram-id <digits> [--name <text>]
+agentproto access init     --telegram-id <digits> [--name <text>] [--door telegram]
+agentproto access door     telegram on|off
 agentproto access show     [--json]
 agentproto access explain  --identity <provider>:<subject> --permission <name> --resource <path> [--json]
 agentproto access bind     --who <principal> --on <resource> (--role <role> | --permissions <a,b>)
@@ -17,9 +18,9 @@ Writes and reads the **access registry**: the persons of this host, the identiti
 prove who they are, and what is bound to them. It is a local command for the operator:
 it works on the files of this machine and needs no daemon.
 
-**Nothing reads the registry yet.** No door of the daemon decides from it, so writing it
-changes nobody's access today. The one exception is `withdraw`, which also removes the
-account from `apps.ownerOpening.telegramIds` in `config.json`, the list in use now.
+The [Telegram door](../../reference/owner-opening-tools.md#who-may-enter-accessdoorstelegram)
+can require the registry to authorize a Telegram Mini App account in addition to
+`apps.ownerOpening.telegramIds`.
 
 ## Where it is
 
@@ -96,9 +97,25 @@ Creates the first person, owner of `host`, with two identities: this machine
 refused if a registry exists, or was written here before and is gone, which a journal line
 or a copy shows (use `repair`).
 
+Add `--door telegram` to create the registry and turn on its Telegram check with one
+typed `yes`. The command shows the record and the exact setting before asking, then
+writes the registry first. If the config write fails after that, run
+`agentproto access door telegram on` to finish.
+
+## `door`
+
+`agentproto access door telegram on` sets `access.doors.telegram` to `"registry"`.
+It requires a readable registry with an active owner who has an active Telegram
+identity. `agentproto access door telegram off` removes the key and its empty parents.
+Both show the setting before and after the change. The preview warns when owner opening
+is disabled or invalid, when the list omits a Telegram owner account, and when listed
+accounts lack active records and will be refused by the registry check. The commands
+refuse unreadable JSON, duplicate keys and unsupported `access` settings.
+
 ## `show`, `explain`
 
-`show` prints the persons, their identities, the bindings and the reader's warnings.
+`show` prints the Telegram door as `off`, `on` or `unusable`, along with the persons,
+their identities, the bindings and the reader's warnings.
 `explain` gives the answer of the decision itself, with its reason and the binding that
 decided:
 

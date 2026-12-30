@@ -52,6 +52,20 @@ describe("the protected files", () => {
     },
   )
 
+  it.each(["inbound-endpoints.json.approval-migration", "inbound-endpoints.json.approval-migration.damaged-fixture"])(
+    "protects the approval webhook state at %s",
+    path => {
+      const file = join(home, path)
+      writeFileSync(file, "fixture")
+      expect(refused(file)).toBe(true)
+      expect(unreadable(file)).toBe(true)
+      const alias = join(root, "work", "state-hard-link")
+      linkSync(file, alias)
+      expect(refused(alias)).toBe(true)
+      expect(unreadable(alias)).toBe(true)
+    },
+  )
+
   it.each(["new-file", "new-folder/x", "sessions.json", "config.json.bak", "accessories/a", "logs/other.log", "apps.json", "apps/x/src/a.ts"])(
     "refuses %s, which nothing names as open",
     path => {

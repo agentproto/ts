@@ -12,7 +12,7 @@ import { applyInstallPlan, type ApplyInstallPlanDeps } from "./plan-apply.js"
 import { createPlanStore } from "./plan-store.js"
 import { computeInstallPlan, type InstallPlan, type LocalRequirements, type PlanProblem } from "./dependency-plan.js"
 import { runInstallPreflight } from "./preflight.js"
-import { ownerOpensOfFrontMatter } from "./owner-opens.js"
+import { linkRouteNote, ownerOpensOfFrontMatter } from "./owner-opens.js"
 import { secretRefusal } from "../../access/protected-files.js"
 
 export interface InstallPlanToolsDeps extends Omit<ApplyInstallPlanDeps, "readLocalRequirements"> {
@@ -44,7 +44,7 @@ function withModuleHosts(dependencies: AppCatalogDependency[], moduleOf: unknown
  * requirements are read (see `parseRequiredApps`): its other fields are ignored here and still checked by the
  * manifest loader at install.
  */
-export async function readLocalRequirements(dir: string): Promise<LocalRequirements | { problem: string } | undefined> {
+export async function readLocalRequirements(dir: string, registry?: AppRegistry): Promise<LocalRequirements | { problem: string } | undefined> {
   try {
     const text = await readFile(join(dir, ".agentproto", "APP.md"), "utf8")
     const data = readFrontMatter(text).data as Record<string, unknown>
@@ -62,11 +62,14 @@ export async function readLocalRequirements(dir: string): Promise<LocalRequireme
     }
     dependencies = withModuleHosts(dependencies, data.moduleOf)
     const ownerOpens = ownerOpensOfFrontMatter(data)
+    const ui = data.ui
+    const route = ui !== null && typeof ui === "object" && "linkRoute" in ui ? ui.linkRoute : undefined
     return {
       appId: id,
       ...(typeof data.name === "string" ? { name: data.name } : {}),
       ...(typeof data.version === "string" ? { version: data.version } : {}),
       ...(ownerOpens.length > 0 ? { ownerOpens } : {}),
+      ...(registry ? await linkRouteNote(registry.getApp(id)?.ui?.linkRoute, route) : {}),
       dependencies,
     }
   } catch {
@@ -128,7 +131,7 @@ export function registerInstallPlanTools(server: McpServer, deps: InstallPlanToo
         entries: remoteEntries,
         localEntries: local.apps.map(a => ({ appId: a.appId, dir: a.dir, ...(a.name !== undefined ? { name: a.name } : {}) })),
         installed: deps.appRegistry.listApps().map(a => ({ appId: a.appId, ...(a.version !== undefined ? { version: a.version } : {}) })),
-        readLocalRequirements,
+        readLocalRequirements: dir => readLocalRequirements(dir, deps.appRegistry),
       })
       if (plan.steps.length > 0) {
         const refused: PlanProblem[] = (await runInstallPreflight(plan.steps, deps.preflightChecks, { phase: "plan" })).map(r => ({

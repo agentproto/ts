@@ -14,6 +14,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+vi.mock("node:crypto", async importOriginal => ({
+  ...await importOriginal<typeof import("node:crypto")>(),
+  randomBytes: (length: number) => Buffer.alloc(length, 0x2a),
+}))
+
+const BEARER = Buffer.alloc(32, 0x2a).toString("base64url")
 const FAKE_PUBLIC_URL = "https://fake-tunnel.trycloudflare.com"
 
 vi.mock("../remote-providers/quick.js", () => ({
@@ -43,10 +49,30 @@ describe("RemoteController.enable() — phoneUrl", () => {
       isSessionChatInstalled: () => true,
     })
     const result = await controller.enable({ phoneLink: true })
-    expect(result.bearerToken).toBeTruthy()
-    expect(result.phoneUrl).toBe(
-      `${FAKE_PUBLIC_URL}/apps/@agentproto/session-chat/ui#token=${result.bearerToken}`,
+    expect(result.bearerToken).toBe(BEARER)
+    expect(JSON.stringify({ phoneUrl: result.phoneUrl })).toBe(
+      `{"phoneUrl":"${FAKE_PUBLIC_URL}/apps/@agentproto/session-chat/ui#token=${BEARER}"}`,
     )
+  })
+
+  it.each(["off", "on", "invalid"] as const)("applies the %s policy to the phone link", async state => {
+    dir = await mkdtemp(join(tmpdir(), "agentproto-remote-phoneurl-"))
+    const controller = new RemoteController({
+      workspace: dir,
+      port: 18790,
+      isSessionChatInstalled: () => true,
+      readLinkPolicy: async () => state === "on" ? { state, overrides: {} } : { state },
+    })
+    const result = await controller.enable({ phoneLink: true })
+    if (state === "off") {
+      expect(JSON.stringify({ phoneUrl: result.phoneUrl, refusal: result.phoneLinkRefusal }))
+        .toBe(`{"phoneUrl":"${FAKE_PUBLIC_URL}/apps/@agentproto/session-chat/ui#token=${BEARER}"}`)
+    } else {
+      expect(result.phoneUrl).toBeUndefined()
+      expect(result.phoneLinkRefusal).toBe(state === "on"
+        ? "Pair this browser with the machine."
+        : "Fix the host app link policy settings.")
+    }
   })
 
   it("omits phoneUrl by default even when session-chat is installed", async () => {

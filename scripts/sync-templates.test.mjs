@@ -204,6 +204,27 @@ test("write mode generates all artifacts and is idempotent (second run = no diff
     assert.match(gen, new RegExp(`BAKED_TOOLS = \\{\\n  gh: "${esc(REPO_VERSIONS.tools.gh.version)}",`))
     // no bare post-FROM ARG re-declaration would shadow the pre-FROM defaults
     assert.doesNotMatch(df, /\nARG AGENTPROTO_CLI_VERSION\n/)
+    // user-level npm prefix: configured via ~/.npmrc (image-level ENV is not
+    // passed to sandbox user commands), world-writable /usr/local tree, and a
+    // clean-env final smoke check as `user` after the baked smoke checks.
+    assert.doesNotMatch(df, /^ENV NPM_CONFIG_PREFIX=/m)
+    assert.doesNotMatch(df, /^ENV PATH=/m)
+    assert.doesNotMatch(df, /\/home\/user\/\.npm-global/)
+    assert.match(df, /^RUN mkdir -p \/usr\/local \/usr\/local\/bin \/usr\/local\/lib \/usr\/local\/lib\/node_modules \\$/m)
+    assert.match(df, /chmod 0777 \/usr\/local \/usr\/local\/bin \/usr\/local\/lib \/usr\/local\/lib\/node_modules/)
+    assert.match(df, /echo 'prefix=\/usr\/local' > \/home\/user\/\.npmrc/)
+    assert.match(df, /chown user:"\$\(id -gn user\)" \/home\/user\/\.npmrc/)
+    assert.match(df, /^RUN su -s \/bin\/sh user -c 'env -u NPM_CONFIG_PREFIX HOME=\/home\/user PATH=\/usr\/local\/bin:\/usr\/bin:\/bin sh -c /m)
+    assert.match(df, /test \\"\$\(npm config get prefix\)\\" = \\"\/usr\/local\\"/)
+    assert.match(df, /touch \/usr\/local\/bin\/\.write-test/)
+    assert.match(df, /rm -f \/usr\/local\/bin\/\.write-test/)
+    const prefixSetupAt = df.indexOf("RUN mkdir -p /usr/local /usr/local/bin")
+    const adapterSmokeAt = df.indexOf("RUN npm ls -g --depth=0 @agentproto/adapter-claude-code")
+    const daemonSmokeAt = df.indexOf("RUN agentproto serve --port 18790")
+    const prefixCheckAt = df.indexOf("RUN su -s /bin/sh user -c")
+    assert.ok(prefixSetupAt > adapterSmokeAt)
+    assert.ok(prefixSetupAt > daemonSmokeAt)
+    assert.ok(prefixCheckAt > daemonSmokeAt)
 
     // SECOND run: byte-identical tree — no diff
     runSync(root)

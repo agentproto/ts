@@ -136,7 +136,7 @@ import {
   SESSION_READ_RE,
   isSameOriginRequest,
   logAppLinkAccess,
-  presentsAppLinkSession,
+  presentsAppLinkSession, guardLegacyLinkSession, refusesLegacyLinkSession, registerLinkPolicyRegistry,
 } from "../apps/link-gate.js"
 
 import { handleA2aTaskRequest } from "../messaging/a2a-task-http.js"
@@ -665,8 +665,7 @@ export async function startHttpServer(
     if (/^\/inbound\/[^/]+$/.test(path)) return true
     if (isAppUiShellRequest(method, path) || ownerOpeningTunnelAllowed(opts, req, path, method)) return true // the owner opening: its three routes and a live session key on its own tool-call route (routes/owner-opening.ts)
     if (method === "POST" && /^\/apps\/(.+)\/link-auth$/.test(path)) return true
-    // Device pairing (device-access-http.ts): the pairing routes authenticate
-    // themselves (an offer plus a human confirmation, or a device token).
+    // The device pairing routes authenticate themselves.
     if (deviceRoute(method, path) !== undefined) return true
     // A device token reaches the tool-call route of an app (the route decides
     // grant, revocation and origin and answers 401/403 itself), and the session
@@ -1267,8 +1266,8 @@ export async function startHttpServer(
   const identityBase = identityObservations ? loadIdentityObservations(identityObservations.path) : undefined
   const identityBootedAt = new Date().toISOString()
   configureClaimClassifier(id => claimClassOf(id, opts.sessions?.get(id)), resolveCallerSessionId); configureOpenRoutes({ appLinkKeyPath: opts.appLinkKeyPath, ownerKeyLive: (r, p) => ownerKeyLiveFor(opts, r, p), sandbox: r => mcpSandbox.classifyHost(r.headers.host) !== null || mcpSandbox.isSandboxRequest(r) })
+  const disposeLinkPolicy = opts.appRegistry ? registerLinkPolicyRegistry(opts.appLinkKeyPath, opts.appRegistry) : undefined
   if (opts.identity?.operatorCredential) ensureOperatorCredential() // set by a real daemon start; tests do not
-  /** The first boot ever recorded (from the file), else this boot. */
   const identitySince = identityBase?.since ?? identityBootedAt
   const identityBoots: IdentityBoot[] = [
     ...(identityBase?.boots ?? []),
@@ -2328,10 +2327,8 @@ export async function startHttpServer(
           return
         }
 
-        // P0 tunnel-auth gate — see `tunnelBearerAllowed`'s doc. Runs once,
-        // before any route dispatch, so no per-route mechanism below (Origin
-        // allowlist, widget embed token) can be mistaken for a substitute
-        // for the bearer once a request has crossed the network boundary.
+        // Check a signed link before any fallback to normal browser or tunnel authorization.
+        if (guardLegacyLinkSession(req, res, opts.appLinkKeyPath)) return
         if (!tunnelBearerAllowed(req, path, req.method ?? "GET")) {
           rejectTunnelUnauthorized(res)
           return
@@ -5341,7 +5338,7 @@ export async function startHttpServer(
           const linkAuthMatch = path.match(/^\/apps\/(.+)\/link-auth$/)
           if (linkAuthMatch && req.method === "POST") {
             if (!isSameOriginRequest(req) && guardBrowserOrigin(req, res)) return
-            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts))
+            await handleAppLinkAuth(req, res, decodeURIComponent(linkAuthMatch[1]!), opts.telegramCreds, opts.appLinkKeyPath, linkProofUseFor(opts), opts.appRegistry)
             return
           }
           // Binary sibling of the app_external_read MCP tool — streams a
@@ -5438,9 +5435,10 @@ export async function startHttpServer(
       rejectUpgrade(socket, 501, "pty_not_configured")
       return
     }
-    // P0 tunnel-auth gate — see `tunnelBearerAllowed`'s doc. A WS upgrade
-    // can't send a normal 401 body, so this writes a raw HTTP rejection via
-    // `rejectUpgrade` (same as every other pre-upgrade check below).
+    if (refusesLegacyLinkSession(req, opts.appLinkKeyPath)) {
+      rejectUpgrade(socket, 403, "app_link_policy_refused")
+      return
+    }
     if (!tunnelBearerAllowed(req, path, "GET")) {
       rejectUpgrade(
         socket,
@@ -5516,7 +5514,7 @@ export async function startHttpServer(
       // bound `noServer:true` so closing the HTTP server also tears
       // down its underlying TCP socket; live WS connections receive
       // a close frame from the kernel.
-      wss.close(); disposeOwnerOpening(opts)
+      wss.close(); disposeOwnerOpening(opts); disposeLinkPolicy?.()
       await mcpSandbox.close(); await opts.appDoors?.detach()
       // Open `events/stream` responses end with their final frame (bounded wait), before sockets are severed.
       streamsClosing.abort()
@@ -6073,7 +6071,7 @@ async function handleSessions(
       }
       const gate = checkSuccessorDeclaration({
         callerSessionId: resolveCallerSessionIdFor?.(req),
-        from: succeedsFrom,
+        from: succeedsFrom, registry,
       })
       if (!gate.ok) {
         json(403, { error: "succeeds_forbidden", message: gate.message })

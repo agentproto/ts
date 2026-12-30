@@ -160,32 +160,78 @@ function valueLines(value: unknown): string {
   return String(value)
 }
 
-/** One arbitrary preview value as text and whether it reads as a paragraph. */
-export function readableValue(value: unknown): { text: string; multiline: boolean } {
-  const text = valueLines(value)
+/** Write controls visibly. Line breaks are layout in values, but never in keys. */
+export function visiblePreviewText(text: string, singleLine = false, complete = false): string {
+  const controls = complete
+    ? /(\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*|[#*0-9]\uFE0F\u20E3)|[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/gu
+    : /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu
+  return text.replace(controls, (char, emoji, offset: number) => {
+    if (complete && (typeof emoji === "string" || char === "\t")) return char
+    if (char === "\n" && !singleLine) return char
+    // A CRLF pair is one line break; a lone carriage return stays visible.
+    if (complete && !singleLine && char === "\r" && text[offset + 1] === "\n") return ""
+    const hex = char.codePointAt(0)!.toString(16)
+    return char.length === 1 ? `\\u${hex.padStart(4, "0")}` : `\\u{${hex}}`
+  })
+}
+
+/** Walk the whole value. The loss signal covers values outside the stored JSON
+ * format and bounds recursion for previews supplied directly by a caller. */
+function completeValue(value: unknown, onLoss: () => void, depth = 0): string {
+  if (typeof value === "string") {
+    const text = visiblePreviewText(value, false, true)
+    return text.trim() === "" && !text.includes("\t") ? JSON.stringify(value) : text
+  }
+  if (value === null || value === undefined || isScalar(value)) return String(value)
+  if (depth < 64) {
+    if (Array.isArray(value)) {
+      if (value.length === 0) return "(empty list)"
+      return Array.from(value, item => `- ${completeValue(item, onLoss, depth + 1).replace(/\n/g, "\n  ")}`).join("\n")
+    }
+    if (isRecordValue(value) && [null, Object.prototype].includes(Object.getPrototypeOf(value))) {
+      const entries = Object.entries(value)
+      if (entries.length === 0) return "(empty object)"
+      return entries.map(([key, child]) => {
+        const label = visiblePreviewText(key, true, true) || '""'
+        const text = completeValue(child, onLoss, depth + 1)
+        return text.includes("\n") ? `${label}:\n  ${text.replace(/\n/g, "\n  ")}` : `${label}: ${text}`
+      }).join("\n")
+    }
+  }
+  onLoss()
+  return "(value could not be shown)"
+}
+
+/** One arbitrary preview value as text and whether it reads as a paragraph.
+ * With a loss handler, keep every field and value for a decision surface. */
+export function readableValue(value: unknown, onLoss?: () => void): { text: string; multiline: boolean } {
+  const text = onLoss ? completeValue(value, onLoss) : valueLines(value)
   return { text, multiline: text.includes("\n") || text.length > LONG_FIELD_CHARS }
 }
 
-function itemBlock(record: Record<string, unknown>): ReadablePreviewBlock | undefined {
+function itemBlock(record: Record<string, unknown>, onLoss?: () => void): ReadablePreviewBlock | undefined {
   const entries = Object.entries(record).filter(
-    ([key, value]) => key !== "presentation" && value !== null && value !== undefined,
+    ([key, value]) => onLoss || (key !== "presentation" && value !== null && value !== undefined),
   )
   if (entries.length === 0) return undefined
   let titleIndex = -1
-  for (let i = 0; i < entries.length; i++) {
+  for (let i = 0; i < (onLoss ? 1 : entries.length); i++) {
     const value = entries[i]![1]
     if (typeof value !== "string") continue
-    const text = decodeEscapedBreaks(value).trim()
+    const text = (onLoss ? visiblePreviewText(value, false, true) : decodeEscapedBreaks(value)).trim()
     if (text !== "" && text.length <= MAX_ITEM_TITLE_CHARS && !text.includes("\n")) {
       titleIndex = i
       break
     }
   }
-  const title = titleIndex >= 0 ? scalarText(entries[titleIndex]![1]) : undefined
+  const titleEntry = entries[titleIndex]
+  const title = titleEntry && (onLoss
+    ? `${visiblePreviewText(titleEntry[0], true, true) || '""'}: ${completeValue(titleEntry[1], onLoss)}`
+    : scalarText(titleEntry[1]))
   const fields: ReadablePreviewField[] = []
   entries.forEach(([label, value], index) => {
     if (index === titleIndex) return
-    const readable = readableValue(value)
+    const readable = readableValue(value, onLoss)
     if (readable.text !== "") fields.push({ label, value: readable.text, multiline: readable.multiline })
   })
   return { ...(title !== undefined ? { title } : {}), fields }
@@ -196,9 +242,18 @@ function itemBlock(record: Record<string, unknown>): ReadablePreviewBlock | unde
  * a person reads it: a list of objects becomes one block per item (its first
  * short field as title, the other fields `label: value`, long texts as
  * paragraphs with real line breaks); a plain object becomes `label: value`
- * lines. No JSON, no literal `\n`, whatever keys the requester invented.
+ * lines. With a loss handler, titles keep their field name, and no unknown
+ * keys, list items or empty values are discarded.
  */
-export function readablePreview(preview: unknown): ReadablePreview {
+export function readablePreview(preview: unknown, onLoss?: () => void): ReadablePreview {
+  const field = (value: unknown, label?: string): ReadablePreviewField => {
+    const { text, multiline } = readableValue(value, onLoss)
+    return { ...(label === undefined ? {} : { label }), value: text, multiline }
+  }
+  if (onLoss && preview !== undefined && (!isRecordValue(preview) && !Array.isArray(preview) ||
+      Object.keys(preview).length === 0)) {
+    return { blocks: [{ fields: [field(preview)] }] }
+  }
   if (preview === null || preview === undefined) return { blocks: [] }
   if (typeof preview === "string") {
     const text = decodeEscapedBreaks(preview).trim()
@@ -208,13 +263,14 @@ export function readablePreview(preview: unknown): ReadablePreview {
   if (Array.isArray(preview)) {
     const blocks: ReadablePreviewBlock[] = []
     for (const item of preview) {
-      if (item === null || item === undefined) continue
+      if (!onLoss && (item === null || item === undefined)) continue
       if (isRecordValue(item)) {
-        const block = itemBlock(item)
+        const block = itemBlock(item, onLoss)
         if (block) blocks.push(block)
+        else if (onLoss) blocks.push({ fields: [field(item)] })
         continue
       }
-      const readable = readableValue(item)
+      const readable = readableValue(item, onLoss)
       if (readable.text !== "") blocks.push({ fields: [{ value: readable.text, multiline: readable.multiline }] })
     }
     return { blocks }
@@ -228,15 +284,15 @@ export function readablePreview(preview: unknown): ReadablePreview {
   }
 
   const entries = Object.entries(preview).filter(
-    ([key, value]) => key !== "presentation" && value !== null && value !== undefined,
+    ([key, value]) => onLoss || (key !== "presentation" && value !== null && value !== undefined),
   )
   let summary: string | undefined
   let summaryKey: string | undefined
   for (const [key, value] of entries) {
     if (typeof value !== "string" || !SUMMARY_KEYS.has(key.toLowerCase())) continue
-    const text = decodeEscapedBreaks(value).trim()
+    const text = onLoss ? completeValue(value, onLoss) : decodeEscapedBreaks(value).trim()
     if (text === "") continue
-    summary = text
+    summary = onLoss && key !== "summary" ? `${visiblePreviewText(key, true, true)}: ${text}` : text
     summaryKey = key
     break
   }
@@ -251,7 +307,23 @@ export function readablePreview(preview: unknown): ReadablePreview {
   }
   for (const [key, value] of entries) {
     if (key === summaryKey) continue
-    if (Array.isArray(value)) {
+    if (onLoss && isRecordValue(value) && Object.keys(value).length > 0) {
+      flush()
+      blocks.push({
+        title: `${visiblePreviewText(key, true, true) || '""'}:`,
+        fields: Object.entries(value).map(([label, item]) => field(item, label)),
+      })
+      continue
+    }
+    if (onLoss && Array.isArray(value) && value.some(isRecordValue)) {
+      flush()
+      blocks.push({ title: `${visiblePreviewText(key, true, true) || '""'}:`, fields: [] })
+      for (const item of value) {
+        blocks.push((isRecordValue(item) && itemBlock(item, onLoss)) || { fields: [field(item)] })
+      }
+      continue
+    }
+    if (!onLoss && Array.isArray(value)) {
       const items = value.filter(item => item !== null && item !== undefined)
       if (items.length === 0) continue
       if (!items.some(isRecordValue)) {
@@ -271,13 +343,13 @@ export function readablePreview(preview: unknown): ReadablePreview {
       }
       continue
     }
-    if (isRecordValue(value)) {
+    if (!onLoss && isRecordValue(value)) {
       flush()
       const block = itemBlock(value)
       if (block) blocks.push({ ...block, title: block.title ?? key })
       continue
     }
-    const readable = readableValue(value)
+    const readable = readableValue(value, onLoss)
     if (readable.text !== "") current.push({ label: key, value: readable.text, multiline: readable.multiline })
   }
   flush()

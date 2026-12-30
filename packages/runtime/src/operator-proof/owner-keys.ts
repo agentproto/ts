@@ -14,7 +14,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { CONFIG_FILE_PATH } from "../config/config.js"
+import { CONFIG_FILE_PATH } from "../config/save-config.js"
 import { currentCallerProof } from "./context.js"
 
 /** A bot alias is a file name: no separator, no leading dot. */
@@ -31,20 +31,39 @@ export class OwnerProofRequiredError extends Error {
   }
 }
 
+type ApprovalSettings = {
+  humanTelegramIds?: unknown
+  permissionTelegramUserIds?: unknown
+  permissionTelegramAlias?: unknown
+  linkAnswerBots?: unknown
+}
+
+function approvalBotAliases(approvals: ApprovalSettings): string[] {
+  const none = (list: unknown): boolean => list === undefined || (Array.isArray(list) && list.length === 0)
+  if (none(approvals.humanTelegramIds) && none(approvals.permissionTelegramUserIds)) return []
+  const trusted = [approvals.permissionTelegramAlias ?? "default", ...(Array.isArray(approvals.linkAnswerBots) ? approvals.linkAnswerBots : [])]
+  return trusted.filter((alias): alias is string => typeof alias === "string").map(alias => alias.toLowerCase())
+}
+
+/** Missing, unreadable or invalid JSON is deferred by the migration. */
+export function readApprovalBotAliases(config: string): string[] | undefined {
+  try {
+    const parsed = JSON.parse(readFileSync(config, "utf8")) as { approvals?: ApprovalSettings } | null
+    return approvalBotAliases(parsed?.approvals ?? {})
+  } catch {
+    return undefined
+  }
+}
+
 /** True when writing the token of `alias` takes the owner's proof. An unreadable config trusts every alias. */
 export function isApprovalBot(alias: string, config: string): boolean {
-  let approvals: { humanTelegramIds?: unknown; permissionTelegramUserIds?: unknown; permissionTelegramAlias?: unknown; linkAnswerBots?: unknown }
+  let approvals: ApprovalSettings
   try {
     approvals = (JSON.parse(readFileSync(config, "utf8")) as { approvals?: typeof approvals }).approvals ?? {}
   } catch (err) {
     return (err as NodeJS.ErrnoException).code !== "ENOENT"
   }
-  // Either list names someone whose tap is an answer: the owners, or the users of the approval bot's buttons.
-  const none = (list: unknown): boolean => list === undefined || (Array.isArray(list) && list.length === 0)
-  if (none(approvals.humanTelegramIds) && none(approvals.permissionTelegramUserIds)) return false
-  const trusted = [approvals.permissionTelegramAlias ?? "default", ...(Array.isArray(approvals.linkAnswerBots) ? approvals.linkAnswerBots : [])]
-  // Compared without case: some file systems give "Default" and "default" the same file.
-  return trusted.some(t => typeof t === "string" && t.toLowerCase() === alias.toLowerCase())
+  return approvalBotAliases(approvals).includes(alias.toLowerCase())
 }
 
 export function assertBotAlias(alias: string): void {

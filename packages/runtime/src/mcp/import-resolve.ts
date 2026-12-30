@@ -102,6 +102,19 @@ export function sameNativeUpstream(a: DiscoveredMcp, b: DiscoveredMcp): boolean 
   return ka !== undefined && ka === stdioKey(b)
 }
 
+/** Same server, to decide a call: unlike {@link sameNativeUpstream}, a command's arguments are compared in
+ *  full, so two scripts run by one program stay two servers. */
+export function sameDecidedServer(a: DiscoveredMcp, b: DiscoveredMcp): boolean {
+  // The type says how each one is reached; a field the other transport uses is ignored.
+  if (a.type === "stdio" || b.type === "stdio") {
+    if (a.type !== b.type || !a.command || !b.command) return false
+    const key = (m: DiscoveredMcp): string => JSON.stringify([m.command!.split(/[\\/]/).pop(), m.args ?? []])
+    return key(a) === key(b)
+  }
+  const ua = normUrl(a.url)
+  return ua !== undefined && ua === normUrl(b.url)
+}
+
 function sameUpstream(a: DiscoveredMcp, b: DiscoveredMcp): boolean {
   const ua = normUrl(a.url)
   const ub = normUrl(b.url)

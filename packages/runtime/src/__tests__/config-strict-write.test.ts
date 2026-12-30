@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { configSet } from "../config/config-tools.js"
-import { ConfigUnreadableError, loadConfigStrict } from "../config/config.js"
+import { CONFIG_VERSION, ConfigUnreadableError, loadConfigStrict, saveConfig, updateConfig } from "../config/config.js"
 import { loadConfigStrictWithRaw } from "../config/config-strict.js"
 import { createRuntimeEvents } from "../events.js"
 import { toolModesSet } from "../tool-mode/mcp-tools.js"
@@ -60,6 +60,30 @@ describe("a key written twice beside an access section", () => {
     const file = join(home, "config.json")
     writeFileSync(file, '{"daemon":{"port":1,"port":2}}')
     await expect(loadConfigStrict(file)).resolves.toEqual({ daemon: { port: 2 } })
+  })
+
+  it("can refuse duplicates even without an access section on both read and update", async () => {
+    const raw = '{"daemon":{"port":1,"port":2}}'
+    writeFileSync(file(), raw)
+    await expect(loadConfigStrict(file(), { rejectDuplicateKeys: true })).rejects.toThrow(/names a key twice/)
+    await expect(updateConfig(() => { throw new Error("mutation should not run") }, {
+      path: file(), rejectDuplicateKeys: true,
+    })).rejects.toThrow(/names a key twice/)
+    expect(readFileSync(file(), "utf8")).toBe(raw)
+  })
+})
+
+describe("preserveVersion", () => {
+  it("keeps a supplied version or its absence when requested, stamps by default", async () => {
+    await saveConfig({ version: 17 }, file(), { preserveVersion: true })
+    expect(await loadConfigStrict()).toEqual({ version: 17 })
+    await updateConfig(current => ({ config: { ...current, daemon: { port: 4321 } }, value: undefined }), { preserveVersion: true })
+    expect(await loadConfigStrict()).toEqual({ version: 17, daemon: { port: 4321 } })
+    await saveConfig({}, file(), { preserveVersion: true })
+    await updateConfig(current => ({ config: { ...current, daemon: { port: 4321 } }, value: undefined }), { preserveVersion: true })
+    expect(await loadConfigStrict()).toEqual({ daemon: { port: 4321 } })
+    await saveConfig({ version: 17 }, file())
+    expect(await loadConfigStrict()).toEqual({ version: CONFIG_VERSION })
   })
 })
 

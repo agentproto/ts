@@ -119,7 +119,7 @@
   },
   "packages/runtime": {
     "asUnknownAs": 73,
-    "explicitAny": 15
+    "explicitAny": 14
   },
   "packages/secrets": {
     "asUnknownAs": 3

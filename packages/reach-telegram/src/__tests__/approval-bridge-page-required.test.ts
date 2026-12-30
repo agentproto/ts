@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest"
 
 import { createApprovalTelegramBridge } from "../approval-bridge.js"
+import { htmlToPlain } from "../approval-card-text.js"
 import type { BridgeApprovalEvents, BridgeApprovalRecord, BridgeApprovalsEngine } from "../host.js"
 
 function record(preview: unknown): BridgeApprovalRecord {
@@ -23,7 +24,7 @@ function record(preview: unknown): BridgeApprovalRecord {
   }
 }
 
-function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string; failWhenTextHas?: string } = {}) {
+function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string | { refusal: string }; failWhenTextHas?: string; rejectHtml?: boolean } = {}) {
   const engine: BridgeApprovalsEngine = {
     get: id => (id === rec.id ? rec : undefined),
     decideByChannel: async () => rec,
@@ -32,16 +33,25 @@ function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string; failWhenText
     getAdapterState: () => undefined,
     listAdapterStates: () => [],
   }
-  const sent: Array<{ text: string; keyboard: Array<Array<{ text: string }>> }> = []
+  const sent: Array<{ text: string; keyboard: Array<Array<{ text: string }>>; parseMode?: string }> = []
+  let htmlAttempts = 0
   const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}")) as {
       text?: string
+      parse_mode?: string
       reply_markup?: { inline_keyboard: Array<Array<{ text: string }>> }
     }
     if (opts.failWhenTextHas && body.text?.includes(opts.failWhenTextHas)) {
       return new Response(JSON.stringify({ ok: false, description: "boom" }), { status: 400 })
     }
-    sent.push({ text: body.text ?? "", keyboard: body.reply_markup?.inline_keyboard ?? [] })
+    if (body.parse_mode) {
+      htmlAttempts++
+      if (opts.rejectHtml) return new Response(JSON.stringify({ ok: false, description: "can't parse entities" }), { status: 400 })
+    }
+    if ((body.parse_mode ? htmlToPlain(body.text ?? "") : body.text ?? "").length > 4096) {
+      return new Response(JSON.stringify({ ok: false, description: "message is too long" }), { status: 400 })
+    }
+    sent.push({ text: body.text ?? "", keyboard: body.reply_markup?.inline_keyboard ?? [], parseMode: body.parse_mode })
     return new Response(JSON.stringify({ ok: true, result: { message_id: sent.length } }), { status: 200 })
   }) as typeof fetch
   const events: BridgeApprovalEvents = { onAny: () => () => {} }
@@ -58,12 +68,102 @@ function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string; failWhenText
     onError: e => errors.push(e),
     ...(opts.pageUrl ? { pageUrl: () => opts.pageUrl } : {}),
   })
-  return { bridge, sent, errors }
+  return { bridge, sent, errors, htmlAttempts: () => htmlAttempts }
 }
 
 const labels = (kb: Array<Array<{ text: string }>>) => kb.flat().map(b => b.text)
 const decisionButtons = (all: Array<{ keyboard: Array<Array<{ text: string }>> }>) =>
   all.flatMap(m => labels(m.keyboard)).filter(t => t === "Approve" || t === "Refuse")
+
+describe("complete convention cards", () => {
+  const preview = (count: number) => ({
+    summary: "Review the sections",
+    sections: Array.from({ length: count }, (_, i) => ({
+      title: `Section ${i + 1}`,
+      text: String.fromCharCode(97 + i).repeat(600),
+    })),
+  })
+
+  it.each([undefined, "https://example.test/p/1"])("fits all five 600-character sections in one decision message (page %s)", async pageUrl => {
+    const input = preview(5)
+    const rec = record(input)
+    const { bridge, sent } = setup(rec, { pageUrl })
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    expect(sent).toHaveLength(1)
+    expect(labels(sent[0]!.keyboard)).toEqual(["Approve", "Refuse"])
+    expect(sent[0]!.text).toContain(input.summary)
+    for (const { title, text } of input.sections) expect(sent[0]!.text).toContain(`<b>${title}</b>\n│ ${text}\n`)
+    expect(sent[0]!.text).not.toContain("[cut here:")
+  })
+
+  it("offers only Voir when twenty more sections put the preview over the message limit", async () => {
+    const rec = record(preview(25))
+    const { bridge, sent } = setup(rec, { pageUrl: "https://example.test/p/1" })
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    expect(sent).toHaveLength(1)
+    expect(labels(sent[0]!.keyboard)).toEqual(["Voir"])
+    expect(sent[0]!.text).toContain('20 more sections on the approval page ("Voir").')
+  })
+
+  it("shows link addresses and counts them toward the card limit", async () => {
+    const label = "https://example.test/label"
+    const url = "https://example.test/receipt"
+    const short = record({ summary: `[${label}](${url})`, links: [{ label, url }] })
+    const setupShort = setup(short)
+    await setupShort.bridge.announce(short.id)
+    expect(htmlToPlain(setupShort.sent[0]!.text).split(`${label} (${url})`)).toHaveLength(3)
+    expect(decisionButtons(setupShort.sent)).toEqual(["Approve", "Refuse"])
+
+    const links = Array.from({ length: 3 }, (_, i) => ({ label: `Receipt ${i}`, url: url + "a".repeat(1900 - url.length) }))
+    const long = record({ links })
+    const setupLong = setup(long, { pageUrl: "https://example.test/p/1" })
+    await setupLong.bridge.announce(long.id)
+    expect(labels(setupLong.sent[0]!.keyboard)).toEqual(["Voir"])
+  })
+
+  it("names files in mail previews and applies the file name limit", async () => {
+    const rec = record({ kind: "mail", subject: "Hello", attachments: ["letter.pdf", { fileName: "copy.pdf", sizeBytes: 11 }] })
+    const mail = setup(rec)
+    await mail.bridge.announce(rec.id)
+    expect(decisionButtons(mail.sent)).toEqual(["Approve", "Refuse"])
+    expect(htmlToPlain(mail.sent[0]!.text)).toContain("Files: letter.pdf, copy.pdf (not sent here)")
+    const long = record({ kind: "mail", attachments: [{ fileName: "a".repeat(121) + ".pdf" }] })
+    const page = setup(long, { pageUrl: "https://example.test/p/1" })
+    await page.bridge.announce(long.id)
+    expect(labels(page.sent[0]!.keyboard)).toEqual(["Voir"])
+  })
+
+  it("renders the reminder preface", async () => {
+    const rec = record({ summary: "Ready" })
+    const { bridge, sent } = setup(rec)
+    await bridge.announce(rec.id, { preface: "Reminder \u2800\u202e" })
+    expect(htmlToPlain(sent[0]!.text)).toMatch(/^Reminder \\u2800\\u202e\n\n/)
+  })
+
+  it("delivers bounded plain parts after a formatting error", async () => {
+    const rec = record({ summary: "Entire request" })
+    const preface = "0123456789".repeat(450)
+    const { bridge, sent } = setup(rec, { rejectHtml: true })
+    await bridge.announce(rec.id, { preface })
+    expect(sent.length).toBeGreaterThan(1)
+    expect(sent.every(part => !part.parseMode && part.text.length <= 4096)).toBe(true)
+    expect(sent.map(item => item.text).join("").startsWith(preface)).toBe(true)
+    expect(decisionButtons(sent.slice(0, -1))).toEqual([])
+    expect(labels(sent.at(-1)!.keyboard)).toEqual(["Approve", "Refuse"])
+    expect(sent.at(-1)!.text).toContain("Entire request")
+  })
+
+  it("keeps text and buttons over the formatting entity limit", async () => {
+    const summary = Array.from({ length: 110 }, (_, i) => `**${i}**`).join(" ")
+    const rec = record({ summary })
+    const { bridge, sent, htmlAttempts } = setup(rec)
+    await bridge.announce(rec.id)
+    expect(htmlAttempts()).toBe(0)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.text).toContain(summary)
+    expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
+  })
+})
 
 describe("a page-required request with no page address", () => {
   it("webview: a notice only, no Approve or Refuse anywhere", async () => {
@@ -122,4 +222,83 @@ describe("the full-text fallback (card cut, no page address)", () => {
     expect(decisionButtons(sent)).toEqual([])
     expect(sent[sent.length - 1]!.text).toContain("Cannot be decided from Telegram")
   })
+
+  it("offers only the page when the compact card cannot fit the whole preview", async () => {
+    const rec = record(longPreview("REVIEW", 6000))
+    const { bridge, sent } = setup(rec, { pageUrl: "https://example.test/p/1" })
+    await bridge.announce(rec.id)
+    expect(sent).toHaveLength(1)
+    expect(labels(sent[0]!.keyboard)).toEqual(["Voir"])
+    expect(sent[0]!.text).toContain("[cut here:")
+  })
+
+  it("keeps decision buttons when unexpected fields all fit on the card", async () => {
+    const rec = record({ sections: [{ title: "Order", body: "Ready", text: "Confirm", amount: 25 }], note: null })
+    const { bridge, sent } = setup(rec)
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    expect(sent).toHaveLength(1)
+    expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
+    expect(sent[0]!.text).toContain("Ready\n│ text: Confirm\n│ amount: 25")
+    expect(sent[0]!.text).toContain("note: null")
+  })
+
+  it("does not mistake preview text for the renderer's cut signal", async () => {
+    const rec = record({ summary: "Ready", note: "[cut here: an example]" })
+    const { bridge, sent } = setup(rec)
+    expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+    expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
+  })
+
+  it("offers only the page when a value cannot be shown, or no decision without a page", async () => {
+    const beyondLimit = Array.from({ length: 70 }).reduce<unknown>(value => ({ child: value }), "end")
+    const rec = record({ summary: "Ready", data: beyondLimit })
+    const page = setup(rec, { pageUrl: "https://example.test/p/1" })
+    await page.bridge.announce(rec.id)
+    expect(labels(page.sent[0]!.keyboard)).toEqual(["Voir"])
+    const chat = setup(rec)
+    await chat.bridge.announce(rec.id)
+    expect(decisionButtons(chat.sent)).toEqual([])
+    expect(chat.sent.at(-1)!.text).toContain("Cannot be decided from Telegram")
+  })
+})
+
+it("shows the policy refusal with the native decision buttons when the card can be reviewed in chat", async () => {
+  const rec = record({ summary: "Short" })
+  const { bridge, sent } = setup(rec, { pageUrl: { refusal: "Open it in the paired browser." } })
+  expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+  expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
+  expect(sent[0]!.text).toContain("Open it in the paired browser.")
+  expect(labels(sent[0]!.keyboard)).not.toContain("Voir")
+})
+
+it("gives the paired-browser instruction for page-only cards", async () => {
+  const rec = record({ presentation: "webview", summary: "Short" })
+  const { bridge, sent } = setup(rec, { pageUrl: { refusal: "Open it in the paired browser." } })
+  expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+  expect(sent[0]!.text).toContain("Open it in the paired browser.")
+  expect(sent[0]!.text).not.toContain("approvals.uiBaseUrl")
+  expect(decisionButtons(sent)).toEqual([])
+})
+
+it.each([
+  ["long title", { summary: "Short" }, "x".repeat(301)],
+  ["total cap", { summary: "word ".repeat(16000) }, "Review"],
+] as const)("withholds a native decision for an incomplete request (%s)", async (_case, preview, title) => {
+  const rec = { ...record(preview), title }
+  const { bridge, sent } = setup(rec, { pageUrl: { refusal: "Open it in the paired browser." } })
+  await bridge.announce(rec.id)
+  expect(decisionButtons(sent)).toEqual([])
+  expect(sent.at(-1)?.text).toContain("Part of this request was cut or could not be sent")
+  expect(sent.some(card => card.text.includes("approvals.uiBaseUrl"))).toBe(false)
+})
+
+it.each([
+  ["section without a title", { sections: [{ text: "Details" }] }, "Details"],
+  ["link without HTTPS", { links: [{ url: "http://example.test/" }] }, "http://example.test/"],
+] as const)("keeps the native decision under a policy refusal when the chat shows the whole request (%s)", async (_case, preview, shown) => {
+  const rec = record(preview)
+  const { bridge, sent } = setup(rec, { pageUrl: { refusal: "Open it in the paired browser." } })
+  await bridge.announce(rec.id)
+  expect(sent.some(card => card.text.includes(shown))).toBe(true)
+  expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
 })

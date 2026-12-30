@@ -16,8 +16,14 @@ import {
   CONFIG_KEYS,
   CONFIG_KEYS_NOT_EXPOSED,
 } from "../config/config-schema.js"
+import type { AgentprotoConfig } from "../config/config.js"
 
 describe("agentprotoConfigSchema", () => {
+  it("preserves a malformed link policy for the live validator", () => {
+    const apps: AgentprotoConfig["apps"] = agentprotoConfigSchema.parse({ apps: { linkPolicy: null } }).apps
+    expect(apps?.linkPolicy).toBeNull()
+  })
+
   it("accepts a realistic full config", () => {
     const full = {
       version: 1,

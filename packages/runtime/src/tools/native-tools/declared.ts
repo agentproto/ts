@@ -1,9 +1,12 @@
 /**
- * An agent card's `metadata.agentproto.nativeTools: none`: the agent has none
- * of the harness's own built-in tools, only the daemon tools it lists. It sits
- * under `metadata`, where AIP-42 puts the settings of one host.
+ * An agent card's `metadata.agentproto.nativeTools`: the harness's own
+ * built-in tools are limited. `none` gives the agent none of them; `web-search`
+ * keeps only web search (and refuses on a harness that cannot do that for sure).
+ * It sits under `metadata`, where AIP-42 puts the settings of one host.
  */
 import type { AgentHandle } from "@agentproto/agent"
+
+export type NativeToolsMode = "none" | "web-search"
 
 export const AGENT_NATIVE_TOOLS_INVALID = "agent_native_tools_invalid"
 
@@ -22,21 +25,21 @@ const field = (v: unknown, key: string): unknown =>
 /**
  * What the card declares. `toolsDeclared`: it has a `tools` key. Without one
  * the agent is offered every daemon tool, the ones that run commands included,
- * so `none` would promise something it does not hold: refused.
+ * so `none` or `web-search` would promise something it does not hold: refused.
  */
-export function declaredNativeTools(handle: Pick<AgentHandle, "id" | "metadata">, toolsDeclared: boolean): "none" | undefined {
+export function declaredNativeTools(handle: Pick<AgentHandle, "id" | "metadata">, toolsDeclared: boolean): NativeToolsMode | undefined {
   const value = field(field(handle.metadata, "agentproto"), "nativeTools")
   if (value === undefined) return undefined
-  if (value !== "none") {
+  if (value !== "none" && value !== "web-search") {
     throw new NativeToolsDeclarationError(
-      `agent "${handle.id}": metadata.agentproto.nativeTools must be "none" (or be left out), not ${JSON.stringify(value)}.`,
+      `agent "${handle.id}": metadata.agentproto.nativeTools must be "none" or "web-search" (or be left out), not ${JSON.stringify(value)}.`,
     )
   }
   if (!toolsDeclared) {
     throw new NativeToolsDeclarationError(
-      `agent "${handle.id}": metadata.agentproto.nativeTools: none needs a \`tools\` list in the same AGENT.md, naming the only tools the agent has. ` +
+      `agent "${handle.id}": metadata.agentproto.nativeTools: ${value} needs a \`tools\` list in the same AGENT.md, naming the only tools the agent has. ` +
         "An empty list (`tools: []`) gives it none.",
     )
   }
-  return "none"
+  return value
 }

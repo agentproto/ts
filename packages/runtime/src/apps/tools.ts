@@ -2,7 +2,7 @@ import { runBundledAppTool } from "./bundled-tool.js"
 import { installedUiRecord } from "./install/installed-ui.js"
 import { registerAppInstallTool } from "./install/app-install-tool.js"
 import { removeInstalledApp, type RemoveAppDeps } from "./install/remove-app.js"
-import { errorResult, textResult } from "./install/tool-result.js"
+import { errorResult, installPayload, textResult } from "./install/tool-result.js"
 export { errorResult, textResult }
 import { createRemoteCatalogEntryLoader } from "./install/catalog-entries.js"
 import { PANEL_CONFIRMED_INSTALL_TOOLS, guardPanelInstall } from "./install/panel-confirm.js"
@@ -101,6 +101,7 @@ import { APP_DATA_DIR_ENV } from "../sessions/contract.js"
 import type { AgentAdapterResolver } from "../http/http-adapter-types.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
 import { appManifestMtime, resyncLocalApp, resyncStaleLocalApps, type LocalInstaller } from "./local-resync.js"
+import { linkRouteNote, type LinkRouteNote } from "./install/owner-opens.js"
 import { createAppRegistry, type AppRegistry, type AppSource, type AppRunSession, type InstalledApp, type InstalledAppLicense, type InstalledAppRef } from "./registry.js"
 import { appDataPlanDir, configuredAppDataDir } from "./data-plan.js"
 import { checkDataLocation } from "./data-location.js"
@@ -108,7 +109,7 @@ import { pageToolsDaemonProblem, withoutPageTools, isPageOnly, pageOnlyIds, page
 import { exposedCallRefusal } from "./exposed-call-refusal.js"
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
 import {
-  appVersionProblem, planExposedTools, unexposedRequiredTools, unmetRequires,
+  appVersionProblem, planExposedTools, unexposedRequiredTools, unmetRequires, unmetRequiresField,
   type ExposedToolCaller, type ExposedToolsMode, type UnmetRequirement,
 } from "../tools/exposed-tools-policy.js"
 import { checkInstallBindings, resolveServiceBindings, resolveToolBindings, serviceStartEnvironment, withToolBindings, type AppBindContext } from "./data-bindings.js"
@@ -1377,7 +1378,7 @@ export async function performInstall(
   resolveAgentAdapter?: AgentAdapterResolver,
   opts?: PerformInstallOptions,
 ): Promise<
-  | {
+  | ({
       ok: true
       record: Awaited<ReturnType<typeof appRegistry.upsertApp>>
       services?: AppServiceInstallReport
@@ -1385,7 +1386,7 @@ export async function performInstall(
       unmetRequires?: UnmetRequirement[]
       /** Non-fatal install alerts (e.g. an existing app whose DATA.md is not readable yet). */
       warnings?: string[]
-    }
+    } & LinkRouteNote)
   | { ok: false; error: string }
 > {
   // `loadAppHandle` reads `ui.path` eagerly and throws when it's missing —
@@ -1785,6 +1786,7 @@ export async function performInstall(
   return {
     ok: true,
     record,
+    ...await linkRouteNote(installed?.ui?.linkRoute, record.ui?.linkRoute),
     ...(services !== undefined ? { services } : {}),
     ...(unmet.length > 0 ? { unmetRequires: unmet } : {}),
     ...(installWarnings.length > 0 ? { warnings: installWarnings } : {}),
@@ -1822,30 +1824,7 @@ function serviceInstallReport(result: EnsureAppServiceOwnersResult): AppServiceI
   return Object.keys(report).length > 0 ? report : undefined
 }
 
-/** `{ unmetRequires }` for an app listing, recomputed from the registry; empty when every dependency holds. */
-function unmetRequiresField(appRegistry: AppRegistry, app: InstalledApp): { unmetRequires?: UnmetRequirement[] } {
-  const unmet = unmetRequires(appRegistry, app.requiresApps)
-  return unmet.length > 0 ? { unmetRequires: unmet } : {}
-}
-
-/** `app_install`'s payload: the record, plus the service report and the unmet `requires.apps` when any. */
-export function installPayload(result: {
-  record: object
-  services?: AppServiceInstallReport
-  unmetRequires?: UnmetRequirement[]
-  warnings?: string[]
-  importBinding?: { bound: string[]; warnings: string[] }
-}): object {
-  return {
-    ...result.record,
-    ...(result.importBinding && (result.importBinding.bound.length > 0 || result.importBinding.warnings.length > 0)
-      ? { importBinding: result.importBinding }
-      : {}),
-    ...(result.services !== undefined ? { services: result.services } : {}),
-    ...(result.unmetRequires !== undefined ? { unmetRequires: result.unmetRequires } : {}),
-    ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
-  }
-}
+export { installPayload }
 
 /**
  * Re-resolve every `incomplete` registry record (a partial record written by
@@ -1947,6 +1926,7 @@ export async function repairWorktreeMissingApps(
     if (!result.ok || result.record.appId !== appId) continue
     appRegistry.recordRepoint(appId, from, to)
     console.warn(`[app-registry] re-pointed "${appId}" from ${from} (dir missing) to ${to} (main worktree copy)`)
+    if (result.linkRouteAdded) console.warn(`[app-registry] "${appId}" now declares ui.linkRoute: telegram-allowed.`)
     repaired.push(appId)
   }
   return repaired
@@ -3125,6 +3105,7 @@ export function registerAppTools(
     async input => {
       const scopeId = input.scopeId ?? "root"
       let installed = appRegistry.getApp(input.appId)
+      let linkRouteAdded: LinkRouteNote["linkRouteAdded"]
 
       if (!installed && input.dir) {
         const installResult = await performInstall(input.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
@@ -3134,6 +3115,7 @@ export function registerAppTools(
         })
         if (!installResult.ok) return errorResult(`app_apply: ${installResult.error}`)
         installed = installResult.record
+        linkRouteAdded = installResult.linkRouteAdded
         await bindImportsAfterInstall(installed)
         opts.onAppsChanged?.()
       } else if (!installed) {
@@ -3170,6 +3152,7 @@ export function registerAppTools(
         scopeId: mount.scopeId,
         appId: mount.appId,
         appliedAt: mount.appliedAt,
+        ...(linkRouteAdded !== undefined ? { linkRouteAdded } : {}),
         agents: installed.agents,
         workflows: installed.workflows,
         unvalidatedAgentTools: installed.unvalidatedAgentTools,
@@ -3283,7 +3266,7 @@ export function registerAppTools(
   })
 
   registerAppLinkMintTool(server, {
-    appRegistry,
+    appRegistry, ...(opts.callerSessionId !== undefined ? { callerSessionId: opts.callerSessionId } : {}),
     ...(opts.share ? { share: opts.share } : {}),
   })
 

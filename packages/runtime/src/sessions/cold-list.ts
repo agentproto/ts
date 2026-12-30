@@ -18,9 +18,10 @@
  *  - marked `cold: true`, and terminal (`alive: false`) — the registry has no
  *    process for it, so a sidecar that still claims `running`/`starting` is
  *    stale (the same reclassification boot-load applies) and lands `killed`.
- *  - cached for {@link COLD_TTL_MS} per base dir: the fallback is a
- *    best-effort rescue, not a hot path, and a store with thousands of
- *    sidecars must not be re-scanned on every poll.
+ *  - read from the store's cold catalog (`cold-catalog.ts`), one file, never
+ *    one sidecar per session; the full scan runs once, to build it.
+ *  - cached for {@link COLD_TTL_MS} per base dir, so a poll does not parse
+ *    the catalog again.
  *
  * Pure apart from the explicit disk reads; the callers own scoping, filters
  * and pagination.
@@ -30,16 +31,16 @@ import { existsSync, writeFileSync } from "node:fs"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
 
+import { noteSessionGone, readColdCatalog, resetColdCatalogListing } from "./cold-catalog.js"
 import {
   deriveIndexFromTranscript,
   deriveIndexFromTranscriptAsync,
   mapSessionIndexBatches,
-  readAllSessionIndexesAsync,
   readSessionIndex,
   readSessionIndexAsync,
   type SessionIndexEntry,
 } from "./index-store.js"
-import { defaultTranscriptBaseDir, sessionEventsPath } from "../transcripts/transcript-writer.js"
+import { defaultTranscriptBaseDir } from "../transcripts/transcript-writer.js"
 import { toList, type StringOrList } from "./list-filters.js"
 import type { SessionDescriptor, SessionKind, SessionStatus, SessionsRegistry } from "./types.js"
 
@@ -154,23 +155,12 @@ interface ColdCache {
   expiry: NodeJS.Timeout
 }
 
-/** A partial scan: only the sessions written since `sinceMs`. */
-interface RecentCache {
-  baseDir: string
-  sinceMs: number
-  rows: SessionDescriptor[]
-  expiry: NodeJS.Timeout
-}
-
 let cache: ColdCache | undefined
-let recent: RecentCache | undefined
-/** Bumped by a reset, so a scan started before it never fills the cache. */
-let generation = 0
 const inFlight = new Map<string, Promise<SessionDescriptor[]>>()
 
-/** Rows still retained in the scan caches, including after their read TTL. */
+/** Rows still retained in the scan cache, including after their read TTL. */
 export function coldSessionCacheSize(): number {
-  return (cache?.rows.length ?? 0) + (recent?.rows.length ?? 0)
+  return cache?.rows.length ?? 0
 }
 
 function clearCachedRows(): void {
@@ -178,17 +168,13 @@ function clearCachedRows(): void {
   cache = undefined
 }
 
-function clearRecentRows(): void {
-  if (recent) clearTimeout(recent.expiry)
-  recent = undefined
-}
-
-/** Drop cached rows and prevent pending scans from repopulating the cache. */
+/** Drop cached rows and prevent pending scans from repopulating the cache.
+ *  The next read also lists the store again (a caller that deleted session
+ *  directories resets it). */
 export function resetColdSessionCache(): void {
   clearCachedRows()
-  clearRecentRows()
   inFlight.clear()
-  generation += 1
+  resetColdCatalogListing()
 }
 
 /** Coarse file clocks can stamp a write slightly before the record it holds. */
@@ -206,11 +192,17 @@ export function mayHoldRecordsSince(file: { mtimeMs: number; ctimeMs: number }, 
   return Math.max(file.mtimeMs, file.ctimeMs) + FILE_CLOCK_SLACK_MS >= sinceMs
 }
 
+/** Newest activity first; a stable sort keeps catalog order for ties. */
+function compareActivity(a: SessionDescriptor, b: SessionDescriptor): number {
+  return (b.lastActivityAt ?? b.startedAt).localeCompare(a.lastActivityAt ?? a.startedAt)
+}
+
 /**
- * The on-disk session rows, newest activity first. Concurrent calls for a
- * directory share a scan; the latest cached directory's rows are released
- * {@link COLD_TTL_MS} after the scan ENDS, so a scan slower than the TTL still
- * serves the calls that follow it. Treat the returned array as read-only.
+ * The on-disk session rows, newest activity first, from the store's cold
+ * catalog. Concurrent calls for a directory share a read; the latest cached
+ * directory's rows are released {@link COLD_TTL_MS} after the read ENDS, so a
+ * read slower than the TTL still serves the calls that follow it. Treat the
+ * returned array as read-only.
  */
 export function coldSessionRows(
   baseDir?: string,
@@ -222,8 +214,9 @@ export function coldSessionRows(
   if (pending) return pending
 
   const startedAt = Date.now()
-  const scan = readAllSessionIndexesAsync(dir, async entry => !await isForgottenSessionAsync(entry.id, dir), sessionDescriptorFromIndexEntry)
-    .then(rows => {
+  const scan = readColdCatalog(dir, id => isForgottenSessionAsync(id, dir))
+    .then(entries => {
+      const rows = entries.map(sessionDescriptorFromIndexEntry).sort(compareActivity)
       if (inFlight.get(dir) === scan) {
         clearCachedRows()
         const expiry = setTimeout(clearCachedRows, COLD_TTL_MS)
@@ -239,41 +232,6 @@ export function coldSessionRows(
   return scan
 }
 
-/**
- * The on-disk rows whose transcript may hold records written since `sinceMs`
- * (see {@link mayHoldRecordsSince}), and possibly older ones: callers still
- * filter by record. One `stat` per directory replaces reading every sidecar.
- *
- * The result is reused for {@link COLD_TTL_MS} by calls asking for the same
- * start or a later one, which is what the pages of one windowed read do.
- */
-export async function coldSessionRowsSince(sinceMs: number, baseDir?: string): Promise<SessionDescriptor[]> {
-  const dir = baseDir ?? defaultTranscriptBaseDir()
-  if (cache && cache.baseDir === dir && Date.now() - cache.at < COLD_TTL_MS) return cache.rows
-  if (recent && recent.baseDir === dir && recent.sinceMs <= sinceMs) return recent.rows
-
-  const startedIn = generation
-  const rows = await readAllSessionIndexesAsync(
-    dir,
-    async entry => !await isForgottenSessionAsync(entry.id, dir),
-    sessionDescriptorFromIndexEntry,
-    async id => {
-      try {
-        return mayHoldRecordsSince(await stat(sessionEventsPath(id, dir)), sinceMs)
-      } catch {
-        return false // no transcript: no record to return
-      }
-    },
-  )
-  if (generation === startedIn) {
-    clearRecentRows()
-    const expiry = setTimeout(clearRecentRows, COLD_TTL_MS)
-    expiry.unref()
-    recent = { baseDir: dir, sinceMs, rows, expiry }
-  }
-  return rows
-}
-
 /** Drop the rows the registry says it can no longer open. */
 async function keepVisible(
   registry: Pick<SessionsRegistry, "get" | "hasSessionForHistory">,
@@ -286,7 +244,7 @@ async function keepVisible(
 }
 
 /** The on-disk rows of `ids` only: one sidecar read each, never the store scan. */
-async function coldSessionRowsById(ids: readonly string[], baseDir: string): Promise<SessionDescriptor[]> {
+export async function coldSessionRowsById(ids: readonly string[], baseDir: string): Promise<SessionDescriptor[]> {
   const entries = await mapSessionIndexBatches(ids, async id => {
     if (!isSafeSessionDirName(id) || await isForgottenSessionAsync(id, baseDir)) return undefined
     const entry = (await readSessionIndexAsync(id, baseDir)) ?? await deriveIndexFromTranscriptAsync(id, baseDir)
@@ -375,7 +333,9 @@ export function markSessionForgotten(id: string, baseDir: string): void {
     // A session without a transcript directory cannot be rediscovered.
     if (code !== "EEXIST" && code !== "ENOENT") throw error
   }
-  resetColdSessionCache()
+  noteSessionGone(id, baseDir)
+  clearCachedRows()
+  inFlight.clear()
 }
 
 /**

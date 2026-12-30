@@ -305,6 +305,7 @@ export const claudeCode: AgentCliHandle = defineHarness({
       via: "claude-options",
       provenOn: { "@agentclientprotocol/claude-agent-acp": "0.120.1" },
       binaryEnv: ["CLAUDE_CODE_EXECUTABLE"],
+      webSearch: true,
     },
     // AIP-72 section 9: the driver projects in-force memory into the
     // session's auto-memory dir (`<configDir>/memory`, pinned through

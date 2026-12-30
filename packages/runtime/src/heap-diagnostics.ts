@@ -12,7 +12,8 @@
  *    A floor that climbs while the structure sizes stay flat points at a
  *    retainer nobody counts yet; a structure that climbs with it names the
  *    owner. A floor that rises by `HEAP_CLIMB_BYTES` since the last line gets
- *    one at once: a heap can fill well inside one interval.
+ *    one at once: a heap can fill well inside one interval. Past half of the
+ *    heap limit there is one every ten seconds, so a crash leaves a trail.
  *  - an on-demand heap snapshot (`writeHeapSnapshotGuarded`) for the
  *    operator-only `POST /debug/heap-snapshot` route. It refuses when free
  *    memory (capped by the cgroup v2 limit, if any) cannot hold it and writes under `~/.agentproto/heap-snapshots/`.
@@ -26,7 +27,7 @@ import { mkdirSync, readFileSync } from "node:fs"
 import { freemem } from "node:os"
 import { join } from "node:path"
 import { constants as perfConstants, monitorEventLoopDelay, PerformanceObserver } from "node:perf_hooks"
-import { writeHeapSnapshot } from "node:v8"
+import { getHeapStatistics, writeHeapSnapshot } from "node:v8"
 
 /** Default cadence of the `[heap]` log line. */
 export const DEFAULT_HEAP_LOG_INTERVAL_MS = 5 * 60_000
@@ -40,6 +41,13 @@ export const MAX_HEAP_LOG_INTERVAL_MS = 2 ** 31 - 1
 
 /** Rise of the post-GC floor since the last `[heap]` line that is logged without waiting for the next one. */
 export const HEAP_CLIMB_BYTES = 512 * 1024 * 1024
+
+/** Cadence of the `[heap]` line while the heap is near its limit. */
+export const NEAR_LIMIT_INTERVAL_MS = 10_000
+
+/** Shares of the heap limit where that cadence starts and stops. */
+const NEAR_LIMIT_ENTER = 0.5
+const NEAR_LIMIT_LEAVE = 0.4
 
 /** Free memory a snapshot needs on top of the live heap: writing one costs
  *  roughly the heap again in native memory, plus headroom for the daemon. */
@@ -77,6 +85,7 @@ export interface HeapMonitorOptions {
   log?: (line: string) => void
   memoryUsage?: () => NodeJS.MemoryUsage
   activeResources?: () => string[]
+  heapStatistics?: () => { used_heap_size: number; heap_size_limit: number }
   now?: () => Date
   /** Subscribe to GC completions (seam for tests). Returns an unsubscribe. */
   observeGc?: (onMajorGc: () => void) => () => void
@@ -144,6 +153,7 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
   const probes = opts.probes ?? {}
   const memoryUsage = opts.memoryUsage ?? (() => process.memoryUsage())
   const activeResources = opts.activeResources ?? (() => process.getActiveResourcesInfo())
+  const heapStatistics = opts.heapStatistics ?? getHeapStatistics
   const now = opts.now ?? (() => new Date())
   const log = opts.log ?? (line => console.log(line))
   let afterMajorGc: HeapReport["afterMajorGc"]
@@ -192,16 +202,27 @@ export function startHeapMonitor(opts: HeapMonitorOptions = {}): HeapMonitor {
     }
   }
 
+  let nearLimit = false
+  const checkLimit = (): void => {
+    const { used_heap_size: used, heap_size_limit: limit } = heapStatistics()
+    nearLimit = used >= limit * (nearLimit ? NEAR_LIMIT_LEAVE : NEAR_LIMIT_ENTER)
+    if (nearLimit) logReport(` heapLimit=${mb(limit)}`)
+  }
+
   let timer: ReturnType<typeof setInterval> | undefined
+  let limitTimer: ReturnType<typeof setInterval> | undefined
   if (intervalMs > 0) {
     timer = setInterval(() => logReport(), intervalMs)
     timer.unref?.()
+    limitTimer = setInterval(checkLimit, NEAR_LIMIT_INTERVAL_MS)
+    limitTimer.unref?.()
   }
 
   return {
     report,
     stop() {
       if (timer) clearInterval(timer)
+      if (limitTimer) clearInterval(limitTimer)
       timer = undefined
       delay?.disable()
       unobserve()

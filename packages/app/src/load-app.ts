@@ -76,6 +76,7 @@ interface AppFrontmatterUi {
   readonly tools?: readonly string[]
   readonly renders?: readonly string[]
   readonly pageTools?: readonly string[]
+  readonly linkRoute?: unknown
   readonly toolScope?: Readonly<Record<string, Readonly<Record<string, string>>>>
   readonly port?: number
   readonly hidden?: boolean
@@ -428,7 +429,7 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
     }
   }
 
-  let ui
+  let ui: AppUiDefinition | undefined
   if (fm.ui) {
     const uiPath = resolveRef(dir, fm.ui.path)
     let html: string
@@ -440,6 +441,10 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
       )
     }
     const build = parseUiBuildFrontmatter(fm.ui.build, appPath)
+    const declaredRoute = fm.ui.linkRoute
+    if (declaredRoute !== undefined && declaredRoute !== "telegram-allowed" && declaredRoute !== "end-to-end-only") {
+      console.warn("Unrecognized ui.linkRoute in APP.md. Using end-to-end-only.")
+    }
     ui = {
       html,
       ...(fm.ui.title !== undefined ? { title: fm.ui.title } : {}),
@@ -447,6 +452,9 @@ export async function loadAppHandle(dir: string): Promise<AppHandle> {
       ...(fm.ui.tools !== undefined ? { tools: fm.ui.tools } : {}),
       ...(fm.ui.pageTools !== undefined ? { pageTools: fm.ui.pageTools } : {}),
       ...(fm.ui.renders !== undefined ? { renders: fm.ui.renders } : {}),
+      ...(declaredRoute === undefined ? {} : {
+        linkRoute: declaredRoute === "telegram-allowed" ? declaredRoute : "end-to-end-only",
+      }),
       ...(fm.ui.toolScope !== undefined ? { toolScope: fm.ui.toolScope } : {}),
       ...(fm.ui.port !== undefined ? { port: fm.ui.port } : {}),
       ...(fm.ui.hidden !== undefined ? { hidden: fm.ui.hidden } : {}),

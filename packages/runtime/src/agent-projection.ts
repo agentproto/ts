@@ -19,9 +19,9 @@
  *    prefix — said out loud as a warning, never silently.
  *  - `tools` (string ids) → the daemon gateway's `allowTools` scope, for
  *    every adapter (manifest-native included). The harness's OWN native
- *    tools are not filtered by that; warned, unless the manifest turns them
- *    off (`metadata.agentproto.nativeTools: none` → `nativeTools`, which the
- *    launch then enforces or refuses). A structured
+ *    tools are not filtered by that; warned, unless the manifest limits them
+ *    (`metadata.agentproto.nativeTools: none` or `web-search` → `nativeTools`,
+ *    which the launch then enforces or refuses). A structured
  *    `{ kind: mcp, server, allow?, deny? }` item (AIP-42 §Tools) becomes that
  *    server's `allowTools`/`denyTools` (`servers`); a bare string is a legacy
  *    daemon built-in, so it joins the `agentproto` server. Deny wins over
@@ -43,7 +43,7 @@ import { readFile } from "node:fs/promises"
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { composeInstructions, type AgentHandle } from "@agentproto/agent"
 import { SKILL_OPT_IN_PREFIX } from "./skill-imports.js"
-import { declaredNativeTools } from "./tools/native-tools/declared.js"
+import { declaredNativeTools, type NativeToolsMode } from "./tools/native-tools/declared.js"
 
 /** What the resolved adapter can take — straight from its resolver entry
  *  (`ResolvedAgentAdapter`). */
@@ -117,8 +117,8 @@ export interface AgentSpawnProjection {
    *  name (`agentproto` = the daemon's own built-ins). `allowTools` absent =
    *  every tool of the server; `denyTools` always wins over it. */
   servers?: Record<string, ServerToolFilter>
-  /** The manifest gives the agent none of the harness's built-in tools. */
-  nativeTools?: "none"
+  /** The manifest limits the harness's built-in tools: none, or web search only. */
+  nativeTools?: NativeToolsMode
   /** Everything the harness cannot honour as declared — each becomes a
    *  `session:harness-warning`, never a silent drop. */
   warnings: string[]
@@ -132,6 +132,9 @@ export interface ServerToolFilter {
 
 /** The server a bare (legacy) tool name belongs to: the daemon's built-ins. */
 const BUILTIN_SERVER = "agentproto"
+
+/** A bare item may qualify a built-in as `agentproto/<name>`: the gateway knows `<name>`. */
+const builtinName = (ref: string): string => (ref.startsWith(`${BUILTIN_SERVER}/`) ? ref.slice(BUILTIN_SERVER.length + 1) : ref)
 
 interface McpToolItem {
   kind: "mcp"
@@ -176,10 +179,11 @@ function projectToolServers(refs: readonly unknown[] | undefined): {
   for (const r of refs ?? []) {
     if (typeof r === "string") {
       if (r.trim().length > 0) {
-        cited.add(r.trim())
+        const name = builtinName(r.trim())
+        cited.add(name)
         const s = slot(BUILTIN_SERVER)
         s.admitting = true
-        s.allow.add(r.trim())
+        s.allow.add(name)
       }
     } else if (isMcpToolItem(r)) {
       // `skill.<name>` entries on the daemon gateway are skill opt-ins/denies, not tool names: they

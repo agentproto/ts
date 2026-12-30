@@ -35,7 +35,7 @@ import {
 import { EXTENSION_ID } from "@modelcontextprotocol/ext-apps/server"
 import type { DiscoveredMcp } from "./discovery.js"
 import type { ImportedMcpEntry } from "./imports.js"
-import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
+import { createDaemonOAuthProvider, wrapOAuthFetch, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
 import { DAEMON_PID_ENV } from "../operator-proof/client.js"
@@ -203,6 +203,13 @@ export function markOwnMount(config: McpConnectionConfig): void {
   ownMounts.add(config)
 }
 
+/** Configs whose server receives a call's headers (`callTool`'s `headers`). */
+const headerMounts = new WeakSet<McpConnectionConfig>()
+
+export function markForwardsCallHeaders(config: McpConnectionConfig): void {
+  headerMounts.add(config)
+}
+
 export async function openMcpClient(
   config: McpConnectionConfig,
   opts: OpenMcpClientOptions
@@ -265,16 +272,18 @@ export async function openMcpClient(
   const headers = opts.expandHeaders
     ? expandEnvPlaceholders(config.headers ?? {})
     : (config.headers ?? {})
-  const forward = opts.forwardCallHeaders ? callerForwardingFetch() : undefined
+  const forward = opts.forwardCallHeaders || headerMounts.has(config) ? callerForwardingFetch() : undefined
   const guarded = ownMounts.has(config) ? undefined : installedLaunchGuard()?.guardFetch(forward ?? fetch)
   const ownFetch = guarded ?? forward
+  const oauthFailure = config.oauth ? { current: undefined as Error | undefined } : undefined
+  const transportFetch = config.oauth ? wrapOAuthFetch(ownFetch ?? fetch, config.oauth.alias, oauthFailure) : ownFetch
   if (config.type === "http") {
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new StreamableHTTPClientTransport(new URL(config.url), {
       requestInit: { headers },
-      ...(ownFetch ? { fetch: ownFetch } : {}),
+      ...(transportFetch ? { fetch: transportFetch } : {}),
       ...(config.oauth
-        ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets) }
+        ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets, oauthFailure) }
         : {}),
     })
     await client.connect(transport)
@@ -284,9 +293,9 @@ export async function openMcpClient(
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new SSEClientTransport(new URL(config.url), {
       requestInit: { headers },
-      ...(ownFetch ? { fetch: ownFetch } : {}),
+      ...(transportFetch ? { fetch: transportFetch } : {}),
       ...(config.oauth
-        ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets) }
+        ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets, oauthFailure) }
         : {}),
     })
     await client.connect(transport)
@@ -400,7 +409,7 @@ const defaultOpener: McpClientOpener = (config, label) =>
  *  keep its handle forever and every later call failed with that same message.
  *  The other entries are the neighbouring stream/socket failure shapes. */
 export const DEAD_CONNECTION_RE =
-  /closed|disconnect|EPIPE|ECONNRESET|ECONNREFUSED|ERR_STREAM_DESTROYED|socket hang up|\bnot connected\b|\b40[13]\b|unauthorized|forbidden/i
+  /closed|disconnect|EPIPE|ECONNRESET|ECONNREFUSED|ERR_STREAM_DESTROYED|socket hang up|\bnot connected\b|\b40[13]\b|unauthorized|forbidden|oauth login required|expired or revoked/i
 
 /** How long a network (`http`/`sse`) `tools/list` stays fresh. A stateless
  *  streamable-HTTP server keeps no session, so a restart is never observed as
@@ -595,7 +604,8 @@ export class PooledMcpClient {
 
   async callTool(
     name: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    headers?: Record<string, string>
   ): Promise<CallToolResult> {
     const client = await this.connected()
     // A name the cache does not know is exactly the case a restarted server
@@ -605,7 +615,7 @@ export class PooledMcpClient {
       await this.refreshTools()
     }
     try {
-      const result = await client.callTool({ name, arguments: args })
+      const result = await withCallHeaders(headers, () => client.callTool({ name, arguments: args }))
       // The SDK's return type also admits the legacy `{ toolResult }`
       // shape (protocol 2024-10-07); normalise it into content.
       const normalised: CallToolResult =
@@ -670,7 +680,7 @@ export class McpClientPool {
    *  names the server in config errors. */
   get(config: McpConnectionConfig, label: string): PooledMcpClient {
     // A connection opened for a session's own mount is never shared with another server of the same shape.
-    const key = `${mcpConfigKey(config)}${ownMounts.has(config) ? ":own" : ""}`
+    const key = `${mcpConfigKey(config)}${ownMounts.has(config) ? ":own" : ""}${headerMounts.has(config) ? ":headers" : ""}`
     let pooled = this.clients.get(key)
     if (!pooled) {
       pooled = new PooledMcpClient(key, config, label, this.opener, this.options)

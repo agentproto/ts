@@ -432,6 +432,7 @@ const capabilitiesSchema = z.object({
       provenOn: z.record(z.string().min(1), z.string().regex(/^\d+\.\d+\.\d+(-[\w.-]+)?$/)),
       binaryEnv: z.array(z.string().min(1)).optional(),
       notOn: z.array(z.literal("win32")).optional(),
+      webSearch: z.literal(true).optional(),
     })
     .strict()
     .optional(),

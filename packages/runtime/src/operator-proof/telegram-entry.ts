@@ -5,8 +5,7 @@
  * approval bot, signed with the entry's secret. So creating or changing such an
  * entry, or pointing that bot's webhook somewhere, takes the owner's proof (the
  * operator or a paired device), and the bridge only reads an entry marked as
- * set with it. An entry that existed without the mark is taken over with a new
- * secret only: who knows the old one is not known.
+ * set with it or carried over during the one-time upgrade.
  */
 
 import { currentCallerProof } from "./context.js"
@@ -22,14 +21,15 @@ export interface EntryDefinition {
   enabled?: boolean
 }
 
-const proven = (): boolean => {
+export const hasOwnerEntryProof = (): boolean => {
   const kind = currentCallerProof()?.kind
   return kind === "operator" || kind === "paired"
 }
 
-const answers = (e: EntryDefinition, config: string): boolean => e.provider === "telegram" && isApprovalBot(e.alias, config)
+export const isApprovalEntry = (e: EntryDefinition | undefined, config: string): boolean =>
+  e?.provider === "telegram" && typeof e.alias === "string" && isApprovalBot(e.alias, config)
 
-const changes = (prev: EntryDefinition, next: EntryDefinition): boolean =>
+export const entryDefinitionChanged = (prev: EntryDefinition, next: EntryDefinition): boolean =>
   prev.provider !== next.provider ||
   prev.alias !== next.alias ||
   prev.source !== next.source ||
@@ -45,14 +45,14 @@ export const HOW_TO_SET_ENTRY =
 
 /** Judge one write of an entry: throws when it needs the owner's proof, else says whether the result is marked. */
 export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean }) | undefined, next: EntryDefinition, config: string): boolean {
-  const owner = proven()
-  const changed = prev === undefined || changes(prev, next)
-  if (!owner && changed && (answers(next, config) || (prev !== undefined && answers(prev, config)))) {
+  const owner = hasOwnerEntryProof()
+  const changed = prev === undefined || entryDefinitionChanged(prev, next)
+  if (!owner && changed && (isApprovalEntry(next, config) || isApprovalEntry(prev, config))) {
     throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to create or change. ${HOW_TO_SET_ENTRY}`)
   }
   if (!owner) return !changed && prev?.ownerProof === true
   const fresh = prev === undefined || prev.ownerProof === true || prev.secret !== next.secret
-  if (!fresh && answers(next, config)) {
+  if (!fresh && isApprovalEntry(next, config)) {
     throw new Error(`this entry was set without the owner's proof: give it a new secret. ${HOW_TO_SET_ENTRY}`)
   }
   return fresh
@@ -60,7 +60,7 @@ export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean 
 
 /** Deleting an entry of an approval bot takes the same proof: without it the owner's buttons stop working. */
 export function judgeEntryRemoval(prev: EntryDefinition | undefined, config: string): void {
-  if (prev !== undefined && !proven() && answers(prev, config)) {
+  if (!hasOwnerEntryProof() && isApprovalEntry(prev, config)) {
     throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to delete. ${HOW_TO_SET_ENTRY}`)
   }
 }
@@ -68,7 +68,7 @@ export function judgeEntryRemoval(prev: EntryDefinition | undefined, config: str
 /** Why this call may not point the webhook of bot `alias`, or undefined. */
 export function webhookRefusal(alias: string, config: string): string | undefined {
   assertBotAlias(alias)
-  if (proven() || !isApprovalBot(alias, config)) return undefined
+  if (hasOwnerEntryProof() || !isApprovalBot(alias, config)) return undefined
   return (
     `bot "${alias}" answers approvals: pointing its webhook takes the owner's proof. In a terminal on the machine that runs the daemon: ` +
     `\`agentproto call telegram_bot_set_webhook --input @hook.json\`, hook.json holding {"alias": "${alias}", "url": "...", "secret_token": "..."}.`

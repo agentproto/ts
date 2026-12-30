@@ -84,4 +84,14 @@ describe("agentproto remote enable --qr", () => {
     expect(stderrChunks.join("")).not.toContain("readable by Cloudflare")
     expect(printQr).not.toHaveBeenCalled()
   })
+
+  it("prints the daemon's policy reason when there is no phone QR code", async () => {
+    const refusal = "Pair the phone with the host."
+    httpPostJson.mockResolvedValue({ publicUrl: "https://example.test", phoneLinkRefusal: refusal })
+    expect(await runRemote(["enable", "--qr"])).toBe(0)
+    expect(stdoutChunks.join("")).toContain(refusal)
+    expect(stderrChunks.join("")).toContain(refusal)
+    expect(stderrChunks.join("")).not.toContain("readable by Cloudflare")
+    expect(printQr).not.toHaveBeenCalled()
+  })
 })

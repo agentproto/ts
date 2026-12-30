@@ -38,6 +38,10 @@ import {
   resolveDaemonTarget,
   resolveDaemonTargetSync,
   checkDaemonWriteHome,
+  checkDaemonIdentity,
+  fetchDaemonHealthInfo,
+  daemonTargetOptionFromValue,
+  withDaemonTargetOption,
   daemonTargetExplicit,
   createForwardGuard,
   guardClientCalls,
@@ -358,5 +362,81 @@ describe("foreignDaemonRefusal", () => {
     expect(text).toContain("refusing")
     expect(text).toContain("/caller/.agentproto")
     expect(text).toContain("/main/.agentproto")
+  })
+})
+
+
+describe("health identity parsing and new target paths", () => {
+  it("drops blank and non-string /health fields instead of leaking raw values", async () => {
+    const base = await healthServer({ status: "ok", home: "   ", instanceId: 123, workspace: 456 })
+    expect(await fetchDaemonHealthInfo(base)).toEqual({ url: base, status: "ok" })
+    const result = await checkDaemonWriteHome(`${base}/mcp`, {
+      env: { HOME: "/tmp/fresh" },
+      callerHome: "/tmp/fresh/.agentproto",
+    })
+    expect(result).toEqual({ ok: true })
+    const direct = await checkDaemonIdentity(`${base}/mcp`, {
+      env: { HOME: "/tmp/fresh" },
+      callerHome: "/tmp/fresh/.agentproto",
+      health: { url: base, home: "   ", workspace: 123, instanceId: 456 } as never,
+    })
+    expect(direct).toEqual({ ok: true })
+  })
+
+  it("refuses an instance-id-only mismatch with accurate wording", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agp-instance-"))
+    try {
+      await writeFile(join(dir, "instance-id"), "inst-caller\n")
+      const base = await healthServer({ status: "ok", instanceId: "inst-daemon" })
+      const result = await checkDaemonWriteHome(`${base}/mcp`, { env: { HOME: dir }, callerHome: dir })
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.message).toContain("different daemon instance")
+        expect(result.message).not.toContain("another agentproto home")
+        expect(result.message).toContain("inst-daemon")
+        expect(result.message).toContain("inst-caller")
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("refuses a workspace mismatch with accurate wording", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agp-workspace-"))
+    try {
+      const base = await healthServer({ status: "ok", home: dir, workspace: "/work/actual" })
+      const result = await checkDaemonIdentity(`${base}/mcp`, {
+        env: { HOME: "/tmp/fresh" },
+        callerHome: dir,
+        expectedWorkspace: "/work/expected",
+      })
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.message).toContain("different workspace")
+        expect(result.message).not.toContain("another agentproto home")
+        expect(result.message).toContain("/work/actual")
+        expect(result.message).toContain("/work/expected")
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("parses --daemon values and lets a caller flagPort win over an ambient flagUrl", async () => {
+    expect(daemonTargetOptionFromValue("19001")).toEqual({ flagPort: "19001" })
+    expect(daemonTargetOptionFromValue("http://127.0.0.1:19001/")).toEqual({ flagUrl: "http://127.0.0.1:19001" })
+    expect(daemonTargetOptionFromValue("127.0.0.1:19001")).toEqual({ flagUrl: "http://127.0.0.1:19001" })
+    expect(() => daemonTargetOptionFromValue("")).toThrow(/--daemon/)
+    expect(() => daemonTargetOptionFromValue("0")).toThrow(/invalid --daemon port/)
+    expect(() => daemonTargetOptionFromValue("ftp://x")).toThrow(/invalid --daemon URL/)
+    await withDaemonTargetOption({ flagUrl: "http://127.0.0.1:19009" }, async () => {
+      expect(resolveDaemonTargetSync({ flagPort: "19001" })).toMatchObject({ port: 19001, source: "flag", explicit: true })
+      const resolved = await resolveDaemonTarget({ flagPort: "19001", env: {} })
+      expect(resolved).toMatchObject({ port: 19001, source: "flag" })
+      expect(await resolveDaemonTarget({ env: {} })).toMatchObject({ port: 19009, source: "url" })
+    })
+    await withDaemonTargetOption({ flagPort: "19002" }, async () => {
+      expect(resolveDaemonTargetSync({})).toMatchObject({ port: 19002, source: "flag", explicit: true })
+    })
   })
 })

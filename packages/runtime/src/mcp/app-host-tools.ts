@@ -12,16 +12,26 @@
  * Gating: registered on the same root `/mcp` surface as
  * `mcp_imported_call` and, like it, NOT on the scoped orchestrator
  * gateway (orchestrator-gateway.ts `DEFAULT_ORCHESTRATOR_TOOLS`).
- * `mcp_imported_call` has no per-call permission check of its own, so
- * neither does `mcp_app_tool_call` beyond the allowlist below.
+ * A call to an imported server is decided like `mcp_imported_call`'s (the
+ * import's `allowTools`, then the call guard), on top of the visibility
+ * rule below.
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
-import type { McpAppsHostService } from "./apps-host.js"
+import { checkDrive, type CheckDriveInput } from "../permissions/drive-gate.js"
+import type { SessionsRegistry } from "../sessions/types.js"
+import type { McpAppsHostService, McpAppUiIndex, McpAppUiReadError } from "./apps-host.js"
 
 export interface RegisterMcpAppHostToolsOptions {
   service: McpAppsHostService
+  /** The session this `/mcp` request comes from, when one does: who the calls are decided for. */
+  callerSessionId?: string
+  /** The session the request's token was minted for. It may differ from the one claimed: both must pass. */
+  credentialSessionId?: string
+  /** Where the named session is looked up to check the caller may drive it. Absent: a caller only reaches its own. */
+  sessions?: Pick<SessionsRegistry, "get">
+  grants?: CheckDriveInput["grants"]
 }
 
 function json(value: unknown): { content: Array<{ type: "text"; text: string }> } {
@@ -32,7 +42,25 @@ export function registerMcpAppHostTools(
   server: McpServer,
   opts: RegisterMcpAppHostToolsOptions
 ): void {
-  const { service } = opts
+  const { service, callerSessionId, credentialSessionId, sessions, grants } = opts
+  const callers = [...new Set([callerSessionId, credentialSessionId].filter(id => id !== undefined))]
+  // Naming a session means using the servers it mounted: that takes the right to drive it.
+  const refusalFor = (sessionId: string, tool: string): string | undefined => {
+    for (const caller of callers) {
+      if (caller === sessionId) continue
+      const target = sessions?.get(sessionId)
+      if (!sessions || !target) return `${tool}: session "${sessionId}" is not one the calling session may use`
+      const gate = checkDrive({ registry: sessions, callerSessionId: caller, target, tool, ...(grants ? { grants } : {}) })
+      if (!gate.ok) {
+        return (
+          `${gate.message} The operator or the session's owner can allow it with agent_set_prompt_policy. That ` +
+          `grants lasting control of the session (prompt, stop, restart, use of its servers), and does not open ` +
+          `this daemon's own tools under that session's identity.`
+        )
+      }
+    }
+    return undefined
+  }
 
   server.tool(
     "mcp_app_ui_index",
@@ -41,14 +69,20 @@ export function registerMcpAppHostTools(
       "(`_meta.ui.resourceUri`), plus every app-only tool. The server is " +
       "resolved in the session's scope (session config → project → user → " +
       "imports). Returns `{ server, status, tools, appOnlyTools, " +
-      "allToolNames, notAppVisibleTools, error?, source? }`; status is " +
+      "allToolNames, notAppVisibleTools, error?, source?, refused? }`; status is " +
       "ok | unresolved | unreachable | auth_required. Cached; failures are " +
-      "retried at most once a minute.",
+      "retried at most once a minute. `refused: true` when the calling session " +
+      "may not use the named session.",
     {
       sessionId: z.string().min(1).describe("Session whose transcript mentions the server."),
       server: z.string().min(1).describe("Server alias as the harness names it."),
     },
-    async input => json(await service.uiIndex(input.sessionId, input.server))
+    async input => {
+      const error = refusalFor(input.sessionId, "mcp_app_ui_index")
+      if (error === undefined) return json(await service.uiIndex(input.sessionId, input.server))
+      const empty = { tools: [], appOnlyTools: [], allToolNames: [], notAppVisibleTools: [] }
+      return json({ server: input.server, status: "unresolved", refused: true, ...empty, error } satisfies McpAppUiIndex)
+    }
   )
 
   server.tool(
@@ -57,13 +91,18 @@ export function registerMcpAppHostTools(
       "`_meta.ui` (csp, permissions, prefersBorder, domain). `resourceUri` " +
       "must be one `mcp_app_ui_index` returned for that server; anything " +
       "else is refused. Returns `{ resourceUri, html, mimeType, csp?, " +
-      "permissions?, prefersBorder?, domain? }` or `{ error, status }`.",
+      "permissions?, prefersBorder?, domain? }` or `{ error, status, refused? }` " +
+      "(`refused: true` when the calling session may not use the named session).",
     {
       sessionId: z.string().min(1),
       server: z.string().min(1),
       resourceUri: z.string().min(1).describe("A `ui://…` uri from mcp_app_ui_index."),
     },
-    async input => json(await service.readUi(input.sessionId, input.server, input.resourceUri))
+    async input => {
+      const error = refusalFor(input.sessionId, "mcp_app_ui_read")
+      if (error !== undefined) return json({ error, status: "unresolved", refused: true } satisfies McpAppUiReadError)
+      return json(await service.readUi(input.sessionId, input.server, input.resourceUri))
+    }
   )
 
   server.tool(
@@ -86,15 +125,20 @@ export function registerMcpAppHostTools(
         .min(1)
         .describe("Transcript tool_use id of the card hosting the iframe."),
     },
-    async input =>
-      json(
+    async input => {
+      const error = refusalFor(input.sessionId, "mcp_app_tool_call")
+      if (error !== undefined) return json({ isError: true, content: [{ type: "text", text: error }] })
+      return json(
         await service.callTool({
           sessionId: input.sessionId,
           server: input.server,
           tool: input.tool,
           originToolCallId: input.originToolCallId,
           ...(input.args ? { args: input.args } : {}),
+          ...(callerSessionId ? { context: { callerSessionId } } : {}),
+          ...(credentialSessionId ? { credentialSessionId } : {}),
         })
       )
+    }
   )
 }

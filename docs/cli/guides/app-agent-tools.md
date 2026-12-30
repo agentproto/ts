@@ -256,16 +256,21 @@ metadata:
 ---
 ```
 
-- `none` is the only value, and it needs a `tools` list in the same card
-  (`tools: []` is one). Anything else is refused when the agent starts.
+- `none` is the only value that drops every built-in tool; `web-search` keeps
+  only web search (not web fetch, files, shell or sub-agents). Both need a
+  `tools` list in the same card (`tools: []` is one). Anything else is refused
+  when the agent starts.
 - The daemon either starts the harness that way or refuses with
-  `native_tools_unenforceable` (status 400 over HTTP); it never starts it with its
-  tools on. This holds
+  `native_tools_unenforceable` (status 400 over HTTP); it never starts it with
+  its tools on. This holds
   for `app_run`, `agent_start`, workflow steps and scheduled starts, and stays
   with the session when it is restarted, resumed, continued or handed off. A
-  session it opens with `agent_start` is held to the same setting.
-- Claude Code, Codex and OpenCode support it, each on the exact version its
-  adapter pins, and Codex not on Windows for now. With `model: auto`, a harness
+  session it opens with `agent_start` is held to the same setting; a child of a
+  `none` session stays `none` and cannot get `web-search`.
+- Claude Code, Codex and OpenCode support `none`, each on the exact version its
+  adapter pins, and Codex not on Windows for now. Claude Code alone supports
+  `web-search` (its `WebSearch` tool); the other harnesses refuse it with
+  `native_tools_unenforceable`. With `model: auto`, a harness
   that cannot do it is skipped for the next one.
 - It works on this machine only, not in a sandbox or a cloud agent.
 - The harness also leaves aside configuration that could bring tools back: Codex
@@ -273,6 +278,8 @@ metadata:
   the project's `opencode.json` and the servers of `OPENCODE_CONFIG_CONTENT`. A
   server from your global OpenCode config may still start, but the agent cannot
   call its tools.
+- A daemon older than `web-search` refuses the card (`agent_native_tools_invalid`)
+  rather than treating it as `none` or as every tool.
 
 ## Letting the machine choose the harness
 

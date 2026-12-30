@@ -24,7 +24,9 @@
  */
 
 import { createHash } from "node:crypto"
-import { isSameApp } from "@agentproto/apps"
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+import { readLinkPolicy, warnUninstalledLinkOverrides } from "../links/read-settings.js"
+import { telegramPolicyRefusal } from "../links/settings.js"
 import {
   verifyAppLinkToken,
   mintAppLinkSessionToken,
@@ -78,6 +80,7 @@ export interface AuthorizeAppLinkInput {
   routeAppId?: string
   /** One proof, one use: the owner opening records this one for this link, or says it served already. Absent: nothing is recorded. */
   useProof?: (initData: string, botId: string, signedPayload: string) => Promise<"ok" | "used" | "unavailable">
+  registry?: { getApp(appId: string): { ui?: { linkRoute?: unknown } } | undefined }
   /** Test seam only. */
   keyPath?: string
 }
@@ -160,6 +163,18 @@ export async function authorizeAppLink(input: AuthorizeAppLinkInput): Promise<Au
   if (input.routeAppId !== undefined && !isSameApp(payload.appId, input.routeAppId)) {
     log({ ok: false, route: "link-auth", appId: payload.appId, ...(sessionId ? { sessionId } : {}), telegramUserId: claimTelegramUserId, reason: "link token of another app", ...(input.ip ? { ip: input.ip } : {}) })
     return { ok: false, status: 401, error: `this link token is scoped to app "${payload.appId}", not "${input.routeAppId}".` }
+  }
+
+  const policy = await readLinkPolicy()
+  const appId = input.routeAppId ?? payload.appId
+  const registry = input.registry
+  if (registry) warnUninstalledLinkOverrides(policy, registry)
+  const installedId = policy.state === "on" && registry ? resolveInstalledAppId(registry, appId) : undefined
+  const route = installedId === undefined ? undefined : registry?.getApp(installedId)?.ui?.linkRoute
+  const refusal = telegramPolicyRefusal(policy, installedId ?? appId, route, isSameApp)
+  if (refusal) {
+    log({ ok: false, route: "link-auth", appId: payload.appId, reason: "app link policy refused Telegram access" })
+    return { ok: false, status: 403, error: refusal }
   }
 
   // The bot id is the digits before the colon of its token; the signed payload, what comes before the dot of the link token.

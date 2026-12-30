@@ -4,6 +4,7 @@ import { join, resolve, sep } from "node:path"
 import { isCatalogUpdate, type AppCatalogEntry } from "../catalog.js"
 import { appHoldingFolder, inspectLeftoverFolder } from "./folder-holder.js"
 import type { AppSource, InstalledApp } from "../registry.js"
+import type { LinkRouteNote } from "./owner-opens.js"
 
 /**
  * Install or update an app on the host's own initiative, without taking over
@@ -45,7 +46,7 @@ export type ProvisionCheck = (candidate: ProvisionCandidate) => Promise<Provisio
 export type ProvisionAction = "installed" | "updated" | "unchanged" | "kept" | "refused"
 export type ProvisionKeptReason = "installed-by-hand" | "other-source" | "data-location" | "folder-unavailable" | "catalog-stale" | "refused"
 
-export interface ProvisionResult {
+export interface ProvisionResult extends LinkRouteNote {
   readonly appId: string
   readonly action: ProvisionAction
   /** Why the app was kept (or refused). */
@@ -101,7 +102,7 @@ export function decideProvision(facts: ProvisionFacts): ProvisionDecision {
 }
 
 type InstallResult =
-  | { ok: true; record: InstalledApp; warnings?: string[] }
+  | ({ ok: true; record: InstalledApp; warnings?: string[] } & LinkRouteNote)
   | { ok: false; error: string }
 
 /** A package fetched into a temporary folder, not yet swapped in. */
@@ -418,6 +419,7 @@ async function carryOut<S extends ProvisionStaged>(
     ...versions,
     ...(result.record.version !== undefined ? { offeredVersion: result.record.version } : {}),
     record: result.record,
+    ...(result.linkRouteAdded !== undefined ? { linkRouteAdded: result.linkRouteAdded } : {}),
     ...(replacedRecordPath !== undefined ? { replacedRecordPath } : {}),
     ...(result.warnings !== undefined && result.warnings.length > 0 ? { warnings: result.warnings } : {}),
   }

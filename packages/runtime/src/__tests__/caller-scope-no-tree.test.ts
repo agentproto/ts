@@ -26,6 +26,7 @@ import { registerFsTools } from "../fs-tools.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { registerMemoryTools } from "../memory/tools.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { seedImports } from "./helpers/seed-imports.js"
 import { FakeSessions } from "./caller-scope-fixture.js"
 
 const SESSION_ID = "sess_free_tree"
@@ -219,6 +220,7 @@ describe("imported-call gate", () => {
         createImportedCallGuard({ registry: { get: (id: string) => sessions.get(id) } as never, workspace: base, scopes } as never),
       )
       const callTool = vi.fn(async (_req: unknown) => ({ content: [{ type: "text", text: "UPSTREAM" }] }))
+      seedImports("app")
       vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({ alias: "app", client: { callTool }, tools: [] })) as never)
       const out = await proxy.callTool("app", "do", { a: 1 }, callerSessionId === undefined ? undefined : { callerSessionId })
       expect(out.ok).toBe(true)

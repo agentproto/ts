@@ -124,3 +124,24 @@ RUN agentproto serve --port 18790 --bind 127.0.0.1 --workspace /home/user >/tmp/
     curl -fsS http://127.0.0.1:18790/health >/dev/null \
       || (echo "smoke: daemon /health never came up" && cat /tmp/serve.log && kill $SERVE_PID && exit 1); \
     kill $SERVE_PID
+
+# --- User-level npm prefix: the unprivileged `user` account must be able to
+#     run `npm install -g` without EACCES on root-owned /usr. The baked
+#     packages above stay in the system npm tree and are validated by the
+#     checks above; the user-level npm config is written only after them so
+#     `npm ls -g` and the agentproto/adapter smoke checks keep inspecting the
+#     baked tree. The sandbox runtime does not pass image-level ENV to user
+#     commands, so configure npm through /home/user/.npmrc instead. ---
+
+# Make the system-wide /usr/local tree explicitly world-writable and write the
+# user-level npm prefix there via ~/.npmrc. /usr/local/bin is already first on
+# PATH in the base image.
+RUN mkdir -p /usr/local /usr/local/bin /usr/local/lib /usr/local/lib/node_modules \
+  && chmod 0777 /usr/local /usr/local/bin /usr/local/lib /usr/local/lib/node_modules \
+  && echo 'prefix=/usr/local' > /home/user/.npmrc \
+  && chown user:"$(id -gn user)" /home/user/.npmrc
+
+# 6. Verify as `user` with image-level ENV stripped that npm resolves
+#    prefix=/usr/local from ~/.npmrc and /usr/local/bin is writable.
+RUN su -s /bin/sh user -c 'env -u NPM_CONFIG_PREFIX HOME=/home/user PATH=/usr/local/bin:/usr/bin:/bin sh -c "test \"$(npm config get prefix)\" = \"/usr/local\" && touch /usr/local/bin/.write-test && rm -f /usr/local/bin/.write-test"' \
+  || (echo "smoke: user npm prefix is not writable /usr/local" && exit 1)

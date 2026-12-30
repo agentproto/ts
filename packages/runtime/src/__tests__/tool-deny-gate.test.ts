@@ -24,6 +24,7 @@ import { toolDenyGrants } from "@agentproto/operator"
 import type { GatewayHandle } from "../index.js"
 import { createImportedCallGuard } from "../permissions/imported-call-gate.js"
 import { McpProxyRegistry } from "../mcp/proxy.js"
+import { seedImports } from "./helpers/seed-imports.js"
 import type { AgentSessionLike, SessionDescriptor } from "../sessions/sessions.js"
 
 function freePort(): Promise<number> {
@@ -180,6 +181,7 @@ describe("the imported-call guard refuses a denied <server>/<name>", () => {
       }
     proxy.setCallGuard(createImportedCallGuard({ registry: registry as never, workspace }))
     const callTool = vi.fn(async () => ({ content: [{ type: "text", text: "sent" }] }))
+    seedImports("agentpush", "othermail")
     vi.spyOn(proxy as never, "connectIfNeeded" as never).mockImplementation((async () => ({
       alias: "agentpush",
       client: { callTool },

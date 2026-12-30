@@ -258,8 +258,10 @@ and [`agentproto mcp-app`](../verbs/mcp-app.md).
 
 ### `access: object`
 
-Operator-only: hand-edit this file. Applied hot, read at every check; `config_set`
-never writes it. `{ "doors": { "telegram": "registry" } }` makes the owner opening
+Use `agentproto access init --telegram-id <id> --door telegram` when creating the
+registry, or `agentproto access door telegram on|off` to change the switch.
+The host reads it at every check. `config_set` never writes it.
+`{ "doors": { "telegram": "registry" } }` makes the owner opening
 of an app from a Telegram Mini App also need the access registry
 (`access/registry.json`) to allow the account `app.screen.open` on that app
 ([owner opening tools](../../reference/owner-opening-tools.md)). Absent: the

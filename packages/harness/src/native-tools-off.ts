@@ -1,7 +1,8 @@
 /**
  * `start({ nativeTools: "none" })`: run a harness without any of its own
- * built-in tools (shell, file access, web, sub-agents). The session can only
- * call the MCP servers it was started with.
+ * built-in tools (shell, file access, web, sub-agents). `"web-search"`: keep
+ * only its web search built-in tool. The session can call only the MCP
+ * servers it was started with (and, for `web-search`, search the web).
  *
  * Each harness has its own way to do it, named by the manifest's
  * `capabilities.nativeToolsOff.via` and applied here. Not every one is a
@@ -9,7 +10,8 @@
  * versions it was proven on (`provenOn`), and this module refuses to start
  * anything else: another pinned version, a dependency that resolved to another
  * version, or a binary the operator substituted. A harness that cannot do it
- * refuses too. The setting is never dropped with a warning.
+ * refuses too, and `web-search` needs `nativeToolsOff.webSearch: true`.
+ * The setting is never dropped with a warning.
  */
 import { readFileSync, realpathSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -36,20 +38,31 @@ function splitSpec(spec: string | undefined): { name: string; version: string } 
   return spec && at > 0 ? { name: spec.slice(0, at), version: spec.slice(at + 1) } : undefined
 }
 
+export type NativeToolsMode = "none" | "web-search"
+
+const nativePhrase = (mode: NativeToolsMode): string =>
+  mode === "web-search" ? "without its built-in tools except web search" : "without its built-in tools"
+
 /**
- * Why this manifest cannot run without built-in tools, or undefined when it
- * can. Reads the manifest only: what is installed is checked at the start.
+ * Why this manifest cannot run with its built-in tools limited this way, or
+ * undefined when it can. Reads the manifest only: what is installed is checked
+ * at the start.
  */
-export function nativeToolsOffProblem(definition: Pick<AgentCliDefinition, "id" | "name" | "bin" | "bin_args" | "capabilities">, platform: NodeJS.Platform = process.platform): string | undefined {
+export function nativeToolsOffProblem(
+  definition: Pick<AgentCliDefinition, "id" | "name" | "bin" | "bin_args" | "capabilities">,
+  platform: NodeJS.Platform = process.platform,
+  mode: NativeToolsMode = "none",
+): string | undefined {
   const label = definition.name ?? definition.id
+  const phrase = nativePhrase(mode)
   const support = definition.capabilities?.nativeToolsOff
-  if (!support) return `${label} cannot run without its built-in tools.`
+  if (!support || (mode === "web-search" && support.webSearch !== true)) return `${label} cannot run ${phrase}.`
   const pin = definition.bin === "npx" && definition.bin_args?.[0] === "-y" ? splitSpec(definition.bin_args[1]) : undefined
   if (!pin || support.provenOn[pin.name] !== pin.version) {
-    return `${label} cannot run without its built-in tools in this version.`
+    return `${label} cannot run ${phrase} in this version.`
   }
   if (platform === "win32" && support.notOn?.includes(platform)) {
-    return `${label} cannot run without its built-in tools on Windows for now.`
+    return `${label} cannot run ${phrase} on Windows for now.`
   }
   return undefined
 }
@@ -75,15 +88,17 @@ function installedVersion(from: string, name: string): string | undefined {
 export function assertNativeToolsOff(
   definition: AgentCliDefinition,
   opts: { env: Readonly<Record<string, string | undefined>>; installedBin?: string },
+  mode: NativeToolsMode = "none",
 ): void {
-  const problem = nativeToolsOffProblem(definition)
+  const problem = nativeToolsOffProblem(definition, process.platform, mode)
   if (problem) throw new NativeToolsUnenforceableError(`${problem} Run this agent with another coding agent.`)
   const label = definition.name ?? definition.id
+  const phrase = nativePhrase(mode)
   const { provenOn, binaryEnv } = definition.capabilities!.nativeToolsOff!
   const override = binaryEnv?.find(name => opts.env[name]?.trim())
   if (override) {
     throw new NativeToolsUnenforceableError(
-      `This agent runs without built-in tools, which only works with the ${label} version agentproto installs, and ${override} points to another program. ` +
+      `This agent runs ${phrase}, which only works with the ${label} version agentproto installs, and ${override} points to another program. ` +
         `Unset ${override} and restart agentproto, or run this agent with another coding agent.`,
     )
   }
@@ -99,31 +114,55 @@ export function assertNativeToolsOff(
     if (found === version) continue
     throw new NativeToolsUnenforceableError(
       found === undefined
-        ? `This agent runs without built-in tools, and ${label} has to be installed before it can start that way. ` +
+        ? `This agent runs ${phrase}, and ${label} has to be installed before it can start that way. ` +
             `Run \`agentproto install ${definition.id}\`, or run this agent with another coding agent.`
-        : `This agent runs without built-in tools, and the installed ${label} (${name} ${found}) is not a version where that is known to work (${version}). ` +
+        : `This agent runs ${phrase}, and the installed ${label} (${name} ${found}) is not a version where that is known to work (${version}). ` +
             `Update agentproto, then run \`agentproto install ${definition.id} --force\`, or run this agent with another coding agent.`,
     )
   }
 }
 
 /** A failed start of a session without built-in tools, with what the user can do about it. The original error comes first. */
-export function withNativeToolsOffHint(err: Error, definition: AgentCliDefinition): Error {
+export function withNativeToolsOffHint(err: Error, definition: AgentCliDefinition, mode: NativeToolsMode = "none"): Error {
   const label = definition.name ?? definition.id
+  const phrase = mode === "web-search" ? `without ${label}'s built-in tools except web search` : `without ${label}'s built-in tools`
   return new Error(
     `${err.message}\n` +
-      `This agent was started without ${label}'s built-in tools, as its app asks. ` +
+      `This agent was started ${phrase}, as its app asks. ` +
       `If ${label} starts normally in your other sessions, run \`agentproto install ${definition.id} --force\` and try again, ` +
       "or run this agent with another coding agent.",
     { cause: err },
   )
 }
 
-/** Claude Code: `_meta.claudeCode.options` of `session/new` and `session/load`. No built-in tool, and no MCP server beyond the session's own. */
-export function claudeWithoutNativeTools(meta: Table | undefined): Table {
+/**
+ * Claude Code: `_meta.claudeCode.options` of `session/new` and `session/load`.
+ * No built-in tool, or for `web-search` only `WebSearch` (not `WebFetch`), and
+ * no MCP server beyond the session's own. `WebSearch` is allowed in settings
+ * so its permission prompt does not stop an unattended session.
+ */
+export function claudeWithoutNativeTools(meta: Table | undefined, mode: NativeToolsMode = "none"): Table {
   const claudeCode = isTable(meta?.claudeCode) ? meta.claudeCode : {}
   const options = isTable(claudeCode.options) ? claudeCode.options : {}
-  return { ...meta, claudeCode: { ...claudeCode, options: { ...options, tools: [], strictMcpConfig: true } } }
+  if (mode === "none") {
+    return { ...meta, claudeCode: { ...claudeCode, options: { ...options, tools: [], strictMcpConfig: true } } }
+  }
+  const settings = isTable(options.settings) ? options.settings : {}
+  const permissions = isTable(settings.permissions) ? settings.permissions : {}
+  const allow = Array.isArray(permissions.allow) ? [...permissions.allow] : []
+  if (!allow.includes("WebSearch")) allow.push("WebSearch")
+  return {
+    ...meta,
+    claudeCode: {
+      ...claudeCode,
+      options: {
+        ...options,
+        tools: ["WebSearch"],
+        strictMcpConfig: true,
+        settings: { ...settings, permissions: { ...permissions, allow } },
+      },
+    },
+  }
 }
 
 const CODEX_FEATURES_OFF = [
