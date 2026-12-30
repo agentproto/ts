@@ -58,6 +58,7 @@ export function startOsDenials(opts: StartOptions): () => void {
     livePids: () => new Map(registry.list().filter(s => (s.status === "running" || s.status === "starting") && typeof s.pid === "number").map(s => [s.pid as number, s.id])),
     isKnownSession: id => registry.get(id) !== undefined,
     readTail: (id, n) => registry.readOutputTail(id, n),
+    liveSessionIds: () => registry.list().filter(s => s.status === "running" || s.status === "starting").map(s => s.id),
     agentName: id => registry.get(id)?.label,
     onCandidate: c => {
       void (async () => {

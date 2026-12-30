@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
 
-import { ancestorsOf, attributeToSession } from "../attribute.js"
+import { ancestorsOf, attributeToSession, parseLaunchctlList, sessionOfLabel } from "../attribute.js"
+import { createDenialMemory, MUTE_MS } from "../memory.js"
 import { denialMessageText } from "../message.js"
 import { createTccAssembler, readLogLine, type OsDenial } from "../parse.js"
 import { safeProgramName, triageDenial } from "../triage.js"
@@ -109,7 +113,12 @@ describe("attribution", () => {
 
 describe("watcher", () => {
   const denial = (o: Partial<Parameters<typeof request>[1]> = {}): OsDenial => feedAll(request("4.1", { service: APPDATA, accessing: reader(30), responsible: daemonNode, ...o }))[0]!
+  const dirs: string[] = []
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
   function setup(over: { session?: string | undefined } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "os-denials-"))
+    dirs.push(dir)
+    const file = join(dir, "os-denials.json")
     const tail: string[] = ["\x1b[31m[tool-error] EPERM: old failure\x1b[0m"] // an older failure, before the denial
     const found: DenialCandidate[] = []
     const timers: Array<{ ms: number; fn: () => void; dead: boolean }> = []
@@ -122,11 +131,11 @@ describe("watcher", () => {
       readTail: () => [...tail],
       agentName: () => "worker",
       onCandidate: c => found.push(c),
-      now: () => clock,
+      memory: createDenialMemory({ file, now: () => clock }),
       after: (ms, fn) => { const t = { ms, fn, dead: false }; timers.push(t); return { cancel: () => { t.dead = true } } },
     })
     const fire = (): void => { const t = timers.shift(); if (t && !t.dead) t.fn() }
-    return { w, tail, found, fire, timers, advance: (ms: number) => { clock += ms } }
+    return { w, tail, found, fire, timers, file, advance: (ms: number) => { clock += ms }, now: () => clock }
   }
   it("raises one candidate when the session then shows a new 'not permitted' result", async () => {
     const s = setup()
@@ -163,6 +172,20 @@ describe("watcher", () => {
     s.fire()
     expect(s.found).toHaveLength(2)
   })
+  it("stays quiet after a restart: a new watcher on the same file knows it was raised, and a muted one never raises", async () => {
+    const s = setup()
+    await s.w.handle(denial())
+    s.tail.push("[tool-error] EPERM")
+    s.fire()
+    expect(s.found).toHaveLength(1)
+    const again = setup()
+    expect(again.file).not.toBe(s.file) // separate files: the first one is the restart's input below
+    const mem = createDenialMemory({ file: s.file, now: s.now })
+    const key = mem.keyOf("worker", APPDATA, "find")
+    expect(mem.raisedWithin(key, 1000)).toBe(true)
+    mem.recordRefusal(key); mem.recordRefusal(key)
+    expect(mem.isMuted(key)).toBe(true)
+  })
   it("counts, never raises, a denial with no session, an updater or a service without effect", async () => {
     const s = setup({ session: undefined })
     await s.w.handle(denial({ accessing: reader(777) }))
@@ -188,5 +211,69 @@ describe("message", () => {
     expect(text).toContain('"find" (2 times)')
     expect(text).toContain("do not try to grant it yourself")
     expect(text).not.toContain("/")
+  })
+})
+
+describe("memory across a restart", () => {
+  const dirs: string[] = []
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+  const file = (): string => { const d = mkdtempSync(join(tmpdir(), "os-denials-")); dirs.push(d); return join(d, "m.json") }
+  it("keeps 'raised' and 'refused twice' in a file a new instance reads, and ends the mute after 30 days", () => {
+    const f = file()
+    let t = 5_000_000
+    const a = createDenialMemory({ file: f, now: () => t })
+    const key = a.keyOf("worker", "svc", "find")
+    expect(key).toMatch(/^[0-9a-f]{24}$/)
+    a.markRaised(key)
+    a.recordRefusal(key)
+    expect(a.isMuted(key)).toBe(false)
+    const b = createDenialMemory({ file: f, now: () => t })
+    expect(b.raisedWithin(key, 1000)).toBe(true)
+    b.recordRefusal(key)
+    const c = createDenialMemory({ file: f, now: () => t })
+    expect(c.isMuted(key)).toBe(true)
+    expect(c.isMuted(c.keyOf("worker", "svc", "other"))).toBe(false)
+    t += MUTE_MS + 1
+    expect(createDenialMemory({ file: f, now: () => t }).isMuted(key)).toBe(false)
+  })
+  it("starts empty on a damaged file and holds no readable name", () => {
+    const f = file()
+    writeFileSync(f, "{not json")
+    const m = createDenialMemory({ file: f })
+    expect(m.isMuted("x")).toBe(false)
+    m.markRaised(m.keyOf("agent-name", "svc", "prog"))
+    const text = readFileSync(f, "utf8")
+    expect(text).not.toContain("agent-name")
+    expect(text).not.toContain("prog")
+  })
+})
+
+describe("launchctl job attribution", () => {
+  it("reads the label of each running job", () => {
+    const m = parseLaunchctlList("PID\tStatus\tLabel\n-\t0\tcom.example.idle\n4242\t0\tlocal.probe-job\n")
+    expect([...m]).toEqual([[4242, "local.probe-job"]])
+  })
+  it("takes the session from a label prefix, only when the registry knows it", () => {
+    const deps = { isKnownSession: (id: string) => id === "sess_a" }
+    expect(sessionOfLabel("sh.agentproto.sess_a.probe", deps)).toBe("sess_a")
+    expect(sessionOfLabel("sh.agentproto.sess_zz.probe", deps)).toBeUndefined()
+  })
+  it("else takes the ONE live session whose output shows the label in a launchctl command", () => {
+    const tails: Record<string, string[]> = { s1: ["[tool] launchctl submit -l local.probe-job -- node x.mjs"], s2: ["unrelated"], s3: ["launchctl submit -l local.probe-job"] }
+    const mk = (ids: string[]) => ({ isKnownSession: () => true, liveSessionIds: () => ids, readTail: (id: string) => tails[id] ?? [] })
+    expect(sessionOfLabel("local.probe-job", mk(["s1", "s2"]))).toBe("s1")
+    expect(sessionOfLabel("local.probe-job", mk(["s1", "s3"]))).toBeUndefined()
+    expect(sessionOfLabel("local.probe-job", mk(["s2"]))).toBeUndefined()
+  })
+  it("attributes a job that hangs off launchd and has no marker", async () => {
+    const table = [
+      { pid: 700, ppid: 1, uid: 501, rssKib: 0, cpuPercent: 0, elapsedSec: 0, args: "node probe.mjs" },
+      { pid: 701, ppid: 700, uid: 501, rssKib: 0, cpuPercent: 0, elapsedSec: 0, args: "browser" },
+    ]
+    const id = await attributeToSession(701, {
+      livePids: () => new Map(), isKnownSession: () => true, readTable: async () => table, readHints: async () => new Map(),
+      readLabels: async () => new Map([[700, "local.probe-job"]]), liveSessionIds: () => ["s1"], readTail: () => ["launchctl submit -l local.probe-job"],
+    })
+    expect(id).toBe("s1")
   })
 })

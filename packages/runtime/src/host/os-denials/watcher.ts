@@ -16,6 +16,7 @@
  */
 
 import { attributeToSession, type AttributeDeps } from "./attribute.js"
+import { denialMemory, type DenialMemory } from "./memory.js"
 import { createDenialDigest, type DenialDigest } from "./digest.js"
 import type { OsDenial } from "./parse.js"
 import { BLOCKED_TOOL_RE, programOfDenial, triageDenial, type ServiceInfo } from "./triage.js"
@@ -38,13 +39,14 @@ export interface WatcherDeps extends AttributeDeps {
   readTail: (sessionId: string, lastN: number) => string[]
   agentName?: (sessionId: string) => string | undefined
   onCandidate: (c: DenialCandidate) => void
-  now?: () => number
   /** Run `fn` after `ms`. Tests pass a manual clock. */
   after?: (ms: number, fn: () => void) => { cancel: () => void }
   windowMs?: number
   cooldownMs?: number
   maxInFlight?: number
   digest?: DenialDigest
+  /** What survives a restart. Default: the daemon's file. */
+  memory?: DenialMemory
 }
 
 const TAIL_LINES = 60
@@ -56,18 +58,19 @@ const failureLines = (lines: readonly string[]): string[] => lines.map(l => l.re
 export interface DenialWatcher {
   handle(d: OsDenial): Promise<void>
   digest: DenialDigest
+  /** The key the memory uses for a candidate, so a later refusal by the owner can be recorded. */
+  keyOf(c: Pick<DenialCandidate, "sessionId" | "agent" | "service" | "program">): string
   inFlight(): number
   dispose(): void
 }
 
 export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
-  const now = deps.now ?? Date.now
   const after = deps.after ?? ((ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return { cancel: () => clearTimeout(t) } })
   const windowMs = deps.windowMs ?? 10_000
   const cooldownMs = deps.cooldownMs ?? 24 * 3600_000
   const maxInFlight = deps.maxInFlight ?? 16
   const digest = deps.digest ?? createDenialDigest()
-  const raised = new Map<string, number>()
+  const memory = deps.memory ?? denialMemory()
   const checking = new Map<string, { extra: number }>()
   const timers = new Set<{ cancel: () => void }>()
   let disposed = false
@@ -79,9 +82,10 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
     const sessionId = await attributeToSession(d.accessing?.pid, deps)
     if (sessionId === undefined) { digest.count("no-session"); return }
     const program = programOfDenial(d)
-    const key = `${sessionId}|${d.service}|${program}`
-    const last = raised.get(key)
-    if (last !== undefined && now() - last < cooldownMs) { digest.count("already-raised"); return }
+    const agent = deps.agentName?.(sessionId)
+    const key = memory.keyOf(agent ?? sessionId, d.service, program)
+    if (memory.isMuted(key)) { digest.count("muted"); return }
+    if (memory.raisedWithin(key, cooldownMs)) { digest.count("already-raised"); return }
     const open = checking.get(key)
     if (open) { open.extra += 1; return }
     if (checking.size >= maxInFlight) { digest.count("too-many-checks"); return }
@@ -93,8 +97,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
       checking.delete(key)
       if (disposed) return
       if (!ok) { digest.count("no-tool-error"); return }
-      raised.set(key, now())
-      const agent = deps.agentName?.(sessionId)
+      memory.markRaised(key)
       deps.onCandidate({
         sessionId,
         ...(agent ? { agent } : {}),
@@ -123,6 +126,7 @@ export function createDenialWatcher(deps: WatcherDeps): DenialWatcher {
   return {
     handle,
     digest,
+    keyOf: c => memory.keyOf(c.agent ?? c.sessionId, c.service, c.program),
     inFlight: () => checking.size,
     dispose() {
       disposed = true
