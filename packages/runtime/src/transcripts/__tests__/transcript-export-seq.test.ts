@@ -135,6 +135,28 @@ describe("seq-aware daemon-events export", () => {
       ["assistant", 2, "beta"],
     ])
   })
+
+  it("carries the human proof via on a user prompt and on a session-message envelope", async () => {
+    writeEvents([
+      { kind: "user-prompt", sessionId: SESSION_ID, text: "from my phone", via: "paired" },
+      {
+        kind: "session-message",
+        sessionId: SESSION_ID,
+        message: {
+          id: "msg_via1",
+          ts: TS,
+          to: SESSION_ID,
+          from: { relation: "human", via: "telegram" },
+          kind: "notice",
+          urgency: "fyi",
+          text: "linked note",
+        },
+      },
+    ])
+    const { messages } = await exportAll()
+    expect(messages[0]).toMatchObject({ role: "user", text: "from my phone", via: "paired" })
+    expect(messages[1]).toMatchObject({ role: "user", text: "linked note", from: { relation: "human", via: "telegram" } })
+  })
 })
 
 describe("splitMessagesAtSeq", () => {

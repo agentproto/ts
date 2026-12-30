@@ -40,11 +40,17 @@ function isRealCommand(prompt: unknown, commands: ReadonlyArray<{ name: string }
   return name !== undefined && (commands?.some(c => c.name.replace(/^\//, "").toLowerCase() === name) ?? false)
 }
 
+/** True for the owner at the operator terminal: the only human whose unadvertised leading slash is trusted as a command. */
+const isOperatorHuman = (from: SessionMessageFrom): boolean => from.relation === "human" && from.via === "operator"
+
 /** The envelope of a prompt (text or content blocks) from `from`. A real command carries it without being wrapped. */
 export function buildPromptEnvelope(target: SessionDescriptor, from: SessionMessageFrom, prompt: unknown): SessionMessage | undefined {
   if (typeof prompt !== "string" && (typeof prompt !== "object" || prompt === null)) return undefined
   const envelope = createSessionMessage({ to: target.id, from, text: textOfPrompt(prompt), kind: "notice" })
-  return (from.relation === "human" ? slashCommandName(prompt) !== undefined : (from.relation === "unknown" && isCompactPrompt(prompt)) || isRealCommand(prompt, target.availableCommands)) ? { ...envelope, verbatim: true } : envelope
+  const command = isOperatorHuman(from)
+    ? slashCommandName(prompt) !== undefined
+    : isCompactPrompt(prompt) || isRealCommand(prompt, target.availableCommands)
+  return command ? { ...envelope, verbatim: true } : envelope
 }
 
 /** Build the sender envelope for an `agent_prompt` from another session, or
@@ -72,7 +78,9 @@ export function promptAskForTranscript(ask: string, system: string | undefined):
  *  leaving a real command verbatim (adapters dispatch on the leading `/`). */
 export function wrapPromptWithSender(envelope: SessionMessage, prompt: unknown): unknown {
   if (envelope.verbatim) {
-    if (!envelope.from.sessionId) return prompt
+    // The owner at the terminal keeps the raw command; a device/link human and a
+    // session keep their attested sender after the command; an unproven one has none.
+    if (!envelope.from.sessionId && (isOperatorHuman(envelope.from) || envelope.from.relation === "unknown")) return prompt
     const sender = renderSessionPrompt(envelope, "")
     if (typeof prompt === "string") return `${prompt}\n\n${sender}`
     const blocks = Array.isArray(prompt) ? prompt : [prompt]

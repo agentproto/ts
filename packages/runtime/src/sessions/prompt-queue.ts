@@ -61,6 +61,10 @@ export interface QueuedPrompt {
   /** Same as `enqueuePrompt`'s `opts.source` — carried through to the
    *  turn this item eventually becomes (transcript provenance). */
   source?: string
+  /** True when this item was admitted on a PROVEN human request. Only such
+   *  prompts may answer a parked structured question (the drain runs outside
+   *  the request's proof scope, so the admission verdict is recorded here). */
+  human?: boolean
   /** System slice carried by a blocking sendPrompt. */
   system?: string
   /** Who/what queued this, for the AFTER-THE-FACT queue UI — DISTINCT
@@ -250,6 +254,15 @@ export function promptOriginLabel(item: { source?: string; origin?: string }): s
  *  not decide the parent's context-continuity prompt. */
 export function isChildPromptSource(source: string | undefined): boolean {
   return source?.startsWith("child:") === true || source?.startsWith("tool-job:") === true
+}
+
+/** True only for a prompt a PROVEN human sent: every non-human origin (a
+ *  session, an unproven or anonymous caller, the daemon's own sends) is
+ *  stamped with a `source` at admission, so a source-less prompt is the
+ *  human's. Only the human answers a parked structured question — never
+ *  `unknown`, `agent:`, `child:`, `tool-job:` or a daemon source. */
+export function isHumanPromptSource(source: string | undefined): boolean {
+  return source === undefined
 }
 
 /**
@@ -572,11 +585,12 @@ export class BlockingPrompts {
     reject: (error: Error) => void
   }>()
 
-  park(desc: SessionDescriptor, message: unknown, opts?: { source?: string; system?: string; promptEnvelope?: SessionMessage }): Promise<void> {
+  park(desc: SessionDescriptor, message: unknown, opts?: { source?: string; system?: string; promptEnvelope?: SessionMessage }, human = false): Promise<void> {
     const id = `q_${randomUUID()}`
     const item: QueuedPrompt = {
       id, message, queuedAt: new Date().toISOString(),
       ...(opts?.source ? { source: opts.source } : {}),
+      ...(human ? { human: true as const } : {}),
       ...(opts?.system ? { system: opts.system } : {}),
       ...(opts?.promptEnvelope ? { promptEnvelope: opts.promptEnvelope } : {}),
     }

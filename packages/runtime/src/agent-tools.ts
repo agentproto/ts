@@ -106,9 +106,8 @@ import {
   type MessageKind,
   type MessageUrgency,
 } from "./messaging/session-message.js"
-import { buildPromptSenderEnvelope } from "./messaging/prompt-sender.js"; import { promptAttribution, runAsTask, unnamedPromptCaller } from "./messaging/turn-origin.js"
+import { buildPromptSenderEnvelope } from "./messaging/prompt-sender.js"; import { promptAttribution, promptSenderFor, requestTurnOrigin, runAsTask, unnamedPromptCaller } from "./messaging/turn-origin.js"
 import type { Grant } from "@agentproto/policy"
-
 import {
   defaultUrgencyForKind,
   registerMessageTools,
@@ -1301,7 +1300,7 @@ export function registerAgentTools(
       const caller = effectiveCaller()
       const promptOwnerError = ownerGateText(registry.get(sessionId), "agent_prompt")
       if (promptOwnerError) return ownerGateError("agent_prompt", promptOwnerError)
-      const promptEnvelope = buildPromptSenderEnvelope({ callerId: caller, target: registry.get(sessionId), sender: caller ? registry.get(caller) : undefined, prompt: input.prompt })
+      const { promptEnvelope, verified: promptVerified } = promptSenderFor(requestTurnOrigin(callerSessionId), () => buildPromptSenderEnvelope({ callerId: caller, target: registry.get(sessionId), sender: caller ? registry.get(caller) : undefined, prompt: input.prompt }))
       try {
         // enqueuePrompt awaits admission (resume attempt + the dead/
         // wrong-kind/busy checks) before resolving, then fires the
@@ -1345,7 +1344,7 @@ export function registerAgentTools(
           ...(input.dedupeKey !== undefined ? { dedupeKey: input.dedupeKey } : {}),
           ...(promptSource ? { source: `agent:${promptSource}`, ...(promptEnvelope ? { promptEnvelope } : {}) } : promptAttribution({ registry, targetId: sessionId, prompt: input.prompt })),
         })
-        const result = await (promptSource ? runAsTask(promptSource, enqueue) : enqueue())
+        const result = await (promptSource ? runAsTask(promptSource, enqueue, { verified: promptVerified }) : enqueue())
         // Self-documenting loop: the prompt actually parked behind an
         // in-flight turn (mid-turn + not interrupted) AND the caller never
         // said anything about `interrupt` — surface the option at the exact

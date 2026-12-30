@@ -108,7 +108,7 @@ describe("routeInboundMessage", () => {
 
     expect(result).toEqual({ action: "routed", sessionId: "sess_1" })
     expect(isSessionAlive).toHaveBeenCalledWith("sess_1")
-    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1", msg.text, { queue: true })
+    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1", msg.text, { queue: true, source: "inbound" })
     expect(restartSession).not.toHaveBeenCalled()
     expect(upsert).toHaveBeenCalledWith({
       alias: "agentpush",
@@ -149,6 +149,33 @@ describe("routeInboundMessage", () => {
     expect(refreshed?.provider).toBe("telegram")
   })
 
+  it("derives the prompt source from the surface: a person's provider, inbound:<surface>, or bare inbound", async () => {
+    const cases: Array<[string | undefined, string]> = [
+      ["whatsapp", "whatsapp"],
+      ["slack", "slack"],
+      ["generic", "inbound:generic"],
+      [undefined, "inbound"],
+    ]
+    for (const [surface, expected] of cases) {
+      const { store } = makeBindingStore({
+        alias: "agentpush",
+        source: "+33600000000",
+        contactRef: "alice",
+        sessionId: "sess_1",
+        mode: "route",
+        lastSeenTs: 100,
+      })
+      const enqueuePrompt = vi.fn()
+      const deps = makeDeps({ bindings: store, enqueuePrompt })
+      await routeInboundMessage(deps, makeMsg(surface ? { surface } : undefined), "route")
+      expect(enqueuePrompt, `surface=${String(surface)}`).toHaveBeenCalledWith(
+        "sess_1",
+        expect.any(String),
+        { queue: true, source: expected },
+      )
+    }
+  })
+
   it('mode "route" with a bound, dead session restarts then routes', async () => {
     const { store, upsert } = makeBindingStore({
       alias: "agentpush",
@@ -168,7 +195,7 @@ describe("routeInboundMessage", () => {
 
     expect(result).toEqual({ action: "restarted-routed", sessionId: "sess_1-restarted" })
     expect(restartSession).toHaveBeenCalledWith("sess_1")
-    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1-restarted", msg.text, { queue: true })
+    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1-restarted", msg.text, { queue: true, source: "inbound" })
     expect(upsert).toHaveBeenCalledWith({
       alias: "agentpush",
       source: "+33600000000",
@@ -200,7 +227,7 @@ describe("routeInboundMessage", () => {
 
     expect(result).toEqual({ action: "routed", sessionId: "sess_1" })
     expect(restartSession).toHaveBeenCalledWith("sess_1")
-    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1", msg.text, { queue: true })
+    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1", msg.text, { queue: true, source: "inbound" })
     expect(upsert).toHaveBeenCalledWith({
       alias: "agentpush",
       source: "+33600000000",
@@ -280,7 +307,7 @@ describe("routeInboundMessage", () => {
     expect(resumeCalls).toEqual([prevAcpId])
     expect(registry.list()).toHaveLength(1)
     expect(registry.get(prev.id)?.status).toBe("running")
-    expect(enqueuePrompt).toHaveBeenCalledWith(prev.id, msg.text, { queue: true })
+    expect(enqueuePrompt).toHaveBeenCalledWith(prev.id, msg.text, { queue: true, source: "inbound" })
 
     registry.shutdown()
   })
@@ -492,7 +519,7 @@ describe("attributeInboundText", () => {
     await routeInboundMessage(deps, makeMsg({ displayName: "Alice", surface: "sms" }), "route")
 
     expect(enqueuePrompt).toHaveBeenCalledWith("sess_1", "[Alice · sms] hello from alice", {
-      queue: true,
+      queue: true, source: "inbound:sms",
     })
   })
 
@@ -511,7 +538,7 @@ describe("attributeInboundText", () => {
     const msg = makeMsg()
     await routeInboundMessage(deps, msg, "route")
 
-    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1", "hello from alice", { queue: true })
+    expect(enqueuePrompt).toHaveBeenCalledWith("sess_1", "hello from alice", { queue: true, source: "inbound" })
   })
 })
 

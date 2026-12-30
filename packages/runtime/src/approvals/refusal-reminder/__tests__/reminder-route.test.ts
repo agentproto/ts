@@ -7,6 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { registerAgentTools } from "../../../agent-tools.js"
+import { runWithProof } from "../../../operator-proof/context.js"
 import { createSessionEventBus } from "../../../sessions/event-bus.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../../../sessions/sessions.js"
 import { createRefusalReminder, watchForReminders } from "../index.js"
@@ -20,7 +21,9 @@ async function callAs(registry: ReturnType<typeof createSessionsRegistry>, calle
   await server.connect(b)
   const client = new Client({ name: "c", version: "0.0.0" })
   await client.connect(a)
-  await client.callTool({ name: "agent_prompt", arguments: { sessionId: target, prompt: `hello from ${callerSessionId ?? "operator"}` } })
+  const call = () => client.callTool({ name: "agent_prompt", arguments: { sessionId: target, prompt: `hello from ${callerSessionId ?? "operator"}` } })
+  // The operator connects with a proven request (CLI / MCP bridge), not anonymously.
+  await (callerSessionId === undefined ? runWithProof({ current: () => ({ kind: "operator" as const }) }, call) : call())
 }
 
 describe("a prompt that resets the reminders in a row, by the real agent_prompt route", () => {

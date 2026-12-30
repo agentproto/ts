@@ -172,7 +172,12 @@ describe("agent_start (MCP): content-block initial prompt", () => {
     const parsed = JSON.parse(String(result.content?.[0]?.text))
     expect(parsed.id).toMatch(/^sess_/)
     await vi_waitForOne(received)
-    expect(received).toEqual([blocks])
+    const msg = received[0] as Array<{ type: string; text?: string }>
+    expect(msg).toHaveLength(2)
+    expect(msg[0]!.text).toContain("<agentproto-message")
+    expect(msg[0]!.text).toContain('via="operator"')
+    expect(msg[0]!.text).toContain("help me caption this")
+    expect(msg[1]).toEqual(blocks[1])
 
     client.close()
     registry.shutdown()

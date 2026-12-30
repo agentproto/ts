@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { promptAttribution, runAsTask } from "../messaging/turn-origin.js"
+import { promptAttribution, requestTurnOrigin, runAsTask } from "../messaging/turn-origin.js"
 import { effectiveCallerSessionId } from "../sessions/owner.js"
 import { mayRenewCostCap } from "../sessions/cost-cap.js"
 import { SELF_COMMAND_MAX_ARGS, planSelfCommand } from "../sessions/self-command.js"
@@ -587,10 +587,16 @@ export function registerContinuationTools(ctx: SessionToolsContext): void {
       }
       try {
         const promptSource = callerScope?.ownerSessionId ?? callerSessionId
-        const compact = () => registry.sendPrompt(desc.id, "/compact", {
-          ...promptAttribution({ registry, targetId: desc.id, prompt: "/compact" }),
+        const promptOrigin = requestTurnOrigin(callerSessionId)
+        const promptVerified = promptOrigin?.kind === "session" && promptOrigin.verified !== false
+        const attribution = promptAttribution({
+          registry,
+          targetId: desc.id,
+          prompt: "/compact",
+          ...(callerSessionId ? { claimedId: callerSessionId } : {}),
         })
-        await (promptSource ? runAsTask(promptSource, compact) : compact())
+        const compact = () => registry.sendPrompt(desc.id, "/compact", attribution)
+        await (promptSource ? runAsTask(promptSource, compact, { verified: promptVerified }) : compact())
         return {
           content: [
             {

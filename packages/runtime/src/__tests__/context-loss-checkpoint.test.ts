@@ -9,6 +9,7 @@
  * the cut reaches it.
  */
 
+import { runWithProof } from "../operator-proof/context.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -132,6 +133,9 @@ const policy = (over: Partial<ResolvedContextContinuityPolicy>): ResolvedContext
   label: "t",
   ...over,
 })
+
+/** The operator, on a proven request. Without one a prompt is of unknown origin. */
+const asOperator = <T>(fn: () => T) => runWithProof({ current: () => ({ kind: "operator" as const }) }, fn)
 
 describe("context-losing paths checkpoint first", () => {
   let tmp: string
@@ -323,6 +327,30 @@ describe("context-losing paths checkpoint first", () => {
       expect(viaOperator.isError).toBeFalsy()
       expect(harness.checkpointsAtCompact).toHaveLength(1)
     })
+
+    it("session_compact from a bare callerSessionId claim keeps the command first and marks the sender unverified", async () => {
+      const { id, harness } = spawn(40, { mode: "manual" })
+      const server = new McpServer({ name: "t", version: "0" })
+      registerSessionTools(server, { registry: reg, workspace: tmp, callerSessionId: "sess_other" })
+      const [c, s] = InMemoryTransport.createLinkedPair()
+      await server.connect(s)
+      const client = new Client({ name: "t-client", version: "0" })
+      await client.connect(c)
+      try {
+        const result = await runWithProof(
+          { current: () => ({ kind: "claim" as const, claimedSessionId: "sess_other" }) },
+          () => client.callTool({ name: "session_compact", arguments: { idOrName: id } }),
+        )
+        expect(result.isError).toBeFalsy()
+      } finally {
+        await client.close()
+      }
+      await vi.waitFor(() => expect(harness.prompts.some(p => p.startsWith("/compact"))).toBe(true))
+      const compactPrompt = harness.prompts.find(p => p.startsWith("/compact"))!
+      expect(compactPrompt).toMatch(/^\/compact\n\n<agentproto-message/)
+      expect(compactPrompt).toContain('unverified="true"')
+      expect(compactPrompt).toContain('session="sess_other"')
+    })
   })
 
   describe("the runtime's own compaction (auto mode)", () => {
@@ -456,7 +484,7 @@ describe("context-losing paths checkpoint first", () => {
       await reg.sendPrompt(id, "Let's decide which database we use")
       expect(reg.get(id)?.awaitingQuestion?.options).toContain("continue-fresh")
 
-      await reg.sendPrompt(id, "continue-fresh")
+      await asOperator(() => reg.sendPrompt(id, "continue-fresh"))
       await vi.waitFor(() => expect(reg.get(id)?.status).toBe("killed"))
 
       const streams = await closedStreamsFor(id)

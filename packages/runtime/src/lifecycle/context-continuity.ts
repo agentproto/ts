@@ -147,12 +147,14 @@ export interface ContextContinuityPolicy
    *  divide by). Unset = disabled. Suggestion only, never a switch. */
   handoffAtQuotaRemaining?: number
   /** When true, a context-losing compaction prompt (`/compact`, `/compress`)
-   *  is admitted only from the operator (a source-less prompt: HTTP, CLI,
-   *  UI). One attributed to a session (`agent:<id>` — `agent_prompt`,
-   *  `session_compact`, including the session itself) is refused. For a
-   *  session whose compaction needs a human's agreement (the Orchestrator
-   *  brain), so it can't be bypassed by a prompt-level self-compact. Unset
-   *  = false. */
+   *  is admitted only on a proven operator request (operator terminal,
+   *  paired device, or owner-key link) or from the daemon's own internal
+   *  sends (auto-compaction, context rescue). A compaction prompt from a
+   *  session (`agent:<id>`, a claim, `agent_prompt`, `session_compact`,
+   *  including the session itself), a job a session created, or an
+   *  unverified/anonymous caller is refused. For a session whose compaction
+   *  needs a human's agreement (the Orchestrator brain), so it can't be
+   *  bypassed by a prompt-level self-compact. Unset = false. */
   compactRequiresOperator?: boolean
   /** When true, a `/compact` or `/compress` prompt asks the live session for
    *  a handoff turn (its own goal/decisions/risks) before the checkpoint is

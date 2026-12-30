@@ -1,3 +1,4 @@
+import { runWithProof } from "../operator-proof/context.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs"
@@ -881,7 +882,7 @@ describe("createSessionsRegistry", () => {
         kind: "context",
       })
 
-      await reg.sendPrompt(desc.id, "  Keep-Going  ") // case/whitespace-insensitive match
+      await runWithProof({ current: () => ({ kind: "operator" as const }) }, () => reg.sendPrompt(desc.id, "  Keep-Going  ")) // case/whitespace-insensitive match
       expect(call).toBe(1) // answering never dispatched a second turn
       expect(reg.get(desc.id)?.awaitingInput).toBeFalsy()
       expect(reg.get(desc.id)?.awaitingQuestion).toBeUndefined()
@@ -951,7 +952,7 @@ describe("createSessionsRegistry", () => {
       // output rings are dropped at exit.
       const lines: string[] = []
       const unsub = reg.attach(desc.id, line => { lines.push(line) })
-      await reg.sendPrompt(desc.id, "continue-fresh")
+      await runWithProof({ current: () => ({ kind: "operator" as const }) }, () => reg.sendPrompt(desc.id, "continue-fresh"))
       if (unsub) unsub()
 
       expect(call).toBe(1) // the original session's agent never got a second turn
