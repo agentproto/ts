@@ -5,7 +5,7 @@
  * so the arm and the ACP client are both the real ones.
  */
 
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi, afterEach } from "vitest"
 import { PassThrough } from "node:stream"
 import type { ChildProcess } from "node:child_process"
 import type { StreamEvent } from "../../types.js"
@@ -16,12 +16,11 @@ const SESSION_ID = "sess-auto"
 const OPTIONS = [
   { optionId: "allow-always", name: "Allow always", kind: "allow_always" },
   { optionId: "allow", name: "Allow once", kind: "allow_once" },
-  // Neither first, last nor tellingly named: only `kind` identifies it.
   { optionId: "opt-3", name: "Yes", kind: "reject_once" },
   { optionId: "opt-4", name: "No", kind: "reject_always" },
 ]
 
-type Frame = { id?: unknown; method?: string; result?: unknown }
+type Frame = { id?: unknown; method?: string; result?: unknown; error?: unknown }
 
 async function startSession(
   modeAtStart: string | undefined,
@@ -86,14 +85,14 @@ async function startSession(
         method: "session/request_permission",
         params: { sessionId: SESSION_ID, toolCall: { toolCallId: `tc-${id}`, title: "Bash", kind },
           options: offered,
-          ...(raised.reason
+          ...(raised.reason !== undefined
             ? { _meta: { jetbrains: { air: { version: 1, permission: { version: 1, title: "x", description: `Reason: ${raised.reason}` } } } } }
             : {}),
         },
       })
       for (;;) {
         const reply = received.find(f => f.id === id && f.method === undefined)
-        if (reply) return reply.result
+        if (reply) return reply.error ? { error: reply.error } : reply.result
         await new Promise<void>(resolve => waiters.push(resolve))
       }
     },
@@ -101,11 +100,11 @@ async function startSession(
 }
 
 const selected = (optionId: string) => ({ outcome: { outcome: "selected", optionId } })
-const REFUSED = selected("opt-3")
+const REFUSED = { error: expect.objectContaining({ code: -32603, message: expect.stringContaining("Nobody was asked") }) }
 const APPROVED = selected("allow-always")
 
 describe("claude-code in auto mode: the daemon never says yes on its own", () => {
-  it("refuses with the reject_once option in a session that asked for no mode and announces auto", async () => {
+  it("refuses with an error, not with an option, in a session that asked for no mode and announces auto", async () => {
     const session = await startSession("auto")
     expect(await session.ask()).toEqual(REFUSED)
   })
@@ -140,10 +139,9 @@ describe("claude-code in auto mode: the daemon never says yes on its own", () =>
     expect(await session.ask()).toEqual(REFUSED)
   })
 
-  it("answers cancelled when no reject_once option is offered", async () => {
+  it("refuses whatever options are offered", async () => {
     const session = await startSession("auto")
-    expect(await session.ask(OPTIONS.filter(o => o.kind !== "reject_once"))).toEqual({ outcome: { outcome: "cancelled" } })
-    expect(await session.ask([])).toEqual({ outcome: { outcome: "cancelled" } })
+    expect(await session.ask([])).toEqual(REFUSED)
   })
 
   it("refuses a read too in a plan session that was switched to auto", async () => {
@@ -181,6 +179,56 @@ describe("what auto mode does not change", () => {
   })
 })
 
+describe("what a refusal says and records", () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it("keeps a tool name from the agent to one word of the log line", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const session = await startSession("auto")
+    await session.ask(OPTIONS, "execute", { tool: "Bash mode=default\nforged" })
+    expect(warn.mock.calls[0]!.join(" ")).toContain(" tool=Bash_mode_default_forged session=unknown ")
+  })
+
+  const message = (answer: unknown) => (answer as { error: { message: string } }).error.message
+
+  it.each(CLASSIFIER_REASONS)("tells the classifier's hand-over not to be worked around: %s", async reason => {
+    const session = await startSession("auto")
+    const text = message(await session.ask(OPTIONS, "execute", { reason }))
+    expect(text).toContain("this is not a person saying no")
+    expect(text).toContain("Do not look for another way")
+    expect(text).toContain("report it to your parent session")
+    expect(text).not.toContain("absolute paths")
+  })
+
+  it.each([UNKNOWN_REASON, undefined])("gives the strict text when the reason is %s", async reason => {
+    const session = await startSession("auto")
+    const text = message(await session.ask(OPTIONS, "execute", reason === undefined ? {} : { reason }))
+    expect(text).toContain("Do not look for another way")
+    expect(text).not.toContain("absolute paths")
+  })
+
+  it("says for any other check what to do if the action was asked for, and nothing of the check's wording", async () => {
+    const session = await startSession("auto")
+    const text = message(await session.ask(OPTIONS, "execute", { reason: SAFETY_REASON }))
+    expect(text).toContain("this is not a person saying no")
+    expect(text).toContain("If this action is the one you were asked to do, use absolute paths and one command per call")
+    expect(text).toContain("otherwise report it to your parent session")
+    expect(text).not.toContain(SAFETY_REASON)
+    expect(text).not.toMatch(/script|redirection/)
+  })
+
+  it("logs the cause, the tool and the sessions, and nothing of the call", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const session = await startSession("auto", { clientInfo: { name: "claude-code" }, daemonSessionId: "sess_daemon" })
+    await session.ask(OPTIONS, "execute", { reason: "3 actions were blocked. Latest blocked action: rm secret-file" })
+    await session.ask(OPTIONS, "execute", { tool: "Write", reason: "/home/someone/secret-file is sensitive" })
+    expect(warn.mock.calls.map(c => c.join(" "))).toEqual([
+      `[acp] permission refused without asking: cause=classifier tool=Bash session=sess_daemon acpSession=${SESSION_ID} mode=auto`,
+      `[acp] permission refused without asking: cause=unrecognised tool=Write session=sess_daemon acpSession=${SESSION_ID} mode=auto`,
+    ])
+  })
+})
+
 async function expectHeldThenApproved(session: Awaited<ReturnType<typeof startSession>>) {
   await session.arm.send("turn-1", { type: "text", text: "go" })
   const events: AsyncIterator<StreamEvent> = session.arm.events()[Symbol.asyncIterator]()
@@ -194,12 +242,17 @@ async function expectHeldThenApproved(session: Awaited<ReturnType<typeof startSe
 }
 
 // The reasons as claude-agent-acp 0.119.2 sends them. An `ask` rule, the daemon's or the user's, comes with none,
-// or with the tool's own safety check.
+// or with the reason of a check.
 const CLASSIFIER_REASONS = [
   "3 consecutive actions were blocked. Please review the transcript before continuing.\n\nLatest blocked action: nope",
   "20 actions were blocked this session. Please review the transcript before continuing.\n\nLatest blocked action: nope",
   "Auto mode can't check actions in this session, so this one needs your approval",
+  "Auto mode's safety check didn't clear this action, so it needs your approval",
+  "The conversation is too long for auto mode's check, so this needs your approval. Run /compact to shorten the conversation.",
+  "An action was declined earlier, so this one needs your approval too.",
+  "An earlier request got no answer, so this one needs your approval. If you allow it, later actions won't need your approval for this reason.",
 ]
+const UNKNOWN_REASON = "A wording no version of the daemon has seen"
 const SAFETY_REASON = "A nested command in this command can't be checked before it runs"
 
 describe("claude-code in auto mode, with the daemon's `ask` lines", () => {
@@ -210,10 +263,14 @@ describe("claude-code in auto mode, with the daemon's `ask` lines", () => {
     ["Bash", "Bash"],
     ["*", "Bash"],
     ["mcp__*", "mcp__srv__send"],
-  ])("a request outside the rule, under the widened line %s, is still approved", async (line, tool) => {
+  ])("a request with no reason, under the widened line %s, is still approved", async (line, tool) => {
     const session = await startSession("auto", claude, [line])
     expect(await session.ask(OPTIONS, "execute", { tool })).toEqual(APPROVED)
-    expect(await session.ask(OPTIONS, "execute", { tool, reason: SAFETY_REASON })).toEqual(APPROVED)
+  })
+
+  it.each([SAFETY_REASON, UNKNOWN_REASON, ""])("a request with a reason is refused even under a widened line: %j", async reason => {
+    const session = await startSession("auto", claude, ["Bash"])
+    expect(await session.ask(OPTIONS, "execute", { reason })).toEqual(REFUSED)
   })
 
   it.each(CLASSIFIER_REASONS)("the classifier is refused even under a widened line: %s", async reason => {

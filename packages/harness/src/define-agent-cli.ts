@@ -1353,6 +1353,8 @@ export function createAgentCliRuntime(
           ? createPlanModePermissionHandler(opts?.permissionAllow)
           : undefined,
         opts?.permissionHold ? opts?.holdRelease : undefined,
+        // Set by the host on every session it starts or resumes; only used to name it in a log line.
+        opts?.env?.AGENTPROTO_SESSION_ID,
       )
       arm._stderrTail = () => stderrBuf.join("\n")
       arm._onStderrLine = listener => {
@@ -1731,6 +1733,7 @@ async function buildProtocolArm(
   rulesLook?: RulesLook,
   onPermissionRequest?: AcpPermissionHandler,
   holdRelease?: RulesLook,
+  daemonSessionId?: string,
 ): Promise<AgentCliClient> {
   switch (def.protocol) {
     case "acp":
@@ -1746,6 +1749,7 @@ async function buildProtocolArm(
         ...(permissionHold ? { permissionHold: true } : {}),
         ...(rulesLook ? { rulesLook } : {}),
         ...(holdRelease ? { holdRelease } : {}),
+        ...(daemonSessionId ? { daemonSessionId } : {}),
         ...(def.capabilities?.steeringViaConcurrentPrompt
           ? { concurrentPromptSteering: true }
           : {}),

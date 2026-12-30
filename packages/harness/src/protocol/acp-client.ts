@@ -23,6 +23,7 @@ import type {
 } from "../types.js"
 import { loadWhenWriterReleased } from "./thread-active-writer.js"
 import { opencodeToolNames } from "./opencode-tool-names.js"
+import { autoRefusalCause, autoRefusalMessage, logAutoRefusal, permissionReason } from "./auto-refusal.js"
 import { createToolCallAnnouncements, resolvePermissionToolName } from "./permission-tool-name.js"
 
 export { resolvePermissionToolName } from "./permission-tool-name.js"
@@ -194,16 +195,6 @@ export function createPlanModePermissionHandler(allow: readonly string[] | undef
 /** Claude Code's modes whose permission requests are all answered by the handler. */
 const CLAUDE_CODE_ANSWERED_MODES: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"])
 
-/** The reasons of a request that stands in for the auto mode classifier, as Claude Code words them. */
-const CLASSIFIER_REASON = /^Reason: (?:\d+ (?:consecutive )?actions were blocked|Auto mode )/
-
-/** The explanation claude-agent-acp adds to a request for a client that declares the AIR extension. */
-function permissionReason(params: unknown): string | undefined {
-  const meta = (params as { _meta?: { jetbrains?: { air?: { permission?: { description?: unknown } } } } })._meta
-  const description = meta?.jetbrains?.air?.permission?.description
-  return typeof description === "string" ? description : undefined
-}
-
 /** Whether a line of `tools` (`*`, a name, a `prefix*`) reaches this tool. */
 function reachesTool(tools: readonly string[], tool: string): boolean {
   return tools.some(t => t === tool || (t.endsWith("*") && tool.startsWith(t.slice(0, -1))))
@@ -213,14 +204,15 @@ function reachesTool(tools: readonly string[], tool: string): boolean {
  * Claude Code in `auto` mode asks when its classifier hands a call over (three
  * blocked in a row, or it cannot check), or for an `ask` rule: a yes from the
  * daemon would undo the first and answer for the user in the second, so both are
- * refused at once. An unknown or absent mode counts as `auto`, which is what
+ * refused at once, with a text saying so (see `auto-refusal.ts`). An unknown or absent mode counts as `auto`, which is what
  * Claude Code starts in when no mode is configured.
  *
  * One exception: `widened` holds the daemon's own `ask` lines on a whole tool,
- * written where a rule could not be spelled more narrowly. They raise requests no
- * rule speaks about, which keep their answer, unless the classifier raised them.
- * A request does not say which `ask` rule matched, so the user's own `ask` on such
- * a tool cannot be told apart.
+ * written where a rule could not be spelled more narrowly. A request such a line
+ * raises for a call no rule speaks about keeps its answer, only when it carries no
+ * reason: one with a reason, whatever it says, is refused. A request does not say
+ * which `ask` rule matched, so the user's own `ask` on such a tool cannot be told
+ * apart.
  */
 function claudeCodeAutoRefuses(
   params: unknown,
@@ -229,7 +221,7 @@ function claudeCodeAutoRefuses(
   tool: () => string | undefined,
 ): boolean {
   if (currentModeId !== undefined && CLAUDE_CODE_ANSWERED_MODES.has(currentModeId)) return false
-  if (CLASSIFIER_REASON.test(permissionReason(params) ?? "")) return true
+  if (permissionReason(params) !== undefined) return true
   const name = tool()
   return name === undefined || !reachesTool(widened, name)
 }
@@ -329,6 +321,8 @@ export interface AcpProtocolOptions {
    * the manifest `capabilities.steeringViaConcurrentPrompt`. Default false.
    */
   concurrentPromptSteering?: boolean
+  /** The daemon's id of this session, named in the log line of a request refused without asking. */
+  daemonSessionId?: string
 }
 
 export function createAcpProtocolArm(
@@ -410,8 +404,19 @@ export function createAcpProtocolArm(
         // Applies to the requests nothing holds; `rulesLook` above it keeps the ones a rule speaks about.
         ...(isClaudeCode
           ? {
-              refusePermission: (params: unknown, mode: string | undefined) =>
-                claudeCodeAutoRefuses(params, mode, widenedLines, () => resolvePermissionToolName(params as AcpPermissionRequestParams, announced)),
+              refusePermission: (params: unknown, mode: string | undefined) => {
+                const tool = () => resolvePermissionToolName(params as AcpPermissionRequestParams, announced)
+                if (!claudeCodeAutoRefuses(params, mode, widenedLines, tool)) return undefined
+                const cause = autoRefusalCause(params)
+                logAutoRefusal({
+                  cause,
+                  tool: tool(),
+                  daemonSessionId: options.daemonSessionId,
+                  acpSessionId: (params as { sessionId?: unknown }).sessionId,
+                  mode,
+                })
+                return autoRefusalMessage(cause)
+              },
             }
           : {}),
         ...(options.permissionHold && options.holdRelease
