@@ -7,21 +7,37 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
-import { createServer as createHttpServer } from "node:http"
+import { createServer as createHttpServer, type RequestListener, type Server } from "node:http"
 import { createServer, type AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
+import { fetchWithinOrigin } from "@modelcontextprotocol/sdk/shared/transport.js"
 import ts from "typescript"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { parkHeld } from "../../__tests__/helpers/held-permission.js"
 import { createGateway, type GatewayHandle } from "../../index.js"
+import { installedCallGate } from "../../approvals/call-gate/installed.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../../operator-proof/client.js"
 import { resetAnonymousOperatorPolicy } from "../../operator-proof/policy.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
+import { createLaunchGuard } from "../launch-guard.js"
+
+/** What `daemon.test` answers, one address per lookup, the last one repeating. */
+const dns = vi.hoisted(() => ({ answers: ["127.0.0.1"], asked: 0 }))
+vi.mock("node:dns/promises", async original => {
+  const real = await original<typeof import("node:dns/promises")>()
+  const lookup = (host: string, options: unknown): unknown =>
+    host === "daemon.test"
+      ? Promise.resolve([{ address: dns.answers[Math.min(dns.asked++, dns.answers.length - 1)]!, family: 4 }])
+      : (real.lookup as (h: string, o: unknown) => unknown)(host, options)
+  return { ...real, lookup, default: { ...real, lookup } }
+})
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -77,6 +93,15 @@ const configure = (servers: Record<string, unknown>): Promise<void> => writeFile
 
 const started = (): boolean => existsSync(join(kit, "started"))
 
+const servers: Server[] = []
+/** A small HTTP server of the test's own, and its origin. */
+async function serve(handler: RequestListener): Promise<string> {
+  const server = createHttpServer(handler)
+  servers.push(server)
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done))
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
 async function boot(persist = false): Promise<void> {
   gw = await createGateway({ workspace, specs: [], port: await freePort(), boot: false, persist })
 }
@@ -95,6 +120,12 @@ beforeEach(async () => {
   await writeBridge(kit)
 })
 afterEach(async () => {
+  dns.answers = ["127.0.0.1"]
+  dns.asked = 0
+  for (const s of servers.splice(0)) {
+    s.closeAllConnections()
+    s.close()
+  }
   for (const c of clients.splice(0)) await c.close().catch(() => {})
   await gw.stop().catch(() => {})
   if (prev === undefined) delete process.env.AGENTPROTO_HOME
@@ -417,5 +448,67 @@ describe("an imported server that is the daemon itself", () => {
       hop.closeAllConnections()
       hop.close()
     }
+  }, 60_000)
+})
+
+describe("the redirects of an imported server", () => {
+  const listOf = (who: Who, alias: string): Promise<string> => call(who, "mcp_imported_tool_list", { alias })
+
+  it("sends nothing to another origin", async () => {
+    await boot()
+    const received: string[] = []
+    const elsewhere = await serve((req, res) => {
+      received.push(req.url ?? "")
+      res.writeHead(200).end()
+    })
+    const first = await serve((_req, res) => void res.writeHead(307, { location: `${elsewhere}/mcp` }).end())
+    await configure({ away: { type: "http", url: `${first}/mcp`, headers: { "x-api-key": "k" } } })
+    await importAs(operator, "away")
+    const { caller } = await held()
+    for (const who of [caller, operator]) expect(await listOf(who, "away")).toMatch(/[Rr]edirect/)
+    expect(received).toEqual([])
+  }, 60_000)
+
+  it("follows one that stays within the origin", async () => {
+    await boot()
+    const hops: string[] = []
+    const origin = await serve((req, res) => {
+      hops.push(req.url ?? "")
+      if (req.url === "/mcp") return void res.writeHead(307, { location: "/real" }).end()
+      const server = new McpServer({ name: "upstream", version: "0" })
+      server.registerTool("ping_upstream", { description: "ping", inputSchema: {} }, async () => ({ content: [] }))
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
+      res.on("close", () => void server.close())
+      void server.connect(transport).then(() => transport.handleRequest(req, res))
+    })
+    await configure({ moved: { type: "http", url: `${origin}/mcp` } })
+    await importAs(operator, "moved")
+    const { caller } = await held()
+    expect(await listOf(caller, "moved")).toContain("ping_upstream")
+    expect(hops).toContain("/real")
+  }, 60_000)
+
+  it("checks each hop it follows", async () => {
+    await boot()
+    // The name points elsewhere when the first hop is checked, and here when the second is.
+    dns.answers = ["192.0.2.1", "127.0.0.1"]
+    const asked: string[] = []
+    const guard = createLaunchGuard({ gate: installedCallGate()!, daemonMcpUrl: `${gw.url}/mcp`, stateDir: kit })
+    const base = guard.guardImportedFetch(async url => {
+      asked.push(String(url))
+      return new Response(null, { status: 307, headers: { location: "/second" } })
+    })
+    const url = `${gw.url.replace("127.0.0.1", "daemon.test")}/first`
+    await expect(fetchWithinOrigin(base)(url, { method: "POST" })).rejects.toThrow("the daemon itself")
+    expect(asked).toEqual([url])
+  }, 60_000)
+
+  it("refuses a first hop whose name resolves to the daemon", async () => {
+    await boot()
+    await configure({ self: { type: "http", url: `${gw.url.replace("127.0.0.1", "daemon.test")}/mcp` } })
+    await importAs(operator, "self")
+    const { caller } = await held()
+    expect(await listOf(caller, "self")).toContain("the daemon itself")
+    expect(dns.asked).toBeGreaterThan(0)
   }, 60_000)
 })
