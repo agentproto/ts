@@ -110,8 +110,12 @@ export const claudeCode: AgentCliHandle = defineHarness({
     // npx wrinkle: the adapter also runs via `npx -y …` without any global
     // install, but that path doesn't need this verb — and this probe can
     // never report "installed" when nothing is on the machine.
-    cmd: "npm ls -g @agentclientprotocol/claude-agent-acp --depth=0",
-    parse: "(\\d+\\.\\d+\\.\\d+)",
+    // Also probe the system npm prefix used by root/sudo installs (the
+    // image may give the unprivileged user a different, writable prefix).
+    cmd:
+      "npm ls -g @agentclientprotocol/claude-agent-acp --depth=0 " +
+      "|| npm ls -g --prefix /usr @agentclientprotocol/claude-agent-acp --depth=0",
+    parse: "@agentclientprotocol/claude-agent-acp@(\\d+\\.\\d+\\.\\d+)",
     // Exact guard on the spawn pin (like codex), so the weekly pin bump moves
     // it with the pin and a stale global install reads as out of range.
     range: "=0.120.1",

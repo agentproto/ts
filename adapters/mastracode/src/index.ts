@@ -88,8 +88,12 @@ export const mastracode: AgentCliHandle = defineHarness({
   install: [{ method: "npm", package: "mastracode@0.52.3", global: true }],
   version_check: {
     // PRESENCE probe — local (global npm tree), not a registry query.
-    cmd: "npm ls -g mastracode --depth=0",
-    parse: "(\\d+\\.\\d+\\.\\d+)",
+    // Also probe the system npm prefix used by root/sudo installs (the
+    // image may give the unprivileged user a different, writable prefix).
+    cmd:
+      "npm ls -g mastracode --depth=0 " +
+      "|| npm ls -g --prefix /usr mastracode --depth=0",
+    parse: "mastracode@(\\d+\\.\\d+\\.\\d+)",
     range: "=0.52.3",
     timeout_ms: 15_000,
   },

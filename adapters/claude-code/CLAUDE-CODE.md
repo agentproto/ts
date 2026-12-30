@@ -10,8 +10,8 @@ install:
     package: "@agentclientprotocol/claude-agent-acp@0.120.1"
     global: true
 version_check:
-  cmd: npm ls -g @agentclientprotocol/claude-agent-acp --depth=0
-  parse: "(\\d+\\.\\d+\\.\\d+)"
+  cmd: npm ls -g @agentclientprotocol/claude-agent-acp --depth=0 || npm ls -g --prefix /usr @agentclientprotocol/claude-agent-acp --depth=0
+  parse: "@agentclientprotocol/claude-agent-acp@(\\d+\\.\\d+\\.\\d+)"
   range: "=0.120.1"
   timeout_ms: 15000
 auth:
