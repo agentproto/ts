@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "fixture-workspace-mcp": {
+      "command": "npx",
+      "args": ["-y", "fixture-workspace-mcp-server"],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-workspace-mcp"
+      }
+    }
+  }
+}

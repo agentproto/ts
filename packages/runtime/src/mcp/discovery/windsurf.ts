@@ -23,7 +23,7 @@ const next = (): McpConfigLocation => codeiumLocation("next", "windsurf-next")
 
 export const windsurfSource: McpSourceDefinition = {
   id: "windsurf",
-  displayName: "Windsurf",
+  displayName: "Devin Desktop (formerly Windsurf)",
   family: "editor",
   locations: {
     macos: [cortexLocation("macos"), stable(), next()],

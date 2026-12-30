@@ -10,7 +10,7 @@ const globalLocation: McpConfigLocation = {
 
 export const antigravitySource: McpSourceDefinition = {
   id: "antigravity",
-  displayName: "Antigravity",
+  displayName: "Google Antigravity",
   family: "editor",
   locations: {
     macos: [globalLocation],

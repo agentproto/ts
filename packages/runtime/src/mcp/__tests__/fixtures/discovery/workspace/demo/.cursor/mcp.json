@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "fixture-workspace-cursor": {
+      "url": "https://fixture.invalid/workspace-cursor?token=fixture-fake-url-workspace-cursor",
+      "headers": {
+        "Authorization": "Bearer fixture-fake-header-workspace-cursor"
+      }
+    }
+  }
+}

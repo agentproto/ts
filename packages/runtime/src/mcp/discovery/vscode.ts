@@ -1,13 +1,7 @@
 import { join } from "node:path"
 import type { McpConfigLocation, McpSourceDefinition } from "./contract.js"
-import { appDataDir, configDir, copilotHomeDir, macAppSupportDir } from "./paths.js"
+import { appDataDir, configDir, macAppSupportDir } from "./paths.js"
 import { readJsonServerMap } from "./read.js"
-
-const copilotLocation: McpConfigLocation = {
-  id: "copilot",
-  keyPath: ["mcpServers"],
-  path: ctx => join(copilotHomeDir(ctx), "mcp-config.json"),
-}
 
 const profileLocation = (id: string, path: McpConfigLocation["path"]): McpConfigLocation => ({
   id,
@@ -24,9 +18,9 @@ export const vscodeSource: McpSourceDefinition = {
   displayName: "VS Code",
   family: "editor",
   locations: {
-    macos: [copilotLocation, macProfile],
-    linux: [copilotLocation, linuxProfile],
-    windows: [copilotLocation, winProfile],
+    macos: [macProfile],
+    linux: [linuxProfile],
+    windows: [winProfile],
   },
   read: ({ source, location, path, warn }) =>
     readJsonServerMap({

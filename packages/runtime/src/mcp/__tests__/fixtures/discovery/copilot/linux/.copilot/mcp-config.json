@@ -1,13 +1,13 @@
 {
   "mcpServers": {
-    "fixture-vscode": {
+    "fixture-copilot": {
       "command": "npx",
       "args": [
         "-y",
-        "fixture-vscode-mcp"
+        "fixture-copilot-mcp"
       ],
       "env": {
-        "FIXTURE_TOKEN": "fixture-fake-env-vscode-macos"
+        "FIXTURE_TOKEN": "fixture-fake-env-copilot-linux"
       }
     }
   }

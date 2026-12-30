@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "fixture-gemini": {
+      "command": "npx",
+      "args": ["-y", "fixture-gemini-mcp"],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-gemini-windows"
+      }
+    },
+    "fixture-gemini-http": {
+      "httpUrl": "https://fixture.invalid/gemini?token=fixture-fake-url-gemini-windows",
+      "headers": {
+        "Authorization": "Bearer fixture-fake-header-gemini-windows"
+      }
+    }
+  }
+}

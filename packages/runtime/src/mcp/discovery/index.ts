@@ -107,7 +107,7 @@ async function scanRegisteredWorkspaces(
 ): Promise<DiscoveredMcp[]> {
   let workspaces: WorkspaceEntry[] = []
   try {
-    const cfg = await loadWorkspacesConfig()
+    const cfg = await loadWorkspacesConfig(resolvePath(ctx.home, ".agentproto", "workspaces.json"))
     workspaces = cfg.workspaces
   } catch (err) {
     warn(`workspaces: load failed — ${(err as Error).message}`)
@@ -116,19 +116,21 @@ async function scanRegisteredWorkspaces(
   const results = await Promise.all(
     workspaces.map(async ws => {
       const out: DiscoveredMcp[] = []
-      const candidates = [
-        resolvePath(ws.path, ".mcp.json"),
-        resolvePath(ws.path, ".cursor", "mcp.json"),
-        resolvePath(ws.path, ".vscode", "mcp.json"),
+      const candidates: Array<{ path: string; map: (root: Record<string, unknown>) => unknown }> = [
+        { path: resolvePath(ws.path, ".mcp.json"), map: root => root.mcpServers },
+        { path: resolvePath(ws.path, ".cursor", "mcp.json"), map: root => root.mcpServers },
+        // VS Code's workspace file uses `servers`; accept the portable
+        // `mcpServers` spelling too for hand-written files.
+        { path: resolvePath(ws.path, ".vscode", "mcp.json"), map: root => root.servers ?? root.mcpServers },
       ]
-      for (const path of candidates) {
-        const root = await readJsonObject(path, `workspace ${ws.slug}`, warn)
+      for (const candidate of candidates) {
+        const root = await readJsonObject(candidate.path, `workspace ${ws.slug}`, warn)
         if (!root) continue
         out.push(
           ...entriesFromServerMap({
             source: "workspace",
             scope: `workspace:${ws.slug}`,
-            map: root.mcpServers,
+            map: candidate.map(root),
           }),
         )
       }
