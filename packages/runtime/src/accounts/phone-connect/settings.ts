@@ -174,6 +174,18 @@ async function update(action: "allow" | "revoke", telegramUserId: string | undef
   const { readFileSync } = await import("node:fs")
   const target = opts.path ?? CONFIG_FILE_PATH()
   const attempts = action === "revoke" ? REVOKE_ATTEMPTS : 1
+  const { withConfigLock, ConfigLockError } = await import("../../config/config-lock.js")
+  // Under the configuration lock, which the other writers that were migrated take too (`config set`, the slots; the list is in docs/reference/phone-connect-owner-access.md):
+  // none of them can write between our read and our commit. The ones not migrated yet still can.
+  // No lock in time: nothing is written, and it is said so (for a revoke, that the account may still have access).
+  try {
+    return await withConfigLock(target, () => writeLoop())
+  } catch (err) {
+    if (!(err instanceof ConfigLockError)) throw err
+    return fail(action === "revoke" ? `${err.message}; the account may still have access` : err.message, "internal_error")
+  }
+
+  async function writeLoop(): Promise<PhoneConnectWrite> {
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let before: { config: Config; raw: string | null }
     try {
@@ -214,6 +226,7 @@ async function update(action: "allow" | "revoke", telegramUserId: string | undef
     if (attempt < attempts) await new Promise(resolve => setTimeout(resolve, 10 * attempt))
   }
   return fail(action === "revoke" ? "the write was lost (the file changed while it was written); the account may still have access: run `status` and try again" : "the write was lost (the file changed while it was written); run `status` and try again", "write_lost")
+  }
 }
 
 /** The local command's write (and an authorized host's). Not a tool: no agent tool is wired to it, and `config_set` refuses the key. */

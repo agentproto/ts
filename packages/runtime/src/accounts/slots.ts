@@ -55,7 +55,7 @@ import {
   type AccountSlotTarget,
   type AccountSlots,
 } from "@agentproto/accounts"
-import { loadConfig, loadConfigStrict, saveConfig, type AgentprotoConfig } from "../config/config.js"
+import { loadConfig, updateConfig, type AgentprotoConfig } from "../config/config.js"
 import { profileAllowsModelId } from "./profile-model-allowlist.js"
 import { createAccountHealthStore, type AccountHealthStore } from "./health.js"
 
@@ -286,24 +286,19 @@ export function planAccountSlotSwap(slots: AccountSlots, family: string): Accoun
  *  concurrent edit of another key is kept. Refuses when the pair changed
  *  since the plan was computed. */
 export async function applyAccountSlotSwap(plan: AccountSlotSwapPlan, path?: string): Promise<void> {
-  // Read strictly: a config.json that cannot be read is reported as such (`ConfigUnreadableError`), not mistaken for a slot that changed.
-  const cfg = await loadConfigStrict(path)
-  const current = accountSlotsOf(cfg)
-  if (current[plan.primarySlot] !== plan.departing || current[plan.secondarySlot] !== plan.arriving) {
-    throw new AccountSlotError(
-      "account_slot_invalid",
-      plan.family,
-      `account slots "${plan.primarySlot}" / "${plan.secondarySlot}" changed while the swap was being prepared; re-run it.`,
-    )
-  }
-  const raw = (cfg.accountSlots && typeof cfg.accountSlots === "object" ? cfg.accountSlots : {}) as AccountSlots
-  await saveConfig(
-    {
-      ...cfg,
-      accountSlots: { ...raw, [plan.primarySlot]: plan.arriving, [plan.secondarySlot]: plan.departing },
-    },
-    path,
-  )
+  // Under the configuration lock and read strictly (a config.json that cannot be read is reported as such, not mistaken for a slot that changed).
+  await updateConfig(cfg => {
+    const current = accountSlotsOf(cfg)
+    if (current[plan.primarySlot] !== plan.departing || current[plan.secondarySlot] !== plan.arriving) {
+      throw new AccountSlotError(
+        "account_slot_invalid",
+        plan.family,
+        `account slots "${plan.primarySlot}" / "${plan.secondarySlot}" changed while the swap was being prepared; re-run it.`,
+      )
+    }
+    const raw = (cfg.accountSlots && typeof cfg.accountSlots === "object" ? cfg.accountSlots : {}) as AccountSlots
+    return { config: { ...cfg, accountSlots: { ...raw, [plan.primarySlot]: plan.arriving, [plan.secondarySlot]: plan.departing } }, value: undefined }
+  }, path === undefined ? {} : { path })
 }
 
 /** Minimal session shape the slot views read. */
@@ -473,18 +468,19 @@ export function planAccountSlotPrefer(slots: AccountSlots, slot: string, profile
 /** Write a prefer plan to config.json, re-reading the file first. Refuses when
  *  the slot changed since the plan was computed. */
 export async function applyAccountSlotPrefer(plan: AccountSlotPreferPlan, path?: string): Promise<void> {
-  const cfg = await loadConfigStrict(path)
-  const current = accountSlotsOf(cfg)[plan.slot]
-  const before = plan.before[plan.slot]
-  if (current === undefined || JSON.stringify(current) !== JSON.stringify(before)) {
-    throw new AccountSlotError(
-      "account_slot_invalid",
-      plan.slot,
-      `account slot "${plan.slot}" changed while the move was being prepared; re-run it.`,
-    )
-  }
-  const raw = (cfg.accountSlots && typeof cfg.accountSlots === "object" ? cfg.accountSlots : {}) as AccountSlots
-  await saveConfig({ ...cfg, accountSlots: { ...raw, [plan.slot]: plan.after[plan.slot]! } }, path)
+  await updateConfig(cfg => {
+    const current = accountSlotsOf(cfg)[plan.slot]
+    const before = plan.before[plan.slot]
+    if (current === undefined || JSON.stringify(current) !== JSON.stringify(before)) {
+      throw new AccountSlotError(
+        "account_slot_invalid",
+        plan.slot,
+        `account slot "${plan.slot}" changed while the move was being prepared; re-run it.`,
+      )
+    }
+    const raw = (cfg.accountSlots && typeof cfg.accountSlots === "object" ? cfg.accountSlots : {}) as AccountSlots
+    return { config: { ...cfg, accountSlots: { ...raw, [plan.slot]: plan.after[plan.slot]! } }, value: undefined }
+  }, path === undefined ? {} : { path })
 }
 
 /** The sessions `prefer --move-alive` restarts: ALIVE agent sessions on the

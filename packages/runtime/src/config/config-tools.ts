@@ -28,7 +28,7 @@
  */
 
 import { createHash } from "node:crypto"
-import { promises as fs } from "node:fs"
+import { promises as fs, readFileSync } from "node:fs"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { credentialIdentity } from "@agentproto/auth"
@@ -43,6 +43,8 @@ import {
   CONFIG_FILE_PATH,
   type AgentprotoConfig,
 } from "./config.js"
+import { withConfigLock, ConfigLockError } from "./config-lock.js"
+import { ConfigChangedError } from "./update-config.js"
 import {
   CONFIG_KEYS,
   findConfigKey,
@@ -230,6 +232,7 @@ export type ConfigSetErrorCode =
   | "invalid_value"
   | "invalid_config"
   | "stale_revision"
+  | "write_failed"
 
 export type ConfigSetResult =
   | {
@@ -707,10 +710,46 @@ export async function configSet(
   deps: ConfigToolsDeps,
   caller?: ConfigWriteCaller,
 ): Promise<ConfigSetResult> {
-  // The write starts from the file read strictly: one that cannot be read is refused, never rewritten from `{}`.
-  const loadCfg = deps.loadCfg ?? loadConfigStrict
-  const saveCfg = deps.saveCfg ?? saveConfig
+  // The real write runs under the configuration lock (`config/config-lock.ts`), taken by the writers listed in docs/reference/phone-connect-owner-access.md,
+  // so it never lands on top of a revoke or a slot swap that finished between its read and its write; the commit also checks the file still holds
+  // the bytes read (an editor does not take the lock). A test that injects its own `saveCfg` has no real file to lock.
+  if (deps.saveCfg !== undefined) return configSetUnlocked(input, deps, caller)
   const path = deps.configPath ? deps.configPath() : CONFIG_FILE_PATH()
+  try {
+    return await withConfigLock(path, () => configSetUnlocked(input, deps, caller))
+  } catch (err) {
+    if (err instanceof ConfigLockError || err instanceof ConfigChangedError) return { ok: false, error: "write_failed", message: `config_set: ${err.message}` }
+    throw err
+  }
+}
+
+async function configSetUnlocked(
+  input: ConfigSetInput,
+  deps: ConfigToolsDeps,
+  caller?: ConfigWriteCaller,
+): Promise<ConfigSetResult> {
+  // The write starts from the file read strictly: one that cannot be read is refused, never rewritten from `{}`.
+  const path = deps.configPath ? deps.configPath() : CONFIG_FILE_PATH()
+  // Without an injected path (the daemon) the default file, exactly as before (`saveConfig` with no path also prepares the default home).
+  const defaultPath = deps.configPath ? path : undefined
+  // The bytes the write starts from, taken just before the read: the commit is refused if the file holds anything else by then.
+  let readBytes: string | null | undefined
+  const loadCfg = deps.loadCfg ?? (() => loadConfigStrict(defaultPath))
+  const saveCfg = deps.saveCfg ?? (async (next: AgentprotoConfig) => {
+    let committed = readBytes === undefined
+    await saveConfig(next, defaultPath, {
+      commitIf: () => {
+        if (readBytes === undefined) return true
+        try {
+          committed = readFileSync(path, "utf8") === readBytes
+        } catch (error) {
+          committed = readBytes === null && (error as NodeJS.ErrnoException).code === "ENOENT"
+        }
+        return committed
+      },
+    })
+    if (!committed) throw new ConfigChangedError()
+  })
 
   const hasValue = input.value !== undefined
   const wantsUnset = input.unset === true
@@ -778,6 +817,13 @@ export async function configSet(
 
   let liveCfg: AgentprotoConfig
   try {
+    if (deps.saveCfg === undefined) {
+      try {
+        readBytes = readFileSync(path, "utf8")
+      } catch (error) {
+        readBytes = (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined
+      }
+    }
     liveCfg = await loadCfg()
   } catch (err) {
     if (err instanceof ConfigUnreadableError) return { ok: false, error: "invalid_config", message: `config_set: ${err.message}` }

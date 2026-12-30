@@ -3,6 +3,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { configSet } from "../../../config/config-tools.js"
+import { createRuntimeEvents } from "../../../events.js"
 import { allowPhoneConnect, phoneConnectStatus, readPhoneConnectSetting, revokePhoneConnect, withPhoneConnectAllowed, withPhoneConnectRevoked } from "../settings.js"
 
 describe("accounts.phoneConnect, read", () => {
@@ -180,8 +182,12 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
       await allowPhoneConnect({ telegramId: "2", botId: "7" }, { path })
       const out = await allowPhoneConnect({ telegramId: "3", botId: "7" }, {
         path,
-        // Slow: the revoke runs to the end between this allow's read and its commit.
-        beforeCommit: async () => { expect(await revokePhoneConnect({ telegramId: "1" }, { path })).toMatchObject({ ok: true }) },
+                beforeCommit: () => {
+          // A writer that does not take the lock (an editor) withdraws account 1 meanwhile.
+          const cfg = JSON.parse(readFileSync(path, "utf8"))
+          cfg.accounts.phoneConnect.telegramIds = ["2"]
+          writeFileSync(path, JSON.stringify(cfg))
+        },
       })
       expect(out).toMatchObject({ ok: false })
       expect((out as { reason: string }).reason).toMatch(/lost/)
@@ -194,7 +200,12 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
       const out = await allowPhoneConnect({ telegramId: "1", botId: "7" }, {
         path,
         // The closure lands ONCE: an allow that tried again would find the file closed and open it again.
-        afterSave: async () => { if (closed) return; closed = true; await revokePhoneConnect({ all: true }, { path }) },
+        afterSave: () => {
+          if (closed) return
+          closed = true
+          // A writer that does not take the lock closes everything right after our write.
+          writeFileSync(path, JSON.stringify({ accounts: { phoneConnect: { enabled: false, telegramIds: [], telegramBotIds: [] } } }))
+        },
       })
       expect(out).toMatchObject({ ok: false })
       expect(await phoneConnectStatus(path)).toMatchObject({ state: "off" })
@@ -236,6 +247,54 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
       expect(JSON.parse(readFileSync(path, "utf8")).accounts.phoneConnect.telegramIds).toEqual([])
     })
 
+    it("a revoke during a config_set is not undone by it: the config_set holds the lock, the revoke waits, then both are on disk", async () => {
+      const path = tmp()
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })
+      await allowPhoneConnect({ telegramId: "2", botId: "7" }, { path })
+      const { loadConfigStrict } = await import("../../../config/config-strict.js")
+      let loaded!: () => void
+      const hasRead = new Promise<void>(resolve => { loaded = resolve })
+      let proceed!: () => void
+      const mayWrite = new Promise<void>(resolve => { proceed = resolve })
+      // The config_set reads the file (a copy that still lists both accounts), then works for a while before it writes.
+      const setting = configSet({ key: "daemon.label", value: "box-1" }, {
+        configPath: () => path,
+        loadCfg: async () => { const copy = await loadConfigStrict(path); loaded(); await mayWrite; return copy },
+        bootConfig: {},
+        events: createRuntimeEvents(),
+      })
+      await hasRead
+      const revoking = revokePhoneConnect({ telegramId: "1" }, { path })
+      setTimeout(proceed, 150)
+      const [set, revoked] = await Promise.all([setting, revoking])
+      expect(set).toMatchObject({ ok: true })
+      expect(revoked).toMatchObject({ ok: true })
+      const final = JSON.parse(readFileSync(path, "utf8"))
+      expect(final.accounts.phoneConnect.telegramIds).toEqual(["2"])
+      expect(final.daemon.label).toBe("box-1")
+    })
+
+    it("a config_set does not write over a change an editor made between its read and its write: it answers write_failed and the file is the editor's", async () => {
+      const path = tmp()
+      await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })
+      const { loadConfigStrict } = await import("../../../config/config-strict.js")
+      const out = await configSet({ key: "daemon.label", value: "box-1" }, {
+        configPath: () => path,
+        loadCfg: async () => {
+          const copy = await loadConfigStrict(path)
+          // An editor (it does not take the lock) withdraws the account after the read.
+          const cfg = JSON.parse(readFileSync(path, "utf8"))
+          cfg.accounts.phoneConnect = { enabled: false, telegramIds: [], telegramBotIds: [] }
+          writeFileSync(path, JSON.stringify(cfg))
+          return copy
+        },
+        bootConfig: {},
+        events: createRuntimeEvents(),
+      })
+      expect(out).toMatchObject({ ok: false, error: "write_failed" })
+      expect(JSON.parse(readFileSync(path, "utf8")).accounts.phoneConnect.telegramIds).toEqual([])
+    })
+
     it("a closure that lands while a revoke is being written is kept: the revoke is applied on top of it", async () => {
       const path = tmp()
       await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })
@@ -273,9 +332,8 @@ describe("accounts.phoneConnect, written by the local command and an authorized 
       expect(await phoneConnectStatus(path)).toMatchObject({ state: "on", telegramIds: ["42"] })
     })
 
-    it("leaves no lock or temporary file behind, and a stale lock file next to the config is not in the way", async () => {
+    it("leaves no temporary file behind, and the lock of an earlier command is not in the way", async () => {
       const path = tmp()
-      writeFileSync(`${path}.lock`, "99999999")
       expect(await allowPhoneConnect({ telegramId: "1", botId: "7" }, { path })).toMatchObject({ ok: true })
       expect(await revokePhoneConnect({ telegramId: "1" }, { path })).toMatchObject({ ok: true })
       expect(readdirSync(dirname(path)).filter(n => n.endsWith(".tmp"))).toEqual([])

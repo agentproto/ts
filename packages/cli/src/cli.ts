@@ -568,7 +568,7 @@ main(process.argv.slice(2)).then(
   },
   (err: unknown) => {
     const removed = err instanceof Error && err.name === "HarnessRemovedError"
-    const plain = removed || (err instanceof Error && (err.name === "InvalidDaemonTargetError" || err.name === "ConfigUnreadableError"))
+    const plain = removed || (err instanceof Error && (err.name === "InvalidDaemonTargetError" || err.name === "ConfigUnreadableError" || err.name === "ConfigLockError" || err.name === "ConfigChangedError"))
     const msg = err instanceof Error ? (plain ? err.message : err.stack ?? err.message) : String(err)
     process.stderr.write(`agentproto: ${msg}\n`)
     process.exitCode = 1
