@@ -13,6 +13,7 @@ export const codexSource: McpSourceDefinition = {
   id: "codex",
   displayName: "Codex",
   family: "agent program",
+  countsAsLaunchApproval: true,
   locations: {
     macos: [configLocation],
     linux: [configLocation],

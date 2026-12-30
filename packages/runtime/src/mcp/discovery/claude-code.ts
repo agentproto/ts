@@ -13,6 +13,7 @@ export const claudeCodeSource: McpSourceDefinition = {
   id: "claude-code",
   displayName: "Claude Code",
   family: "agent program",
+  countsAsLaunchApproval: true,
   locations: {
     macos: [claudeJsonLocation],
     linux: [claudeJsonLocation],

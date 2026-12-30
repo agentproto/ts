@@ -37,6 +37,8 @@ export interface DiscoverMcpsOptions {
   home?: string
   /** `false`: leave the editors' own configuration files unread. */
   editors?: boolean
+  /** `true`: read only sources that count as harness launch approval (claude-code, codex). */
+  launchApprovalOnly?: boolean
   /** Override the OS layout (defaults to the current platform). */
   platform?: McpPlatform
   /** Override environment lookups for config dirs. When `home` is given and
@@ -60,6 +62,7 @@ export async function discoverMcps(
   const batches: Array<Promise<DiscoveredMcp[]>> = []
   for (const source of MCP_SOURCES) {
     if (opts.editors === false && source.family === "editor") continue
+    if (opts.launchApprovalOnly && !source.countsAsLaunchApproval) continue
     for (const location of source.locations[platform]) {
       const path = location.path(ctx)
       batches.push(
@@ -72,7 +75,7 @@ export async function discoverMcps(
       )
     }
   }
-  batches.push(scanRegisteredWorkspaces(ctx, warn))
+  if (!opts.launchApprovalOnly) batches.push(scanRegisteredWorkspaces(ctx, warn))
 
   const out: DiscoveredMcp[] = []
   for (const rows of await Promise.all(batches)) out.push(...rows)

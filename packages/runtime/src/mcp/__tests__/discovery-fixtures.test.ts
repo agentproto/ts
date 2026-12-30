@@ -7,7 +7,7 @@ import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { discoverMcps, MCP_SOURCE_IDS, type McpPlatform } from "../discovery/index.js"
 
 const FIXTURES = fileURLToPath(new URL("./fixtures/discovery", import.meta.url))
@@ -166,6 +166,33 @@ describe("MCP discovery fixtures", () => {
     } finally {
       if (prevHome === undefined) delete process.env.HOME
       else process.env.HOME = prevHome
+    }
+  })
+
+  it("launch approval reads only claude-code and codex, never other source files", async () => {
+    const home = await tempHome("launch-approval")
+    for (const source of Object.keys(EXPECTED)) {
+      const src = join(FIXTURES, source, "linux")
+      await cp(src, home, { recursive: true }).catch(() => {})
+    }
+    // A broken claude-desktop config would warn if read.
+    const brokenDir = join(home, ".config", "Claude")
+    await mkdir(brokenDir, { recursive: true })
+    await writeFile(join(brokenDir, "claude_desktop_config.json"), "{ not json", "utf8")
+
+    const warnings: string[] = []
+    const spy = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "))
+    })
+    try {
+      const found = await discoverMcps({ home, platform: "linux", env: {}, launchApprovalOnly: true })
+      const sources = [...new Set(found.map(entry => entry.source))].sort()
+      expect(sources).toEqual(["claude-code", "codex"])
+      expect(found.some(entry => entry.source === "workspace")).toBe(false)
+      // No other source's files were read (the broken claude-desktop file would have warned).
+      expect(warnings.some(line => line.includes("claude-desktop"))).toBe(false)
+    } finally {
+      spy.mockRestore()
     }
   })
 })

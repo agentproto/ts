@@ -42,6 +42,8 @@ export interface McpSourceDefinition {
   id: string
   displayName: string
   family: McpSourceFamily
+  /** Only these sources count as an owner-configured harness launch approval. */
+  countsAsLaunchApproval?: boolean
   locations: Record<McpPlatform, readonly McpConfigLocation[]>
   read: (input: McpSourceReadInput) => Promise<DiscoveredMcp[]>
 }

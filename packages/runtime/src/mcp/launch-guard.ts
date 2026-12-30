@@ -260,7 +260,8 @@ const isOperatorBridge = (c: McpConnectionConfig): boolean =>
 async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig }>> {
   const imports = (await loadImportedMcps()).imports.filter(e => e.snapshot.type === "stdio")
   // A workspace file is one a session can write: it is never taken as accepted.
-  const own = (await discoverMcps({ editors: false }))
+  // Only claude-code and codex count as harness launch approval (see source definition).
+  const own = (await discoverMcps({ launchApprovalOnly: true }))
     .filter(m => m.type === "stdio" && m.source !== "workspace")
     .map(m => ({ id: m.id, alias: m.name, addedAt: "", snapshot: m }))
   const out: Array<{ label: string; config: McpConnectionConfig }> = []
