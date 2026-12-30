@@ -8103,10 +8103,10 @@ export function createSessionsRegistry(opts?: {
       rt.provisionCancel = undefined; delete rt.desc.provisioning
       let failure = outcome.ok ? undefined : outcome.message
       if (outcome.ok && outcome.initialPrompt) { try { assertCompactionAdmitted(rt.desc, outcome.initialPrompt, "settlePendingAgent initialPrompt", requestTurnOrigin()) } catch (err) { void outcome.agentSession.close().catch(() => undefined); failure = err instanceof Error ? err.message : String(err) } }
-      if (failure !== undefined) {
-        rt.desc.status = "error"; rt.desc.lastError = failure; rt.desc.endedAt = new Date().toISOString()
+      if (!outcome.ok || failure !== undefined) {
+        const message = failure ?? "agent_start: spawn failed"; rt.desc.status = "error"; rt.desc.lastError = message; rt.desc.endedAt = new Date().toISOString()
         rt.emitter.emit("status", rt.desc.status)
-        registry.recordNotice(rt.desc.id, `[error] ${failure}`, "stderr")
+        registry.recordNotice(rt.desc.id, `[error] ${message}`, "stderr")
         schedulePersist(); emitExited(rt)
         return
       }
