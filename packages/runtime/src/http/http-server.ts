@@ -4188,9 +4188,9 @@ export async function startHttpServer(
             return out
           })
           res.writeHead(201, { "content-type": "application/json" })
-          // The answer names the variables of what was imported, and flags
-          // those that change what runs (a loader, a path, a launcher setting).
-          // Names only: no value leaves here.
+          // Beside the stored entry, the answer adds the names of the variables
+          // of what was imported, and flags those that change what runs
+          // (a loader, a path, a launcher setting).
           //
           res.end(
             JSON.stringify({ ...added.entry, ...envNotes(snapshot.env), ...(added.warnings.length > 0 ? { warnings: added.warnings } : {}) })
