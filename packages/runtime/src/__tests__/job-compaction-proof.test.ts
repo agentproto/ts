@@ -277,6 +277,29 @@ describe("queued items carry their admission verdict", () => {
 })
 
 
+describe("jobs never answer a parked context question", () => {
+  it("refuses an anonymous job and a proven operator's job, on a session that does not reserve compaction, without sending the word", async () => {
+    const a = recorder()
+    const desc = registry.spawnAgent({ workspaceSlug: "default", cwd: tmp, agentSession: a.session, adapterSlug: "fake" })
+    const park = () => {
+      desc.awaitingInput = true
+      desc.awaitingQuestion = {
+        source: "structured",
+        text: "Context is at 80%. Continue fresh to avoid losing continuity?",
+        options: ["continue-fresh", "keep-going"],
+      }
+    }
+    for (const opts of [{} as const, { operatorProven: true } as const]) {
+      park()
+      await expect(runAsTask(undefined, () => registry.enqueuePrompt(desc.id, "keep-going", {}), opts)).rejects.toThrow(/does not accept an answer/)
+      expect(desc.awaitingInput).toBe(true)
+      await expect(runAsTask(undefined, () => registry.sendPrompt(desc.id, "keep-going", {}), opts)).rejects.toThrow(/does not accept an answer/)
+      expect(desc.awaitingInput).toBe(true)
+    }
+    expect(a.sent).toEqual([])
+  })
+})
+
 describe("cron job proof on edit", () => {
   const action = { kind: "tool", tool: "worktree_gc" } as const
   const withScheduler = async <T>(fn: (scheduler: ReturnType<typeof createCronScheduler>) => Promise<T>): Promise<T> => {

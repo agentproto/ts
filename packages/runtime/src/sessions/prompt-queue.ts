@@ -271,9 +271,9 @@ export function structuredAnswerText(message: unknown, source: string | undefine
 /** Who a prompt is attributed to for the parked structured-question gate. */
 export type StructuredAnswerCaller = "human" | "session" | "unproven"
 
-/** Classify a prompt from its proof origin and recorded source: a session or one of its tasks never answers; a proven human does; anything else is unproven. */
-export function structuredAnswerCallerOf(origin: { kind: string } | undefined, source: string | undefined): StructuredAnswerCaller {
-  if (origin?.kind === "session" || source?.startsWith("agent:") || isChildPromptSource(source)) return "session"
+/** Classify a prompt from its proof origin and recorded source: a session, a job (whoever created it) or one of their tasks never answers; a proven human does; anything else is unproven. */
+export function structuredAnswerCallerOf(origin: { kind: string; job?: true } | undefined, source: string | undefined): StructuredAnswerCaller {
+  if (origin?.kind === "session" || origin?.job === true || source?.startsWith("agent:") || isChildPromptSource(source)) return "session"
   if (origin?.kind === "human" && (source === undefined || source === "user" || source === "http:chat")) return "human"
   return "unproven"
 }
