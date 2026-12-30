@@ -35,13 +35,22 @@ const READY_OPEN = 1
  *  of closing a caller whose peer legitimately sent more. */
 const MAX_EARLY_FRAMES = 2
 const MAX_EARLY_BYTES = 8 * 1024
+/** Overall pending queue bound while a drain microtask is pending: held frames
+ *  plus live frames that arrived during the drain. */
+const MAX_PENDING_FRAMES = MAX_EARLY_FRAMES * 2
+const MAX_PENDING_BYTES = MAX_EARLY_BYTES * 2
+
+interface PendingFrame {
+  frame: TunnelFrame
+  bytes: number
+}
 
 export function wrapWebSocket(ws: WebSocketLike): FrameSink {
   const frameHandlers = new Set<(frame: TunnelFrame) => void>()
   const closeHandlers = new Set<(reason?: string) => void>()
   /** Frames waiting for a subscriber, in arrival order: held early frames
    *  first, then live frames that arrived while a replay was pending. */
-  const pending: TunnelFrame[] = []
+  const pending: PendingFrame[] = []
   let pendingBytes = 0
   let earlyOverflowed = false
   let everSubscribed = false
@@ -83,14 +92,21 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     if (draining) return
     draining = true
     queueMicrotask(() => {
-      while (pending.length > 0) {
-        if (frameHandlers.size === 0) break
-        deliver(pending.shift()!)
-      }
-      draining = false
-      if (closePending && (pending.length === 0 || frameHandlers.size === 0)) {
-        closePending = false
-        if (finalCloseReason !== undefined) notifyCloseNow(finalCloseReason)
+      try {
+        while (pending.length > 0) {
+          if (frameHandlers.size === 0) break
+          const entry = pending.shift()!
+          pendingBytes -= entry.bytes
+          deliver(entry.frame)
+        }
+      } finally {
+        draining = false
+        if (pending.length > 0 && frameHandlers.size > 0) {
+          scheduleDrain()
+        } else if (closePending) {
+          closePending = false
+          if (finalCloseReason !== undefined) notifyCloseNow(finalCloseReason)
+        }
       }
     })
   }
@@ -106,20 +122,24 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     else text = utf8Decode(ev.data)
     const frame = parseFrame(text)
     if (!frame) return
+    const bytes = utf8Encode(text).length
     if (!everSubscribed) {
       if (earlyOverflowed) return
-      const nextBytes = pendingBytes + utf8Encode(text).length
+      const nextBytes = pendingBytes + bytes
       if (pending.length + 1 > MAX_EARLY_FRAMES || nextBytes > MAX_EARLY_BYTES) {
         pending.length = 0
+        pendingBytes = 0
         earlyOverflowed = true
         return
       }
-      pending.push(frame)
+      pending.push({ frame, bytes })
       pendingBytes = nextBytes
       return
     }
     if (draining) {
-      pending.push(frame)
+      if (pending.length + 1 > MAX_PENDING_FRAMES || pendingBytes + bytes > MAX_PENDING_BYTES) return
+      pending.push({ frame, bytes })
+      pendingBytes += bytes
       return
     }
     deliver(frame)
