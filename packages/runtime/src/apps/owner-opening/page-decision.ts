@@ -60,7 +60,7 @@ export function decideOwnerPageTool(input: {
 
   let approveCrossApp = false
   if (cross) {
-    const shared = decideCrossAppCall(registry, originId, facts.appId, input.tool, input.canKeepApproval)
+    const shared = decideCrossAppCall(registry, originId, facts.appId, tool, input.canKeepApproval)
     if (!shared.ok) return refuse(`cross_app_${shared.code}`)
     if (runner === "host" || tool === "mcp_imported_call") return refuse("cross_app_runner")
     approveCrossApp = shared.access === "approve"
@@ -78,6 +78,11 @@ export function decideOwnerPageTool(input: {
       if (access !== undefined && (access === null || typeof access !== "object" || Array.isArray(access) ||
           Object.keys(access).some(key => key !== "profileRef") ||
           typeof (access as { profileRef?: unknown }).profileRef !== "string")) return refuse("session_args")
+      // A page names a gateway, never an address of its own. The value may arrive as JSON text.
+      let route: unknown = args.route
+      if (typeof route === "string") { try { route = JSON.parse(route) } catch { return refuse("session_args") } }
+      if (route !== undefined && (route === null || typeof route !== "object" || Array.isArray(route) ||
+          Object.keys(route).some(key => key !== "gateway") || typeof (route as { gateway?: unknown }).gateway !== "string")) return refuse("session_args")
     } else if (args.asSessionId !== undefined || args.callerSessionId !== undefined || args.supervisorSessionId !== undefined || args.parentSessionId !== undefined ||
         (args.sessionId !== undefined && OWN_APP_READS[tool]?.field !== "sessionId") || args.idOrName !== undefined ||
         (args.slug !== undefined && /^(?:agent|session|transcript)_/.test(tool))) return refuse("session_named")

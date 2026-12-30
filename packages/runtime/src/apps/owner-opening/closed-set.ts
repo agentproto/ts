@@ -315,7 +315,7 @@ export const OWNER_PAGE_HOST_TOOLS: ReadonlySet<string> = new Set([
   "mcp_imported_status", "mcp_imported_tool_list", "memory_archive", "memory_dismiss", "memory_list", "memory_read",
   "memory_recall", "memory_search", "memory_supersede", "memory_write", "model_roles", "permissions_explain",
   "permissions_list", "policy_list", "policy_status", "quota_status", "review_ledger", "review_status", "routine_list",
-  "routine_reconcile", "routine_set_enabled", "routine_trigger", "run_events", "session_artifact_get", "session_artifact_list",
+  "routine_set_enabled", "routine_trigger", "run_events", "session_artifact_get", "session_artifact_list",
   "session_capabilities", "session_commands", "session_context_status", "session_events_poll", "session_evidence",
   "session_flag_status", "session_follows", "session_gc_status", "session_labels", "session_list",
   "session_recap", "session_search", "session_stats", "session_transcript", "session_tree", "session_usage",
@@ -358,7 +358,7 @@ const OWNER_PAGE_SPECIAL_REFUSALS: readonly OwnerPageClosedEntry[] = [
     "app_call", "app_module_call", "created_tool_call",
   ]),
   ...pageGroup("paired-browser", "This tool can attach to session lineage or install a job that runs arbitrary host actions.", [
-    "cron_create", "cron_update",
+    "cron_create", "cron_update", "routine_reconcile",
   ]),
   // The connected-tool guard must cover this entry before it can move to OWNER_PAGE_HOST_TOOLS.
   ...pageGroup("paired-browser", "The connected-tool host requires the same guard as other imported calls.", [

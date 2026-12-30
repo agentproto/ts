@@ -122,8 +122,18 @@ function maskPageCredentials(value: Json): Json {
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, PAGE_CREDENTIAL_KEY.test(key) ? "[removed]" : maskPageCredentials(child)]))
 }
 
-export function projectOwnerPageResult(result: Json): Json {
-  return projectMcpResult(result, maskPageCredentials, true)
+/**
+ * On the page path these host tools lose the command line, arguments and environment of what they list (a job, a session, a process): they can hold a
+ * secret. Only these tools: transcripts and tool call lists need their `args`. A job's `action` stays, with its kind, tool name, prompt and schedule.
+ */
+const PAGE_DROPPED_KEYS: ReadonlySet<string> = new Set(["command", "args", "argv", "inputs", "toolArgs", "env", "ptyResumeEnv"])
+const PAGE_ROW_TOOLS: ReadonlySet<string> = new Set(["cron_get", "cron_list", "routine_list", "session_list", "app_status"])
+const PAGE_URL_TOOLS: ReadonlySet<string> = new Set(["app_list", "app_catalog"])
+
+export function projectOwnerPageResult(result: Json, tool?: string): Json {
+  const extra = tool !== undefined && PAGE_ROW_TOOLS.has(tool) ? (v: Json) => walk(v, undefined, PAGE_DROPPED_KEYS)
+    : tool !== undefined && PAGE_URL_TOOLS.has(tool) ? projectAppUrls : undefined
+  return projectMcpResult(result, extra === undefined ? maskPageCredentials : v => maskPageCredentials(extra(v)), true)
 }
 
 function projectMcpResult(result: Json, project: (value: Json) => Json, preserveText = false): Json {

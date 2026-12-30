@@ -14,6 +14,7 @@ import { binding, identity, person, raw } from "../access/__tests__/fixtures.js"
 import { accessRegistryPath } from "../access/read.js"
 import { agentprotoPath } from "../agentproto-home.js"
 import { createCallGate } from "../approvals/call-gate/gate.js"
+import { installActionGate } from "../permissions/action-gate.js"
 import { installCallGate } from "../approvals/call-gate/installed.js"
 import { parseRulesBlock } from "../approvals/rules/parse.js"
 import { createApprovalsEngine } from "../approvals/engine.js"
@@ -127,13 +128,13 @@ describe("registry owner tool calls", () => {
     return { status: res.statusCode, json: () => JSON.parse(String(finish.mock.calls[0]?.[0])) as unknown }
   }
 
-  async function card(id: string) {
+  async function card(id: string, approval = "auto") {
     const toolDir = join(dir, ".agentproto", "tools", id)
     const driverDir = join(dir, ".agentproto", "drivers", `${id}-cli`)
     await mkdir(toolDir, { recursive: true })
     await mkdir(driverDir, { recursive: true })
     await writeFile(join(toolDir, "TOOL.md"), matter.stringify("", {
-      schema: "agentproto/tool/v1", id, name: id, description: "Return the test result.", version: "1.0.0", approval: "auto", riskLevel: 1,
+      schema: "agentproto/tool/v1", id, name: id, description: "Return the test result.", version: "1.0.0", approval, riskLevel: 1, ...(approval === "on-mutate" ? { mutates: ["files"] } : {}),
       inputs: { type: "object", properties: {} }, outputs: { type: "object", properties: { done: { type: "boolean" } } },
     }))
     await writeFile(join(driverDir, "DRIVER.md"), matter.stringify("", {
@@ -680,6 +681,146 @@ describe("registry owner tool calls", () => {
           expect(audit.at(-1)).toMatchObject({ reason: "approval_timed_out" })
         }, { approvals: { request, wait, consume: () => undefined }, approvalTimeoutMs: 50 })
       } finally { spy.mockRestore() }
+    })
+  })
+
+  describe("answers, jobs, routes and approvals of the page", () => {
+    const answering = (value: unknown) => { host.appToolCallDeps!.dispatchTool = async tool => { dispatched.push(tool); return value } }
+
+    it("drops the command line and the tool inputs of a job, and keeps what the task drawer shows", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["cron_list", "task_list"])
+        const key = await openKey()
+        answering({ jobs: [
+          { id: "job1", schedule: "0 * * * *", action: { kind: "command", command: "deploy --token abc123", args: ["--password", "hunter2"], cwd: "/srv" }, env: { A: "b" } },
+          { id: "job2", schedule: "5 * * * *", action: { kind: "tool", tool: "agent_start", inputs: { prompt: "p", apiToken: "zzz" } } },
+          { id: "job3", schedule: "6 * * * *", action: { kind: "prompt-session", prompt: "Say hi" } },
+        ] })
+        const body = JSON.stringify((await toolCall(key, "cron_list")).json())
+        for (const secret of ["abc123", "hunter2", "zzz", "deploy"]) expect(body).not.toContain(secret)
+        expect(body).toContain("agent_start")
+        expect(body).toContain("Say hi")
+        expect(body).toContain("0 * * * *")
+        expect(body).toContain("\\\"kind\\\":\\\"command\\\"")
+        answering({ calls: [{ tool: "x", args: { keep: "me" } }] })
+        expect(JSON.stringify((await toolCall(key, "task_list")).json())).toContain("keep")
+      })
+    })
+
+    it("cleans the source and catalog URLs of an app list", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["app_list"])
+        const key = await openKey()
+        answering({ apps: [{ appId: "x", source: { kind: "git", url: "https://user:pw@git.example/x.git?key2=abc123" } }] })
+        const body = JSON.stringify((await toolCall(key, "app_list")).json())
+        expect(body).not.toContain("pw@")
+        expect(body).not.toContain("abc123")
+        expect(body).toContain("git.example/x.git")
+      })
+    })
+
+    it("keeps routine_reconcile closed and asks for a menu opening for the actions on existing jobs", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        const acting = ["cron_run", "cron_delete", "routine_set_enabled", "routine_trigger"]
+        setTools(SC, [...acting, "routine_reconcile"])
+        const button = await openKey()
+        const plain = await openKey(false)
+        expect(await (await toolCall(button, "routine_reconcile")).json()).toMatchObject({ error: "host_only", where: "paired-browser" })
+        for (const tool of acting) {
+          expect(await (await toolCall(plain, tool, { jobId: "job1" })).json(), tool).toMatchObject({ error: "owner_button_required", where: "reopen" })
+          expect((await toolCall(button, tool, { jobId: "job1" })).status, tool).toBe(200)
+        }
+        expect(dispatched).toEqual(acting)
+      })
+    })
+
+    it("refuses a custom gateway address in a route, keeps the gateway name, and checks the shape", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        setTools(SC, ["agent_start", "session_restart"])
+        const key = await openKey()
+        for (const tool of ["agent_start", "session_restart"]) {
+          const base = tool === "agent_start" ? { harness: "claude" } : { sessionId: "sess_example" }
+          expect((await toolCall(key, tool, { ...base, route: { gateway: "openrouter", baseUrl: "https://gw.example" } })).status, tool).toBe(403)
+          expect((await toolCall(key, tool, { ...base, route: JSON.stringify({ gateway: "openrouter", baseUrl: "https://gw.example" }) })).status, tool).toBe(403)
+          expect((await toolCall(key, tool, { ...base, route: "not json" })).status, tool).toBe(403)
+          expect((await toolCall(key, tool, { ...base, route: ["x"] })).status, tool).toBe(403)
+          expect((await toolCall(key, tool, { ...base, route: { gateway: "openrouter" } })).status, tool).toBe(200)
+        }
+      })
+    })
+
+    it("asks and consumes under the owner's own requester when a rule allows and the action gate asks", async () => {
+      await withServer(async () => {
+        await writeConfig(ON)
+        await writeRegistry()
+        await card("bundled_echo")
+        setTools(SC, ["bundled_echo"])
+        const svc = ownerOpeningFor(host)!
+        const key = await openKey()
+        const engine = createApprovalsEngine({
+          homeDir: agentprotoPath(), sessionEvents: createSessionEventBus(), channels: [WEB_CLICK_CHANNEL],
+          owner: { channels: [WEB_CLICK_CHANNEL], isOwner: () => true }, operatorOfSession: () => undefined,
+        })
+        const run = () => runOwnerCall({
+          appRegistry: apps, deps: { ...host.appToolCallDeps, approvals: engine }, svc, appId: SC, telegramUserId: OWNER,
+          tool: "bundled_echo", args: {}, fromButton: true, toolAccess: "owner", key, crossApp: null, timeoutMs: 400,
+        })
+        try {
+          installCallGate(createCallGate({
+            loadRules: async () => ({ input: { sealed: parseRulesBlock({ defaults: { rules: { [`app:${SC}/bundled_echo`]: "allow" } } }), unsealed: { state: "absent" } }, sealMissing: false }),
+            chainOf: () => ({ agent: {}, launchers: [] }), attestedOperatorOf: () => undefined,
+            findApprovalForCall: q => engine.findApprovalForCall(q), engine,
+            consume: (id, sessionId, payload) => { engine.consume(id, { sessionId: sessionId! }, payload) },
+          }))
+          installActionGate({ mode: "enforce", registry: undefined as never, decide: () => ({ verdict: "ask", reason: "test" }) } as never)
+          expect(JSON.stringify(await run())).toContain("approval-card")
+          const [record] = engine.list({ status: "pending" })
+          expect(record).toBeDefined()
+          expect(record!.requestedBy).toEqual({ sessionId: expect.stringMatching(/^owner-opening:/) })
+          await engine.decideByChannel(record!.id, "approve", WEB_CLICK_CHANNEL, { actorId: "owner", ipAddress: "127.0.0.1", userAgent: "test" })
+          expect(JSON.stringify(await run())).toContain("done")
+          expect(engine.get(record!.id)?.status).toBe("consumed")
+          expect(engine.list({ status: "pending" })).toEqual([])
+        } finally {
+          installActionGate(undefined)
+          engine.dispose()
+        }
+      })
+    })
+  })
+
+  describe("a cross-app call sent inside the envelope", () => {
+    const query = `?crossApp=${encodeURIComponent(OTHER)}`
+    const wrapped = { tool: "bundled_echo", args: {} }
+    async function setup(extra: { remote?: { close: string[] } } = {}, declared = ["bundled_echo"]) {
+      await writeConfig(ON)
+      await writeRegistry()
+      await card("bundled_echo")
+      setTools(SC, [], { crossApp: [{ app: OTHER, tools: declared }] })
+      const target = apps.getApp(OTHER)!
+      apps.upsertApp({ ...target, dir, ui: { ...target.ui!, tools: ["bundled_echo"], ...extra }, exposes: { tools: [{ id: "bundled_echo", access: "read" }] } } as never)
+      return openKey()
+    }
+
+    it("passes a declared read, refuses an undeclared one and a tool the target closes", async () => {
+      await withServer(async () => {
+        const key = await setup()
+        expect((await toolCall(key, "app_tool_call", wrapped, SC, query)).status).toBe(200)
+        setTools(SC, [], { crossApp: [{ app: OTHER, tools: ["something_else"] }] })
+        expect((await toolCall(key, "app_tool_call", wrapped, SC, query)).status).toBe(403)
+      })
+      await withServer(async () => {
+        const key = await setup({ remote: { close: ["bundled_echo"] } })
+        expect((await toolCall(key, "app_tool_call", wrapped, SC, query)).status).toBe(403)
+      })
     })
   })
 })

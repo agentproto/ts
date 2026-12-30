@@ -324,7 +324,7 @@ export async function runOwnerCall(call: OwnerCall): Promise<OwnerCallOutcome> {
       if (failure !== undefined) return { kind: "answer", status: 200, body: failure.body }
     }
     // An app's own answer, and the data plane of the app (run by the host, but the app's own data), are handed over as they are; any other host read is projected and scrubbed.
-    const shown = page ? scrubOwnerResult(projectOwnerPageResult(result))
+    const shown = page ? scrubOwnerResult(projectOwnerPageResult(result, decision.tool))
       : decision.runner === "imported" ? scrubOwnerResult(result)
       : decision.runner === "host" && !OWNER_DATA_PLANE_TOOLS.includes(decision.tool) ? scrubOwnerResult(projectOwnerResult(decision.tool, result)) : result
     // Whatever ran: no link token and no button value leaves for the key (the other answers of this function are fixed words).

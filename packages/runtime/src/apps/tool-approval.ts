@@ -171,8 +171,9 @@ async function judgeAppTool(
   // Whoever the gate looked for the approval under is who asks and who consumes: the session of the call, else the root of its lineage.
   const requester: ApprovalRequester = gated !== undefined && gated.kind !== "path" && agentSession !== undefined
     ? { sessionId: agentSession }
-    // A session that is gone is asked for in its own name, never as the operator.
-    : opts.ownerApproval && (gated?.kind === "ask" || gated?.kind === "approved") ? { sessionId: opts.ownerApproval.requester }
+    // A call made for an owner's page is asked, held and consumed under that owner's requester in every branch (a rule, the tool's own class or an ask
+    // verdict alike), never as the operator; a session that is gone is asked for in its own name too.
+    : opts.ownerApproval ? { sessionId: opts.ownerApproval.requester }
     : opts.callerSessionId ? { sessionId: opts.callerSessionId } : opts.unidentified !== undefined ? { sessionId: opts.unidentified } : { operator: true }
   if (gated?.kind === "approved") {
     // An approval the agent already holds for this very call (a voluntary request, an exception): used once.
@@ -248,7 +249,8 @@ async function judgeAppTool(
   const timeoutMs = opts.timeoutMs === undefined ? 45_000 : opts.timeoutMs
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new ApprovalRefusal("invalid approval timeout; tool was not executed")
   const deadline = Date.now() + timeoutMs
-  const retryable = gated?.kind === "ask" ? opts.ownerApproval : undefined
+  // An owner's page call stops waiting a little before its own limit, whichever way the request came to be asked, and the card stays for its yes.
+  const retryable = opts.ownerApproval
   const detachWait = retryable !== undefined && retryable.waitUntil < deadline
   // Preview redaction uses field names; callers must not put secrets under unrelated names.
   const argsPreview = maskedPreview(args)
