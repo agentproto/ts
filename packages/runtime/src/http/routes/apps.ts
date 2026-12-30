@@ -5,6 +5,7 @@ import { type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
 import type { AppRegistry } from "../../apps/registry.js"
 import { appRunProblem, performAppToolCall, performBuiltinPanelToolCall, performExposedToolCall, type AppToolCallDeps } from "../../apps/tools.js"
+import { asAppCall } from "../../operator-proof/app-call.js"
 import { holdCrossAppApproval } from "../../apps/cross-app/approval.js"
 import { handleModuleRoleCall } from "./module-role-call.js"
 import type { WorkflowRunner } from "../../orchestration/workflow-runner.js"
@@ -153,7 +154,7 @@ export async function handleAppUiToolCall(
       if (refused !== undefined) return { status: 200, body: errorResult(`app_tool_call: tool "${tool}" of app "${appId}": ${refused}`) }
     }
     const result = approveEntry && installed
-      ? await performExposedToolCall(appRegistry, { appId, id: tool, args }, callDeps, { yesGiven: true })
+      ? await asAppCall(() => performExposedToolCall(appRegistry, { appId, id: tool, args }, callDeps, { yesGiven: true }))
       : installed?.ui || (installed?.exposes?.tools?.length ?? 0) > 0
       ? await performAppToolCall(
           appRegistry,

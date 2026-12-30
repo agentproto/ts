@@ -1,6 +1,8 @@
 import { z } from "zod"
+import { installedLaunchGuard } from "../mcp/client-pool.js"
+import { envNotes } from "../mcp/loader-env.js"
 import { discoverMcps } from "../mcp/discovery.js"
-import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, removeImport, sessionsUsingMcpImport } from "../mcp/imports.js"
+import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, importPreview, removeImport, sessionsUsingMcpImport } from "../mcp/imports.js"
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, SKILL_FILE, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, readBundleRows, BundleValidationError, type Bundle } from "../bundles.js"
@@ -63,6 +65,8 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
             isError: true,
           }
         }
+        // Before anything is saved, and outside the lock: the owner may take minutes.
+        await installedLaunchGuard()?.admitImport(importPreview(snapshot, input.alias))
         const added = await withImportsLock(async () => {
           const cfg = await loadImportedMcps()
           const out = await addImportWithSecrets(
@@ -83,10 +87,11 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
         // and its stale tool cache. Drop it explicitly so the next read
         // reconnects and re-lists.
         if (mcpProxy) await mcpProxy.invalidate(added.entry.id)
-        const out =
-          added.warnings.length > 0
-            ? { ...added.entry, warnings: added.warnings }
-            : added.entry
+        const out = {
+          ...added.entry,
+          ...envNotes(snapshot.env),
+          ...(added.warnings.length > 0 ? { warnings: added.warnings } : {}),
+        }
         return {
           content: [{ type: "text", text: JSON.stringify(out) }],
         }

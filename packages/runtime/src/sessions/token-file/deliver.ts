@@ -4,6 +4,8 @@ import type { AcpMcpServer } from "@agentproto/acp"
 
 import { sessionTokenDeliverySafe, sessionTokensMinted, type SessionTokenMode } from "../../config/identity-defaults.js"
 import { withSessionToken } from "../../spawn/session-spawn/mcp-mounts.js"
+import { DAEMON_PID_ENV } from "../../operator-proof/client.js"
+import { SESSION_ID_ENV } from "../env.js"
 import { mintSessionToken, noteSessionTokenHandOver, revokeOtherSessionTokens, revokeSessionTokens } from "../credentials.js"
 import { writeSessionTokenFile } from "./files.js"
 import { SESSION_TOKEN_FILE_ENV } from "./shape.js"
@@ -30,7 +32,21 @@ export function deliverSessionToken(
   const out = handOver(mcpServers, opts)
   // Noted after any revocation above, so a start that kept no token reads as "none handed over".
   noteSessionTokenHandOver(opts.sessionId, out.mcpServers !== mcpServers || Object.keys(out.env).length > 0)
-  return out
+  return { ...out, mcpServers: markStdioMounts(out.mcpServers, opts.sessionId) }
+}
+
+/**
+ * A stdio server of the session is started by its harness, which may hand it a
+ * trimmed environment: the identity variables are written on the mount itself,
+ * so the server does not present the operator's proof. Only in a process a
+ * daemon marked as its own.
+ */
+function markStdioMounts(mcpServers: AcpMcpServer[] | undefined, sessionId: string): AcpMcpServer[] | undefined {
+  const pid = process.env[DAEMON_PID_ENV]
+  if (pid !== String(process.pid) || !mcpServers?.some(s => s.transport === "stdio")) return mcpServers
+  return mcpServers.map(s =>
+    s.transport === "stdio" ? { ...s, env: { ...s.env, [SESSION_ID_ENV]: sessionId, [DAEMON_PID_ENV]: pid } } : s,
+  )
 }
 
 interface DeliverSessionTokenOptions {

@@ -54,7 +54,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js"
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/app-bridge"
-import { buildUiToolIndex } from "../mcp/client-pool.js"
+import { buildUiToolIndex, installedLaunchGuard } from "../mcp/client-pool.js"; import { envNotes } from "../mcp/loader-env.js"
 import { WebSocketServer } from "ws"
 import { ZodError } from "zod"
 
@@ -178,6 +178,7 @@ import {
   saveImportedMcps,
   withImportsLock,
   addImportWithSecrets,
+  importPreview,
   parseCallTimeoutInput,
   MIN_CALL_TIMEOUT_MS,
   MAX_CALL_TIMEOUT_MS,
@@ -4165,14 +4166,13 @@ export async function startHttpServer(
           const snapshot = discovered.find(d => d.id === body.sourceMcpId)
           if (!snapshot) {
             res.writeHead(404, { "content-type": "application/json" })
-            res.end(
-              JSON.stringify({
-                error: "discovered_mcp_not_found",
-                sourceMcpId: body.sourceMcpId,
-              })
-            )
+            res.end(JSON.stringify({ error: "discovered_mcp_not_found", sourceMcpId: body.sourceMcpId }))
             return
           }
+          // Asked before anything is stored: a refused import leaves no entry
+          // and no secret behind.
+          const refused = await installedLaunchGuard()?.admitImport(importPreview(snapshot, body.alias)).then(() => undefined, (err: Error) => err.message)
+          if (refused !== undefined) return void res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "launch_not_approved", message: refused }))
           const added = await withImportsLock(async () => {
             const cfg = await loadImportedMcps()
             const out = await addImportWithSecrets(
@@ -4188,12 +4188,12 @@ export async function startHttpServer(
             return out
           })
           res.writeHead(201, { "content-type": "application/json" })
+          // Beside the stored entry, the answer adds the names of the variables
+          // of what was imported, and flags those that change what runs
+          // (a loader, a path, a launcher setting).
+          //
           res.end(
-            JSON.stringify(
-              added.warnings.length > 0
-                ? { ...added.entry, warnings: added.warnings }
-                : added.entry
-            )
+            JSON.stringify({ ...added.entry, ...envNotes(snapshot.env), ...(added.warnings.length > 0 ? { warnings: added.warnings } : {}) })
           )
           return
         }
