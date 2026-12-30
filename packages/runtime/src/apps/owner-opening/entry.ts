@@ -8,12 +8,12 @@ import type { OwnerOpeningSetting } from "./settings.js"
 export type AccessRefusal = "switch_off" | "not_listed" | "app_unknown" | "app_closed" | "remote_denied" | "app_isolated" | "bot_not_listed" | "access_refused" | "access_unavailable"
 
 export interface OwnerOpeningRegistry {
-  getApp(appId: string): { access?: { remote?: boolean } } | undefined
+  getApp(appId: string): { access?: { remote?: boolean }; ui?: { linkRoute?: unknown } } | undefined
 }
 
 export type Verdict =
   | { ok: true; appId: string; access?: DoorAudit }
-  | { ok: false; refusal: AccessRefusal; access?: DoorAudit; message?: string }
+  | { ok: false; refusal: AccessRefusal; access?: DoorAudit; message?: string; /** Set by the service when the host's link policy refused. */ linkPolicyRefusal?: "on" | "invalid" }
 
 /** The entry checks used at opening, at withdrawal, and in the local preview. */
 export function evaluateOwnerEntry(

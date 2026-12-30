@@ -16,6 +16,7 @@
  */
 
 import type { PhoneConnectAudit } from "./audit.js"
+import { INVALID_LINK_POLICY_WRITE } from "../../links/settings.js"
 
 export interface PhoneConnectOn {
   state: "on"
@@ -134,9 +135,9 @@ export function withPhoneConnectRevoked(config: Config, input: { telegramId?: st
 }
 
 /** The configuration, read strictly (`loadConfigStrict`: absent is `{}`, an unreadable file throws) with the exact text it came from. */
-async function readConfigRaw(path?: string): Promise<{ config: Config; raw: string | null }> {
+async function readConfigRaw(path?: string, forWrite = false): Promise<{ config: Config; raw: string | null }> {
   const { loadConfigStrictWithRaw } = await import("../../config/config-strict.js")
-  return (await loadConfigStrictWithRaw(path)) as { config: Config; raw: string | null }
+  return (await loadConfigStrictWithRaw(path, { forWrite })) as { config: Config; raw: string | null }
 }
 
 export interface PhoneConnectWriteOptions {
@@ -171,7 +172,7 @@ const REVOKE_ATTEMPTS = 8
 async function update(action: "allow" | "revoke", telegramUserId: string | undefined, change: (config: Config) => PhoneConnectChange, opts: PhoneConnectWriteOptions): Promise<PhoneConnectWrite> {
   const record = (ok: boolean, reason?: FailureCode) => opts.audit?.record({ action, ok, ...(ok || reason === undefined ? {} : { reason }), ...(telegramUserId !== undefined && ID_RE.test(telegramUserId) ? { telegramUserId } : {}) })
   const fail = (reason: string, code: FailureCode): PhoneConnectWrite => { record(false, code); return { ok: false, reason } }
-  const { saveConfig, CONFIG_FILE_PATH } = await import("../../config/save-config.js")
+  const { saveConfig, CONFIG_FILE_PATH, InvalidLinkPolicyWriteError } = await import("../../config/save-config.js")
   const { readFileSync } = await import("node:fs")
   const target = opts.path ?? CONFIG_FILE_PATH()
   const attempts = action === "revoke" ? REVOKE_ATTEMPTS : 1
@@ -190,9 +191,10 @@ async function update(action: "allow" | "revoke", telegramUserId: string | undef
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let before: { config: Config; raw: string | null }
     try {
-      before = await readConfigRaw(opts.path)
+      before = await readConfigRaw(opts.path, true)
     } catch (err) {
-      return fail(`${(err as Error).message.replace(/; nothing was written.*$/, "")}; nothing was written, fix or move the file`, "invalid_setting")
+      const message = (err as Error).message
+      return fail(message.includes(INVALID_LINK_POLICY_WRITE) ? message : `${message.replace(/; nothing was written.*$/, "")}; nothing was written, fix or move the file`, "invalid_setting")
     }
     const out = change(before.config)
     if (!out.ok) return fail(out.reason, out.code)
@@ -209,7 +211,8 @@ async function update(action: "allow" | "revoke", telegramUserId: string | undef
       await opts.beforeCommit?.()
       await saveConfig(out.config, opts.path, { commitIf: unchanged })
       await opts.afterSave?.()
-    } catch {
+    } catch (err) {
+      if (err instanceof InvalidLinkPolicyWriteError) return fail(err.message, "invalid_setting")
       return fail("the configuration could not be written", "internal_error")
     }
     let after: PhoneConnectSetting

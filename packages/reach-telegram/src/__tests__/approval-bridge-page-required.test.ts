@@ -24,7 +24,7 @@ function record(preview: unknown): BridgeApprovalRecord {
   }
 }
 
-function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string; failWhenTextHas?: string; rejectHtml?: boolean } = {}) {
+function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string | { refusal: string }; failWhenTextHas?: string; rejectHtml?: boolean } = {}) {
   const engine: BridgeApprovalsEngine = {
     get: id => (id === rec.id ? rec : undefined),
     decideByChannel: async () => rec,
@@ -260,4 +260,45 @@ describe("the full-text fallback (card cut, no page address)", () => {
     expect(decisionButtons(chat.sent)).toEqual([])
     expect(chat.sent.at(-1)!.text).toContain("Cannot be decided from Telegram")
   })
+})
+
+it("shows the policy refusal with the native decision buttons when the card can be reviewed in chat", async () => {
+  const rec = record({ summary: "Short" })
+  const { bridge, sent } = setup(rec, { pageUrl: { refusal: "Open it in the paired browser." } })
+  expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+  expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
+  expect(sent[0]!.text).toContain("Open it in the paired browser.")
+  expect(labels(sent[0]!.keyboard)).not.toContain("Voir")
+})
+
+it("gives the paired-browser instruction for page-only cards", async () => {
+  const rec = record({ presentation: "webview", summary: "Short" })
+  const { bridge, sent } = setup(rec, { pageUrl: { refusal: "Open it in the paired browser." } })
+  expect(await bridge.announce(rec.id)).toEqual({ posted: true })
+  expect(sent[0]!.text).toContain("Open it in the paired browser.")
+  expect(sent[0]!.text).not.toContain("approvals.uiBaseUrl")
+  expect(decisionButtons(sent)).toEqual([])
+})
+
+it.each([
+  ["long title", { summary: "Short" }, "x".repeat(301)],
+  ["total cap", { summary: "word ".repeat(16000) }, "Review"],
+] as const)("withholds a native decision for an incomplete request (%s)", async (_case, preview, title) => {
+  const rec = { ...record(preview), title }
+  const { bridge, sent } = setup(rec, { pageUrl: { refusal: "Open it in the paired browser." } })
+  await bridge.announce(rec.id)
+  expect(decisionButtons(sent)).toEqual([])
+  expect(sent.at(-1)?.text).toContain("Part of this request was cut or could not be sent")
+  expect(sent.some(card => card.text.includes("approvals.uiBaseUrl"))).toBe(false)
+})
+
+it.each([
+  ["section without a title", { sections: [{ text: "Details" }] }, "Details"],
+  ["link without HTTPS", { links: [{ url: "http://example.test/" }] }, "http://example.test/"],
+] as const)("keeps the native decision under a policy refusal when the chat shows the whole request (%s)", async (_case, preview, shown) => {
+  const rec = record(preview)
+  const { bridge, sent } = setup(rec, { pageUrl: { refusal: "Open it in the paired browser." } })
+  await bridge.announce(rec.id)
+  expect(sent.some(card => card.text.includes(shown))).toBe(true)
+  expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
 })

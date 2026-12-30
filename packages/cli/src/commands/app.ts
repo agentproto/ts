@@ -672,7 +672,8 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
     return 1
   }
   if (json) {
-    process.stdout.write(`${JSON.stringify(result.record)}\n`)
+    const { record, linkRouteAdded } = result
+    process.stdout.write(`${JSON.stringify(linkRouteAdded === undefined ? record : { ...record, linkRouteAdded })}\n`)
     return 0
   }
   const daemonPort = Number(new URL(daemonMcpUrl).port || 18790)
@@ -686,6 +687,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
           `  data dir: ${result.record.dataDir}\n` +
           `  open (once the daemon runs): ${appAddress(daemonMcpUrl, result.record.appId)}\n`,
   )
+  if (result.linkRouteAdded) process.stdout.write(`  link route added: ${result.linkRouteAdded}\n`)
   return 0
 }
 

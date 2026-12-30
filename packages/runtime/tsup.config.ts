@@ -32,6 +32,7 @@ export default createTsupConfig({
     access: "src/access/index.ts",
     config: "src/config/config.ts",
     "config-schema": "src/config/config-schema.ts",
+    "link-policy-config": "src/links/settings.ts",
     "maintain-repos": "src/git/maintain-repos.ts",
     bundles: "src/bundles.ts",
     "mcp-imports": "src/mcp/imports.ts",

@@ -1,9 +1,10 @@
 import { isSameApp } from "@agentproto/apps"
+import type { LinkRouteNote } from "../../apps/install/owner-opens.js"
 import { markRefusedByRule } from "../../apps/cross-app-count.js"
 import { resolveExposedToolsMode } from "../../tools/exposed-tools-policy.js"
 import { type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
-import type { AppRegistry } from "../../apps/registry.js"
+import type { AppRegistry, InstalledApp } from "../../apps/registry.js"
 import { appRunProblem, performAppToolCall, performBuiltinPanelToolCall, performExposedToolCall, type AppToolCallDeps } from "../../apps/tools.js"
 import { asAppCall } from "../../operator-proof/app-call.js"
 import { holdCrossAppApproval } from "../../apps/cross-app/approval.js"
@@ -235,6 +236,7 @@ export async function handleAppLinkAuth(
   telegramCreds: TelegramBotCredsStore | undefined,
   keyPath?: string,
   useProof?: AuthorizeAppLinkInput["useProof"],
+  registry?: AppRegistry,
 ): Promise<void> {
   const json = (status: number, body: unknown): void => {
     res.writeHead(status, { "content-type": "application/json" })
@@ -255,6 +257,7 @@ export async function handleAppLinkAuth(
     initData: body.initData,
     telegramCreds,
     routeAppId: appId,
+    ...(registry ? { registry } : {}),
     ...(keyPath ? { keyPath } : {}),
     ...(useProof ? { useProof } : {}),
     ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
@@ -285,7 +288,7 @@ export async function handleApps(
     listRegisteredToolIds: () => Promise<string[]>,
     resolveAgentAdapter?: AgentAdapterResolver,
     opts?: { dataDir?: string },
-  ) => Promise<{ ok: true; record: any } | { ok: false; error: string }>,
+  ) => Promise<({ ok: true; record: InstalledApp } & LinkRouteNote) | { ok: false; error: string }>,
   listRegisteredToolIds: () => Promise<string[]>,
   resolveAgentAdapter?: AgentAdapterResolver,
 ): Promise<boolean> {
@@ -298,6 +301,7 @@ export async function handleApps(
     const scopeId = body?.scopeId ?? "root"
 
     let installed = appRegistry.getApp(appId)
+    let linkRouteAdded: LinkRouteNote["linkRouteAdded"]
     if (!installed && body?.dir) {
       const installResult = await performInstall(body.dir, appRegistry, listRegisteredToolIds, resolveAgentAdapter, {
         ...(body.dataDir !== undefined ? { dataDir: body.dataDir } : {}),
@@ -308,6 +312,7 @@ export async function handleApps(
         return true
       }
       installed = installResult.record
+      linkRouteAdded = installResult.linkRouteAdded
     }
 
     if (!installed) {
@@ -342,6 +347,7 @@ export async function handleApps(
         scopeId: mount.scopeId,
         appId: mount.appId,
         appliedAt: mount.appliedAt,
+        ...(linkRouteAdded !== undefined ? { linkRouteAdded } : {}),
         agents: installed.agents,
         workflows: installed.workflows,
         unvalidatedAgentTools: installed.unvalidatedAgentTools,

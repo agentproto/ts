@@ -579,6 +579,7 @@ export interface CreateHumanGateOptions {
   approvals?: ApprovalLookup
   workflowRunner?: RunSuspendLookup
   surfaces?: () => HumanGateSurfaces | Promise<HumanGateSurfaces>
+  approvalLinkRefusal?: () => Promise<string | undefined>
   /**
    * Operator log line sink. Called once per configured console URL that is refused, with the
    * reason only (never the URL, which may hold a credential).
@@ -713,6 +714,12 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
 
   // The base last reported as refused, so a bad config is logged once and not on every request.
   let reportedRefusedBase: string | undefined
+  const withApprovalLinkRefusal = async (approvalId: string, forward: () => Promise<Record<string, unknown>>, refusal: string) => {
+    const result = await forward()
+    if (approvals?.get(approvalId)?.status !== "pending") return result
+    const content = Array.isArray(result.content) ? result.content : []
+    return { ...result, content: [...content, { type: "text", text: refusal }] }
+  }
   const approvalUrl = (base: string | undefined, approvalId: string): string | undefined => {
     const checked = checkApprovalUrl(base, approvalId)
     if (checked.ok) return checked.url
@@ -963,6 +970,10 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
       applied: false,
       detail: "display_ack",
     })
+    if (surfaces.approvals && surfaces.approvalsUiBaseUrl && record?.status === "pending" && clientSupportsElicitation(clientCapabilities, "url")) {
+      const refusal = await opts.approvalLinkRefusal?.()
+      if (refusal) return withApprovalLinkRefusal(approvalId, forward, refusal)
+    }
     // Only a url-capable client can receive the link, so only then is a refused base worth a log line.
     const url = clientSupportsElicitation(clientCapabilities, "url")
       ? approvalUrl(surfaces.approvalsUiBaseUrl, approvalId)
@@ -1092,6 +1103,10 @@ export function createHumanGate(opts: CreateHumanGateOptions): HumanGate {
       if (tool === "approval_get" || tool === "approval_wait") {
         const surfaces = await resolveSurfaces()
         const id = typeof args.id === "string" ? args.id : ""
+        if (supportsUrl && surfaces.approvals && surfaces.approvalsUiBaseUrl && approvals?.get(id)?.status === "pending") {
+          const refusal = await opts.approvalLinkRefusal?.()
+          if (refusal) return withApprovalLinkRefusal(id, forward, refusal)
+        }
         const url = supportsUrl ? approvalUrl(surfaces.approvalsUiBaseUrl, id) : undefined
         const record = surfaces.approvals && url ? approvals?.get(id) : undefined
         if (record?.status === "pending" && url) {

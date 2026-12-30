@@ -38,6 +38,7 @@ import { randomBytes, createHash } from "node:crypto"
 import { mkdir, writeFile, readFile, chmod, rm } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
+import type { LinkPolicy } from "./links/settings.js"
 import { SESSION_CHAT_APP_ID } from "@agentproto/apps"
 
 import type { AuthOptions } from "./http/http-auth.js"
@@ -125,6 +126,7 @@ export interface EnableResult {
    * whole gateway through Cloudflare, which can read the traffic.
    */
   phoneUrl?: string
+  phoneLinkRefusal?: string
   provider: "quick"
   target: { host: string; port: number }
   exposesGateway: boolean
@@ -157,6 +159,7 @@ export interface RemoteControllerOptions {
   port: number
   /** Hook for surfacing provider logs through RuntimeEvents. */
   onLog?: (line: string) => void
+  readLinkPolicy?: () => Promise<LinkPolicy>
   /**
    * Whether the `@agentproto/session-chat` app is installed with a `ui` block
    * on THIS daemon, deciding whether an opted-in `enable({ phoneLink: true
@@ -319,7 +322,14 @@ export class RemoteController {
       result.mcpEndpoint = mcpEndpoint
       result.mcpConfigSnippet = buildMcpConfigSnippet(mcpEndpoint, bearerToken)
       if (input.phoneLink === true && this.opts.isSessionChatInstalled?.()) {
-        result.phoneUrl = `${started.publicUrl}/apps/${SESSION_CHAT_APP_ID}/ui#token=${bearerToken}`
+        const policy = await this.opts.readLinkPolicy?.()
+        if (policy === undefined || policy.state === "off") {
+          result.phoneUrl = `${started.publicUrl}/apps/${SESSION_CHAT_APP_ID}/ui#token=${bearerToken}`
+        } else {
+          result.phoneLinkRefusal = policy.state === "on"
+            ? "Pair this browser with the machine."
+            : "Fix the host app link policy settings."
+        }
       }
     } else {
       // Passthrough tunnel: the daemon gates nothing on this URL. Make the

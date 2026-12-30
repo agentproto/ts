@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import type { PendingPermission } from "../sessions/sessions.js"
+import { createSessionsRegistry, type PendingPermission } from "../sessions/sessions.js"
 import {
   buildPermissionElicitation,
   canonicalArgsHash,
@@ -27,6 +27,29 @@ afterEach(() => {
     const dir = tempDirs.pop()!
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+it("reports an approval link refusal only while a configured console link is needed", async () => {
+  let base: string | undefined
+  let status = "pending"
+  const gate = createHumanGate({
+    sessions: createSessionsRegistry({ persist: false }),
+    stateStore: createMrtrStateStore({ dir: makeTempDir() }),
+    approvals: { get: id => ({ id, status }) },
+    surfaces: () => ({ approvals: true, runs: false, ...(base ? { approvalsUiBaseUrl: base } : {}) }),
+    approvalLinkRefusal: async () => "Open it in the paired browser.",
+  })
+  const original = { content: [{ type: "text", text: "Approval status" }] }
+  const call = (forward = async () => original) => gate.handleToolCall({
+    tool: "approval_wait",
+    params: { arguments: { id: "apr_example" } },
+    clientCapabilities: { elicitation: { url: {} } },
+  }, forward)
+  expect(await call()).toEqual(original)
+  base = "https://console.example.test/approvals"
+  expect(await call()).toMatchObject({ content: [...original.content, { text: "Open it in the paired browser." }] })
+  expect(await call(async () => { status = "approved"; return original })).toEqual(original)
+  expect(await call()).toEqual(original)
 })
 
 describe("MRTR state store (signed tokens, HMAC persistence, durability)", () => {

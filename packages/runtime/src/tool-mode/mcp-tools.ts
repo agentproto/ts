@@ -149,7 +149,7 @@ export async function toolModesSet(
     deps.events?.emit({ type: "config:changed", at: new Date().toISOString(), keys: [TOOL_MODES_CONFIG_KEY], applied: "hot" })
     return wantsUnset ? { ok: true, target: input.target, unset: true } : { ok: true, target: input.target, mode: mode! }
   }
-  const loadCfg = deps.loadCfg ?? loadConfigStrict
+  const loadCfg = deps.loadCfg ?? (() => loadConfigStrict(undefined, { forWrite: true }))
   const saveCfg = deps.saveCfg ?? saveConfig
 
   let cfg: AgentprotoConfig

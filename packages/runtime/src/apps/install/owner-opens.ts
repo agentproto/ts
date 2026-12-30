@@ -4,9 +4,19 @@
  */
 
 import type { InstalledApp } from "../registry.js"
+import { readLinkPolicy } from "../../links/read-settings.js"
 import { remoteOpenProblem, type OwnerAppFacts } from "../owner-opening/decide.js"
 
 const plainIds = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v !== "") : [])
+
+export interface LinkRouteNote {
+  linkRouteAdded?: "telegram-allowed"
+}
+
+export async function linkRouteNote(before: unknown, after: unknown): Promise<LinkRouteNote> {
+  if (before === "telegram-allowed" || after !== "telegram-allowed" || (await readLinkPolicy()).state !== "on") return {}
+  return { linkRouteAdded: "telegram-allowed" }
+}
 
 /** `ui.remote.open` of an APP.md front matter, as plain tool ids (a value that is not a list of strings reads as none: the loader refuses it at install). */
 export function ownerOpensOfFrontMatter(data: Record<string, unknown>): string[] {

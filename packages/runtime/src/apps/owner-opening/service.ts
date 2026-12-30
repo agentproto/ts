@@ -1,3 +1,5 @@
+import { warnUninstalledLinkOverrides } from "../../links/read-settings.js"
+import { linkPolicyOfFile, telegramPolicyRefusal, type LinkPolicy } from "../../links/settings.js"
 /**
  * AIP-53 "Owner opening from a messaging client" — the identity part. The host proves WHO opens an app (a Telegram Mini App proof checked
  * with Telegram's public key), checks that the account is on the owner list and the app may be opened, and hands out a key that is
@@ -140,7 +142,7 @@ interface OpeningGrant extends Grant {
 }
 export type MintButtonResult =
   | { ok: true; value: string; exp: number; appId: string }
-  | { ok: false; status: 400 | 403 | 404 | 503; error: AccessRefusal | "bad_request" | "bot_not_listed" | "button_key_unavailable" }
+  | { ok: false; status: 400 | 403 | 404 | 503; error: AccessRefusal | "bad_request" | "bot_not_listed" | "button_key_unavailable"; message?: string }
 interface LauncherGrant extends Grant {
   /** The launcher itself was opened from the host's own button, with the epoch of that value: the keys it gives are marked the same. */
   button?: number
@@ -236,11 +238,13 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
         })
     })
   /** One strict read of `config.json` gives both the opening's setting and the door's switch: a check never mixes two versions of the file. */
-  const readOpening = (): Promise<{ setting: OwnerOpeningSetting; switch: DoorSwitch }> =>
-    within<{ setting: OwnerOpeningSetting; switch: DoorSwitch }>(async () => {
+  const readOpening = (): Promise<{ setting: OwnerOpeningSetting; switch: DoorSwitch; policy: LinkPolicy }> =>
+    within<{ setting: OwnerOpeningSetting; switch: DoorSwitch; policy: LinkPolicy }>(async () => {
       const file = await readConfig()
-      return { setting: deps.readSetting ? await deps.readSetting() : readOwnerOpeningSetting(file.config.apps), switch: doorSwitchOfFile(file) }
-    }, { setting: { state: "invalid", reason: "the setting cannot be read" }, switch: "invalid" })
+      const policy = linkPolicyOfFile(file)
+      warnUninstalledLinkOverrides(policy, deps.registry)
+      return { setting: deps.readSetting ? await deps.readSetting() : readOwnerOpeningSetting(file.config.apps), switch: doorSwitchOfFile(file), policy }
+    }, { setting: { state: "invalid", reason: "the setting cannot be read" }, switch: "invalid", policy: { state: "invalid" } })
   const readSetting = async (): Promise<OwnerOpeningSetting> => (await readOpening()).setting
   /** The registry, read only when the switch of that same read asks for it. */
   const readDoor = (value: DoorSwitch): Promise<DoorState> =>
@@ -249,9 +253,9 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const verify = (proof: string, botIds: readonly string[], nowMs: number) =>
     channel.verify(proof, { botIds, nowMs, ...(deps.telegramPublicKey ? { publicKey: deps.telegramPublicKey } : {}) })
   /** What one check reads afresh: the opening's setting and switch, then the registry. */
-  const readLive = async (): Promise<{ setting: OwnerOpeningSetting; door: DoorState }> => {
+  const readLive = async (): Promise<{ setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }> => {
     const file = await readOpening()
-    return { setting: file.setting, door: await readDoor(file.switch) }
+    return { setting: file.setting, policy: file.policy, door: await readDoor(file.switch) }
   }
   const doorField = (door: DoorState): { door?: "registry" } => (door.switch === "absent" ? {} : { door: "registry" })
   const bindings = deps.proofBindingsPath ? new DurableProofBindings(deps.proofBindingsPath, MAX_PROOF_BINDINGS, now) : new ProofBindings()
@@ -282,8 +286,14 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   }
 
   /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once `readLive` answered. */
-  function evaluate(live: { setting: OwnerOpeningSetting; door: DoorState }, identity: { telegramUserId: string; botId: string }, appId: string): Verdict {
-    return evaluateOwnerEntry(live, identity, appId, deps.registry, () => deps.isolation?.(), now)
+  function evaluate({ policy, ...live }: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, identity: { telegramUserId: string; botId: string }, appIdIn: string): Verdict {
+    const verdict = evaluateOwnerEntry(live, identity, appIdIn, deps.registry, () => deps.isolation?.(), now)
+    if (!verdict.ok) return verdict
+    // The host's link policy comes last: it only ever refuses what every other check allowed.
+    const { appId, access } = verdict
+    const message = telegramPolicyRefusal(policy, appId, deps.registry.getApp(appId)?.ui?.linkRoute, isSameApp)
+    if (!message) return verdict
+    return { ok: false, refusal: "access_refused", message, linkPolicyRefusal: policy.state === "invalid" ? "invalid" : "on", ...(access ? { access } : {}) }
   }
 
   const fromButton = (grant: OpeningGrant | undefined, setting: OwnerOpeningSetting): boolean =>
@@ -302,7 +312,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   const sameLauncher = (a: LauncherSetting, b: LauncherSetting): boolean =>
     a.appId === b.appId && a.origin === b.origin && a.credentialFile === b.credentialFile
 
-  function launcherAccess(live: { setting: OwnerOpeningSetting; door: DoorState }, grant: LauncherGrant, appId: string): Verdict {
+  function launcherAccess(live: { setting: OwnerOpeningSetting; door: DoorState; policy: LinkPolicy }, grant: LauncherGrant, appId: string): Verdict {
     const { setting } = live
     if (setting.state !== "on" || !setting.launcher || !sameLauncher(setting.launcher, grant.launcher)) return { ok: false, refusal: "switch_off" }
     const own = evaluate(live, grant, grant.appId)
@@ -331,7 +341,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     if (!proof.ok) return refuse("proof_invalid", `proof_${proof.error}`)
     const userId = proof.identity.subject
     // The registry is read only for an authentic proof.
-    const live = { setting, door: await readDoor(file.switch) }
+    const live = { setting, policy: file.policy, door: await readDoor(file.switch) }
     const nowMs = now()
     if (proof.expiresAtMs <= nowMs) return refuse("proof_invalid", "proof_expired")
     // From here to the code, nothing awaits: two exchanges for two apps cannot both win with one proof.
@@ -392,7 +402,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
 
   /** A read that failed or cannot be used proves nothing either way. */
   const unreadable = (setting: OwnerOpeningSetting, verdict: Verdict): boolean =>
-    setting.state === "invalid" || (!verdict.ok && verdict.refusal === "access_unavailable")
+    setting.state === "invalid" || (!verdict.ok && (verdict.refusal === "access_unavailable" || verdict.linkPolicyRefusal === "invalid"))
 
   /**
    * Re-reads the access of one key, by its hash. A real refusal drops the key with every token bound to it. After a failed or unusable read the
@@ -444,7 +454,11 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       ? launcherAccess(live, grant.launcher, grant.appId)
       : evaluate(live, grant, grant.appId)
     if (!verdict.ok) {
-      recordVerdict(sha256hex(key), check, true)
+      const ref = sha256hex(key)
+      if (verdict.linkPolicyRefusal === "on" && check > (verdicts.get(ref)?.check ?? 0)) {
+        keys.dropByHash(ref)
+        verdicts.delete(ref)
+      } else recordVerdict(ref, check, true)
       return answer({ ok: false, status: 403, error: "owner_access_withdrawn", ...(verdict.access ? { access: verdict.access } : {}), ...messageOf(verdict) })
     }
     const button = fromButton(grant, live.setting) ? { fromButton: true as const } : {}
@@ -481,7 +495,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       const door = await readDoor(file.switch)
       const t = now()
       if (proof.expiresAtMs <= t) return refuse("proof_invalid")
-      const verdict = evaluate({ setting, door }, { telegramUserId: userId, botId: proof.botId }, launcher.appId)
+      const verdict = evaluate({ setting, door, policy: file.policy }, { telegramUserId: userId, botId: proof.botId }, launcher.appId)
       if (!verdict.ok) return launcherRefusal(route, "launcher_access_denied", ip, undefined, undefined, verdict)
       // Judged before the proof is bound, so a refused value changes nothing.
       const mark = markOf(button, setting, verdict.appId, { userId, botId: proof.botId }, t)
@@ -529,7 +543,7 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
       const verdict = evaluate(live, { telegramUserId: accountId, botId }, appId)
       if (!verdict.ok) {
         const status = verdict.refusal === "app_unknown" ? 404 : verdict.refusal === "access_unavailable" ? 503 : 403
-        return refuse(status, verdict.refusal, verdict.access)
+        return { ...refuse(status, verdict.refusal, verdict.access), ...(verdict.linkPolicyRefusal ? messageOf(verdict) : {}) }
       }
       const { setting } = live
       if (setting.state !== "on") return refuse(403, "switch_off")
