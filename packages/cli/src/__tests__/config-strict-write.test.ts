@@ -151,3 +151,103 @@ describe("config edit, devices and settings import", () => {
     expect(readdirSync(join(FAKE_HOME.value, ".agentproto")).sort()).toEqual(before)
   })
 })
+
+describe("every writer waits for the configuration lock", () => {
+  /** Holds the lock on config.json, runs `start` (a writer), checks it has not written while the lock is held, releases, and returns what it answered. */
+  async function whileLocked<T>(seed: Record<string, unknown>, start: () => Promise<T>, holdMs = 250): Promise<{ result: T; during: string; after: string }> {
+    const { withConfigLock } = await import("@agentproto/runtime/config")
+    writeFileSync(path(), JSON.stringify(seed))
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let entered!: () => void
+    const inside = new Promise<void>(resolve => { entered = resolve })
+    const holder = withConfigLock(path(), async () => { entered(); await gate })
+    await inside
+    const pending = start()
+    await new Promise(resolve => setTimeout(resolve, holdMs))
+    const during = readFileSync(path(), "utf8")
+    release()
+    await holder
+    const result = await pending
+    return { result, during, after: readFileSync(path(), "utf8") }
+  }
+  const seedText = (seed: Record<string, unknown>): string => JSON.stringify(seed)
+
+  it("acp add", async () => {
+    const seed = { keep: 1 }
+    const { result, during, after } = await whileLocked(seed, () => runAcp(["add", "myagent", "--bin", "/usr/bin/true"]))
+    expect(result).toBe(0)
+    expect(during).toBe(seedText(seed))
+    expect(JSON.parse(after).acpAgents.myagent).toBeDefined()
+  })
+
+  it("acp rm", async () => {
+    const seed = { keep: 1, acpAgents: { myagent: { bin: "/usr/bin/true" } } }
+    const { result, during, after } = await whileLocked(seed, () => runAcp(["rm", "myagent"]))
+    expect(result).toBe(0)
+    expect(during).toBe(seedText(seed))
+    expect(JSON.parse(after).acpAgents).toBeUndefined()
+  })
+
+  it("tool-modes set", async () => {
+    const seed = { keep: 1 }
+    const { result, during, after } = await whileLocked(seed, () => runToolModes(["set", "app:crm/send_mail", "approve"]))
+    expect(result).toBe(0)
+    expect(during).toBe(seedText(seed))
+    expect(JSON.parse(after).tools.modes["app:crm/send_mail"]).toMatchObject({ mode: "approve" })
+  })
+
+  it("devices share-inference and allow-spawn", async () => {
+    for (const [sub, key] of [["share-inference", "deviceInferenceShare"], ["allow-spawn", "deviceSpawnAllow"]] as const) {
+      const seed = { keep: 1 }
+      const { result, during, after } = await whileLocked(seed, () => runDevices([sub, "on"]))
+      expect(result).toBe(0)
+      expect(during).toBe(seedText(seed))
+      expect(JSON.parse(after).features[key]).toBe(true)
+    }
+  })
+
+  it("the adapter helpers", async () => {
+    const runs: Array<() => Promise<unknown>> = [
+      () => addAdapterToConfig("@agentproto/adapter-x"),
+      () => removeAdapterFromConfig("@agentproto/adapter-x"),
+      () => setAdapterAuthMode("claude-code", "api-key"),
+    ]
+    for (const run of runs) {
+      const seed = { keep: 1, adapters: ["@agentproto/adapter-x"] }
+      const { during, after } = await whileLocked(seed, run)
+      expect(during).toBe(seedText(seed))
+      expect(after).not.toBe(during)
+    }
+  })
+
+  it("mcp mount-default (the link in defaults.harnesses)", async () => {
+    await saveImportedMcps({
+      version: 1,
+      imports: [{ id: "a", alias: "a", addedAt: "2026-01-01T00:00:00.000Z", snapshot: { id: "a", source: "claude-code", scope: "global", name: "a", type: "http", url: "https://x.example" } }],
+    })
+    const seed = { keep: 1 }
+    const { result, during, after } = await whileLocked(seed, () => runMcp(["mount-default", "claude-code", "a"]))
+    expect(result).toBe(0)
+    expect(during).toBe(seedText(seed))
+    expect(JSON.parse(after).defaults.harnesses["claude-code"].bundles).toContain("harness-claude-code")
+  })
+
+  it("settings import (the config keys)", async () => {
+    const bundle = join(FAKE_HOME.value, "bundle.json")
+    writeFileSync(bundle, JSON.stringify({ version: 1, sourceHost: "h", createdAt: "2026-01-01T00:00:00.000Z", adapters: [], harnessPresets: [], authProfiles: [], llmEndpoints: [], mcpServers: [], configSkipped: [], config: { titler: { model: "x" } } }))
+    const seed = { keep: 1 }
+    const { result, during, after } = await whileLocked(seed, () => runSettings(["import", bundle, "--yes"]), 3000)
+    expect(result).toBe(0)
+    expect(during).toBe(seedText(seed))
+    expect(JSON.parse(after)).toMatchObject({ keep: 1, titler: { model: "x" } })
+  })
+
+  it("config edit says the file is not locked while it is edited", async () => {
+    writeFileSync(path(), JSON.stringify({ keep: 1 }))
+    process.env["EDITOR"] = "/usr/bin/true"
+    expect(await runConfig(["edit"])).toBe(0)
+    expect(err.join("")).toMatch(/not locked while you edit/)
+    expect(JSON.parse(readFileSync(path(), "utf8"))).toMatchObject({ keep: 1 })
+  })
+})

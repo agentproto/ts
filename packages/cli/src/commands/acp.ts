@@ -20,9 +20,8 @@
 import { parseArgs } from "node:util"
 import {
   loadConfig,
-  loadConfigStrict,
   ConfigUnreadableError,
-  saveConfig,
+  updateConfig,
   type AcpAgentConfigEntry,
 } from "@agentproto/runtime/config"
 import { removedHarnessMessage } from "@agentproto/runtime"
@@ -206,11 +205,9 @@ async function runAdd(args: readonly string[]): Promise<number> {
     return 2
   }
 
-  const cfg = await loadConfigStrict()
-  const acpAgents = { ...(cfg.acpAgents ?? {}) }
   const shadowsCatalog = ACP_CATALOG.some((e) => e.slug === slug)
-  acpAgents[slug] = entry
-  await saveConfig({ ...cfg, acpAgents })
+  // Under the configuration lock, over the file as it is now (see `@agentproto/runtime` `updateConfig`).
+  await updateConfig((cfg) => ({ config: { ...cfg, acpAgents: { ...(cfg.acpAgents ?? {}), [slug]: entry } }, value: undefined }))
 
   if (values.json) {
     process.stdout.write(
@@ -244,8 +241,17 @@ async function runRm(args: readonly string[]): Promise<number> {
     return 2
   }
 
-  const cfg = await loadConfigStrict()
-  if (!cfg.acpAgents || !(slug in cfg.acpAgents)) {
+  const removed = await updateConfig((cfg) => {
+    if (!cfg.acpAgents || !(slug in cfg.acpAgents)) return { value: false }
+    const acpAgents = { ...cfg.acpAgents }
+    delete acpAgents[slug]
+    // Keep the key absent (not an empty object) when the last one is removed.
+    const next = { ...cfg }
+    if (Object.keys(acpAgents).length > 0) next.acpAgents = acpAgents
+    else delete next.acpAgents
+    return { config: next, value: true }
+  })
+  if (!removed) {
     const inCatalog = ACP_CATALOG.some((e) => e.slug === slug)
     process.stderr.write(
       inCatalog
@@ -254,17 +260,6 @@ async function runRm(args: readonly string[]): Promise<number> {
     )
     return 1
   }
-
-  const acpAgents = { ...cfg.acpAgents }
-  delete acpAgents[slug]
-  // Keep the key absent (not an empty object) when the last one is removed.
-  const next = { ...cfg }
-  if (Object.keys(acpAgents).length > 0) {
-    next.acpAgents = acpAgents
-  } else {
-    delete next.acpAgents
-  }
-  await saveConfig(next)
 
   if (values.json) {
     process.stdout.write(JSON.stringify({ removed: slug }, null, 2) + "\n")

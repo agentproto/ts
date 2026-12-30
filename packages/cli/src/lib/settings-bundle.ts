@@ -49,7 +49,7 @@ import {
   HarnessPresetValidationError,
   type HarnessPreset,
 } from "@agentproto/runtime"
-import { loadConfig, loadConfigStrict, saveConfig, getConfigKey, setConfigKey } from "@agentproto/runtime/config"
+import { loadConfig, loadConfigStrict, saveConfig, updateConfig, getConfigKey, setConfigKey, type AgentprotoConfig } from "@agentproto/runtime/config"
 import { findConfigKey } from "@agentproto/runtime/config-schema"
 import {
   loadImportedMcps,
@@ -452,6 +452,8 @@ export interface SettingsApplyDeps {
   writeEndpointsFile: (path: string, endpoints: EndpointConfig[]) => Promise<void>
   loadConfig: typeof loadConfig
   saveConfig: typeof saveConfig
+  /** The real config write: under the configuration lock, over the file as it is now. Absent (tests): `loadConfig` then `saveConfig`. */
+  updateConfig?: <T>(mutate: (cfg: Awaited<ReturnType<typeof loadConfig>>) => { config?: Awaited<ReturnType<typeof loadConfig>>; value: T }) => Promise<T>
 }
 
 async function defaultWriteEndpointsFile(path: string, endpoints: EndpointConfig[]): Promise<void> {
@@ -475,6 +477,7 @@ export function defaultSettingsApplyDeps(): SettingsApplyDeps {
     writeEndpointsFile: defaultWriteEndpointsFile,
     loadConfig: loadConfigStrict,
     saveConfig,
+    updateConfig,
   }
 }
 
@@ -704,22 +707,33 @@ export async function applySettingsBundle(
   }
 
   // ── config — only fill keys that are UNSET locally; never overwrite ──
-  // The profiles, presets and MCPs above took time (and a TTY prompt may have come before): read the file again, strictly, right before the
-  // keys are decided and written, so a change made meanwhile by another writer is built on, not overwritten with the copy read at the start.
-  const baseConfig = dryRun ? localConfig : await deps.loadConfig()
-  const config = emptyOutcome()
-  let nextConfig = baseConfig
-  for (const { path, value } of flattenConfig(bundle.config)) {
-    const current = getConfigKey(baseConfig, path)
-    if (current !== undefined) {
-      config.skipped.push({ item: path, reason: "already set locally" })
-      continue
+  // The profiles, presets and MCPs above took time (and a TTY prompt may have come before): the keys are decided and written from the file as it is NOW,
+  // under the configuration lock and only over the bytes read (`updateConfig`), so a change made meanwhile by another writer is built on, not overwritten.
+  const decide = (base: AgentprotoConfig): { outcome: ReturnType<typeof emptyOutcome>; next: AgentprotoConfig } => {
+    const outcome = emptyOutcome()
+    let next = base
+    for (const { path, value } of flattenConfig(bundle.config)) {
+      if (getConfigKey(base, path) !== undefined) {
+        outcome.skipped.push({ item: path, reason: "already set locally" })
+        continue
+      }
+      outcome.added.push(path)
+      next = setConfigKey(next, path, value)
     }
-    config.added.push(path)
-    if (!dryRun) nextConfig = setConfigKey(nextConfig, path, value)
+    return { outcome, next }
   }
-  if (!dryRun && config.added.length > 0) {
-    await deps.saveConfig(nextConfig)
+  let config: ReturnType<typeof emptyOutcome>
+  if (dryRun) {
+    config = decide(localConfig).outcome
+  } else if (deps.updateConfig) {
+    config = await deps.updateConfig(cfg => {
+      const { outcome, next } = decide(cfg)
+      return { ...(outcome.added.length > 0 ? { config: next } : {}), value: outcome }
+    })
+  } else {
+    const { outcome, next } = decide(await deps.loadConfig())
+    config = outcome
+    if (outcome.added.length > 0) await deps.saveConfig(next)
   }
 
   return {

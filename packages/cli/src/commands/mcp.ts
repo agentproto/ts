@@ -40,7 +40,7 @@ import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { KeychainStore } from "@agentproto/auth"
 import { createBundle, getBundle, updateBundle, type Bundle } from "@agentproto/runtime/bundles"
-import { loadConfig, loadConfigStrict, saveConfig, type AgentprotoConfig } from "@agentproto/runtime/config"
+import { loadConfig, loadConfigStrict, saveConfig, updateConfig, type AgentprotoConfig } from "@agentproto/runtime/config"
 import { harnessDefaultsFor } from "@agentproto/runtime"
 import { openMcpClient } from "@agentproto/runtime/mcp-client-pool"
 import {
@@ -160,6 +160,11 @@ export interface MountDefaultDeps {
   updateBundle: (id: string, patch: Partial<Omit<Bundle, "id">>) => Promise<unknown>
   loadConfig: () => Promise<AgentprotoConfig>
   saveConfig: (c: AgentprotoConfig) => Promise<void>
+  /**
+   * The write of the default-bundle link: under the configuration lock, over the file as it is now (the real command passes `updateConfig`).
+   * Absent (tests): read with `loadConfig`, write with `saveConfig`.
+   */
+  updateConfig?: <T>(mutate: (c: AgentprotoConfig) => { config?: AgentprotoConfig; value: T }) => Promise<T>
 }
 
 export interface MountDefaultReport {
@@ -223,21 +228,28 @@ export async function mountDefault(
     if (added.length > 0) await deps.updateBundle(bundleId, { mcpImports })
     bundle = added.length > 0 ? "updated" : "unchanged"
   }
-  // Written under the canonical `defaults.harnesses`; the current list is
-  // read through the deprecated `defaults.adapters` fallback too.
-  const harnesses = config.defaults?.harnesses ?? {}
-  const current = harnessDefaultsFor(config.defaults, adapter)?.bundles ?? []
-  let linked = false
-  if (!current.includes(bundleId)) {
-    await deps.saveConfig({
-      ...config,
-      defaults: {
-        ...config.defaults,
-        harnesses: { ...harnesses, [adapter]: { ...harnesses[adapter], bundles: [...current, bundleId] } },
+  // Written under the canonical `defaults.harnesses`; the current list is read through the deprecated `defaults.adapters` fallback too.
+  // Read again and written under the configuration lock: the bundle work above took time.
+  const update = deps.updateConfig ?? (async <T,>(mutate: (c: AgentprotoConfig) => { config?: AgentprotoConfig; value: T }): Promise<T> => {
+    const out = mutate(await deps.loadConfig())
+    if (out.config !== undefined) await deps.saveConfig(out.config)
+    return out.value
+  })
+  const linked = await update(cfg => {
+    const harnesses = cfg.defaults?.harnesses ?? {}
+    const current = harnessDefaultsFor(cfg.defaults, adapter)?.bundles ?? []
+    if (current.includes(bundleId)) return { value: false }
+    return {
+      config: {
+        ...cfg,
+        defaults: {
+          ...cfg.defaults,
+          harnesses: { ...harnesses, [adapter]: { ...harnesses[adapter], bundles: [...current, bundleId] } },
+        },
       },
-    })
-    linked = true
-  }
+      value: true,
+    }
+  })
   return { bundleId, bundle, added, linked, mcpImports }
 }
 
@@ -603,6 +615,7 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
         updateBundle,
         loadConfig: () => loadConfigStrict(),
         saveConfig: c => saveConfig(c),
+        updateConfig,
       })
       process.stdout.write(
         `bundle ${r.bundleId}: ${r.bundle}${r.added.length ? ` (+${r.added.join(", ")})` : ""}\n` +

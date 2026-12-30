@@ -11,7 +11,7 @@
  */
 
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
-import { loadConfigStrict, saveConfig } from "@agentproto/runtime/config"
+import { loadConfigStrict, updateConfig } from "@agentproto/runtime/config"
 import { join } from "node:path"
 
 export interface AdapterDefaults {
@@ -50,25 +50,22 @@ export async function loadAgentprotoConfig(): Promise<AgentprotoConfig> {
   return (await loadConfigStrict()) as AgentprotoConfig
 }
 
-/** Atomic write through the runtime's `saveConfig`: a unique temporary file, a mode that is never wider than 0600 (a stricter one is kept). */
-export async function saveAgentprotoConfig(
-  cfg: AgentprotoConfig,
-): Promise<void> {
-  await saveConfig(cfg as never)
-}
-
 export async function addAdapterToConfig(pkg: string): Promise<void> {
-  const cfg = await loadAgentprotoConfig()
-  const adapters = cfg.adapters ?? []
-  if (!adapters.includes(pkg)) adapters.push(pkg)
-  cfg.adapters = adapters
-  await saveAgentprotoConfig(cfg)
+  await updateConfig((current) => {
+    const cfg = current as AgentprotoConfig
+    const adapters = cfg.adapters ?? []
+    if (!adapters.includes(pkg)) adapters.push(pkg)
+    cfg.adapters = adapters
+    return { config: cfg as never, value: undefined }
+  })
 }
 
 export async function removeAdapterFromConfig(pkg: string): Promise<void> {
-  const cfg = await loadAgentprotoConfig()
-  cfg.adapters = (cfg.adapters ?? []).filter(p => p !== pkg)
-  await saveAgentprotoConfig(cfg)
+  await updateConfig((current) => {
+    const cfg = current as AgentprotoConfig
+    cfg.adapters = (cfg.adapters ?? []).filter(p => p !== pkg)
+    return { config: cfg as never, value: undefined }
+  })
 }
 
 /**
@@ -76,7 +73,7 @@ export async function removeAdapterFromConfig(pkg: string): Promise<void> {
  * operator already set on that block. With `onlyIfMissing`, an existing
  * `auth` block (under `harnesses`, or the deprecated `adapters` key) is left
  * untouched: so an explicit subscription choice is never silently flipped
- * to api-key.
+ * to api-key. Under the configuration lock, over the file as it is now.
  *
  * Returns true when the file changed.
  */
@@ -85,21 +82,18 @@ export async function setAdapterAuthMode(
   mode: string,
   opts: { onlyIfMissing?: boolean } = {},
 ): Promise<boolean> {
-  const cfg = await loadAgentprotoConfig()
-  const defaults = (cfg.defaults ??= {})
-  const legacyAuth = defaults.adapters?.[slug]?.auth
-  const harnesses = (defaults.harnesses ??= {})
-  const entry = (harnesses[slug] ??= {})
-  const currentAuth = entry.auth ?? legacyAuth
-  if (opts.onlyIfMissing && currentAuth !== undefined) {
-    if (Object.keys(entry).length === 0) delete harnesses[slug]
-    if (Object.keys(harnesses).length === 0) delete defaults.harnesses
-    return false
-  }
-  if (currentAuth?.mode === mode) return false
-  // `auth` blocks replace whole across the two keys, so carry the legacy
-  // block's other fields over rather than dropping them.
-  entry.auth = { ...(currentAuth ?? {}), mode }
-  await saveAgentprotoConfig(cfg)
-  return true
+  return updateConfig((current) => {
+    const cfg = current as AgentprotoConfig
+    const defaults = (cfg.defaults ??= {})
+    const legacyAuth = defaults.adapters?.[slug]?.auth
+    const harnesses = (defaults.harnesses ??= {})
+    const entry = (harnesses[slug] ??= {})
+    const currentAuth = entry.auth ?? legacyAuth
+    if (opts.onlyIfMissing && currentAuth !== undefined) return { value: false }
+    if (currentAuth?.mode === mode) return { value: false }
+    // `auth` blocks replace whole across the two keys, so carry the legacy
+    // block's other fields over rather than dropping them.
+    entry.auth = { ...(currentAuth ?? {}), mode }
+    return { config: cfg as never, value: true }
+  })
 }

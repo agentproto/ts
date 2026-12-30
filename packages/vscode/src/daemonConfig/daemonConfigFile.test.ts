@@ -97,3 +97,41 @@ describe("strict read and write for the knobs the extension edits", () => {
     expect((await fs.readdir(dir)).filter(n => n.includes(".tmp"))).toEqual([])
   })
 })
+
+describe("the configuration lock", () => {
+  it("writeConfigKey waits for the lock another writer holds: nothing reaches the file meanwhile, then it lands", async () => {
+    const { withConfigLock } = await import("./config-lock.js")
+    const dir = await fs.mkdtemp(join(tmpdir(), "agp-vscode-lock-"))
+    const file = join(dir, "config.json")
+    await fs.writeFile(file, JSON.stringify({ keep: 1 }))
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let entered!: () => void
+    const inside = new Promise<void>(resolve => { entered = resolve })
+    const holder = withConfigLock(file, async () => { entered(); await gate })
+    await inside
+    const pending = writeConfigKey("daemon.idleReapMs", 7, file)
+    await new Promise(resolve => setTimeout(resolve, 250))
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ keep: 1 })
+    release()
+    await holder
+    await pending
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toMatchObject({ keep: 1, daemon: { idleReapMs: 7 } })
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it("a write is refused when the file changed after it was read: the change is kept, nothing is overwritten", async () => {
+    const dir = await fs.mkdtemp(join(tmpdir(), "agp-vscode-guard-"))
+    const file = join(dir, "config.json")
+    await fs.writeFile(file, JSON.stringify({ keep: 1 }))
+    await expect(writeConfigFile({ keep: 1, mine: true }, file, { expectRaw: JSON.stringify({ keep: 0 }) })).rejects.toThrow(/changed while it was being written/)
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({ keep: 1 })
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it("keeps the lock module identical to the runtime's, which is the one the CLI and the daemon use", async () => {
+    const here = await fs.readFile(join(__dirname, "config-lock.ts"), "utf8")
+    const runtime = await fs.readFile(join(__dirname, "..", "..", "..", "runtime", "src", "config", "config-lock.ts"), "utf8")
+    expect(here).toBe(runtime)
+  })
+})
