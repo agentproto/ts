@@ -2601,7 +2601,7 @@ export function createSessionsRegistry(opts?: {
 
   const linkContinuedTo = (resumedFrom: string | undefined, newId: string): void => {
     if (!resumedFrom || resumedFrom === newId) return
-    const prevRt = sessions.get(resumedFrom)
+    const prevRt = sessions.get(resumedFrom) ?? restoreHistory(resumedFrom)
     if (prevRt) retireRow(prevRt, "continued", newId)
   }
 

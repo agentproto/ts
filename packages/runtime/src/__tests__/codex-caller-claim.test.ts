@@ -93,6 +93,12 @@ describe("resolveCodexThreadClaim", () => {
     // Hiding the row it resumed proves nothing more.
     expect(claimOver({ ...b, archived: true }, resumed)).toBe(EXTERNAL)
   })
+  it("stays external when the line does not hold every row, or its own links disagree", () => {
+    const other: Row = { ...codex, id: "sess_other", status: "killed" }
+    // The thread starts at `b`, which restarted another conversation.
+    expect(claimOver({ ...a, adapterSessionId: "other" }, b, c, other)).toBe(EXTERNAL)
+    expect(claimOver(a, b, { ...c, resumedFrom: "sess_a" })).toBe(EXTERNAL)
+  })
   it("stays external when no row or several rows are live", () => {
     expect(claimOver(a, { ...b, continuedTo: undefined })).toBe(EXTERNAL)
     expect(claimOver({ ...a, status: "running" }, { ...b, status: "running" })).toBe(EXTERNAL)
@@ -134,8 +140,15 @@ describe("resolveCodexThreadClaim over a real registry", () => {
     const reg: SessionsRegistry = createSessionsRegistry({ persistPath, transcriptDir: dir, terminalRowSweepMs: 0 })
     cleanups.push(() => reg.shutdown())
     /** A session on the thread. With `from`, an ordinary resume of it, or what a restart of it writes. */
-    const start = (pid: number | null, from?: string, how: "resume" | "restart" = "resume") =>
-      reg.spawnAgent({
+    const start = (pid: number | null, from?: string, how: "restart" | "resume" | "prepared resume" = "resume") => {
+      if (from && how === "prepared resume") {
+        // A start that prepares a worktree first: the resumed row is only named once the agent answers.
+        const pending = reg.spawnAgentPending({ workspaceSlug: "default", cwd: dir, adapterSlug: "codex" })
+        pending.resumedFrom = from
+        reg.settlePendingAgent(pending.id, { ok: true, agentSession: agent(pid), cwd: dir })
+        return pending.id
+      }
+      return reg.spawnAgent({
         workspaceSlug: "default",
         cwd: dir,
         agentSession: agent(pid),
@@ -143,6 +156,7 @@ describe("resolveCodexThreadClaim over a real registry", () => {
         ...(from ? { resumedFrom: from } : {}),
         ...(from && how === "restart" ? { replaces: from } : {}),
       }).id
+    }
     const restart = async (id: string, pid: number | null = DEAD) => {
       const { desc } = await restartAgentSession(
         reg,
@@ -201,7 +215,7 @@ describe("resolveCodexThreadClaim over a real registry", () => {
     expect(claim()).toBe(EXTERNAL)
   })
 
-  const branches = ["restart", "resume"] as const
+  const branches = ["restart", "resume", "prepared resume"] as const
   it.each(branches)("stays external over a cold branch made by a %s whose process is live", async (how) => {
     const { reg, start, restart, cool, claim } = setup()
     const a = start(DEAD)
@@ -225,9 +239,12 @@ describe("resolveCodexThreadClaim over a real registry", () => {
             reg.kill(b)
             expect(reg.forgetSession(b)).toBe("forgotten")
           }
-          if (when === "before") branch()
+          // A cold first row is already cold when the branch is made.
+          if (when === "before") {
+            if (first === "cold") cool(a)
+            branch()
+          }
           await restart(a)
-          // The branch may also be made from a row that is already cold.
           if (first === "cold") cool(a)
           if (when === "after") branch()
           if (first === "archived") reg.archiveSession(a)
