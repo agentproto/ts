@@ -168,6 +168,7 @@ export type { SessionSentinelDeps, SessionSentinelLookup } from "./sentinel-prov
 
 export {
   createSentinelWatch,
+  providerRefusal,
   cancelSentinelWatch,
   registerSentinelTools,
   sentinelView,

@@ -67,7 +67,9 @@ To add a provider for another system, see
    CLI - no credentials to configure, no public URL, no webhook to manage.
    `sentinel watch` checks `gh auth status` first and refuses the watch
    (`provider_not_ready`, run `gh auth login`) rather than record one that
-   would never deliver.
+   would never deliver. The automatic watch on a PR is kept instead, listed
+   `awaiting_login` with the command to run, and turns `active` by itself once
+   `gh` is logged in.
    It produces events for: the checks of the current head reaching a verdict,
    a review submitted, the PR closing or merging. A new commit produces no
    event of its own: the verdict of its checks does. (It does not poll

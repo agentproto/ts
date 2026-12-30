@@ -1899,6 +1899,7 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       await sweepExpiredSentinels()
       await cancelTombstones.sweep().catch(err => log(`[sentinel-runtime] tombstone sweep failed: ${describeError(err)}`))
       outbox.sweep()
+      await clearAwaitingLogin()
       await replayParked().catch(err => log(`[sentinel-runtime] parked replay failed: ${describeError(err)}`))
       const pollable = store.list().filter(s => POLLABLE_STATUSES.has(s.status))
       // Feed-level fallback first: ONE snapshot per feed serves every watcher
@@ -1931,6 +1932,21 @@ export function createSentinelRuntime(opts: SentinelRuntimeOptions): SentinelRun
       }
     } finally {
       inFlight = false
+    }
+  }
+
+  /** A watch waiting for a login turns `active` once its provider can watch. */
+  async function clearAwaitingLogin(): Promise<void> {
+    const checked = new Map<string, boolean>()
+    for (const sentinel of store.list()) {
+      if (!sentinel.awaitingLogin || !POLLABLE_STATUSES.has(sentinel.status)) continue
+      let ready = checked.get(sentinel.provider)
+      if (ready === undefined) {
+        const provider = await opts.resolveProvider(sentinel.provider)
+        ready = provider ? await provider.check().catch(() => false) : false
+        checked.set(sentinel.provider, ready)
+      }
+      if (ready) store.update(sentinel.id, { awaitingLogin: "" })
     }
   }
 

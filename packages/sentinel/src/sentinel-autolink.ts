@@ -65,6 +65,7 @@
 import { sentinelPlatform } from "./platform.js"
 import { GITHUB_DEFAULT_PR_TYPES } from "./sentinel-github-normalize.js"
 import { LOCAL_GH_SLUG } from "./sentinel-providers/local-gh.js"
+import { providerRefusal } from "./sentinel-tools.js"
 import {
   deliveryPreferenceFor,
   singleMatch,
@@ -237,7 +238,8 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
           const handle = await provider.create(spec, deliveryPreferenceFor(provider, opts.activeIntervalMs ?? 15_000), {
             sentinelId: id,
           })
-          opts.store.create({ id, spec, provider: LOCAL_GH_SLUG, handle })
+          const awaitingLogin = (await providerRefusal(provider, LOCAL_GH_SLUG))?.message
+          opts.store.create({ id, spec, provider: LOCAL_GH_SLUG, handle, ...(awaitingLogin ? { awaitingLogin } : {}) })
         } catch (err) {
           log(`[sentinel-autolink] failed to watch runs of ${repo}: ${err instanceof Error ? err.message : String(err)}`)
         }
@@ -276,7 +278,9 @@ export function createSentinelAutoLinker(opts: SentinelAutoLinkOptions): Sentine
           deliveryPreferenceFor(provider, opts.activeIntervalMs ?? 15_000),
           { sentinelId: id },
         )
-        opts.store.create({ id, spec, provider: slug, handle })
+        // Kept even when the provider is logged out, but not listed `active`.
+        const awaitingLogin = (await providerRefusal(provider, slug))?.message
+        opts.store.create({ id, spec, provider: slug, handle, ...(awaitingLogin ? { awaitingLogin } : {}) })
         break
       } catch (err) {
         log(`[sentinel-autolink] failed to auto-watch ${subject} via ${slug}: ${err instanceof Error ? err.message : String(err)}`)

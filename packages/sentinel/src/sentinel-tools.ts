@@ -59,7 +59,7 @@ import {
 } from "./sentinel-providers/types.js"
 import type { CancelTombstoneStore } from "./sentinel-cancel-tombstones.js"
 import type { SentinelDeliveryStatus } from "./sentinel-webhook-outbox.js"
-import { mintSentinelId, type Sentinel, type SentinelStatus, type SentinelStore } from "./sentinel-store.js"
+import { mintSentinelId, viewStatus, type Sentinel, type SentinelStore, type SentinelViewStatus } from "./sentinel-store.js"
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, SENTINEL_STATUSES, selectSentinels, type SentinelListQuery } from "./sentinel-list.js"
 import { checkWatchTypes } from "./sentinel-watch-types.js"
 import { findCoveringWatch, mergeIntoExisting, watchLockKey, withWatchLock } from "./sentinel-watch-join.js"
@@ -144,7 +144,7 @@ export function cleanTypes(types: readonly string[] | undefined): string[] | und
 /** Why `provider` cannot watch right now (its own `check()`), `undefined` when
  *  it can. Without this a watch over a logged-out `gh` is listed `active` and
  *  never delivers anything. */
-async function providerRefusal(
+export async function providerRefusal(
   provider: SentinelProviderHandle,
   slug: string,
 ): Promise<{ error: "provider_not_ready"; message: string } | undefined> {
@@ -223,6 +223,8 @@ export async function createSentinelWatch(
       if (verdict?.refusal) return { ok: false as const, ...verdict.refusal }
       const notReady = existingProvider ? await providerRefusal(existingProvider, existing.provider) : undefined
       if (notReady) return { ok: false as const, ...notReady }
+      // The check just passed: an auto-watch still marked as waiting is not.
+      if (existing.awaitingLogin) deps.store.update(existing.id, { awaitingLogin: "" })
       const merged = await mergeIntoExisting(deps, existing, {
         types,
         until,
@@ -383,7 +385,7 @@ export type SentinelTargetView =
 export interface SentinelView {
   id: string
   provider: string
-  status: SentinelStatus
+  status: SentinelViewStatus
   match: SentinelMatchClause[]
   until: SentinelUntil
   target: SentinelTargetView
@@ -413,7 +415,7 @@ export function sentinelView(s: Sentinel): SentinelView {
   return {
     id: s.id,
     provider: s.provider,
-    status: s.status,
+    status: viewStatus(s),
     match: s.spec.match,
     until: s.spec.until,
     target: targetView(s.spec.target),
@@ -422,7 +424,8 @@ export function sentinelView(s: Sentinel): SentinelView {
     createdTs: s.createdTs,
     eventCount: s.eventCount,
     ...(s.lastEventTs !== undefined ? { lastEventTs: s.lastEventTs } : {}),
-    ...(s.lastError ? { lastError: s.lastError } : {}),
+    // While waiting for a login, what to run beats the poll failures it causes.
+    ...(s.awaitingLogin ?? s.lastError ? { lastError: s.awaitingLogin ?? s.lastError } : {}),
     ...(s.expiresAt ? { expiresAt: s.expiresAt } : {}),
     ...(s.route ? { route: s.route } : {}),
   }
@@ -552,7 +555,7 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
     },
   )
 
-  const statusField = z.enum(SENTINEL_STATUSES as [SentinelStatus, ...SentinelStatus[]])
+  const statusField = z.enum(SENTINEL_STATUSES as [SentinelViewStatus, ...SentinelViewStatus[]])
   server.tool(
     "sentinel_list",
     "List the sentinels this daemon tracks, newest first, with status, match clauses, target and event " +
@@ -569,7 +572,7 @@ export function registerSentinelTools(server: McpServer, opts: RegisterSentinelT
     },
     async (input: {
       sessionId?: string
-      status?: SentinelStatus | SentinelStatus[]
+      status?: SentinelViewStatus | SentinelViewStatus[]
       subject?: string
       includeEnded?: boolean
       limit?: number

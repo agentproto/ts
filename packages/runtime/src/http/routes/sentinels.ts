@@ -9,7 +9,7 @@ import { autoSelectProviderSlug } from "@agentproto/sentinel"
 import { explainSentinelRoute, listSentinelRoutes, SENTINEL_ROUTE_SITES, shadowSentinelRoute, type SentinelRouteSite } from "@agentproto/sentinel"
 import { parsePrUrl } from "../../review/pr.js"
 import { decodeWhsecSecret, encodeWhsecSecret } from "../../webhook-egress/signing.js"
-import { cleanTypes, checkWatchTypes, parseListQuery, sentinelListBody, verdictFields, createSentinelWatch, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
+import { cleanTypes, checkWatchTypes, parseListQuery, sentinelListBody, verdictFields, createSentinelWatch, providerRefusal, cancelSentinelWatch, sentinelView, sentinelViewWithDelivery, type SentinelWatchInput } from "@agentproto/sentinel"
 import { readJsonBody } from "../http-request-body.js"
 import type { SentinelHttpDeps } from "./shared.js"
 
@@ -255,6 +255,12 @@ async function handleWebhookTargetSentinel(
   const verdict = await checkWatchTypes(deps.resolveProvider, provider, providerSlug, subject, explicitTypes, types)
   if (verdict.refusal) {
     json(400, { error: verdict.refusal.error, message: verdict.refusal.message })
+    return
+  }
+
+  const notReady = await providerRefusal(provider, providerSlug)
+  if (notReady) {
+    json(400, notReady)
     return
   }
 
