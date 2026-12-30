@@ -203,6 +203,13 @@ export function markOwnMount(config: McpConnectionConfig): void {
   ownMounts.add(config)
 }
 
+/** Configs whose server receives a call's headers (`callTool`'s `headers`). */
+const headerMounts = new WeakSet<McpConnectionConfig>()
+
+export function markForwardsCallHeaders(config: McpConnectionConfig): void {
+  headerMounts.add(config)
+}
+
 export async function openMcpClient(
   config: McpConnectionConfig,
   opts: OpenMcpClientOptions
@@ -265,7 +272,7 @@ export async function openMcpClient(
   const headers = opts.expandHeaders
     ? expandEnvPlaceholders(config.headers ?? {})
     : (config.headers ?? {})
-  const forward = opts.forwardCallHeaders ? callerForwardingFetch() : undefined
+  const forward = opts.forwardCallHeaders || headerMounts.has(config) ? callerForwardingFetch() : undefined
   const guarded = ownMounts.has(config) ? undefined : installedLaunchGuard()?.guardFetch(forward ?? fetch)
   const ownFetch = guarded ?? forward
   if (config.type === "http") {
@@ -595,7 +602,8 @@ export class PooledMcpClient {
 
   async callTool(
     name: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    headers?: Record<string, string>
   ): Promise<CallToolResult> {
     const client = await this.connected()
     // A name the cache does not know is exactly the case a restarted server
@@ -605,7 +613,7 @@ export class PooledMcpClient {
       await this.refreshTools()
     }
     try {
-      const result = await client.callTool({ name, arguments: args })
+      const result = await withCallHeaders(headers, () => client.callTool({ name, arguments: args }))
       // The SDK's return type also admits the legacy `{ toolResult }`
       // shape (protocol 2024-10-07); normalise it into content.
       const normalised: CallToolResult =
@@ -670,7 +678,7 @@ export class McpClientPool {
    *  names the server in config errors. */
   get(config: McpConnectionConfig, label: string): PooledMcpClient {
     // A connection opened for a session's own mount is never shared with another server of the same shape.
-    const key = `${mcpConfigKey(config)}${ownMounts.has(config) ? ":own" : ""}`
+    const key = `${mcpConfigKey(config)}${ownMounts.has(config) ? ":own" : ""}${headerMounts.has(config) ? ":headers" : ""}`
     let pooled = this.clients.get(key)
     if (!pooled) {
       pooled = new PooledMcpClient(key, config, label, this.opener, this.options)

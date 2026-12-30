@@ -43,7 +43,7 @@ export const mcpAppsToolDoc = defineToolFamilyDoc({
       pitfalls: [
         "It is for calls made by the UI, not by the model. Not available to a session of an app.",
         "`tool` must be visible to apps (`_meta.ui.visibility` does not exclude `app`; the default is model and app) or be the tool whose card hosts the iframe; `tool` is the server's own name, not namespaced.",
-        "Like `mcp_imported_call`, it has no per-call permission check beyond that visibility rule.",
+        "When the server is an import, the call is also decided like a `mcp_imported_call`: the import's `allowTools`, then the call guard (approvals), for the session that makes the call.",
       ],
     },
   },
