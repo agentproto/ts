@@ -74,7 +74,7 @@ export function serveLoopbackHttp(
   const allow = opts.allowPaths
 
   return sink => {
-    const guarded = allow ? guardSink(sink, allow) : sink
+    const guarded = guardSink(sink, allow)
     const server = createTunnelServer({
       sink: guarded,
       label: opts.label ?? "loopback-http",
@@ -93,7 +93,7 @@ export function serveLoopbackHttp(
 
 /** A view of `sink` whose inbound `http_request` frames outside `allow` are
  *  answered 403 here instead of being delivered to the tunnel server. */
-function guardSink(sink: E2eFrameSink, allow: readonly (string | RegExp)[]): E2eFrameSink {
+function guardSink(sink: E2eFrameSink, allow?: readonly (string | RegExp)[]): E2eFrameSink {
   const denied = new Set<string>()
   const deny = (reqId: string, path: string): void => {
     denied.add(reqId)
@@ -119,15 +119,26 @@ function guardSink(sink: E2eFrameSink, allow: readonly (string | RegExp)[]): E2e
     },
     onFrame: handler =>
       sink.onFrame((frame: TunnelFrame) => {
+        if (!frame || typeof frame !== "object" || typeof frame.t !== "string") return
         if (frame.t === "http_request") {
-          const pathname = safePathname(frame.path)
-          if (pathname === null || !pathAllowed(pathname, allow)) {
-            deny(frame.reqId, pathname ?? "(invalid)")
+          if (typeof frame.reqId !== "string") return
+          if (typeof frame.path !== "string") {
+            deny(frame.reqId, "(invalid)")
             return
           }
-        } else if (frame.t === "http_request_chunk" && denied.has(frame.reqId)) {
-          if (frame.end) denied.delete(frame.reqId)
-          return
+          if (allow !== undefined) {
+            const pathname = safePathname(frame.path)
+            if (pathname === null || !pathAllowed(pathname, allow)) {
+              deny(frame.reqId, pathname ?? "(invalid)")
+              return
+            }
+          }
+        } else if (frame.t === "http_request_chunk") {
+          if (typeof frame.reqId !== "string") return
+          if (denied.has(frame.reqId)) {
+            if (frame.end === true) denied.delete(frame.reqId)
+            return
+          }
         }
         handler(frame)
       }),
