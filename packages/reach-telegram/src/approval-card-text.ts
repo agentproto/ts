@@ -96,7 +96,7 @@ function inlineHtml(line: string, heading = false): string {
 export function textToHtml(text: string): string {
   const out: string[] = []
   let fence: { width: number; lines: string[] } | undefined
-  for (const line of visiblePreviewText(text.replace(/\r\n?/g, "\n"), false, true).split("\n")) {
+  for (const line of visiblePreviewText(text, false, true).split("\n")) {
     const marker = /^\s*(`{3,})/.exec(line)
     if (marker && (!fence || marker[1]!.length >= fence.width)) {
       if (fence) {
@@ -287,8 +287,7 @@ function readConvention(preview: Record<string, unknown>, full = false, onLoss: 
     if (bodyKey) {
       const body = item[bodyKey] as string
       fields.add(bodyKey)
-      if (bodyKey === "body" && item.text === body) fields.add("text")
-      parts.push({ text: visiblePreviewText(body.replace(/\r\n?/g, "\n"), false, true) })
+      parts.push({ text: visiblePreviewText(body, false, true) })
     }
     const rest = remainingFields(item, fields, onLoss)
     if (rest.length || (parts.length === 0 && fields.size === 0)) {
@@ -376,21 +375,25 @@ function cardAttachments(
 ): { block?: string; shownNames: readonly string[]; lost: boolean } {
   const mail = isMailPreview(preview)
   let names = files
+  const unnamed: string[] = []
   if (mail && isRecord(preview) && Array.isArray(preview.attachments)) {
     const sent = new Set(attachments.filter(a => a.sent).map(a => a.name))
     const unsent = new Set<string>()
-    for (const item of preview.attachments) {
+    for (const [index, item] of preview.attachments.entries()) {
       const name = attachmentNameOf(item) ?? (isRecord(item)
         ? [item.name, item.filename, item.fileName].find(value => typeof value === "string" && value.trim() !== "")
         : undefined)
-      if (typeof name === "string" && name.trim() !== "" && !sent.has(name)) unsent.add(name)
+      if (typeof name !== "string" || name.trim() === "") {
+        unnamed.push(`Attachment ${index + 1} (unnamed): not sent here`)
+      } else if (!sent.has(name)) unsent.add(name)
     }
     names = { names: [...unsent].slice(0, MAX_ATTACHMENTS), more: Math.max(0, unsent.size - MAX_ATTACHMENTS) }
   }
   const transfers = attachmentsBlock(mail ? attachments.filter(a => a.sent) : attachments)
   const listed = names ? filesBlock(names, mail ? "chat" : pointer) : undefined
+  const unnamedBlock = unnamed.length > 0 ? quoteHtml(unnamed.join("\n")) : undefined
   return {
-    block: mail ? [transfers, listed].filter(Boolean).join("\n\n") || undefined : transfers ?? listed,
+    block: mail ? [transfers, listed, unnamedBlock].filter(Boolean).join("\n\n") || undefined : transfers ?? listed,
     shownNames: [...attachments.map(a => a.name), ...(names?.names ?? [])],
     lost: (!mail && attachments.some(a => !a.sent)) || (names?.more ?? 0) > 0 ||
       names?.names.some(name => labelText(name).length > MAX_LABEL_CHARS) === true,

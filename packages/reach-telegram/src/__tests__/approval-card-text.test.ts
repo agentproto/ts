@@ -321,6 +321,35 @@ describe("every field of the preview", () => {
     expect(plain(render(record(null)))).toContain("null")
   })
 
+  it("shows carriage returns in section bodies and other values", () => {
+    const input = record({ sections: [{ title: "Order", body: "First\rSecond" }], note: "A\rB" })
+    for (const render of Object.values(renders)) {
+      const text = plain(render(input))
+      expect(text).toContain("First\\u000dSecond")
+      expect(text).toContain("note: A\\u000dB")
+    }
+    expect(textToHtml("First\rSecond")).toBe("First\\u000dSecond")
+    expect(textToHtml("First\r\nSecond\r\r\nThird")).toBe("First\nSecond\\u000d\nThird")
+  })
+
+  it("shows the text field when it matches the section body", () => {
+    const input = record({ sections: [{ title: "Order", body: "Ready", text: "Ready" }] })
+    for (const render of Object.values(renders)) {
+      expect(plain(render(input))).toContain("Ready\ntext: Ready")
+    }
+  })
+
+  it("shows the transfer status of each unnamed mail attachment", () => {
+    const input = record({ kind: "mail", attachments: [{ pages: 2 }, { pages: 3 }] })
+    for (const render of Object.values(renders)) {
+      const text = plain(render(input))
+      expect(text).toContain("Attachment 1 (unnamed): not sent here")
+      expect(text).toContain("Attachment 2 (unnamed): not sent here")
+      expect(text).toContain("pages: 2")
+      expect(text).toContain("pages: 3")
+    }
+  })
+
   it("keeps a long token and escaped characters in fallback messages", () => {
     const token = "<field>&".repeat(900)
     const preview = { links: [{ label: "Long link", url: `https://example.test/${token}` }] }

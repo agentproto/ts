@@ -165,9 +165,11 @@ export function visiblePreviewText(text: string, singleLine = false, complete = 
   const controls = complete
     ? /(\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*|[#*0-9]\uFE0F\u20E3)|[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/gu
     : /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/gu
-  return text.replace(controls, (char, emoji) => {
+  return text.replace(controls, (char, emoji, offset: number) => {
     if (complete && (typeof emoji === "string" || char === "\t")) return char
     if (char === "\n" && !singleLine) return char
+    // A CRLF pair is one line break; a lone carriage return stays visible.
+    if (complete && !singleLine && char === "\r" && text[offset + 1] === "\n") return ""
     const hex = char.codePointAt(0)!.toString(16)
     return char.length === 1 ? `\\u${hex.padStart(4, "0")}` : `\\u{${hex}}`
   })
@@ -177,7 +179,7 @@ export function visiblePreviewText(text: string, singleLine = false, complete = 
  * format and bounds recursion for previews supplied directly by a caller. */
 function completeValue(value: unknown, onLoss: () => void, depth = 0): string {
   if (typeof value === "string") {
-    const text = visiblePreviewText(value.replace(/\r\n?/g, "\n"), false, true)
+    const text = visiblePreviewText(value, false, true)
     return text.trim() === "" && !text.includes("\t") ? JSON.stringify(value) : text
   }
   if (value === null || value === undefined || isScalar(value)) return String(value)
@@ -216,7 +218,7 @@ function itemBlock(record: Record<string, unknown>, onLoss?: () => void): Readab
   for (let i = 0; i < (onLoss ? 1 : entries.length); i++) {
     const value = entries[i]![1]
     if (typeof value !== "string") continue
-    const text = (onLoss ? visiblePreviewText(value.replace(/\r\n?/g, "\n"), false, true) : decodeEscapedBreaks(value)).trim()
+    const text = (onLoss ? visiblePreviewText(value, false, true) : decodeEscapedBreaks(value)).trim()
     if (text !== "" && text.length <= MAX_ITEM_TITLE_CHARS && !text.includes("\n")) {
       titleIndex = i
       break
