@@ -55,7 +55,7 @@ export function runWithLinkSender<T>(
   run: () => Promise<T>,
   opts?: { owner?: boolean },
 ): Promise<T> {
-  if ((claims?.ownerKeyBound !== "1" && opts?.owner !== true) || claims.telegramUserId === undefined) return run()
+  if ((claims?.ownerKeyBound !== "1" && opts?.owner !== true) || claims?.telegramUserId === undefined) return run()
   const mark = { proof: currentProofHandle(), live: true }
   return ownerLink.run(mark, async () => {
     try {
