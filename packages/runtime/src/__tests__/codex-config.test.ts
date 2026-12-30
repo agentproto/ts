@@ -3,8 +3,8 @@
  * a discovery source (mcp-discovery.ts `scanCodex`).
  */
 import { describe, expect, it } from "vitest"
-import { mkdir, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseCodexMcpServers, parseToml } from "../config/codex-config.js"
 import { discoverMcps } from "../mcp/discovery.js"
@@ -104,14 +104,22 @@ describe("parseCodexMcpServers", () => {
 
 describe("discoverMcps — codex source", () => {
   it("lists ~/.codex/config.toml servers as source codex, scope global", async () => {
-    // vitest.setup.ts points $HOME at a fresh tmpdir per test.
-    await mkdir(join(homedir(), ".codex"), { recursive: true })
-    await writeFile(join(homedir(), ".codex", "config.toml"), CODEX_TOML)
-    const found = (await discoverMcps()).filter(m => m.source === "codex")
-    expect(found.map(m => [m.name, m.type, m.scope])).toEqual([
-      ["acme-prod", "http", "global"],
-      ["agentproto", "stdio", "global"],
-      ["multi", "stdio", "global"],
-    ])
+    const home = await mkdtemp(join(await realpath(tmpdir()), "codex-discovery-test-"))
+    try {
+      const configDir = join(home, ".codex")
+      await mkdir(configDir)
+      if ((await realpath(configDir)) !== configDir) {
+        throw new Error("Refusing to write the Codex fixture outside its temporary home")
+      }
+      await writeFile(join(configDir, "config.toml"), CODEX_TOML, { flag: "wx" })
+      const found = (await discoverMcps({ home })).filter(m => m.source === "codex")
+      expect(found.map(m => [m.name, m.type, m.scope])).toEqual([
+        ["acme-prod", "http", "global"],
+        ["agentproto", "stdio", "global"],
+        ["multi", "stdio", "global"],
+      ])
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
   })
 })
