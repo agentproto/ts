@@ -13,7 +13,6 @@ import { createInterface } from "node:readline/promises"
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { isApprovalWebhookAddress } from "@agentproto/runtime"
 import { agentprotoHome } from "@agentproto/runtime/agentproto-home"
 import { loadConfig } from "@agentproto/runtime/config"
 
@@ -43,8 +42,6 @@ export interface Entry {
   mode?: string
   enabled?: boolean
   ownerProof?: boolean
-  pendingWebhookSecret?: string
-  approvalWebhook?: string
 }
 
 export interface SecureWebhookDeps {
@@ -127,6 +124,11 @@ const host = (url: string): string | undefined => {
   try { return new URL(url).host } catch { return undefined }
 }
 
+/** This daemon's: https, and exactly one of its public addresses followed by the entry's path, with no query. */
+function isOurs(url: string, slug: string, publicUrls: readonly string[]): boolean {
+  return url.startsWith("https://") && publicUrls.some(base => url === `${base.replace(/\/+$/, "")}/inbound/${slug}`)
+}
+
 export async function runApprovalsSecureWebhook(args: readonly string[], over: Partial<SecureWebhookDeps> = {}): Promise<number> {
   const deps = { ...realDeps(), ...over }
   const fail = (msg: string): number => {
@@ -143,7 +145,7 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
   if (!deps.interactive()) return fail("this command needs a real terminal: it asks you at the keyboard.")
 
   const { bots, publicUrls } = await deps.settings()
-  const waiting = (await deps.entries()).filter(e => e.provider === "telegram" && bots.includes(e.alias) && (args[0] === undefined ? !e.ownerProof && e.approvalWebhook !== "renewed-v1" : e.slug === args[0]))
+  const waiting = (await deps.entries()).filter(e => e.provider === "telegram" && bots.includes(e.alias) && (args[0] === undefined ? !e.ownerProof : e.slug === args[0]))
   const [entry, ...more] = waiting
   if (!entry) {
     deps.out(`Nothing to do: no ${args[0] === undefined ? "" : "such "}Telegram entry of an approval bot is waiting for the owner's proof.${args[0] === undefined ? " To renew one that has it, give its slug." : ""}\n`)
@@ -171,7 +173,7 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
   if (!info) return fail("Telegram did not give the webhook's address. Nothing was changed.")
   const url = info.url ?? ""
   if (url === "") return fail(`bot "${entry.alias}" has no webhook set at Telegram. Nothing was changed.`)
-  if (!isApprovalWebhookAddress(url, entry.slug, publicUrls)) {
+  if (!isOurs(url, entry.slug, publicUrls)) {
     return fail(`the webhook of bot "${entry.alias}" points to ${host(url) ?? "an unreadable address"}, which is not this daemon's public address for "${entry.slug}". Nothing was changed.`)
   }
   if (info.has_custom_certificate) return fail("the webhook uses its own certificate, which this command cannot set again. Nothing was changed.")
@@ -183,31 +185,6 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
     return 0
   }
 
-  // The daemon may have started renewal while the operator was confirming the address.
-  const current = (await deps.entries()).find(candidate => candidate.slug === entry.slug)
-  if (!current || current.secret !== oldSecret || current.alias !== entry.alias ||
-      current.provider !== entry.provider || current.approvalWebhook !== entry.approvalWebhook) {
-    return fail("the entry changed during confirmation. Run the command again.")
-  }
-  const managed = current.approvalWebhook === "carried-over-v1"
-  let pending = managed ? current.pendingWebhookSecret : undefined
-  const stage = (secret: string) => deps.writeEntry(base.origin, endpoint.token, {
-    slug: entry.slug, provider: entry.provider, alias: entry.alias,
-    secret, stage_approval_webhook_secret: true,
-  })
-  if (managed && !pending) {
-    await stage(randomBytes(32).toString("hex"))
-    // Another renewal can win staging. Both paths always reuse the saved secret.
-    const staged = (await deps.entries()).find(candidate => candidate.slug === entry.slug)
-    if (staged?.approvalWebhook !== "carried-over-v1" || staged.secret !== oldSecret || !staged.pendingWebhookSecret) {
-      return fail("the pending secret could not be saved. Run the command again.")
-    }
-    pending = staged.pendingWebhookSecret
-  }
-  if (managed && (!pending || !/^[a-f0-9]{64}$/.test(pending) || !(await stage(pending)).ok)) {
-    return fail("the daemon could not confirm the pending renewal. Run the command again.")
-  }
-
   // No `drop_pending_updates`: what Telegram holds, or gets refused during the swap, is delivered again.
   const set = (secret: string) =>
     deps.telegram(botToken, "setWebhook", {
@@ -217,7 +194,6 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
       ...(info.allowed_updates ? { allowed_updates: info.allowed_updates } : {}),
     })
   const putBack = async (why: string): Promise<number> => {
-    if (managed || pending) return fail(`${why} Automatic renewal will retry. Run the command again to retry manually.`)
     const restored = (await set(oldSecret)).ok
     return fail(
       restored
@@ -226,9 +202,9 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
     )
   }
 
-  const secret = pending ?? randomBytes(32).toString("hex")
+  const secret = randomBytes(32).toString("hex")
   const applied = await set(secret)
-  if (!applied.ok) return putBack("Telegram did not take the new secret.")
+  if (!applied.ok) return putBack(`Telegram did not take the new secret (${applied.description ?? "no reason given"}).`)
   if ((await webhook())?.url !== url) return putBack("The webhook's address could not be checked afterwards.")
   const definition = {
     slug: entry.slug,
@@ -245,18 +221,15 @@ export async function runApprovalsSecureWebhook(args: readonly string[], over: P
     const again = await deps.writeEntry(base.origin, endpoint.token, definition)
     if (again.ok) written = again
   }
-  if (!written.ok && managed) {
-    const renewed = (await deps.entries()).find(candidate => candidate.slug === entry.slug)
-    if (renewed?.approvalWebhook === "renewed-v1" && renewed.secret === secret) written = { ok: true }
-  }
-  if (!written.ok && written.refused) return putBack("The daemon did not rewrite the entry.")
+  const reason = (written.message ?? "no reason given").split(secret).join("<secret>")
+  if (!written.ok && written.refused) return putBack(`The daemon did not rewrite the entry (${reason}).`)
   // Unknown: putting the old secret back could cut Telegram off from an entry already rewritten.
   if (!written.ok) {
     return fail(
-      `The daemon did not answer: the entry may or may not have been rewritten. Telegram keeps the new secret and holds what it cannot deliver. ` +
+      `The daemon did not answer (${reason}): the entry may or may not have been rewritten. Telegram keeps the new secret and holds what it cannot deliver. ` +
         `Run \`agentproto approvals secure-webhook ${entry.slug}\` again.`,
     )
   }
-  deps.out(`Done: "${plain(entry.slug)}" now answers with the renewed secret.\n`)
+  deps.out(`Done: "${plain(entry.slug)}" now answers with a secret set with your proof.\n`)
   return 0
 }

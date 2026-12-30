@@ -4,8 +4,8 @@
  * The approval bridge takes a button press from a `telegram` entry of the
  * approval bot, signed with the entry's secret. So creating or changing such an
  * entry, or pointing that bot's webhook somewhere, takes the owner's proof (the
- * operator or a paired device). Pre-upgrade approval entries can keep answering
- * during their managed secret renewal.
+ * operator or a paired device), and the bridge only reads an entry marked as
+ * set with it or carried over during the one-time upgrade.
  */
 
 import { currentCallerProof } from "./context.js"

@@ -19,7 +19,6 @@
  * signature.
  */
 
-import type { IncomingMessage, ServerResponse } from "node:http"
 import { agentprotoHome } from "./agentproto-home.js"
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -98,22 +97,8 @@ export const DEFAULT_PROBE_LIMITS: ProbeLimits = { perClientPerMinute: 20, globa
 
 const NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/
 
-export const WEBHOOK_PROCESS_CHALLENGE_HEADER = "x-agentproto-webhook-process-challenge"
-
 export interface ProbeResponder {
   handle(client: string, nonce: string | null): ProbeResponse
-  confirmProcess(url: string, request?: typeof fetch): Promise<boolean>
-  acceptProcessChallenge(nonce: string): void
-}
-
-/** Handle only the reserved process-challenge header, before any webhook processing. */
-export function handleWebhookProcessChallenge(req: IncomingMessage, res: ServerResponse, probe?: ProbeResponder): boolean {
-  const challenge = req.headers[WEBHOOK_PROCESS_CHALLENGE_HEADER]
-  if (challenge === undefined) return false
-  if (typeof challenge === "string") probe?.acceptProcessChallenge(challenge)
-  res.writeHead(404, { "cache-control": "no-store" })
-  res.end()
-  return true
 }
 
 export function createProbeResponder(opts: { identity: IngressIdentity; limits?: ProbeLimits; now?: () => number }): ProbeResponder {
@@ -123,26 +108,7 @@ export function createProbeResponder(opts: { identity: IngressIdentity; limits?:
   let global: number[] = []
   const WINDOW = 60_000
 
-  const pending = new Map<string, boolean>()
   return {
-    async confirmProcess(url, request = fetch) {
-      const nonce = `webhook-${randomBytes(32).toString("hex")}`
-      pending.set(nonce, false)
-      try {
-        await request(url, {
-          method: "POST", headers: { [WEBHOOK_PROCESS_CHALLENGE_HEADER]: nonce },
-          redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10_000),
-        })
-        return pending.get(nonce) === true
-      } catch {
-        return false
-      } finally {
-        pending.delete(nonce)
-      }
-    },
-    acceptProcessChallenge(nonce) {
-      if (pending.get(nonce) === false) pending.set(nonce, true)
-    },
     handle(client, nonce) {
       const t = now()
       global = global.filter(x => t - x < WINDOW)

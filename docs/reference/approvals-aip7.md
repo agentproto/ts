@@ -746,11 +746,10 @@ current responder is announced (`approval:responder`).
   one stored earlier stays in place.
 - **The entry and the webhook of those bots.** Creating or changing their `telegram` inbound entry, and
   `telegram_bot_set_webhook` for them, take the operator proof or a paired device, and so does deleting the
-  entry. Setting `ingress.publicUrl` takes the operator proof. Existing signed approval
-  webhooks keep accepting callbacks during the upgrade. The daemon renews their
-  secrets in the background after confirming that the public webhook address
-  reaches this instance. Queued updates are preserved. The operator can also
-  renew an entry with `agentproto approvals secure-webhook`. A webhook set before a bot is
+  entry. `ingress.publicUrl`, the address the takeover command accepts, takes the operator proof. The approval bridge takes a
+  button press from an entry set with it or carried over during the upgrade. You can optionally secure a carried-over entry with
+  `agentproto approvals secure-webhook` on the daemon's machine: it sets a new secret at Telegram and on the
+  entry, keeps waiting messages, and puts the old state back if a step fails. A webhook set before a bot is
   named stays where it points: set it again with your proof.
 
 ## Rules at the call sites (`approvals.rules`)

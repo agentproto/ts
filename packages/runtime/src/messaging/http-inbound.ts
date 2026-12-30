@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { handleSentinelInbound } from "@agentproto/sentinel"
 import type { InboundMessage, InboundRouteMode } from "./inbound-router.js"
 import { normalizeInbound, verifyInboundSignature } from "./inbound-adapters.js"
-import type { InboundEndpointStore } from "./inbound-endpoints.js"
+import type { InboundEndpoint, InboundEndpointStore } from "./inbound-endpoints.js"
 import { deliveryIdFromHeaders, originForStatus, type InboundJournal } from "./inbound-journal.js"
 import { readJsonBody, readRawBody } from "../http/http-request-body.js"
 import type { RuntimeHttpServerOptions } from "../http/http-server-options.js"
@@ -202,15 +202,16 @@ function inboundRequestHeaders(req: IncomingMessage): Record<string, string | st
 }
 
 const carriedOverWarnings = new WeakMap<InboundEndpointStore, number>()
-function markedForAnswers(store: InboundEndpointStore, endpoint: { slug: string; ownerProof?: true; approvalWebhook?: string }, update: unknown): boolean {
-  if (endpoint.ownerProof === true || endpoint.approvalWebhook === "renewed-v1") return true
-  const carried = endpoint.approvalWebhook === "carried-over-v1"
+
+function markedForAnswers(store: InboundEndpointStore, endpoint: InboundEndpoint, update: unknown): boolean {
+  if (endpoint.ownerProof === true) return true
+  const carried = endpoint.carriedOverApproval === true
   if (typeof update === "object" && update !== null && "callback_query" in update) {
     if (!carried) {
-      console.warn(`[inbound-endpoints] a button press on "${endpoint.slug}" was refused because the entry lacks approval webhook authorization. ${HOW_TO_SET_ENTRY}`)
+      console.warn(`[inbound-endpoints] a button press on "${endpoint.slug}" was refused because the entry lacks the owner's proof. ${HOW_TO_SET_ENTRY}`)
     } else if (Date.now() >= (carriedOverWarnings.get(store) ?? 0)) {
       carriedOverWarnings.set(store, Date.now() + 15 * 60_000)
-      console.warn("[inbound-endpoints] accepting approval callbacks from a carried-over Telegram webhook while renewal is pending")
+      console.warn("[inbound-endpoints] accepting callbacks from an existing approval webhook. To secure it, run agentproto approvals secure-webhook.")
     }
   }
   return carried
@@ -269,17 +270,13 @@ export async function handleProviderInbound(
   const rawBody = rawResult.raw
 
   if (endpoint.secret) {
-    const verify = (secret: string) => verifyInboundSignature(endpoint.provider, {
+    const verified = verifyInboundSignature(endpoint.provider, {
       rawBody,
       headers: inboundRequestHeaders(req),
-      secret,
+      secret: endpoint.secret,
       nowMs: Date.now(),
     })
-    const verified = verify(endpoint.secret)
-    const pending = endpoint.provider === "telegram" && endpoint.approvalWebhook === "carried-over-v1" &&
-      typeof endpoint.pendingWebhookSecret === "string" && /^[a-f0-9]{64}$/.test(endpoint.pendingWebhookSecret)
-      ? verify(endpoint.pendingWebhookSecret).ok : false
-    if (!verified.ok && !pending) {
+    if (!verified.ok) {
       res.writeHead(401, { "content-type": "application/json" })
       res.end(JSON.stringify({ error: "bad_signature", reason: verified.reason }))
       return

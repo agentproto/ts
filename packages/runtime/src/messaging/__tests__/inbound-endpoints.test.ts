@@ -2,7 +2,10 @@
  * Unit tests for InboundEndpointStore.
  */
 
-import { describe, expect, it, vi } from "vitest"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, expect, it } from "vitest"
 import { isUnsignedLegacyEndpoint } from "../inbound-endpoints.js"
 import { createInboundEndpointStore } from "../inbound-endpoints.js"
 
@@ -81,21 +84,16 @@ describe("InboundEndpointStore", () => {
     expect(store.remove("x")).toBe(false)
   })
 
-  it("persists to disk when persist is true", async () => {
-    const writeFile = vi.fn().mockResolvedValue(undefined)
-    const store = createInboundEndpointStore({
-      persist: true,
-      filePath: "/tmp/inbound-endpoints-unit-test.json",
-      nowMs: () => 1,
-      debounceMs: 0,
-    })
-    // Replace the underlying fs writer without touching internals.
-    store.upsert({
-      insecure: true, slug: "a", provider: "generic", alias: "a", mode: "spawn" })
-    // Wait for debounce + promise tick.
-    await new Promise(r => setTimeout(r, 20))
-    // The debounced writer may fire; we just assert the store state.
-    expect(store.get("a")?.slug).toBe("a")
+  it("persists to disk when persist is true", () => {
+    const directory = mkdtempSync(join(tmpdir(), "inbound-endpoints-"))
+    try {
+      const filePath = join(directory, "entries.json")
+      const store = createInboundEndpointStore({ filePath })
+      store.upsert({ insecure: true, slug: "a", provider: "generic", alias: "a", mode: "spawn" })
+      expect(createInboundEndpointStore({ filePath }).get("a")?.slug).toBe("a")
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   it("refuses to create a signed-dialect endpoint without a secret or insecure", () => {

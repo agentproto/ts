@@ -249,8 +249,7 @@ import { hasNativeConversation } from "./lifecycle/resume-strategies.js"
 import { cloudMetaOf } from "@agentproto/cloud-agent"
 import { createTransmitterBindingStore } from "./messaging/transmitter-bindings.js"
 import { createInboundEndpointStore, isUnsignedLegacyEndpoint } from "./messaging/inbound-endpoints.js"
-import { approvalWebhookWarnings, startApprovalWebhookRenewal } from "./messaging/approval-webhook-renewal.js"
-export { isApprovalWebhookAddress } from "./messaging/approval-webhook-renewal.js"
+import { approvalWebhookWarnings } from "./messaging/approval-webhook-compat.js"
 import { createInboundJournal } from "./messaging/inbound-journal.js"
 import { routeInboundMessage } from "./messaging/inbound-router.js"
 import { createSentinelStore } from "@agentproto/sentinel"
@@ -4404,8 +4403,17 @@ export async function createGateway(
   // path knob) — writes only happen on an explicit bind, which no
   // test exercises incidentally the way session spawns do.
   const transmitterBindings = createTransmitterBindingStore()
-  // Keep the gateway's persistence switch so test instances leave the real file alone.
-  const inboundEndpointStore = createInboundEndpointStore({ persist })
+  // Keyed off the SAME `persist` switch every sibling store uses (see its
+  // definition above) -- an endpoint registered via inbound_endpoint_create
+  // must survive a daemon restart in production, or every provider webhook
+  // already pointed at it starts receiving 404s.
+  // Hardcoding persist:true here (an earlier version of this fix) ignored
+  // opts.persist entirely -- a test gateway created with `persist: false`
+  // would still flushSync on stop() and overwrite the developer's real
+  // ~/.agentproto/inbound-endpoints.json with an empty store.
+  const inboundEndpointStore = createInboundEndpointStore({
+    persist,
+  })
   // Signature is mandatory for signed dialects: endpoints created before that
   // rule (no secret, no explicit `insecure`) stay off the public entry until a
   // secret is set. List them once at boot.
@@ -6365,13 +6373,6 @@ export async function createGateway(
     }, intervalMs)
     idleReapTimer.unref?.()
   }
-  const stopApprovalWebhookRenewal = ingressProbe ? startApprovalWebhookRenewal({
-    store: inboundEndpointStore,
-    publicUrls: () => [publicUrlResolver()?.url, process.env.AGENTPROTO_PUBLIC_HTTP_ORIGIN]
-      .filter((url): url is string => typeof url === "string"),
-    confirmProcess: url => ingressProbe.confirmProcess(url),
-    readToken: async alias => (await telegramBotCreds.read(alias))?.token,
-  }) : undefined
   // Automatic periodic `sandbox gc` (no-lost-work plan, item (c)): the CLI
   // command stays operator-driven, but a box whose origin session DIED
   // (error/killed/exited) bills/idles on the provider until someone runs
@@ -6841,7 +6842,6 @@ export async function createGateway(
       // down — same ordering reason as inboundWatcher above (delivery reads
       // `sessions`).
       sentinelRuntime.stop(); prEndGc.stop()
-      stopApprovalWebhookRenewal?.()
       ingressGuard?.stop()
       clearSentinelUrlSources()
       deliverySupervision.stop()

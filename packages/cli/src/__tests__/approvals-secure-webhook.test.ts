@@ -86,23 +86,6 @@ describe("approvals secure-webhook", () => {
     everyMessageArrived(w)
   })
 
-  it("uses the daemon's pending secret if automatic renewal stages it first", async () => {
-    const w = world()
-    const automatic = "a".repeat(64)
-    const write = w.deps.writeEntry!
-    w.entry.approvalWebhook = "carried-over-v1"
-    w.deps.writeEntry = async (base, token, args) => {
-      if (args.stage_approval_webhook_secret === true) {
-        w.entry.pendingWebhookSecret = automatic
-        return { ok: args.secret === automatic, refused: args.secret !== automatic }
-      }
-      return write(base, token, args)
-    }
-    expect(await runApprovalsSecureWebhook([], w.deps)).toBe(0)
-    expect(w.calls.find(call => call.method === "setWebhook")?.body?.secret_token).toBe(automatic)
-    expect(w.entry.secret).toBe(automatic)
-  })
-
   it.each(["set", "check", "write"] as const)("puts the old state back when the %s step fails", async failing => {
     const w = world({ failing })
     expect(await runApprovalsSecureWebhook([], w.deps)).toBe(2)
