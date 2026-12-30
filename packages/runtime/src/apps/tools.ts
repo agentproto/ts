@@ -62,7 +62,7 @@ import type { ToolHandle } from "@agentproto/tool"
 import { normalizeToolId, runTool } from "@agentproto/driver"
 import { authorizeAppTool, type AppToolApprovals, type ToolApprovalPolicy } from "./tool-approval.js"
 import { appToolCallRefusal } from "./tool-call-refusal.js"
-import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
+import { importedLinkGate, LINK_REFUSED_HOST_TOOLS } from "./imported-link-gate.js"; import { AccessWithdrawnError, recheckBeforeRunning, type AppCallSeams } from "./call-seams.js"; import { createDaemonToolRegistry, type AppToolRegistry } from "../tools/workflow-tool-registry.js"; import { missingWorkflowTools } from "./install/workflow-tool-need.js"; import { importedToolLookup, installUiToolWarnings, type ImportedToolLookup } from "./install/ui-tool-check.js"; import { appCallVia } from "./app-call-caller.js"; import { registerModuleTools } from "./modules/register.js"; import { runProviderWorkflow, DEFAULT_APP_CALL_TIMEOUT_MS, MAX_APP_CALL_TIMEOUT_MS, type RunCallResult } from "./app-call/run.js"; import { declaredWorkflowDigests } from "./install/workflow-digest.js"; import { assertHostRecentEnough, minimumReleaseProblem, earlyMinimumReleaseProblem, hostProblemOf } from "./install/minimum-release.js"
 import { spawnAgentSession } from "../spawn/session-spawn.js"
 import {
   killServiceProcess, startAppServiceProcess, stopAppServiceSupervisor, cleanupLegacyServicePidFile,
@@ -394,7 +394,7 @@ function notEnabled(tool: string): ReturnType<typeof errorResult> {
   )
 }
 
-export interface AppToolCallDeps {
+export interface AppToolCallDeps extends AppCallSeams {
   signal?: AbortSignal
   approvalTimeoutMs?: number
   approvals?: AppToolApprovals
@@ -600,11 +600,11 @@ async function dispatchAllowlistedAppTool(
       const slash = rest.indexOf("/")
       if (slash === -1) return errorResult(`app_tool_call: malformed imported tool id "${input.tool}" — expected "imported:<alias>/<toolName>".`)
       const link = await importedLinkGate(input, deps.unidentifiedCaller, linkScope?.claims) // a link token: the alias is the app's, and the call is judged as a phone call
-      if ("refusal" in link) return errorResult(link.refusal)
+      if ("refusal" in link) return errorResult(link.refusal); const subject = link.subject ?? deps.importedCallSubject // a link's own identity and checks come first
       const result = await deps.callImportedTool(
         rest.slice(0, slash), rest.slice(slash + 1),
         dispatchArgs,
-        deps.caller?.sessionId, ...(link.subject === undefined ? [] : [link.subject] as [string]), // 5th argument only for an owner opening or a link token
+        deps.caller?.sessionId, ...(subject === undefined ? [] : [subject] as [string]), // 5th argument only for an owner opening, a link token or an imported-call subject
       )
       return textResult(result)
     }
@@ -622,20 +622,20 @@ async function dispatchAllowlistedAppTool(
         appDataDir,
         resolvedSecrets,
         deps.caller?.sessionId,
-        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+        { appId: input.appId, hostProblem: deps.hostProblem, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun },
       )
       if (bundled.found) return textResult(bundled.output)
     }
     if (pageOnly || deps.pinnedRunner === "app") return errorResult(`app_tool_call: tool "${input.tool}" is not bundled by app "${input.appId}".`, pageOnly ? undefined : "runner_changed") // `errorCode` runner_changed only when the owner opening pinned the runner: it reads the code, never the text
-    if (!deps.dispatchTool) return notEnabled("app_tool_call")
-    const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs, deps.dispatchToolHint) // judged once, on the payload that runs
+    if (!deps.dispatchTool) return notEnabled("app_tool_call"); if (deps.importedCallSubject !== undefined && deps.unidentifiedCaller === undefined && LINK_REFUSED_HOST_TOOLS.has(input.tool)) return errorResult(`app_tool_call: tool "${input.tool}" calls an import without the caller's identity; refused.`)
+    const result = await dispatchDaemonToolFor(deps.caller, deps.dispatchTool, input.tool, dispatchArgs, deps.dispatchToolHint, { recheck: deps.recheckBeforeRun, signal: deps.signal }) // judged once, on the payload that runs
     // `result` is usually already an MCP envelope, so this wraps it a second
     // time. Installed apps and the builtin panel bridge
     // (packages/apps/src/panel-bridge.ts `_unwrapToolResult`) unwrap
     // recursively and depend on this shape — don't flatten it here.
     return textResult(result)
   } catch (err) {
-    return errorResult((err instanceof Error ? err.message : String(err)).replace(/^(?!app_tool_call:)/, "app_tool_call: "), deps.unidentifiedCaller !== undefined ? (err as { errorCode?: string }).errorCode : undefined) // only the owner opening reads the code; an imported call's error already starts with the verb's name
+    return errorResult((err instanceof Error ? err.message : String(err)).replace(/^(?!app_tool_call:)/, "app_tool_call: "), err instanceof AccessWithdrawnError || deps.unidentifiedCaller !== undefined ? (err as { errorCode?: string }).errorCode : undefined) // only the owner opening and a re-check read the code; an imported call's error already starts with the verb's name
   }
 }
 
@@ -713,9 +713,9 @@ export async function performAppToolCall(
 export async function performExposedToolCall(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller">,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller" | keyof AppCallSeams>, opts?: { yesGiven?: boolean },
 ): Promise<ReturnType<typeof textResult> | ReturnType<typeof errorResult> | CallToolResult> {
-  const out = await dispatchExposedEntry(appRegistry, input, deps)
+  const out = await dispatchExposedEntry(appRegistry, input, deps, opts?.yesGiven)
   if (!("imported" in out)) return out.result
   return asCallToolResult(out.imported) ?? textResult(out.imported)
 }
@@ -744,7 +744,7 @@ function argsDeclaredBy(
 async function dispatchExposedEntry(
   appRegistry: AppRegistry,
   input: { appId: string; id: string; args?: Record<string, unknown> },
-  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller">,
+  deps: Pick<AppToolCallDeps, "callImportedTool" | "caller" | "secrets" | "resolveSecrets" | "approvals" | "toolApprovalPolicy" | "signal" | "approvalTimeoutMs" | "appSecrets" | "unidentifiedCaller" | keyof AppCallSeams>, yesGiven?: boolean,
 ): Promise<{ result: ReturnType<typeof textResult> | ReturnType<typeof errorResult> } | { imported: unknown }> {
   const installed = appRegistry.getApp(input.appId)
   const entry = installed?.exposes?.tools?.find(t => t.id === input.id)
@@ -760,11 +760,11 @@ async function dispatchExposedEntry(
       const rest = entry.id.slice("imported:".length)
       const slash = rest.indexOf("/")
       if (slash === -1) return { result: errorResult(`malformed imported tool id "${entry.id}".`) }
-      const imported = await deps.callImportedTool(
+      if (yesGiven) await recheckBeforeRunning(deps.recheckBeforeRun, deps.signal); const imported = await deps.callImportedTool(
         rest.slice(0, slash),
         rest.slice(slash + 1),
         argsDeclaredBy(entry.inputSchema, args),
-        deps.caller?.sessionId,
+        deps.caller?.sessionId, ...(deps.importedCallSubject === undefined ? [] : [deps.unidentifiedCaller ?? deps.importedCallSubject] as [string]),
       )
       return { imported }
     }
@@ -776,12 +776,12 @@ async function dispatchExposedEntry(
       installed.dataDir,
       resolvedSecrets,
       deps.caller?.sessionId,
-      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}) },
+      { appId: input.appId, approvals: deps.approvals, policy: deps.toolApprovalPolicy, signal: deps.signal, timeoutMs: deps.approvalTimeoutMs, installed, ...(deps.unidentifiedCaller !== undefined ? { unidentified: deps.unidentifiedCaller } : {}), ...(deps.caller?.denyGrants ? { callerDenyGrants: deps.caller.denyGrants } : {}), ...(deps.caller?.inherited ? { callerInherited: deps.caller.inherited } : {}), ...(deps.appSecrets ? { appSecrets: deps.appSecrets } : {}), recheckBeforeRun: deps.recheckBeforeRun, yesGiven },
     )
     if (!bundled.found) return { result: errorResult(`app "${input.appId}" bundles no TOOL.md "${entry.id}" any more.`) }
     return { result: textResult(bundled.output) }
   } catch (err) {
-    return { result: errorResult(err instanceof Error ? err.message : String(err)) }
+    return { result: errorResult(err instanceof Error ? err.message : String(err), err instanceof AccessWithdrawnError ? err.errorCode : undefined) }
   }
 }
 
