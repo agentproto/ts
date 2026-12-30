@@ -34,7 +34,7 @@ import {
   httpPatchRaw,
   httpDelete,
 } from "./_daemon-helpers.js"
-import { loadConfigStrict, ConfigUnreadableError, saveConfig, setConfigKey } from "@agentproto/runtime/config"
+import { loadConfigStrict, ConfigUnreadableError, updateConfig, setConfigKey } from "@agentproto/runtime/config"
 
 const USAGE = `agentproto devices — manage devices known to this daemon
 
@@ -409,10 +409,13 @@ async function runStatus(args: readonly string[]): Promise<number> {
   return result.status >= 200 && result.status < 300 ? 0 : 1
 }
 
-/** The configuration for a write, read strictly: a file that exists but cannot be read is reported and left as it is (never rewritten from `{}`). */
-async function loadStrictOrReport(): Promise<Awaited<ReturnType<typeof loadConfigStrict>> | undefined> {
+/** One feature switch, written under the configuration lock over the file as it is now. A file that cannot be read is reported and left as it is (never rewritten from `{}`). */
+async function setFeature(key: string, enabled: boolean): Promise<Awaited<ReturnType<typeof loadConfigStrict>> | undefined> {
   try {
-    return await loadConfigStrict()
+    return await updateConfig((cfg) => {
+      const next = setConfigKey(cfg, key, enabled)
+      return { config: next, value: next }
+    })
   } catch (err) {
     if (err instanceof ConfigUnreadableError) {
       process.stderr.write(`agentproto devices: ${err.message}\n`)
@@ -435,10 +438,8 @@ async function runShareInference(args: readonly string[]): Promise<number> {
   }
   const enabled = mode === "on"
 
-  const cfg = await loadStrictOrReport()
-  if (cfg === undefined) return 1
-  const next = setConfigKey(cfg, "features.deviceInferenceShare", enabled)
-  await saveConfig(next)
+  const next = await setFeature("features.deviceInferenceShare", enabled)
+  if (next === undefined) return 1
 
   const llmEndpointOn = next.features?.llmEndpoint === true
   process.stdout.write(
@@ -473,10 +474,8 @@ async function runAllowSpawn(args: readonly string[]): Promise<number> {
   }
   const enabled = mode === "on"
 
-  const cfg = await loadStrictOrReport()
-  if (cfg === undefined) return 1
-  const next = setConfigKey(cfg, "features.deviceSpawnAllow", enabled)
-  await saveConfig(next)
+  const next = await setFeature("features.deviceSpawnAllow", enabled)
+  if (next === undefined) return 1
 
   process.stdout.write(
     `Device spawn allow: ${enabled ? "on" : "off"}.\n` +

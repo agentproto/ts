@@ -23,9 +23,8 @@
 import { parseArgs } from "node:util"
 import {
   loadConfig,
-  loadConfigStrict,
   ConfigUnreadableError,
-  saveConfig,
+  updateConfig,
   setConfigKey,
   CONFIG_FILE_PATH,
 } from "@agentproto/runtime/config"
@@ -188,9 +187,10 @@ async function runUnset(args: readonly string[]): Promise<number> {
 }
 
 async function writeMode(target: string, mode: ToolExecutionMode | undefined, approver?: ToolApprover): Promise<void> {
-  const cfg = await loadConfigStrict()
-  const modes = readModes(cfg)
-  if (mode === undefined) delete modes[target]
-  else modes[target] = { mode, ...(approver !== undefined ? { approver } : {}) }
-  await saveConfig(setConfigKey(cfg, TOOL_MODES_CONFIG_KEY, modes))
+  await updateConfig((cfg) => {
+    const modes = readModes(cfg)
+    if (mode === undefined) delete modes[target]
+    else modes[target] = { mode, ...(approver !== undefined ? { approver } : {}) }
+    return { config: setConfigKey(cfg, TOOL_MODES_CONFIG_KEY, modes), value: undefined }
+  })
 }

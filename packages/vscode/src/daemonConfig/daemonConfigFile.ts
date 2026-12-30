@@ -13,6 +13,7 @@
  */
 
 import { promises as fs } from "node:fs"
+import { withConfigLock } from "./config-lock.js"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -76,6 +77,7 @@ export async function readConfigFileStrict(path: string = configFilePath()): Pro
 export async function writeConfigFile(
   next: Record<string, unknown>,
   path: string = configFilePath(),
+  opts: { expectRaw?: string | null } = {},
 ): Promise<void> {
   await fs.mkdir(dirname(path), { recursive: true })
   let mode = 0o600
@@ -95,6 +97,11 @@ export async function writeConfigFile(
     } finally {
       await handle.close()
     }
+    // The commit guard: the file still holds the text this write was computed from (`null`: no file). An editor, or a writer that does not take the
+    // configuration lock, may have changed it since; then nothing is written.
+    if (opts.expectRaw !== undefined && (await currentRaw(path)) !== opts.expectRaw) {
+      throw new Error("config.json changed while it was being written; nothing was written, try again")
+    }
     await fs.rename(tmp, path)
   } catch (err) {
     await fs.unlink(tmp).catch(() => undefined)
@@ -102,7 +109,23 @@ export async function writeConfigFile(
   }
 }
 
-/** Sets one dotted key: a strict read, the change, an atomic 0600 write. Nothing is written when the file cannot be read. */
+async function currentRaw(path: string): Promise<string | null> {
+  try {
+    return await fs.readFile(path, "utf8")
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw err
+  }
+}
+
+/**
+ * Sets one dotted key: under the configuration lock shared with the CLI and the daemon (`config-lock.ts`, a copy of the runtime's, kept identical by a
+ * test), a strict read, the change, an atomic 0600 write that only lands over the text that was read. Nothing is written when the file cannot be read,
+ * the lock is not had in time (`ConfigLockError`), or the file changed meanwhile.
+ */
 export async function writeConfigKey(dotted: string, value: unknown, path: string = configFilePath()): Promise<void> {
-  await writeConfigFile(setConfigKey(await readConfigFileStrict(path), dotted, value), path)
+  await withConfigLock(path, async () => {
+    const raw = await currentRaw(path)
+    await writeConfigFile(setConfigKey(await readConfigFileStrict(path), dotted, value), path, { expectRaw: raw })
+  })
 }

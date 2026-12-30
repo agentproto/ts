@@ -22,12 +22,10 @@ import { parseArgs } from "node:util"
 import { spawn } from "node:child_process"
 import {
   loadConfig,
-  loadConfigStrict,
   ConfigUnreadableError,
   ConfigLockError,
   ConfigChangedError,
   updateConfig,
-  saveConfig,
   getConfigKey,
   setConfigKey,
   CONFIG_FILE_PATH,
@@ -42,13 +40,16 @@ Usage:
   agentproto config get <key>            read one dot-notation key
   agentproto config set <key> <value>    write a key (JSON-parsed when valid)
   agentproto config unset <key>          delete a key
-  agentproto config edit                 open the file in $EDITOR
+  agentproto config edit                 open the file in $EDITOR (not under the write lock: see below)
 
 Examples:
   agentproto config set daemon.port 18791
   agentproto config set daemon.allowedOrigins https://example.com,https://app.example.com
   agentproto config set tunnel.host wss://example.com/api/v1/agentproto/tunnel
   agentproto config get daemon.port
+
+The other writers (set, unset, and the daemon's own tools) take a lock on the file, so they never overwrite one another. \`edit\` does not: your editor
+writes the whole file when it saves, so a change another command made while the editor was open is lost. Prefer set|unset for a single key.
 `
 
 export async function runConfig(args: readonly string[]): Promise<number> {
@@ -199,10 +200,14 @@ async function runUnset(args: readonly string[]): Promise<number> {
 
 async function runEdit(): Promise<number> {
   // First make sure the file exists — a non-existent file would fail
-  // to open in some editors. saveConfig() with the current state is
+  // to open in some editors. updateConfig() with the current state is
   // a no-op write that materializes the file when missing.
-  const cfg = await loadConfigStrict()
-  await saveConfig(cfg)
+  await updateConfig((cfg) => ({ config: cfg, value: undefined }))
+  // The editor writes the whole file itself, minutes later: it cannot hold the write lock that long (every other writer would be refused meanwhile).
+  process.stderr.write(
+    "agentproto config edit: the file is not locked while you edit it. A change another command makes meanwhile " +
+      "(a revoke, `config set`, a slot swap) is overwritten when your editor saves. Prefer `agentproto config set|unset` for a single key.\n",
+  )
   const editor = process.env.EDITOR ?? process.env.VISUAL ?? "vi"
   return new Promise<number>(resolve => {
     const child = spawn(editor, [CONFIG_FILE_PATH()], {
