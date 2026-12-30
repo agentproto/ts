@@ -113,7 +113,7 @@ describe("the identifier of an opening", () => {
   })
 })
 
-describe("a connector left by a daemon that was killed", () => {
+describe.each(Array.from({ length: 20 }, (_, i) => i + 1))("a connector left by a daemon that was killed, round %i", () => {
   /** A real process stands in for the connector. */
   const real: ProcessSpawner = () => {
     const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" })
