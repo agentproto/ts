@@ -133,6 +133,31 @@ describe("app daemon target consistency", () => {
     expect(new Set(calls.map((c) => c.url)).size).toBe(1)
   })
 
+  it("app install of a local dir guards and prints the target only once on the daemon path", async () => {
+    const appDir = join(dir, "app")
+    await mkdir(join(appDir, ".agentproto"), { recursive: true })
+    await writeFile(join(appDir, ".agentproto", "APP.md"), "---\nid: @daemon/only\nversion: 1.0.0\nname: D\n---\n")
+    h.responses.app_install = result({ appId: "@daemon/only", version: "1.0.0", dir: appDir, dataDir: "/data/daemon" })
+    let healthHits = 0
+    const prev = healthBody
+    // count health requests through a fetch wrapper
+    const origFetch = globalThis.fetch
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/health")) healthHits++
+      return origFetch(input, init)
+    }))
+    try {
+      const { code, err } = await run(["install", appDir])
+      expect(code).toBe(0)
+      expect(h.calls.map((c) => c.name)).toEqual(["app_install"])
+      expect(err.match(/targeting daemon/g)?.length ?? 0).toBe(1)
+      expect(healthHits).toBe(1)
+    } finally {
+      vi.unstubAllGlobals()
+      healthBody = prev
+    }
+  })
+
   it("refuses app list and app uninstall before MCP when the daemon serves another home", async () => {
     healthBody = { status: "ok", home: join(dir, "foreign", ".agentproto"), workspace: "/work/other", instanceId: "inst-other" }
     const listed = await run(["list"])
@@ -146,8 +171,10 @@ describe("app daemon target consistency", () => {
   })
 
   it("honors --daemon <port> over config/env for list and uninstall and displays it", async () => {
+    let healthHits = 0
     const other = createServer((req, res) => {
       if (req.url === "/health") {
+        healthHits++
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ status: "ok", home: "/some/other/home", instanceId: "inst-other" }))
         return
@@ -170,6 +197,7 @@ describe("app daemon target consistency", () => {
         `http://127.0.0.1:${otherPort}/mcp`,
         `http://127.0.0.1:${otherPort}/mcp`,
       ])
+      expect(healthHits).toBe(0)
     } finally {
       await new Promise<void>((r) => other.close(() => r()))
     }
