@@ -37,6 +37,8 @@ export interface FakeOAuthServer {
   revokeAccessTokens(): void
   /** Make the current access tokens invalid so /mcp answers 401 (expired access token). */
   expireAccessTokens(): void
+  /** Make refresh grants fail with `code` (e.g. `invalid_client`). */
+  refuseRefreshAs(code: string): void
   close(): Promise<void>
 }
 
