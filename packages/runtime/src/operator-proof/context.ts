@@ -35,16 +35,22 @@ export function outsideProof<T>(fn: () => T): T {
   return exits.reduce<() => T>((inner, exit) => () => exit(inner), () => storage.exit(fn))()
 }
 
+/** The proofs that answer for their caller, so a hand fire leaves them behind. Any other kind, a future one included, is kept. */
+const LEFT_AT_A_HAND_FIRE: ReadonlySet<CallerProof["kind"]> = new Set(["operator", "paired", "session", "scope", "app"])
+
 /**
- * Fire a job by hand: it has the rights of the job, not those of whoever asked. The request's proof does not go into the run,
- * which then reads no proof, as on the automatic tick. An anonymous caller stays anonymous, because a gate reads no proof as the
- * daemon's own call and may allow it where an anonymous call is refused. Judged lazily: a proof is complete once the body was read.
- * Only the proof changes: run launchers and the request's reach stay.
+ * Fire a job by hand: it has the rights of the job, not those of whoever asked. A proof of {@link LEFT_AT_A_HAND_FIRE} does not go
+ * into the run, which then reads no proof, as on the automatic tick. Any other one stays, because a gate reads no proof as the
+ * daemon's own call and may allow it where that caller is refused. Judged lazily: a proof is complete once the body was read.
+ * Only the proof changes: run launchers and the request's reach stay, so a routine of an isolated app is fired by hand from that app only.
  */
 export function fireByHand<T>(fn: () => T): T {
   const held = storage.getStore()
   if (held === undefined) return fn()
-  const current = (): CallerProof | undefined => (held.current()?.kind === "anonymous" ? { kind: "anonymous" } : undefined)
+  const current = (): CallerProof | undefined => {
+    const proof = held.current()
+    return proof === undefined || LEFT_AT_A_HAND_FIRE.has(proof.kind) ? undefined : proof
+  }
   return storage.run({ ...held, current }, fn)
 }
 

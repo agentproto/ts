@@ -59,6 +59,10 @@ function daemonTools() {
     see()
     return { content: [{ type: "text" as const, text: "answered" }] }
   })
+  withReservedActCounting(server).registerTool("routine_set_enabled", { description: "stub" }, async () => {
+    see()
+    return { content: [{ type: "text" as const, text: "set" }] }
+  })
   withReservedActCounting(server).registerTool("look", { description: "stub" }, async () => {
     see()
     return { content: [{ type: "text" as const, text: "seen" }] }
@@ -142,6 +146,24 @@ describe("a job fired by hand", () => {
     await withRunLaunchers(launchers, () => as("operator", () => c.scheduler.run(c.job.id)))
     await as("anonymous", () => c.scheduler.run(c.job.id))
     expect(seen.map(s => [s.proof, s.launchers])).toEqual([[undefined, launchers], ["anonymous", undefined]])
+  })
+
+  // Not a default act: inside the run it is judged on the proof as it is, so no proof at all would pass it.
+  it.each(["claim", "invalid", "app-device"] as const)("a %s caller stays refused for an act the operator closed", async kind => {
+    writeFileSync(join(home, "config.json"), JSON.stringify({ defaults: { identity: { anonymousOperator: { refuse: ["host_exec_and_auth"] } } } }))
+    noteAnonymousOperatorChange()
+    configureClaimClassifier(() => "unknown") // a claim of a session that ended
+    const c = await cron("routine_set_enabled")
+    const proof = { kind, claimedSessionId: "sess_ended", of: "operator-proof" } as unknown as CallerProof
+    await runWithProof({ current: () => proof }, () => c.scheduler.run(c.job.id))
+    expect(c.answers()[0]?.error).toContain("operator_proof_required")
+    expect(seen).toEqual([])
+  })
+
+  it.each(["operator", "paired", "session", "scope", "app"] as const)("a %s proof does not go into the run", async kind => {
+    const c = await cron("look")
+    await as(kind, () => c.scheduler.run(c.job.id))
+    expect(seen.map(s => s.proof)).toEqual([undefined])
   })
 
   it("two requests at once do not mix", async () => {
