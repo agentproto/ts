@@ -104,6 +104,15 @@ describe("a locked worktree", () => {
   })
 })
 
+describe("a locked worktree whose directory is gone", () => {
+  it("is held as locked, with its reason", async () => {
+    const { repo, wt, input } = await fixture()
+    await execGit(repo, ["worktree", "lock", "--reason", "on a portable disk", wt])
+    await rm(wt, { recursive: true, force: true })
+    expect(await planGc(input)).toMatchObject([{ class: "hold", holdReason: "locked", holdDetail: "on a portable disk" }])
+  })
+})
+
 describe("a prunable worktree locked after the plan", () => {
   it("is reported as locked, not reclaimed", async () => {
     const { repo, wt, input } = await fixture()

@@ -301,7 +301,8 @@ export function heldBecause(entry: Pick<GcPlanEntry, "holdReason" | "tree" | "in
   if (liveness?.state === "sessions") return "live-session"
   if (tree?.state === "dirty") {
     // `untracked` counts every `preciousIgnored` entry too (computeTreeState).
-    const ignoredOnly = tree.modified + tree.staged === 0 && tree.untracked === (tree.preciousIgnored?.length ?? 0)
+    const ignored = tree.preciousIgnored?.length ?? 0
+    const ignoredOnly = ignored > 0 && tree.modified + tree.staged === 0 && tree.untracked === ignored
     return ignoredOnly ? "ignored-files" : "uncommitted-changes"
   }
   switch (integration?.state) {
@@ -1348,6 +1349,12 @@ export async function planGc(input: PlanGcInput): Promise<GcPlanEntry[]> {
         const entry = makePrunablePlanEntry(worktree, input.protectedPaths)
         input.onProgress?.(++done, worktrees.length, worktree.path)
         return entry
+      }
+      // git never calls a locked worktree prunable, even with its directory
+      // gone (an unmounted disk): hold it before a git command fails in there.
+      if (worktree.locked !== undefined && !(await pathExists(worktree.path))) {
+        input.onProgress?.(++done, worktrees.length, worktree.path)
+        return { path: worktree.path, branch: worktree.branch, head: worktree.head, class: "hold", ...lockedHold(worktree.locked) }
       }
       const entry = await classifyWithin(
         worktree,
