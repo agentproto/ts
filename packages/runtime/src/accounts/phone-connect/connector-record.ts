@@ -120,8 +120,8 @@ export function recordConnector(workspace: string, proc: SupervisedProcess, deps
   proc.onExit(() => {
     exited = true
     stop()
-    if (latestLaunch.get(workspace) !== token) return
-    latestLaunch.delete(workspace)
+    if (latestLaunch.get(workspace) === token) latestLaunch.delete(workspace)
+    // Its own record only, even when a newer launch took over and has not written one yet.
     if (read(workspace)?.pid === pid) remove(workspace)
   })
 

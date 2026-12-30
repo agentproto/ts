@@ -203,6 +203,20 @@ describe("the connector record and a late identity read", () => {
     expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toMatchObject({ pid: 4250, identity: "new-id" })
   })
 
+  it("a recorded process that exits after it was replaced takes its record with it", async () => {
+    const clock = new ManualClock()
+    const dir = workspace()
+    const oldProc = testProc(4253)
+    const newProc = testProc(4254)
+    const fingerprint = (pid: number): string | null => (pid === newProc.pid ? null : `id-${pid}`)
+    const d = deps(clock, { fingerprint, retryDelaysMs: [10], retryWindowMs: 500 })
+    recordConnector(dir, oldProc, d)
+    recordConnector(dir, newProc, d)
+    expect(JSON.parse(readFileSync(connectorRecordPath(dir), "utf8"))).toMatchObject({ pid: 4253 })
+    oldProc.exit()
+    expect(existsSync(connectorRecordPath(dir))).toBe(false)
+  })
+
   it("closed during the wait: a late retry does not recreate the record", async () => {
     const clock = new ManualClock()
     const dir = workspace()
