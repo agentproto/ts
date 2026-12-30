@@ -111,9 +111,9 @@ export function loadApprovalWebhookCompatibility(
   }
 
   let complete = persisted?.complete ?? false
-  const accepted = new Map((persisted?.accepted ?? []).map(entry => [entry.slug, entry]))
+  let accepted = new Map((persisted?.accepted ?? []).map(entry => [entry.slug, entry]))
   let previous: AcceptedEntry | undefined
-  const candidates = new Map((persisted?.candidates ?? []).map(entry => [entry.slug, entry]))
+  let candidates = new Map((persisted?.candidates ?? []).map(entry => [entry.slug, entry]))
 
   function matches(saved: AcceptedEntry, slug: string, entry: InboundEndpoint): boolean {
     const current = record(slug, entry, saved.state)
@@ -203,6 +203,23 @@ export function loadApprovalWebhookCompatibility(
   migrate()
   flush()
   return {
+    checkpoint(): () => void {
+      const saved = {
+        accepted: new Map(accepted), candidates: new Map(candidates),
+        previous, complete, unreadable, dirty, warnedDeferred,
+      }
+      return () => {
+        // A staged file may already be durable. On restart its transition
+        // resolves against the definition that actually reached disk.
+        accepted = saved.accepted
+        candidates = saved.candidates
+        previous = saved.previous
+        complete = saved.complete
+        unreadable = saved.unreadable
+        dirty = saved.dirty
+        warnedDeferred = saved.warnedDeferred
+      }
+    },
     /** Stage a definition change before saving the entries file. */
     update(slug: string, entry?: InboundEndpoint): boolean {
       const next = entry?.ownerProof === true ? record(slug, entry, "owner-proven") : undefined

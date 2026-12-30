@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -47,12 +47,12 @@ function rollbackRewrite(slug: string): void {
   writeFileSync(file, JSON.stringify({ ...saved, [slug]: { ...oldFields, lastSeenTs: 2 } }))
 }
 
-async function press(store: ReturnType<typeof load>, value = secret): Promise<boolean> {
+async function press(store: ReturnType<typeof load>, value = secret, slug = "approval"): Promise<boolean> {
   const request = Object.assign(Readable.from(['{"callback_query":{}}']), {
     headers: { "x-telegram-bot-api-secret-token": value },
   })
   const callback = vi.fn(async () => ({ handled: true }))
-  await handleProviderInbound(request as never, { writeHead: vi.fn(), end: vi.fn() } as never, "approval", {
+  await handleProviderInbound(request as never, { writeHead: vi.fn(), end: vi.fn() } as never, slug, {
     endpointStore: store,
     permissionCallbacks: { alias: "default", handleUpdate: callback },
     isPublicRequest: () => true,
@@ -243,6 +243,79 @@ describe("approval webhook upgrade compatibility", () => {
     expect(await press(load())).toBe(true)
   })
 
+  it.each([
+    ["a different stored slug", { ...entry, slug: "old-slug" }],
+    ["missing mode and creation time", { ...entry, mode: undefined, createdTs: undefined }],
+  ] as const)("updates only lastSeenTs when routing an approval webhook with %s", async (_shape, legacy) => {
+    writeFileSync(file, JSON.stringify({ approval: legacy }))
+    const store = load()
+    const previous = store.get("approval")
+    const approvalState = readFileSync(side, "utf8")
+    const request = Object.assign(Readable.from([JSON.stringify({
+      message: { message_id: 1, chat: { id: 42 }, from: { id: 42 }, text: "hello" },
+    })]), { headers: { "x-telegram-bot-api-secret-token": secret } })
+    const response = { writeHead: vi.fn(), end: vi.fn() }
+    const route = vi.fn(async () => ({ action: "routed", sessionId: "fixture" }))
+    await handleProviderInbound(request as never, response as never, "approval", {
+      endpointStore: store,
+      routeInboundMessage: route,
+      isPublicRequest: () => true,
+    } as never)
+    expect(response.writeHead).toHaveBeenCalledWith(200, expect.anything())
+    expect(route).toHaveBeenCalledOnce()
+    expect(store.get("approval")).toEqual({ ...previous, lastSeenTs: expect.any(Number) })
+    if (legacy.slug !== "approval") expect(store.get(legacy.slug)).toBeUndefined()
+    store.flushSync()
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+      approval: { ...legacy, carriedOverApproval: true, lastSeenTs: expect.any(Number) },
+    })
+    expect(readFileSync(side, "utf8")).toBe(approvalState)
+    expect(await press(store)).toBe(true)
+    expect(await press(load())).toBe(true)
+  })
+
+  it.each([
+    ["secure", { ...entry, secret: "new-proven" }, true],
+    ["disable", { ...entry, enabled: false }, false],
+    ["change provider", { ...entry, provider: "native" }, false],
+    ["create", { ...entry, slug: "new-approval", secret: "new-proven" }, true],
+  ] as const)("rolls back both failed attempts to %s in a locked directory", async (_action, next, acceptsAfterSave) => {
+    writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
+    const store = load()
+    const previous = store.get(next.slug)
+    const oldEntries = readFileSync(file, "utf8")
+    const oldSide = readFileSync(side, "utf8")
+    const change = () => asOwner(() => store.upsert(next))
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      chmodSync(directory, 0o500)
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          expect(change).toThrow("could not save endpoint change")
+          expect(store.get(next.slug)).toBe(previous)
+          expect(await press(store)).toBe(true)
+          expect(await press(store, "new-proven", next.slug)).toBe(false)
+          expect(readFileSync(file, "utf8")).toBe(oldEntries)
+          expect(readFileSync(side, "utf8")).toBe(oldSide)
+          const restarted = load()
+          expect(await press(restarted)).toBe(true)
+          expect(await press(restarted, "new-proven", next.slug)).toBe(false)
+        }
+      } finally {
+        chmodSync(directory, 0o700)
+      }
+      vi.runOnlyPendingTimers()
+      expect(readFileSync(file, "utf8")).toBe(oldEntries)
+      expect(readFileSync(side, "utf8")).toBe(oldSide)
+      expect(change()).toMatchObject(next)
+      expect(JSON.parse(readFileSync(file, "utf8"))[next.slug]).toMatchObject(next)
+      expect(await press(load(), next.secret, next.slug)).toBe(acceptsAfterSave)
+      if (next.secret !== secret && next.slug === "approval") expect(await press(store)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it.each([1, 2, 3])("accepts the on-disk entry when proven write step %s fails", async failAt => {
     writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
     const store = load()
@@ -380,7 +453,7 @@ describe("approval webhook upgrade compatibility", () => {
     expect(store.get("approval")?.secret).toBe(secret)
   })
 
-  it("finishes a staged write before starting another definition change", async () => {
+  it("keeps the previous live definition when only the entries file cannot be saved", async () => {
     writeFileSync(file, JSON.stringify({ approval: { ...entry, ownerProof: true } }))
     const store = load()
     const realWrite = durable.writeFileDurableSync
@@ -388,12 +461,16 @@ describe("approval webhook upgrade compatibility", () => {
       if (path === file) throw new Error("fixture write failure")
       realWrite(path, data, mode)
     })
-    expect(() => asOwner(() => store.upsert({ ...entry, secret: "first" })))
-      .toThrow("could not save endpoint change")
-    expect(() => asOwner(() => store.upsert({ ...entry, secret: "second" })))
-      .toThrow("could not finish saving the previous endpoint change")
+    const change = () => asOwner(() => store.upsert({ ...entry, secret: "new-proven" }))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(change).toThrow("could not save endpoint change")
+      expect(await press(store)).toBe(true)
+      expect(await press(store, "new-proven")).toBe(false)
+      expect(await press(load())).toBe(true)
+    }
     writer.mockRestore()
-    expect(await press(load())).toBe(true)
+    expect(change().secret).toBe("new-proven")
+    expect(await press(load(), "new-proven")).toBe(true)
   })
 
   it("leaves a damaged side file untouched through an unproven write", async () => {

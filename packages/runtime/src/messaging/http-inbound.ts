@@ -389,7 +389,7 @@ export async function handleProviderInbound(
 
   const result = await deps.routeInboundMessage(normalized.msg, mode)
   if (deps.endpointStore.get(slug) === endpoint) {
-    deps.endpointStore.upsert({ ...endpoint, lastSeenTs: Date.now() })
+    deps.endpointStore.updateLastSeen(slug, Date.now())
   }
   res.writeHead(200, { "content-type": "application/json" })
   res.end(JSON.stringify(result))
