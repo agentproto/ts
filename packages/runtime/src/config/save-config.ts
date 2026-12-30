@@ -12,7 +12,8 @@ export const CONFIG_FILE_PATH = (): string => join(agentprotoHome(), "config.jso
  * Write config.json atomically (tmp + rename) so a concurrent
  * `agentproto config edit` can't half-truncate the file. Writes
  * `next` AS-IS — callers are expected to pass the full desired
- * state (loaded the existing config, mutated, passed it back).
+ * state (loaded the existing config, mutated, passed it back). The writer
+ * stamps CONFIG_VERSION unless preserveVersion is set.
  *
  * Earlier versions deep-merged with the on-disk file, but that made
  * deletions impossible: `setConfigKey(cfg, "x", undefined)` would

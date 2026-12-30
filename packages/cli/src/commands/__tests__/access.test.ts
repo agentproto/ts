@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
@@ -81,6 +81,12 @@ const WRITING = [
   "withdraw --telegram-id 111",
   "repair",
 ]
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve = (): void => {}
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
 
 describe("the operator's proof", () => {
   it.each(WRITING)("`%s` is refused in an agent session, without a terminal and without the credential", async args => {
@@ -215,17 +221,15 @@ describe("Telegram door", () => {
 
   it("leaves the registry and gives the recovery command when the config write fails", async () => {
     oldList(["111"])
-    const lockPath = `${configPath()}.lock`
-    const result = await run(bootstrap, { ask: async () => {
-      mkdirSync(lockPath)
-      return "yes"
+    const result = await run(bootstrap, { out: text => {
+      // An editor that does not take the lock saves after the registry write.
+      if (text.startsWith("Written: revision 1.")) oldList(["111"], { custom: true })
     } })
     expect(result.code).toBe(1)
     expect(result.err).toContain("The registry was written at revision 1. The configuration write failed. The Telegram door is still off.")
     expect(result.err).toContain("Run `agentproto access door telegram on` to finish")
     expect((await registry()).persons[0]!.identities).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "telegram", subject: "111" })]))
     expect(config()).not.toHaveProperty("access")
-    rmdirSync(lockPath)
     expect((await run(on)).code).toBe(0)
     expect(config().access).toEqual(switchOn)
     expect(acts()).toEqual(["init"])
@@ -249,8 +253,8 @@ describe("Telegram door", () => {
     await init()
     installed("notes")
     oldList(["222"])
-    const entered = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
+    const entered = deferred()
+    const release = deferred()
     let writer: Promise<void> | undefined
     const command = run(on, { ask: async () => {
       writer = updateConfig(async current => {
@@ -288,6 +292,53 @@ describe("Telegram door", () => {
     expect(config()).not.toHaveProperty("access")
   })
 
+  it("rechecks the installed apps, isolation, and registry before writing either switch direction", async () => {
+    const person = await init()
+    installed("notes")
+    oldList(["111"])
+    expect(await run(on, { ask: async () => {
+      installed("reports")
+      return "yes"
+    } })).toMatchObject({ code: 1, err: expect.stringContaining("changed during confirmation. Run the command again.") })
+    expect(config()).not.toHaveProperty("access")
+
+    oldList(["111"], { access: switchOn })
+    expect(await run(off, { ask: async () => {
+      const current = config()
+      writeFileSync(configPath(), JSON.stringify({ ...current, apps: { ...current.apps, isolated: ["reports"] } }))
+      return "yes"
+    } })).toMatchObject({ code: 1, err: expect.stringContaining("changed during confirmation. Run the command again.") })
+    expect(config().access).toEqual(switchOn)
+    expect(await run(off, { ask: async () => {
+      await run(`identity suspend --person ${person} --provider telegram --subject 111`)
+      return "yes"
+    } })).toMatchObject({ code: 1, err: expect.stringContaining("registry changed during confirmation. Run the command again.") })
+    expect(config().access).toEqual(switchOn)
+  })
+
+  it.each([bootstrap, "init --telegram-id 111"])("rechecks config before writing a registry or journal: %s", async command => {
+    oldList(["111"])
+    expect(await run(command, { ask: async () => {
+      oldList(["222"])
+      return "yes"
+    } })).toMatchObject({ code: 1, err: expect.stringContaining("changed during confirmation. Run the command again.") })
+    expect((await readAccessRegistry()).state).toBe("missing")
+    expect(existsSync(accessJournalPath())).toBe(false)
+    expect(config()).not.toHaveProperty("access")
+  })
+
+  it("can turn off the door while an unusable registry stays unusable for the same reason", async () => {
+    await init()
+    oldList(["111"], { access: switchOn })
+    writeFileSync(accessRegistryPath(), "{")
+    expect(await run(off, { ask: async () => {
+      writeFileSync(accessRegistryPath(), "[")
+      return "yes"
+    } })).toMatchObject({ code: 0 })
+    expect(config()).not.toHaveProperty("access")
+    expect(readFileSync(accessRegistryPath(), "utf8")).toBe("[")
+  })
+
   it.each([
     ["malformed JSON", "{", "not valid JSON"],
     ["duplicate before the access section exists", '{"apps":{"ownerOpening":{"enabled":false,"enabled":true}}}', "names a key twice"],
@@ -313,7 +364,8 @@ describe("Telegram door", () => {
     expect(result).toMatchObject({ code: 0, asked: 1 })
     expect(result.out).toContain('config.json: access.doors.telegram: "registry" -> (absent)')
     expect(result.out).toContain("Telegram door is off (access.doors.telegram = (absent)).")
-    expect(result.out).toContain('Every listed Telegram account will be able to enter apps otherwise open to it: "111".')
+    expect(result.out).toContain("apps.ownerOpening is not enabled or usable")
+    expect(result.out).not.toMatch(/will regain|will be able to enter/)
     expect(JSON.stringify(config())).toBe(JSON.stringify(rest))
     expect((await readAccessRegistry()).state).toBe("missing")
   })
@@ -413,15 +465,31 @@ describe("Telegram door", () => {
     })
   })
 
-  it("shows that a registry creation opens entry when the switch is already on", async () => {
-    oldList(["111"], { access: switchOn })
+  it("reports only real entry changes when creating a registry behind an enabled switch", async () => {
+    installed("notes")
+    oldList(["222"], { access: switchOn })
+    const unlisted = await run(bootstrap, { answer: "no" })
+    expect(unlisted.out).toContain("Telegram owner accounts missing")
+    expect(unlisted.out).not.toMatch(/will (?:re)?gain|will be refused|will let the listed owner/)
+
+    oldList(["111", "222"], { access: switchOn })
     let screen = ""
     const ask = vi.fn(async () => {
-      expect(screen).toContain("The Telegram door is already on. Creating the registry will let the listed owner into apps otherwise open to that account.")
+      expect(screen).toContain("The Telegram door is already on. Creating the registry will restore entry where the new record allows it.")
+      expect(screen).toContain('Telegram account "111" (owner "Ada") will gain entry to: "notes".')
+      expect(screen).not.toContain('Telegram account "222" will be refused')
       return "no"
     })
     await run(bootstrap, { ask, out: text => { screen += text } })
     expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it("reports no gains when turning off an unusable door without any listed bots", async () => {
+    installed("notes")
+    oldList([], { access: switchOn, apps: { ownerOpening: { enabled: true, telegramIds: ["111"] } } })
+    const result = await run(off, { answer: "no" })
+    expect(result.out).toContain("apps.ownerOpening is not enabled or usable")
+    expect(result.out).not.toMatch(/will regain|will be able to enter/)
   })
 })
 

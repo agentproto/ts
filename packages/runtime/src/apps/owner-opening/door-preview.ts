@@ -1,39 +1,38 @@
-import { isSameApp } from "@agentproto/apps"
-
-import type { RegistryRead } from "../../access/read.js"
-import { isolatedTargetOf, isolationInputOf } from "../../http/edge.js"
+import { isolationInputOf } from "../../http/edge.js"
 import { readIsolationSetting } from "../isolated/settings.js"
 import { createAppRegistry } from "../registry.js"
-import { judgeDoor } from "./access-door.js"
-import type { OwnerOpeningOn } from "./settings.js"
+import type { DoorState } from "./access-door.js"
+import { evaluateOwnerEntry } from "./entry.js"
+import { readOwnerOpeningSetting } from "./settings.js"
 
-/** Snapshot of entry differences from the registry gate, using the installed
- * apps on disk and the owner-opening and isolation settings in config.json. */
-export function previewTelegramDoor(
-  apps: unknown,
-  opening: OwnerOpeningOn,
-  registry: RegistryRead,
-): ReadonlyMap<string, readonly string[]> | undefined {
-  const installed = createAppRegistry({ persist: true })
-  if (installed.loadStatus === "unreadable") return undefined
-  const isolation = isolationInputOf(installed, { setting: readIsolationSetting(apps) })
-  const candidates = installed.listApps().filter(app =>
-    app.access?.remote !== false &&
-    isolatedTargetOf(isolation, app.appId) === undefined &&
-    !opening.closedApps.some(closed => isSameApp(closed, app.appId)),
-  )
-  const now = Date.now()
-  const refused = new Map<string, readonly string[]>()
-  for (const subject of opening.telegramIds) {
-    const appIds = candidates.filter(app => !judgeDoor({ switch: "registry", registry }, {
-      subject,
-      appId: app.appId,
-      closedApps: opening.closedApps,
-      remoteDenied: false,
-      isolated: false,
-      now,
-    }).ok).map(app => app.appId)
-    if (appIds.length) refused.set(subject, appIds)
+/** Snapshot of the local app inventory and the entry changes caused by switching door states. */
+export function previewTelegramDoor(apps: unknown, before: DoorState, after: DoorState) {
+  let installed: ReturnType<typeof createAppRegistry>
+  try {
+    installed = createAppRegistry({ persist: true })
+  } catch {
+    // This is a read-only preview. Even a record that throws during state-path
+    // normalization must let the operator see that the inventory is unusable.
+    return undefined
   }
-  return refused
+  if (installed.loadStatus === "unreadable") return undefined
+  const setting = readOwnerOpeningSetting(apps)
+  const isolation = isolationInputOf(installed, { setting: readIsolationSetting(apps) })
+  const inventory = installed.listApps().map(({ appId, dir, access }) => ({ appId, dir, remote: access?.remote }))
+  const changes: Array<{ subject: string; appId: string; allowed: boolean }> = []
+  const botId = setting.state === "on" ? setting.telegramBotIds[0] : undefined
+  if (setting.state === "on" && botId !== undefined) {
+    const now = Date.now()
+    const sameTime = () => now
+    const readIsolation = () => isolation
+    for (const subject of setting.telegramIds) {
+      const identity = { telegramUserId: subject, botId }
+      for (const { appId } of inventory) {
+        const was = evaluateOwnerEntry({ setting, door: before }, identity, appId, installed, readIsolation, sameTime).ok
+        const allowed = evaluateOwnerEntry({ setting, door: after }, identity, appId, installed, readIsolation, sameTime).ok
+        if (allowed !== was) changes.push({ subject, appId, allowed })
+      }
+    }
+  }
+  return { inventory, changes }
 }

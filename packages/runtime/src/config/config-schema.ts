@@ -3186,7 +3186,7 @@ export const CONFIG_KEYS_NOT_EXPOSED: readonly ConfigKeyNotExposedEntry[] = [
   {
     path: "version",
     reason:
-      "internal schema-version stamp; saveConfig() always overwrites it with CONFIG_VERSION on every write, never a user knob.",
+      "Internal schema-version stamp. saveConfig() writes CONFIG_VERSION by default. With preserveVersion it keeps the supplied version or leaves it absent.",
   },
   {
     path: "defaults.sandbox.preflight.probes",

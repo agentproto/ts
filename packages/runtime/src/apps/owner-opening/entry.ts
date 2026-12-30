@@ -1,0 +1,52 @@
+import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
+
+import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
+import { judgeDoor, type DoorAudit, type DoorState } from "./access-door.js"
+import type { OwnerOpeningSetting } from "./settings.js"
+
+/** Why an entry is refused, for an account whose proof has already been checked. */
+export type AccessRefusal = "switch_off" | "not_listed" | "app_unknown" | "app_closed" | "remote_denied" | "app_isolated" | "bot_not_listed" | "access_refused" | "access_unavailable"
+
+export interface OwnerOpeningRegistry {
+  getApp(appId: string): { access?: { remote?: boolean } } | undefined
+}
+
+export type Verdict =
+  | { ok: true; appId: string; access?: DoorAudit }
+  | { ok: false; refusal: AccessRefusal; access?: DoorAudit; message?: string }
+
+/** The entry checks used at opening, at withdrawal, and in the local preview. */
+export function evaluateOwnerEntry(
+  { setting, door }: { setting: OwnerOpeningSetting; door: DoorState },
+  { telegramUserId, botId }: { telegramUserId: string; botId: string },
+  appIdIn: string,
+  registry: OwnerOpeningRegistry,
+  isolation: (() => IsolationInput | undefined) | undefined,
+  now: () => number,
+): Verdict {
+  if (setting.state !== "on" || setting.telegramIds.length === 0 || setting.telegramBotIds.length === 0) return { ok: false, refusal: "switch_off" }
+  if (!setting.telegramIds.includes(telegramUserId)) return { ok: false, refusal: "not_listed" }
+  // The account says who it is, the bot does not: any listed one serves. But what was opened through a bot closes with it.
+  if (!botId || !setting.telegramBotIds.includes(botId)) return { ok: false, refusal: "bot_not_listed" }
+  // Records or switch unusable: the same answer whether the app is installed, closed or unknown.
+  if (door.switch === "invalid" || (door.switch === "registry" && door.registry.state !== "ok")) {
+    const refused = judgeDoor(door, { subject: telegramUserId, appId: appIdIn, closedApps: [], remoteDenied: false, isolated: false, now: now() })
+    if (!refused.ok) return { ok: false, refusal: refused.refusal, access: refused.audit, ...(refused.message ? { message: refused.message } : {}) }
+  }
+  const appId = resolveInstalledAppId(registry, appIdIn)
+  const app = appId === undefined ? undefined : registry.getApp(appId)
+  if (appId === undefined || app === undefined) return { ok: false, refusal: "app_unknown" }
+  // An isolated app is served on this machine only; a setting that cannot be read closes every app.
+  const isolated = isolatedTargetOf(isolation?.(), appId) !== undefined
+  const remoteDenied = app.access?.remote === false
+  // The registry is one more condition, never a replacement: an account must pass the checks of this function AND be allowed by its records.
+  // It is asked before the closed checks below so that the audit line of those also says what it answered.
+  const allowed = judgeDoor(door, { subject: telegramUserId, appId, closedApps: setting.closedApps, remoteDenied, isolated, now: now() })
+  const access = allowed.audit ? { access: allowed.audit } : {}
+  if (setting.closedApps.some(closed => isSameApp(closed, appId))) return { ok: false, refusal: "app_closed", ...access }
+  if (remoteDenied) return { ok: false, refusal: "remote_denied", ...access }
+  if (isolated) return { ok: false, refusal: "app_isolated", ...access }
+  // Anything but a plain yes refuses.
+  if (allowed.ok !== true) return { ok: false, refusal: allowed.refusal, ...access, ...(allowed.message ? { message: allowed.message } : {}) }
+  return { ok: true, appId, ...access }
+}
