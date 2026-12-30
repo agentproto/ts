@@ -628,6 +628,12 @@ export function createAgentCliRuntime(
             `session on macOS has no Chrome it can run. Install it: ${CHROME_HEADLESS_SHELL_INSTALL_HINT}`,
         )
       }
+      if (chromeGuidance && !definition.systemPrompt) {
+        console.warn(
+          `[agent-cli] '${definition.id}' runs under an OS sandbox on macOS but declares no system-prompt channel: ` +
+            "the headless-Chrome instruction cannot be delivered (only the env vars are set).",
+        )
+      }
       const baseSystemPromptText =
         memoryDigestFallback !== undefined && definition.systemPrompt
           ? opts?.appendSystemPrompt !== undefined

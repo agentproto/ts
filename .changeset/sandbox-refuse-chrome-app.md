@@ -1,6 +1,6 @@
 ---
 "@agentproto/command-sandbox": patch
-"@agentproto/harness": patch
+"@agentproto/harness": minor
 "@agentproto/adapter-codex": patch
 "@agentproto/plugin-local-browser": patch
 "@agentproto/runtime": patch

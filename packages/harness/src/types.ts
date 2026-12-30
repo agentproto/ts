@@ -1023,7 +1023,9 @@ export interface AgentCliDefinition {
    * confinement (`commandSandbox`) is usually off for it. On macOS those
    * commands cannot reach the WindowServer, so the system Chrome app aborts
    * there. Declare it so the spawn still gets the headless-Chrome env and a
-   * short instruction to use it (see `sandbox-chrome.ts`).
+   * short instruction to use it (see `sandbox-chrome.ts`). The instruction
+   * rides the {@link systemPrompt} channel: without one it is dropped (and a
+   * warning says so at spawn).
    */
   ownSandbox?: boolean
   /**
