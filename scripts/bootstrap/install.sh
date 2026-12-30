@@ -20,7 +20,7 @@
 #      ~/.agentproto/bin, which a marked block puts on PATH in your shell
 #      profiles (# >>> agentproto >>> ... # <<< agentproto <<<).
 #   3. Daemon: macOS = launchd service (`agentproto daemon install`); Linux =
-#      `agentproto daemon start` (systemd --user when a session exists,
+#      `agentproto daemon install` (systemd --user when a session exists,
 #      otherwise a detached process with a pidfile). Then waits for
 #      GET http://127.0.0.1:<port>/health (default port 18790).
 #   4. Optional: --app <spec> runs `agentproto app install <spec>`.
@@ -412,9 +412,9 @@ ensure_daemon() {
     agentproto daemon install || die "agentproto daemon install failed." \
       "Run it by hand: agentproto daemon install   (or in a terminal: agentproto serve)"
   else
-    step daemon "Starting the daemon (systemd --user when available, otherwise a detached process with a pidfile)" "agentproto daemon start"
-    agentproto daemon start || die "agentproto daemon start failed." \
-      "Run it by hand: agentproto daemon start   (or in a terminal: agentproto serve)"
+    step daemon "Installing + starting the daemon (systemd --user when available, otherwise a detached process with a pidfile)" "agentproto daemon install"
+    agentproto daemon install || die "agentproto daemon install failed." \
+      "Run it by hand: agentproto daemon install   (or in a terminal: agentproto serve)"
   fi
   port="$(health_port)"
   info "Waiting for http://127.0.0.1:$port/health"
