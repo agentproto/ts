@@ -15,6 +15,9 @@ export { accessJournalPath, readAccessJournal, type AccessJournalEntry } from ".
 export { accessRegistryCopyPath, accessRegistryPath, readAccessRegistry, type RegistryRead } from "./read.js"
 export { protectedPathSpellings } from "./protected-files.js"
 export { decodeResource, encodeResource, type ResourceRef } from "./resource-path.js"
+export { readTelegramDoorSwitch, telegramDoorSwitch, type DoorState, type DoorSwitch } from "../apps/owner-opening/access-door.js"
+export { previewTelegramDoor } from "../apps/owner-opening/door-preview.js"
+export { readOwnerOpeningSetting } from "../apps/owner-opening/settings.js"
 export {
   AccessWriteError,
   accessDrift,

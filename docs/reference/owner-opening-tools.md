@@ -12,11 +12,13 @@ Bounds. A call is answered after at most 60 seconds, and an answer over 2 MiB (c
 
 ## Who may enter: `access.doors.telegram`
 
-By default the accounts of `apps.ownerOpening.telegramIds` are the whole answer to who may enter. The operator can have the access registry (`<agentproto home>/access/registry.json`) asked as well, by hand-editing `config.json` (`config_set` refuses everything under `access`):
+By default the accounts of `apps.ownerOpening.telegramIds` are the whole answer to who may enter. The local operator can require the access registry (`<agentproto home>/access/registry.json`) to allow the account as well. In a terminal with the operator credential, use `agentproto access init --telegram-id <digits> --door telegram` when creating the registry, or `agentproto access door telegram on` when the registry already has an active owner with an active Telegram identity. Both preview this setting in `config.json` before asking for a typed `yes`:
 
 ```json
 { "access": { "doors": { "telegram": "registry" } } }
 ```
+
+The preview names Telegram owner accounts omitted from the list and listed accounts without active records. It also warns if owner opening is disabled or invalid. To remove the registry check, use `agentproto access door telegram off`. `agentproto access show` reports the switch as `off`, `on` or `unusable`. `config_set` refuses everything under `access`.
 
 The switch is read again at every check, with no restart, from the same single read of `config.json` as `apps.ownerOpening`; a read of the file or of the registry that takes more than 5 s refuses. A misspelt top-level key (`acces`, `Access`) cannot be told apart from an unknown setting: the line of an opening says `door=off` or `door=registry`.
 

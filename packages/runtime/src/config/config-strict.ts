@@ -19,8 +19,8 @@ export class ConfigUnreadableError extends Error {
  * A file with an `access` section and a key written twice, at any depth, throws too: `JSON.parse` keeps the last one, and saving would make that
  * the file.
  */
-export async function loadConfigStrict(path?: string): Promise<AgentprotoConfig> {
-  return (await loadConfigStrictWithRaw(path)).config
+export async function loadConfigStrict(path?: string, opts?: { rejectDuplicateKeys?: boolean }): Promise<AgentprotoConfig> {
+  return (await loadConfigStrictWithRaw(path, opts)).config
 }
 
 /**
@@ -29,7 +29,7 @@ export async function loadConfigStrict(path?: string): Promise<AgentprotoConfig>
  */
 export async function loadConfigStrictWithRaw(
   path?: string,
-  opts: { allowDuplicateKeys?: boolean } = {},
+  opts: { allowDuplicateKeys?: boolean; rejectDuplicateKeys?: boolean } = {},
 ): Promise<{ config: AgentprotoConfig; raw: string | null }> {
   const target = path ?? CONFIG_FILE_PATH()
   let raw: string
@@ -46,8 +46,8 @@ export async function loadConfigStrictWithRaw(
     throw new ConfigUnreadableError(target, "is not valid JSON")
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new ConfigUnreadableError(target, "is not a JSON object")
-  if (!opts.allowDuplicateKeys && "access" in parsed && hasDuplicateKey(raw, parsed)) {
-    throw new ConfigUnreadableError(target, "names a key twice while it has an access section")
+  if ((opts.rejectDuplicateKeys || (!opts.allowDuplicateKeys && "access" in parsed)) && hasDuplicateKey(raw, parsed)) {
+    throw new ConfigUnreadableError(target, opts.rejectDuplicateKeys ? "names a key twice" : "names a key twice while it has an access section")
   }
   return { config: parsed as AgentprotoConfig, raw }
 }

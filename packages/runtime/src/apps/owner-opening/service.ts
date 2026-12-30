@@ -15,11 +15,12 @@
 import { isSameApp, resolveInstalledAppId } from "@agentproto/apps"
 import type { KeyObject } from "node:crypto"
 
-import { isolatedTargetOf, type IsolationInput } from "../../http/edge.js"
+import type { IsolationInput } from "../../http/edge.js"
 import { telegramChannelAdapter } from "../../messaging/telegram-channel-adapter.js"
 import { proofIdentity, type verifyTelegramProof } from "../../messaging/telegram-init-data-ed25519.js"
 import { BUTTON_MAX_TTL_SECONDS, checkButtonValue, mintButtonValue } from "./button-value.js"
-import { doorSwitchOfFile, judgeDoor, readDoorState, type DoorAudit, type DoorReaders, type DoorState, type DoorSwitch, type DoorVerdict } from "./access-door.js"
+import { doorSwitchOfFile, readDoorState, type DoorAudit, type DoorReaders, type DoorState, type DoorSwitch } from "./access-door.js"
+import { evaluateOwnerEntry, type AccessRefusal, type OwnerOpeningRegistry, type Verdict } from "./entry.js"
 import { loadConfigStrictWithRaw } from "../../config/config-strict.js"
 import { DurableProofBindings } from "./proof-bindings.js"
 import { readOwnerOpeningSetting, type ImportedOpenGrant, type LauncherSetting, type OwnerOpeningReader, type OwnerOpeningSetting } from "./settings.js"
@@ -38,8 +39,7 @@ const KEY_PREFIX = "aok_"
 /** The longest one read of the configuration, or of the registry, may take. A slower one closes. */
 const READ_TIMEOUT_MS = 5_000
 
-/** Why an access is refused. Never shown as such to a caller that has not proved the account (see `publicExchangeError`). */
-export type AccessRefusal = "switch_off" | "not_listed" | "app_unknown" | "app_closed" | "remote_denied" | "app_isolated" | "bot_not_listed" | "access_refused" | "access_unavailable"
+export type { AccessRefusal, OwnerOpeningRegistry } from "./entry.js"
 
 export interface OwnerAuditEntry {
   ok: boolean
@@ -79,10 +79,6 @@ export function defaultOwnerAuditLogger(entry: OwnerAuditEntry): void {
     `owner-opening: ${entry.ok ? "ok" : "denied"} route=${entry.route} appId=${appId} telegramUserId=${entry.telegramUserId ?? "(none)"} ` +
       `ip=${/^[0-9a-fA-F:.]{1,45}$/.test(entry.ip ?? "") ? entry.ip : "(unknown)"}${accessFields(entry)}${entry.reason ? ` reason=${entry.reason}` : ""}${entry.tool !== undefined ? ` tool=${/^[A-Za-z0-9_.:@\/-]{1,80}$/.test(entry.tool) ? entry.tool : "(unprintable)"}` : ""}${entry.count !== undefined ? ` count=${entry.count}` : ""}`,
   )
-}
-
-export interface OwnerOpeningRegistry {
-  getApp(appId: string): { access?: { remote?: boolean } } | undefined
 }
 
 /** What `link-auth` is told: go on, the proof already served another use or has expired, or the use cannot be recorded. */
@@ -135,10 +131,6 @@ export type KeyCheck =
   | { ok: false; status: 401 | 403; error: "owner_key_expired" | "owner_key_wrong_app" | "owner_access_withdrawn"; access?: DoorAudit; message?: string }
 
 type LauncherError = { ok: false; error: string; message?: string }
-/** The answer of every check that can withdraw access. */
-type Verdict =
-  | { ok: true; appId: string; access?: DoorAudit }
-  | { ok: false; refusal: AccessRefusal; access?: DoorAudit; message?: string }
 /** What a code or a key was opened with: the bot whose proof named the account, which must still be listed at every check. `button` is set only when
  *  it was opened from the host's own button, with the epoch of that value. */
 interface OpeningGrant extends Grant {
@@ -262,7 +254,6 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
     return { setting: file.setting, door: await readDoor(file.switch) }
   }
   const doorField = (door: DoorState): { door?: "registry" } => (door.switch === "absent" ? {} : { door: "registry" })
-  const doorUnusable = (door: DoorState): boolean => door.switch === "invalid" || (door.switch === "registry" && door.registry.state !== "ok")
   const bindings = deps.proofBindingsPath ? new DurableProofBindings(deps.proofBindingsPath, MAX_PROOF_BINDINGS, now) : new ProofBindings()
   const codes = new SecretTable<OpeningGrant>(512)
   const launcherGrants = new SecretTable<LauncherGrant>(512)
@@ -291,32 +282,8 @@ export function createOwnerOpening(deps: OwnerOpeningDeps): OwnerOpening {
   }
 
   /** The checks that can withdraw access, in one place: used at opening, at the swap of the code and on every call. Synchronous once `readLive` answered. */
-  function evaluate({ setting, door }: { setting: OwnerOpeningSetting; door: DoorState }, { telegramUserId, botId }: { telegramUserId: string; botId: string }, appIdIn: string): Verdict {
-    if (setting.state !== "on" || setting.telegramIds.length === 0 || setting.telegramBotIds.length === 0) return { ok: false, refusal: "switch_off" }
-    if (!setting.telegramIds.includes(telegramUserId)) return { ok: false, refusal: "not_listed" }
-    // The account says who it is, the bot does not: any listed one serves. But what was opened through a bot closes with it.
-    if (!botId || !setting.telegramBotIds.includes(botId)) return { ok: false, refusal: "bot_not_listed" }
-    // Records or switch unusable: the same answer whether the app is installed, closed or unknown.
-    if (doorUnusable(door)) {
-      const refused = judgeDoor(door, { subject: telegramUserId, appId: appIdIn, closedApps: [], remoteDenied: false, isolated: false, now: now() })
-      if (!refused.ok) return { ok: false, refusal: refused.refusal, access: refused.audit, ...(refused.message ? { message: refused.message } : {}) }
-    }
-    const appId = resolveInstalledAppId(deps.registry, appIdIn)
-    const app = appId === undefined ? undefined : deps.registry.getApp(appId)
-    if (appId === undefined || app === undefined) return { ok: false, refusal: "app_unknown" }
-    // An isolated app is served on this machine only; a setting that cannot be read closes every app.
-    const isolated = isolatedTargetOf(deps.isolation?.(), appId) !== undefined
-    const remoteDenied = app.access?.remote === false
-    // The registry is one more condition, never a replacement: an account must pass the checks of this function AND be allowed by its records.
-    // It is asked before the closed checks below so that the audit line of those also says what it answered.
-    const allowed: DoorVerdict = judgeDoor(door, { subject: telegramUserId, appId, closedApps: setting.closedApps, remoteDenied, isolated, now: now() })
-    const access = allowed.audit ? { access: allowed.audit } : {}
-    if (setting.closedApps.some(closed => isSameApp(closed, appId))) return { ok: false, refusal: "app_closed", ...access }
-    if (remoteDenied) return { ok: false, refusal: "remote_denied", ...access }
-    if (isolated) return { ok: false, refusal: "app_isolated", ...access }
-    // Anything but a plain yes refuses.
-    if (allowed.ok !== true) return { ok: false, refusal: allowed.refusal, ...access, ...(allowed.message ? { message: allowed.message } : {}) }
-    return { ok: true, appId, ...access }
+  function evaluate(live: { setting: OwnerOpeningSetting; door: DoorState }, identity: { telegramUserId: string; botId: string }, appId: string): Verdict {
+    return evaluateOwnerEntry(live, identity, appId, deps.registry, () => deps.isolation?.(), now)
   }
 
   const fromButton = (grant: OpeningGrant | undefined, setting: OwnerOpeningSetting): boolean =>
