@@ -182,9 +182,14 @@ function portFromBaseUrl(baseUrl: string): number | undefined {
 
 export function resolveDaemonTargetSync(input: DaemonTargetInput = {}): ResolvedDaemonTarget {
   const env = input.env ?? process.env
+  const inputUrl = input.flagUrl !== undefined && input.flagUrl.trim() !== "" ? input.flagUrl : undefined
+  const inputPort = input.flagPort !== undefined && String(input.flagPort).trim() !== "" ? input.flagPort : undefined
   const ambient = currentDaemonTargetOption()
-  const flagUrl = input.flagUrl ?? ambient?.flagUrl
-  const flagPort = input.flagPort ?? ambient?.flagPort
+  // Caller's own explicit input wins over the ambient option as a pair: an
+  // ambient URL must not override a directly passed flagPort (or vice versa).
+  const useAmbient = inputUrl === undefined && inputPort === undefined
+  const flagUrl = useAmbient ? ambient?.flagUrl : inputUrl
+  const flagPort = useAmbient ? ambient?.flagPort : inputPort
 
   // An explicit CLI option wins over the environment, config and the default.
   if (flagUrl !== undefined && flagUrl.trim() !== "") {
@@ -213,11 +218,16 @@ export function resolveDaemonTargetSync(input: DaemonTargetInput = {}): Resolved
 
 export async function resolveDaemonTarget(input: DaemonTargetInput = {}): Promise<ResolvedDaemonTarget> {
   const ambient = currentDaemonTargetOption()
-  const merged: DaemonTargetInput = {
-    ...input,
-    ...(input.flagUrl === undefined && ambient?.flagUrl !== undefined ? { flagUrl: ambient.flagUrl } : {}),
-    ...(input.flagPort === undefined && ambient?.flagPort !== undefined ? { flagPort: ambient.flagPort } : {}),
-  }
+  const inputHasOption =
+    (input.flagUrl !== undefined && input.flagUrl.trim() !== "") ||
+    (input.flagPort !== undefined && String(input.flagPort).trim() !== "")
+  const merged: DaemonTargetInput = inputHasOption
+    ? { ...input }
+    : {
+        ...input,
+        ...(ambient?.flagUrl !== undefined ? { flagUrl: ambient.flagUrl } : {}),
+        ...(ambient?.flagPort !== undefined ? { flagPort: ambient.flagPort } : {}),
+      }
   const env = merged.env ?? process.env
   const hasOption =
     (merged.flagUrl !== undefined && merged.flagUrl.trim() !== "") ||
@@ -271,13 +281,14 @@ export function sameDaemonHome(a: string, b: string): boolean {
 
 /** Extra identity fields shown in a refusal when `/health` named them. */
 export interface ForeignDaemonDetails {
+  mismatch?: "home" | "instance" | "workspace" | "identity"
   instanceId?: string
   workspace?: string
   callerInstanceId?: string
   expectedWorkspace?: string
 }
 
-/** Stable text for a refused operation; names both homes and the explicit overrides. */
+/** Stable text for a refused operation; names which identity component mismatched and the explicit overrides. */
 export function foreignDaemonRefusal(
   verb: string,
   targetUrl: string,
@@ -286,9 +297,22 @@ export function foreignDaemonRefusal(
   action: "write" | "use" = "write",
   details: ForeignDaemonDetails = {},
 ): string {
+  const mismatch = details.mismatch ?? "home"
+  const reason =
+    mismatch === "home"
+      ? "it serves another agentproto home."
+      : mismatch === "instance"
+        ? "it is a different daemon instance than this home."
+        : mismatch === "workspace"
+          ? "it serves a different workspace than this config expects."
+          : "its daemon identity does not match this home/config."
   const lines = [
-    `agentproto ${verb}: refusing to ${action === "use" ? "use" : "write to"} the daemon at ${targetUrl} — it serves another agentproto home.`,
-    `  daemon home: ${daemonHome}`,
+    `agentproto ${verb}: refusing to ${action === "use" ? "use" : "write to"} the daemon at ${targetUrl} — ${reason}`,
+    ...(daemonHome !== "" && daemonHome !== "(not reported)"
+      ? [`  daemon home: ${daemonHome}`]
+      : mismatch === "home"
+        ? ["  daemon home: (not reported)"]
+        : []),
     ...(details.instanceId !== undefined ? [`  daemon instance: ${details.instanceId}`] : []),
     ...(details.workspace !== undefined ? [`  daemon workspace: ${details.workspace}`] : []),
     `  this home:   ${callerHome}`,
@@ -351,16 +375,16 @@ export async function fetchDaemonHealthInfo(targetUrl: string, opts: { fetchImpl
     const body = (await res.json()) as unknown
     if (body === null || typeof body !== "object" || Array.isArray(body)) return undefined
     const record = body as Record<string, unknown>
-    return {
-      ...record,
-      url: origin,
-      ...(typeof record.status === "string" ? { status: record.status } : {}),
-      ...(typeof record.home === "string" && record.home.trim() !== "" ? { home: record.home } : {}),
-      ...(typeof record.instanceId === "string" && record.instanceId.trim() !== "" ? { instanceId: record.instanceId } : {}),
-      ...(typeof record.workspace === "string" ? { workspace: record.workspace } : {}),
-      ...(typeof record.version === "string" || record.version === null ? { version: record.version } : {}),
-      ...(typeof record.pid === "number" ? { pid: record.pid } : {}),
-    }
+    // Build only from validated fields: an invalid/blank value must be absent,
+    // never left behind by a spread of the raw JSON body.
+    const info: DaemonHealthInfo = { url: origin }
+    if (typeof record.status === "string") info.status = record.status
+    if (typeof record.home === "string" && record.home.trim() !== "") info.home = record.home
+    if (typeof record.instanceId === "string" && record.instanceId.trim() !== "") info.instanceId = record.instanceId
+    if (typeof record.workspace === "string" && record.workspace.trim() !== "") info.workspace = record.workspace
+    if (typeof record.version === "string" || record.version === null) info.version = record.version
+    if (typeof record.pid === "number" && Number.isFinite(record.pid)) info.pid = record.pid
+    return info
   } catch {
     return undefined
   }
@@ -395,19 +419,32 @@ export async function checkDaemonIdentity(
 ): Promise<WriteHomeCheck> {
   const env = opts.env ?? process.env
   const explicit = opts.explicit ?? daemonTargetExplicit(env, opts.flagPort, opts.flagUrl)
-  const health =
-    opts.health ??
-    (explicit
-      ? undefined
-      : await fetchDaemonHealthInfo(targetUrl, {
+  const fetched =
+    opts.health === undefined && !explicit
+      ? await fetchDaemonHealthInfo(targetUrl, {
           ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
           ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-        }))
+        })
+      : undefined
   if (explicit) return { ok: true }
+  const rawHealth: unknown = opts.health !== undefined ? opts.health : fetched
+  const health =
+    rawHealth !== null && typeof rawHealth === "object" && !Array.isArray(rawHealth)
+      ? (rawHealth as DaemonHealthInfo)
+      : undefined
   if (health === undefined) return { ok: true }
-  const daemonHome = health.home
-  const daemonInstance = health.instanceId
-  const daemonWorkspace = health.workspace !== undefined && health.workspace.trim() !== "" ? health.workspace : undefined
+  const daemonHome =
+    typeof (health as { home?: unknown }).home === "string" && (health as { home: string }).home.trim() !== ""
+      ? (health as { home: string }).home
+      : undefined
+  const daemonInstance =
+    typeof (health as { instanceId?: unknown }).instanceId === "string" && (health as { instanceId: string }).instanceId.trim() !== ""
+      ? (health as { instanceId: string }).instanceId
+      : undefined
+  const daemonWorkspace =
+    typeof (health as { workspace?: unknown }).workspace === "string" && (health as { workspace: string }).workspace.trim() !== ""
+      ? (health as { workspace: string }).workspace
+      : undefined
   if (daemonHome === undefined && daemonInstance === undefined && daemonWorkspace === undefined) return { ok: true }
   const callerHome = opts.callerHome ?? callerAgentprotoHome(env)
   const localInstance = callerInstanceId(callerHome)
@@ -424,6 +461,7 @@ export async function checkDaemonIdentity(
   if (!homeMismatch && !instanceMismatch && !workspaceMismatch) {
     return { ok: true, ...(daemonHome !== undefined ? { daemonHome } : {}), health }
   }
+  const mismatch: "home" | "instance" | "workspace" = homeMismatch ? "home" : instanceMismatch ? "instance" : "workspace"
   const message = foreignDaemonRefusal(
     verb,
     targetUrl,
@@ -431,6 +469,7 @@ export async function checkDaemonIdentity(
     daemonHome ?? "(not reported)",
     opts.action ?? "write",
     {
+      mismatch,
       ...(daemonInstance !== undefined ? { instanceId: daemonInstance } : {}),
       ...(daemonWorkspace !== undefined ? { workspace: daemonWorkspace } : {}),
       ...(localInstance !== undefined ? { callerInstanceId: localInstance } : {}),

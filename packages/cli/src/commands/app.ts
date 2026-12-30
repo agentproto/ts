@@ -70,8 +70,8 @@ import { findDaemonProcessForPort } from "../util/daemon-process.js"
 import type { LicenseRequest } from "./app-license.js"
 import { openInBrowser } from "../lib/open-browser.js"
 import {
-  InvalidDaemonTargetError,
   checkDaemonIdentity,
+  daemonTargetExplicit,
   daemonTargetOptionFromValue,
   fetchDaemonHealthInfo,
   withDaemonTargetOption,
@@ -312,15 +312,21 @@ function extractDaemonOption(args: readonly string[]): { args: string[]; option?
   let raw: string | undefined
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string
+    if (arg === "--") {
+      rest.push(...args.slice(i))
+      break
+    }
     if (arg === "--daemon") {
       const next = args[i + 1]
-      if (next === undefined) return { error: "--daemon needs a URL or port" }
+      if (next === undefined || next.startsWith("-")) return { error: "--daemon needs a URL or port" }
       raw = next
       i++
       continue
     }
     if (arg.startsWith("--daemon=")) {
-      raw = arg.slice("--daemon=".length)
+      const value = arg.slice("--daemon=".length)
+      if (value.trim() === "" || value.startsWith("-")) return { error: "--daemon needs a URL or port" }
+      raw = value
       continue
     }
     rest.push(arg)
@@ -651,7 +657,7 @@ export async function runAppInstall(args: readonly string[]): Promise<number> {
       dir: appDir,
       ...(dataDirArg !== undefined ? { dataDir: dataDirArg } : {}),
       ...(repoint ? { repoint: true } : {}),
-    }, { json })
+    }, { json, skipGuard: true })
   }
 
   const { installAppDirOffline } = await import("@agentproto/runtime/app-install-offline")
@@ -848,9 +854,17 @@ async function guardAppDaemon(
   mcpUrl: string,
   opts: { action?: "use" | "write" } = {},
 ): Promise<AppDaemonGuardResult> {
-  const health = await fetchDaemonHealthInfo(mcpUrl)
+  const explicit = daemonTargetExplicit()
+  // An explicit target (--daemon / env) skips the /health probe, matching
+  // checkDaemonIdentity's contract and avoiding a network round-trip that
+  // cannot gate the run anyway.
+  const health = explicit ? undefined : await fetchDaemonHealthInfo(mcpUrl)
   const targetLine = appDaemonTargetLine(verb, mcpUrl, health)
-  const verdict = await checkDaemonIdentity(mcpUrl, { health, action: opts.action ?? "write" }, `app ${verb}`)
+  const verdict = await checkDaemonIdentity(
+    mcpUrl,
+    { ...(health !== undefined ? { health } : {}), action: opts.action ?? "write", ...(explicit ? { explicit: true } : {}) },
+    `app ${verb}`,
+  )
   if (!verdict.ok) return { ok: false, message: verdict.message, targetLine, ...(health ? { health } : {}) }
   return { ok: true, targetLine, ...(health ? { health } : {}) }
 }
@@ -980,16 +994,18 @@ async function callDaemonAppTool(
   verb: string,
   tool: string,
   args: Record<string, unknown>,
-  opts: { json?: boolean } = {},
+  opts: { json?: boolean; skipGuard?: boolean } = {},
 ): Promise<number> {
   let text: string | undefined
   let isError = false
   const mcpUrl = await resolveDaemonMcpUrl()
-  const guard = await guardAppDaemon(verb, mcpUrl)
-  process.stderr.write(guard.targetLine)
-  if (!guard.ok) {
-    process.stderr.write(guard.message ?? "")
-    return 1
+  if (opts.skipGuard !== true) {
+    const guard = await guardAppDaemon(verb, mcpUrl)
+    process.stderr.write(guard.targetLine)
+    if (!guard.ok) {
+      process.stderr.write(guard.message ?? "")
+      return 1
+    }
   }
   try {
     const client = await createDaemonMcpClientGetter(mcpUrl, "agentproto-app")()
