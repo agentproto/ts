@@ -19,6 +19,7 @@ export const channelsToolDoc = defineToolFamilyDoc({
   workflow: [
     "Telegram only: `telegram_bot_token_set`, check with `telegram_bot_token_status`, then `telegram_bot_set_webhook` with a public https URL (see `tunnels`).",
     "Receiving: `inbound_endpoint_create` (webhook; keep the generated `secret`) or `inbound_watcher_start` (polling; keep the `watcherId`).",
+    "For a bot that answers approvals (the approval bot, `default` unless named, or `approvals.linkAnswerBots`), creating, changing or deleting its `telegram` entry and `telegram_bot_set_webhook` take the owner's proof: an agent session is refused. The owner takes over an existing entry with `agentproto approvals secure-webhook`.",
     "Sending: `transmit_message` with a `sessionId` binds the contact to that session, so their replies route into it. The `alias` must match the one the endpoint was created with.",
     "Clean up with `inbound_endpoint_delete` and `inbound_watcher_stop`; `inbound_endpoint_list` and `inbound_watcher_list` show what is live.",
   ],

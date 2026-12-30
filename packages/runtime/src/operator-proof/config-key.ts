@@ -14,6 +14,9 @@ export function touchesAnonymousOperator(key: string): boolean {
   return touches(key, ANONYMOUS_OPERATOR_KEY) || touches(key, ORIGIN_AS_TOKEN_KEY)
 }
 
+/** The daemon's public address: what `approvals secure-webhook` accepts a webhook on, so it takes the operator proof to change. */
+export const touchesPublicAddress = (key: string): boolean => touches(key, "ingress.publicUrl")
+
 const touches = (key: string, setting: string): boolean => key === setting || setting.startsWith(`${key}.`) || key.startsWith(`${setting}.`)
 
 /** The shape of the value, shared by the whole-config schema and the registry entry. */

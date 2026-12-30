@@ -13,6 +13,7 @@ import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { runWithProof } from "../operator-proof/context.js"
 import { createInboundEndpointStore } from "../messaging/inbound-endpoints.js"
 
 const SECRET = "tg-webhook-secret"
@@ -21,13 +22,14 @@ const TEXT = { update_id: 2, message: { message_id: 6, text: "hello", chat: { id
 
 function setup(over: { secret?: string; alias?: string; handled?: boolean } = {}) {
   const store = createInboundEndpointStore({ persist: false })
-  store.upsert({
+  // Set with the owner's proof: the bridge reads only such an entry.
+  runWithProof({ current: () => ({ kind: "operator" }) }, () => store.upsert({
     slug: "tg",
     provider: "telegram",
     alias: over.alias ?? "default",
     mode: "route-or-spawn",
     ...("secret" in over ? (over.secret ? { secret: over.secret } : { insecure: true }) : { secret: SECRET }),
-  })
+  }))
   const handleUpdate = vi.fn(async (u: unknown) => ({
     handled: over.handled ?? Boolean((u as { callback_query?: unknown }).callback_query),
   }))

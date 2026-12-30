@@ -11,10 +11,11 @@
  */
 
 import { agentprotoHome } from "../agentproto-home.js"
-import { resolve, dirname } from "node:path"
+import { join, resolve, dirname } from "node:path"
 import { readFileSync, mkdirSync, writeFileSync, appendFileSync, renameSync, chmodSync, promises as fsp } from "node:fs"
 import type { InboundProvider } from "./inbound-adapters.js"
 import type { InboundRouteMode } from "./inbound-router.js"
+import { judgeEntryRemoval, judgeEntryWrite } from "../operator-proof/telegram-entry.js"
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -38,6 +39,8 @@ export interface InboundEndpoint {
   enabled: boolean
   createdTs: number
   lastSeenTs?: number
+  /** Set with the owner's proof: the approval bridge reads only such a `telegram` entry. */
+  ownerProof?: true
 }
 
 export interface InboundEndpointUpsert {
@@ -285,6 +288,7 @@ export function createInboundEndpointStore(
             "(or an explicit insecure: true, never accepted on the public entry)",
         )
       }
+      const ownerProof = judgeEntryWrite(endpoints.get(e.slug), e, join(dirname(filePath), "config.json"))
       const createdTs = e.createdTs ?? nowMs()
       const endpoint: InboundEndpoint = {
         slug: e.slug,
@@ -297,6 +301,7 @@ export function createInboundEndpointStore(
         enabled: e.enabled ?? true,
         createdTs,
         lastSeenTs: e.lastSeenTs,
+        ...(ownerProof ? { ownerProof } : {}),
       }
       endpoints.set(e.slug, endpoint)
       schedulePersist()
@@ -304,6 +309,7 @@ export function createInboundEndpointStore(
     },
 
     remove(slug: string): boolean {
+      judgeEntryRemoval(endpoints.get(slug), join(dirname(filePath), "config.json"))
       const existed = endpoints.delete(slug)
       // Always forget the slug's seen ids, on disk too, so a re-created slug
       // does not inherit stale duplicates after a restart.

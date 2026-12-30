@@ -15,6 +15,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { makeCredsStore } from "@agentproto/provider-kit"
 import { assertMayWriteBotToken } from "../operator-proof/owner-keys.js"
+import { CONFIG_FILE_PATH } from "../config/config.js"
+import { webhookRefusal } from "../operator-proof/telegram-entry.js"
 
 export interface TelegramBotCreds {
   token: string
@@ -243,6 +245,8 @@ export function registerTelegramBotTools(server: McpServer, opts: RegisterTelegr
     },
     async ({ alias, url, secret_token }) => {
       const botAlias = alias ?? "default"
+      const refused = webhookRefusal(botAlias, CONFIG_FILE_PATH())
+      if (refused) return { content: [{ type: "text", text: refused }], isError: true }
       const creds = await telegramCreds.read(botAlias)
       if (!creds || !creds.token) {
         return {
