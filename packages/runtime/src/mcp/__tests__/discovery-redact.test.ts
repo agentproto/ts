@@ -45,6 +45,22 @@ describe("redactArgs", () => {
     ])
   })
 
+  it("redacts -eNAME=value without a space", () => {
+    expect(redactArgs(["-eAPI_TOKEN=secret", "-ePLAIN=ok"])).toEqual([
+      "-eAPI_TOKEN=[redacted]",
+      "-ePLAIN=[redacted]",
+    ])
+  })
+
+  it("redacts --token value", () => {
+    expect(redactArgs(["--token", "secret", "--other", "ok"])).toEqual([
+      "--token",
+      "[redacted]",
+      "--other",
+      "ok",
+    ])
+  })
+
   it("redacts URL arguments and token-shaped values", () => {
     const out = redactArgs([
       `https://user:${SECRET}@mcp.example.test/path?token=${SECRET}`,

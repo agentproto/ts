@@ -148,6 +148,10 @@ export function redactArgs(args: readonly string[]): string[] {
       out.push(`${arg.slice(0, eq + 1)}${redactAssignment(arg.slice(eq + 1))}`)
       continue
     }
+    if (arg.startsWith("-e") && arg.length > 2) {
+      out.push(`-e${redactAssignment(arg.slice(2))}`)
+      continue
+    }
     if (HEADER_FLAGS.has(arg)) {
       out.push(arg)
       if (i + 1 < args.length) out.push(redactHeader(args[++i]!))
