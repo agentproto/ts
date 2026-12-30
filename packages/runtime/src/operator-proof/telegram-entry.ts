@@ -1,0 +1,69 @@
+/**
+ * The inbound entry and the webhook of a bot that answers approvals.
+ *
+ * The approval bridge takes a button press from a `telegram` entry of the
+ * approval bot, signed with the entry's secret. So creating or changing such an
+ * entry, or pointing that bot's webhook somewhere, takes the owner's proof (the
+ * operator or a paired device), and the bridge only reads an entry marked as
+ * set with it. An entry that existed without the mark is taken over with a new
+ * secret only: who knows the old one is not known.
+ */
+
+import { currentCallerProof } from "./context.js"
+import { assertBotAlias, isApprovalBot } from "./owner-keys.js"
+
+export interface EntryDefinition {
+  provider: string
+  alias: string
+  source?: string
+  secret?: string
+  insecure?: boolean
+  mode?: string
+  enabled?: boolean
+}
+
+const proven = (): boolean => {
+  const kind = currentCallerProof()?.kind
+  return kind === "operator" || kind === "paired"
+}
+
+const answers = (e: EntryDefinition, config: string): boolean => e.provider === "telegram" && isApprovalBot(e.alias, config)
+
+const changes = (prev: EntryDefinition, next: EntryDefinition): boolean =>
+  prev.provider !== next.provider ||
+  prev.alias !== next.alias ||
+  prev.source !== next.source ||
+  prev.secret !== next.secret ||
+  !!prev.insecure !== !!next.insecure ||
+  prev.mode !== (next.mode ?? "route-or-spawn") ||
+  prev.enabled !== (next.enabled ?? true)
+
+/** How to set an entry the approval bridge reads. */
+export const HOW_TO_SET_ENTRY =
+  "In a terminal on the machine that runs the daemon: `agentproto approvals secure-webhook` takes over an existing entry; " +
+  "a new one is created with `agentproto call inbound_endpoint_create --input @entry.json`."
+
+/** Judge one write of an entry: throws when it needs the owner's proof, else says whether the result is marked. */
+export function judgeEntryWrite(prev: (EntryDefinition & { ownerProof?: boolean }) | undefined, next: EntryDefinition, config: string): boolean {
+  const owner = proven()
+  const changed = prev === undefined || changes(prev, next)
+  if (!owner && changed && (answers(next, config) || (prev !== undefined && answers(prev, config)))) {
+    throw new Error(`the Telegram entry of a bot that answers approvals takes the owner's proof to create or change. ${HOW_TO_SET_ENTRY}`)
+  }
+  if (!owner) return !changed && prev?.ownerProof === true
+  const fresh = prev === undefined || prev.ownerProof === true || prev.secret !== next.secret
+  if (!fresh && answers(next, config)) {
+    throw new Error(`this entry was set without the owner's proof: give it a new secret. ${HOW_TO_SET_ENTRY}`)
+  }
+  return fresh
+}
+
+/** Why this call may not point the webhook of bot `alias`, or undefined. */
+export function webhookRefusal(alias: string, config: string): string | undefined {
+  assertBotAlias(alias)
+  if (proven() || !isApprovalBot(alias, config)) return undefined
+  return (
+    `bot "${alias}" answers approvals: pointing its webhook takes the owner's proof. In a terminal on the machine that runs the daemon: ` +
+    `\`agentproto call telegram_bot_set_webhook --input @hook.json\`, hook.json holding {"alias": "${alias}", "url": "...", "secret_token": "..."}.`
+  )
+}

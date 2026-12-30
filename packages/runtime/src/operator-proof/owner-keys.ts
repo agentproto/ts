@@ -32,24 +32,29 @@ export class OwnerProofRequiredError extends Error {
 }
 
 /** True when writing the token of `alias` takes the owner's proof. An unreadable config trusts every alias. */
-function isTrustedAlias(alias: string, config: string): boolean {
-  let approvals: { humanTelegramIds?: unknown; permissionTelegramAlias?: unknown; linkAnswerBots?: unknown }
+export function isApprovalBot(alias: string, config: string): boolean {
+  let approvals: { humanTelegramIds?: unknown; permissionTelegramUserIds?: unknown; permissionTelegramAlias?: unknown; linkAnswerBots?: unknown }
   try {
     approvals = (JSON.parse(readFileSync(config, "utf8")) as { approvals?: typeof approvals }).approvals ?? {}
   } catch (err) {
     return (err as NodeJS.ErrnoException).code !== "ENOENT"
   }
-  const owners = approvals.humanTelegramIds
-  if (owners === undefined || (Array.isArray(owners) && owners.length === 0)) return false
+  // Either list names someone whose tap is an answer: the owners, or the users of the approval bot's buttons.
+  const none = (list: unknown): boolean => list === undefined || (Array.isArray(list) && list.length === 0)
+  if (none(approvals.humanTelegramIds) && none(approvals.permissionTelegramUserIds)) return false
   const trusted = [approvals.permissionTelegramAlias ?? "default", ...(Array.isArray(approvals.linkAnswerBots) ? approvals.linkAnswerBots : [])]
   // Compared without case: some file systems give "Default" and "default" the same file.
   return trusted.some(t => typeof t === "string" && t.toLowerCase() === alias.toLowerCase())
 }
 
+export function assertBotAlias(alias: string): void {
+  if (!ALIAS.test(alias)) throw new Error("invalid bot alias: use letters, digits, '.', '_' or '-', starting with a letter or a digit.")
+}
+
 /** Throws when the current call may not write the token of bot `alias`. `home`: the folder the store writes to, when not the daemon's own. */
 export function assertMayWriteBotToken(alias: string, home?: string): void {
-  if (!ALIAS.test(alias)) throw new Error("invalid bot alias: use letters, digits, '.', '_' or '-', starting with a letter or a digit.")
+  assertBotAlias(alias)
   // The operator only: a paired device's proof does not say the owner is there, and a token outlives its pairing.
-  if (currentCallerProof()?.kind === "operator" || !isTrustedAlias(alias, home === undefined ? CONFIG_FILE_PATH() : join(home, "config.json"))) return
+  if (currentCallerProof()?.kind === "operator" || !isApprovalBot(alias, home === undefined ? CONFIG_FILE_PATH() : join(home, "config.json"))) return
   throw new OwnerProofRequiredError(alias)
 }

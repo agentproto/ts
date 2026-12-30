@@ -12,6 +12,7 @@ import type { InboundEndpointStore } from "./inbound-endpoints.js"
 import { deliveryIdFromHeaders, originForStatus, type InboundJournal } from "./inbound-journal.js"
 import { readJsonBody, readRawBody } from "../http/http-request-body.js"
 import type { RuntimeHttpServerOptions } from "../http/http-server-options.js"
+import { HOW_TO_SET_ENTRY } from "../operator-proof/telegram-entry.js"
 
 export interface InboundTrace {
   deliveryId?: string
@@ -200,6 +201,15 @@ function inboundRequestHeaders(req: IncomingMessage): Record<string, string | st
   return out
 }
 
+/** True when the entry was set with the owner's proof; else a button press is said in the log, with how to set the entry again. */
+function markedForAnswers(endpoint: { slug: string; ownerProof?: true }, update: unknown): boolean {
+  if (endpoint.ownerProof) return true
+  if (typeof update === "object" && update !== null && "callback_query" in update) {
+    console.warn(`[inbound-endpoints] a button press on "${endpoint.slug}" was not taken as an answer: the entry was set without the owner's proof. ${HOW_TO_SET_ENTRY}`)
+  }
+  return false
+}
+
 export async function handleProviderInbound(
   req: IncomingMessage,
   res: ServerResponse,
@@ -293,7 +303,8 @@ export async function handleProviderInbound(
     deps.permissionCallbacks &&
     endpoint.provider === "telegram" &&
     endpoint.secret &&
-    endpoint.alias === deps.permissionCallbacks.alias
+    endpoint.alias === deps.permissionCallbacks.alias &&
+    markedForAnswers(endpoint, parsed)
   ) {
     const outcome = await deps.permissionCallbacks.handleUpdate(parsed)
     if (outcome.handled) {

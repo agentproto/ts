@@ -145,3 +145,17 @@ the routing applies to. The daemon reads `owner` today.
 `approval_routing_explain` exposes the read side over the daemon's MCP
 server. It is read-only on purpose; the write path is this CLI over the
 daemon's token-gated HTTP route.
+
+## `approvals secure-webhook [slug]`
+
+Takes over, with your proof, the `telegram` inbound entry of a bot that answers
+approvals. In one go it creates a new secret, reads the webhook address the bot
+has at Telegram, sets it again with that secret and rewrites the entry. It asks
+you to type `yes`, needs a real terminal and is refused inside an agent session.
+
+It stops and changes nothing when the address is empty or is not this daemon's
+public one (`ingress.publicUrl`, or `AGENTPROTO_PUBLIC_HTTP_ORIGIN` in
+`daemon.env`), or when the webhook uses its own certificate. Messages waiting at
+Telegram are not dropped: one refused during the swap is delivered again. If a
+step fails, the old secret is set again. No secret or token is printed.
+
