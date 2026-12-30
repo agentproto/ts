@@ -373,14 +373,13 @@ describe("pending-permissions inbox — registry", () => {
   })
 })
 
-// ── action:"gate" auto-resolve (PR 5 — the git-push hook) ────────────────
+// ── action:"gate" (the git-push hook) ────────────────────────────────────
 //
 // A `.agentproto/hooks.json` rule with `action:"gate"` (e.g. the canonical
 // `git push` → review-gate example from hooks-config.ts's module docblock)
-// doesn't wait on a human: it parks the request like a "hold" (so a dying
-// session still gets cancelled cleanly), runs the configured shell command,
-// and resolves the SAME held driver RPC itself from that command's exit
-// code — approve on 0, deny otherwise. This exercises that path against a
+// parks the request like a "hold" (so a dying session still gets cancelled
+// cleanly) and runs the configured shell command: a failure denies the SAME
+// held driver RPC, a pass leaves it held for a person. This exercises that path against a
 // real (fast, allowlisted) subprocess rather than mocking runShellGate.
 
 function writeGateWorkspace(dir: string, gateExitCode: number): void {
@@ -407,7 +406,7 @@ function writeGateWorkspace(dir: string, gateExitCode: number): void {
 }
 
 /** Spawn a (non-hold) session in `cwd`, kick the turn, and wait for the
- *  gate rule to park + auto-resolve the request. Returns the session id. */
+ *  gate rule to park the request and its command to end. Returns the session id. */
 async function spawnAndAwaitGateResolution(
   registry: SessionsRegistry,
   fake: { session: AgentSessionLike; responded: Array<{ requestId: string; resolution: unknown }> },
@@ -422,13 +421,13 @@ async function spawnAndAwaitGateResolution(
   })
   void registry.sendPrompt(desc.id, "go").catch(() => {})
   for (let i = 0; i < 300; i++) {
-    if (fake.responded.length > 0) break
+    if (fake.responded.length > 0 || registry.readOutputTail(desc.id, 80).some(l => l.includes("[gate] the command passed"))) break
     await new Promise(r => setTimeout(r, 10))
   }
   return desc.id
 }
 
-describe('pending-permissions inbox — action:"gate" auto-resolve', () => {
+describe('pending-permissions inbox — action:"gate"', () => {
   let tmp: string
   let transcriptDir: string
   let workspace: string
@@ -443,7 +442,7 @@ describe('pending-permissions inbox — action:"gate" auto-resolve', () => {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
-  it("a passing gate (exit 0) auto-approves the git push", async () => {
+  it("a passing gate (exit 0) leaves the git push held, and an answer resolves it", async () => {
     writeGateWorkspace(workspace, 0)
     const bus = createSessionEventBus()
     const events: SessionEvent[] = []
@@ -453,6 +452,11 @@ describe('pending-permissions inbox — action:"gate" auto-resolve', () => {
 
     const id = await spawnAndAwaitGateResolution(registry, fake, workspace)
 
+    expect(fake.responded).toEqual([])
+    expect(registry.listPendingPermissions().map(p => p.id)).toEqual(["perm-gate-ok"])
+    expect(events.some(e => e.type === "session:permission-resolved")).toBe(false)
+
+    await registry.respondPermission("perm-gate-ok", { decision: "approve" })
     expect(fake.responded).toEqual([
       { requestId: "perm-gate-ok", resolution: { optionId: "opt-once" } },
     ])

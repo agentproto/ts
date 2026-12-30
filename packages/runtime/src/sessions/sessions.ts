@@ -3519,9 +3519,12 @@ export function createSessionsRegistry(opts?: {
         // The rules of `approvals.rules` and a `deny` of hooks.json refuse or approve the prompt itself (`call-gate/harness.ts`); `ask` keeps the hold.
         const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness ?? rt.desc.adapterSlug, ...promptName(evt), toolCallId: evt.toolCallId, command: hookCall.input.command, rawInput: evt.rawInput, options: normalizePermissionOptions(evt.options), held: isHeld(rt), hookDeny: decision === "deny" ? rule?.id : undefined, hookRule: rule?.id, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId, rule.gate.timeoutMs) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback, optionId) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}), ...(optionId ? { optionId } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
         if (decision === "gate" && rule?.gate && evt.toolCallId) {
-          // action:"gate" auto-resolves the held request itself, from a
-          // shell command's exit code, instead of waiting on a human — but
-          // it still parks it first (same as "hold"): one that dies is cancelled.
+          // action:"gate" runs a shell command: a failure denies the held
+          // request, a pass leaves it held for an answer (a rule of
+          // `approvals.rules` can allow it). It parks the request in the
+          // pending-permissions inbox first (same as "hold") so a session that dies mid-gate gets cancelled
+          // cleanly by `cancelPendingPermissionsForSession` rather than
+          // leaking a driver RPC.
           registerPendingPermission(rt, evt)
           const toolCallId = evt.toolCallId
           const gate = rule.gate
@@ -3551,8 +3554,8 @@ export function createSessionsRegistry(opts?: {
               )
             })
         } else if (decision === "hold" || decision === "deny" || decision === "gate" || decision === "approve" || isHeld(rt)) {
-          // A "gate" decision with no toolCallId to resolve can't auto-approve
-          // or auto-deny (there is nothing to call `respondPermission` with),
+          // A "gate" decision with no toolCallId to resolve can't be denied
+          // from its command (there is nothing to call `respondPermission` with),
           // so it degrades to the same hold-for-human path as "hold"/"deny"
           // rather than silently hanging the request forever.
           if (decision !== "deny" || isHeld(rt)) registerPendingPermission(rt, evt)

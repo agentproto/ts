@@ -21,9 +21,9 @@
  * ## THE `"gate"` ACTION
  *
  * `action:"gate"` runs a shell command (`HookRule.gate`, required for this
- * action) when the rule matches, and resolves the held permission request
- * from its exit code — 0 → approve, non-zero (or an allowlist miss / exec
- * exception) → deny. This is the first real ENFORCING action the engine
+ * action) when the rule matches. A non-zero exit (or an allowlist miss / exec
+ * exception) denies the held permission request; exit 0 leaves it held for an
+ * answer, unless a rule of `approvals.rules` allows it. This is the first real ENFORCING action the engine
  * ships (`"hold"` degrades to the human-hold path — see `sessions.ts`; `"deny"`
  * REFUSES the call (a harness prompt only when the session holds its requests), with or without an `approvals.rules` block: no card is opened, the
  * agent gets a stable refusal naming the rule and a ready request for an exception,
