@@ -5497,7 +5497,7 @@
   },
   {
     "name": "session_queue_deliver",
-    "description": "Immediately dispatch a SPECIFIC queued prompt by interrupting whatever turn is currently running on the session and delivering this item as the new turn (removing it from the queue). The \"I need this NOW\" op — distinct from `session_queue_promote`, which only reorders and lets the current turn finish. The delivered prompt opens with a one-line `[agentproto]` notice telling the agent its turn was cut to deliver it, not stopped; the rest of the queue drains FIFO once that turn ends on its own. No-op (error) if the item is not in the queue. The queueId comes from `session_queue_list`.",
+    "description": "Immediately dispatch a SPECIFIC queued prompt by interrupting whatever turn is currently running on the session and delivering this item as the new turn (removing it from the queue). The \"I need this NOW\" op — distinct from `session_queue_promote`, which only reorders and lets the current turn finish. The delivered prompt opens with a one-line `[agentproto]` notice telling the agent its turn was cut to deliver it, not stopped; the rest of the queue drains FIFO once that turn ends on its own. No-op (error) if the item is not in the queue. Pass `queueIds` instead of `queueId` to deliver several at once: one turn, in queue order, with at most one interrupt, each message keeping its sender and attachments. The result lists `delivered`, `remaining` (with a reason) and `gone` (already left the queue, not an error). Ids come from `session_queue_list`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5511,14 +5511,20 @@
           "type": "string"
         },
         "queueId": {
+          "description": "One queued item's id, from `session_queue_list`.",
           "type": "string",
-          "minLength": 1,
-          "description": "The queued item's id, from `session_queue_list`."
+          "minLength": 1
+        },
+        "queueIds": {
+          "description": "Several queued item ids, delivered as one turn. Use instead of `queueId`.",
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
-      "required": [
-        "queueId"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },

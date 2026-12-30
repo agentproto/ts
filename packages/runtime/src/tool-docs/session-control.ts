@@ -70,8 +70,13 @@ export const sessionControlToolDoc = defineToolFamilyDoc({
           args: { sessionId: "sess_abc123", queueId: "q_example" },
           outcome: "The current turn is interrupted and the item becomes the new turn; the rest of the queue drains in order afterwards.",
         },
+        {
+          label: "Send several waiting prompts at once",
+          args: { sessionId: "sess_abc123", queueIds: ["q_first", "q_second"] },
+          outcome: "At most one interrupt, then one turn with both, in queue order, each keeping its sender and attachments.",
+        },
       ],
-      returns: "Delivery result. During compaction or a reserved dispatch, delivery returns an error and the item stays queued.",
+      returns: "Delivery result (with `queueIds`: `delivered`, `remaining` with a reason, `gone`, `interrupted`). During compaction or a reserved dispatch, delivery returns an error and the item stays queued.",
       pitfalls: ["The agent is told by a one-line notice that its turn was cut short to deliver this prompt: it loses the in-flight work of that turn."],
     },
     session_queue_drop: {

@@ -16,7 +16,7 @@ export interface HttpReservedRoute {
 }
 
 const SESSION_DRIVE =
-  "(?:prompt|chat|kill|interrupt|restart|handoff|terminal\\/input|continue-fresh|migrate|reap|archive|unarchive|retire|messages|queue\\/[^/]+\\/(?:promote|deliver))"
+  "(?:prompt|chat|kill|interrupt|restart|handoff|terminal\\/input|continue-fresh|migrate|reap|archive|unarchive|retire|messages|queue\\/deliver|queue\\/[^/]+\\/(?:promote|deliver))"
 
 export const HTTP_RESERVED_ROUTES: readonly HttpReservedRoute[] = [
   { method: "POST", path: /^\/approvals\/[^/]+\/decision$/, label: "POST /approvals/:id/decision", act: "approval_card_decision", ownerOnly: true },

@@ -6881,26 +6881,7 @@ code { color: #9ad; }
     json(200, { ok: true, id, queueId, position: result.position })
     return true
   }
-  // Deliver-now: interrupt whatever's mid-flight and dispatch THIS item as
-  // the new turn (`session_queue_deliver`). The "I need this NOW" op.
-  const queueDeliverMatch = path.match(/^\/sessions\/([^/]+)\/queue\/([^/]+)\/deliver$/)
-  if (queueDeliverMatch && req.method === "POST") {
-    const id = queueDeliverMatch[1]
-    const queueId = queueDeliverMatch[2]
-    if (!id || !queueId) return false
-    try {
-      const result = await registry.deliverQueuedPrompt(id, queueId)
-      if (!result.delivered) {
-        json(404, { error: "queued_item_not_found", id, queueId })
-        return true
-      }
-      json(200, { ok: true, id, queueId, interrupted: result.interrupted })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      json(msg.includes("no session") ? 404 : 409, { error: "deliver_queued_failed", message: msg })
-    }
-    return true
-  }
+  if (await handleQueueDeliver(req, path, registry, json)) return true
   // ── Typed session messages (AIP-46 §Session messages) ─────────────
   // POST /sessions/:id/messages: send a message TO :id. The sender is
   // resolved exactly as on `/mcp`: the `?callerSessionId=<id>` query, else
@@ -8865,6 +8846,7 @@ import { prepareOwnerLauncher } from "./routes/owner-launcher.js"; import { guar
 import { TOOLS_PATH, serveTools } from "../tools/rest-call/route.js"; import { linkProofUseFor, disposeOwnerOpening, handleOwnerKeyToolCall, handleOwnerOpening, ownerKeyLiveFor, ownerOpeningTunnelAllowed } from "./routes/owner-opening.js"
 import { parseOperatorKillReason } from "./routes/request-helpers.js"
 import { readBoundedJson, readJsonBody } from "./http-request-body.js"
+import { handleQueueDeliver } from "./routes/queue-deliver.js"
 import { noteMcpRequest, observeMcpRequest } from "./mcp-request-timing.js"
 import { createRequestTiming, emitForwardedRequestDiagnostic } from "./request-timing.js"
 import { isJsonContentType } from "./content-type.js"
