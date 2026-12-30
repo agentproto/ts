@@ -4,7 +4,8 @@
  *
  * An absent key means {@link DEFAULT_REFUSED_ACTS}: answering an approval or a
  * permission request and confirming a pairing are closed unless the operator says otherwise.
- * `"allow"` opens every act. `{ "refuse": [<acts>] }` replaces the default list
+ * `"allow"` opens every act. A list that refuses `host_exec_and_auth` or
+ * `unclassified` also refuses `device_pairing`. `{ "refuse": [<acts>] }` replaces the default list
  * and refuses those acts to every caller that is not a proven operator, a
  * proven session or a verified scope (see `decision.ts`).
  *
@@ -42,6 +43,12 @@ const READ_REUSE_MS = 1000
 const KNOWN: ReadonlySet<string> = new Set(REFUSABLE_ACT_IDS)
 const STATE_FILE = "anonymous-operator-state.json"
 
+/** Confirming a pairing used to belong to these acts: a list that names one of them keeps it refused. */
+function withPairing(refused: Set<ReservedAct>): Set<ReservedAct> {
+  if (refused.has("host_exec_and_auth") || refused.has("unclassified")) refused.add("device_pairing")
+  return refused
+}
+
 export interface ParsedSetting {
   refused: ReadonlySet<ReservedAct>
   /** Short descriptions, none containing the value itself. */
@@ -66,7 +73,7 @@ export function parseAnonymousOperator(raw: unknown): ParsedSetting {
   // Like a strict schema: a key other than `refuse` is a problem, so the last valid value is kept with it.
   const extra = Object.keys(raw as object).filter(k => k !== "refuse").length
   if (extra > 0) problems.push(`${extra} unknown key(s) ignored`)
-  return { refused, problems }
+  return { refused: withPairing(refused), problems }
 }
 
 /** What a strict read of the config file found under `defaults.identity`. */
@@ -132,7 +139,7 @@ const stateFile = (): string => join(agentprotoHome(), STATE_FILE)
 async function loadState(): Promise<ReadonlySet<ReservedAct>> {
   try {
     const list = (JSON.parse(await fs.readFile(stateFile(), "utf8")) as { refuse?: unknown }).refuse
-    if (Array.isArray(list)) return new Set(list.filter((a): a is ReservedAct => typeof a === "string" && KNOWN.has(a)))
+    if (Array.isArray(list)) return withPairing(new Set(list.filter((a): a is ReservedAct => typeof a === "string" && KNOWN.has(a))))
   } catch {
     // no last valid value on disk
   }

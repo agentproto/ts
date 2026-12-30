@@ -223,7 +223,8 @@ enrollment through `device_offer` uses its own approval flow.
 `defaults.identity.anonymousOperator` governs this check through the
 `device_pairing` act. The value `"allow"` reopens it. An explicit
 `{ "refuse": [...] }` replaces the default list, so include
-`device_pairing` in that list to keep confirmation owner-only.
+`device_pairing` in that list to keep confirmation owner-only. A list that
+names `host_exec_and_auth` or `unclassified` includes it on its own.
 
 ### Persistence, reconnect epochs, autoconnect
 

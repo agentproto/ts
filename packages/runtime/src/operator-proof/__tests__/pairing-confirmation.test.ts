@@ -12,7 +12,7 @@ import { createGateway, type GatewayHandle } from "../../index.js"
 import { mintSessionToken, SESSION_TOKEN_HEADER } from "../../sessions/credentials.js"
 import { ensureOperatorCredentialFile, operatorCredentialHeaders } from "../client.js"
 import { httpReservedActOf } from "../http-routes.js"
-import { resetAnonymousOperatorPolicy } from "../policy.js"
+import { refusedActs, resetAnonymousOperatorPolicy } from "../policy.js"
 import { gateActOf, reservedActsReport, resetReservedActCounts } from "../reserved-acts.js"
 
 const CODE = "abcdef01"
@@ -114,6 +114,21 @@ async function confirmHttp(gw: GatewayHandle, headers: Record<string, string>) {
 }
 
 describe("pairing confirmation", () => {
+  it.each([["host_exec_and_auth"], ["unclassified"]])("a list that refuses %s keeps both doors refused", async act => {
+    const { gw, registry } = await start({ refuse: [act] })
+    expect(JSON.parse(await (await confirmTool(gw, {})).text()).result).toMatchObject({ isError: true })
+    expect((await confirmHttp(gw, { origin: gw.url })).status).toBe(403)
+    expect(registry.confirmPending).not.toHaveBeenCalled()
+  }, 30_000)
+
+  it("a last valid list saved before the act existed keeps it refused when the config cannot be read", async () => {
+    home = await mkdtemp(join(tmpdir(), "pairing-confirmation-"))
+    vi.stubEnv("AGENTPROTO_HOME", home)
+    await writeFile(join(home, "anonymous-operator-state.json"), JSON.stringify({ refuse: ["host_exec_and_auth"] }))
+    resetAnonymousOperatorPolicy({ read: async () => ({ state: "unreadable", problem: "broken" }) })
+    expect([...(await refusedActs())].sort()).toEqual(["device_pairing", "host_exec_and_auth"])
+  })
+
   it.each([
     ["an unproved tool call", "tool", false],
     ["an unproved HTTP call", "http", false],
