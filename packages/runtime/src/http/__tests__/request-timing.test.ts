@@ -454,7 +454,7 @@ it("counts a request as open until its response closes", async () => {
 })
 
 it.each([
-  { ms: 1001, contentType: undefined, expected: ["[slow-request] route=/sessions duration_ms=1001.0 aborted=true"] },
+  { ms: 1001, contentType: undefined, expected: ["[slow-request] route=/sessions/:id duration_ms=1001.0 aborted=true"] },
   { ms: 1000, contentType: undefined, expected: [] },
   { ms: 1001, contentType: "text/event-stream", expected: [] },
 ])("logs a slow request its client gave up on ($ms ms, $contentType)", async ({ ms, contentType, expected }) => {
@@ -468,10 +468,32 @@ it.each([
     },
     async base => {
       const client = new AbortController()
-      await fetch(`${base}/sessions`, { signal: client.signal })
+      await fetch(`${base}/sessions/private-id?token=private-query`, { signal: client.signal })
       client.abort()
       await vi.waitFor(() => expect(openRequestCounts()).toEqual({}))
     },
   )
   expect(lines).toEqual(expected)
+})
+
+it.each([
+  { registered: true, expected: { "mcp:usage_rollup": 1 } },
+  { registered: false, expected: { "/mcp/:id": 1 } },
+])("names an open tool call only when the tool is registered ($registered)", async ({ registered, expected }) => {
+  let during: Record<string, number> = {}
+  await withTimingServer(
+    { env: {}, slowRequests: true },
+    (req, res, timing) => {
+      timing.noteParsedBody(req, {
+        method: "tools/call",
+        params: { name: registered ? "usage_rollup" : "private-token", arguments: { secret: "private" } },
+      }, name => name === "usage_rollup")
+      during = openRequestCounts()
+      res.end()
+    },
+    async base => {
+      await (await fetch(`${base}/mcp/private-path?token=private-query`)).text()
+    },
+  )
+  expect(during).toEqual(expected)
 })

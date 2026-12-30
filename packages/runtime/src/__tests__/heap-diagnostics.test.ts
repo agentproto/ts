@@ -118,7 +118,11 @@ describe("startHeapMonitor", () => {
     gcAt(1012)
     expect(lines).toHaveLength(2)
     expect(lines[1]).toMatch(/ climb=512MB$/)
-    gcAt(1500)
+    // A floor that swings does not repeat the line: only a further rise does.
+    for (let i = 0; i < 20; i++) {
+      gcAt(500)
+      gcAt(1500)
+    }
     expect(lines).toHaveLength(2)
     gcAt(1524)
     expect(lines).toHaveLength(3)
