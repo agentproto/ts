@@ -426,6 +426,17 @@ describe("a data dir in an agentproto home", () => {
     }
   })
 
+  it("is not a folder that holds where a linked entry of the home leads", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "location-outside-"))
+    try {
+      await mkdir(join(outside, "sessions"))
+      await symlink(join(outside, "sessions"), join(home, "sessions"))
+      expect(await checkDataLocation(outside)).toMatchObject({ ok: false, rule: "access-records" })
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
+  })
+
   it("is not there through a link either, and its usual place stays accepted", async () => {
     await mkdir(join(home, "runs"))
     await symlink(join(home, "runs"), join(home, "elsewhere"))

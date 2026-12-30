@@ -393,6 +393,35 @@ describe("a folder a home links elsewhere", () => {
     },
   )
 
+  it.each(["sessions", "workspaces"])("does not take whole a folder that holds where a linked %s leads", name => {
+    linked(name)
+    const parent = join(root, "disk")
+    expect(refused(parent, true)).toBe(true)
+    expect(unreadable(parent, true)).toBe(true)
+    expect(refused(parent)).toBe(false)
+  })
+
+  it("leaves both homes open when one links to the other", () => {
+    const before = process.env.HOME
+    process.env.HOME = join(root, "user")
+    try {
+      mkdirSync(join(root, "user", ".agentproto"), { recursive: true })
+      symlinkSync(home, join(root, "user", ".agentproto", "other"))
+      for (const name of ["app-data", "worktrees"]) expect(verdict(join(home, name, "a"))).toEqual({ read: true, write: true })
+      expect(refused(join(home, "worktrees"), true)).toBe(false)
+    } finally {
+      if (before === undefined) delete process.env.HOME
+      else process.env.HOME = before
+    }
+  })
+
+  it.each([
+    ["WorkSpaces", { read: false, write: false }],
+    ["WorkTrees", { read: true, write: true }],
+  ])("judges a link named %s whatever its case", (name, expected) => {
+    for (const way of linked(name)) expect(verdict(join(way, "a"))).toEqual(expected)
+  })
+
   it("keeps the rules below runs and app-state", () => {
     for (const way of linked("runs")) {
       mkdirSync(join(way, "done"), { recursive: true })

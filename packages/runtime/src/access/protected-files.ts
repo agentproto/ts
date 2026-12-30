@@ -330,20 +330,22 @@ const linkedEntries = (home: string): string[] => {
   }
 }
 
+/** Whether `at` leads to a home or above one. */
+const reachesHome = (at: Map<string, string[]>): boolean => homes().some(home => atOrBelow(anchors(physical(home)), at))
+
 /**
  * `target` as the homes' own links name it: once for each link that leads to it
  * or above it. A link that leads to a home or above one is left out, as it would
  * close everything around that home.
  */
 function throughLinks(target: Map<string, string[]>): string[][] {
-  return homes().flatMap(home => {
-    const self = anchors(physical(home))
-    return linkedEntries(home).flatMap(name => {
+  return homes().flatMap(home =>
+    linkedEntries(home).flatMap(name => {
       const at = anchors(resolved(join(home, name), []))
-      const rest = atOrBelow(self, at) ? undefined : namesBelow(target, at)
+      const rest = reachesHome(at) ? undefined : namesBelow(target, at)
       return rest === undefined ? [] : [[fold(name), ...rest]]
-    })
-  })
+    }),
+  )
 }
 
 /** The names that lead to `target` from the innermost home it lies in, if it lies in one. */
@@ -399,6 +401,16 @@ function refuse(path: string, held: readonly string[], act: Act, why: string): v
       // An app writes all it likes below its data dir: never where runs and ledgers are kept.
       if (act.appData === true && (view[0] === "runs" || view[0] === "app-state")) throw new ProtectedPathError(path, why)
       if (act.subtree === true && why === NOT_WRITTEN && holdsJournal(real, view)) throw new ProtectedPathError(path, why)
+    }
+    // A folder that holds where a closed entry of a home leads is not taken whole.
+    if (act.subtree === true) {
+      for (const home of homes()) {
+        for (const name of linkedEntries(home)) {
+          const at = resolved(join(home, name), [])
+          const led = anchors(at)
+          if (!reachesHome(led) && atOrBelow(led, target) && closedByPlace(at, [fold(name)], why, false)) throw new ProtectedPathError(path, why)
+        }
+      }
     }
     for (const one of held) {
       const links: string[] = []

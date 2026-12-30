@@ -91,6 +91,11 @@ not followed in this way.
   `review_export` or a new manifest.
 - Using a folder that holds a secret (a home folder, say) as an app folder, a
   skill to import, or an artifact to add.
+- Writing with the daemon's tools in a checkout that a `skills`, `agents`,
+  `packs`, `workflows` or `roles` folder of a home is linked to: the linked
+  folder of the checkout is read only.
+- Reaching what a home links a name that is not open to, and taking whole a
+  folder that holds it.
 
 ## Limit
 
