@@ -497,6 +497,26 @@ RUN agentproto serve --port 18790 --bind 127.0.0.1 --workspace /home/user >/tmp/
     curl -fsS http://127.0.0.1:18790/health >/dev/null \\
       || (echo "smoke: daemon /health never came up" && cat /tmp/serve.log && kill $SERVE_PID && exit 1); \\
     kill $SERVE_PID
+
+# --- User-level npm prefix: the unprivileged \`user\` account must be able to
+#     run \`npm install -g\` without EACCES on root-owned /usr. The baked
+#     packages above stay in root's system npm tree and are validated by the
+#     checks above; the user prefix ENV is set only after them so \`npm ls -g\`
+#     and the agentproto/adapter smoke checks keep inspecting the baked tree. ---
+
+# Create a writable prefix under the user's home and point npm at it. Put the
+# user bin directory first on PATH so user-installed packages take precedence.
+RUN mkdir -p /home/user/.npm-global \\
+  && chown user:"$(id -gn user)" /home/user/.npm-global
+ENV NPM_CONFIG_PREFIX=/home/user/.npm-global
+ENV PATH=/home/user/.npm-global/bin:\${PATH}
+
+# 6. Verify as \`user\` that the resulting npm prefix is exactly the writable
+#    home directory above (not root-owned /usr).
+RUN su -s /bin/sh user -c 'test "$(npm config get prefix)" = "/home/user/.npm-global" \\
+      && touch /home/user/.npm-global/.write-test \\
+      && rm -f /home/user/.npm-global/.write-test' \\
+  || (echo "smoke: user npm prefix is not writable /home/user/.npm-global" && exit 1)
 `
 
 const pinList = [
