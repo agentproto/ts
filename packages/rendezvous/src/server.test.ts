@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest"
+import { describe, it, expect, afterEach, vi } from "vitest"
 import { WebSocket } from "ws"
 import { createRendezvousServer, RV_CLOSE, type RendezvousServer } from "./server.js"
 
@@ -151,6 +151,210 @@ describe("rendezvous server — matching + splice", () => {
     expect(await atD2).toBe("second-life")
     d2.close()
     c2.close()
+  })
+})
+
+describe("rendezvous server — pre-splice frames", () => {
+  const delay = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
+
+  function collect(ws: WebSocket): string[] {
+    const out: string[] = []
+    ws.on("message", (data: Buffer) => out.push(data.toString("utf8")))
+    return out
+  }
+
+  it("keeps frames sent by a client parked first and delivers them in order on splice", async () => {
+    const { server, url } = await start()
+    const client = dial(url, "client", "tok-early-client")
+    await opened(client)
+    client.send("early-1")
+    client.send("early-2")
+    await delay(30)
+
+    const daemon = dial(url, "daemon", "tok-early-client")
+    const got = collect(daemon)
+    await opened(daemon)
+    // A frame sent after the splice must not overtake the flushed ones.
+    client.send("after-splice")
+    await vi.waitFor(() => expect(got.length).toBeGreaterThanOrEqual(3))
+    expect(got).toEqual(["early-1", "early-2", "after-splice"])
+    expect(server.stats.active).toBe(1)
+
+    daemon.close()
+    client.close()
+  })
+
+  it("keeps frames sent by a daemon parked first", async () => {
+    const { url } = await start()
+    const daemon = dial(url, "daemon", "tok-early-daemon")
+    await opened(daemon)
+    daemon.send("daemon-early-1")
+    daemon.send("daemon-early-2")
+    await delay(30)
+
+    const client = dial(url, "client", "tok-early-daemon")
+    const got = collect(client)
+    await opened(client)
+    await vi.waitFor(() => expect(got.length).toBeGreaterThanOrEqual(2))
+    expect(got).toEqual(["daemon-early-1", "daemon-early-2"])
+
+    daemon.close()
+    client.close()
+  })
+
+  it("drops a closed parked socket's frames before another socket parks on the token", async () => {
+    const { server, url } = await start()
+    const stale = dial(url, "client", "tok-replaced")
+    await opened(stale)
+    stale.send("stale-frame")
+    await delay(20)
+    const staleClosed = closedCode(stale)
+    stale.close()
+    await staleClosed
+    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
+
+    const fresh = dial(url, "client", "tok-replaced")
+    await opened(fresh)
+    fresh.send("fresh-frame")
+    await delay(20)
+
+    const daemon = dial(url, "daemon", "tok-replaced")
+    const got = collect(daemon)
+    await opened(daemon)
+    fresh.send("next-frame")
+    await vi.waitFor(() => expect(got.length).toBeGreaterThanOrEqual(2))
+    expect(got).toEqual(["fresh-frame", "next-frame"])
+    expect(got).not.toContain("stale-frame")
+    daemon.close()
+    fresh.close()
+  })
+
+  it("drops a timed-out parked socket's frames before another socket parks on the token", async () => {
+    const { server, url } = await start({ parkTimeoutMs: 80 })
+    const stale = dial(url, "client", "tok-expired-early")
+    await opened(stale)
+    stale.send("stale-frame")
+    const code = await closedCode(stale, 2000)
+    expect(code).toBe(RV_CLOSE.parkTimeout)
+    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
+
+    const fresh = dial(url, "client", "tok-expired-early")
+    await opened(fresh)
+    fresh.send("fresh-frame")
+    await delay(20)
+
+    const daemon = dial(url, "daemon", "tok-expired-early")
+    const got = collect(daemon)
+    await opened(daemon)
+    await vi.waitFor(() => expect(got.length).toBeGreaterThanOrEqual(1))
+    expect(got).toEqual(["fresh-frame"])
+    daemon.close()
+    fresh.close()
+  })
+
+  it("closes a parked socket past the per-socket frame or byte cap", async () => {
+    const { server, url } = await start()
+    const frames = dial(url, "client", "tok-over-frames")
+    await opened(frames)
+    frames.send("one")
+    frames.send("two")
+    frames.send("three")
+    expect(await closedCode(frames, 2000)).toBe(RV_CLOSE.parkedBufferOverflow)
+    // The overflowed socket's queued frames are gone: a fresh socket on the
+    // token starts empty.
+    await vi.waitFor(() => expect(server.stats.parked).toBe(0))
+    const fresh = dial(url, "client", "tok-over-frames")
+    await opened(fresh)
+    fresh.send("fresh")
+    await delay(20)
+    const daemon = dial(url, "daemon", "tok-over-frames")
+    const got = collect(daemon)
+    await opened(daemon)
+    await vi.waitFor(() => expect(got.length).toBeGreaterThanOrEqual(1))
+    expect(got).toEqual(["fresh"])
+    daemon.close()
+    fresh.close()
+
+    const bytes = dial(url, "client", "tok-over-bytes")
+    await opened(bytes)
+    bytes.send(Buffer.alloc(8 * 1024 + 1, 0x61))
+    expect(await closedCode(bytes, 2000)).toBe(RV_CLOSE.parkedBufferOverflow)
+    expect(server.stats.refused).toBeGreaterThanOrEqual(2)
+  })
+
+  it("holds a second frame that lands exactly on the global byte cap", async () => {
+    const { url } = await start()
+    const sockets: WebSocket[] = []
+    // 7 * 8192 = 57344 bytes; an 8th socket's two 4096-byte frames reach the
+    // exact 65536-byte global cap (its own frames must not be counted twice).
+    for (let i = 0; i < 7; i++) {
+      const ws = dial(url, "client", `tok-exact-fill-${i}`)
+      sockets.push(ws)
+      await opened(ws)
+      ws.send("f".repeat(8 * 1024))
+      await delay(10)
+    }
+    const exact = dial(url, "client", "tok-exact-limit")
+    sockets.push(exact)
+    await opened(exact)
+    exact.send("a".repeat(4096))
+    await delay(10)
+    exact.send("b".repeat(4096))
+    await delay(20)
+
+    const daemon = dial(url, "daemon", "tok-exact-limit")
+    const got = collect(daemon)
+    await opened(daemon)
+    await vi.waitFor(() => expect(got.length).toBeGreaterThanOrEqual(2))
+    expect(got).toEqual(["a".repeat(4096), "b".repeat(4096)])
+    daemon.close()
+    for (const ws of sockets) ws.close()
+  })
+
+  it("leaves a parked socket parked when the global cap is full, without partial or later early frames", async () => {
+    const { server, url } = await start()
+    const sockets: WebSocket[] = []
+    for (let i = 0; i < 7; i++) {
+      const ws = dial(url, "client", `tok-gfill-${i}`)
+      sockets.push(ws)
+      await opened(ws)
+      ws.send("f".repeat(8 * 1024))
+      await delay(10)
+    }
+    const first = dial(url, "client", "tok-gfull-first")
+    sockets.push(first)
+    await opened(first)
+    first.send("H".repeat(4096))
+    await delay(10)
+    const second = dial(url, "client", "tok-gfull-second")
+    sockets.push(second)
+    await opened(second)
+    second.send("Y".repeat(4096))
+    await delay(10)
+
+    let overClosed = false
+    first.once("close", () => {
+      overClosed = true
+    })
+    // The global cap is now exactly full (65536 bytes). This frame cannot be
+    // kept: it drops `first`'s already-held frame and every later early frame,
+    // and `first` stays parked.
+    first.send("over-frame")
+    first.send("later-frame")
+    await delay(40)
+    expect(overClosed).toBe(false)
+    expect(first.readyState).toBe(WebSocket.OPEN)
+    expect(server.stats.parked).toBe(9)
+
+    const daemon = dial(url, "daemon", "tok-gfull-first")
+    const got = collect(daemon)
+    await opened(daemon)
+    first.send("post-1")
+    first.send("post-2")
+    await vi.waitFor(() => expect(got.length).toBeGreaterThanOrEqual(2))
+    expect(got).toEqual(["post-1", "post-2"])
+    daemon.close()
+    for (const ws of sockets) ws.close()
   })
 })
 

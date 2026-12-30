@@ -22,6 +22,12 @@
  *     `idleTimeoutMs` is torn down.
  *   - **Max message size**: frames larger than `maxMessageBytes` close the
  *     offending socket (ws `maxPayload`).
+ *   - **Early frames**: a socket that arrives first may send before its
+ *     counterpart is parked (the client's sealed handshake hello). Those
+ *     frames are buffered in order, under a small per-socket and global cap,
+ *     and flushed on splice. Past a per-socket cap the parked socket is
+ *     closed; when only the global cap is full its frame is dropped, along
+ *     with that socket's held and later early frames, and it stays parked.
  *   - **Per-IP rate limit**: token *attempts* are limited per source IP (keyed
  *     by the real socket address, never a client-supplied `X-Forwarded-For`).
  *   - **Concurrency guard** ("single-use"): a token that is currently parked or
@@ -57,6 +63,8 @@ export const RV_CLOSE = {
   /** Idle timeout after splice — distinct from parkTimeout so a client can
    *  tell "no counterpart ever arrived" from "the pair went quiet". */
   idleTimeout: 4411,
+  /** A parked socket queued more early frames than the broker holds for it. */
+  parkedBufferOverflow: 4412,
 } as const
 
 export interface RendezvousServerOptions {
@@ -113,11 +121,41 @@ const MAX_TOKEN_LEN = 128
 
 type Side = "daemon" | "client"
 
+/** A frame received while a socket was parked, held until its counterpart
+ *  arrives. */
+interface ParkedFrame {
+  data: Buffer
+  isBinary: boolean
+}
+
+/** Caps for the pre-splice queue. A real pair/v2 sealed hello is one frame,
+ *  well under 1 KiB (~800 B without close reports; < 8 KiB even with the
+ *  maximum five reports), so two frames / 8 KiB per parked socket is the
+ *  working bound. Across all parked sockets: 64 frames / 64 KiB. Past the
+ *  per-socket cap the offender is closed with `parkedBufferOverflow`; past
+ *  the global cap its frame (and its socket's held/later early frames) are
+ *  dropped while it stays parked. */
+const MAX_PARKED_FRAMES = 2
+const MAX_PARKED_BYTES = 8 * 1024
+const MAX_PARKED_TOTAL_FRAMES = 64
+const MAX_PARKED_TOTAL_BYTES = 64 * 1024
+
 interface Parked {
   side: Side
   token: string
   ws: WebSocket
   parkTimer: ReturnType<typeof setTimeout>
+  /** Frames the parked socket sent before its counterpart showed up. The
+   *  broker cannot answer them, so it holds them in arrival order and flushes
+   *  them on splice — a client that dials first sends its handshake hello
+   *  before the daemon's socket is parked, and dropping it stalls the
+   *  handshake until a timeout. */
+  buffered: ParkedFrame[]
+  bufferedBytes: number
+  /** Set once the global parked-buffer cap refused a frame for this socket:
+   *  none of its earlier or later pre-splice frames are kept. */
+  discarding: boolean
+  stopBuffering: () => void
 }
 
 export function createRendezvousServer(
@@ -142,6 +180,16 @@ export function createRendezvousServer(
 
   let totalSplices = 0
   let refused = 0
+  /** Buffered early frames across every currently parked socket. */
+  let parkedFrames = 0
+  let parkedBytes = 0
+
+  function dropParkedBuffer(entry: Parked): void {
+    parkedFrames -= entry.buffered.length
+    parkedBytes -= entry.bufferedBytes
+    entry.buffered = []
+    entry.bufferedBytes = 0
+  }
 
   const httpServer = createServer((req, res) => {
     // Health probe endpoint — used by load balancers and orchestrators.
@@ -205,7 +253,13 @@ export function createRendezvousServer(
       }
       waiting.delete(token)
       clearTimeout(parked.parkTimer)
-      splice(parked, { side, ws }, token)
+      parked.stopBuffering()
+      const early = parked.buffered
+      parkedFrames -= early.length
+      parkedBytes -= parked.bufferedBytes
+      parked.buffered = []
+      parked.bufferedBytes = 0
+      splice({ side: parked.side, ws: parked.ws, buffered: early }, { side, ws }, token)
       return
     }
 
@@ -219,8 +273,11 @@ export function createRendezvousServer(
 
     // First arrival: park and wait for the counterpart.
     const parkTimer = setTimeout(() => {
-      if (waiting.get(token)?.ws === ws) {
+      const current = waiting.get(token)
+      if (current?.ws === ws) {
         waiting.delete(token)
+        current.stopBuffering()
+        dropParkedBuffer(current)
         refused++
         log(`[rendezvous] park timeout for ${side} token from ${ip}`)
         closeWs(ws, RV_CLOSE.parkTimeout, "park_timeout")
@@ -228,28 +285,75 @@ export function createRendezvousServer(
     }, parkTimeoutMs)
     if (typeof parkTimer.unref === "function") parkTimer.unref()
 
-    const entry: Parked = { side, token, ws, parkTimer }
+    const entry: Parked = {
+      side,
+      token,
+      ws,
+      parkTimer,
+      buffered: [],
+      bufferedBytes: 0,
+      discarding: false,
+      stopBuffering: () => {},
+    }
+    // Hold anything the parked socket sends until its counterpart arrives:
+    // dropping early frames (the client's handshake hello) loses the whole
+    // first round trip and both peers sit out their timeouts.
+    const onParkedMessage = (data: Buffer, isBinary: boolean): void => {
+      if (entry.discarding) return
+      const perSocketOverflow =
+        entry.buffered.length + 1 > MAX_PARKED_FRAMES ||
+        entry.bufferedBytes + data.length > MAX_PARKED_BYTES
+      if (perSocketOverflow) {
+        waiting.delete(token)
+        clearTimeout(parkTimer)
+        entry.stopBuffering()
+        dropParkedBuffer(entry)
+        refused++
+        log(`[rendezvous] parked buffer overflow for ${side} token from ${ip}`)
+        closeWs(ws, RV_CLOSE.parkedBufferOverflow, "parked_buffer_overflow")
+        return
+      }
+      // The global totals already include this socket's held frames. Past the
+      // global cap the socket stays parked (as before): drop this frame and
+      // every held/later early frame of this socket so nothing partial or out
+      // of order can reach its counterpart.
+      if (
+        parkedFrames + 1 > MAX_PARKED_TOTAL_FRAMES ||
+        parkedBytes + data.length > MAX_PARKED_TOTAL_BYTES
+      ) {
+        entry.discarding = true
+        dropParkedBuffer(entry)
+        return
+      }
+      entry.buffered.push({ data, isBinary })
+      entry.bufferedBytes += data.length
+      parkedFrames += 1
+      parkedBytes += data.length
+    }
+    ws.on("message", onParkedMessage)
+    entry.stopBuffering = () => {
+      ws.off("message", onParkedMessage)
+    }
     waiting.set(token, entry)
 
     // If the parked socket drops before its counterpart arrives, stop tracking
-    // it so a later same-token connect isn't wrongly refused as "in use".
-    ws.on("close", () => {
+    // it so a later same-token connect isn't wrongly refused as "in use", and
+    // drop whatever it had queued so it can never reach a later counterpart.
+    const abandonParked = (): void => {
       if (waiting.get(token) === entry) {
         clearTimeout(parkTimer)
         waiting.delete(token)
+        entry.stopBuffering()
+        dropParkedBuffer(entry)
       }
-    })
-    ws.on("error", () => {
-      if (waiting.get(token) === entry) {
-        clearTimeout(parkTimer)
-        waiting.delete(token)
-      }
-    })
+    }
+    ws.on("close", abandonParked)
+    ws.on("error", abandonParked)
   }
 
   function splice(
-    a: { side: Side; ws: WebSocket },
-    b: { side: Side; ws: WebSocket },
+    a: { side: Side; ws: WebSocket; buffered?: ParkedFrame[] },
+    b: { side: Side; ws: WebSocket; buffered?: ParkedFrame[] },
     token: string,
   ): void {
     active.add(token)
@@ -292,6 +396,14 @@ export function createRendezvousServer(
     }
     pipe(a.ws, b.ws)
     pipe(b.ws, a.ws)
+    // Deliver frames the parked side sent before the counterpart arrived, in
+    // arrival order, before anything sent after the splice.
+    for (const frame of a.buffered ?? []) {
+      if (b.ws.readyState === b.ws.OPEN) b.ws.send(frame.data, { binary: frame.isBinary })
+    }
+    for (const frame of b.buffered ?? []) {
+      if (a.ws.readyState === a.ws.OPEN) a.ws.send(frame.data, { binary: frame.isBinary })
+    }
   }
 
   async function close(): Promise<void> {

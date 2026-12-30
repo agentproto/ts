@@ -11,7 +11,7 @@
  * (Bun, Deno, browser) that ship native WebSocket.
  */
 
-import { utf8Decode } from "./bytes.js"
+import { utf8Decode, utf8Encode } from "./bytes.js"
 import { encodeFrame, parseFrame, type TunnelFrame } from "./frames.js"
 import type { FrameSink } from "./transport.js"
 
@@ -29,13 +29,40 @@ export interface WebSocketLike {
 
 const READY_OPEN = 1
 
+/** Same small bounds as the relay's parked-socket queue: a real sealed hello
+ *  is one frame under 1 KiB (a few KiB with the maximum close reports). This
+ *  adapter is shared, so past either cap it discards as it did before instead
+ *  of closing a caller whose peer legitimately sent more. */
+const MAX_EARLY_FRAMES = 2
+const MAX_EARLY_BYTES = 8 * 1024
+
 export function wrapWebSocket(ws: WebSocketLike): FrameSink {
   const frameHandlers = new Set<(frame: TunnelFrame) => void>()
   const closeHandlers = new Set<(reason?: string) => void>()
+  /** Frames that arrived before anyone subscribed (a peer can talk the
+   *  instant the socket opens, before the caller finishes its setup). Replayed,
+   *  in order, to the first `onFrame` subscriber only. */
+  const early: TunnelFrame[] = []
+  let earlyBytes = 0
+  let earlyOverflowed = false
+  let everSubscribed = false
   let isOpen = ws.readyState === READY_OPEN
   /** Why WE closed the socket, when we did: the close event itself only
    *  carries the code/reason the peer echoed back. */
   let localReason: string | undefined
+  /** A close/error that happened before any `onClose` subscriber, kept so the
+   *  first one still sees it. */
+  let finalCloseReason: string | undefined
+
+  const markClosed = (reason: string): void => {
+    if (!isOpen) return
+    isOpen = false
+    finalCloseReason = reason
+    const handlers = [...closeHandlers]
+    frameHandlers.clear()
+    closeHandlers.clear()
+    for (const h of handlers) h(reason)
+  }
 
   // The `ws` library delivers Buffer (a Uint8Array); the browser delivers
   // string or ArrayBuffer. We coerce to string and parse — everything we send
@@ -48,12 +75,25 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     else text = utf8Decode(ev.data)
     const frame = parseFrame(text)
     if (!frame) return
+    if (!everSubscribed) {
+      if (earlyOverflowed) return
+      const nextBytes = earlyBytes + utf8Encode(text).length
+      if (early.length + 1 > MAX_EARLY_FRAMES || nextBytes > MAX_EARLY_BYTES) {
+        early.length = 0
+        earlyBytes = 0
+        earlyOverflowed = true
+        return
+      }
+      early.push(frame)
+      earlyBytes = nextBytes
+      return
+    }
+    if (frameHandlers.size === 0) return
     for (const h of frameHandlers) h(frame)
   }
 
   const onClose = (ev?: { code?: number; reason?: string }): void => {
     if (!isOpen) return
-    isOpen = false
     // A close we asked for keeps our reason (a keepalive timeout, a decrypt
     // failure…); a remote or network close reports the WebSocket code and
     // reason, which is all that tells a hang-up from a dropped connection.
@@ -65,17 +105,11 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
       ].filter(Boolean)
       if (detail.length) reason += ` (${detail.join(" ")})`
     }
-    for (const h of closeHandlers) h(reason)
-    frameHandlers.clear()
-    closeHandlers.clear()
+    markClosed(reason)
   }
 
   const onError = (ev: { message?: string }): void => {
-    if (!isOpen) return
-    isOpen = false
-    for (const h of closeHandlers) h(ev.message ?? "transport.error")
-    frameHandlers.clear()
-    closeHandlers.clear()
+    markClosed(ev.message ?? "transport.error")
   }
 
   ws.addEventListener("message", onMessage)
@@ -106,9 +140,19 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     },
     onFrame(handler) {
       frameHandlers.add(handler)
+      if (!everSubscribed) {
+        everSubscribed = true
+        const queued = early.splice(0)
+        earlyBytes = 0
+        for (const frame of queued) handler(frame)
+      }
       return () => frameHandlers.delete(handler)
     },
     onClose(handler) {
+      if (finalCloseReason !== undefined) {
+        handler(finalCloseReason)
+        return () => {}
+      }
       closeHandlers.add(handler)
       return () => closeHandlers.delete(handler)
     },
