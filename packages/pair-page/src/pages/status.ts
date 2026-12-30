@@ -11,7 +11,7 @@
  */
 
 import { daemonOrigin } from "../lib/host"
-import { controlCenterUrl, isPairWorkerStatus, isPairingId, pairingScope, shouldAttemptRecovery, type PairState } from "../lib/pair"
+import { controlCenterUrl, isPairWorkerStatus, isPairingId, shouldAttemptRecovery, type PairState } from "../lib/pair"
 import {
   currentMode,
   forgetPairing,
@@ -21,12 +21,16 @@ import {
   registerPairingWorker,
   serviceWorkersSupported,
 } from "../lib/worker-client"
-import { describePersistence, ensurePersistence, type PersistenceState } from "../lib/storage"
+import { ensurePersistence, type PersistenceState } from "../lib/storage"
 import { handoffLooped } from "../lib/redirect-guard"
+import { currentDeviceKind } from "../lib/device"
 import { currentLang } from "../lib/lang"
-import { statusText } from "../lib/status-text"
+import { forgetDaemonPairing, pageResumeStorage } from "../lib/resume"
+import { createPoller } from "../lib/poll"
+import { chooseOpenTarget, planStatusTargets, rememberMissingTarget as rememberTarget } from "../lib/status-target"
+import { notPairedCopy, otherWaysLink, pairingSteps, statusText } from "../lib/status-text"
 import { isTelegramWebview, telegramLanguage } from "../lib/telegram"
-import { button, code, errorText, fingerprint, howToPair, linkButton, p, render, shell } from "../ui/dom"
+import { button, code, errorText, fingerprint, linkButton, orderedSteps, p, quietLink, render, shell } from "../ui/dom"
 import { telegramEnv, telegramNotice } from "../ui/telegram"
 
 /** How often to ask the worker for its state. Each message also keeps a worker
@@ -36,14 +40,6 @@ const POLL_MS = 2_500
 const WARNED_KEY = "agentproto-pair:storage-warned"
 
 type View = { state: PairState | "loading" | "error" | "stuck"; error?: { code: string; message: string } }
-
-/** Only ever send the user back inside this pairing's own scope. */
-function resolveNext(id: string, fromQuery: string | null, here: string | null): string {
-  for (const candidate of [fromQuery, here]) {
-    if (candidate && candidate.startsWith(pairingScope(id)) && !candidate.includes("//")) return candidate
-  }
-  return controlCenterUrl(id)
-}
 
 function isPairState(s: string | null): s is PairState {
   return (
@@ -68,16 +64,27 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   const lang = currentLang(telegramLanguage(telegramEnv()))
   const text = statusText(lang)
   if (typeof document !== "undefined") document.documentElement.lang = lang
+  const device = currentDeviceKind()
   let name: string | null = null
   let fp: string | null = null
   let reg: ServiceWorkerRegistration | null = null
-  let storageNote: string | null = null
+  const poller = createPoller(POLL_MS)
   let persistence: PersistenceState = "unknown"
   let nextUrl = controlCenterUrl(id)
+  let requestedDeep = deep
+  let explicitTarget = false
+  let resumePath: string | null = null
+  let stopped = false
+  const resumeStorage = pageResumeStorage()
 
   const forget = async (): Promise<void> => {
-    await forgetPairing(id)
+    await forgetDaemonPairing(id, resumeStorage, forgetPairing)
     window.location.replace("/pair")
+  }
+
+  /** Remember the requested app only once a missing credential is confirmed. */
+  const rememberMissingTarget = (): void => {
+    rememberTarget(id, { requestedDeep, explicitTarget, resumePath }, true, resumeStorage, Date.now())
   }
 
   // The worker answers every POLL_MS with the same state most of the time.
@@ -85,7 +92,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
   // a tap, so draw only when what's shown changes.
   let shown = ""
   const draw = (view: View): void => {
-    const key = JSON.stringify([view.state, view.error?.message ?? "", name, fp, storageNote, persistence])
+    const key = JSON.stringify([view.state, view.error?.message ?? "", name, fp, persistence])
     if (key === shown) return
     shown = key
     const daemon = name ?? text.daemonFallback
@@ -149,7 +156,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           shell(
             { eyebrow: text.revoked.eyebrow, title: text.revoked.title(daemon), tone: "danger" },
             p(text.revoked.body),
-            ...howToPair(lang),
+            orderedSteps(pairingSteps(lang, device)),
             button(text.revoked.forgetDaemon, () => void forget(), { variant: "danger" }),
           ),
         )
@@ -160,26 +167,26 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
           shell(
             { eyebrow: text.outdated.eyebrow, title: text.outdated.title, tone: "danger" },
             p(text.outdated.body(daemon)),
-            ...howToPair(lang),
+            orderedSteps(pairingSteps(lang, device)),
             button(text.outdated.forgetOldPairing, () => void forget(), { variant: "danger" }),
           ),
         )
         return
-      case "not_paired":
+      case "not_paired": {
+        const copy = notPairedCopy(lang, device, requestedDeep)
         render(
           root,
           shell(
-            { eyebrow: text.notPaired.eyebrow, title: text.notPaired.title },
+            { eyebrow: copy.eyebrow, title: copy.title },
             inTelegram ? telegramNotice(window.location.href, [], lang) : null,
-            p(text.notPaired.body),
-            warn,
-            storageNote ? p(code(storageNote)) : null,
-            ...howToPair(lang),
-            button(text.notPaired.pairAgain, () => window.location.assign("/pair")),
-            button(text.notPaired.seePairedDaemons, () => window.location.assign("/pair"), { variant: "secondary" }),
+            orderedSteps(copy.steps),
+            p(copy.once),
+            button(copy.button, () => void recheck()),
+            quietLink(otherWaysLink(lang)),
           ),
         )
         return
+      }
       case "error":
         render(
           root,
@@ -190,6 +197,74 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
         )
         return
     }
+  }
+
+  async function follow(): Promise<void> {
+    if (stopped) return
+    if (!reg) {
+      reg = await registerPairingWorker(id)
+      if (stopped) return
+    }
+    postToWorker(reg, { type: "agentproto-pair:status" })
+    poller.start(() => {
+      if (reg) postToWorker(reg, { type: "agentproto-pair:status" })
+    })
+  }
+
+  /** The main button of the simple not_paired screen: look for a credential
+   *  again (the pairing may just have completed in this browser) and follow
+   *  the worker to the app once it is open. */
+  async function recheck(): Promise<void> {
+    if (stopped) return
+    try {
+      const credential = await pairStore().get(id)
+      if (stopped) return
+      if (credential) {
+        name = credential.name
+        fp = credential.fingerprint
+      } else {
+        const hasRecovery = (await recoveryStore().get(id).catch(() => undefined)) !== undefined
+        if (!shouldAttemptRecovery(false, hasRecovery)) {
+          rememberMissingTarget()
+          draw({ state: "not_paired" })
+          return
+        }
+      }
+      draw({ state: "connecting" })
+      await follow()
+    } catch (err) {
+      if (!stopped) {
+        draw({ state: "error", error: { code: "error", message: err instanceof Error ? err.message : String(err) } })
+      }
+    }
+  }
+
+  function onMessage(event: MessageEvent): void {
+    const status = event.data
+    if (stopped || !isPairWorkerStatus(status) || status.id !== id) return
+    if (status.daemonName) name = status.daemonName
+    if (status.state === "not_paired") rememberMissingTarget()
+    if (status.state === "open") {
+      stopped = true
+      poller.stop()
+      // The page's own requested app wins over any stored path; the stored
+      // path is only a fallback when no app was requested. Either way the
+      // slot is cleared now so no path is left behind.
+      const target = chooseOpenTarget(id, { requestedDeep, explicitTarget }, nextUrl, resumeStorage, Date.now())
+      nextUrl = target
+      // A browser that may erase the pairing: show the warning once per tab
+      // session instead of passing straight through it.
+      const ss = safeSessionStorage()
+      if (persistence === "best-effort" && ss && !ss.getItem(WARNED_KEY)) {
+        ss.setItem(WARNED_KEY, "1")
+        draw({ state: "open" })
+        return
+      }
+      if (handoffLooped(safeSessionStorage(), id, target)) draw({ state: "stuck" })
+      else window.location.replace(target)
+      return
+    }
+    draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
   }
 
   if (!isPairingId(id)) {
@@ -223,38 +298,18 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
 
   const search = new URLSearchParams(window.location.search)
   const hinted = search.get("state")
-  draw({ state: isPairState(hinted) ? hinted : "loading" })
-  const next = resolveNext(id, search.get("next"), deep ? window.location.pathname + window.location.search : null)
-
-  nextUrl = next
-  let stopped = false
-  navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
-    const status = event.data
-    if (stopped || !isPairWorkerStatus(status) || status.id !== id) return
-    if (status.daemonName) name = status.daemonName
-    draw(status.error ? { state: status.state, error: status.error } : { state: status.state })
-    if (status.state === "not_paired" && storageNote === null) {
-      // Recovery was attempted (see the open path) and there is nothing left to
-      // reattach: keep the diagnostic the "not paired" screen shows.
-      void describePersistence(navigator.storage).then(note => {
-        storageNote = note
-        if (!stopped) draw({ state: "not_paired" })
-      })
-    }
-    if (status.state === "open") {
-      stopped = true
-      // A browser that may erase the pairing: show the warning once per tab
-      // session instead of passing straight through it.
-      const ss = safeSessionStorage()
-      if (persistence === "best-effort" && ss && !ss.getItem(WARNED_KEY)) {
-        ss.setItem(WARNED_KEY, "1")
-        draw({ state: "open" })
-        return
-      }
-      if (handoffLooped(safeSessionStorage(), id, next)) draw({ state: "stuck" })
-      else window.location.replace(next)
-    }
+  const plan = planStatusTargets(id, {
+    pathname: window.location.pathname,
+    search: window.location.search,
+    deep,
+    origin: window.location.origin,
   })
+  nextUrl = plan.next
+  requestedDeep = plan.requestedDeep
+  explicitTarget = plan.explicitTarget
+  resumePath = plan.resumePath
+  draw({ state: isPairState(hinted) ? hinted : "loading" })
+  navigator.serviceWorker.addEventListener("message", onMessage)
   window.addEventListener("online", () => {
     if (reg) postToWorker(reg, { type: "agentproto-pair:reconnect" })
   })
@@ -265,12 +320,12 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
     const credential = await pairStore().get(id)
     if (stopped) return
     if (!credential) {
-      storageNote = await describePersistence(navigator.storage)
       // A missing credential is not decisive: the browser may have lost its
       // IndexedDB entry while keeping the recovery secret, and the worker can
       // reattach QR-lessly. Only "neither" means the phone must pair again.
       const hasRecovery = (await recoveryStore().get(id).catch(() => undefined)) !== undefined
       if (!shouldAttemptRecovery(false, hasRecovery)) {
+        rememberMissingTarget()
         draw({ state: "not_paired" })
         return
       }
@@ -281,13 +336,7 @@ export function startStatusPage(root: HTMLElement, id: string, deep: boolean): v
       name = credential.name
       fp = credential.fingerprint
     }
-    reg = await registerPairingWorker(id)
-    if (stopped) return
-    const poll = (): void => {
-      if (reg) postToWorker(reg, { type: "agentproto-pair:status" })
-    }
-    poll()
-    setInterval(poll, POLL_MS)
+    await follow()
   })().catch(err => {
     if (!stopped) draw({ state: "error", error: { code: "error", message: err instanceof Error ? err.message : String(err) } })
   })
