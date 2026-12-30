@@ -1,37 +1,41 @@
-# Files the daemon's tools are kept away from
+# What the daemon's tools are kept away from
 
-Two lists, under the agentproto home (`~/.agentproto`, or `$AGENTPROTO_HOME`;
-the default home is covered too).
+In an agentproto home (`~/.agentproto`, or `$AGENTPROTO_HOME`; the default home
+is covered too), **what is not named open is closed**, whether or not this
+version knows it: copies, backups and files added later included.
 
-## Secrets: never read, copied or written
+## Writing
 
-| Path | What it is |
-|---|---|
-| `config.json` | the configuration: API keys, tokens, webhook secrets |
-| `runtime.json`, `daemons/` | runtime records, each with a daemon's bearer token |
-| `operator-credential`, `keys/`, `keychain-file/`, `keychain-dpapi/`, `entitlements/` | credentials, keys and licences |
-| `auth-profiles.json`, `auth-providers.json`, `providers.json`, `*-creds/`, `mcp-credentials/`, `mcp-mrtr/` | provider accounts and their tokens |
-| `identity.json`, `ingress-identity.json`, `pairings.json`, `device-access.json`, `join-tokens.json`, `hosts.json`, `reach/` | who this host is, and who may reach it |
-| `session-credentials.json`, `adapter-config/` | sessions' tokens, and each session's harness folder |
-| `imported-mcps.json`, `inbound-endpoints.json`, `notify.json`, `sentinel-feeds.json`, `sentinel-webhooks.json`, `tunnels.json` | connections and the secrets they carry |
+Only below these folders of a home:
 
-## Records: read, never written
+- `app-data/`, `app-state/`: the apps' data and state;
+- `workspaces/`, `worktrees/`, `runs/`: the places work is done in;
+- the `data/` folders of the apps installed in `apps/` (an app installed before
+  it had a data dir keeps its data there).
 
-`access/`, `access.broken-*`, `logs/access-audit.jsonl`, `owner-opening/`,
-`approvals/`, `app-device-grants.json`, `apps.json`, `workspaces.json`,
-`policies.json`, `cron-jobs.json`, `routine-jobs.json`, `routine-consent.json`,
-`command-guard/`, `shims/`, `anonymous-operator-state.json`,
-`origin-as-token-state.json`, `config.json.lock`.
+No file directly in a home is written, and no other folder.
+
+## Reading and copying
+
+A **file directly in a home** is read only if it is one of `apps.json`,
+`workspaces.json`, `cron-jobs.json`, `routine-jobs.json`, `policies.json`.
+
+A **folder** of a home is read unless its name is, or starts with, one of
+`adapter-config`, `backup`, `browser`, `bureau`, `camofox`, `chrome-`,
+`daemons`, `entitlements`, `keychain-`, `keys`, `mcp-credentials`, `mcp-mrtr`,
+`reach`, `secrets`, `upgrade-backup`, or contains `-creds`.
+
+A workspace or a worktree inside a home, under the folders above, works in full.
 
 ## Which tools
 
-Writing (both lists): `file_write`, `file_delete`, `directory_create`,
+Writing: `file_write`, `file_delete`, `directory_create`,
 `app_data_write`, `app_data_purge`, the data dir of `app_install`, `app_apply`
 and `app_data_relocate`, `review_export`, `workflow_publish`, and the doctype
 verbs (`create_*`, `update_*`, `delete_*`). The refusal says
 `no tool writes there`.
 
-Reading or copying (secrets): `file_read`, `file_info`, `app_data_read`,
+Reading or copying: `file_read`, `file_info`, `app_data_read`,
 `app_external_read`, `session_artifact_add`, `skill_import`, the attachments of
 `transmit_message`, `batch_submit`'s `requestsFile`, the policy, manifest and
 rubric files of the review and decision tools, `branch_gc_restore`'s log, the
@@ -41,15 +45,15 @@ packaged app or licence file of `app_install`, the app folder of `app_install`,
 `no tool reads or copies it`. `directory_list` and the other listings still
 answer with names.
 
-A folder that **contains** one of these files, or a link the way to them goes
-through, is refused too where the whole folder is taken: removed, moved, filled,
+A folder that **contains** a secret or a record this version names, or a link
+the way to one goes through, is refused too where the whole folder is taken: removed, moved, filled,
 copied or served as an app.
 
 Paths are compared by where they lead: symbolic links and `..` are followed,
 existing files are matched by their identity on disk (another spelling, a hard
 link), and a name that does not exist yet is compared without case.
 
-`worktree_gc` keeps a worktree that holds one of these files.
+`worktree_gc` keeps a worktree that holds one of the named files, or a home.
 
 ## What this stops that used to work
 
@@ -58,11 +62,13 @@ link), and a name that does not exist yet is compared without case.
   `agentproto config` in a terminal.
 - Reading auth profiles or imported MCP servers as files: use
   `auth_profile_list` and `mcp_imported_list`.
-- Reading anything in `adapter-config/`, another session's harness folder, its
-  memory and settings included.
-- Reading a daemon's runtime record, or a public key kept under `keys/`.
-- Editing `apps.json`, `workspaces.json`, `cron-jobs.json` and the like as
-  files: use their own tools.
+- Reading any other file directly in a home, the daemon's logs there included,
+  and anything in the closed folders: other sessions' harness folders, a public
+  key kept under `keys/`.
+- Writing anywhere else in a home, with the file tools or by placing there a
+  workspace, an app's data dir (`apps.dataRoot`), a `review_export` or a new
+  manifest: `~/.agentproto/tools`, `drivers`, `workflows` or `memory` as
+  folders among them.
 - Using a folder that holds a secret (a home folder, say) as an app folder, a
   skill to import, or an artifact to add.
 
@@ -75,6 +81,7 @@ imported MCP server. Keeping such a program out needs a sandbox that cannot
 read them.
 
 A link to a secret deep inside a folder taken whole (a skill to import) is not
-looked for, nor is a hard link to a file inside a protected folder. The file
-tools can also write a shell start-up file, where the workspace contains one,
-which later gets a program run for someone else.
+looked for, nor is a hard link to a file this version does not name, nor where
+an unnamed link of a home to a folder leads. The file tools can also write a
+shell start-up file, where the workspace contains one, which later gets a
+program run for someone else.

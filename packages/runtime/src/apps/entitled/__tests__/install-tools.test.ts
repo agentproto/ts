@@ -8,7 +8,7 @@ import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -203,6 +203,14 @@ describe("install tools and a paid app", { timeout: 60_000 }, () => {
     const res = await install(r, { licenseFile: await licenseFile() })
     expect(res.isError, res.text).toBe(false)
     expect(await store.readToken(APP)).toEqual({ status: "ok", token })
+  })
+
+  it("a secret of the host is not read as a license file", async () => {
+    const r = await release("1.0.0")
+    publish(r)
+    const res = await install(r, { licenseFile: join(homedir(), ".agentproto", "config.json") })
+    expect(res.isError).toBe(true)
+    expect(res.text).toContain("no tool reads or copies it")
   })
 
   it("a new publisher is never confirmed by a tool call: nothing is written, the user is given the command", async () => {

@@ -1,21 +1,26 @@
 /**
- * The files of the agentproto home the daemon's tools are kept away from. Two
- * lists, both made from the code that writes these files:
+ * What the daemon's tools are kept away from in an agentproto home. What is in a
+ * home is closed unless it is named open:
  *
- *  - secrets, what authenticates (credentials, keys, tokens): never read, copied
- *    or written (`refuseSecretRead`, `refuseProtectedPath`);
- *  - records, what grants access or says what gets run, with the configuration:
- *    never written (`refuseProtectedPath`).
+ *  - writing: only below `WRITABLE_FOLDERS`, and below the `data` folders of the
+ *    apps installed in `apps/`;
+ *  - reading and copying: a file directly in a home only when `READABLE_FILES`
+ *    names it; a folder unless its name is, or starts with, a closed one.
+ *
+ * The names in `SECRETS` and `RECORDS` are also followed where they really lead
+ * (a link out of the home, a hard link), as are the links to files found in a
+ * home, and a folder that contains one of them is not removed, moved or copied
+ * whole.
  *
  * EVERY tool that writes at, reads from or copies a path its caller chose calls
- * one of the two on the path it is about to use
+ * `refuseProtectedPath` or `refuseSecretRead` on the path it is about to use
  * (`protected-files-tools.test.ts` lists them).
  *
  * Paths are compared by where they really lead: symbolic links (dangling ones
  * too) and `..` are followed, existing files and folders are matched by their
- * identity on disk (so another spelling, a hard link or a second mount point is
- * the same file), and the part that does not exist yet ignores case, as the
- * usual macOS and Windows disks do.
+ * identity on disk (so another spelling or a second mount point is the same
+ * file), and the part that does not exist yet ignores case, as the usual macOS
+ * and Windows disks do.
  *
  * Limit: this binds the daemon's tools. A program with a terminal, running as
  * the same user, reads and writes these files directly.
@@ -27,7 +32,7 @@ import { homedir } from "node:os"
 import { dirname, isAbsolute, join, parse, resolve } from "node:path"
 import { agentprotoHome } from "../agentproto-home.js"
 
-const NOT_WRITTEN = "holds or contains the access records, the configuration or a secret of this host: no tool writes there"
+const NOT_WRITTEN = "is, or contains, something this host keeps to itself: no tool writes there"
 const NOT_READ = "holds or contains a secret of this host: no tool reads or copies it"
 
 export class ProtectedPathError extends Error {
@@ -42,6 +47,13 @@ const SECRETS = [
   "adapter-config", // each session's harness folder: its token file, MCP config and credentials
   "auth-profiles.json",
   "auth-providers.json",
+  "backups",
+  "browser",
+  "bureau",
+  "camofox-profiles",
+  "chrome-mcp",
+  "chrome-profile",
+  "credentials.json",
   "config.json", // holds API keys, tokens and webhook secrets
   "daemons", // runtime records, each with the daemon's bearer token
   "device-access.json",
@@ -55,16 +67,21 @@ const SECRETS = [
   "keychain-dpapi",
   "keychain-file",
   "keys",
+  "llm-endpoints.json",
   "mcp-credentials",
   "mcp-mrtr",
   "notify.json",
   "operator-credential",
+  "owner-launcher.key",
+  "pair-credentials.json",
   "pairings.json",
   "providers.json",
   "reach",
   "runtime.json",
+  "secrets-vault",
   "sentinel-feeds.json",
   "sentinel-webhooks.json",
+  "sentinels-secrets.json",
   "session-credentials.json",
   "tunnels.json",
 ]
@@ -72,51 +89,100 @@ const SECRETS = [
 /** What is read but never written: who gets in, what was approved, what gets run. */
 const RECORDS = [
   "access",
+  "allowed-commands.json",
   "anonymous-operator-state.json",
   "app-device-grants.json",
   "approvals",
   "apps.json",
+  "bin",
+  "bundles.json",
   "command-guard",
   "config.json.lock",
   "cron-jobs.json",
+  "harness-presets.json",
+  "hooks",
+  "host-guard",
   "logs/access-audit.jsonl",
+  "orchestrator-scopes.json",
   "origin-as-token-state.json",
   "owner-opening",
   "policies.json",
+  "presets.json",
   "routine-consent.json",
   "routine-jobs.json",
+  "sentinels.json",
   "shims",
   "workspaces.json",
 ]
 
+/** The folders of a home where tools write: apps' data and state, and the places work is done in. */
+const WRITABLE_FOLDERS = new Set(["app-data", "app-state", "runs", "workspaces", "worktrees"])
+
+/** The files directly in a home a tool may read: records that hold no secret. */
+const READABLE_FILES = new Set(["apps.json", "cron-jobs.json", "policies.json", "routine-jobs.json", "workspaces.json"])
+
+/** No folder of a home whose name starts with one of these is read: their copies neither. */
+const CLOSED_FOLDERS = [
+  "adapter-config",
+  "backup",
+  "browser",
+  "bureau",
+  "camofox",
+  "chrome-",
+  "daemons",
+  "entitlements",
+  "keychain-",
+  "keys",
+  "mcp-credentials",
+  "mcp-mrtr",
+  "reach",
+  "secrets",
+  "upgrade-backup",
+]
+
+const closedFolder = (name: string): boolean => name.includes("-creds") || CLOSED_FOLDERS.some(closed => name.startsWith(closed))
+
+/** `rest`: the names that lead from a home to what a tool would write. */
+function writable(rest: readonly string[]): boolean {
+  const [top, , ...deeper] = rest
+  // An app installed before it had a data dir keeps its data in its own folder.
+  return WRITABLE_FOLDERS.has(top!) || (top === "apps" && deeper.some(name => name === "data" || name.startsWith("data.")))
+}
+
 /** This daemon's home, and the default one: another daemon's secrets are no less secret. Read at each call. */
 const homes = (): string[] => [...new Set([agentprotoHome(), join(homedir(), ".agentproto")])]
 
-/** The entries of a home found by the shape of their name. */
-function found(home: string, matches: (name: string, link: boolean) => boolean): string[] {
+/**
+ * The entries of a home its names do not list: the `<family>-creds` folders, and
+ * the links that lead to a file, which is closed like what stands in the home.
+ */
+function found(home: string, open: (name: string) => boolean): string[] {
   try {
     return readdirSync(home, { withFileTypes: true })
-      .filter(entry => matches(entry.name, entry.isSymbolicLink()))
+      .filter(entry => {
+        const name = fold(entry.name)
+        if (name.includes("-creds")) return true
+        if (!entry.isSymbolicLink() || open(name)) return false
+        try {
+          return statSync(join(home, entry.name)).isFile()
+        } catch {
+          return true // leads nowhere yet: a write would make the file
+        }
+      })
       .map(entry => join(home, entry.name))
   } catch {
     return []
   }
 }
 
-/** Never read: the secrets, the `<family>-creds` folders among them. */
+/** The named secrets of the homes, followed where they lead. */
 export function secretPaths(): string[] {
-  return homes().flatMap(home => [...SECRETS.map(name => join(home, name)), ...found(home, name => name.endsWith("-creds"))])
+  return homes().flatMap(home => [...SECRETS.map(name => join(home, name)), ...found(home, name => READABLE_FILES.has(name))])
 }
 
-/**
- * Never written: the secrets and the records, with what repair moved out of the
- * place of the `access` directory (a link moved there holds nothing of its own).
- */
+/** The named secrets and records of the homes. */
 export function protectedPaths(): string[] {
-  return [
-    ...secretPaths(),
-    ...homes().flatMap(home => [...RECORDS.map(name => join(home, name)), ...found(home, (name, link) => name.startsWith("access.broken-") && !link)]),
-  ]
+  return [...new Set([...secretPaths(), ...homes().flatMap(home => [...RECORDS.map(name => join(home, name)), ...found(home, () => false)])])]
 }
 
 /**
@@ -193,12 +259,44 @@ function atOrBelow(inner: Map<string, string[]>, outer: Map<string, string[]>): 
   })
 }
 
+/** The names that lead to `target` from the innermost home it lies in, if it lies in one. */
+function inHome(target: Map<string, string[]>): string[] | undefined {
+  let innermost: string[] | undefined
+  for (const home of homes()) {
+    for (const [identity, names] of anchors(physical(home))) {
+      const own = target.get(identity)
+      if (own === undefined || !names.every((name, i) => own[i] === name)) continue
+      const rest = own.slice(names.length)
+      if (innermost === undefined || rest.length < innermost.length) innermost = rest
+      break
+    }
+  }
+  return innermost
+}
+
+const isFolder = (path: string): boolean => {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** What a home keeps closed by its place alone, known or not. */
+function closedByPlace(real: string, rest: readonly string[], why: string): boolean {
+  if (why === NOT_WRITTEN) return !writable(rest)
+  const name = rest[0]!
+  return rest.length > 1 || isFolder(real) ? closedFolder(name) : !READABLE_FILES.has(name)
+}
+
 function refuse(path: string, held: readonly string[], subtree: boolean, why: string): void {
   // As given, and with `..` applied on the text first: a caller may act on either.
   for (const spelling of new Set([path, resolve(path)])) {
-    const target = anchors(physical(spelling))
-    // What repair moved aside is a record: it is read, never written.
-    if (why === NOT_WRITTEN && movedAside(target)) throw new ProtectedPathError(path, why)
+    const real = physical(spelling)
+    const target = anchors(real)
+    const rest = inHome(target)
+    // The home itself is judged by what it contains, below.
+    if (rest !== undefined && rest.length > 0 && closedByPlace(real, rest, why)) throw new ProtectedPathError(path, why)
     for (const one of held) {
       const links: string[] = []
       const guarded = anchors(physical(one, links))
@@ -206,18 +304,6 @@ function refuse(path: string, held: readonly string[], subtree: boolean, why: st
       if (atOrBelow(target, guarded) || holds) throw new ProtectedPathError(path, why)
     }
   }
-}
-
-/**
- * Whether `target` lies in what repair moved out of a home, told by its name:
- * a home that can be entered but not listed still hides nothing. A link moved
- * there was followed before this.
- */
-function movedAside(target: Map<string, string[]>): boolean {
-  return homes().some(home => {
-    const identity = [...anchors(physical(home))].find(([, below]) => below.length === 0)?.[0]
-    return identity !== undefined && target.get(identity)?.[0]?.startsWith("access.broken-") === true
-  })
 }
 
 /**

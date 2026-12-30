@@ -5,16 +5,16 @@
  * new path argument on a tool, fails this file until it is in one of the lists.
  */
 
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import { driverSpec } from "@agentproto/driver"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMcpServer } from "../access/guarded-mcp-server.js"
-import { secretRefusal } from "../access/protected-files.js"
+import { protectedPathSpellings, secretRefusal } from "../access/protected-files.js"
 import { agentprotoHome, agentprotoPath } from "../agentproto-home.js"
 import { resetAppDataPlan, setAppDataPlan } from "../apps/data-plan.js"
 import { purgeAppData, relocateAppData, rollbackAppData } from "../apps/data-relocate.js"
@@ -71,11 +71,11 @@ const READ_GUARDED: Record<string, string> = {
   "list_driver:dir": "here",
   "resolve_driver:baseDir": "here",
   "resolve_driver:block.file": "here",
-  "app_install:licenseFile": "not shown: one call before the file is read, behind a catalog entry",
-  "branch_gc_restore:logPath": "not shown: one call before the host's restore runs",
-  "decision_run_review:manifestPath": "not shown: one call before the manifest is read",
-  "decision_select_review:manifestPath": "not shown: one call before the manifest is read",
-  "review_run:manifestPath": "not shown: one call before the manifest and each rubric is read",
+  "app_install:licenseFile": "apps/entitled/__tests__/install-tools.test.ts",
+  "branch_gc_restore:logPath": "branch-gc-surface.test.ts",
+  "decision_run_review:manifestPath": "not shown: the same manifest loader as review_run, behind the earlier decision stages",
+  "decision_select_review:manifestPath": "not shown: the same manifest loader as review_run, behind the earlier decision stages",
+  "review_run:manifestPath": "review/__tests__/review-runner.test.ts",
 }
 
 const EXEMPT: ReadonlyArray<readonly [reason: string, args: string]> = [
@@ -427,5 +427,53 @@ describe("each tool that opens a path refuses a secret", () => {
     await refuses(client, "load_driver", { path: secret })
     await refuses(client, "list_driver", { dir: agentprotoPath("keys") })
     await refuses(client, "resolve_driver", { block: { file: "config.json" }, baseDir: agentprotoHome() })
+  })
+})
+
+describe("a workspace and a worktree inside the home work in full", () => {
+  let previousHome: string | undefined
+  let root: string
+
+  beforeEach(() => {
+    previousHome = process.env.AGENTPROTO_HOME
+    root = mkdtempSync(join(tmpdir(), "protected-work-"))
+    process.env.AGENTPROTO_HOME = join(root, "home")
+    mkdirSync(agentprotoHome(), { recursive: true })
+    writeFileSync(agentprotoPath("config.json"), CONFIG)
+  })
+
+  afterEach(() => {
+    if (previousHome === undefined) delete process.env.AGENTPROTO_HOME
+    else process.env.AGENTPROTO_HOME = previousHome
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it.each(["workspaces/w", "worktrees/repo/branch", "runs/r"])("%s: read, write, list, delete and app data", async place => {
+    const workspace = agentprotoPath(...place.split("/"))
+    mkdirSync(workspace, { recursive: true })
+    const server = new McpServer({ name: "work", version: "0.0.0" })
+    registerFsTools(server, { workspace, callerScope: HOST_CALLER })
+    const appRegistry = createAppRegistry()
+    appRegistry.upsertApp({ appId: "@x/a", dir: workspace, dataDir: join(workspace, "data"), agents: [], workflows: [], unvalidatedAgentTools: [] })
+    registerAppDataTools(server, { appRegistry, callerScope: HOST_CALLER } as never)
+    const client = await connect(server)
+    const works = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      const result = await client.callTool({ name, arguments: args })
+      expect(result.isError ?? false, `${name} ${JSON.stringify(args)} ${JSON.stringify(result.content)}`).toBe(false)
+      return JSON.stringify(result.content)
+    }
+    await works("directory_create", { path: "sub" })
+    await works("file_write", { path: "sub/config.json", content: "mine" })
+    expect(await works("file_read", { path: "sub/config.json" })).toContain("mine")
+    await works("file_info", { path: "sub" })
+    await works("directory_list", {})
+    await works("file_delete", { path: "sub" })
+    await works("app_data_write", { appId: "@x/a", path: "notes.json", content: { kept: 1 } })
+    expect(await works("app_data_read", { appId: "@x/a", path: "notes.json" })).toContain("kept")
+    await works("app_data_list", { appId: "@x/a" })
+    // gc holds a worktree that has one of these paths inside it (`isProtectedPath`): none is.
+    const inside = (folder: string): string[] => protectedPathSpellings().filter(path => path === folder || path.startsWith(`${folder}${sep}`))
+    expect([...inside(workspace), ...inside(realpathSync(workspace))]).toEqual([])
+    expect(secretRefusal(workspace)).toBeUndefined()
   })
 })

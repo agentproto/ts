@@ -51,9 +51,20 @@ describe("the protected files", () => {
     },
   )
 
-  it.each(["sessions.json", "config.json.bak", "accessories/a", "logs/other.log", "app-data/x/config.json"])("leaves %s open", path => {
-    expect(refused(join(home, path))).toBe(false)
-  })
+  it.each(["new-file", "new-folder/x", "sessions.json", "config.json.bak", "accessories/a", "logs/other.log", "apps.json", "apps/x/src/a.ts"])(
+    "refuses %s, which nothing names as open",
+    path => {
+      expect(refused(join(home, path))).toBe(true)
+    },
+  )
+
+  it.each(["app-data/x/config.json", "app-state/x/a", "runs/r/out.md", "workspaces/w/a", "worktrees/t/a", "apps/x/data/a", "apps/x/sub/data/a", "apps/x/data.migrated-1/a"])(
+    "leaves %s open to write",
+    path => {
+      expect(refused(join(home, path))).toBe(false)
+      expect(unreadable(join(home, path))).toBe(false)
+    },
+  )
 
   it("refuses every file the writer of the registry leaves, what repair put aside included", () => {
     mkdirSync(join(home, "access.broken-abc123"))
@@ -76,7 +87,7 @@ describe("the protected files", () => {
     try {
       expect(refused(join(home, "access.broken-abc123"))).toBe(true)
       expect(refused(join(home, "access.broken-abc123", "registry.json"))).toBe(true)
-      expect(refused(join(home, "sessions.json"))).toBe(false)
+      expect(refused(join(home, "app-data", "note"))).toBe(false)
     } finally {
       chmodSync(home, 0o700)
     }
@@ -183,6 +194,51 @@ describe("the secrets", () => {
       expect(refused(join(home, path))).toBe(true)
     },
   )
+
+  it.each([
+    "new-file",
+    "config.json.bak-x",
+    "config.json.avant-1",
+    "sentinels.json.tmp.1.2",
+    "providers.json.bak",
+    "local.env",
+    "backups/config.json",
+    "upgrade-backup-2026/a",
+    "chrome-profile-2/Cookies",
+    "camofox-profiles-old/a",
+    "keys-old/key",
+    "old-creds-copy/a",
+  ])("%s is not read either, known or not", path => {
+    expect(unreadable(join(home, path))).toBe(true)
+  })
+
+  it.each(["sessions/a.jsonl", "logs/daemon.log", "skills/x/SKILL.md", "an-unknown-folder/a"])("%s is read", path => {
+    expect(unreadable(join(home, path))).toBe(false)
+  })
+
+  it("an unknown folder is read as a folder, and a file of the same place is not", () => {
+    mkdirSync(join(home, "something"))
+    writeFileSync(join(home, "other"), "")
+    expect(unreadable(join(home, "something"))).toBe(false)
+    expect(unreadable(join(home, "other"))).toBe(true)
+  })
+
+  it("a file the home links to is closed where it really is", () => {
+    const real = join(root, "work", "dotfile")
+    writeFileSync(real, "x")
+    symlinkSync(real, join(home, "local.env"))
+    expect(unreadable(real)).toBe(true)
+    expect(refused(real)).toBe(true)
+  })
+
+  it("does not spell the worktrees of a home for gc to hold, whatever else the home holds", () => {
+    const worktree = join(home, "worktrees", "t")
+    mkdirSync(worktree, { recursive: true })
+    for (let i = 0; i < 50; i++) writeFileSync(join(home, `config.json.bak-${i}`), "")
+    const spellings = protectedPathSpellings()
+    expect(spellings.filter(path => path.includes(`${join("state", "worktrees")}`))).toEqual([])
+    expect(spellings.filter(path => path.includes("config.json.bak-"))).toEqual([])
+  })
 
   it.each(["access/registry.json", "apps.json", "workspaces.json", "owner-opening/a", "cron-jobs.json"])("%s is read but not written", path => {
     expect(unreadable(join(home, path))).toBe(false)
