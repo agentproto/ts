@@ -48,10 +48,11 @@
  * package — exactly as the pairing handshake-over-sink helpers do.
  */
 
-import { base64Decode, base64Encode } from "./bytes.js"
+import { base64Encode } from "./bytes.js"
 import {
   wrapE2E,
   holdFrames,
+  decodeHandshakeFrame,
   E2eError,
   type E2eKeys,
   type E2eFrameSink,
@@ -89,7 +90,14 @@ function awaitFirstFrame(sink: FrameSink, timeoutMs: number): Promise<TunnelFram
       fn()
     }
     const timer = setTimeout(() => finish(() => resolve(null)), timeoutMs)
-    const unsubFrame = sink.onFrame(frame => finish(() => resolve(frame)))
+    const unsubFrame = sink.onFrame(frame => {
+      if (!frame || typeof frame !== "object" || typeof (frame as { t?: unknown }).t !== "string") {
+        sink.close("e2e negotiation: malformed frame")
+        finish(() => reject(new E2eError("decode", "malformed tunnel frame")))
+        return
+      }
+      finish(() => resolve(frame))
+    })
     const unsubClose = sink.onClose(reason =>
       finish(() =>
         reject(new E2eError("decode", `transport closed during e2e negotiation: ${reason ?? "unknown"}`)),
@@ -135,11 +143,18 @@ export async function connectSinkE2E(
       `expected an e2e_handshake accept, received "${first.t}"`,
     )
   }
+  let replyBytes: Uint8Array
+  try {
+    replyBytes = decodeHandshakeFrame(first)
+  } catch (err) {
+    sink.close("e2e handshake failed")
+    throw err instanceof E2eError ? err : new E2eError("decode", "malformed e2e_handshake frame")
+  }
   // Hold anything the host sends while the keys are derived (async).
   const view = holdFrames(sink)
   let keys: E2eKeys
   try {
-    keys = await deriveKeys(base64Decode(first.d))
+    keys = await deriveKeys(replyBytes)
   } catch (err) {
     // Wrong token / tampered accept → fail closed, never downgrade.
     sink.close("e2e handshake failed")
@@ -186,10 +201,17 @@ export async function acceptSinkE2E(
     // Daemon isn't offering e2e — hand back a sink that re-delivers this frame.
     return { e2e: false, sink: prependFrame(sink, first) }
   }
+  let offerBytes: Uint8Array
+  try {
+    offerBytes = decodeHandshakeFrame(first)
+  } catch (err) {
+    sink.close("e2e handshake failed")
+    throw err instanceof E2eError ? err : new E2eError("decode", "malformed e2e_handshake frame")
+  }
   const view = holdFrames(sink)
   let result: { reply: Uint8Array; keys: E2eKeys }
   try {
-    result = await respond(base64Decode(first.d))
+    result = await respond(offerBytes)
   } catch (err) {
     sink.close("e2e handshake failed")
     throw err

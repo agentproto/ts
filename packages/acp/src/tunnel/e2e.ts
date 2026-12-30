@@ -178,6 +178,32 @@ function aadFor(n: number): Uint8Array {
   return aad
 }
 
+/** Validate and decode an `e2e_handshake` frame payload. Never throws raw
+ *  decode errors: malformed shape or base64 becomes a typed `E2eError`. */
+export function decodeHandshakeFrame(frame: unknown): Uint8Array {
+  if (!frame || typeof frame !== "object") {
+    throw new E2eError("decode", "malformed handshake frame")
+  }
+  const { t, d } = frame as { t?: unknown; d?: unknown }
+  if (typeof t !== "string") {
+    throw new E2eError("decode", "handshake frame type is not a string")
+  }
+  if (t !== "e2e_handshake") {
+    throw new E2eError("not_e2e", `expected an e2e_handshake frame, received "${t}"`)
+  }
+  if (typeof d !== "string") {
+    throw new E2eError("decode", "e2e_handshake frame payload is not a string")
+  }
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(d)) {
+    throw new E2eError("decode", "e2e_handshake frame payload is not valid base64")
+  }
+  try {
+    return base64Decode(d)
+  } catch {
+    throw new E2eError("decode", "e2e_handshake frame payload could not be decoded")
+  }
+}
+
 /** Re-throw outside the promise chain, so a throwing listener surfaces as an
  *  uncaught error (as it did when delivery was synchronous) without stalling
  *  the ordered queue behind it. */
@@ -519,18 +545,15 @@ function awaitHandshakeFrame(
       timeoutMs
     )
     unsubFrame = sink.onFrame(frame => {
-      if (frame.t !== "e2e_handshake") {
-        finish(() =>
-          reject(
-            new E2eError(
-              "not_e2e",
-              `expected an e2e_handshake frame, received "${frame.t}"`
-            )
-          )
-        )
+      let payload: Uint8Array
+      try {
+        payload = decodeHandshakeFrame(frame)
+      } catch (err) {
+        const e = err instanceof E2eError ? err : new E2eError("decode", "malformed handshake frame")
+        finish(() => reject(e))
         return
       }
-      finish(() => resolve(base64Decode(frame.d)))
+      finish(() => resolve(payload))
     })
     if (settled) unsubFrame()
     unsubClose = sink.onClose(reason =>
@@ -559,7 +582,13 @@ export async function clientHandshakeOverSink(
   const view = holdFrames(sink)
   const replyPromise = awaitHandshakeFrame(view, timeoutMs)
   view.send({ t: "e2e_handshake", d: base64Encode(hello) })
-  const reply = await replyPromise
+  let reply: Uint8Array
+  try {
+    reply = await replyPromise
+  } catch (err) {
+    view.close("handshake failed")
+    throw err
+  }
   let keys: E2eKeys
   try {
     keys = await deriveKeys(reply)
@@ -586,7 +615,13 @@ export async function daemonHandshakeOverSink(
 ): Promise<E2eFrameSink> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS
   const view = holdFrames(sink)
-  const hello = await awaitHandshakeFrame(view, timeoutMs)
+  let hello: Uint8Array
+  try {
+    hello = await awaitHandshakeFrame(view, timeoutMs)
+  } catch (err) {
+    view.close("handshake failed")
+    throw err
+  }
   let result: { reply: Uint8Array; keys: E2eKeys }
   try {
     result = await respond(hello)
