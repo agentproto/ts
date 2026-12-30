@@ -35,27 +35,18 @@ const READY_OPEN = 1
  *  of closing a caller whose peer legitimately sent more. */
 const MAX_EARLY_FRAMES = 2
 const MAX_EARLY_BYTES = 8 * 1024
-/** Overall pending queue bound while a drain microtask is pending: held frames
- *  plus live frames that arrived during the drain. */
-const MAX_PENDING_FRAMES = MAX_EARLY_FRAMES * 2
-const MAX_PENDING_BYTES = MAX_EARLY_BYTES * 2
-
-interface PendingFrame {
-  frame: TunnelFrame
-  bytes: number
-}
-
 export function wrapWebSocket(ws: WebSocketLike): FrameSink {
   const frameHandlers = new Set<(frame: TunnelFrame) => void>()
   const closeHandlers = new Set<(reason?: string) => void>()
-  /** Frames waiting for a subscriber, in arrival order: held early frames
-   *  first, then live frames that arrived while a replay was pending. */
-  const pending: PendingFrame[] = []
+  /** Held early frames plus any frame pushed from inside the drain loop. */
+  const pending: TunnelFrame[] = []
   let pendingBytes = 0
   let earlyOverflowed = false
   let everSubscribed = false
-  /** A drain microtask is pending. */
-  let draining = false
+  /** A drain microtask is queued (not running yet). */
+  let drainScheduled = false
+  /** The drain loop is running right now. */
+  let inDrain = false
   let closePending = false
   let isOpen = ws.readyState === READY_OPEN
   /** Why WE closed the socket, when we did: the close event itself only
@@ -76,39 +67,58 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     for (const h of handlers) h(reason)
   }
 
+  const scheduleDrain = (): void => {
+    if (inDrain || drainScheduled) return
+    drainScheduled = true
+    queueMicrotask(() => {
+      if (!drainScheduled) return
+      drainScheduled = false
+      drainNow()
+    })
+  }
+
+  const drainNow = (): void => {
+    if (inDrain) return
+    inDrain = true
+    try {
+      while (pending.length > 0) {
+        if (frameHandlers.size === 0) break
+        const frame = pending.shift()!
+        try {
+          deliver(frame)
+        } catch (err) {
+          // One throwing handler must not stall the frames behind it.
+          queueMicrotask(() => {
+            throw err
+          })
+        }
+      }
+    } finally {
+      inDrain = false
+      if (pending.length > 0 && frameHandlers.size > 0) {
+        scheduleDrain()
+      } else if (closePending) {
+        closePending = false
+        if (finalCloseReason !== undefined) notifyCloseNow(finalCloseReason)
+      }
+    }
+  }
+
   const markClosed = (reason: string): void => {
     if (!isOpen) return
     isOpen = false
     finalCloseReason = reason
-    if (draining) {
+    if (inDrain) {
       // Held frames, then live ones, then the close.
       closePending = true
       return
     }
+    if (drainScheduled) {
+      // Drain what is held now, then notify.
+      drainScheduled = false
+      drainNow()
+    }
     notifyCloseNow(reason)
-  }
-
-  const scheduleDrain = (): void => {
-    if (draining) return
-    draining = true
-    queueMicrotask(() => {
-      try {
-        while (pending.length > 0) {
-          if (frameHandlers.size === 0) break
-          const entry = pending.shift()!
-          pendingBytes -= entry.bytes
-          deliver(entry.frame)
-        }
-      } finally {
-        draining = false
-        if (pending.length > 0 && frameHandlers.size > 0) {
-          scheduleDrain()
-        } else if (closePending) {
-          closePending = false
-          if (finalCloseReason !== undefined) notifyCloseNow(finalCloseReason)
-        }
-      }
-    })
   }
 
   // The `ws` library delivers Buffer (a Uint8Array); the browser delivers
@@ -122,24 +132,30 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     else text = utf8Decode(ev.data)
     const frame = parseFrame(text)
     if (!frame) return
-    const bytes = utf8Encode(text).length
     if (!everSubscribed) {
       if (earlyOverflowed) return
-      const nextBytes = pendingBytes + bytes
+      const nextBytes = pendingBytes + utf8Encode(text).length
       if (pending.length + 1 > MAX_EARLY_FRAMES || nextBytes > MAX_EARLY_BYTES) {
         pending.length = 0
         pendingBytes = 0
         earlyOverflowed = true
         return
       }
-      pending.push({ frame, bytes })
+      pending.push(frame)
       pendingBytes = nextBytes
       return
     }
-    if (draining) {
-      if (pending.length + 1 > MAX_PENDING_FRAMES || pendingBytes + bytes > MAX_PENDING_BYTES) return
-      pending.push({ frame, bytes })
-      pendingBytes += bytes
+    if (inDrain) {
+      // Only a re-entrant frame from inside the drain loop is appended.
+      pending.push(frame)
+      return
+    }
+    if (drainScheduled) {
+      // A socket event is never inside a registration: drain what is held
+      // now, in order, then deliver this live frame directly.
+      drainScheduled = false
+      drainNow()
+      deliver(frame)
       return
     }
     deliver(frame)
@@ -193,7 +209,10 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
     },
     onFrame(handler) {
       frameHandlers.add(handler)
-      if (!everSubscribed) everSubscribed = true
+      if (!everSubscribed) {
+        everSubscribed = true
+        pendingBytes = 0
+      }
       if (pending.length > 0) scheduleDrain()
       return () => frameHandlers.delete(handler)
     },
@@ -202,7 +221,7 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
         closeHandlers.add(handler)
         return () => closeHandlers.delete(handler)
       }
-      if (draining) {
+      if (inDrain || drainScheduled) {
         closeHandlers.add(handler)
         closePending = true
         return () => closeHandlers.delete(handler)
@@ -215,7 +234,7 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
         if (!active) return
         const reason = finalCloseReason
         if (reason === undefined) return
-        if (draining) {
+        if (inDrain || drainScheduled) {
           wrapped = (r?: string) => {
             if (active) handler(r)
           }

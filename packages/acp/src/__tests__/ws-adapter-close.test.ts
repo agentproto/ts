@@ -219,10 +219,9 @@ describe("wrapWebSocket early frames", () => {
     })
     ws.fire("message", message("b"))
     ws.fire("close", { code: 1006, reason: "" })
-    expect(events).toEqual([])
-    await Promise.resolve()
     expect(events).toEqual(["frame:a", "frame:b", "close:transport.closed (code=1006)"])
     await Promise.resolve()
+    expect(events).toEqual(["frame:a", "frame:b", "close:transport.closed (code=1006)"])
     expect(closes).toBe(1)
   })
 
@@ -273,15 +272,56 @@ describe("wrapWebSocket early frames", () => {
     expect(closes).toEqual(["transport.closed (code=1006)"])
   })
 
-  it("bounds frames queued while a drain is pending", async () => {
+  it("delivers a held frame and 50 live 1 KiB frames in order, then close once", async () => {
     const ws = fakeSocket()
     const sink = wrapWebSocket(ws)
+    const oneK = (nonce: string): { data: string } => ({
+      data: JSON.stringify({ t: "pong", nonce, pad: "x".repeat(1024) }),
+    })
     ws.fire("message", message("held"))
     const got: string[] = []
+    const closes: string[] = []
     sink.onFrame(f => got.push((f as { nonce: string }).nonce))
-    for (let i = 0; i < 10; i++) ws.fire("message", message(`live-${i}`))
+    sink.onClose(r => closes.push(r ?? ""))
+    for (let i = 0; i < 50; i++) ws.fire("message", oneK(`live-${i}`))
+    ws.fire("close", { code: 1006, reason: "" })
+    expect(got).toEqual(["held", ...Array.from({ length: 50 }, (_, i) => `live-${i}`)])
+    expect(closes).toEqual(["transport.closed (code=1006)"])
     await Promise.resolve()
-    expect(got).toEqual(["held", "live-0", "live-1", "live-2"])
+    expect(closes).toHaveLength(1)
+  })
+
+  it("delivers all 51 frames and the close when the handler throws on the first", async () => {
+    const ws = fakeSocket()
+    const sink = wrapWebSocket(ws)
+    const oneK = (nonce: string): { data: string } => ({
+      data: JSON.stringify({ t: "pong", nonce, pad: "x".repeat(1024) }),
+    })
+    ws.fire("message", message("held"))
+    const got: string[] = []
+    const closes: string[] = []
+    sink.onFrame(f => {
+      const nonce = (f as { nonce: string }).nonce
+      got.push(nonce)
+      if (nonce === "held") throw new Error("boom")
+    })
+    sink.onClose(r => closes.push(r ?? ""))
+    const uncaught: unknown[] = []
+    const onUncaught = (err: unknown): void => {
+      uncaught.push(err)
+    }
+    process.on("uncaughtException", onUncaught)
+    try {
+      for (let i = 0; i < 50; i++) ws.fire("message", oneK(`live-${i}`))
+      ws.fire("close", { code: 1006, reason: "" })
+      await Promise.resolve()
+      await Promise.resolve()
+    } finally {
+      process.off("uncaughtException", onUncaught)
+    }
+    expect(uncaught).toHaveLength(1)
+    expect(got).toEqual(["held", ...Array.from({ length: 50 }, (_, i) => `live-${i}`)])
+    expect(closes).toEqual(["transport.closed (code=1006)"])
   })
 
   it("delivers an early close after a held frame even if onClose registered first", async () => {
