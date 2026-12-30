@@ -28,7 +28,7 @@ import { getMcpCredentialDeps } from "./credential-deps.js"
 import { parseMcpServerEntry, type DiscoveredMcp } from "./discovery.js"
 import { connectionOf, resolveImportConnection } from "./import-resolve.js"
 import { IMPORTED_MCPS_PATH, loadImportedMcps } from "./imports.js"
-import { forwardsCallHeaders } from "./proxy.js"
+import { forwardsCallHeaders, importShape } from "./proxy.js"
 
 export type McpServerConfigSource = "session" | "project" | "user" | "imported"
 
@@ -40,6 +40,8 @@ export interface ResolvedMcpServer {
   config: McpConnectionConfig
   /** Set with `source: "imported"`: the entry every call is decided against. */
   importId?: string
+  /** `importShape` of that entry, as `config` was built from it. */
+  importShape?: string
 }
 
 /** The slice of a session the resolver reads. */
@@ -115,7 +117,7 @@ export async function resolveMcpServer(
   if (imported) {
     const { config } = await resolveImportConnection(imported, getMcpCredentialDeps())
     if (forwardsCallHeaders(imported, config)) markForwardsCallHeaders(config)
-    return { alias, source: "imported", origin: importsPath, config, importId: imported.id }
+    return { alias, source: "imported", origin: importsPath, config, importId: imported.id, importShape: importShape(imported) }
   }
   return null
 }

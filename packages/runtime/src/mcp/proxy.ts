@@ -223,6 +223,18 @@ function importAllows(entry: Pick<ImportedMcpEntry, "allowTools">, name: string)
   return matchesAnyToolPattern(new Set(entry.allowTools), name)
 }
 
+/** What of an import shapes its connection: any change in it means another connection. */
+export function importShape(entry: ImportedMcpEntry): string {
+  return JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId])
+}
+
+/** The server a call to `entry` would go to now; a `live` entry's is read from its source. */
+async function serverOf(entry: ImportedMcpEntry): Promise<string> {
+  if (entry.resolve !== "live") return importShape(entry)
+  const { config } = await resolveImportConnection(entry, getMcpCredentialDeps())
+  return JSON.stringify([importShape(entry), config])
+}
+
 export class McpProxyRegistry {
   private callGuard: ProxyCallGuard | undefined
   private resultHook: ProxyResultHook | undefined
@@ -318,17 +330,7 @@ export class McpProxyRegistry {
         // of the connection's shape: it decides whether per-call
         // headers (the AIP-59 token) reach the upstream, and that flag
         // is fixed when the client opens.
-        if (
-          JSON.stringify([
-            existing.entry.snapshot,
-            existing.entry.secretRefs,
-            existing.entry.resolve,
-            existing.entry.auth,
-            existing.entry.subsession,
-            existing.entry.appId,
-          ]) !==
-          JSON.stringify([entry.snapshot, entry.secretRefs, entry.resolve, entry.auth, entry.subsession, entry.appId])
-        ) {
+        if (importShape(existing.entry) !== importShape(entry)) {
           await safeClose(existing.client)
           this.clients.set(entry.id, freshPlaceholder(entry))
         } else {
@@ -651,7 +653,8 @@ export class McpProxyRegistry {
     return handle.readOnlyTools.has(toolName) ? true : undefined
   }
 
-  /** The ONE decision for a call to an import: its `allowTools`, then the call guard. */
+  /** The ONE decision for a call to an import: its `allowTools`, then the call guard. The guard may wait for a
+   *  human, so the list and the server are read again after its yes. */
   private async decideCall(
     alias: string,
     entry: ImportedMcpEntry | undefined,
@@ -659,11 +662,21 @@ export class McpProxyRegistry {
     args: unknown,
     context: ProxyCallContext | undefined
   ): Promise<ImportCallDecision> {
-    if (entry && !importAllows(entry, toolName)) {
-      return { allow: false, reason: `tool "${toolName}" is not available on import "${entry.alias}" (not in its allowTools)` }
-    }
+    const notListed = (of: ImportedMcpEntry): ImportCallDecision =>
+      ({ allow: false, reason: `tool "${toolName}" is not available on import "${of.alias}" (not in its allowTools)` })
+    if (entry && !importAllows(entry, toolName)) return notListed(entry)
     if (!this.callGuard) return { allow: true }
-    return this.callGuard({ alias, toolName, args, ...(context ? { context } : {}) })
+    const server = entry ? await serverOf(entry) : undefined
+    const verdict = await this.callGuard({ alias, toolName, args, ...(context ? { context } : {}) })
+    if (!verdict.allow || !entry) return verdict
+    await this.ensureCurrent()
+    const current = this.clients.get(entry.id)?.entry
+    if (!current) return { allow: false, reason: `import "${entry.alias}" no longer exists; nothing was sent.` }
+    if (!importAllows(current, toolName)) return notListed(current)
+    if ((await serverOf(current)) !== server) {
+      return { allow: false, reason: `import "${entry.alias}" changed while the call was being decided; nothing was sent.` }
+    }
+    return verdict
   }
 
   /** `callTool`'s decision for a caller holding its own connection to the import
@@ -672,11 +685,16 @@ export class McpProxyRegistry {
     importId: string,
     toolName: string,
     args: unknown,
-    context?: ProxyCallContext
+    context?: ProxyCallContext,
+    /** `importShape` of the entry the caller resolved its connection from. */
+    resolvedShape?: string
   ): Promise<ImportCallDecision> {
     await this.ensureCurrent()
     const entry = this.clients.get(importId)?.entry
     if (!entry) return { allow: false, reason: `import "${importId}" no longer exists` }
+    if (resolvedShape !== undefined && importShape(entry) !== resolvedShape) {
+      return { allow: false, reason: `import "${entry.alias}" changed while the call was being decided; nothing was sent.` }
+    }
     return this.decideCall(entry.alias, entry, toolName, args, context)
   }
 

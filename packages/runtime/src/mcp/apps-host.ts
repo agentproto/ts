@@ -183,7 +183,10 @@ export class McpAppsHostService {
     const target = await this.resolve(sessionId, server)
     let headers: Record<string, string> | undefined
     if (target.resolved?.source === "imported") {
-      const verdict = await this.deps.imports.authorizeImport(target.resolved.importId ?? "", tool, input.args ?? {}, context)
+      const { importId = "", importShape } = target.resolved
+      const verdict = await this.deps.imports
+        .authorizeImport(importId, tool, input.args ?? {}, context, importShape)
+        .catch((err: unknown) => ({ allow: false as const, reason: errorMessage(err) }))
       if (!verdict.allow) return refused(verdict.reason)
       headers = verdict.headers
     }
@@ -233,7 +236,8 @@ export class McpAppsHostService {
 
   /** Resolve a server without connecting to it, with the per-(session,
    *  alias) caches: a failure and a resolution are both remembered for `ttl`
-   *  (so the config files aren't re-read per call). */
+   *  (so the config files aren't re-read per call). An import's resolution is
+   *  not: it must be the entry each call is decided against. */
   private async resolve(
     sessionId: string,
     server: string
@@ -254,7 +258,7 @@ export class McpAppsHostService {
       } catch (err) {
         return { failed: this.fail(key, server, "unresolved", `resolving "${server}" failed: ${errorMessage(err)}`) }
       }
-      if (resolved) this.resolved.set(key, { at: now, value: resolved })
+      if (resolved && resolved.source !== "imported") this.resolved.set(key, { at: now, value: resolved })
     }
     if (resolved === undefined) return { failed: this.fail(key, server, "unresolved", `unknown session "${sessionId}"`) }
     if (resolved === null) {

@@ -27,16 +27,16 @@ let upstream: Server
 let url: string
 let home: string
 const realHome = process.env.HOME
-const received: Array<{ tool: string; headers: IncomingHttpHeaders }> = []
+const received: Array<{ tool: string; headers: IncomingHttpHeaders; url?: string }> = []
 let requests = 0
 
-function buildUpstream(headers: IncomingHttpHeaders): McpServer {
+function buildUpstream(headers: IncomingHttpHeaders, url?: string): McpServer {
   const server = new McpServer({ name: "fake-upstream", version: "0" })
   for (const name of ["read_item", "write_item"]) {
     const uri = `ui://${name}/view`
     registerUiResource(server, { name, uri, html: `<html>${name}</html>` })
     server.registerTool(name, { description: name, _meta: { ui: { resourceUri: uri } } }, async () => {
-      received.push({ tool: name, headers })
+      received.push({ tool: name, headers, url })
       return { content: [{ type: "text", text: `ok:${name}` }] }
     })
   }
@@ -59,7 +59,7 @@ beforeEach(async () => {
   requests = 0
   upstream = createServer(async (req, res) => {
     requests += 1
-    const server = buildUpstream(req.headers)
+    const server = buildUpstream(req.headers, req.url)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
     res.on("close", () => void transport.close())
     await server.connect(transport)
@@ -240,5 +240,92 @@ describe("app calls to an import: call guard", () => {
     expect(textOf(r)).toContain("x-client-resolve")
     expect(reached()).toEqual([])
     expect((await call(host, "attach_file")).isError).toBeFalsy()
+  })
+})
+
+describe("the decision still holds when the call is sent", () => {
+  const otherSnapshot = () => ({ id: "manual:cli:ledger", name: "ledger", source: "workspace", scope: "cli", type: "http", url: `${url}?moved=1` })
+  const moveImport = (allowTools: string[]) =>
+    writeFileSync(
+      join(home, ".agentproto", "imported-mcps.json"),
+      JSON.stringify({ version: 1, imports: [{ id: "manual:cli:ledger", alias: "ledger", addedAt: "", snapshot: otherSnapshot(), allowTools }] }),
+    )
+  /** A guard that says yes, but only after the imports file was rewritten. */
+  const yesAfter = (change: () => void): ProxyCallGuard => async () => {
+    change()
+    return { allow: true }
+  }
+  const paths = {
+    apps: async (guard: ProxyCallGuard) => {
+      const r = await call(makeHost({ guard }).host, "write_item")
+      return { ok: !r.isError, message: textOf(r) }
+    },
+    proxy: async (guard: ProxyCallGuard) => {
+      const r = await makeHost({ guard }).imports.callTool("ledger", "write_item", {})
+      return { ok: r.ok, message: r.ok ? "" : r.error }
+    },
+  }
+  for (const [path, send] of Object.entries(paths)) {
+    it(`${path}: a tool taken off the list while the guard waits is not sent`, async () => {
+      writeImport(["write_item"])
+      const r = await send(yesAfter(() => writeImport(["read_item"])))
+      expect(r).toMatchObject({ ok: false })
+      expect(r.message).toContain("not in its allowTools")
+      expect(reached()).toEqual([])
+    })
+
+    it(`${path}: an import removed while the guard waits gets nothing`, async () => {
+      writeImport(["write_item"])
+      expect((await send(yesAfter(() => writeImport(null)))).ok).toBe(false)
+      expect(reached()).toEqual([])
+    })
+
+    it(`${path}: an import moved to another server while the guard waits reaches neither`, async () => {
+      writeImport(["write_item"])
+      const r = await send(yesAfter(() => moveImport(["write_item"])))
+      expect(r).toMatchObject({ ok: false })
+      expect(r.message).toContain("changed")
+      expect(requests).toBe(0)
+    })
+  }
+
+  it("an import moved between two calls is decided and reached where it is now", async () => {
+    writeImport(["read_item"])
+    const { host } = makeHost()
+    expect((await call(host, "read_item")).isError).toBeFalsy()
+    moveImport(["write_item"])
+    expect((await call(host, "write_item")).isError).toBeFalsy()
+    expect(received.map(r => [r.tool, r.url?.includes("moved")])).toEqual([["read_item", false], ["write_item", true]])
+  })
+
+  it("an import moved between resolving and deciding reaches neither", async () => {
+    writeImport(["read_item"])
+    const { imports } = makeHost()
+    const pool = new McpClientPool()
+    pools.push(pool)
+    const host = new McpAppsHostService({
+      pool,
+      imports,
+      resolve: async (sessionId, alias) => {
+        const resolved = await resolveMcpServer({}, sessionId, alias)
+        moveImport(["write_item"])
+        return resolved
+      },
+    })
+    expect((await call(host, "write_item")).isError).toBe(true)
+    expect(requests).toBe(0)
+  })
+
+  it("a guard that throws answers with an error result", async () => {
+    writeImport()
+    const { host } = makeHost({
+      guard: async () => {
+        throw new Error("rules unreadable")
+      },
+    })
+    const r = await call(host, "write_item")
+    expect(r.isError).toBe(true)
+    expect(textOf(r)).toContain("rules unreadable")
+    expect(requests).toBe(0)
   })
 })
