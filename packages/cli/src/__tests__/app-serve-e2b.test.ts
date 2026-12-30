@@ -54,7 +54,7 @@ describe("app serve in an E2B sandbox", () => {
     const { address, port, stderr } = await serve()
 
     expect(address).toBe("127.0.0.1")
-    expect(stderr).toContain(`https://${port}-iabc123xyz.e2b.app/`)
+    expect(stderr).toContain(`https://${port}-iabc123xyz.e2b.app/, tool calls and uploads are refused`)
     expect(stderr).toContain(`agentproto app serve ${dir} --host 0.0.0.0 --port ${port}`)
     expect(stderr).toMatch(/access token.*\.token/)
   })

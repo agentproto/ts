@@ -1,8 +1,10 @@
 /**
  * How an `agentproto app serve` running inside an E2B sandbox is reached from
  * outside it. E2B publishes each port as `https://<port>-<sandboxId>.e2b.app/`,
- * which may not reach a server bound to loopback only, the default here. The
- * default stays: this only tells the operator what to run.
+ * loopback binds included unless the box turns that off. On a loopback bind,
+ * the default here, the page therefore loads from outside but the bridge
+ * refuses the public `Host` (see `app-serve-origin.ts`). The default stays:
+ * this only tells the operator what to run.
  */
 
 import { readFileSync } from "node:fs"
@@ -40,6 +42,8 @@ export interface E2bHintInput {
   tokenFile?: string
   /** Where a token is generated when nothing else provides one. */
   defaultTokenFile: string
+  /** `--allow-origin` values. */
+  allowOrigins?: readonly string[]
   /** Arguments that select what is served (`<appDir>`, `--app <id>`, …). */
   serveArgs: readonly string[]
   env?: NodeJS.ProcessEnv
@@ -54,11 +58,16 @@ export function e2bHint(input: E2bHintInput): string | undefined {
   const prefix = "agentproto app serve: E2B sandbox:"
 
   if (isLoopbackHost(input.listenHost)) {
+    // A declared origin lets the public address through, with no token gate.
+    if (input.allowOrigins?.some(origin => `${origin}/` === url)) {
+      return `${prefix} ${url} can call tools on this server without any token (--allow-origin).\n`
+    }
     const args = [...input.serveArgs, "--host", "0.0.0.0", "--port", String(input.port)]
     const token =
       input.tokenFile ?? (env[ACCESS_TOKEN_ENV]?.trim() ? `$${ACCESS_TOKEN_ENV}` : input.defaultTokenFile)
     return (
-      `${prefix} ${url} may not reach a server listening on ${input.listenHost} only. To serve it there, stop this one and run:\n` +
+      `${prefix} at ${url}, tool calls and uploads are refused while this server listens on ${input.listenHost} only ` +
+      `(the page loads, unless the box does not forward loopback ports). To use it there, stop this one and run:\n` +
       `  agentproto app serve ${args.map(shellArg).join(" ")}\n` +
       `Tool calls and uploads then need an access token (${token}): open ${url}?t=<token> once.\n`
     )

@@ -2,8 +2,8 @@
  * "Is this public URL answering yet?" — the readiness check of a tunnel whose
  * URL is announced before it is reachable.
  *
- * DNS goes through {@link PublicDns} (DNS-over-HTTPS, then a pinned HTTPS
- * request) for the reason given in `dns-resolver.ts`. The request is a HEAD,
+ * DNS goes through {@link PublicDns} (a lookup, then a pinned HTTPS request)
+ * so the system resolver never sees a name that is not published yet. The request is a HEAD,
  * so an origin that streams its response cannot hold the check open.
  *
  * Any status sent from behind the edge counts, a 401 or a 502 (origin down)

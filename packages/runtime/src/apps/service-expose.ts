@@ -176,7 +176,10 @@ function originOf(url: string): string | undefined {
 }
 
 function exposureOf(service: ExposedAppService, desc: TunnelDescriptor): AppServiceExposure {
-  const publicUrl = desc.status === "active" ? originOf(desc.publicUrl) : undefined
+  // A `starting` tunnel may already know its origin (a URL not answering yet):
+  // the service needs it in its env at launch, not once the name is published.
+  const live = desc.status === "active" || desc.status === "starting"
+  const publicUrl = live ? originOf(desc.publicUrl) : undefined
   return {
     name: service.name,
     auth: service.expose.auth ?? "guard",

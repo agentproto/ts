@@ -29,9 +29,11 @@
  *
  * ## When `start()` resolves
  *
- * cloudflared prints the URL before the name is published, and sometimes it
- * never is. `start()` therefore waits for an HTTP response on the public URL
- * (see `public-response.ts`) and fails, killing cloudflared, when none comes.
+ * cloudflared prints the URL before the name is published: tens of seconds
+ * before, sometimes minutes, and sometimes it never is. `start()` waits briefly
+ * for an HTTP response on the public URL (see `public-response.ts`). Without
+ * one it returns `unanswered` and keeps checking: `onHealth` then says `active`
+ * when the URL answers, or `error`, with cloudflared stopped, when it gives up.
  *
  * ## cloudflared discovery
  *
@@ -48,6 +50,7 @@ import { mkdir, writeFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { randomBytes } from "node:crypto"
 
+import { authoritativeFirst } from "./authoritative-dns.js"
 import { spawnCloudflaredUntil } from "./cloudflared-spawn.js"
 import { defaultPublicDns, type PublicDns } from "./dns-resolver.js"
 import { waitForPublicResponse } from "./public-response.js"
@@ -64,7 +67,10 @@ const execFileAsync = promisify(execFile)
 const URL_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i
 
 const STARTUP_TIMEOUT_MS = 30_000
-const PROBE_TIMEOUT_MS = 60_000
+/** How long `start()` waits for an answer: under a 60 s client timeout. */
+const PROBE_TIMEOUT_MS = 40_000
+/** How long the background check goes on before giving up. */
+const GIVE_UP_MS = 10 * 60_000
 const PROBE_DELAY_MS = 500
 
 /** Adapter-kit slug for the quick provider (catalog key). */
@@ -82,10 +88,12 @@ export const QUICK_CAPABILITIES = {
 export interface QuickTunnelDeps {
   /** Public DNS + HTTPS used to check the announced URL (tests). */
   publicDns?: PublicDns
-  /** Total wait for a public response. Default 60 s. */
+  /** How long `start()` waits for a public response. Default 40 s. */
   probeTimeoutMs?: number
   /** First delay between probes. Default 500 ms. */
   probeDelayMs?: number
+  /** How long the check goes on after `start()` returned. Default 10 min. */
+  giveUpMs?: number
 }
 
 export function quickTunnelProvider(deps: QuickTunnelDeps = {}): RemoteProvider & TunnelProviderHandle {
@@ -242,22 +250,34 @@ export function quickTunnelProvider(deps: QuickTunnelDeps = {}): RemoteProvider 
       })
 
       const exited = () => proc.exitCode !== null || (proc.signalCode ?? null) !== null
-      const answered = await waitForPublicResponse(match, {
-        publicDns: deps.publicDns ?? defaultPublicDns(),
-        timeoutMs: deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS,
-        initialDelayMs: deps.probeDelayMs ?? PROBE_DELAY_MS,
-        isAborted: () => stopped || exited(),
-      })
+      const probe = (timeoutMs: number) =>
+        waitForPublicResponse(match, {
+          publicDns: deps.publicDns ?? authoritativeFirst(defaultPublicDns()),
+          timeoutMs,
+          initialDelayMs: deps.probeDelayMs ?? PROBE_DELAY_MS,
+          isAborted: () => stopped || exited(),
+        })
+
+      const answered = await probe(deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS)
       // `stop()` during the probe already killed the child and cleaned up.
       if (stopped) throw new TunnelStartAbortedError()
-      // A child that died as the probe succeeded leaves nothing to report.
-      if (!answered.ok || exited()) {
-        const reason = answered.ok || exited() ? "cloudflared exited" : answered.reason
+      if (exited()) {
         await teardown()
-        throw new Error(`quick tunnel ${match} never answered publicly: ${reason}`)
+        throw new Error(`quick tunnel ${match} never answered publicly: cloudflared exited`)
       }
+      if (answered.ok) return { publicUrl: match, pid: proc.pid ?? null }
 
-      return { publicUrl: match, pid: proc.pid ?? null }
+      opts.onLog?.(`[cloudflared] ${match} is not answering yet (${answered.reason}); still checking`)
+      void probe(deps.giveUpMs ?? GIVE_UP_MS).then(async late => {
+        if (stopped) return
+        const checkedAt = new Date().toISOString()
+        if (late.ok && !exited()) return opts.onHealth?.({ state: "active", checkedAt })
+        const why = late.ok || exited() ? "cloudflared exited" : late.reason
+        await teardown()
+        opts.onHealth?.({ state: "error", checkedAt, reason: `quick tunnel ${match} never answered publicly: ${why}` })
+      })
+
+      return { publicUrl: match, pid: proc.pid ?? null, unanswered: true }
     },
 
     async stop(): Promise<void> {

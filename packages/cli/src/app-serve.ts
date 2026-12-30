@@ -1143,10 +1143,11 @@ function rerunArgs(
   target: readonly string[],
   tokenFileFlag: string | undefined,
   allowOrigin: readonly string[] | undefined,
-): Pick<E2bHintInput, "serveArgs" | "tokenFile"> {
+): Pick<E2bHintInput, "serveArgs" | "tokenFile" | "allowOrigins"> {
   const tokenFile = tokenFileFlag === undefined ? undefined : resolve(process.cwd(), expandHome(tokenFileFlag))
   return {
     ...(tokenFile !== undefined ? { tokenFile } : {}),
+    ...(allowOrigin !== undefined ? { allowOrigins: allowOrigin } : {}),
     serveArgs: [
       ...target,
       ...(tokenFile !== undefined ? ["--access-token-file", tokenFile] : []),

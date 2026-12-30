@@ -727,3 +727,46 @@ describe("TunnelRegistry.credsForDescriptor — named credentialsFile", () => {
     expect(creds.credentialsFile).toBe("/creds/OTHER-ID.json")
   })
 })
+
+describe("TunnelRegistry: a URL that is not answering yet", () => {
+  let tmp: string
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "tunnel-reg-test-"))
+  })
+  afterEach(async () => {
+    await Promise.allSettled(liveRegistries.splice(0).map(r => r.shutdown()))
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  async function createUnanswered() {
+    let report: ProviderStartOptions["onHealth"]
+    const mock = makeMockProvider()
+    mock.start = async opts => {
+      report = opts.onHealth
+      return { publicUrl: "https://slow.trycloudflare.com", pid: 12345, unanswered: true }
+    }
+    const { reg } = makeRegistry(tmp, mock)
+    const desc = await reg.create({ targetPort: 4000 })
+    const answer = (state: "active" | "error", reason?: string) =>
+      report!({ state, checkedAt: new Date().toISOString(), ...(reason ? { reason } : {}) })
+    return { reg, desc, answer }
+  }
+
+  it("stays starting until the provider reports it answers", async () => {
+    const { reg, desc, answer } = await createUnanswered()
+    expect(desc.status).toBe("starting")
+    expect(desc.publicUrl).toBe("https://slow.trycloudflare.com")
+
+    answer("active")
+
+    expect(reg.get(desc.id)?.status).toBe("active")
+  })
+
+  it("turns to error when the provider gives up", async () => {
+    const { reg, desc, answer } = await createUnanswered()
+
+    answer("error", "never answered publicly")
+
+    expect(reg.get(desc.id)).toMatchObject({ status: "error", lastError: "never answered publicly" })
+  })
+})

@@ -139,6 +139,8 @@ export interface EnableResult {
 }
 
 export interface RemoteStatus {
+  /** The public URL has not answered yet. */
+  pending?: boolean
   enabled: boolean
   provider?: "quick"
   publicUrl?: string
@@ -174,6 +176,8 @@ export class RemoteController {
   private bearerTokenHash: string | null = null
   private provider: RemoteProvider | null = null
   private lastError: string | undefined
+  /** The public URL has not answered yet (`ProviderStartResult.unanswered`). */
+  private pending = false
   private readonly opts: RemoteControllerOptions
 
   constructor(opts: RemoteControllerOptions) {
@@ -228,6 +232,7 @@ export class RemoteController {
       target: this.state.target,
       exposesGateway: this.state.exposesGateway,
       lastError: this.lastError,
+      ...(this.pending ? { pending: true } : {}),
     }
   }
 
@@ -259,6 +264,10 @@ export class RemoteController {
         onLog: line => {
           this.opts.onLog?.(line)
         },
+        onHealth: health => {
+          if (health.state === "active") this.pending = false
+          if (health.state === "error") this.lastError = health.reason
+        },
       })
     } catch (err) {
       this.lastError = errToMessage(err)
@@ -289,6 +298,7 @@ export class RemoteController {
     this.state = state
     this.bearerToken = bearerToken
     this.provider = provider
+    this.pending = started.unanswered === true
 
     await persistState(this.opts.workspace, state)
 
@@ -317,6 +327,12 @@ export class RemoteController {
         `remote_disable when done.`
       result.warning = warning
       this.opts.onLog?.(`[remote] ${warning}`)
+    }
+    if (started.unanswered) {
+      const waiting =
+        `${started.publicUrl} is not answering yet: this can take a few minutes. ` +
+        `remote_status says \`pending\` until it does.`
+      result.warning = result.warning ? `${result.warning} ${waiting}` : waiting
     }
     return result
   }

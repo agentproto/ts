@@ -129,7 +129,7 @@ describe("quickTunnelProvider — hermetic against ~/.cloudflared/config.yml", (
   })
 })
 
-describe("quickTunnelProvider — ready only once the public URL answers", () => {
+describe("quickTunnelProvider — answered only once the public URL answers", () => {
   let workspace: string
 
   afterEach(() => {
@@ -137,17 +137,49 @@ describe("quickTunnelProvider — ready only once the public URL answers", () =>
     if (workspace) rmSync(workspace, { recursive: true, force: true })
   })
 
-  const start = (provider: ReturnType<typeof quickTunnelProvider>) => {
+  const start = (
+    provider: ReturnType<typeof quickTunnelProvider>,
+    onHealth?: (health: { state: string; reason?: string }) => void,
+  ) => {
     workspace = mkdtempSync(join(tmpdir(), "quick-provider-test-"))
-    return provider.start({ target: { host: "127.0.0.1", port: 5173 }, workspace })
+    return provider.start({
+      target: { host: "127.0.0.1", port: 5173 },
+      workspace,
+      ...(onHealth ? { onHealth } : {}),
+    })
   }
 
-  it("fails and kills cloudflared when the announced name never resolves", async () => {
-    const provider = quickTunnelProvider({ ...FAST, publicDns: fakePublic(null).dns })
+  it("leaves a slow name running, unanswered, and reports it once it answers", async () => {
+    const published = { yet: false }
+    const pub = fakePublic([200])
+    const answer = pub.dns.resolve
+    pub.dns.resolve = async hostname => (published.yet ? answer(hostname) : { kind: "no-answer" })
+    const health: string[] = []
+    const provider = quickTunnelProvider({ ...FAST, probeTimeoutMs: 20, publicDns: pub.dns })
 
-    await expect(start(provider)).rejects.toThrow(
-      /fake-tunnel-id\.trycloudflare\.com.*dns not yet visible/,
-    )
+    await expect(start(provider, h => health.push(h.state))).resolves.toMatchObject({ unanswered: true })
+    expect(kills).toEqual([])
+    expect(health).toEqual([])
+
+    published.yet = true
+    await vi.waitFor(() => expect(health).toEqual(["active"]))
+    await provider.stop()
+  })
+
+  it("gives up, and stops cloudflared, when the name never appears", async () => {
+    const health: Array<{ state: string; reason?: string }> = []
+    const provider = quickTunnelProvider({
+      ...FAST,
+      probeTimeoutMs: 10,
+      giveUpMs: 40,
+      publicDns: fakePublic(null).dns,
+    })
+
+    await start(provider, h => health.push(h))
+
+    await vi.waitFor(() => expect(health).toHaveLength(1))
+    expect(health[0]).toMatchObject({ state: "error" })
+    expect(health[0]!.reason).toContain("dns not yet visible")
     expect(kills).toContain("SIGTERM")
   })
 

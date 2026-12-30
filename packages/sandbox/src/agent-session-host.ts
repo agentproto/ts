@@ -130,8 +130,11 @@ export interface BootedSandbox {
   authHeaders?: Record<string, string>
   /**
    * Expose an app port on the sandbox and return its public URL. E2B returns
-   * `https://<port>-<sandboxId>.e2b.app`. Loopback bind is enough inside the
-   * VM — the provider's edge handles the forwarding.
+   * `https://<port>-<sandboxId>.e2b.app`. A loopback bind is enough inside the
+   * VM: E2B forwards loopback ports unless the box was created with
+   * `network.exposeLocalhostPorts: false`. The server still receives the
+   * public name as `Host`, so one that checks it (`app serve` does, for tool
+   * calls) has to listen on 0.0.0.0 or declare that origin.
    *
    * Optional: providers that cannot expose arbitrary ports omit this method.
    * Callers should check for presence before calling, or catch

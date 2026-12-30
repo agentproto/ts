@@ -87,6 +87,12 @@ export interface ProviderStartResult {
    * remote provisioner) decides them rather than the caller.
    */
   hostnames?: string[]
+  /**
+   * `publicUrl` has not answered yet. The provider keeps checking and reports
+   * the outcome through `onHealth`: `active` once it answers, `error` if it
+   * gives up. Until then the tunnel is `starting`, not `active`.
+   */
+  unanswered?: boolean
 }
 
 /**

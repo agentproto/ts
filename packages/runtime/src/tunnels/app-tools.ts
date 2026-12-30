@@ -121,7 +121,7 @@ export interface AppTunnelResult {
   /** False for an ephemeral provider (`cloudflare-quick`): the URL does not
    *  survive a restart. A live view must never ship one to a person. */
   stable: boolean
-  /** Present when an ephemeral provider was explicitly chosen. */
+  /** Present when an ephemeral provider was chosen, or the URL is not answering yet. */
   warning?: string
 }
 
@@ -226,6 +226,9 @@ async function resolveTargetPort(
   return port
 }
 
+const NOT_ANSWERING =
+  "The URL is not answering yet (status `starting`): check `tunnel_status` before handing it out."
+
 function toResult(desc: TunnelDescriptor, session: string | undefined, provider: string): AppTunnelResult {
   const url = desc.url ?? desc.publicUrl
   const ephemeral = normalizeProviderSlug(provider) === "cloudflare-quick"
@@ -238,11 +241,17 @@ function toResult(desc: TunnelDescriptor, session: string | undefined, provider:
     ...(desc.hostname ? { hostname: desc.hostname } : {}),
     ...(session ? { sessionLink: buildSessionLink(url, session) } : {}),
     stable: !ephemeral,
-    ...(ephemeral
+    ...(ephemeral || desc.status === "starting"
       ? {
-          warning:
-            "ephemeral tunnel: this URL changes on restart and expires. Do not hand it to a person " +
-            "as a live/app link — pass a stable `hostname` instead.",
+          warning: [
+            ...(desc.status === "starting" ? [NOT_ANSWERING] : []),
+            ...(ephemeral
+              ? [
+                  "ephemeral tunnel: this URL changes on restart and expires. Do not hand it to a person " +
+                    "as a live/app link — pass a stable `hostname` instead.",
+                ]
+              : []),
+          ].join(" "),
         }
       : {}),
   }

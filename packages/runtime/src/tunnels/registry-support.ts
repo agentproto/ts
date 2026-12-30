@@ -151,3 +151,15 @@ export async function credentialSecretsFor(
   }
   return secrets
 }
+
+/** Apply a provider's health report to a tunnel whose URL had not answered. */
+export function settleUnanswered(desc: TunnelDescriptor): void {
+  if (desc.health?.state === "active") desc.status = "active"
+  if (desc.health?.state === "error") {
+    desc.status = "error"
+    desc.lastError = desc.health.reason ?? "the public URL never answered"
+    desc.pid = null
+    delete desc.pidIdentity
+    delete desc.url
+  }
+}
