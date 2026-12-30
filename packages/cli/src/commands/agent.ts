@@ -15,6 +15,9 @@
  * holding an AGENT.md is an agent, printed as `id -> path` (plus
  * `name`/`version` from the frontmatter when present).
  *
+ * Without `--model`, CREATE takes this installation's default model
+ * (`resolveDefaultAgentModel`), and refuses when none is set.
+ *
  * Neither verb needs a running daemon.
  */
 
@@ -24,11 +27,10 @@ import { parseArgs } from "node:util"
 
 import { readFrontMatter } from "@agentproto/manifest/front-matter"
 import { renderAgentManifest } from "@agentproto/app"
+import { noDefaultModelMessage, resolveDefaultAgentModel } from "@agentproto/runtime"
 
 import { pathExists } from "./skill-install/shared.js"
 import { expandHome } from "./skill-install/pack-resolve.js"
-
-const DEFAULT_MODEL = "claude-sonnet-5"
 
 const USAGE = `agentproto agent — create and list AIP-42 agent manifests
 
@@ -40,9 +42,11 @@ Usage:
 create:
   Render a valid agent/v1 AGENT.md at <dir>/.agents/<slug>/AGENT.md
   (<dir> defaults to the current directory). Refuses to overwrite an
-  existing manifest unless --force. --model (default ${DEFAULT_MODEL}) and
-  --description (default "Agent <slug>.") fill the frontmatter's model /
-  description fields. --grant <action> (repeatable) writes the action to
+  existing manifest unless --force. --model and --description (default
+  "Agent <slug>.") fill the frontmatter's model / description fields. Without
+  --model the agent takes this installation's default (the model role
+  agent.default, else the default harness presets' model); with none set,
+  --model is required. --grant <action> (repeatable) writes the action to
   actions.granted, e.g. --grant create_tool lets the agent author tools with
   the daemon's create_tool verb. Nothing is granted by default: a grant is an
   elevation (create_tool lets the agent add code the daemon runs, each run
@@ -95,7 +99,15 @@ export async function runAgentCreate(args: readonly string[]): Promise<number> {
   const dirArg = positionals[1] ?? "."
   const dir = resolve(process.cwd(), expandHome(dirArg))
   const force = values.force === true
-  const model = typeof values.model === "string" && values.model.trim() !== "" ? values.model.trim() : DEFAULT_MODEL
+  let model = typeof values.model === "string" ? values.model.trim() : ""
+  if (model === "") {
+    const found = await resolveDefaultAgentModel(dir)
+    if (found.model === undefined) {
+      process.stderr.write(`agentproto agent create: ${noDefaultModelMessage("Pass --model <id>", found.candidates)}\n`)
+      return 1
+    }
+    model = found.model
+  }
   const description =
     typeof values.description === "string" && values.description.trim() !== ""
       ? values.description.trim()

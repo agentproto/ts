@@ -4,13 +4,17 @@
  * write-only-when-absent guard, `force`, and the canonical layout.
  */
 
-import { describe, it, expect, afterEach } from "vitest"
+import { describe, it, expect, afterEach, beforeEach } from "vitest"
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import matter from "gray-matter"
-import { createAgentManifest, DEFAULT_CREATED_AGENT_MODEL } from "../create-agent-tool.js"
+import { createAgentManifest } from "../create-agent-tool.js"
+import { loadAgentManifestDefaults } from "../spawn/agent-manifest.js"
+
+/** An installation with no Claude anywhere: its default is another provider's model. */
+const INSTALL_MODEL = "openai/gpt-5.5"
 
 const tmpRoots: string[] = []
 async function mktmp(): Promise<string> {
@@ -18,7 +22,23 @@ async function mktmp(): Promise<string> {
   tmpRoots.push(dir)
   return dir
 }
+/** The installation's settings live under `$AGENTPROTO_HOME` (a temp one per test). */
+let home: string
+beforeEach(async () => {
+  home = await mktmp()
+  process.env.AGENTPROTO_HOME = home
+  await setInstall({ models: { "agent.default": INSTALL_MODEL } })
+})
+const setInstall = (config: unknown) => writeFile(join(home, "config.json"), JSON.stringify(config), "utf8")
+const setPresets = (presets: Array<{ harnessSlug: string; defaultModel?: string; isDefault: boolean }>) =>
+  writeFile(
+    join(home, "harness-presets.json"),
+    JSON.stringify({ version: 1, presets: presets.map((p, i) => ({ id: `p${i}`, name: `P${i}`, ...p })) }),
+    "utf8",
+  )
+
 afterEach(async () => {
+  delete process.env.AGENTPROTO_HOME
   for (const p of tmpRoots) await rm(p, { recursive: true, force: true })
   tmpRoots.length = 0
 })
@@ -32,7 +52,7 @@ describe("createAgentManifest", () => {
     const fm = matter(await readFile(created.path, "utf8")).data as Record<string, unknown>
     expect(fm.schema).toBe("agent/v1")
     expect(fm.id).toBe("reviewer")
-    expect(fm.model).toBe(DEFAULT_CREATED_AGENT_MODEL)
+    expect(fm.model).toBe(INSTALL_MODEL)
   })
 
   it("writes no `tools` key: a key is a declaration, and `tools: []` would give the agent no daemon tool", async () => {
@@ -83,6 +103,57 @@ describe("createAgentManifest", () => {
     await writeFile(join(workspace, ".agents", "fresh", "other.txt"), "x", "utf8")
     const created = await createAgentManifest({ workspace, id: "fresh" })
     expect(created.path).toBe(join(workspace, ".agents", "fresh", "AGENT.md"))
+  })
+})
+
+describe("createAgentManifest default model (the installation's)", () => {
+  const modelOf = async (path: string) => (matter(await readFile(path, "utf8")).data as { model?: string }).model
+  const create = async (extra: { model?: string } = {}) =>
+    createAgentManifest({ workspace: await mktmp(), id: "made", ...extra })
+
+  it("asks for `model` when the installation sets none, and writes nothing", async () => {
+    await setInstall({})
+    const workspace = await mktmp()
+    await expect(createAgentManifest({ workspace, id: "made" })).rejects.toThrow(
+      /Pass `model`.*config set models\.agent\.default/s,
+    )
+    expect(existsSync(join(workspace, ".agents", "made", "AGENT.md"))).toBe(false)
+  })
+
+  it("takes an explicit model over any setting", async () => {
+    expect(await modelOf((await create({ model: "x/y" })).path)).toBe("x/y")
+  })
+
+  it("lets the workspace's agentproto.json win over the daemon config", async () => {
+    const workspace = await mktmp()
+    await writeFile(join(workspace, "agentproto.json"), JSON.stringify({ models: { "agent.default": "w/model" } }), "utf8")
+    expect(await modelOf((await createAgentManifest({ workspace, id: "made" })).path)).toBe("w/model")
+  })
+
+  it("falls back to the model of the default harness presets when they agree", async () => {
+    await setInstall({})
+    await setPresets([
+      { harnessSlug: "opencode", defaultModel: "opencode/kimi", isDefault: true },
+      { harnessSlug: "codex", defaultModel: "ignored", isDefault: false },
+      { harnessSlug: "hermes", isDefault: true },
+    ])
+    expect(await modelOf((await create()).path)).toBe("opencode/kimi")
+  })
+
+  it("asks which one when the default presets name different models", async () => {
+    await setInstall({})
+    await setPresets([
+      { harnessSlug: "opencode", defaultModel: "opencode/kimi", isDefault: true },
+      { harnessSlug: "codex", defaultModel: "gpt-5.5", isDefault: true },
+    ])
+    await expect(create()).rejects.toThrow(/opencode\/kimi.*gpt-5\.5/s)
+  })
+
+  it("gives a spawn on a non-Claude harness the installation's model, with no Claude id", async () => {
+    const created = await create()
+    const manifest = await loadAgentManifestDefaults(created.path, { adapter: "opencode" })
+    expect(manifest.ok && manifest.defaults.model).toBe(INSTALL_MODEL)
+    expect(created.contents).not.toContain("claude")
   })
 })
 

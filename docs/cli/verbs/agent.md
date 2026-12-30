@@ -27,9 +27,15 @@ the session no daemon tool. With `--grant`, it also carries `actions.granted`.
 | `<slug>` | required | AIP-42 id (an `@owner/` prefix is allowed). Validated by `defineAgent`; an invalid slug exits `1`. |
 | `[dir]` | `.` | Base directory the `.agents/` tree is rooted at. |
 | `--force` | off | Overwrite an existing manifest. Without it, `create` refuses and exits `1`. |
-| `--model <id>` | `claude-sonnet-5` | Model id stamped into the frontmatter. |
+| `--model <id>` | the installation's default | Model id stamped into the frontmatter. |
 | `--description <text>` | `Agent <slug>.` | One-paragraph purpose. |
 | `--grant <action>` | none | Repeatable. Writes the action to `actions.granted`. `--grant create_tool` lets the agent author tools with the daemon's `create_tool` verb. An empty value exits `1`. |
+
+Without `--model`, the agent takes this installation's default: the model role
+`agent.default` (`agentproto config set models.agent.default <model-id>`, or
+`models` in the repo's `agentproto.json`), else the `defaultModel` of the default
+harness presets when they name a single one. With neither, `create` exits `1` and
+asks for `--model`. The daemon's `create_agent` tool follows the same rule.
 
 Nothing is granted by default. A grant is an elevation: `create_tool` lets
 the agent add a tool the daemon runs for it. Each run of a created tool still

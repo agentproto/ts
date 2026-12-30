@@ -1975,7 +1975,8 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       "Model for a role (review.small, review.large, review.pr, judge.session, …): a model id, or " +
       "{ model, route?, profile? }. Precedence: explicit run input > the repo's agentproto.json `models` > " +
       "this daemon config > built-in default (`model_roles` lists every role and its source). " +
-      `Built-in defaults: ${Object.entries(DEFAULT_MODEL_ROLES).map(([r, m]) => `${r}=${m}`).join(", ")}.`,
+      `Built-in defaults: ${Object.entries(DEFAULT_MODEL_ROLES).map(([r, m]) => `${r}=${m}`).join(", ")}. ` +
+      "`agent.default` (no built-in) is the model a new agent gets when none is named.",
   },
   {
     path: "modelRolePreset",

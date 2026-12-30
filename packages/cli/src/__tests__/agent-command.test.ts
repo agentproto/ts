@@ -20,7 +20,16 @@ async function mktmp(prefix = "cli-agent-"): Promise<string> {
   return dir
 }
 
+/** The installation's settings: a temp `$AGENTPROTO_HOME` with a default agent model. */
+let home: string
+beforeEach(async () => {
+  home = await mktmp("cli-agent-home-")
+  process.env.AGENTPROTO_HOME = home
+  await writeFile(join(home, "config.json"), JSON.stringify({ models: { "agent.default": "openai/gpt-5.5" } }), "utf8")
+})
+
 afterEach(async () => {
+  delete process.env.AGENTPROTO_HOME
   vi.restoreAllMocks()
   for (const p of tmpRoots) await rm(p, { recursive: true, force: true })
   tmpRoots.length = 0
@@ -57,7 +66,7 @@ describe("agentproto agent create", () => {
     expect(fm.schema).toBe("agent/v1")
     expect(fm.id).toBe("reviewer")
     expect(fm.description).toBe("Agent reviewer.")
-    expect(typeof fm.model).toBe("string")
+    expect(fm.model).toBe("openai/gpt-5.5")
     // No `tools` key: a key is a declaration, and an empty one would give the agent no daemon tool.
     expect(Object.hasOwn(fm, "tools")).toBe(false)
     expect(fm.skills).toEqual([])
@@ -90,6 +99,17 @@ describe("agentproto agent create", () => {
     const { code, stderr } = await capture(() => runAgentCreate(["BAD ID", dir]))
     expect(code).toBe(1)
     expect(stderr).toMatch(/defineAgent/i)
+  })
+})
+
+describe("agentproto agent create without a model setting", () => {
+  it("asks for --model and writes nothing", async () => {
+    await writeFile(join(home, "config.json"), "{}", "utf8")
+    const dir = await mktmp()
+    const { code, stderr } = await capture(() => runAgentCreate(["reviewer", dir]))
+    expect(code).toBe(1)
+    expect(stderr).toMatch(/--model.*config set models\.agent\.default/s)
+    expect(await listAgentsFromDir(dir)).toEqual([])
   })
 })
 

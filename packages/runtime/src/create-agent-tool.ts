@@ -28,11 +28,9 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
 import { renderAgentManifest } from "@agentproto/app"
+import { noDefaultModelMessage, resolveDefaultAgentModel } from "./agent-defaults/default-model.js"
 import { notifyAgentCreated } from "./routines/card-watch.js"
 import { assertActionGranted, type CallerIdentityInput } from "./tools/create-tool-tool.js"
-
-/** Default model stamped into a created manifest when the caller names none. */
-export const DEFAULT_CREATED_AGENT_MODEL = "claude-sonnet-5"
 
 export interface CreateAgentInput extends CallerIdentityInput {
   /** Workspace root the `.agents/<id>/AGENT.md` manifest is written under. */
@@ -64,8 +62,7 @@ export async function createAgentManifest(input: CreateAgentInput): Promise<Crea
     input.description !== undefined && input.description.trim() !== ""
       ? input.description.trim()
       : `Agent ${input.id}.`
-  const model =
-    input.model !== undefined && input.model.trim() !== "" ? input.model.trim() : DEFAULT_CREATED_AGENT_MODEL
+  const model = input.model?.trim() || (await installModel(input.workspace))
 
   const grants = normalizeGrants(input.grants)
   for (const grant of grants) {
@@ -106,6 +103,13 @@ export async function createAgentManifest(input: CreateAgentInput): Promise<Crea
   return { id: rendered.id, path: rendered.path, contents: rendered.contents }
 }
 
+/** The installation's default model, or a refusal that says how to give one. */
+async function installModel(workspace: string): Promise<string> {
+  const found = await resolveDefaultAgentModel(workspace)
+  if (found.model !== undefined) return found.model
+  throw new Error(`create_agent: ${noDefaultModelMessage("Pass `model`", found.candidates)}`)
+}
+
 /** Trim, drop duplicates, refuse an empty entry. */
 function normalizeGrants(grants: readonly string[] | undefined): string[] {
   const out: string[] = []
@@ -139,7 +143,10 @@ export function registerCreateAgentTool(
       model: z
         .string()
         .optional()
-        .describe(`Model id string. Defaults to "${DEFAULT_CREATED_AGENT_MODEL}".`),
+        .describe(
+          "Model id string. Omit to use this installation's default (model role `agent.default`, else the " +
+            "default harness presets' model); required when none is set.",
+        ),
       force: z.boolean().optional().describe("Overwrite an existing manifest. Defaults to false."),
       grants: z
         .array(z.string())

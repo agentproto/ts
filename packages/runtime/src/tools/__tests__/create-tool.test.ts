@@ -63,6 +63,26 @@ describe("createToolManifest", () => {
     expect(existsSync(toolFileOf("my.tool"))).toBe(false)
   })
 
+  it.each([
+    ["a manifest without the grant", { callerAgentId: "builder" }],
+    ["an agent with no manifest", { callerAgentId: "ghost" }],
+    ["a missing manifest path", { callerAgentManifestPath: "/nonexistent/AGENT.md" }],
+    ["no identity at all", {}],
+  ])("tells how to get the right when refusing %s, and grants nothing", async (_, caller) => {
+    await writeAgent("builder", [])
+    const before = await readFile(join(workspace, ".agents", "builder", "AGENT.md"), "utf8")
+    const refusal = await createToolManifest({ workspace, id: "my.tool", description: "d", ...caller, driver: cliDriver }).then(
+      () => "",
+      (e: Error) => e.message,
+    )
+    expect(refusal).toContain("agentproto agent create <name> --grant create_tool")
+    expect(refusal).toContain(workspace)
+    expect(refusal).toContain(`agentproto sessions start <adapter> --agent <name> --cwd ${workspace}`)
+    expect(refusal).toMatch(/each call .* human approval/i)
+    expect(await readFile(join(workspace, ".agents", "builder", "AGENT.md"), "utf8")).toBe(before)
+    expect(existsSync(toolFileOf("my.tool"))).toBe(false)
+  })
+
   it("denies when the caller manifest does not exist", async () => {
     await expect(
       createToolManifest({ workspace, id: "my.tool", description: "d", callerAgentId: "ghost", driver: cliDriver }),
