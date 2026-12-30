@@ -134,7 +134,7 @@ export async function handleOwnerLauncher(
   const data = body as Record<string, unknown>
   if (exchange) {
     if (typeof data.proof !== "string") return fail(400, "bad_request")
-    const result = await svc.startLauncher(data.proof, live, req.socket.remoteAddress)
+    const result = await svc.startLauncher(data.proof, live, req.socket.remoteAddress, data.button)
     return send(result.ok ? 200 : result.error === "busy" ? 503 : 403, result)
   }
   if (typeof data.grant !== "string" || typeof data.appId !== "string") return fail(400, "bad_request")
