@@ -12,7 +12,8 @@ export interface ProofHandle {
   client?: ClientKind
 }
 
-const storage = new AsyncLocalStorage<ProofHandle>()
+// What runs under a context may carry no proof at all (`fireByHand`), so a stored handle may answer undefined.
+const storage = new AsyncLocalStorage<Omit<ProofHandle, "current"> & { current(): CallerProof | undefined }>()
 
 /** The proof of the request this code runs under; undefined outside an HTTP request. */
 export function currentCallerProof(): CallerProof | undefined {
@@ -32,6 +33,19 @@ export function runWithProof<T>(handle: ProofHandle, fn: () => T): T {
 /** Run `fn` with no proof of any request: for what is built once and outlives the request that asked for it. */
 export function outsideProof<T>(fn: () => T): T {
   return exits.reduce<() => T>((inner, exit) => () => exit(inner), () => storage.exit(fn))()
+}
+
+/**
+ * Fire a job by hand: it has the rights of the job, not those of whoever asked. The request's proof does not go into the run,
+ * which then reads no proof, as on the automatic tick. An anonymous caller stays anonymous, because a gate reads no proof as the
+ * daemon's own call and may allow it where an anonymous call is refused. Judged lazily: a proof is complete once the body was read.
+ * Only the proof changes: run launchers and the request's reach stay.
+ */
+export function fireByHand<T>(fn: () => T): T {
+  const held = storage.getStore()
+  if (held === undefined) return fn()
+  const current = (): CallerProof | undefined => (held.current()?.kind === "anonymous" ? { kind: "anonymous" } : undefined)
+  return storage.run({ ...held, current }, fn)
 }
 
 const exits: Array<<T>(fn: () => T) => T> = []

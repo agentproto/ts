@@ -47,6 +47,7 @@
 
 import { assertCreatorMayCall, principalOfCreator } from "../tools/guarded-call/principal.js"; import { admitFire, appOfCreator, appOfJob, assertAppJob } from "../apps/session-refusals/cron.js"; import type { AppBoundary } from "../apps/boundary.js"; import { withInheritedBoundary } from "../apps/session-refusals/lookup.js"; import type { GuardedToolCall } from "../tools/guarded-call/guarded-call.js"
 import { agentprotoHome } from "../agentproto-home.js"
+import { fireByHand } from "../operator-proof/context.js"
 import { planMissedFire } from "../cron/missed-fire.js"
 export { DEFAULT_CATCH_UP_WINDOW_MS, shouldCatchUpMissedFire, planMissedFire, type MissedFirePlan } from "../cron/missed-fire.js"
 import { randomUUID } from "node:crypto"
@@ -1462,7 +1463,7 @@ export function createCronScheduler(opts: {
       const state = jobs.get(id)
       if (!state) throw new Error(`cron job not found: ${id}`)
       const wait = runOpts?.wait ?? true
-      const started = await startRun(state, "manual")
+      const started = await fireByHand(() => startRun(state, "manual"))
       if (!started.fired) {
         // A spawn or an observation is already in progress: no second run is
         // started. The in-flight session is reported, and the caller keeps
