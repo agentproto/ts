@@ -14,6 +14,7 @@
  *     with a log line instead (`makeRestartForRouting`, `routeInboundMessage`).
  */
 
+import { hasRevivableEnd } from "../approvals/resumption/revivable.js"
 import { DELIBERATE_END_REASONS } from "../lifecycle/end-reason.js"
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import { handoverLineage, isLiveSession } from "../orchestration/lineage-handover.js"
@@ -30,6 +31,20 @@ export function isRetired(desc: Omit<RetirementFields, "endedReason"> & { endedR
     desc.retiredAt !== undefined ||
     (desc.endedReason !== undefined && DELIBERATE_END_REASONS.has(desc.endedReason))
   )
+}
+
+/**
+ * True when a follow or a sentinel must not bring this row back. Wider than {@link isRetired}: it also covers a row stopped by
+ * a limit or a policy (`cost-cap-exceeded`, `context-hard-stop`, ...) and one
+ * whose place was taken by a declared successor (`agent_start.succeeds`). An
+ * explicit restart stays possible for those two. A live row is only ever judged
+ * by `isRetired`: a leftover `endedReason` does not stop it.
+ */
+export function staysStopped(
+  desc: RetirementFields & Pick<SessionDescriptor, "status" | "succeededBy">,
+): boolean {
+  if (isRetired(desc)) return true
+  return !isLiveSession(desc) && (desc.succeededBy !== undefined || !hasRevivableEnd(desc))
 }
 
 export type ExternalInboxFields = Pick<
@@ -69,10 +84,46 @@ export function resolveSuccessor(
   get: (id: string) => Pick<RetirementFields, "continuedTo"> | undefined,
   id: string,
 ): string | undefined {
+  return walkSuccessors(get, id, row => row.continuedTo)
+}
+
+/** Like {@link resolveSuccessor}, for the automated delivery paths: a stopped
+ *  row with no `continuedTo` hands over to its declared successor
+ *  (`succeededBy`). A live row keeps its own deliveries, even if it declared one. */
+export function resolveDeliverySuccessor(
+  get: (id: string) => Pick<SessionDescriptor, "continuedTo" | "succeededBy" | "status"> | undefined,
+  id: string,
+): string | undefined {
+  return walkSuccessors(get, id, row => row.continuedTo ?? (isLiveSession(row) ? undefined : row.succeededBy))
+}
+
+/** What the sentinel runtime needs to route around a target that is not alive.
+ *  A row that {@link staysStopped} reads as retired there, so its notices go to
+ *  the successor, the live parent, or the parking journal. */
+export function sentinelSessionInfo(get: (id: string) => SessionDescriptor | undefined, id: string) {
+  const desc = get(id)
+  if (!desc) return undefined
+  const successorId = resolveDeliverySuccessor(get, id)
+  return {
+    endedReason: desc.endedReason,
+    parentSessionId: desc.parentSessionId,
+    archived: desc.archived,
+    continuedTo: desc.continuedTo,
+    retiredAt: desc.retiredAt ?? (staysStopped(desc) ? (desc.endedAt ?? desc.startedAt) : undefined),
+    ...(successorId ? { successorId } : {}),
+  }
+}
+
+function walkSuccessors<T>(
+  get: (id: string) => T | undefined,
+  id: string,
+  nextOf: (row: T) => string | undefined,
+): string | undefined {
   let current = id
   const seen = new Set<string>([id])
   for (let i = 0; i < SUCCESSOR_WALK_CAP; i++) {
-    const next = get(current)?.continuedTo
+    const row = get(current)
+    const next = row === undefined ? undefined : nextOf(row)
     if (!next || seen.has(next) || !get(next)) break
     seen.add(next)
     current = next

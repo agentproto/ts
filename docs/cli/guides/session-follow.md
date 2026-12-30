@@ -103,8 +103,11 @@ error / exit reason), prefixed with `…` when trimmed. More than 40 events add 
 final `[session-follow] … and N more event(s)` line.
 
 A follower that is gone is not an error: the follow is kept. A dead follower is
-resumed like a sentinel target is (never if it was deliberately closed); when it
-cannot be, the digest is appended to `~/.agentproto/follows-parked.jsonl`.
+resumed like a sentinel target is, except when it was deliberately closed,
+stopped by a limit or a policy (`cost-cap-exceeded`, `context-hard-stop`, ...) or
+replaced through `agent_start.succeeds`. The digest then goes to its live
+successor (the follow moves there), else to its live parent. When nobody can take
+it, the digest is appended to `~/.agentproto/follows-parked.jsonl`.
 
 Follows persist in `~/.agentproto/follows.json` (next to `sentinels.json`).
 

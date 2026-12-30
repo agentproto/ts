@@ -25,14 +25,14 @@ import type { SessionActivitySummary } from "./activity.js"
 import type { ContextProfile, EffortLevel, Posture, RouteSpec } from "../config/session-config.js"
 import type { SessionEndReason } from "../lifecycle/end-reason.js"
 import type { SessionAwaitingQuestion } from "./event-bus.js"
-import type { SessionWaitRef } from "./status.js"
+import type { SessionWaitRef } from "./status.js"; import type { CostCapFields } from "./cost-cap.js"
 import type { SessionMessage } from "../messaging/session-message.js"
 import type { OutcomeDetail, SessionOutcome } from "../lifecycle/outcome.js"
 import type { ResolvedSessionSkill } from "../skill-imports.js"
 import type { TurnRetryPolicy } from "../lifecycle/turn-retry-policy.js"
 import type { CommandSandboxEcho, OpenedPullRequest, PendingPromptView, QueuedPrompt, RestartPolicy, SandboxReattachRecord, SessionAccessProfileEcho, SessionAuthEcho, SessionCurrentPhase, SessionHandoff, SessionKind, SessionProvisioning, SessionStatus, SessionWatcherInfo } from "./types.js"
 
-export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSandboxEcho {
+export interface SessionDescriptor extends Omit<UsageDetail, "turns">, CommandSandboxEcho, CostCapFields {
   id: string
   kind: SessionKind
   workspaceSlug: string

@@ -104,7 +104,7 @@ describe("prompt-session target", () => {
     const res = await target.run(job(action), action)
 
     expect(restartSession).toHaveBeenCalledWith(registry, resolveAgentAdapter, dead, {
-      forceAgentResume: true,
+      forceAgentResume: true, automated: true,
       daemonMcpUrl: "http://127.0.0.1:1/mcp",
     })
     expect(sendPrompt).toHaveBeenCalledWith("d2", "wake", { source: "cron" })

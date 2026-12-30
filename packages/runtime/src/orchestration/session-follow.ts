@@ -54,7 +54,7 @@ import { followSkipsSilentTurn, type FollowSilentTurnsInput } from "./follow-sil
 import type { FollowEvent, FollowUrgency, SessionFollow, SessionFollowStore } from "./session-follow-store.js"
 import { taskSignalOf } from "./task-follow-signal.js"
 import { SessionNotAliveError, type DigestEntry, type QueuedDigest, type QueuedPrompt, type SessionDescriptor } from "../sessions/contract.js"
-import { isExternalInboxOpen, isRetired, resolveSuccessor } from "../automation/session-retirement.js"
+import { isExternalInboxOpen, isRetired, resolveDeliverySuccessor, staysStopped } from "../automation/session-retirement.js"
 import { DELIBERATE_END_REASONS } from "../lifecycle/end-reason.js"
 import {
   createSessionLifecycleClassifier,
@@ -708,7 +708,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       // was re-pointed at a live successor, the line only knows the retired
       // id, so follow the lineage instead of orphaning it.
       let target: string | undefined = entry.follower
-      if (!isDeliverableNow(registry.peek(target))) target = resolveSuccessor(id => registry.peek(id), entry.follower)
+      if (!isDeliverableNow(registry.peek(target))) target = resolveDeliverySuccessor(id => registry.peek(id), entry.follower)
       if (target === undefined || !isDeliverableNow(registry.peek(target))) {
         if (isExpired(entry)) expired.add(line)
         continue
@@ -972,7 +972,7 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
       const desc = registry.get(follower)
       if (desc && isAlive(desc)) return follower
     }
-    const successor = resolveSuccessor(id => registry.get(id), followerId)
+    const successor = resolveDeliverySuccessor(id => registry.get(id), followerId)
     if (successor) {
       const desc = registry.get(successor)
       if (desc && isAlive(desc)) {
@@ -1020,9 +1020,9 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
     }
     const desc = registry.get(followerId)
     // Superseded by a dead, non-retired successor: resume THAT row (the head).
-    const headId = desc && isRetired(desc) ? resolveSuccessor(id => registry.get(id), followerId) : undefined
+    const headId = desc && staysStopped(desc) ? resolveDeliverySuccessor(id => registry.get(id), followerId) : undefined
     const head = headId ? registry.get(headId) : undefined
-    if (headId && head && !isRetired(head) && opts.restartSession) {
+    if (headId && head && !staysStopped(head) && opts.restartSession) {
       try {
         const resumed = await reviveOnce(headId)
         for (const f of store.list({ follower: followerId })) store.setFollower(f.id, resumed)
@@ -1032,16 +1032,16 @@ export function wireSessionFollow(opts: WireSessionFollowOptions): SessionFollow
         return { target: headId, outcome: "parked", ...(headId !== followerId ? { routedTo: headId } : {}) }
       }
     }
-    if (desc && isRetired(desc)) {
-      // Retired (closed on purpose / archived / superseded) with no live
-      // successor: never revived, in place or under a new id.
+    if (desc && staysStopped(desc)) {
+      // Closed on purpose, archived, superseded, or stopped by a limit or a policy,
+      // with no live successor: never revived, in place or under a new id.
       const why = desc.continuedTo
         ? `superseded by ${desc.continuedTo}, which is not alive`
         : desc.archived
           ? "archived"
           : desc.endedReason && DELIBERATE_END_REASONS.has(desc.endedReason)
             ? `closed on purpose (${desc.endedReason})`
-            : "retired"
+            : (desc.endedReason ?? "retired")
       // A retired follower with no successor but a LIVE parent: forward the
       // digest there, keeping the digest's level (owner decision), and record
       // the hop as `routedTo` in the ledger. The follow stays on the retired

@@ -63,7 +63,7 @@ import { nativeToolsRestartError, restartBlockerCode, RestartOverrideError, Sess
 export * from "./restart-errors.js"
 import { announceNativeLines, launchIdentityOf } from "../approvals/native-lines/index.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
-import { isRetired } from "../automation/session-retirement.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
+import { staysStopped } from "../automation/session-retirement.js"; import { costCapOnResume } from "../sessions/cost-cap.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import {
   CloudSpawnError,
   CLOUD_SESSION_META_FILE_ENV,
@@ -695,6 +695,9 @@ export interface RestartAgentSessionOptions {
    *  no identity at all, and logs loudly so a caller that forgot to wire it
    *  shows up in the daemon's own log. */
   daemonMcpUrl?: string
+  /** A schedule asked for this restart, not a person: a spent cost cap is
+   *  carried over as it is instead of being renewed (see `cost-cap.ts`). */
+  automated?: boolean
 }
 
 // ── In-place restart (same-id revival) ─────────────────────────────────
@@ -712,13 +715,10 @@ export interface RestartAgentSessionOptions {
 //   - INBOUND (watcher + push router — a HUMAN writing to the session) —
 //     same helper with `allowDeliberateEnd: true`: explicit human intent,
 //     so even a deliberate end may be revived in place.
-//   - the SENTINEL (AUTOMATIC) — same helper with
-//     `allowDeliberateEnd: false`: a deliberate end
-//     (`operator-completed`/`operator-stopped`/`steward-completed`/
-//     `steward-abandoned`, `DELIBERATE_END_REASONS`) is never revived in
-//     place; it falls back to today's new-id restart unchanged. (The
-//     sentinel additionally never reaches the helper for a deliberate end —
-//     its own `sessionInfo` guard routes those to the parent / parking.)
+//   - the SENTINEL and FOLLOWS (AUTOMATIC) — same helper with
+//     `allowDeliberateEnd: false`: a row that `staysStopped` (deliberate end,
+//     limit or policy stop, declared successor) is refused, in place or under
+//     a new id; the caller delivers to the successor, the parent, or parks.
 //
 // On any failure (triggerResume returns false / throws / ResumeDisabledError
 // / the row isn't eligible) the caller falls back to `restartAgentSession`'s
@@ -768,8 +768,8 @@ export async function restartPreferInPlace(
 ): Promise<RestartPreferInPlaceResult> {
   // A retired row must not fall through to the new-id restart either: that
   // is the same revival, just under a fresh id (the "zombie brain" shape).
-  if (opts.allowDeliberateEnd !== true && isRetired(prev)) {
-    throw new SessionRetiredError(prev.id, prev.status, "restartPreferInPlace", prev.continuedTo)
+  if (opts.allowDeliberateEnd !== true && staysStopped(prev)) {
+    throw new SessionRetiredError(prev.id, prev.status, "restartPreferInPlace", prev.continuedTo ?? prev.succeededBy)
   }
   const inPlace = await tryRestartInPlace(registry, prev, opts)
   if (inPlace) {
@@ -1624,7 +1624,7 @@ async function restartAgentSessionOnce(
           }
         : {}),
       // The restarted row takes over the predecessor's slug (no `x-2` drift).
-      replaces: prev.id,
+      replaces: prev.id, ...costCapOnResume(prev, opts.automated !== true),
       resumedFrom: prev.id,
       resumeVia,
     })
@@ -2484,7 +2484,7 @@ async function restartAgentSessionOnce(
       ...(box.sandboxPorts ? { sandboxPorts: box.sandboxPorts } : {}),
       commandPreview: `sandbox:${box.provider} → ${adapterSlug}`,
       // The restarted row takes over the predecessor's slug (no `x-2` drift).
-      replaces: prev.id,
+      replaces: prev.id, ...costCapOnResume(prev, opts.automated !== true),
       resumedFrom: prev.id,
       resumeVia: box.resumeVia ?? "",
     })

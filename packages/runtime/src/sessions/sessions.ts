@@ -49,6 +49,7 @@ import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
 import { stampProcessAlive, stampReadLiveness } from "./liveness-stamps.js"
 import { createColdWakeGuard } from "./cold-wake.js"
+import { costCapBreach, costCapOnResume, resumeCostCapInPlace } from "./cost-cap.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
@@ -857,12 +858,8 @@ interface SessionRuntime {
   provisionCancel?: () => void
   /** Partial trailing line of the provisioning output not yet newline-ended. */
   provisionOutCarry?: string
-  /** Per-session cost cap. When set, the turn-end finally block checks
-   *  the accumulated costUsd against this ceiling and kills the session
-   *  if exceeded. */
-  maxCostUsd?: number
   /** Windowed cost-budget cap (phase 4). Recorded here for provenance/read-back;
-   *  DISTINCT from `maxCostUsd` — it never kills the session. Enforcement is a
+   *  DISTINCT from `desc.maxCostUsd` — it never kills the session. Enforcement is a
    *  governance policy auto-attached at spawn time (`policy:failed` on windowed
    *  overage), not this turn-end block. */
   costBudget?: CostBudget
@@ -4337,6 +4334,7 @@ export function createSessionsRegistry(opts?: {
           // An explicit revival lifts a deliberate retirement — otherwise the
           // row would read as retired while alive.
           delete rt.desc.retiredAt
+          resumeCostCapInPlace(rt.desc, intent.force === true || !isAutomatedPromptSource(intent.source))
           if (rt.desc.endedReason && DELIBERATE_END_REASONS.has(rt.desc.endedReason)) {
             delete rt.desc.endedReason
           }
@@ -6729,16 +6727,9 @@ export function createSessionsRegistry(opts?: {
         }
 
         // ── Cost cap (best-effort, turn-granular) ────────────────────
-        const overBudget =
-          rt.maxCostUsd !== undefined &&
-          rt.desc.costUsd !== undefined &&
-          rt.desc.costUsd > rt.maxCostUsd
+        const overBudget = costCapBreach(rt.desc)
         if (overBudget) {
-          appendLine(
-            rt,
-            `[cost-cap] cost $${rt.desc.costUsd} exceeds max $${rt.maxCostUsd} — killing session`,
-            "stderr",
-          )
+          appendLine(rt, overBudget, "stderr")
           rt.desc.status = "killed"
           rt.desc.endedAt = new Date().toISOString()
           rt.desc.endedReason = "cost-cap-exceeded"
@@ -7738,6 +7729,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
+        ...costCapOnResume(input, false),
       }
       // Seed the window from the catalog so the first turn doesn't show the
       // adapter's inferred size (see context-window.ts) — a no-op for models
@@ -7770,8 +7762,7 @@ export function createSessionsRegistry(opts?: {
         delete pendingRt.desc.provisioning; pendingRt.provisionCancel = undefined
         // Runtime-only policy fields live on the SessionRuntime, not the
         // descriptor, so adopting the placeholder must copy them across or
-        // a sandbox spawn silently loses its cost caps and usage reader.
-        pendingRt.maxCostUsd = input.maxCostUsd
+        // a sandbox spawn silently loses its cost budget and usage reader.
         pendingRt.costBudget = input.costBudget
         pendingRt.readUsage = input.readUsage
         if (input.permissionHold) pendingRt.permissionHold = true
@@ -7790,7 +7781,6 @@ export function createSessionsRegistry(opts?: {
             busy: false,
             textBuf: "",
             thoughtBuf: "",
-            maxCostUsd: input.maxCostUsd,
             costBudget: input.costBudget,
             readUsage: input.readUsage,
             ...(input.permissionHold ? { permissionHold: true } : {}),
@@ -7986,6 +7976,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
+        ...costCapOnResume(input, false),
       }
       // Seed the window from the catalog so the first turn doesn't show the
       // adapter's inferred size (see context-window.ts) — a no-op for models
@@ -8004,7 +7995,6 @@ export function createSessionsRegistry(opts?: {
         busy: false,
         textBuf: "",
         thoughtBuf: "",
-        maxCostUsd: input.maxCostUsd,
         costBudget: input.costBudget,
         ...(input.permissionHold ? { permissionHold: true } : {}),
         ...(input.onCancel ? { provisionCancel: input.onCancel } : {}),

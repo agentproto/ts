@@ -167,7 +167,7 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
           outcome: "An override forces ACP-level resume with auth re-resolved; the other axes carry over.",
         },
       ],
-      returns: "The new session's `id` (use it from now on), `resumedFrom`, `resumeVia`, and `resumeFallback: true` when the adapter rejected the old id and a fresh spawn was used.",
+      returns: "The new session's `id` (use it from now on), `resumedFrom`, `resumeVia`, and `resumeFallback: true` when the adapter rejected the old id and a fresh spawn was used. `maxCostUsd` carries over; after a `cost-cap-exceeded` stop it is granted again, counted from the cost at the restart.",
       pitfalls: [
         "Retrying a previous id reuses its live ACP successor. Apply overrides to that successor directly.",
         "Generic `command` sessions have no resume path and return an error.",
