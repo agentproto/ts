@@ -382,11 +382,12 @@ export const sessionLifecycleToolDoc = defineToolFamilyDoc({
       returns: "Which children moved; refusals come back as an error text.",
       humanGate: {
         when: "when `to` is set",
-        action: "Only the human operator may name the successor with `to`; an agent session can run `session_adopt` only as the already declared successor of `from`.",
+        action: "Only the human operator or an owner/ancestor of `from` may name the successor with `to`; for a non-operator caller, `to` must be the caller itself or one of its recorded descendants. A declared successor may adopt without naming `to`.",
       },
       pitfalls: [
         "Without a declared successor and without `to`, there is nothing to adopt.",
         "`to` must be a running session, must not already succeed another session, and `from` must not already have a different declared successor.",
+        "For a non-operator caller, `to` must be the calling session or one of its recorded descendants.",
       ],
     },
   },
