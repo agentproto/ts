@@ -33,7 +33,8 @@ import { inProcessTools } from "../../tools/guarded-call/in-process-tools.js"
 import { registerExposedAppTools } from "../exposed-tools.js"
 import { initDataRoot } from "../data-markers.js"
 import { createAppRegistry, type AppRegistry } from "../registry.js"
-import { performAppToolCall, performBuiltinPanelToolCall, type AppToolCallDeps } from "../tools.js"
+import { performAppToolCall, performBuiltinPanelToolCall, registerAppTools, type AppToolCallDeps } from "../tools.js"
+import { createSessionsRegistry } from "../../sessions/sessions.js"
 import type { AppToolApprovals } from "../tool-approval.js"
 
 /** Run in the middle of the bundled path's own awaits (secrets, data bindings): where an access can be withdrawn. */
@@ -516,5 +517,61 @@ describe("an exposed tool listed in `ui.tools` by its MCP name", () => {
     const never = vi.fn(async () => ({}))
     await call(name, { dispatchTool: never, recheckBeforeRun: passes })
     expect(never).not.toHaveBeenCalled()
+  })
+})
+
+/** A module bound to the page's app, served by the real `app_module_call` on an in-process server. */
+describe("`app_module_call` listed in `ui.tools`", () => {
+  const MODULE = "@example/videos"
+  let imported: ReturnType<typeof vi.fn<(...a: unknown[]) => Promise<unknown>>>
+  let startFromFile: ReturnType<typeof vi.fn<(...a: unknown[]) => Promise<{ runId: string }>>>
+  let dispatch: ReturnType<typeof vi.fn<(name: string, args: Record<string, unknown>) => Promise<unknown>>>
+
+  beforeEach(async () => {
+    await writeFile(join(dir, "slot.schema.json"), JSON.stringify({ type: "object" }))
+    await writeFile(join(dir, "slot.yaml"), "a: 1\n")
+    apps.upsertApp({
+      ...apps.getApp(APP)!, ui: { path: join(dir, "ui.html"), tools: ["app_module_call"] },
+      moduleSlots: [{ id: "video-type", version: "1.0.0", schema: "slot.schema.json", roles: { projects: { kind: "tool" }, produce: { kind: "workflow" } } }],
+    } as never)
+    apps.upsertApp({
+      appId: MODULE, dir, agents: [], unvalidatedAgentTools: [], requires: [APP], workflows: [{ id: "make", path: join(dir, "make.md") }],
+      exposes: { prefix: "videos", agents: [], workflows: ["make"], tools: [{ id: "imported:fake/list", mcpName: "list", access: "read", description: "List." }] },
+      moduleOf: [{ app: APP, slot: "video-type", descriptor: "slot.yaml", roles: { projects: "imported:fake/list", produce: "make" } }],
+    } as never)
+    imported = vi.fn(async () => ({ content: [] }))
+    startFromFile = vi.fn(async () => ({ runId: "run_1" }))
+    const server = new McpServer({ name: "internal", version: "0" })
+    registerAppTools(server, {
+      registry: createSessionsRegistry({ persist: false, transcriptDir: join(dir, "sessions") }), appRegistry: apps,
+      listRegisteredToolIds: async () => [], dispatchTool: async () => ({}), callImportedTool: imported,
+      workflowRunner: { startFromFile, status: () => ({ status: "running" }) } as never,
+      loadCatalogConfig: async () => ({ catalog: { defaultSource: false as const } }),
+    })
+    const tools = inProcessTools(async () => server)
+    dispatch = vi.fn((name: string, args: Record<string, unknown>) => tools.call(name, args))
+  })
+
+  const role = (name: string, deps: AppToolCallDeps) =>
+    performAppToolCall(apps, { appId: APP, tool: "app_module_call", args: { callerAppId: APP, appId: MODULE, slot: "video-type", role: name, wait: false } }, { dispatchTool: dispatch, ...deps })
+
+  it.each([
+    ["recheckBeforeRun", { recheckBeforeRun: passes }],
+    ["importedCallSubject", { importedCallSubject: "owner-page:42" }],
+    ["both", { recheckBeforeRun: passes, importedCallSubject: "owner-page:42" }],
+  ] as const)("is refused before dispatch with %s, whatever the role", async (_seam, seams) => {
+    const tool = await role("projects", seams)
+    await role("produce", seams)
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(imported).not.toHaveBeenCalled()
+    expect(startFromFile).not.toHaveBeenCalled()
+    expect(text(tool)).toContain("runs a module's tool")
+  })
+
+  it("runs a tool role and a workflow role as before with no seam", async () => {
+    await role("projects", {})
+    await role("produce", {})
+    expect(imported).toHaveBeenCalledOnce()
+    expect(startFromFile).toHaveBeenCalledOnce()
   })
 })

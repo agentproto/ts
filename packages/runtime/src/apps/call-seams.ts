@@ -6,8 +6,8 @@
  * no identity, because the imported-call guard could then ask a human by itself, after the re-check.
  *
  * Limit: the seams follow the call itself. A daemon tool that STARTS other work (an app or workflow run, a routine, a cron
- * job, an app or module call) hands neither of them to what it starts, and a daemon tool that uses an import of its own
- * (a browser tool) does not carry the subject.
+ * job, an app call) hands neither of them to what it starts, and a daemon tool that uses an import of its own (a browser
+ * tool, a screencast frame, a message send) does not carry the subject.
  */
 
 import { DAEMON_TOOL_NAMES } from "../tools/daemon-tool-names.generated.js"
@@ -45,15 +45,17 @@ export class AccessWithdrawnError extends Error {
 }
 
 /**
- * Why a call that carries a seam must not be handed to the daemon tool `tool`, or undefined. Two kinds of name reach an
- * import or an app tool again without the seams: the host tools that call an import by name, and the MCP name
- * (`<prefix>_<name>`) an installed app's `exposes.tools` entry is served under. The names come from the installed apps,
- * not from what a server has registered; without them nothing is handed over.
+ * Why a call that carries a seam must not be handed to the daemon tool `tool`, or undefined. Three kinds of name reach an
+ * import or an app tool again without the seams: the host tools that call an import by name, `app_module_call` (it runs a
+ * module's tool itself; refused whatever the role, its arguments are not read), and the MCP name (`<prefix>_<name>`) an
+ * installed app's `exposes.tools` entry is served under. The names come from the installed apps, not from what a server
+ * has registered; without them nothing is handed over.
  */
 export function seamRefusal(tool: string, seams: AppCallSeams, apps: Pick<AppRegistry, "listApps"> | undefined): string | undefined {
   if (seams.recheckBeforeRun === undefined && seams.importedCallSubject === undefined) return undefined
   const refused = (why: string): string => `app_tool_call: tool "${tool}" ${why}; refused.`
   if (LINK_REFUSED_HOST_TOOLS.has(tool)) return refused("calls an import without this call's checks")
+  if (tool === "app_module_call") return refused("runs a module's tool without this call's checks")
   let exposed: boolean
   try {
     // A name a daemon tool already has is never served for an app: the daemon tool is what runs.
