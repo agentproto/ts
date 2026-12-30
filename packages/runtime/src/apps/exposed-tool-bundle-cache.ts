@@ -26,6 +26,7 @@ async function bundleStamp(dir: string): Promise<string> {
     const filename = group === "tools" ? "TOOL.md" : "DRIVER.md"
     return Promise.all(ids.map(async id => {
       const file = await stat(join(base, id, filename), { bigint: true })
+      // ctime catches edits that preserve mtime, within the filesystem clock resolution.
       return [id, file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join("\u0000")
     }))
   }))
