@@ -1,86 +1,439 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { assertTokenTunnelNeedsFixedBearer } from "../tunnels/registry-support.js"
-import { TunnelRegistry } from "../tunnels/registry.js"
+import {
+  assertTokenTunnelFixedTarget,
+  assertTokenTunnelNeedsFixedBearer,
+  mergeCredsForDescriptor,
+} from "../tunnels/registry-support.js"
+import { TunnelRegistry, type TunnelDescriptor } from "../tunnels/registry.js"
+import type { RemoteProvider, ProviderStartOptions } from "../remote-providers/types.js"
+import { outsideProof, runWithProof } from "../operator-proof/context.js"
+import type { CallerProof } from "../operator-proof/caller.js"
 
-let dir: string
+const HOSTNAME = "daemon.example.test"
+const PORT = 18790
+
+const operator: CallerProof = { kind: "operator" }
+const session: CallerProof = { kind: "session", sessionId: "sess_test" }
+const anonymous: CallerProof = { kind: "anonymous" }
+function as<T>(proof: CallerProof, fn: () => Promise<T>): Promise<T> {
+  return runWithProof({ current: () => proof }, fn)
+}
+
+let home: string
+let tokenFile: string
+let prevHome: string | undefined
+
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "tunnel-token-guard-"))
+  prevHome = process.env.AGENTPROTO_HOME
+  home = mkdtempSync(join(tmpdir(), "tunnel-token-guard-"))
+  chmodSync(home, 0o700)
+  tokenFile = join(home, "connector.token")
+  writeFileSync(tokenFile, "connector-token-secret-0123456789abcdef\n", { mode: 0o600 })
+  chmodSync(tokenFile, 0o600)
+  process.env.AGENTPROTO_HOME = home
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  if (prevHome === undefined) delete process.env.AGENTPROTO_HOME
+  else process.env.AGENTPROTO_HOME = prevHome
+  rmSync(home, { recursive: true, force: true })
+})
+
+const readCreds = async (slug: string) =>
+  slug === "cloudflare-token" ? { hostname: HOSTNAME, connectorTokenFile: tokenFile } : null
+
+interface MockCalls {
+  starts: number
+  startOpts: ProviderStartOptions[]
+  credsSeen: Array<Record<string, string>>
+}
+
+function mockRegistry(opts: {
+  persistPath?: string
+  fixed?: () => boolean
+  readProcessFingerprint?: (pid: number) => string | null
+  isProcessAlive?: (pid: number) => boolean
+  killProcess?: (pid: number, signal?: NodeJS.Signals) => void
+  onLog?: (line: string) => void
+  creds?: (slug: string) => Promise<Record<string, string> | null>
+} = {}): { Reg: new () => TunnelRegistry; calls: MockCalls; nextPid: (pid: number) => void } {
+  const calls: MockCalls = { starts: 0, startOpts: [], credsSeen: [] }
+  let pid = 900001
+  class Reg extends TunnelRegistry {
+    constructor() {
+      super({
+        persistPath: opts.persistPath ?? join(home, "tunnels.json"),
+        workspace: home,
+        readCreds: async slug => (opts.creds ?? readCreds)(slug),
+        gatewayGuard: {
+          port: PORT,
+          isProtected: () => true,
+          fixedBearerActive: opts.fixed ?? (() => true),
+        },
+        ...(opts.isProcessAlive ? { isProcessAlive: opts.isProcessAlive } : {}),
+        ...(opts.readProcessFingerprint ? { readProcessFingerprint: opts.readProcessFingerprint } : {}),
+        ...(opts.killProcess ? { killProcess: opts.killProcess } : {}),
+        ...(opts.onLog ? { onLog: opts.onLog } : {}),
+      })
+    }
+    protected override async pickProviderForTest(
+      _provider: string,
+      desc: TunnelDescriptor,
+    ): Promise<RemoteProvider> {
+      calls.credsSeen.push(await this.credsForDescriptor(desc))
+      const provider: RemoteProvider = {
+        id: "mock",
+        async start(startOpts) {
+          calls.starts++
+          calls.startOpts.push(startOpts)
+          startOpts.onSpawnPid?.(pid)
+          return { publicUrl: `https://${HOSTNAME}`, pid, hostnames: [HOSTNAME] }
+        },
+        async stop() {},
+      }
+      return provider
+    }
+  }
+  return { Reg, calls, nextPid: p => { pid = p } }
+}
+
+function persistedTunnel(over: Partial<TunnelDescriptor> = {}): TunnelDescriptor {
+  return {
+    id: "tun-token-1",
+    provider: "cloudflare-token",
+    targetHost: "127.0.0.1",
+    targetPort: PORT,
+    publicUrl: `https://${HOSTNAME}`,
+    status: "active",
+    pid: 900001,
+    createdAt: new Date().toISOString(),
+    hostname: HOSTNAME,
+    access: "public",
+    ...over,
+  }
+}
 
 describe("cloudflare-token fixed-bearer guard", () => {
   it("refuses cloudflare-token unless the daemon's fixed bearer token is active", () => {
     const desc = { provider: "cloudflare-token" }
     expect(() => assertTokenTunnelNeedsFixedBearer(undefined, desc)).toThrow(/fixed bearer token active/)
     expect(() =>
-      assertTokenTunnelNeedsFixedBearer({ port: 18790, isProtected: () => true, fixedBearerActive: () => false }, desc),
+      assertTokenTunnelNeedsFixedBearer({ port: PORT, isProtected: () => true, fixedBearerActive: () => false }, desc),
     ).toThrow(/fixed bearer token active/)
     expect(() =>
-      assertTokenTunnelNeedsFixedBearer({ port: 18790, isProtected: () => true, fixedBearerActive: () => true }, desc),
+      assertTokenTunnelNeedsFixedBearer({ port: PORT, isProtected: () => true, fixedBearerActive: () => true }, desc),
     ).not.toThrow()
     // Other providers are governed by their own access guard.
     expect(() =>
       assertTokenTunnelNeedsFixedBearer(
-        { port: 18790, isProtected: () => true, fixedBearerActive: () => false },
+        { port: PORT, isProtected: () => true, fixedBearerActive: () => false },
         { provider: "cloudflare-provisioned" },
       ),
     ).not.toThrow()
   })
 
-  it("TunnelRegistry.create/start refuses the provider without a fixed bearer and never calls start", async () => {
-    const tokenFile = join(dir, "token")
-    writeFileSync(tokenFile, "connector-token-secret-0123456789abcdef\n", { mode: 0o600 })
-    const creds = { hostname: "daemon.example.test", connectorTokenFile: tokenFile }
-    let started = 0
-    let fixed = false
-    class Registry extends TunnelRegistry {
-      protected override async pickProviderForTest(): Promise<never> {
-        return {
-          id: "mock",
-          async start() {
-            started++
-            return { publicUrl: "https://daemon.example.test", pid: null, hostnames: ["daemon.example.test"] }
-          },
-          async stop() {},
-        } as never
-      }
-    }
-    const registry = new Registry({
-      persistPath: join(dir, "tunnels.json"),
-      workspace: dir,
-      readCreds: async slug => (slug === "cloudflare-token" ? creds : null),
-      gatewayGuard: {
-        port: 18790,
-        isProtected: () => true,
-        fixedBearerActive: () => fixed,
-      },
-    })
+  it("accepts only public access to the daemon's own loopback port", () => {
+    const t = { provider: "cloudflare-token", targetHost: "127.0.0.1", targetPort: PORT }
+    expect(() => assertTokenTunnelFixedTarget(undefined, { ...t, access: "public" })).toThrow(/only point at this daemon/)
+    expect(() => assertTokenTunnelFixedTarget({ port: PORT }, { ...t, access: "private" })).toThrow(/public by nature/)
+    expect(() =>
+      assertTokenTunnelFixedTarget({ port: PORT }, { ...t, access: "public", targetPort: 3999 }),
+    ).toThrow(/own loopback port/)
+    expect(() =>
+      assertTokenTunnelFixedTarget({ port: PORT }, { ...t, access: "public", targetHost: "10.0.0.5" }),
+    ).toThrow(/own loopback port/)
+    expect(() => assertTokenTunnelFixedTarget({ port: PORT }, { ...t, access: "public" })).not.toThrow()
+    expect(() =>
+      assertTokenTunnelFixedTarget({ port: PORT }, { ...t, access: "private", targetPort: 3999, provider: "cloudflare-managed" }),
+    ).not.toThrow()
+  })
+})
+
+describe("cloudflare-token in TunnelRegistry", () => {
+  it("B2: compares the requested hostname with the stored one in the registry and never lets a descriptor override it", async () => {
+    // mergeCredsForDescriptor keeps the stored hostname for this slug.
+    const merged = await mergeCredsForDescriptor(persistedTunnel({ hostname: "attacker.example.org" }), readCreds)
+    expect(merged.hostname).toBe(HOSTNAME)
+
+    const { Reg, calls } = mockRegistry()
+    const registry = new Reg()
     try {
-      await expect(
-        registry.create({ provider: "cloudflare-token", targetPort: 18790, hostname: "daemon.example.test" }),
-      ).rejects.toThrow(/fixed bearer token active/)
-      expect(started).toBe(0)
+      for (const bad of ["attacker.example.org", "   ", "127.0.0.1"]) {
+        await expect(
+          as(operator, () =>
+            registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: bad, public: true }),
+          ),
+        ).rejects.toThrow(/does not match the hostname configured|valid public DNS name/)
+      }
+      expect(calls.starts).toBe(0)
       expect(registry.list()).toEqual([])
 
-      fixed = true
-      const created = await registry.create({
-        provider: "cloudflare-token",
-        targetPort: 18790,
-        hostname: "daemon.example.test",
-      })
-      expect(started).toBe(1)
-      await registry.stop(created.id)
-
-      fixed = false
-      await expect(registry.start(created.id)).rejects.toThrow(/fixed bearer token active/)
-      expect(started).toBe(1)
-      expect(registry.get(created.id)?.status).toBe("error")
+      const desc = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME.toUpperCase(), public: true }),
+      )
+      expect(calls.starts).toBe(1)
+      expect(desc.hostname).toBe(HOSTNAME)
+      expect(desc.publicUrl).toBe(`https://${HOSTNAME}`)
+      expect(calls.credsSeen.at(-1)?.hostname).toBe(HOSTNAME)
     } finally {
       await registry.shutdown()
+    }
+  })
+
+  it("B3: requires public: true, only the daemon's port, no guard link and revoke refuses", async () => {
+    const { Reg, calls } = mockRegistry()
+    const registry = new Reg()
+    try {
+      await expect(
+        as(operator, () =>
+          registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME }),
+        ),
+      ).rejects.toThrow(/public by nature/)
+      await expect(
+        as(operator, () =>
+          registry.create({ provider: "cloudflare-token", targetPort: 3999, hostname: HOSTNAME, public: true }),
+        ),
+      ).rejects.toThrow(/own loopback port/)
+      await expect(
+        as(operator, () =>
+          registry.create({
+            provider: "cloudflare-token",
+            targetPort: PORT,
+            targetHost: "10.0.0.5",
+            hostname: HOSTNAME,
+            public: true,
+          }),
+        ),
+      ).rejects.toThrow(/own loopback port/)
+      expect(calls.starts).toBe(0)
+
+      const desc = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      expect(desc.access).toBe("public")
+      expect(desc.expiresAt).toBeUndefined()
+      expect(desc.ttl).toBeUndefined()
+      expect(desc.url).toBe(`https://${HOSTNAME}`)
+      expect(desc.url).not.toContain("t=")
+      expect(() => registry.revoke(desc.id)).toThrow(/no local access guard to revoke/)
+    } finally {
+      await registry.shutdown()
+    }
+  })
+
+  it("refuses a restored cloudflare-token descriptor that claims private access", async () => {
+    const persistPath = join(home, "tunnels.json")
+    writeFileSync(
+      persistPath,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tunnels: [persistedTunnel({ status: "stopped", pid: null, access: "private", autostart: true })],
+      }),
+    )
+    const { Reg, calls } = mockRegistry({ persistPath })
+    const registry = new Reg()
+    try {
+      await registry.restoreOnBoot()
+      expect(calls.starts).toBe(0)
+      expect(registry.get("tun-token-1")?.status).toBe("error")
+      expect(registry.get("tun-token-1")?.lastError).toMatch(/public by nature/)
+    } finally {
+      await registry.shutdown()
+    }
+  })
+
+  it("S3: create/start/ensureKeyed require the operator proof; boot restore works without it", async () => {
+    const persistPath = join(home, "tunnels.json")
+    const { Reg, calls } = mockRegistry({ persistPath })
+    const registry = new Reg()
+    try {
+      for (const proof of [session, anonymous]) {
+        await expect(
+          as(proof, () =>
+            registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+          ),
+        ).rejects.toThrow(/operator_proof_required/)
+      }
+      expect(calls.starts).toBe(0)
+
+      const desc = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      expect(calls.starts).toBe(1)
+      await registry.stop(desc.id)
+      await expect(as(session, () => registry.start(desc.id))).rejects.toThrow(/operator_proof_required/)
+      await expect(as(session, () =>
+        registry.ensureKeyed({
+          key: "token-key",
+          provider: "cloudflare-token",
+          targetPort: PORT,
+          hostname: HOSTNAME,
+          public: true,
+        }),
+      )).rejects.toThrow(/operator_proof_required/)
+      expect(calls.starts).toBe(1)
+
+      // After delete, a session cannot reopen it.
+      await as(operator, () => registry.delete(desc.id))
+      await expect(
+        as(session, () =>
+          registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+        ),
+      ).rejects.toThrow(/operator_proof_required/)
+
+      // A fresh descriptor, stopped gracefully, comes back on boot with no proof at all.
+      const desc2 = await as(operator, () =>
+        registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+      )
+      expect(calls.starts).toBe(2)
+      await registry.shutdown()
+      const restored = new Reg()
+      try {
+        await outsideProof(() => restored.restoreOnBoot())
+        expect(calls.starts).toBe(3)
+        expect(restored.get(desc2.id)?.status).toBe("active")
+      } finally {
+        await restored.shutdown()
+      }
+    } finally {
+      await registry.shutdown()
+    }
+  })
+
+  it("B1: records the pid and identity of every spawn at once, so a restart without bearer stops the live connector", async () => {
+    const persistPath = join(home, "tunnels.json")
+    const alive = new Set<number>([900001])
+    const killed: Array<[number, NodeJS.Signals | undefined]> = []
+    const fingerprints: Record<number, string> = { 900001: "fp-900001", 900002: "fp-900002" }
+    const { Reg, calls, nextPid } = mockRegistry({
+      persistPath,
+      fixed: () => true,
+      isProcessAlive: pid => alive.has(pid),
+      readProcessFingerprint: pid => fingerprints[pid] ?? null,
+      killProcess: (pid, signal) => {
+        killed.push([pid, signal])
+        alive.delete(pid)
+      },
+    })
+    const registry = new Reg()
+    let liveDesc: TunnelDescriptor | undefined
+    const desc = await as(operator, () =>
+      registry.create({ provider: "cloudflare-token", targetPort: PORT, hostname: HOSTNAME, public: true }),
+    )
+    expect(desc.pid).toBe(900001)
+    expect(desc.pidIdentity).toBe("fp-900001")
+
+    // The supervisor crashes and respawns cloudflared under a new pid.
+    nextPid(900002)
+    alive.add(900002)
+    calls.startOpts[0]!.onSpawnPid!(900002)
+    const after = registry.get(desc.id)!
+    expect(after.pid).toBe(900002)
+    expect(after.pidIdentity).toBe("fp-900002")
+    // Saved at once, without waiting for the persist debounce.
+    const onDisk = JSON.parse(readFileSync(persistPath, "utf8")).tunnels as TunnelDescriptor[]
+    liveDesc = onDisk.find(t => t.id === desc.id)
+    expect(liveDesc).toMatchObject({ pid: 900002, pidIdentity: "fp-900002" })
+    // Stop the test registry's timers, then restore the live on-disk snapshot
+    // exactly as an abruptly killed daemon would have left it.
+    await registry.shutdown()
+    writeFileSync(persistPath, JSON.stringify({ savedAt: new Date().toISOString(), tunnels: [liveDesc] }))
+
+    // Daemon restarted WITHOUT its fixed bearer: the live pid 900002 must be signalled.
+    const killed2: Array<[number, NodeJS.Signals | undefined]> = []
+    const alive2 = new Set<number>([900002])
+    const { Reg: Reg2, calls: calls2 } = mockRegistry({
+      persistPath,
+      fixed: () => false,
+      isProcessAlive: pid => alive2.has(pid),
+      readProcessFingerprint: pid => fingerprints[pid] ?? null,
+      killProcess: (pid, signal) => {
+        killed2.push([pid, signal])
+        alive2.delete(pid)
+      },
+    })
+    const registry2 = new Reg2()
+    await registry2.restoreOnBoot()
+    expect(killed2).toContainEqual([900002, "SIGTERM"])
+    expect(killed2.some(([pid]) => pid === 900001)).toBe(false)
+    expect(calls2.starts).toBe(0)
+    const errored = registry2.list().find(t => t.provider === "cloudflare-token")!
+    expect(errored.status).toBe("error")
+    expect(errored.lastError).toMatch(/refusing a cloudflare-token tunnel/)
+  })
+
+  it("B1: an unidentified live connector from a previous run is reported loudly as possibly still up", async () => {
+    const persistPath = join(home, "tunnels.json")
+    writeFileSync(
+      persistPath,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tunnels: [persistedTunnel({ id: "tun-unid", pid: 900001 })],
+      }),
+    )
+    const logs: string[] = []
+    const killed: Array<[number, NodeJS.Signals | undefined]> = []
+    const { Reg } = mockRegistry({
+      persistPath,
+      fixed: () => false,
+      isProcessAlive: pid => pid === 900001,
+      readProcessFingerprint: () => null,
+      killProcess: (pid, signal) => killed.push([pid, signal]),
+      onLog: line => logs.push(line),
+    })
+    const registry = new Reg()
+    await registry.restoreOnBoot()
+    expect(killed).toEqual([])
+    expect(logs.some(line => line.includes("900001") && /may still be up/i.test(line))).toBe(true)
+    const desc = registry.get("tun-unid")!
+    expect(desc.status).toBe("error")
+    expect(desc.lastError).toMatch(/may still be up/i)
+    expect(desc.lastError).toContain("900001")
+  })
+
+  it("S2: adopting a surviving connector re-checks the token file (widened or deleted refuses and stops it)", async () => {
+    for (const breakFile of ["widened", "deleted"] as const) {
+      const persistPath = join(home, `tunnels-${breakFile}.json`)
+      writeFileSync(
+        persistPath,
+        JSON.stringify({
+          savedAt: new Date().toISOString(),
+          tunnels: [persistedTunnel({ pid: 900001, pidIdentity: "fp-900001" })],
+        }),
+      )
+      if (breakFile === "widened") {
+        writeFileSync(tokenFile, "connector-token-secret-0123456789abcdef\n", { mode: 0o600 })
+        chmodSync(tokenFile, 0o644)
+      } else {
+        rmSync(tokenFile, { force: true })
+      }
+      const alive = new Set<number>([900001])
+      const killed: Array<[number, NodeJS.Signals | undefined]> = []
+      const { Reg, calls, nextPid } = mockRegistry({
+        persistPath,
+        fixed: () => true,
+        isProcessAlive: pid => alive.has(pid),
+        readProcessFingerprint: pid => (pid === 900001 ? "fp-900001" : null),
+        killProcess: (pid, signal) => {
+          killed.push([pid, signal])
+          alive.delete(pid)
+        },
+      })
+      nextPid(900002)
+      const registry = new Reg()
+      await registry.restoreOnBoot()
+      expect(killed, breakFile).toContainEqual([900001, "SIGTERM"])
+      expect(calls.starts, breakFile).toBe(1)
+      const desc = registry.get("tun-token-1")!
+      expect(desc.pid, breakFile).toBe(900002)
+      expect(desc.status, breakFile).toBe("active")
+      await registry.shutdown()
+      // restore the token file for the next iteration
+      writeFileSync(tokenFile, "connector-token-secret-0123456789abcdef\n", { mode: 0o600 })
+      chmodSync(tokenFile, 0o600)
     }
   })
 })

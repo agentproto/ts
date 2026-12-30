@@ -208,6 +208,12 @@ export interface CloudflaredRunnerDeps {
 export interface CloudflaredRunnerStart {
   /** Connector token. SECRET — env only, scrubbed from every emitted line. */
   token: string
+  /**
+   * Environment re-evaluated on every spawn (initial and crash restarts).
+   * When set it replaces the static `{ TUNNEL_TOKEN: token }` request; a
+   * throw refuses that respawn (the supervisor stops as failed).
+   */
+  resolveEnv?: () => Record<string, string>
   hostnames: string[]
   /** Workspace for the sentinel config + log (real spawner only). */
   workspace: string
@@ -300,11 +306,26 @@ export class CloudflaredRunner {
         return proc
       }
     }
+    const args = [
+      "tunnel",
+      "--no-autoupdate",
+      ...(this.deps.protocol ? ["--protocol", this.deps.protocol] : []),
+      "run",
+    ]
+    // The token rides in the env only (cloudflared reads TUNNEL_TOKEN). With
+    // resolveEnv it is re-read on every spawn, so a rotated file is picked up
+    // and the redaction secret follows the current token.
+    const request: SpawnRequest | (() => SpawnRequest) = opts.resolveEnv
+      ? () => {
+          const env = opts.resolveEnv!()
+          if (env.TUNNEL_TOKEN) this.secret = env.TUNNEL_TOKEN
+          return { args, env }
+        }
+      : { args, env: { TUNNEL_TOKEN: opts.token } }
     const sup = new ProcessSupervisor({
       ...this.deps.supervisor,
       spawner,
-      // The token rides in the env only (cloudflared reads TUNNEL_TOKEN).
-      request: { args: ["tunnel", "--no-autoupdate", ...(this.deps.protocol ? ["--protocol", this.deps.protocol] : []), "run"], env: { TUNNEL_TOKEN: opts.token } },
+      request,
       onState: (state, detail) => {
         this.supDetail = detail
         this.log(`[cloudflared] ${state}: ${detail}`)

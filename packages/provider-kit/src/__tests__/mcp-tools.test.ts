@@ -169,6 +169,14 @@ describe("makeSetupTool (multi-field)", () => {
     expect(onSetup).not.toHaveBeenCalled()
   })
 
+  it("S4: every declared field is optional in the schema — one tool spans providers with disjoint fields", () => {
+    const { tool } = build()
+    for (const key of ["hostname", "tunnelId", "credentialsFile"]) {
+      const field = tool.shape[key] as { isOptional?: () => boolean }
+      expect(field.isOptional?.(), key).toBe(true)
+    }
+  })
+
   it("handles missing optional field (empty string default)", async () => {
     const onSetup = vi.fn(async () => ({ ok: true, hint: "test" }))
     const { tool } = build(onSetup)

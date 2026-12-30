@@ -7,22 +7,27 @@
  * tunnels.
  *
  * The token is never stored in the creds file: setup stores the hostname and
- * the path of an owner-only (0600) file holding the token. The token is read
- * from that file on validation and again at every start, and passed to
- * `cloudflared tunnel --no-autoupdate run` only through `TUNNEL_TOKEN` in its
- * environment -- never argv, never a log, never a tool result. `cloudflared`
- * uses the tunnel's remote ingress; the daemon does not create or delete
- * anything on Cloudflare's side.
+ * the path of an owner-only (0600) file holding the token. The file must sit
+ * directly in the daemon's agentproto home directory, be a regular file owned
+ * by this user, with link count 1 and mode exactly 0600. The token is read
+ * from that file on validation and again at every start and every connector
+ * (re)spawn, and passed to `cloudflared tunnel --no-autoupdate run` only
+ * through `TUNNEL_TOKEN` in a closed environment -- never argv, never a log,
+ * never a tool result. `cloudflared` uses the tunnel's remote (Cloudflare)
+ * ingress; the daemon does not create or delete anything on Cloudflare's side.
  *
  * Only the owner may configure it: `validateSetup` requires the operator's
  * proof and refuses every other caller.
  */
 
 import { createHash } from "node:crypto"
-import { constants, closeSync, fstatSync, openSync, readFileSync } from "node:fs"
+import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs"
+import { isIP } from "node:net"
+import { dirname, resolve } from "node:path"
 
 import type { SetupField } from "@agentproto/provider-kit"
 
+import { agentprotoHome } from "../agentproto-home.js"
 import { currentCallerProof } from "../operator-proof/context.js"
 import {
   CloudflaredRunner,
@@ -59,7 +64,7 @@ export const TOKEN_SETUP_FIELDS: readonly SetupField[] = [
   {
     name: "connectorTokenFile",
     description:
-      "cloudflare-token: path to the owner-only (mode 0600) file holding only this tunnel's connector token; read at start and passed to cloudflared via TUNNEL_TOKEN, never displayed or returned.",
+      "cloudflare-token: path to the owner-only (mode 0600) file holding only this tunnel's connector token, directly inside the agentproto home directory; read at start and passed to cloudflared via TUNNEL_TOKEN, never displayed or returned.",
     required: true,
     sensitive: true,
   },
@@ -79,15 +84,18 @@ const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-
 const TOKEN_RE = /^[^\s\u0000-\u001f\u007f]{16,4096}$/
 const MAX_TOKEN_FILE_BYTES = 4096
 
-function normalizeHostname(raw: string): string {
+/** Validate and normalize the public hostname of a cloudflare-token tunnel. */
+export function validateCloudflareTokenHostname(raw: string): string {
+  if (typeof raw !== "string") throw new Error("cloudflare-token: hostname must be a valid public DNS name")
   const hostname = raw.trim().toLowerCase().replace(/\.$/, "")
-  if (hostname.length > 253 || !HOSTNAME_RE.test(hostname)) {
+  if (hostname.length > 253 || isIP(hostname) !== 0 || !HOSTNAME_RE.test(hostname)) {
     throw new Error("cloudflare-token: hostname must be a valid public DNS name")
   }
   return hostname
 }
 
-function parseConfig(
+/** Parse the stored setup of a cloudflare-token tunnel (hostname + file path). */
+export function parseCloudflareTokenConfig(
   creds: Partial<CloudflareTokenCreds> | Record<string, string> | null | undefined,
 ): CloudflareTokenConfig {
   const hostname = creds?.hostname?.trim()
@@ -100,24 +108,42 @@ function parseConfig(
   if (!connectorTokenFile.startsWith("/")) {
     throw new Error("cloudflare-token: connectorTokenFile must be an absolute path")
   }
-  return { hostname: normalizeHostname(hostname), connectorTokenFile }
+  return { hostname: validateCloudflareTokenHostname(hostname), connectorTokenFile }
 }
 
 /**
- * Read the connector token from its owner-only file. The stat checks happen on
- * the opened descriptor (no symlink, regular file, owned by this user, mode
- * 0600) and no error message ever carries the contents.
+ * Read the connector token from its owner-only file. The checks happen on the
+ * opened descriptor and on its parent directory (no symlink anywhere, regular
+ * file owned by this user, mode exactly 0600, one link, directly inside the
+ * agentproto home directory, which is a real owner-only directory) and no
+ * error message ever carries the contents.
  */
-function readConnectorTokenFile(path: string): string {
+export function readConnectorTokenFile(path: string): string {
   let fd: number | undefined
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    const resolved = resolve(path)
+    const home = resolve(agentprotoHome())
+    if (dirname(resolved) !== home) {
+      throw new Error("must sit directly in the agentproto home directory")
+    }
+    // The parent must be the real agentproto home directory, owned by this
+    // user and not writable by group or others — no symlinked folder.
+    const dirStat = lstatSync(home)
+    if (!dirStat.isDirectory()) throw new Error("the agentproto home directory must be a real directory (not a symlink)")
+    if (typeof process.getuid === "function" && dirStat.uid !== process.getuid()) {
+      throw new Error("the agentproto home directory is not owned by the daemon's user")
+    }
+    if ((dirStat.mode & 0o022) !== 0) {
+      throw new Error("the agentproto home directory is writable by group or others")
+    }
+    fd = openSync(resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const st = fstatSync(fd)
     if (!st.isFile()) throw new Error("not a regular file")
     if (typeof process.getuid === "function" && st.uid !== process.getuid()) {
       throw new Error("not owned by the daemon's user")
     }
-    if ((st.mode & 0o777) !== 0o600) throw new Error("mode must be 0600")
+    if ((st.mode & 0o7777) !== 0o600) throw new Error("mode must be 0600")
+    if (st.nlink !== 1) throw new Error("must have exactly one link (no hard link)")
     if (st.size <= 0 || st.size > MAX_TOKEN_FILE_BYTES) throw new Error("empty or too large")
     const raw = readFileSync(fd, "utf8")
     const token = raw.trim()
@@ -167,14 +193,14 @@ export function cloudflareTokenTunnelProvider(
           "operator_proof_required: cloudflare-token can only be configured with the owner's proof",
         )
       }
-      const config = parseConfig(fields)
+      const config = parseCloudflareTokenConfig(fields)
       // Validate the token file now too; the value is discarded and never stored.
       readConnectorTokenFile(config.connectorTokenFile)
     },
 
     async check(): Promise<boolean> {
       try {
-        const config = parseConfig(creds)
+        const config = parseCloudflareTokenConfig(creds)
         readConnectorTokenFile(config.connectorTokenFile)
       } catch {
         return false
@@ -184,9 +210,9 @@ export function cloudflareTokenTunnelProvider(
 
     async start(opts: ProviderStartOptions): Promise<ProviderStartResult> {
       if (runner) throw new Error("cloudflare-token: provider already started")
-      const config = parseConfig(creds)
+      const config = parseCloudflareTokenConfig(creds)
       const requested = opts.tunnel?.hostnames?.[0]
-      if (requested !== undefined && normalizeHostname(requested) !== config.hostname) {
+      if (requested !== undefined && validateCloudflareTokenHostname(requested) !== config.hostname) {
         throw new Error(
           "cloudflare-token: the tunnel hostname does not match the hostname configured with setup_tunnel_provider",
         )
@@ -195,13 +221,25 @@ export function cloudflareTokenTunnelProvider(
       // unreadable, wider than 0600 or a symlink refuses to start.
       const token = readConnectorTokenFile(config.connectorTokenFile)
       stopped = false
-      const r = new CloudflaredRunner({ ...deps })
+      const inheritedOnSpawn = deps.onSpawn
+      const r = new CloudflaredRunner({
+        ...deps,
+        // The connector gets a closed environment (PATH, HOME, temp, certs and
+        // TUNNEL_TOKEN only), never the daemon's own secrets.
+        closedEnv: true,
+        onSpawn: proc => {
+          inheritedOnSpawn?.(proc)
+          if (typeof proc.pid === "number" && proc.pid > 0) opts.onSpawnPid?.(proc.pid)
+        },
+      })
       await r.preflight()
       if (stopped) throw new TunnelStartAbortedError()
       runner = r
       try {
         r.start({
           token,
+          // Re-read the token file on every spawn, crash restarts included.
+          resolveEnv: () => ({ TUNNEL_TOKEN: readConnectorTokenFile(config.connectorTokenFile) }),
           hostnames: [config.hostname],
           workspace: opts.workspace,
           label: `cloudflare-token-${createHash("sha256").update(config.hostname).digest("hex").slice(0, 12)}`,
