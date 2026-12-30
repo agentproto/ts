@@ -116,8 +116,8 @@ export interface TurnAttribution {
 
 /**
  * The fields to add to a `sendPrompt` / `enqueuePrompt` call for a prompt:
- * the provenance and the sender envelope. Empty for the operator. A human on a
- * device or account gets no `source`, only an envelope that says which.
+ * the provenance and the sender envelope. A human gets no `source`,
+ * only an envelope recording the proof.
  */
 export function promptAttribution(input: {
   registry: { get(id: string): SessionDescriptor | undefined }
@@ -164,7 +164,7 @@ export function messageRequestSender(claimedId: string | undefined): {
   return { callerId, human, anonymousFrom: callerId !== undefined ? undefined : humanOrUnknownFrom(origin) }
 }
 
-/** `from` of a message that no session sent: the human (with how, unless at the operator's terminal) or unknown. */
+/** `from` of a message that no session sent: the human with the proof used, or unknown. */
 export function humanOrUnknownFrom(origin: TurnOrigin | undefined = requestTurnOrigin()): SessionMessageFrom {
   if (origin?.kind !== "human") return { relation: "unknown" }
   return { relation: "human", via: origin.via }

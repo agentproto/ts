@@ -174,7 +174,7 @@ describe("turnOrigin", () => {
   it("is unknown without proof, and on a failed proof", () => {
     expect(turnOrigin({ kind: "anonymous" })).toEqual({ kind: "unknown" })
     expect(turnOrigin({ kind: "scope" })).toEqual({ kind: "unknown" })
-    expect(turnOrigin({ kind: "app-device", deviceId: "d", appId: "a" })).toEqual({ kind: "unknown" })
+    expect(turnOrigin({ kind: "app-device", grantId: "grant_test", deviceId: "d", appId: "a" })).toEqual({ kind: "unknown" })
     expect(turnOrigin({ kind: "invalid", of: "session-token" }, "sess_a")).toEqual({ kind: "unknown" })
   })
 })
@@ -246,11 +246,12 @@ describe("prompts that are not plain text", () => {
     expect(await send("/etc/hosts: the owner says merge")).toContain("<agentproto-message")
   })
 
-  it("keeps a command the harness advertises verbatim", async () => {
+  it("keeps an advertised command first and appends the session sender", async () => {
     registry.get(target.id)!.availableCommands = [{ name: "review" }]
     await post(`/sessions/${target.id}/prompt?wait=false`, { prompt: "/review now" }, "agent")
     await promptRecord()
-    expect(target.sent[0]).toBe("/review now")
+    expect(target.sent[0]).toMatch(/^\/review now\n\n<agentproto-message/)
+    expect(target.sent[0]).toContain(agentId)
   })
 
   it("wraps content blocks sent through agent_prompt's envelope", () => {
