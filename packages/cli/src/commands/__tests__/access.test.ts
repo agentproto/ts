@@ -1,11 +1,11 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { accessJournalPath, accessRegistryCopyPath, accessRegistryPath, readAccessRegistry, type AccessRegistry } from "@agentproto/runtime/access"
-import { withConfigLock } from "@agentproto/runtime/config"
+import { updateConfig, withConfigLock } from "@agentproto/runtime/config"
 import { ensureOperatorCredentialFile } from "@agentproto/runtime/operator-credential"
 
 import { askLine, discardTyped, runAccess, type AccessDeps } from "../access.js"
@@ -68,6 +68,9 @@ const accepting = async (question: string): Promise<string> => /Type "(accept re
 
 const WRITING = [
   "init --telegram-id 111",
+  "init --telegram-id 111 --door telegram",
+  "door telegram on",
+  "door telegram off",
   "bind --who public://all --on host --role role://owner",
   "deny --who public://all --on host/folders/a --role role://owner",
   "remove bnd_x",
@@ -158,6 +161,167 @@ describe("init, show and explain", () => {
       expect(text).not.toMatch(/[\u001b\u202e]/)
       expect(text).toContain("\\u001b")
     }
+  })
+})
+
+describe("Telegram door", () => {
+  const bootstrap = "init --telegram-id 111 --name Ada --door telegram"
+  const on = "door telegram on"
+  const off = "door telegram off"
+  const switchOn = { doors: { telegram: "registry" } }
+  const settingLine = 'config.json: access.doors.telegram: (absent) -> "registry"'
+
+  it("shows both changes and the exact warnings before one confirmation, then writes both", async () => {
+    writeFileSync(configPath(), '{"apps":{"ownerOpening":{"telegramIds":["222","333"]}}}')
+    let screen = ""
+    const ask = vi.fn(async (question: string) => {
+      expect(screen).toMatch(/A new access registry:\n  \+ person per_\w+ "Ada": active/)
+      expect(screen).toContain('+ identity telegram "111"')
+      expect(screen).toContain("+ binding bnd_")
+      expect(screen).toContain(settingLine)
+      expect(screen).toContain("Warning: apps.ownerOpening is not enabled or usable.")
+      expect(screen).toContain("Warning: Telegram owner accounts missing from apps.ownerOpening.telegramIds: 111.")
+      expect(screen).toContain("Warning: Listed Telegram accounts without an active registry identity will be refused while the door is on: 222, 333.")
+      expect(question).toBe('\nType "yes" to write this; anything else changes nothing: ')
+      expect((await readAccessRegistry()).state).toBe("missing")
+      expect(config()).not.toHaveProperty("access")
+      return "yes"
+    })
+    expect((await run(bootstrap, { ask, out: text => { screen += text } })).code).toBe(0)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(acts()).toEqual(["init"])
+    expect(config()).toEqual({ apps: { ownerOpening: { telegramIds: ["222", "333"] } }, access: switchOn })
+    expect(screen).toContain('Telegram door is on (access.doors.telegram = "registry").')
+  })
+
+  it("writes neither file without yes and offers no flag to skip confirmation", async () => {
+    expect(await run(bootstrap, { answer: "no" })).toMatchObject({ code: 1, asked: 1 })
+    expect((await readAccessRegistry()).state).toBe("missing")
+    await init()
+    oldList(["111"], { access: switchOn })
+    const before = readFileSync(configPath(), "utf8")
+    expect(await run(off, { answer: "no" })).toMatchObject({ code: 1, asked: 1 })
+    expect(readFileSync(configPath(), "utf8")).toBe(before)
+    oldList(["111"])
+    expect(await run(on, { answer: "no" })).toMatchObject({ code: 1, asked: 1 })
+    expect(config()).not.toHaveProperty("access")
+    for (const command of [bootstrap, on, off]) expect(await run(`${command} --yes`)).toMatchObject({ code: 2, asked: 0 })
+  })
+
+  it("leaves the registry and gives the recovery command when the config write fails", async () => {
+    oldList(["111"])
+    const lockPath = `${configPath()}.lock`
+    const result = await run(bootstrap, { ask: async () => {
+      mkdirSync(lockPath)
+      return "yes"
+    } })
+    expect(result.code).toBe(1)
+    expect(result.err).toContain("The registry was written at revision 1. The configuration write failed. The Telegram door is still off.")
+    expect(result.err).toContain("Run `agentproto access door telegram on` to finish")
+    expect((await registry()).persons[0]!.identities).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "telegram", subject: "111" })]))
+    expect(config()).not.toHaveProperty("access")
+    rmdirSync(lockPath)
+    expect((await run(on)).code).toBe(0)
+    expect(config().access).toEqual(switchOn)
+    expect(acts()).toEqual(["init"])
+  })
+
+  it("requires a readable registry with an active owner and an active Telegram identity", async () => {
+    expect(await run(on)).toMatchObject({ code: 1, asked: 0, err: expect.stringContaining("there is no access registry") })
+    const person = await init()
+    await run(`identity suspend --person ${person} --provider telegram --subject 111`)
+    expect(await run(on)).toMatchObject({ code: 1, asked: 0, err: expect.stringContaining("requires an active owner with an active Telegram identity") })
+    const current = await registry()
+    writeFileSync(accessRegistryPath(), JSON.stringify({ ...current, persons: current.persons.map(p => ({
+      ...p, state: "disabled", identities: p.identities.map(i => ({ ...i, state: "active" })),
+    })) }))
+    expect(await run(on)).toMatchObject({ code: 1, asked: 0, err: expect.stringContaining("requires an active owner with an active Telegram identity") })
+    writeFileSync(accessRegistryPath(), "{")
+    expect(await run(on)).toMatchObject({ code: 1, asked: 0, err: expect.stringContaining("registry cannot be used") })
+  })
+
+  it("uses the current config under its lock, preserves a concurrent edit and reports already on", async () => {
+    await init()
+    oldList(["222"])
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let writer: Promise<void> | undefined
+    const command = run(on, { ask: async () => {
+      writer = updateConfig(async current => {
+        entered.resolve()
+        await release.promise
+        return { config: { ...current, daemon: { port: 4321 } }, value: undefined }
+      })
+      await entered.promise
+      return "yes"
+    } })
+    await entered.promise
+    release.resolve()
+    await writer
+    const result = await command
+    expect(result).toMatchObject({ code: 0, out: expect.stringContaining(settingLine) })
+    expect(result.out).toContain("Warning: Telegram owner accounts missing from apps.ownerOpening.telegramIds: 111.")
+    expect(result.out).toContain("while the door is on: 222.")
+    expect(config()).toMatchObject({ access: switchOn, daemon: { port: 4321 } })
+    const before = readFileSync(configPath(), "utf8")
+    expect(await run(on)).toMatchObject({ code: 0, asked: 0, out: expect.stringContaining("Telegram door is already on") })
+    expect(readFileSync(configPath(), "utf8")).toBe(before)
+  })
+
+  it("requires a fresh confirmation if the registry or owner opening changes during the prompt", async () => {
+    const person = await init()
+    oldList(["111"])
+    expect(await run(on, { ask: async () => {
+      oldList(["222"])
+      return "yes"
+    } })).toMatchObject({ code: 1, err: expect.stringContaining("owner opening changed during confirmation") })
+    expect(await run(on, { ask: async () => {
+      await run(`identity suspend --person ${person} --provider telegram --subject 111`)
+      return "yes"
+    } })).toMatchObject({ code: 1, err: expect.stringContaining("registry changed during confirmation") })
+    expect(config()).not.toHaveProperty("access")
+  })
+
+  it.each([
+    ["malformed JSON", "{", "not valid JSON"],
+    ["duplicate before the access section exists", '{"apps":{"ownerOpening":{"enabled":false,"enabled":true}}}', "names a key twice"],
+    ["duplicate access key", '{"access":{},"access":{"doors":{"telegram":"registry"}}}', "names a key twice"],
+    ["different access shape", '{"access":{"remote":false,"doors":{"telegram":"registry"}}}', "unsupported access section"],
+    ["unsupported switch value", '{"access":{"doors":{"telegram":"off"}}}', "unsupported access section"],
+  ])("refuses %s before touching either file", async (_label, raw, message) => {
+    writeFileSync(configPath(), raw)
+    expect(await run(bootstrap)).toMatchObject({ code: 1, asked: 0, err: expect.stringContaining(message) })
+    expect((await readAccessRegistry()).state).toBe("missing")
+    await init()
+    for (const command of [on, off]) {
+      expect(await run(command)).toMatchObject({ code: 1, asked: 0, err: expect.stringContaining(message) })
+    }
+    expect(readFileSync(configPath(), "utf8")).toBe(raw)
+  })
+
+  it("off works with an unusable registry and removes only the switch and its empty parents", async () => {
+    const rest = { version: 7, apps: { ownerOpening: { telegramIds: ["111"] } }, custom: { nested: [null, 1, { enabled: false }] } }
+    writeFileSync(configPath(), JSON.stringify({ ...rest, access: switchOn }))
+    const result = await run(off)
+    expect(result).toMatchObject({ code: 0, asked: 1 })
+    expect(result.out).toContain('config.json: access.doors.telegram: "registry" -> (absent)')
+    expect(result.out).toContain("Telegram door is off (access.doors.telegram = (absent)).")
+    expect(JSON.stringify(config())).toBe(JSON.stringify(rest))
+    expect((await readAccessRegistry()).state).toBe("missing")
+  })
+
+  it("shows off, on and unusable as text and JSON", async () => {
+    const shown = async (state: string) => {
+      expect((await run("show")).out).toContain(`Telegram door: ${state}\n`)
+      expect(JSON.parse((await run("show --json")).out)).toMatchObject({ doors: { telegram: state } })
+    }
+    await shown("off")
+    oldList(["111"], { access: switchOn })
+    await shown("unusable")
+    await init()
+    await shown("on")
+    writeFileSync(configPath(), '{"access":null}')
+    await shown("unusable")
   })
 })
 

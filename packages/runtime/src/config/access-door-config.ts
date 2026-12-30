@@ -22,7 +22,7 @@ export const ACCESS_CONFIG_KEYS: readonly ConfigKeyEntry[] = [
       'Object { doors: { telegram: "registry" } }. With doors.telegram set to "registry", the owner opening of an app from a Telegram Mini App also needs the access ' +
       "registry (access/registry.json) to allow the account app.screen.open on that app, on top of apps.ownerOpening; a registry that is missing or not " +
       "valid refuses every such entry. Absent: the registry plays no part. Any other value, or an unknown key, refuses every such entry. Read again at " +
-      "every check. Owner-only: hand-edit this file; config_set never writes it.",
+      "every check. The local operator can use agentproto access door telegram on|off; config_set never writes it.",
     default: {},
   },
 ]

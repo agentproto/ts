@@ -23,11 +23,11 @@ export const CONFIG_FILE_PATH = (): string => join(agentprotoHome(), "config.jso
 export async function saveConfig(
   next: AgentprotoConfig,
   path?: string,
-  opts: { commitIf?: () => boolean } = {},
+  opts: { commitIf?: () => boolean; preserveVersion?: boolean } = {},
 ): Promise<void> {
   if (path === undefined) ensureDefaultAgentprotoHome()
   const target = path ?? CONFIG_FILE_PATH()
-  const payload = { ...next, version: CONFIG_VERSION }
+  const payload = opts.preserveVersion ? next : { ...next, version: CONFIG_VERSION }
   await writeFileDurable(target, JSON.stringify(payload, null, 2) + "\n", {
     mode: await configFileMode(target),
     // Checked right before the rename: `false` abandons the write and leaves the file as it is (the caller reads it back to know).

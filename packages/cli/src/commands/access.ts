@@ -12,7 +12,7 @@
 
 import { randomBytes } from "node:crypto"
 import { createInterface } from "node:readline/promises"
-import { parseArgs } from "node:util"
+import { isDeepStrictEqual, parseArgs } from "node:util"
 
 import {
   AccessWriteError,
@@ -32,6 +32,10 @@ import {
   planAccessChange,
   readAccessJournal,
   readAccessRegistry,
+  readOwnerOpeningSetting,
+  readTelegramDoorSwitch,
+  resolveIdentity,
+  telegramDoorSwitch,
   withAccessLock,
   type AcceptedDrift,
   type AccessRegistry,
@@ -39,12 +43,13 @@ import {
   type AccessWritten,
   type LockedAccess,
   type Binding,
+  type DoorSwitch,
   type Identity,
   type Person,
   type RegistryChange,
   type RegistryRead,
 } from "@agentproto/runtime/access"
-import { ConfigLockError, loadConfigStrict, updateConfig, type AgentprotoConfig } from "@agentproto/runtime/config"
+import { ConfigChangedError, ConfigLockError, ConfigUnreadableError, loadConfigStrict, updateConfig, type AgentprotoConfig } from "@agentproto/runtime/config"
 import { operatorCredentialState } from "@agentproto/runtime/operator-credential"
 
 import { escapeUnits, plain } from "../util/plain-text.js"
@@ -52,7 +57,8 @@ import { escapeUnits, plain } from "../util/plain-text.js"
 export const ACCESS_USAGE = `agentproto access — the persons of this host and what they may do
 
 Usage:
-  agentproto access init     --telegram-id <digits> [--name <text>]
+  agentproto access init     --telegram-id <digits> [--name <text>] [--door telegram]
+  agentproto access door     telegram on|off
   agentproto access show     [--json]
   agentproto access explain  --identity <provider>:<subject> --permission <name> --resource <path> [--json]
   agentproto access bind     --who <principal> --on <resource> (--role <role> | --permissions <a,b>) [options]
@@ -63,7 +69,9 @@ Usage:
   agentproto access repair   [--telegram-id <digits>] [--name <text>]
 
   init      the first time only: the first person, owner of \`host\`, with this machine and the Telegram account given.
-  show      the persons, the bindings, and what this version does not evaluate.
+            --door telegram turns on the registry check for Telegram in the same confirmation.
+  door      turns the Telegram registry check on or off.
+  show      the Telegram door, the persons, the bindings, and what this version does not evaluate.
   explain   the answer the decision gives, with its reason and binding.
   bind      gives a role or permissions on a resource. deny takes them away, and wins.
             Options: --until <timestamp>, --channel <ids> or --not-channel <ids>.
@@ -168,6 +176,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 const OPTIONS = {
   "telegram-id": { type: "string" },
+  door: { type: "string" },
   name: { type: "string" },
   who: { type: "string" },
   on: { type: "string" },
@@ -506,6 +515,80 @@ const names = (list: unknown, id: string): boolean => Array.isArray(list) && lis
 const OLD_LIST = "apps.ownerOpening.telegramIds"
 const OTHER_SETTINGS = ["approvals.humanTelegramIds", "approvals.permissionTelegramUserIds", "accounts.phoneConnect.telegramIds"]
 
+// ── Telegram door ──────────────────────────────────────────────────
+
+const DOOR_KEY = "access.doors.telegram"
+const DOOR_CONFIG_OPTIONS = { rejectDuplicateKeys: true, preserveVersion: true }
+const doorValue = (on: boolean): string => on ? '"registry"' : "(absent)"
+const opening = (config: AgentprotoConfig): unknown => setting(config, ["apps", "ownerOpening"])
+const readDoorConfig = (): Promise<AgentprotoConfig> => loadConfigStrict(undefined, DOOR_CONFIG_OPTIONS)
+
+function usableDoorSwitch(config: AgentprotoConfig): Exclude<DoorSwitch, "invalid"> {
+  const state = telegramDoorSwitch(config.access)
+  if (state === "invalid") throw new Refused("config.json has an unsupported access section. Correct it before changing the Telegram door.")
+  return state
+}
+
+function ownerTelegramIds(registry: AccessRegistry): string[] {
+  return activeOwners(registry).flatMap(p => p.identities.filter(i => i.provider === "telegram" && i.state === "active").map(i => i.subject))
+}
+
+function previewDoor(deps: AccessDeps, config: AgentprotoConfig, on: boolean, registry: AccessRegistry): void {
+  deps.out(`config.json: ${DOOR_KEY}: ${doorValue(usableDoorSwitch(config) === "registry")} -> ${doorValue(on)}\n`)
+  const state = readOwnerOpeningSetting(config.apps)
+  const list = setting(config, OLD_LIST.split("."))
+  const ids = Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === "string" && /^\d{1,20}$/.test(id)))] : []
+  const unlisted = ownerTelegramIds(registry).filter(id => !ids.includes(id))
+  const missing = on ? ids.filter(subject => {
+    const { person, record } = resolveIdentity(registry, { provider: "telegram", subject })
+    return person?.state !== "active" || record?.state !== "active"
+  }) : []
+  if (state.state !== "on") deps.out("Warning: apps.ownerOpening is not enabled or usable.\n")
+  if (unlisted.length) deps.out(`Warning: Telegram owner accounts missing from ${OLD_LIST}: ${unlisted.join(", ")}.\n`)
+  if (missing.length) deps.out(`Warning: Listed Telegram accounts without an active registry identity will be refused while the door is on: ${missing.join(", ")}.\n`)
+}
+
+async function writeDoor(deps: AccessDeps, shown: AgentprotoConfig, on: boolean): Promise<void> {
+  await updateConfig(current => {
+    const state = usableDoorSwitch(current)
+    if (state !== usableDoorSwitch(shown) || !isDeepStrictEqual(opening(current), opening(shown))) {
+      throw new Refused("the Telegram door or owner opening changed during confirmation. Run the command again.")
+    }
+    if ((state === "registry") === on) return { value: undefined }
+    const { access: _, ...rest } = current
+    // The switch parser accepts only this key and its parents within access.
+    return { config: on ? { ...rest, access: { doors: { telegram: "registry" } } } : rest, value: undefined }
+  }, DOOR_CONFIG_OPTIONS)
+  deps.out(`Telegram door is ${on ? "on" : "off"} (${DOOR_KEY} = ${doorValue(on)}).\n`)
+}
+
+async function setDoor(deps: AccessDeps, on: boolean): Promise<number> {
+  const config = await readDoorConfig()
+  const state = usableDoorSwitch(config)
+  const read = await readAccessRegistry()
+  if (on && read.state !== "ok") throw new Refused(unusable(read))
+  const registry = read.state === "ok" ? read.registry : EMPTY_REGISTRY
+  if (on && ownerTelegramIds(registry).length === 0) throw new Refused("turning on the Telegram door requires an active owner with an active Telegram identity.")
+  if ((state === "registry") === on) {
+    deps.out(`Telegram door is already ${on ? "on" : "off"} (${DOOR_KEY} = ${doorValue(on)}).\n`)
+    return 0
+  }
+  previewDoor(deps, config, on, registry)
+  await confirm(deps)
+  if (on) {
+    await withAccessLock(async access => {
+      const read = await access.read()
+      if (read.state !== "ok" || accessRegistryDigest(read.registry) !== accessRegistryDigest(registry)) {
+        throw new Refused("the access registry changed during confirmation. Run the command again.")
+      }
+      await writeDoor(deps, config, on)
+    })
+  } else {
+    await writeDoor(deps, config, on)
+  }
+  return 0
+}
+
 /** What to do before the account that is the last owner's way in can be taken out. */
 function lastWayIn(registry: AccessRegistry, id: string, why: string): string {
   const now = new Date()
@@ -761,11 +844,14 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
   if (sub === "show") {
     const { values } = parse(rest, ["json"])
     const read = await readAccessRegistry()
+    const state = await readTelegramDoorSwitch()
+    const telegram = state === "absent" ? "off" : state === "registry" && read.state === "ok" ? "on" : "unusable"
     const drift = read.state === "ok" ? accessDrift(read.registry) : undefined
     if (values.json) {
-      deps.out(`${visible(JSON.stringify({ ...read, ...(drift === undefined ? {} : { drift }) }, null, 2))}\n`)
+      deps.out(`${visible(JSON.stringify({ ...read, doors: { telegram }, ...(drift === undefined ? {} : { drift }) }, null, 2))}\n`)
       return read.state === "ok" ? 0 : 1
     }
+    deps.out(`Telegram door: ${telegram}\n`)
     if (read.state !== "ok") throw new Refused(unusable(read))
     const { registry, warnings } = read
     deps.out(`access registry, revision ${registry.revision}\n${lines(registry).map(l => `  ${l}`).join("\n")}\n`)
@@ -797,7 +883,8 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
   }
 
   if (sub === "init") {
-    const { values } = parse(rest, ["telegram-id", "name"])
+    const { values } = parse(rest, ["telegram-id", "name", "door"])
+    if (values.door !== undefined && values.door !== "telegram") throw new Refused("--door takes telegram", 2)
     const account = telegramId(values)
     requireOperator(deps)
     const read = await readAccessRegistry()
@@ -806,10 +893,35 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
     const written = accessWasWritten()
     if (written !== undefined) throw new Refused(`${written}: run \`agentproto access repair\`.`)
     const next = planAccessChange(EMPTY_REGISTRY, create, 1)
+    const config = values.door === "telegram" ? await readDoorConfig() : undefined
     deps.out(`A new access registry:\n${difference(EMPTY_REGISTRY, next)}\n`)
+    if (config) previewDoor(deps, config, true, next)
     await confirm(deps)
-    said(deps, await withAccessLock(access => access.create(create, { act: "init", via: VIA }), { replaceDirectory: true }))
-    return 0
+    return withAccessLock(async access => {
+      const done = await access.create(create, { act: "init", via: VIA })
+      said(deps, done)
+      if (config) {
+        try {
+          await writeDoor(deps, config, true)
+        } catch (error) {
+          const state = await readTelegramDoorSwitch()
+          const status = state === "absent" ? "The Telegram door is still off."
+            : state === "registry" ? "The setting now reads as on."
+            : "The Telegram door setting cannot be used."
+          throw new Refused(
+            `The registry was written at revision ${done.registry.revision}. The configuration write failed. ${status}\n` +
+            `${oneLine((error as Error).message)}\nRun \`agentproto access door telegram on\` to finish or verify the setting.`,
+          )
+        }
+      }
+      return 0
+    }, { replaceDirectory: true })
+  }
+  if (sub === "door") {
+    const [door, action] = parse(rest, [], 2).positionals
+    if (door !== "telegram" || (action !== "on" && action !== "off")) throw new Refused("usage: agentproto access door telegram on|off", 2)
+    requireOperator(deps)
+    return setDoor(deps, action === "on")
   }
   if (sub === "bind" || sub === "deny") {
     const { values } = parse(rest, ["who", "on", "role", "permissions", "until", "channel", "not-channel"])
@@ -854,7 +966,8 @@ export async function runAccess(args: readonly string[], over: Partial<AccessDep
   try {
     return await run(deps, sub, rest)
   } catch (err) {
-    if (!(err instanceof Refused || err instanceof AccessWriteError || err instanceof ConfigLockError)) throw err
+    if (!(err instanceof Refused || err instanceof AccessWriteError || err instanceof ConfigLockError ||
+      err instanceof ConfigUnreadableError || err instanceof ConfigChangedError)) throw err
     deps.err(`agentproto access ${oneLine(sub)}: ${visible(err.message)}\n`)
     return err instanceof Refused ? err.exit : 1
   }
