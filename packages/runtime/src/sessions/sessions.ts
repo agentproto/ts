@@ -49,7 +49,7 @@ import { readCommandLogEntry, writeCommandLogEntry } from "../command-log.js"
 import { sandboxLedgerLookup, type SandboxLedgerLookup } from "../sandbox/ledger.js"
 import { stampProcessAlive, stampReadLiveness } from "./liveness-stamps.js"
 import { createColdWakeGuard } from "./cold-wake.js"
-import { costCapBreach, costCapOnResume, resumeCostCapInPlace } from "./cost-cap.js"
+import { costCapBreach, costCapFields, resumeCostCapInPlace } from "./cost-cap.js"
 import { readToolCallRecords as readToolCallRecordLines, writeToolCallRecord } from "../tools/tool-call-log.js"
 import { rethrowNativeToolsRefusal } from "../tools/native-tools/enforce.js"
 import { readUsageSnapshots as readUsageSnapshotLines } from "../accounts/usage-snapshot-log.js"
@@ -6721,13 +6721,13 @@ export function createSessionsRegistry(opts?: {
         transcriptWriter.recordUsageSnapshot(rt.desc.id, usage, rt.desc)
 
         // ── Context-continuity policy evaluation ─────────────────────
-        await evaluateContextContinuity(rt, { generation })
-        if (opts?.quotaWatch && rt.desc.contextContinuity?.handoffAtQuotaRemaining !== undefined) {
+        const overBudget = costCapBreach(rt.desc) // over its cap: no checkpoint turn, no continuation
+        if (!overBudget) await evaluateContextContinuity(rt, { generation })
+        if (!overBudget && opts?.quotaWatch && rt.desc.contextContinuity?.handoffAtQuotaRemaining !== undefined) {
           await evaluateQuotaHandoff(rt)
         }
 
         // ── Cost cap (best-effort, turn-granular) ────────────────────
-        const overBudget = costCapBreach(rt.desc)
         if (overBudget) {
           appendLine(rt, overBudget, "stderr")
           rt.desc.status = "killed"
@@ -7729,7 +7729,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
-        ...costCapOnResume(input, false),
+        ...costCapFields(input),
       }
       // Seed the window from the catalog so the first turn doesn't show the
       // adapter's inferred size (see context-window.ts) — a no-op for models
@@ -7976,7 +7976,7 @@ export function createSessionsRegistry(opts?: {
         ...(input.exposedToolOptIn?.length ? { exposedToolOptIn: [...input.exposedToolOptIn] } : {}), ...(input.toolRestrictions ? { toolRestrictions: { ...input.toolRestrictions } } : {}),
         ...(input.contextContinuity ? { contextContinuity: input.contextContinuity } : {}),
         ...(input.keepAlive ? { keepAlive: true } : {}),
-        ...costCapOnResume(input, false),
+        ...costCapFields(input),
       }
       // Seed the window from the catalog so the first turn doesn't show the
       // adapter's inferred size (see context-window.ts) — a no-op for models

@@ -209,6 +209,9 @@ async function executeRestartWithFallback(
  */
 
 /**
+ * `--max-cost-usd <n>` sets a new cost ceiling for everything the session has
+ * spent; the daemon refuses an amount that is not above it.
+ *
  * `--auto-compact-at-tokens <n>` sets the ABSOLUTE context threshold
  * (tokens) at which an idle session is compacted automatically. Non-numeric input is
  * refused here rather than silently becoming the default.
@@ -235,6 +238,7 @@ export async function runRestart(args: readonly string[]): Promise<number> {
       model: { type: "string" },
       "access-profile": { type: "string" },
       "auto-compact-at-tokens": { type: "string" },
+      "max-cost-usd": { type: "string" },
     },
   })
   const id = positionals[0]
@@ -292,8 +296,8 @@ export async function runRestart(args: readonly string[]): Promise<number> {
     return 2
   }
   const daemonRestart = prev.kind === "agent-cli" && values["prefer-native-terminal"] !== true
-  if (!daemonRestart && (values.model || values["access-profile"])) {
-    process.stderr.write("agentproto sessions restart: model and access-profile overrides require an agent-cli restart.\n")
+  if (!daemonRestart && (values.model || values["access-profile"] || values["max-cost-usd"])) {
+    process.stderr.write("agentproto sessions restart: model, access-profile and max-cost-usd overrides require an agent-cli restart.\n")
     return 2
   }
   // The old /sessions/agent respawn dropped the model, wallet, model policy,
@@ -307,6 +311,7 @@ export async function runRestart(args: readonly string[]): Promise<number> {
           url: `${endpoint.url}/sessions/${encodeURIComponent(prev.id)}/restart`,
           body: {
             ...(values.model ? { model: values.model } : {}),
+            ...(values["max-cost-usd"] !== undefined ? { maxCostUsd: Number(values["max-cost-usd"]) } : {}),
             ...(values["access-profile"] ? { access: { profileRef: values["access-profile"] } } : {}),
             ...(prev.contextContinuity || autoCompactAtTokens !== undefined
               ? { contextContinuity: {

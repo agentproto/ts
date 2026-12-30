@@ -360,6 +360,7 @@ Usage:
                               [--prefer-native-terminal]
                               [--model <provider/model>] [--access-profile <ref>]
                               [--auto-compact-at-tokens <n>]
+                              [--max-cost-usd <n>]
                               (restart an agent through the daemon so its model,
                                billing profile, policy and lineage survive.
                                Supply model + access-profile together when
@@ -371,7 +372,10 @@ Usage:
                                --auto-compact-at-tokens <n> sets the ABSOLUTE
                                context threshold (tokens) at which an idle
                                session is compacted automatically (clamped
-                               to 600000 max, 0 disables).)
+                               to 600000 max, 0 disables).
+                               --max-cost-usd <n> sets a new cost ceiling for
+                               everything the session has spent so far and
+                               resumes it; <n> must be above that amount.)
   agentproto sessions mirror <id-or-name> [--no-color]
                               (read-only tail of the session's output — never
                                takes stdin; Ctrl-C exits without touching the

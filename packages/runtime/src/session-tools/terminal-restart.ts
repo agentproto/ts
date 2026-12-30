@@ -165,6 +165,14 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
             "own /mcp mount is re-stamped with the NEW session's id at apply time, so a " +
             "copied self-mount URL never resurrects a dead caller identity."
         ),
+      maxCostUsd: z
+        .number()
+        .positive()
+        .optional()
+        .describe(
+          "New cost ceiling in USD for everything the session has spent, earlier restarts and continuations included. " +
+            "Must be above what it has spent so far. Raises the cap of a session stopped by `cost-cap-exceeded`; the conversation is resumed.",
+        ),
       preferNativeTerminal: z
         .boolean()
         .optional()
@@ -259,6 +267,7 @@ export function registerTerminalRestartTools(ctx: SessionToolsContext): void {
         ...(input.harness !== undefined ? { harness: input.harness } : {}),
         ...(input.mode !== undefined ? { mode: input.mode } : {}),
         ...(input.mcpServers !== undefined ? { mcpServers: input.mcpServers } : {}),
+        ...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
       }
       if (Object.keys(overrides).length > 0) {
         if (!prev.adapterSlug || !resolveAgentAdapter) {

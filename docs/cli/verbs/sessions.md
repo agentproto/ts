@@ -47,6 +47,7 @@ agentproto sessions restart  <id-or-name> [--attach] [--json] [--no-color]
                                          [--model <id>] [--access-profile <ref>]
                                          [--prefer-native-terminal]
                                          [--auto-compact-at-tokens <n>]
+                                         [--max-cost-usd <n>]
 agentproto sessions switch-profile --from <profileRef> --to <profileRef>
                                            [--dry-run] [--include-dead] [--json]
 agentproto sessions prompt   <id-or-name> --prompt <text> [--wait] [--interrupt]
@@ -495,7 +496,7 @@ reattached later.
 | `--mode <id>` | Manifest-declared posture mode id applied at spawn (e.g. claude-code `plan`, codex `read-only`). Mirrors `agent_start.mode`. |
 | `--effort <level>` | Reasoning effort — `low\|medium\|high\|xhigh\|max\|ultracode`, calibrated per model. Mirrors `agent_start.effort`. |
 | `--hold-permissions` | Start in **permission-hold mode**: every tool-permission request the agent raises is parked in the cross-session inbox instead of auto-answered. Approve/deny with [`permissions.md`](./permissions.md). |
-| `--max-cost-usd <n>` | HARD spend ceiling in USD for this session: the daemon kills the session at the next turn-end once cumulative cost exceeds `n`. A positive number; rejected client-side if non-numeric or ≤ 0. The ceiling survives a restart. After a cost-cap stop, an explicit restart (`sessions restart`, `session_restart`, or a prompt you type) grants the same amount again, counted from the cost at the restart; an automated prompt or a cron job does not renew it. Mirrors `agent_start.maxCostUsd`. |
+| `--max-cost-usd <n>` | HARD spend ceiling in USD for this session: the daemon kills the session at the next turn-end once cumulative cost exceeds `n`. A positive number; rejected client-side if non-numeric or ≤ 0. The ceiling covers the whole chain: restarts and fresh continuations keep it, with what was already spent. When it stops a session, the parent session is told the total spent and how to raise it. To raise it, `sessions restart <id> --max-cost-usd <total>` sets a new ceiling for the total and resumes the conversation. A plain restart (`sessions restart`, `session_restart`, or a prompt you type) grants the same amount again, counted from there; an automated prompt or a cron job does not renew it. Mirrors `agent_start.maxCostUsd`. |
 | `--cost-budget <spec>` | Windowed governance cap that **never kills** the session — raises a notification when the window's cumulative cost exceeds the cap, leaving the decision to an orchestrator or human. Two spellings: compact `<usd>:<window>[:<scope>]` (e.g. `20:5h:profile`, `15:7d`) or full JSON `{"maxCostUsd":20,"window":"5h","scope":"session"}`. `scope` is `session` (default) or `profile`. Mirrors `agent_start.costBudget`. |
 | `--turn-retry <spec>` | Retry a turn that failed on a transient provider error: after an exponential backoff the daemon re-sends the same session a short continuation prompt. **On by default** for executor-role and `--sandbox` spawns (rate-limit, upstream-5xx, no-output-stall; 6 retries — supervisor spawns stay opt-in, and `turnRetry: null` / an empty `on` opts out). `<spec>` is `all`, `off` (explicit opt-out), a comma list of classes (`rate-limit,upstream-5xx,no-output-stall`), or a JSON object (`{"on":["rate-limit"],"maxRetries":3,"baseDelayMs":5000,"factor":2,"maxDelayMs":60000}`). Add `"action":"migrate"` (with `"maxMigrations":2`, the migration cap) to move a SANDBOX session to a fresh box — new IP, same work branch — instead of re-prompting the current one; a non-sandbox session or a spent cap falls back to the retry above. Never retries an interrupt, kill, cost stop, 401/402/403, or a turn that already made a side-effecting tool call (unless `"retryAfterToolCalls":true`). Add `"rotate":[{"model":"opencode/big-pickle"}]` (plus optional `rotateOn`, `cooldownMs`) to switch to the next non-cooling model on a rate-limit or stall instead of retrying the throttled one; a free OpenCode model may only rotate to free ids. Add `usage-limit` (or its AIP-46 name `quota-exhausted`, an alias resolved to `usage-limit`) to the classes (explicit opt-in, not part of `all`) to also react to a provider usage cap: no backoff retry, it rotates, falls back, or (with `"action":"migrate"`) moves a sandbox session to a fresh box. Mirrors `agent_start.turnRetry`; see [`agent_start`](../../../packages/runtime/docs/mcp-tools/agent_start.md#turnretry). |
 | `--attach` | Attach immediately after spawn. |
@@ -748,6 +749,7 @@ daemon returns 501 and this verb fails.
 ```bash
 agentproto sessions restart claude-tui
 agentproto sessions restart ses_abc12 --attach
+agentproto sessions restart ses_abc12 --max-cost-usd 60
 agentproto sessions restart ses_abc12 --model anthropic/claude-opus-4-8
 agentproto sessions restart ses_abc12 --model opencode/deepseek-v4.1-flash-free --access-profile work
 ```
@@ -786,6 +788,10 @@ the PTY-native `claude --resume` branch, which can't re-resolve billing or apply
 an axis). This is the way to apply an axis that a [live switch](#config-axes-mcphttp)
 reported as `requires-restart`. Only agent-CLI sessions have axes to override —
 a PTY/command restart with overrides is rejected `400`.
+
+**Cost ceiling.** `--max-cost-usd <n>` sets a new ceiling for everything the
+session has spent, earlier restarts and fresh continuations included, and resumes
+the conversation. An amount that is not above what was already spent is refused.
 
 **Auto-compact threshold.** `--auto-compact-at-tokens <n>` sets the ABSOLUTE
 context threshold (tokens) at which an idle session is compacted automatically

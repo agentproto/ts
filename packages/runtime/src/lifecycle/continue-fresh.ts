@@ -42,6 +42,7 @@ import type { AgentAdapterResolver, AgentAdapterLister } from "../http/http-adap
 import { APP_AGENT_META_KEY, APP_DATA_DIR_META_KEY, CALLER_SESSION_ID_HEADER, carrySessionPin, sandboxEcho, type SessionDescriptor, type SessionsRegistry } from "../sessions/contract.js"
 import { carryNativeMcp, type NativeMcpReader } from "../handoff/native-mcp.js"
 import { replayableSpawnFields } from "../handoff/spawn-request.js"
+import { costCapOnContinue } from "../sessions/cost-cap.js"
 import { handoverLineage } from "../orchestration/lineage-handover.js"
 import { carryAgentIdentityMeta } from "../spawn/caller-context.js"
 import { SESSION_TOKEN_HEADER } from "../sessions/credentials.js"
@@ -553,10 +554,13 @@ async function continueAgentSessionFreshOnce(
     : { mounts: [], warnings: [] }
   const carriedMcp = stripOwnCallerStamp(prev.mcpServers, prev.id)
 
+  const replayed = replayableSpawnFields(prev)
   const spawnInput: SpawnAgentSessionInput = {
     // The source's original spawn request: skills, secrets, model policy,
     // tool filters, budgets, restart policy, orchestrator.
-    ...replayableSpawnFields(prev),
+    ...replayed,
+    // The cap covers the whole chain: what was already spent counts.
+    ...costCapOnContinue(prev, replayed.maxCostUsd),
     adapter,
     harness,
     cwd: prev.cwd,

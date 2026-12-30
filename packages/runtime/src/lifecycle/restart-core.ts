@@ -63,7 +63,7 @@ import { nativeToolsRestartError, restartBlockerCode, RestartOverrideError, Sess
 export * from "./restart-errors.js"
 import { announceNativeLines, launchIdentityOf } from "../approvals/native-lines/index.js"
 import { liveRestart, reserveRestart, tryRestartInPlace } from "../sessions/restart-in-place.js"
-import { staysStopped } from "../automation/session-retirement.js"; import { costCapOnResume } from "../sessions/cost-cap.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
+import { staysStopped } from "../automation/session-retirement.js"; import { costCapOnResume, costCapRaiseProblem, type CostCapFields } from "../sessions/cost-cap.js"; import { loadWorktreeSessionEnv } from "../git/session-env-file.js"
 import {
   CloudSpawnError,
   CLOUD_SESSION_META_FILE_ENV,
@@ -214,7 +214,7 @@ import { redactOrchestratorScopeRef } from "../orchestration/orchestrator-scope-
  * rides the driver's mode-decomposition (build step 2), out of scope for this
  * step. `model`/`effort` are forwarded to the driver's own spawn inputs.
  */
-export type RestartOverrides = Partial<SessionConfig> & {
+export type RestartOverrides = Partial<SessionConfig> & Pick<CostCapFields, "maxCostUsd"> & {
   /** Session-level policy update, merged with the previous resolved policy. */
   contextContinuity?: ContextContinuityPolicy
   /** Legacy AIP-45 mode id, forwarded verbatim to the driver's `startSession`
@@ -695,8 +695,7 @@ export interface RestartAgentSessionOptions {
    *  no identity at all, and logs loudly so a caller that forgot to wire it
    *  shows up in the daemon's own log. */
   daemonMcpUrl?: string
-  /** A schedule asked for this restart, not a person: a spent cost cap is
-   *  carried over as it is instead of being renewed (see `cost-cap.ts`). */
+  /** A schedule asked, not a person: a spent cost cap is not renewed. */
   automated?: boolean
 }
 
@@ -1003,7 +1002,8 @@ async function restartAgentSessionOnce(
   // different billing endpoints: an explicit `@route` on the model wins, a
   // route-only override rewrites a parseable model string, and a model-only
   // override synthesizes the route field when it conflicts with the prior one.
-  const overrides = opts.overrides ?? {}
+  const overrides = opts.overrides ?? {}; const capProblem = costCapRaiseProblem(prev, overrides.maxCostUsd)
+  if (capProblem) throw new RestartOverrideError(capProblem)
   const reconciled = reconcileModelRoute({
     prevModel: prev.model,
     prevRoute: prev.route,
@@ -1624,7 +1624,7 @@ async function restartAgentSessionOnce(
           }
         : {}),
       // The restarted row takes over the predecessor's slug (no `x-2` drift).
-      replaces: prev.id, ...costCapOnResume(prev, opts.automated !== true),
+      replaces: prev.id, ...costCapOnResume(prev, opts.automated !== true, overrides.maxCostUsd),
       resumedFrom: prev.id,
       resumeVia,
     })
@@ -2484,7 +2484,7 @@ async function restartAgentSessionOnce(
       ...(box.sandboxPorts ? { sandboxPorts: box.sandboxPorts } : {}),
       commandPreview: `sandbox:${box.provider} → ${adapterSlug}`,
       // The restarted row takes over the predecessor's slug (no `x-2` drift).
-      replaces: prev.id, ...costCapOnResume(prev, opts.automated !== true),
+      replaces: prev.id, ...costCapOnResume(prev, opts.automated !== true, overrides.maxCostUsd),
       resumedFrom: prev.id,
       resumeVia: box.resumeVia ?? "",
     })
