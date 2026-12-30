@@ -7,9 +7,6 @@ import type { IncomingMessage } from "node:http"
 import type { SessionsRegistry } from "../../sessions/types.js"
 import { readJsonBody } from "../http-request-body.js"
 
-const DELIVER_ONE = /^\/sessions\/([^/]+)\/queue\/([^/]+)\/deliver$/
-const DELIVER_MANY = /^\/sessions\/([^/]+)\/queue\/deliver$/
-
 /** True when the request was a deliver-now route, answered through `json`. */
 export async function handleQueueDeliver(
   req: IncomingMessage,
@@ -17,9 +14,9 @@ export async function handleQueueDeliver(
   registry: Pick<SessionsRegistry, "deliverQueuedPrompt" | "deliverQueuedBatch">,
   json: (status: number, body: unknown) => void,
 ): Promise<boolean> {
-  const one = req.method === "POST" ? path.match(DELIVER_ONE) : null
-  const many = req.method === "POST" ? path.match(DELIVER_MANY) : null
-  const match = one ?? many
+  const one = req.method === "POST" && path.match(/^\/sessions\/([^/]+)\/queue\/([^/]+)\/deliver$/)
+  const many = req.method === "POST" && path.match(/^\/sessions\/([^/]+)\/queue\/deliver$/)
+  const match = one || many
   if (!match) return false
   const id = match[1]!
   const queueId = match[2]
