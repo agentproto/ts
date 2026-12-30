@@ -138,7 +138,7 @@ RUN agentproto serve --port 18790 --bind 127.0.0.1 --workspace /home/user >/tmp/
 # PATH in the base image.
 RUN mkdir -p /usr/local /usr/local/bin /usr/local/lib /usr/local/lib/node_modules \
   && chmod 0777 /usr/local /usr/local/bin /usr/local/lib /usr/local/lib/node_modules \
-  && printf 'prefix=/usr/local\n' > /home/user/.npmrc \
+  && echo 'prefix=/usr/local' > /home/user/.npmrc \
   && chown user:"$(id -gn user)" /home/user/.npmrc
 
 # 6. Verify as `user` with image-level ENV stripped that npm resolves
