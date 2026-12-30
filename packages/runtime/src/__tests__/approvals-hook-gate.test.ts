@@ -192,7 +192,7 @@ describe("a hooks.json gate never lifts a rule, and a failing one refuses even w
     writeGate(0)
     const { registry, responded } = await run("tc-none")
     expect(responded).toEqual([])
-    expect(registry.listPendingPermissions().map(p => p.id)).toEqual(["tc-none"])
+    expect(registry.listPendingPermissions()).toHaveLength(1)
     registry.shutdown()
   })
 

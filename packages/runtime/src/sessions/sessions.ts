@@ -2314,8 +2314,8 @@ export function createSessionsRegistry(opts?: {
    * clears the session's awaiting-permission state, and emits
    * `session:permission-resolved`. Body of the public `respondPermission`
    * API method, factored out so the `action:"gate"` path in the
-   * `agent-prompt` handler below (which resolves a permission itself, from
-   * a shell exit code rather than a human/orchestrator call) can reuse the
+   * `agent-prompt` handler below (which denies a permission itself, when its
+   * command fails, rather than on a human/orchestrator call) can reuse the
    * exact same resolution logic instead of duplicating it.
    */
   const resolvePendingPermission = async (
@@ -3519,12 +3519,9 @@ export function createSessionsRegistry(opts?: {
         // The rules of `approvals.rules` and a `deny` of hooks.json refuse or approve the prompt itself (`call-gate/harness.ts`); `ask` keeps the hold.
         const harnessGate = gateHarnessPrompt(installedCallGate(), { sessionId: rt.desc.id, harness: rt.desc.harness ?? rt.desc.adapterSlug, ...promptName(evt), toolCallId: evt.toolCallId, command: hookCall.input.command, rawInput: evt.rawInput, options: normalizePermissionOptions(evt.options), held: isHeld(rt), hookDeny: decision === "deny" ? rule?.id : undefined, hookRule: rule?.id, hookGate: decision === "gate" && rule?.gate !== undefined ? expectHookGate(evt.toolCallId, rule.gate.timeoutMs) : false }, { parked: () => pendingPermissions.has(evt.toolCallId ?? ""), park: () => registerPendingPermission(rt, evt), answer: (d, feedback, optionId) => resolvePendingPermission(evt.toolCallId ?? "", { decision: d, ...(feedback ? { feedback } : {}), ...(optionId ? { optionId } : {}) }), say: l => appendLine(rt, `\x1b[31m${l}\x1b[0m`, "stderr") }).catch(err => appendLine(rt, `\x1b[31m[permission] rules not applied (${err instanceof Error ? err.message : String(err)}); the request stays held\x1b[0m`, "stderr"))
         if (decision === "gate" && rule?.gate && evt.toolCallId) {
-          // action:"gate" runs a shell command: a failure denies the held
-          // request, a pass leaves it held for an answer (a rule of
-          // `approvals.rules` can allow it). It parks the request in the
-          // pending-permissions inbox first (same as "hold") so a session that dies mid-gate gets cancelled
-          // cleanly by `cancelPendingPermissionsForSession` rather than
-          // leaking a driver RPC.
+          // action:"gate" runs a shell command: a failure denies the held request;
+          // a pass leaves it held for an answer (a rule of `approvals.rules` can
+          // allow it). It parks the request first (same as "hold") so a dying session is cancelled.
           registerPendingPermission(rt, evt)
           const toolCallId = evt.toolCallId
           const gate = rule.gate

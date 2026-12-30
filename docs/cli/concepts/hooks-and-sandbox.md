@@ -119,7 +119,8 @@ changes the decision — it only tags a match for `tool_calls_list`). `"gate"`
 runs a shell command at the seam, with `git push` as the canonical first rule.
 A command that fails denies the held permission. A command that passes leaves
 it held for an answer: `hooks.json` can only harden. To approve without an
-answer, write an `allow` for that tool in `approvals.rules`; the command then
+answer, write an `allow` in `approvals.rules`, limited to the same command (on
+the whole tool it would approve its other calls too); the gate's command then
 still has to pass.
 
 #### A pinned, single-use approval for an imported tool

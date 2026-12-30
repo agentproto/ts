@@ -14,7 +14,7 @@
  *     (GET /permissions, POST /permissions/:id) drive the same inbox
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -420,10 +420,10 @@ async function spawnAndAwaitGateResolution(
     label: "gated-session",
   })
   void registry.sendPrompt(desc.id, "go").catch(() => {})
-  for (let i = 0; i < 300; i++) {
-    if (fake.responded.length > 0 || registry.readOutputTail(desc.id, 80).some(l => l.includes("[gate] the command passed"))) break
-    await new Promise(r => setTimeout(r, 10))
-  }
+  await vi.waitFor(() => {
+    expect(fake.responded.length > 0 || registry.readOutputTail(desc.id, 80).some(l => l.includes("[gate] the command passed"))).toBe(true)
+  }, { timeout: 15_000, interval: 10 })
+  noteParked(registry, desc.id, fake.session)
   return desc.id
 }
 
@@ -453,10 +453,10 @@ describe('pending-permissions inbox — action:"gate"', () => {
     const id = await spawnAndAwaitGateResolution(registry, fake, workspace)
 
     expect(fake.responded).toEqual([])
-    expect(registry.listPendingPermissions().map(p => p.id)).toEqual(["perm-gate-ok"])
+    expect(registry.listPendingPermissions().map(p => p.id)).toEqual([idOf("perm-gate-ok")])
     expect(events.some(e => e.type === "session:permission-resolved")).toBe(false)
 
-    await registry.respondPermission("perm-gate-ok", { decision: "approve" })
+    await registry.respondPermission(idOf("perm-gate-ok"), { decision: "approve" })
     expect(fake.responded).toEqual([
       { requestId: "perm-gate-ok", resolution: { optionId: "opt-once" } },
     ])

@@ -43,6 +43,9 @@
  * }
  * ```
  *
+ * A push whose tests pass then waits for an answer; an `allow` of `approvals.rules`
+ * limited to that command approves it without one.
+ *
  * ## THE `"approve"` ACTION
  *
  * `action:"approve"` asks for a pinned approval (the approvals engine) instead
@@ -449,7 +452,7 @@ export function decideRule(
  * `decideRule()` for a prompt that also carries names the request DECLARES (OpenCode's `toolCall.name`, and the name it is judged under: an `execute` fetch is judged as `webfetch`), which are not proved. The rules are read as
  * today, on `input.tool` (the proved name, else the title): every decision stays exactly what it was. The declared name is read in addition, and only
  * to hold or refuse: a rule that says `hold` or `deny` for it wins when it is stricter than what the first reading said (`deny` over `hold` over
- * anything else). A rule that approves (`allow`, `approve`, `gate`) is never read on the declared name, so a name that is not proved gets no approval.
+ * anything else). A rule that is not a refusal (`allow`, `approve`, `gate`) is never read on the declared name, so a name that is not proved gets no approval.
  */
 export function decideRuleNamed(
   rules: readonly HookRule[],
