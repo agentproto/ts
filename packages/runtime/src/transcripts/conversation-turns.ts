@@ -43,7 +43,7 @@
 
 import { stat } from "node:fs/promises"
 
-import { coldSessionRows } from "../sessions/cold-list.js"
+import { coldSessionRows, coldSessionRowsSince, mayHoldRecordsSince } from "../sessions/cold-list.js"
 import type { SessionDescriptor, SessionsRegistry } from "../sessions/types.js"
 import { openEventRecords } from "./events-jsonl-reader.js"
 import { buildTranscriptChain } from "./transcript-search.js"
@@ -409,15 +409,15 @@ export async function readConversationPage(opts: ReadConversationOptions): Promi
       }
     }
     if (opts.untilMs !== undefined && t > opts.untilMs) continue
-    let mtime: number
+    let file: Awaited<ReturnType<typeof stat>>
     try {
-      mtime = (await stat(source.path)).mtimeMs
+      file = await stat(source.path)
     } catch {
       continue
     }
     // A file last written before the window cannot hold anything in it,
     // unless the row is live (its writer may be about to append).
-    if (opts.sinceMs !== undefined && mtime < opts.sinceMs && source.alive !== true) continue
+    if (opts.sinceMs !== undefined && !mayHoldRecordsSince(file, opts.sinceMs) && source.alive !== true) continue
     for await (const item of sessionItems(source, start, opts)) {
       if (item.open) {
         // A running turn stops ITS session only. Its pre-turn position is kept
@@ -493,11 +493,18 @@ function toSource(row: SourceRow, baseDir: string | undefined): ConversationSour
  * Every row that may carry a label: the registry's (archived included) plus
  * the cold sessions only the on-disk sidecars still know. A registry row wins
  * over a sidecar of the same id.
+ *
+ * `sinceMs` leaves out the cold sessions that cannot hold anything since then,
+ * without reading their sidecar. Only for a read by label: a session's lineage
+ * needs the links of its older ancestors too.
  */
 export async function conversationRows(
   registry: Pick<SessionsRegistry, "list" | "transcriptBaseDir">,
+  sinceMs?: number,
 ): Promise<SessionDescriptor[]> {
-  const cold = await coldSessionRows(registry.transcriptBaseDir)
+  const cold = sinceMs === undefined
+    ? await coldSessionRows(registry.transcriptBaseDir)
+    : await coldSessionRowsSince(sinceMs, registry.transcriptBaseDir)
   const rows = new Map(cold.map(row => [row.id, row]))
   for (const row of registry.list({ includeArchived: true, includeCold: true })) rows.set(row.id, row)
   return [...rows.values()]

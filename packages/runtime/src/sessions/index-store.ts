@@ -434,6 +434,8 @@ const INDEX_SCAN_BATCH = 64
 export async function readAllSessionIndexesAsync(
   baseDir: string,
   include: (entry: SessionIndexEntry) => Promise<boolean>,
+  /** Asked first, by directory name: `false` skips the directory unread. */
+  wanted?: (id: string) => Promise<boolean>,
 ): Promise<SessionIndexEntry[]> {
   let entries: Dirent[]
   try {
@@ -444,6 +446,7 @@ export async function readAllSessionIndexesAsync(
 
   const indexes = await mapSessionIndexBatches(entries, async ent => {
     if (!ent.isDirectory()) return undefined
+    if (wanted && !await wanted(ent.name)) return undefined
     const index = (await readSessionIndexAsync(ent.name, baseDir))
       ?? await deriveIndexFromTranscriptAsync(ent.name, baseDir)
     if (index && await include(index)) return index

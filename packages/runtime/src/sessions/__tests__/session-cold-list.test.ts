@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -15,8 +15,10 @@ import {
   COLD_TTL_MS,
   coldSessionDescriptor,
   coldSessionRows,
+  coldSessionRowsSince,
   isForgottenSession,
   listSessionHistory,
+  mayHoldRecordsSince,
   resetColdSessionCache,
   sessionDescriptorFromIndexEntry,
 } from "../cold-list.js"
@@ -143,6 +145,7 @@ describe("coldSessionRows — the TTL-cached scan", () => {
   })
 
   it("serves the cached scan inside the TTL window and re-reads at expiry", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
     writeSidecar("sess_a", entry({ id: "sess_a", lastActivityAt: "2026-05-01T09:00:00.000Z" }))
     expect((await coldSessionRows(baseDir, 1_000)).map(s => s.id)).toEqual(["sess_a"])
 
@@ -218,6 +221,23 @@ describe("coldSessionRows — the TTL-cached scan", () => {
     expect((await coldSessionRows(baseDir, now)).map(row => row.id)).toContain("sess_b")
   })
 
+  it("counts the TTL from the end of the scan, so a slow scan still serves the next call", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    writeSidecar("sess_a", entry({ id: "sess_a" }))
+    const real = vi.mocked(readFile).getMockImplementation() ?? (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).readFile
+    vi.mocked(readFile).mockImplementationOnce((async (...args: Parameters<typeof readFile>) => {
+      vi.advanceTimersByTime(COLD_TTL_MS + 10_000)
+      return await real(...args)
+    }) as typeof readFile)
+
+    const first = await coldSessionRows(baseDir)
+    vi.advanceTimersByTime(COLD_TTL_MS - 1)
+    expect(await coldSessionRows(baseDir)).toBe(first)
+    expect(readdir).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1)
+    expect(await coldSessionRows(baseDir)).not.toBe(first)
+  })
+
   it("yields between batches while scanning 20,000 directories", async () => {
     for (let i = 0; i < 20_000; i++) {
       const id = `sess_${i}`
@@ -248,6 +268,54 @@ describe("coldSessionRows — the TTL-cached scan", () => {
       clearInterval(timer)
     }
   }, 60_000)
+})
+
+describe("coldSessionRowsSince: only what may hold records since then", () => {
+  const HOUR = 3_600_000
+
+  it("keeps a session whose file carries an old modification time (copied or restored)", async () => {
+    writeSidecar("sess_restored", entry({ id: "sess_restored", label: "L" }))
+    writeEvents("sess_restored", [{ seq: 1, kind: "user-prompt", text: "x", ts: new Date().toISOString() }])
+    const old = new Date("2020-01-01T00:00:00Z")
+    utimesSync(join(baseDir, "sess_restored", "events.jsonl"), old, old)
+    utimesSync(join(baseDir, "sess_restored", "index.json"), old, old)
+
+    const rows = await coldSessionRowsSince(Date.now() - HOUR, baseDir)
+    expect(rows).toEqual(await coldSessionRows(baseDir))
+    expect(rows.map(s => [s.id, s.label])).toEqual([["sess_restored", "L"]])
+  })
+
+  it("leaves out an untouched session without reading its sidecar", async () => {
+    writeSidecar("sess_a", entry({ id: "sess_a" }))
+    writeEvents("sess_a", [{ seq: 1, kind: "user-prompt", text: "x" }])
+    expect(await coldSessionRowsSince(Date.now() + HOUR, baseDir)).toEqual([])
+    expect(readFile).not.toHaveBeenCalled()
+  })
+
+  it("recovers a session with no sidecar and leaves out a forgotten one", async () => {
+    writeEvents("sess_bare", [{ seq: 1, ts: "2026-05-01T10:00:00.000Z", kind: "user-prompt", text: "x" }])
+    writeSidecar("sess_gone", entry({ id: "sess_gone" }))
+    writeEvents("sess_gone", [{ seq: 1, kind: "user-prompt", text: "x" }])
+    writeFileSync(join(baseDir, "sess_gone", ".forgotten"), "")
+    expect((await coldSessionRowsSince(Date.now() - HOUR, baseDir)).map(s => s.id)).toEqual(["sess_bare"])
+  })
+
+  it("reuses one scan for the pages of a sliding window, and scans again for an earlier start", async () => {
+    writeSidecar("sess_a", entry({ id: "sess_a" }))
+    writeEvents("sess_a", [{ seq: 1, kind: "user-prompt", text: "x" }])
+    const since = Date.now() - HOUR
+    const first = await coldSessionRowsSince(since, baseDir)
+    expect(await coldSessionRowsSince(since + 5_000, baseDir)).toBe(first)
+    expect(readdir).toHaveBeenCalledTimes(1)
+    await coldSessionRowsSince(since - HOUR, baseDir)
+    expect(readdir).toHaveBeenCalledTimes(2)
+  })
+
+  it("takes the later of the modification and change times", () => {
+    expect(mayHoldRecordsSince({ mtimeMs: 0, ctimeMs: 100_000 }, 100_000)).toBe(true)
+    expect(mayHoldRecordsSince({ mtimeMs: 100_000, ctimeMs: 0 }, 100_000)).toBe(true)
+    expect(mayHoldRecordsSince({ mtimeMs: 50_000, ctimeMs: 50_000 }, 100_000)).toBe(false)
+  })
 })
 
 describe("coldSessionDescriptor — the single-id rescue", () => {

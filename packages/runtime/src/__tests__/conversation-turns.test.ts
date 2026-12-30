@@ -123,7 +123,7 @@ describe("readConversationPage", () => {
     ])
   })
 
-  it("applies the window edges (inclusive) and skips files that cannot hold anything in it", async () => {
+  it("applies the window edges (inclusive)", async () => {
     const old = writeSession("old", [prompt("ancient", "2026-11-01T10:00:00Z")], { label: "L", startedAt: "2026-11-01T10:00:00Z", mtime: new Date("2026-11-01T10:00:01Z") })
     const s = writeSession(
       "s",
@@ -137,16 +137,24 @@ describe("readConversationPage", () => {
       { label: "L", startedAt: "2026-12-01T09:00:00Z" },
     )
     const late = writeSession("late", [prompt("later", "2026-12-05T10:00:00Z")], { label: "L", startedAt: "2026-12-05T10:00:00Z" })
-    // A file that must never be opened for this window: not even valid.
-    mkdirSync(join(tmp, "old"), { recursive: true })
-    writeFileSync(old.path, "NOT JSON AT ALL\n")
-    utimesSync(old.path, new Date("2026-11-01T10:00:01Z"), new Date("2026-11-01T10:00:01Z"))
     const page = await readConversationPage({
       sources: [old, s, late],
       sinceMs: D("2026-12-01T10:00:00Z"),
       untilMs: D("2026-12-01T12:00:00Z"),
     })
     expect(page.turns.map(t => t.text)).toEqual(["at-since", "inside", "at-until"])
+  })
+
+  it("does not open a file last touched before the window, unless its session is live", async () => {
+    // The window starts after every file of this test was written. The record
+    // claims to be inside it, so it comes back if and only if the file is read.
+    const since = Date.now() + 3_600_000
+    const inside = new Date(since + 60_000).toISOString()
+    const meta = { label: "L", startedAt: "2026-12-01T10:00:00Z" }
+    const cold = writeSession("cold", [prompt("cold", inside)], meta)
+    const live = writeSession("live", [prompt("live", inside)], { ...meta, alive: true })
+    const page = await readConversationPage({ sources: [cold, live], sinceMs: since })
+    expect(page.turns.map(t => t.text)).toEqual(["live"])
   })
 
   it("filters by role", async () => {
@@ -477,6 +485,33 @@ describe("GET /transcripts/turns and transcript_read({ label })", () => {
     const body = out.body as { turns: Array<{ text: string; harness: string }>; sessions: string[] }
     expect(body.sessions).toEqual(["cold-1"])
     expect(body.turns.map(t => [t.text, t.harness])).toEqual([["from a cold one", "codex"]])
+  })
+
+  it("misses no turn of a session copied or restored with an old file date", async () => {
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
+    const old = new Date("2020-01-01T00:00:00Z")
+    for (const id of ["restored", "plain"]) {
+      writeSession(id, [prompt(`${id} before`, at(300)), prompt(`${id} inside`, at(10))], { label: "L", startedAt: at(301), ...(id === "restored" ? { mtime: old } : {}) })
+      writeFileSync(join(tmp, id, "index.json"), JSON.stringify({ id, kind: "agent-cli", status: "exited", alive: false, startedAt: at(301), label: "L" }))
+    }
+    utimesSync(join(tmp, "restored", "index.json"), old, old)
+    const texts = async (q: Record<string, string>) =>
+      ((await route({ label: "L", ...q })).body as { turns: Array<{ text: string }> }).turns.map(t => t.text).sort()
+    expect(await texts({ since: "1h" })).toEqual(["plain inside", "restored inside"])
+    expect(await texts({ since: "6h" })).toEqual(["plain before", "plain inside", "restored before", "restored inside"])
+  })
+
+  it("keeps the whole lineage of a session when a window is given", async () => {
+    const at = new Date().toISOString()
+    for (const [id, from] of [["g1", undefined], ["g2", "g1"], ["g3", "g2"]] as const) {
+      writeSession(id, [prompt(id, at)], { startedAt: at })
+      // `g2` holds the link to `g1`; its transcript is gone.
+      if (id === "g2") rmSync(join(tmp, id, "events.jsonl"))
+      writeFileSync(join(tmp, id, "index.json"), JSON.stringify({ id, kind: "agent-cli", status: "exited", alive: false, startedAt: at, ...(from ? { resumedFrom: from } : {}) }))
+    }
+    const windowed = (await route({ sessionId: "g3", since: "1h" })).body as { sessions: string[] }
+    const full = (await route({ sessionId: "g3" })).body as { sessions: string[] }
+    expect(windowed.sessions).toEqual(full.sessions)
   })
 
   it("lists sessions in the order turns are emitted (start, id), route and tool alike", async () => {
