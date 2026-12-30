@@ -74,7 +74,7 @@ behalf. Outside a session, it uses the daemon bearer of this machine.
 | `403` | A refusal, with its code in `error` (`tool_denied`, `caller_required`, `*_denied`, `*_refused`, `identity_*`, `tools_forbidden_credential` for a device or widget credential; from `app_call`: `caller-not-installed`, `not-declared`, `workflow-not-allowed`, `workflow-not-exposed`, ...) |
 | `404` | Not found: `tool_not_found`, `not_found`, `*_not_found`, `no_such_*`, `provider-not-installed` (`app_call`) |
 | `409` | A conflict: `conflict`, `stale_revision`, `*_in_use`, `already_*`, `version-mismatch` (`app_call`: the installed provider is outside the declared range), `host-too-old` (`app_call`: the provider needs a newer agentproto) |
-| `500` | Any other code (or `tool_failed`) and its message (`app_call`: `workflow-failed`, `timeout`, `data-unavailable`, `not-enabled`) |
+| `500` | Any other code (or `tool_failed`) and its message (`app_call`: `workflow-failed`, `data-unavailable`, `not-enabled`; a wait bound reached returns `{ runId, status: "running" }` instead of a `timeout` error) |
 
 A code is read the same with `-` or `_` (`session-refused` is a refusal) and
 is answered as the tool spelled it.

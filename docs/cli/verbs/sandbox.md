@@ -3,6 +3,7 @@
 ```text
 agentproto sandbox list   [--no-probe] [--reconcile] [--json]
 agentproto sandbox attach <provider> <sandboxId> [--config-json <json>] [--keep-alive] [--json]
+agentproto sandbox protect <sandboxId> [--json]
 agentproto sandbox rm     <sandboxId|label|id-prefix> [--box] [--yes] [--json]
 agentproto sandbox gc     [--apply] [--pause] [--provider <slug>]... [--include-attached] [--json]
 agentproto sandbox checkpoint-gc [--repo <dir>] [--dry-run] [--apply] [--json]
@@ -101,6 +102,26 @@ insecure URL). Prints the connection descriptor and a paste-ready
 | `--config-json <json>` | `{}` | Provider-specific `SandboxSpec.config` overrides, e.g. `'{"port":18790}'`. |
 | `--keep-alive` | `false` | Keep the sandbox awake indefinitely for an always-on rendezvous. |
 | `--json` | `false` | Print only `{"descriptor":…,"mcpConfig":…}` as JSON. |
+
+### `protect <sandboxId>`
+
+```bash
+agentproto sandbox protect sbx_abc123
+agentproto sandbox protect sbx_abc123 --json
+```
+
+Records local protection for the ledger entry so session teardown and garbage
+collection do not delete it, and asks the provider to remove its paused expiry
+(E2B). Needs the exact sandbox id and the same agentproto home as the daemon;
+the running session is left in place. Reports whether provider-side paused
+expiry was removed. `--json` prints `{ sandboxId, retained, message }`.
+
+Exits `1` when the entry is missing or already stopped/gone, when the provider
+does not support removing expiry (local protection is still recorded), or when
+the provider-side update was refused or could not be verified; `2` on a usage
+error. On E2B, an existing runtime timeout action of `kill` can still delete
+the box; the command reports partial protection rather than claiming full
+retention.
 
 ### `gc`
 

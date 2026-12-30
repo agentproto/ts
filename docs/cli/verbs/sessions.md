@@ -13,6 +13,10 @@ agentproto sessions [list] [--q <text>] [--exclude-noise] [--label <exact>] [--c
                                                    narrowed list, newest activity first
 agentproto sessions --stats[=full] [--verbose] [--json] [--no-color]
                                                    per-session RAM / CPU / process counts
+agentproto sessions show     <id-or-name> [--json]
+                                                   one session's details and throughput
+agentproto sessions speed    <id-or-name> [--json]
+                                                   one session's measured throughput
 agentproto sessions board    [--json] [--watch] [--all]
 agentproto sessions start    <adapter> [--cwd <dir>] [--workspace <slug|path>]
                                         [--model <id>] [--base-url <url>]
@@ -150,6 +154,11 @@ input, `◌` and `bg-unwatched` for pending background tasks with no wake-up
 path, and `stalled` for a silent turn. The table ends with a totals line
 (for example `3 sessions · 2 working · 1 idle`).
 
+When any row carries a measured generation rate, an `OUT/S` column is inserted
+before `STATUS`: tokens per second generated, the number `sessions speed` and
+`sessions show` print. A daemon that never timed a turn omits the column, so
+the table reads exactly as before.
+
 ### Narrowing a long list
 
 On a busy daemon most rows are noise (review lanes, workflow stages, finished
@@ -172,7 +181,9 @@ The default `GET /sessions` row omits the live-only `availableCommands` table
 (large, and only useful for a specific session). Add
 `?fields=availableCommands` to the list query when you need it, or read the
 per-session descriptor (`GET /sessions/<id>`), which always carries it. The
-`?since=` delta view uses the same projection.
+`?since=` delta view uses the same projection. A row with timing counters also
+carries the derived `speed` block (the same one `session_list` reports); add
+`?fields=speed` to project rows to just it.
 
 | Filter | Meaning |
 |---|---|
@@ -356,6 +367,48 @@ MCP and HTTP expose the same data:
 
 A caller scoped to its own subtree sees only its own sessions; the
 host-wide `daemon`, `provisioning` and `orphans` buckets are withheld.
+
+When any session row carries a measured generation rate, the `--stats` table
+also shows an `OUT/S` column (before `TOP`); an untimed daemon leaves it out.
+The same rate is on the `speed` block of the session rows, so `--stats --json`
+carries it.
+
+### `show <id-or-name>`
+
+```bash
+agentproto sessions show ses_abc12
+agentproto sessions show ses_abc12 --json
+```
+
+Prints one session's identity, status, kind/harness/model, provisioning state,
+cwd and start/end time (plus any outcome block), with a `speed:` line —
+generation, text and reasoning rates with the coverage behind the two timed
+ones, and the share of turn time spent generating. A session whose turns were
+never timed (or whose adapter reported no tokens) prints `not measured`, and a
+category that was not measured reads `n.d.`, never `0`. `--json` attaches the
+`speed` block to the descriptor when there is one.
+
+### `speed <id-or-name>`
+
+```bash
+agentproto sessions speed ses_abc12
+agentproto sessions speed ses_abc12 --json
+```
+
+Just the measured throughput, read-only from `GET /sessions/:id/usage` — the
+same numbers `session_usage` reports, so the CLI adds no rate math of its own.
+A session whose turns were never timed prints `not measured`; an unknown
+session or a daemon that predates the usage route exits `2`.
+
+```text
+sess_abc12  anthropic/claude-sonnet-5
+  speed:    45.6 tok/s out · 52.3 tok/s text (87% covered) · 12.4 tok/s reasoning (90% covered) · 31% of turn time generating
+  walls:    2m10s generating · 1m35s in text · 12s in reasoning
+  output:   5890 tokens out (1200 reasoning) · 14 turns
+  time:     6m55s inside turns · 42 tool calls
+```
+
+`--json` prints the raw usage payload.
 
 ### `--watch` (3-pane dashboard, default)
 
@@ -570,10 +623,14 @@ MCP endpoint (`SandboxAgentSessionProxy`) — from the outside it behaves like
 any other session. Closing the session **kills** the box by default (AIP-36
 lifecycle). A `reuse` boot or a spec with `lifecycle.pause_after_idle` pauses
 it instead, so it stays reattachable via `agentproto sandbox attach` or
-`sandbox.reuse`; `lifecycle.destroy_on` always kills. When other sessions are
-still attached to the same shared box, closing one session only **detaches**
-it: the box keeps running for the survivors, and only the last session to
-close tears it down.
+`sandbox.reuse`; `lifecycle.destroy_on` always kills. A box created with
+`sandbox.config.retain: true` (e2b) is paused on teardown and GC and kept with
+no paused expiry (see
+[`config.md`](./config.md#sandbox-idle-reap)); `agentproto sandbox protect
+<sandboxId>` records the same protection for an existing box. When other
+sessions are still attached to the same shared box, closing one session only
+**detaches** it: the box keeps running for the survivors, and only the last
+session to close tears it down (or pauses it when retained).
 
 Reachable via the `--sandbox` flag (CLI), the MCP `agent_start` tool's
 `sandbox` field, or `POST /sessions/agent`. Companion MCP tools:

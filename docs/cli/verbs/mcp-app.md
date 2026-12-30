@@ -72,7 +72,8 @@ a stderr line reports how many were hidden. Opt in with
 ### Apps without `exposes.tools`
 
 The previous behaviour is kept: every `ui.tools` name is registered verbatim
-with a generic `{ args }` payload, and a warning goes to stderr. Declare
+(accepting either flat top-level arguments or the historical `{ args: { ... } }`
+wrapper, which is still unwrapped), and a warning goes to stderr. Declare
 `exposes.tools` to scope it.
 
 The app must already be installed (`agentproto app install <dir>`) and declare

@@ -105,6 +105,30 @@ HTTP `/health` and MCP `daemon_health` now expose `bootResumePolicy` and a
 These counters are not a macOS footprint/native-allocation breakdown. External
 and arrayBuffers overlap; do not add them. No automatic explicit-GC loop is added.
 
+### Opt-in memory guard (Linux)
+
+Two independent guards, both off by default, can keep a small Linux host
+reachable under many simultaneous agents. `AGENTPROTO_MEMORY_GUARD_ADMISSION=1`
+defers a new `agent_start` (`capacity_deferred`, HTTP 503 with `Retry-After`
+and `retryAfterMs`) when available memory minus the share reserved for spawns
+in progress is below the floor, or when the live-session cap is reached; the
+check runs after validation and the idempotency/dedupe claim, so a retried
+start returns its session rather than deferring again. An accepted spawn
+reserves 600 MB until it settles or its 90 s TTL passes.
+`AGENTPROTO_MEMORY_GUARD_CRITICAL_STOP=1` runs a daemon timer that reads only
+`/proc/meminfo` every few seconds and, at the critical level or when the drain
+rate would reach it within seconds, stops one working child session the
+resumable way (`endedReason: "memory-guard-stopped"`, row and history kept)
+and tells its supervisor why, waiting a cool-down before another. It never
+picks a keep-alive session or one with live children, and it fails open when
+`/proc/meminfo` is unavailable (non-Linux).
+
+The thresholds are tunable through the `AGENTPROTO_MEMORY_GUARD_` prefix:
+`FLOOR_MB` (1536), `RESERVE_MB` (600), `RESERVE_TTL_MS` (90000), `MAX_LIVE`
+(0, no cap), `RETRY_AFTER_MS` (15000), `CRITICAL_MB` (768), `PROJECT_SEC` (10),
+`INTERVAL_MS` (3000, minimum 500) and `COOLDOWN_MS` (20000); a non-numeric or
+negative value keeps the default.
+
 ## Further recommendations, in order
 
 1. Record health counters and process-tree RSS every minute through representative

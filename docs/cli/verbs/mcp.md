@@ -304,8 +304,10 @@ When an imported server is not connected, `mcp_imported_status` shows
 `authRequired: {alias, action}` and the MCP app host's `auth_required` carries
 the same pair: `action` is the sentence the agent relays to the person.
 
-`logout` forgets the stored OAuth state (the keychain item) for the named
-import; the import entry itself is left in place.
+`logout` revokes the stored tokens at the server's `revocation_endpoint`
+(RFC 7009) when it publishes one, then forgets the stored OAuth state (the
+keychain item) for the named import even if the revocation fails or times out,
+printing which happened; the import entry itself is left in place.
 
 ```text
 Logged in: qonto (manual:cli:qonto) — import created
