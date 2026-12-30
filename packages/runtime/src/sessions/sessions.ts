@@ -324,7 +324,7 @@ import { forgetSandboxSpawnAuth } from "../sandbox/spawn-auth.js"
 import * as promptSender from "../messaging/prompt-sender.js"
 import { INTERRUPT_CALLER_LABELS, killChildIfSpawned } from "./process-signals.js"
 import * as queueBatch from "./queue-batch.js"
-import { createQueueBatchDelivery } from "./queue-batch-delivery.js"
+import { createQueueBatchDelivery, type BatchRuntime } from "./queue-batch-delivery.js"
 // Reused, not reimplemented — same parser `applyModelCommand`'s dedicated
 // control turn uses, branched onto the ORDINARY prompt flow below so a
 // `/model <id>` typed as a plain turn (never routed through
@@ -700,7 +700,7 @@ interface SessionRuntime {
   dispatchingTicket?: string
   /** Set by `cancelPromptTicket` while the ticket sits in that window: the dispatch then drops it. In-memory only. */
   cancelledDispatch?: string
-  deliverBatch?: { ids: string[]; taken: string[] }
+  deliverBatch?: BatchRuntime["deliverBatch"]
   /** Messages this session received that have since left its inbox (acked
    *  by a wait, a turn, `inbox_ack`, or steered in), newest last, bounded
    *  by `INBOX_CAP`. `findReceivedMessage` reads this before the transcript:
@@ -3972,7 +3972,7 @@ export function createSessionsRegistry(opts?: {
     dispatch: rt => dispatchQueuedPrompt(rt),
     runTurn: (rt, content, turnOpts) => runAgentTurn(rt, content, turnOpts),
     emitMessage: m => emitSessionMessage(m),
-    removeFromInbox: (rt, ids) => removeFromInbox(rt, ids),
+    removeFromInbox: (rt, ids) => removeFromInbox(rt, ids), persist: () => schedulePersist(),
   })
 
   /** Reserve the slot through async admission. A new wake cannot take it
@@ -3984,7 +3984,7 @@ export function createSessionsRegistry(opts?: {
     const next = grouped[0] ?? (onlyId ? queue.find(p => p.id === onlyId) : queue[0])
     if (!next) return
     const batch = grouped.length ? grouped : planDrainBatch(queue, next, onlyId)
-    if (rt.deliverBatch) rt.deliverBatch.taken = grouped.map(p => p.id)
+    const forced = rt.deliverBatch && Object.assign(rt.deliverBatch, { taken: grouped.map(p => p.id) })
     rt.deliverBatch = undefined
     let started = false
     rt.desc.promptQueue = queue.filter(p => !batch.includes(p))
@@ -3992,6 +3992,7 @@ export function createSessionsRegistry(opts?: {
     // cancel that lands in this window finds it (and drops it below) instead of finding nothing.
     rt.dispatching = true
     if (!next.envelope) rt.dispatchingTicket = next.id
+    const restoreBatch = (items: readonly QueuedPrompt[]): void => (forced!.settle(false), batches.restore(rt, queue, items))
     // Put the fused prompts back, in order, at the front of the queue.
     const requeueFused = (): void => {
       if (batch.length === 1) return
@@ -4011,15 +4012,17 @@ export function createSessionsRegistry(opts?: {
         if (!next.envelope && rt.cancelledDispatch === next.id) {
           rt.cancelledDispatch = undefined
           rt.dispatchingTicket = undefined
-          requeueFused()
           emitTicket({ type: "dropped", sessionId: rt.desc.id, promptId: next.id, cause: "cancelled" })
+          if (forced) return restoreBatch(batch.filter(p => p !== next))
+          requeueFused()
           dispatchQueuedPrompt(rt)
           return
         }
         const liveRt = validateAgentTurn(rt.desc.id, "queue-drain", { compaction: isCompactPrompt(next.message) })
+        started = true
+        forced?.settle(true)
         if (grouped.length > 1) {
           rt.dispatchingTicket = undefined
-          started = true
           await batches.runTurn(liveRt, batch)
           return
         }
@@ -4054,17 +4057,15 @@ export function createSessionsRegistry(opts?: {
       } catch (err) {
         // A floor rescue can start in validateAgentTurn itself. Keep the
         // original tickets and envelopes together until it releases the queue.
-        if (rt.contextRescue && err instanceof Error && err.message.includes(CONTEXT_RESCUE_BUSY_MESSAGE)) {
+        const kept = !!forced && !started
+        if (kept) restoreBatch(batch) // back whole, and waits
+        if (!kept && rt.contextRescue && err instanceof Error && err.message.includes(CONTEXT_RESCUE_BUSY_MESSAGE)) {
           rt.dispatchingTicket = undefined
           rt.desc.promptQueue = [...batch, ...(rt.desc.promptQueue ?? [])]
           schedulePersist()
           return
         }
-        if (grouped.length > 1 && !started) { // never started: back whole, and waits
-          rt.dispatchingTicket = undefined
-          rt.desc.promptQueue = queueBatch.restoreQueueBatch(queue, batch, rt.desc.promptQueue ?? [])
-          schedulePersist()
-        } else if (rt.dispatchingTicket === next.id) {
+        if (rt.dispatchingTicket === next.id) {
           rt.dispatchingTicket = undefined
           // The turn never started: retry the fused prompts on their own.
           requeueFused()
@@ -4073,7 +4074,7 @@ export function createSessionsRegistry(opts?: {
         }
         appendLine(
           rt,
-          `[error] queued prompt ${grouped.length > 1 && !started ? "kept" : "dropped"} — ${err instanceof Error ? err.message : String(err)}`,
+          `[error] queued prompt ${kept ? "kept" : "dropped"} — ${err instanceof Error ? err.message : String(err)}`,
           "stderr"
         )
       }
@@ -6117,7 +6118,6 @@ export function createSessionsRegistry(opts?: {
       mergedPromptIds?: readonly string[]
       /** Daemon-attested sender of a plain prompt from another session (`agent_prompt`). */
       promptEnvelope?: SessionMessage
-      /** Grouped deliver-now: `message` is already rendered, item by item. */
       queueBatch?: queueBatch.QueueBatchTurn
     }
   ): Promise<void> => {

@@ -155,8 +155,12 @@ export function restoreQueueBatch(
   return [...kept, ...now.filter(p => !before.includes(p))]
 }
 
+/** The tool call `claude-agent-acp` (claude-code) reports while it compacts its
+ *  own context. Another harness naming it differently needs its name here. */
+export const HARNESS_COMPACT_TOOL = "Compact conversation"
+
 /** A harness compacting on its own shows only as this tool call: the daemon's
  *  `compacting` flag covers the `/compact` turns it sends itself. */
 export function isHarnessCompacting(busy: boolean, activeToolCalls: Map<string, string> | undefined): boolean {
-  return busy && [...(activeToolCalls?.values() ?? [])].includes("Compact conversation")
+  return busy && [...(activeToolCalls?.values() ?? [])].includes(HARNESS_COMPACT_TOOL)
 }

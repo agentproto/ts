@@ -10,6 +10,7 @@ import {
   isHarnessCompacting,
   planQueueBatch,
   queueBatchOrigin,
+  restoreQueueBatch,
   type QueueBatchResult,
   type QueueBatchTurn,
 } from "./queue-batch.js"
@@ -22,14 +23,17 @@ export interface BatchRuntime {
   steerInFlight?: unknown
   activeToolCalls?: Map<string, string>
   pendingInterruptNotice?: string
-  /** A grouped deliver-now waiting to drain: the ids it takes, and those it took. */
-  deliverBatch?: { ids: string[]; taken: string[] }
+  dispatchingTicket?: string
+  /** A grouped deliver-now waiting to drain: the ids it takes, those it took,
+   *  and `settle`, told whether their turn really started. */
+  deliverBatch?: { ids: string[]; taken: string[]; settle: (started: boolean) => void }
 }
 
 export interface BatchTurnOpts {
   queueBatch: QueueBatchTurn
   messages: readonly SessionMessage[]
   promptSource?: string
+  system?: string
   promptId?: string
   mergedPromptIds?: readonly string[]
 }
@@ -41,6 +45,7 @@ export interface BatchDeps<R extends BatchRuntime> {
   runTurn: (rt: R, content: unknown, opts: BatchTurnOpts) => Promise<void>
   emitMessage: (message: SessionMessage) => void
   removeFromInbox: (rt: R, ids: Set<string>) => void
+  persist: () => void
 }
 
 export function createQueueBatchDelivery<R extends BatchRuntime>(deps: BatchDeps<R>) {
@@ -54,24 +59,36 @@ export function createQueueBatchDelivery<R extends BatchRuntime>(deps: BatchDeps
     }
   }
 
+  /** A grouped delivery that never started: `items` go back where they were. */
+  const restore = (rt: R, before: readonly QueuedPrompt[], items: readonly QueuedPrompt[]): void => {
+    rt.dispatchingTicket = undefined
+    rt.desc.promptQueue = restoreQueueBatch(before, items, rt.desc.promptQueue ?? [])
+    deps.persist()
+  }
+
   const runTurn = async (rt: R, items: readonly QueuedPrompt[]): Promise<void> => {
     const at = new Date().toISOString()
     const turn = buildQueueBatchTurn(items, { via: "turn", at, turnSeq: (rt.desc.turnsCompleted ?? 0) + 1 })
     for (const m of turn.envelopes) deps.emitMessage(m)
     deps.removeFromInbox(rt, new Set(turn.envelopes.map(m => m.id)))
     let content = turn.content
+    let system: string | undefined
     // Blocks have no text slot for the string-only decorations: lead with them.
     if (Array.isArray(content)) {
       const teach = turn.envelopes.length > 0 && !rt.desc.messagePreambleSent
       const lead = [rt.pendingInterruptNotice, teach ? MESSAGE_PREAMBLE : undefined].filter(Boolean)
       rt.pendingInterruptNotice = undefined
       if (teach) rt.desc.messagePreambleSent = true
-      if (lead.length) content = [{ type: "text", text: lead.join("\n\n") }, ...content]
+      if (lead.length) {
+        system = lead.join("\n\n")
+        content = [{ type: "text", text: system }, ...content]
+      }
     }
     const [promptId, ...mergedPromptIds] = items.filter(p => !p.envelope).map(p => p.id)
     await deps.runTurn(rt, content, {
       queueBatch: turn,
       messages: turn.envelopes,
+      ...(system ? { system } : {}),
       ...(turn.source ? { promptSource: turn.source } : {}),
       ...(promptId ? { promptId, mergedPromptIds } : {}),
     })
@@ -82,7 +99,9 @@ export function createQueueBatchDelivery<R extends BatchRuntime>(deps: BatchDeps
     const plan = planQueueBatch(rt.desc.promptQueue ?? [], queueIds)
     const { remaining, gone } = plan
     if (!plan.batch.length) return { delivered: [], remaining, gone, interrupted: false }
-    const forced = (rt.deliverBatch = { ids: plan.batch.map(p => p.id), taken: [] as string[] })
+    let settle!: (started: boolean) => void
+    const turnStarted = new Promise<boolean>(resolve => (settle = resolve))
+    const forced = (rt.deliverBatch = { ids: plan.batch.map(p => p.id), taken: [] as string[], settle })
     const wasBusy = rt.busy
     try {
       if (wasBusy) await deps.interrupt(rt, forced.ids[0]!, queueBatchOrigin(plan.batch))
@@ -91,14 +110,17 @@ export function createQueueBatchDelivery<R extends BatchRuntime>(deps: BatchDeps
     } finally {
       rt.deliverBatch = undefined
     }
-    const left = forced.ids.filter(q => !forced.taken.includes(q) && rt.desc.promptQueue?.some(p => p.id === q))
+    // Answer once the turn has really started: a start that fails puts the
+    // batch back, and must not be reported as delivered.
+    const delivered = forced.taken.length > 0 && (await turnStarted) ? forced.taken : []
+    const left = forced.ids.filter(q => !delivered.includes(q) && rt.desc.promptQueue?.some(p => p.id === q))
     return {
-      delivered: forced.taken,
+      delivered,
       remaining: [...remaining, ...left.map(id => ({ id, reason: "not_dispatched" as const }))],
       gone,
       interrupted: wasBusy,
     }
   }
 
-  return { assertDeliverable, runTurn, deliver }
+  return { assertDeliverable, restore, runTurn, deliver }
 }

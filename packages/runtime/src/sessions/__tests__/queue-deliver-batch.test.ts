@@ -10,11 +10,13 @@ import { PassThrough } from "node:stream"
 import type { IncomingMessage } from "node:http"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createSessionMessage } from "../../messaging/session-message.js"
+import { createSessionMessage, MESSAGE_PREAMBLE } from "../../messaging/session-message.js"
 import { handleQueueDeliver } from "../../http/routes/queue-deliver.js"
 import { httpReservedActOf } from "../../operator-proof/http-routes.js"
 import { sessionEventsPath } from "../../transcripts/transcript-writer.js"
 import { planQueueBatch, QUEUE_BATCH_MAX_CHARS, restoreQueueBatch } from "../queue-batch.js"
+import { registerTreeQueueTools } from "../../session-tools/tree-queue.js"
+import type { SessionToolsContext } from "../../session-tools/context.js"
 import type { QueuedPrompt } from "../prompt-queue.js"
 import { createSessionsRegistry, type AgentSessionLike } from "../sessions.js"
 
@@ -121,6 +123,7 @@ describe("deliverQueuedBatch", () => {
     // Two attested envelopes, each naming the sender; the operator's lines stay outside any.
     expect(text.match(new RegExp(`<agentproto-message [^>]*session="${sender}"`, "g"))).toHaveLength(2)
     expect(text.slice(text.lastIndexOf("</agentproto-message>"))).toContain("fourth: from the operator")
+    expect(records(id).some(r => r.kind === "system-prompt" && r.text.includes(MESSAGE_PREAMBLE))).toBe(true)
     const turn = records(id).filter(r => r.kind === "session-message" || r.kind === "user-prompt").slice(1)
     expect(turn.map(r => [r.kind, r.source ?? r.message?.from?.sessionId ?? null])).toEqual([
       ["session-message", sender],
@@ -189,16 +192,80 @@ describe("deliverQueuedBatch", () => {
       await cancel()
     }
 
-    await reg.deliverQueuedBatch(id, ids)
+    const result = await reg.deliverQueuedBatch(id, ids)
     await settle()
 
+    expect(result).toEqual({
+      delivered: [],
+      remaining: ids.map(q => ({ id: q, reason: "not_dispatched" })),
+      gone: [],
+      interrupted: true,
+    })
     expect(fake.sends).toHaveLength(1)
     expect(reg.listQueuedPrompts(id)!.map(q => q.id)).toEqual(ids)
+  })
+
+  it("keeps the rest of the batch queued when its head is cancelled before the turn starts", async () => {
+    const { reg, id, ids, fake } = await loadedQueue()
+    // An idle, held queue, with a plain prompt at its head (it holds a ticket).
+    await reg.interruptSession(id)
+    await settle()
+    reg.removeQueuedPrompt(id, ids[0]!)
+
+    const pending = reg.deliverQueuedBatch(id, ids.slice(1))
+    await reg.cancelPromptTicket(id, ids[1]!)
+
+    expect(await pending).toMatchObject({ delivered: [] })
+    await settle()
+    expect(reg.listQueuedPrompts(id)!.map(q => q.id)).toEqual(ids.slice(2))
+    expect(fake.sends).toHaveLength(1)
+  })
+})
+
+const item = (id: string, message = id): QueuedPrompt => ({ id, message, queuedAt: "" })
+
+describe("session_queue_deliver", () => {
+  const call = async (args: Record<string, unknown>, deliverQueuedBatch = vi.fn()) => {
+    let handler!: (input: Record<string, unknown>) => Promise<{ isError?: boolean; content: Array<{ text: string }> }>
+    const server = {
+      tool: (name: string, ...rest: unknown[]) => {
+        if (name === "session_queue_deliver") handler = rest.at(-1) as typeof handler
+      },
+    }
+    registerTreeQueueTools({
+      server,
+      registry: { get: () => ({ id: "s1" }), findByIdOrName: () => ({ id: "s1" }), deliverQueuedBatch },
+      registerPaginatedListTool: () => {},
+    } as unknown as SessionToolsContext)
+    const out = await handler({ sessionId: "s1", ...args })
+    return { error: out.isError === true, text: out.content[0]!.text }
+  }
+
+  it("takes exactly one of queueId and queueIds, and returns the batch result", async () => {
+    const outcome = { delivered: ["q1"], remaining: [], gone: ["q2"], interrupted: true }
+    const batch = vi.fn(async () => outcome)
+    for (const bad of [{}, { queueId: "q1", queueIds: ["q1"] }]) {
+      expect(await call(bad, batch)).toMatchObject({ error: true, text: expect.stringContaining("exactly one") })
+    }
+    expect(batch).not.toHaveBeenCalled()
+    const ok = await call({ queueIds: ["q1", "q2"] }, batch)
+    expect(ok.error).toBe(false)
+    expect(JSON.parse(ok.text)).toEqual({ ok: true, sessionId: "s1", ...outcome })
   })
 })
 
 describe("planQueueBatch / restoreQueueBatch", () => {
-  const item = (id: string, message = id): QueuedPrompt => ({ id, message, queuedAt: "" })
+  it("keeps an item with its own system prompt, or a command, out of a group but not alone", () => {
+    const own = { ...item("s"), system: "preamble" }
+    const slash = item("c", "/clear")
+    expect(planQueueBatch([item("a"), own, slash], ["a", "s", "c"]).remaining).toEqual([
+      { id: "s", reason: "own_system_prompt" },
+      { id: "c", reason: "slash_command" },
+    ])
+    for (const alone of [own, slash, item("big", "x".repeat(QUEUE_BATCH_MAX_CHARS + 1))]) {
+      expect(planQueueBatch([alone], [alone.id]).batch).toEqual([alone])
+    }
+  })
 
   it("stops at the size bound without letting a later item jump ahead", () => {
     const queue = [item("a"), item("big", "x".repeat(QUEUE_BATCH_MAX_CHARS)), item("c")]
