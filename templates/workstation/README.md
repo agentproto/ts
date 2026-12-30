@@ -261,8 +261,13 @@ The build fails (not the first live agent turn) if any of these fail:
 4. `gh --version` reports the `tools.gh` pin.
 5. `agentproto serve` answers `/health` on the provider's default port
    (18790).
-6. As the unprivileged `user` account, `npm config get prefix` is exactly
-   `/home/user/.npm-global` and that directory is writable by `user`.
+6. As the unprivileged `user` account with image-level ENV stripped
+   (`env -u NPM_CONFIG_PREFIX HOME=/home/user`), `npm config get prefix`
+   resolves to `/usr/local` via `/home/user/.npmrc` without relying on
+   image-level `ENV` (the sandbox runtime does not pass image ENV to user
+   commands). `/usr/local` and its `bin`, `lib`, and `lib/node_modules` are
+   mode `0777`; `/usr/local/bin` is on `PATH` and writable, and the build check
+   proves a write there succeeds.
 
 These build-time checks are **necessary but not sufficient**: E2B can report a
 build step `CACHED` against a stale layer, so the trusted proof is booting the
