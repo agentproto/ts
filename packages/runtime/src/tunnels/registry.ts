@@ -807,6 +807,7 @@ export class TunnelRegistry {
       pid,
       read: this.readProcessFingerprint,
       isCurrent: () => this.ownsAttempt(entry, generation) && desc.pid === pid,
+      isAlive: this.isProcessAlive,
       onIdentity: identity => {
         desc.pidIdentity = identity
         this.schedulePersist()
@@ -1270,9 +1271,8 @@ export class TunnelRegistry {
   }
 
   /**
-   * Whether `pid` is alive AND still the connector this tunnel started:
-   * persisted fingerprint match when available, else the provider-aware
-   * binary check, else the test probe. Reused for adoption and every signal.
+   * Whether `pid` is alive AND still the connector this tunnel started: its recorded
+   * fingerprint matches (or the test probe says so). Reused for adoption and every signal.
    */
   private ownsProcess(pid: number, provider: string, identity?: string): boolean {
     if (pid <= 0 || !this.isProcessAlive(pid)) return false

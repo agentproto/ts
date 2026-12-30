@@ -68,16 +68,22 @@ export function watchStartedProcessIdentity(args: {
   pid: number
   read: (pid: number) => string | null
   isCurrent: () => boolean
+  isAlive: (pid: number) => boolean
   onIdentity: (identity: string) => void
   onUnreadable: () => void
   after?: (ms: number, fn: () => void) => () => void
   now?: () => number
 }): IdentityRetryHandle {
+  let reads = 0
   return readIdentityWithRetry<string>({
     after: args.after,
     now: args.now,
-    isWanted: args.isCurrent,
-    read: () => args.read(args.pid),
+    // After a failed read the process may have ended and its pid been reused: never read a stranger's identity.
+    isWanted: () => args.isCurrent() && (reads === 0 || args.isAlive(args.pid)),
+    read: () => {
+      reads++
+      return args.read(args.pid)
+    },
     onRead: identity => {
       if (args.isCurrent()) args.onIdentity(identity)
     },

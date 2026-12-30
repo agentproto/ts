@@ -59,7 +59,7 @@ function makeRegistry(
     protected override async pickProviderForTest(): Promise<RemoteProvider> {
       return makeProvider()
     }
-  })({ persistPath: join(tmp, "tunnels.json"), workspace: tmp, ...extra })
+  })({ persistPath: join(tmp, "tunnels.json"), workspace: tmp, isProcessAlive: () => true, ...extra })
   live.push(reg)
   return { reg, starts }
 }
@@ -125,6 +125,29 @@ describe("tunnel process identity retry after a start", () => {
     clock.run(50)
     expect(reg.get(created.id)?.pidIdentity).toBe("connector-id")
     expect(persistedIdentityAttached(join(tmp, "tunnels.json"))).toBe(true)
+  })
+
+  it("a process that ended during the wait never lends its pid's next owner to the tunnel", async () => {
+    const clock = new ManualClock()
+    const pid = 5_150
+    let alive = true
+    let reads = 0
+    const { reg } = makeRegistry([pid], {
+      isProcessAlive: () => alive,
+      readProcessFingerprint: () => (++reads === 1 ? null : "stranger-id"),
+      after: clock.after,
+      now: clock.now,
+      onLog: () => {},
+    })
+
+    const created = await reg.create({ provider: "cloudflare-provisioned", targetPort: 4000, public: true })
+    alive = false
+    clock.run(50)
+    alive = true
+    clock.run(10_000)
+    expect(reads).toBe(1)
+    expect(clock.pending()).toBe(0)
+    expect(reg.get(created.id)?.pidIdentity).toBeUndefined()
   })
 
   it("never readable: no identity, one warning with id and pid only, attempts end", async () => {
