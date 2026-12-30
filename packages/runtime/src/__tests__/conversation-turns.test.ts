@@ -561,7 +561,7 @@ describe("GET /transcripts/turns and transcript_read({ label })", () => {
         await client.close()
       }
     }
-    expect((await conversationRows(reg)).filter(r => r.label === "agent-x")).toHaveLength(2)
+    expect((await conversationRows(reg, { label: "agent-x" })).filter(r => r.label === "agent-x")).toHaveLength(2)
     const body = await callTool({ label: "agent-x", fromTime: "1h", excerptChars: 200, maxRecords: 1 })
     expect(body.turns).toHaveLength(1)
     expect(body.turns[0].text.length).toBeLessThanOrEqual(201)

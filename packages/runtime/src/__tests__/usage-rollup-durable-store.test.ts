@@ -189,7 +189,7 @@ describe("collectSessionSnapshots over the durable store", () => {
     expect(sessions).toEqual([])
   })
 
-  it("scans the store once for close calls, and again after the TTL", async () => {
+  it("scans the store once, then reads its catalog after the TTL instead of every sidecar", async () => {
     writeIndex(baseDir, { id: "sess_diskonly" })
     writeUsage("sess_diskonly", baseDir, 1.25, IN_WINDOW)
     const registry = registryStub([], baseDir)
@@ -199,10 +199,11 @@ describe("collectSessionSnapshots over the durable store", () => {
     await collectSessionSnapshots(registry)
     expect(scan).toHaveBeenCalledTimes(1)
 
-    // A call after the cached window expires re-reads the store.
+    // A call after the cached window expires reads the catalog the scan left.
     const now = vi.mocked(Date.now)
     now.mockReturnValue(NOW + COLD_TTL_MS + 1)
-    await collectSessionSnapshots(registry)
-    expect(scan).toHaveBeenCalledTimes(2)
+    const after = await collectSessionSnapshots(registry)
+    expect(scan).toHaveBeenCalledTimes(1)
+    expect(after.map(s => s.sessionId)).toEqual(["sess_diskonly"])
   })
 })

@@ -293,9 +293,9 @@ import {
   INDEX_TAIL_BYTES,
   indexEntryFromDescriptor,
   readTranscriptTail,
-  writeSessionIndex,
   type TranscriptPrompt,
 } from "./index-store.js"
+import { writeSessionIndexAndCatalog } from "./cold-catalog.js"
 import { basename, dirname, join, resolve } from "node:path"
 
 import { randomUUID } from "node:crypto"
@@ -2645,7 +2645,7 @@ export function createSessionsRegistry(opts?: {
 
   const writeIndexNow = (rt: SessionRuntime): void => {
     try {
-      writeSessionIndex(indexEntryFromDescriptor(rt.desc, captureIndexTail(rt)), transcriptBaseDir)
+      writeSessionIndexAndCatalog(indexEntryFromDescriptor(rt.desc, captureIndexTail(rt)), transcriptBaseDir)
     } catch {
       // best-effort — an index write must never fail a session write
     }
