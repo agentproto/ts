@@ -27,6 +27,14 @@
  *
  * For: persistent URLs / SSO gating, use the named-CF provider (TBD).
  *
+ * ## When `start()` resolves
+ *
+ * cloudflared prints the URL before the name is published: tens of seconds
+ * before, sometimes minutes, and sometimes it never is. `start()` waits briefly
+ * for an HTTP response on the public URL (see `public-response.ts`). Without
+ * one it returns `unanswered` and keeps checking: `onHealth` then says `active`
+ * when the URL answers, or `error`, with cloudflared stopped, when it gives up.
+ *
  * ## cloudflared discovery
  *
  * Detected on PATH at start time. Missing → throw with a pointer to
@@ -42,7 +50,10 @@ import { mkdir, writeFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { randomBytes } from "node:crypto"
 
+import { authoritativeFirst } from "./authoritative-dns.js"
 import { spawnCloudflaredUntil } from "./cloudflared-spawn.js"
+import { defaultPublicDns, type PublicDns } from "./dns-resolver.js"
+import { waitForPublicResponse } from "./public-response.js"
 import type {
   ProviderStartOptions,
   ProviderStartResult,
@@ -56,6 +67,11 @@ const execFileAsync = promisify(execFile)
 const URL_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i
 
 const STARTUP_TIMEOUT_MS = 30_000
+/** How long `start()` waits for an answer: under a 60 s client timeout. */
+const PROBE_TIMEOUT_MS = 40_000
+/** How long the background check goes on before giving up. */
+const GIVE_UP_MS = 10 * 60_000
+const PROBE_DELAY_MS = 500
 
 /** Adapter-kit slug for the quick provider (catalog key). */
 export const CLOUDFLARE_QUICK_SLUG = "cloudflare-quick"
@@ -69,7 +85,18 @@ export const QUICK_CAPABILITIES = {
   hasApi: false,
 } as const
 
-export function quickTunnelProvider(): RemoteProvider & TunnelProviderHandle {
+export interface QuickTunnelDeps {
+  /** Public DNS + HTTPS used to check the announced URL (tests). */
+  publicDns?: PublicDns
+  /** How long `start()` waits for a public response. Default 40 s. */
+  probeTimeoutMs?: number
+  /** First delay between probes. Default 500 ms. */
+  probeDelayMs?: number
+  /** How long the check goes on after `start()` returned. Default 10 min. */
+  giveUpMs?: number
+}
+
+export function quickTunnelProvider(deps: QuickTunnelDeps = {}): RemoteProvider & TunnelProviderHandle {
   let child: ChildProcess | null = null
   let configPath: string | null = null
   let logFilePath: string | null = null
@@ -78,6 +105,61 @@ export function quickTunnelProvider(): RemoteProvider & TunnelProviderHandle {
   // When the spawn resolves, a stopped start kills its own child instead of
   // leaking it.
   let stopped = false
+
+  /** Kill the child and remove its per-run files. Safe to call twice. */
+  async function teardown(): Promise<void> {
+    const proc = child
+    const cfg = configPath
+    const log = logFilePath
+    const stopTail = stopLogTail
+    child = null
+    configPath = null
+    logFilePath = null
+    stopLogTail = null
+    // Stop the background log-forwarder before killing cloudflared.
+    stopTail?.()
+    // Best-effort cleanup of the sentinel config + log file — losing them
+    // means stale `.agentproto/cloudflared-<id>.{yml,log}` files, no
+    // functional impact. We do this even if the proc never started.
+    if (cfg) {
+      try {
+        await rm(cfg, { force: true })
+      } catch {
+        /* noop */
+      }
+    }
+    if (log) {
+      try {
+        await rm(log, { force: true })
+      } catch {
+        /* noop */
+      }
+    }
+    // A child killed by a signal keeps `exitCode` null and will not emit
+    // `exit` again, so waiting for it would never end.
+    if (!proc || proc.exitCode !== null || (proc.signalCode ?? null) !== null) return
+    proc.kill("SIGTERM")
+    // Hard-kill backstop after 3s if cloudflared ignores SIGTERM.
+    const timer = setTimeout(() => {
+      try {
+        proc.kill("SIGKILL")
+      } catch {
+        /* noop */
+      }
+    }, 3_000)
+    timer.unref()
+    await new Promise<void>(resolve => {
+      if (proc.exitCode !== null) {
+        clearTimeout(timer)
+        resolve()
+        return
+      }
+      proc.once("exit", () => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
 
   return {
     id: "quick",
@@ -167,60 +249,40 @@ export function quickTunnelProvider(): RemoteProvider & TunnelProviderHandle {
         )
       })
 
-      return { publicUrl: match, pid: proc.pid ?? null }
+      const exited = () => proc.exitCode !== null || (proc.signalCode ?? null) !== null
+      const probe = (timeoutMs: number) =>
+        waitForPublicResponse(match, {
+          publicDns: deps.publicDns ?? authoritativeFirst(defaultPublicDns()),
+          timeoutMs,
+          initialDelayMs: deps.probeDelayMs ?? PROBE_DELAY_MS,
+          isAborted: () => stopped || exited(),
+        })
+
+      const answered = await probe(deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS)
+      // `stop()` during the probe already killed the child and cleaned up.
+      if (stopped) throw new TunnelStartAbortedError()
+      if (exited()) {
+        await teardown()
+        throw new Error(`quick tunnel ${match} never answered publicly: cloudflared exited`)
+      }
+      if (answered.ok) return { publicUrl: match, pid: proc.pid ?? null }
+
+      opts.onLog?.(`[cloudflared] ${match} is not answering yet (${answered.reason}); still checking`)
+      void probe(deps.giveUpMs ?? GIVE_UP_MS).then(async late => {
+        if (stopped) return
+        const checkedAt = new Date().toISOString()
+        if (late.ok && !exited()) return opts.onHealth?.({ state: "active", checkedAt })
+        const why = late.ok || exited() ? "cloudflared exited" : late.reason
+        await teardown()
+        opts.onHealth?.({ state: "error", checkedAt, reason: `quick tunnel ${match} never answered publicly: ${why}` })
+      })
+
+      return { publicUrl: match, pid: proc.pid ?? null, unanswered: true }
     },
 
     async stop(): Promise<void> {
       stopped = true
-      const proc = child
-      const cfg = configPath
-      const log = logFilePath
-      const stopTail = stopLogTail
-      child = null
-      configPath = null
-      logFilePath = null
-      stopLogTail = null
-      // Stop the background log-forwarder before killing cloudflared.
-      stopTail?.()
-      // Best-effort cleanup of the sentinel config + log file — losing them
-      // means stale `.agentproto/cloudflared-<id>.{yml,log}` files, no
-      // functional impact. We do this even if the proc never started.
-      if (cfg) {
-        try {
-          await rm(cfg, { force: true })
-        } catch {
-          /* noop */
-        }
-      }
-      if (log) {
-        try {
-          await rm(log, { force: true })
-        } catch {
-          /* noop */
-        }
-      }
-      if (!proc || proc.exitCode !== null) return
-      proc.kill("SIGTERM")
-      // Hard-kill backstop after 3s if cloudflared ignores SIGTERM.
-      const timer = setTimeout(() => {
-        try {
-          proc.kill("SIGKILL")
-        } catch {
-          /* noop */
-        }
-      }, 3_000)
-      timer.unref()
-      await new Promise<void>(resolve => {
-        if (proc.exitCode !== null) {
-          clearTimeout(timer)
-          resolve()
-          return
-        }
-        proc.once("exit", () => {
-          clearTimeout(timer)
-          resolve()
-        })
-      })
+      await teardown()
     },
   }
 }

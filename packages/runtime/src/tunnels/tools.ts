@@ -110,7 +110,8 @@ export function registerTunnelTools(
       "optional (the service assigns one). Any installed third-party provider " +
       "(`@scope/agentproto-adapter-<slug>`) also works — see " +
       "`list_tunnel_adapters` for the full set. Returns the TunnelDescriptor " +
-      "once ready (typically <10s). Use `tunnel_list` before opening a " +
+      "once ready. A `cloudflare-quick` URL can take minutes to be published: it then comes back " +
+      "`starting` and turns `active` when it answers. Use `tunnel_list` before opening a " +
       "duplicate.\n\n" +
       "PRIVATE BY DEFAULT: unless `public:true` is passed, an access guard " +
       "sits in front of the target before the chosen backend ever sees it — " +

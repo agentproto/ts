@@ -77,6 +77,7 @@ import { APP_UI_DISCOVERY_TOOLS, RUNNER_SELECT_SCRIPT } from "@agentproto/app-cl
 import { pathExists } from "./commands/skill-install/shared.js"
 import { expandHome } from "./commands/skill-install/pack-resolve.js"
 import { STAGEBOARD_JS_PATH, serveStageboard } from "./stageboard/serve.js"
+import { e2bHint, type E2bHintInput } from "./app-serve-e2b.js"
 import { DEFAULT_BRIDGE_POLICY, gateBridge, parseAllowOrigins, publicUrlOrigin, type BridgeOriginPolicy } from "./app-serve-origin.js"
 import { enforceAccess, isLoopbackHost as isLoopbackHostName, resolveAccessToken, type ResolvedAccessToken } from "./app-serve-auth.js"
 import { guardClientCalls, resolveDaemonTarget } from "./daemon-target.js"
@@ -217,6 +218,8 @@ Remote mode (--remote-mcp-url set):
   ?t=<token> sets. The token comes from --access-token-file, else the
   AGENTPROTO_APP_SERVE_TOKEN env var, else it is generated into the daemon
   state dir (~/.agentproto/app-serve/, mode 0600), outside the app folder.
+  Inside an E2B sandbox, the public https://<port>-<sandboxId>.e2b.app/
+  address is printed, with the --host it takes.
 
 --allow-origin <origin>:
   Let a page served from this web origin (https://host[:port]) call the tool
@@ -1131,6 +1134,34 @@ function reportAccess(access: ResolvedAccessToken, listenHost: string): void {
   }
 }
 
+/**
+ * What the suggested re-run command repeats. The token file is resolved the way
+ * `resolveAccessToken` resolves it. `--insecure-no-auth` is left out on purpose:
+ * the command listens beyond loopback, where it would open the tool calls.
+ */
+function rerunArgs(
+  target: readonly string[],
+  tokenFileFlag: string | undefined,
+  allowOrigin: readonly string[] | undefined,
+): Pick<E2bHintInput, "serveArgs" | "tokenFile" | "allowOrigins"> {
+  const tokenFile = tokenFileFlag === undefined ? undefined : resolve(process.cwd(), expandHome(tokenFileFlag))
+  return {
+    ...(tokenFile !== undefined ? { tokenFile } : {}),
+    ...(allowOrigin !== undefined ? { allowOrigins: allowOrigin } : {}),
+    serveArgs: [
+      ...target,
+      ...(tokenFile !== undefined ? ["--access-token-file", tokenFile] : []),
+      ...(allowOrigin ?? []).flatMap(origin => ["--allow-origin", origin]),
+    ],
+  }
+}
+
+/** Inside an E2B sandbox, say how the server is reached from outside it. */
+function reportE2b(port: number, reach: Omit<E2bHintInput, "port">): void {
+  const hint = e2bHint({ port, ...reach })
+  if (hint) process.stderr.write(hint)
+}
+
 /** Parse `--port <n>`: a validated port number, `undefined` when absent, or a
  *  message when invalid (caller prints it). */
 function parsePortOpt(port: string | undefined): number | undefined | string {
@@ -1286,7 +1317,17 @@ async function runAppServeRemote(
     )
     return 1
   }
-  return reportListeningRemote(bound.port, runJson, appId, resourceUri, remote.url)
+  return reportListeningRemote(bound.port, runJson, appId, resourceUri, remote.url, {
+    listenHost,
+    access,
+    defaultTokenFile: defaultAccessTokenFile(`remote:${remote.url}:${appId}`),
+    // The remote URL and its credential are not repeated: they may be secret.
+    ...rerunArgs(
+      ["--remote-mcp-url", "<url>", "--remote-app-id", appId],
+      looseString(values["access-token-file"]),
+      values["allow-origin"],
+    ),
+  })
 }
 
 function reportListeningRemote(
@@ -1295,6 +1336,7 @@ function reportListeningRemote(
   appId: string,
   resourceUri: string,
   remoteUrl: string,
+  reach: Omit<E2bHintInput, "port">,
 ): number {
   const url = `http://127.0.0.1:${port}/`
   if (runJson) {
@@ -1314,6 +1356,7 @@ function reportListeningRemote(
         `  (Ctrl-C to stop)\n`,
     )
   }
+  reportE2b(port, reach)
   return 0
 }
 
@@ -1514,6 +1557,17 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
       })
     })
 
+  const reach: Omit<E2bHintInput, "port"> = {
+    listenHost,
+    access,
+    defaultTokenFile: defaultAccessTokenFile(appDir),
+    ...rerunArgs(
+      typeof values.app === "string" ? ["--app", values.app] : [appDir],
+      typeof values["access-token-file"] === "string" ? values["access-token-file"] : undefined,
+      values["allow-origin"] as string[] | undefined,
+    ),
+  }
+
   // Port resolution order: explicit --port > declared ui.port > auto (0).
   if (explicitPort !== undefined) {
     const got = await bind(explicitPort)
@@ -1523,7 +1577,7 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
       )
       return 1
     }
-    return reportListening(got.port, runJson, appDir, daemonMcpUrl)
+    return reportListening(got.port, runJson, appDir, daemonMcpUrl, reach)
   }
   if (declaredPort !== undefined) {
     const got = await bind(declaredPort)
@@ -1537,14 +1591,14 @@ export async function runAppServe(args: readonly string[]): Promise<number> {
       const auto = await bind(0)
       return "inUse" in auto
         ? 1
-        : reportListening(auto.port, runJson, appDir, daemonMcpUrl)
+        : reportListening(auto.port, runJson, appDir, daemonMcpUrl, reach)
     }
-    return reportListening(got.port, runJson, appDir, daemonMcpUrl)
+    return reportListening(got.port, runJson, appDir, daemonMcpUrl, reach)
   }
   const auto = await bind(0)
   return "inUse" in auto
     ? 1
-    : reportListening(auto.port, runJson, appDir, daemonMcpUrl)
+    : reportListening(auto.port, runJson, appDir, daemonMcpUrl, reach)
 }
 
 function reportListening(
@@ -1552,6 +1606,7 @@ function reportListening(
   runJson: boolean,
   appDir: string,
   daemonMcpUrl: string,
+  reach: Omit<E2bHintInput, "port">,
 ): number {
   const url = `http://127.0.0.1:${port}/`
   if (runJson) {
@@ -1563,5 +1618,6 @@ function reportListening(
         `  (Ctrl-C to stop)\n`,
     )
   }
+  reportE2b(port, reach)
   return 0
 }

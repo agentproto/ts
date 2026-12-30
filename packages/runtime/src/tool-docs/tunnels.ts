@@ -45,7 +45,7 @@ export const tunnelsToolDoc = defineToolFamilyDoc({
         {
           label: "Private preview link (default)",
           args: { targetPort: 5173, name: "vite-preview", ttl: "24h" },
-          outcome: "Returns the TunnelDescriptor once ready (typically under 10 s) with `publicUrl` and `url`; only `url` carries the signed token.",
+          outcome: "Returns the TunnelDescriptor with `publicUrl` and `url`; only `url` carries the signed token. A quick tunnel whose name is not published yet comes back `starting`: hand the link out once `tunnel_status` says `active`.",
         },
         {
           label: "Stable hostname through a managed Cloudflare tunnel",

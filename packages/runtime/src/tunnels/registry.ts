@@ -74,6 +74,7 @@ import {
   PUBLIC_ACCESS_WARNING,
   redactSecrets,
   rootRequestOf,
+  settleUnanswered,
   withHost,
 } from "./registry-support.js"
 
@@ -712,7 +713,8 @@ export class TunnelRegistry {
       desc.expiresAt = handle.expiresAt
     }
 
-    let result: { publicUrl: string; pid: number | null; tunnelId?: string; hostnames?: string[] }
+    let result: Awaited<ReturnType<RemoteProvider["start"]>>
+    let unanswered = false
     try {
       result = await provider.start({
         target,
@@ -725,6 +727,7 @@ export class TunnelRegistry {
           desc.health = health.reason
             ? { ...health, reason: redact(health.reason) }
             : health
+          if (unanswered && desc.status === "starting") settleUnanswered(entry)
           this.schedulePersist()
         },
       })
@@ -778,9 +781,10 @@ export class TunnelRegistry {
       desc.hostnames = [...result.hostnames]
       desc.hostname = result.hostnames[0]
     }
-    desc.status = "active"
     desc.url = guardToken ? appendToken(result.publicUrl, guardToken) : result.publicUrl
     delete desc.stoppedAt
+    desc.status = (unanswered = result.unanswered === true) ? "starting" : "active"
+    if (unanswered) settleUnanswered(entry)
     this.schedulePersist()
   }
 

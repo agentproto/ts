@@ -42,7 +42,7 @@ export const remoteToolDoc = defineToolFamilyDoc({
           outcome: "Returns `publicUrl` with `exposesGateway: false` and a `warning`: the daemon gates nothing on this URL.",
         },
       ],
-      returns: "`publicUrl`, `bearerToken` and `mcpConfigSnippet` (gateway mode only), `exposesGateway`, `warning` (passthrough only).",
+      returns: "`publicUrl`, `bearerToken` and `mcpConfigSnippet` (gateway mode only), `exposesGateway`, `warning` (passthrough, or a URL not answering yet: it can take a few minutes).",
       pitfalls: [
         "Calling it while a tunnel is up is an error: only the token hash is kept, so rotating means `remote_disable` first.",
         "With `targetPort` set to another service, bearer auth is OFF and anyone with the URL reaches that service. Run `remote_disable` when done.",
@@ -76,7 +76,7 @@ export const remoteToolDoc = defineToolFamilyDoc({
           outcome: "Returns `{ enabled, provider, publicUrl, pid, createdAt, target, exposesGateway, lastError }`, or `{ enabled: false, lastError }`.",
         },
       ],
-      returns: "`enabled`, `publicUrl`, `exposesGateway`, `lastError`. The token is never returned.",
+      returns: "`enabled`, `publicUrl`, `exposesGateway`, `lastError`, and `pending: true` while the URL has not answered yet (if it never does, `enabled` turns false with `lastError`). The token is never returned.",
     },
   },
 })
