@@ -19,14 +19,14 @@ open folders are not written either, nor the older place of the second:
 
 - `runs/<id>/journal.json`, which a retry replays. What holds one is not removed
   or moved.
-- `app-state/<app>/events.jsonl`, an app's ledger: only `app_state_append` and
+- `app-state/…/<app>/events.jsonl`, an app's ledger: only `app_state_append` and
   the runner append to it. The ledger can be removed or moved with its folder,
   not rewritten in place.
 
 An app without a state dir keeps its ledger at `<data dir>/state/events.jsonl`.
-That place is closed in the same way only at `app-data/<app>/state/events.jsonl`
-of a home, not for a data dir anywhere else. The event ledger is a history,
-never a proof of an approval.
+That place is closed in the same way only below `app-data/` of a home, at any
+depth, not for a data dir anywhere else. So an app cannot keep a file of its own
+at those names. The event ledger is a history, never a proof of an approval.
 
 An app's data dir is never in `runs/` or `app-state/`.
 

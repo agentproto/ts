@@ -393,6 +393,14 @@ describe("the ledger of an app inside an agentproto home", () => {
     expect((await readAppStateEvents(app)).events).toHaveLength(1)
   })
 
+  it("appends below a nested state root, and carries the ledger of a nested data root there", async () => {
+    const app = { ...appAt(join(dir, "home", "app-state", "nested", "a")), dataDir: join(dir, "home", "app-data", "nested", "a") }
+    await mkdir(join(app.dataDir, "state"), { recursive: true })
+    await writeFile(legacyAppStateEventsPath(app), "")
+    await appendAppStateEvent(app, stageStarted("s"))
+    expect((await readAppStateEvents(app)).events).toHaveLength(1)
+  })
+
   it("does not move a legacy ledger out of a folder that is only read", async () => {
     const app = { ...appAt(join(dir, "home", "app-state", "a")), dataDir: join(dir, "home", "installed-releases", "a") }
     await mkdir(join(app.dataDir, "state"), { recursive: true })

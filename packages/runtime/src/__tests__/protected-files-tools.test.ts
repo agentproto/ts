@@ -400,7 +400,7 @@ describe("each tool that opens a path refuses a secret", () => {
   it("session_artifact_add and skill_import, of the file or of a folder that holds it", async () => {
     setDefaultArtifactAllowedDirs([root])
     for (const sourcePath of [secret, agentprotoHome(), root]) {
-      expect(() => addSessionArtifact("sess_x", { sourcePath }, join(root, "artifacts"))).toThrow(NOT_READ)
+      expect(() => addSessionArtifact("sess_x", { sourcePath, createdBy: "agent" }, join(root, "artifacts"))).toThrow(NOT_READ)
     }
     writeFileSync(join(root, "SKILL.md"), "---\nname: x\ndescription: x\n---\n")
     const paths = { root: join(root, "skills"), registryPath: join(root, "skills.json") }

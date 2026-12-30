@@ -5,9 +5,9 @@
  *  - writing: only below `WRITABLE_FOLDERS`, and below the data folder of an app
  *    installed in `apps/` (`apps/<slug>/data`, its `data.migrated-*` and
  *    `data.rolled-back-*`); never a run's `journal.json` (nor removing or moving
- *    what holds one) or an app's ledger (`app-state/<app>/events.jsonl`, and
- *    its older place `app-data/<app>/state/events.jsonl`), which only the
- *    ledger's own functions append to;
+ *    what holds one) or an app's ledger (any `<app>/events.jsonl` below
+ *    `app-state/`, and `<app>/state/events.jsonl` below `app-data/`), which
+ *    only the ledger's own functions append to;
  *  - reading and copying: a file directly in a home only when `READABLE_FILES`
  *    names it; below a folder only when `READABLE_FOLDERS` names it.
  *
@@ -164,9 +164,10 @@ const READABLE_FOLDERS = new Set([
 function writable(rest: readonly string[], ownLedger: boolean): boolean {
   const [top, , third] = rest
   if (rest.length === 3 && top === "runs" && third === "journal.json") return false
-  if (rest.length === 3 && top === "app-state" && third === "events.jsonl") return ownLedger
-  // Where the ledger of an app without a state dir is, for a data dir at its usual place.
-  if (rest.length === 4 && top === "app-data" && third === "state" && rest[3] === "events.jsonl") return ownLedger
+  // Ledgers, at any depth as a state or data root may be nested; the second is where an app without a state dir keeps it.
+  const ledger = rest.at(-1) === "events.jsonl"
+  if (ledger && top === "app-state" && rest.length >= 3) return ownLedger
+  if (ledger && top === "app-data" && rest.length >= 4 && rest.at(-2) === "state") return ownLedger
   // An app installed before it had a data dir keeps its data in its own folder.
   return WRITABLE_FOLDERS.has(top!) || (top === "apps" && third !== undefined && APP_DATA_FOLDER.test(third))
 }

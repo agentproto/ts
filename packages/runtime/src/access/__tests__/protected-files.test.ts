@@ -464,6 +464,13 @@ describe("the older place of an app's ledger", () => {
   })
 })
 
+describe("a ledger below a nested root", () => {
+  it.each(["app-state/nested/a/events.jsonl", "app-data/nested/a/state/events.jsonl"])("%s is left to the ledger itself", path => {
+    expect(refused(join(home, path))).toBe(true)
+    expect(() => refuseProtectedPath(join(home, path), { ownLedger: true })).not.toThrow()
+  })
+})
+
 describe("single conditions", () => {
   it("does not take a folder for the file whose name it has", () => {
     mkdirSync(join(home, "apps.json"))
