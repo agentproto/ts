@@ -10,5 +10,5 @@ recorded, and any other new or changed command asks the owner once. An imported
 server that is the daemon itself answers the operator and paired devices only.
 
 A process the daemon starts no longer presents the operator proof: it carries
-`AGENTPROTO_DAEMON_PID`. This is not a barrier on its own, since a command can
-clear its environment.
+`AGENTPROTO_DAEMON_PID`. This protects confined sessions; a program of the same
+operating-system user that is not confined is outside its scope.

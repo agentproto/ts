@@ -20,10 +20,9 @@
  *     its own pid in {@link DAEMON_PID_ENV}, which every child inherits;
  *   - an unreadable file means the call goes out without it, as anonymous.
  *
- * Limit: a process running as the same operating-system user and not
- * confined can read the file, and a command can clear its environment, both
- * variables included. The protection holds for confined sessions (their
- * `$HOME` is closed to them).
+ * Limit: this protects confined sessions (their `$HOME` is closed to them). A
+ * program of the same operating-system user that is not confined is outside
+ * its scope.
  *
  * This module is a runtime package subpath (`@agentproto/runtime/operator-credential`)
  * so the CLI can use it without the rest of the daemon.

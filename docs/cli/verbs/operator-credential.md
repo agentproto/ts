@@ -48,9 +48,9 @@ refused.
 
 ## Limits
 
-A program running as the same operating-system user and not confined can read
-the file, and a command can clear its environment, the two variables above
-included. Only a confinement that closes the home directory holds against it.
+This protects confined sessions, whose home directory is closed to them. A
+program of the same operating-system user that is not confined is outside its
+scope.
 
 ## See also
 
