@@ -3981,6 +3981,7 @@ export function createSessionsRegistry(opts?: {
     const queue = rt.desc.promptQueue
     if (!queue?.length || rt.busy || rt.steerInFlight || holdsPrompts(rt)) return
     const grouped = queue.filter(p => rt.deliverBatch?.ids.includes(p.id))
+    if (rt.deliverBatch && !grouped.length) return // all asked items left: send nothing else
     const next = grouped[0] ?? (onlyId ? queue.find(p => p.id === onlyId) : queue[0])
     if (!next) return
     const batch = grouped.length ? grouped : planDrainBatch(queue, next, onlyId)
@@ -4019,8 +4020,7 @@ export function createSessionsRegistry(opts?: {
           return
         }
         const liveRt = validateAgentTurn(rt.desc.id, "queue-drain", { compaction: isCompactPrompt(next.message) })
-        started = true
-        forced?.settle(true)
+        started = true; forced?.settle(true)
         if (grouped.length > 1) {
           rt.dispatchingTicket = undefined
           await batches.runTurn(liveRt, batch)
@@ -6252,7 +6252,7 @@ export function createSessionsRegistry(opts?: {
     const generation = rt.contextDecisionGeneration = (rt.contextDecisionGeneration ?? 0) + 1
     rt.busy = true
     rt.desc.busy = true             // mirror onto the public descriptor for session_monitor
-    rt.emitter.emit("busy", true); sessionEvents?.emit({ type: "session:turn-start", sessionId: rt.desc.id, ts: new Date().toISOString(), ...(turnOpts?.promptSource ? { promptSource: turnOpts.promptSource } : !messageTurn && !reattachTurn ? { unattributed: true } : {}) })
+    rt.emitter.emit("busy", true); sessionEvents?.emit({ type: "session:turn-start", sessionId: rt.desc.id, ts: new Date().toISOString(), ...(turnOpts?.promptSource ? { promptSource: turnOpts.promptSource } : (turnOpts?.queueBatch?.human ?? (!messageTurn && !reattachTurn)) ? { unattributed: true } : {}) })
     const reservedTicket = firstTurnTickets.get(rt.desc.id)
     firstTurnTickets.delete(rt.desc.id)
     const turnTicket =
@@ -6281,7 +6281,7 @@ export function createSessionsRegistry(opts?: {
     rt.turnHadOutput = false
     rt.turnAssistantText = undefined
     rt.turnFinalText = undefined
-    noteTurnStart(rt.desc, messageTurn && !turnOpts?.queueBatch?.human, turnOpts?.promptSource)
+    noteTurnStart(rt.desc, turnOpts?.queueBatch ? !turnOpts.queueBatch.human : messageTurn, turnOpts?.promptSource)
     // Clear a stale parked-with-background-tasks flag from the prior turn —
     // the session was re-prompted, so it is by definition no longer parked:
     // this turn will see whatever its background tasks produced. Counter

@@ -117,7 +117,8 @@ export function createQueueBatchDelivery<R extends BatchRuntime>(deps: BatchDeps
     return {
       delivered,
       remaining: [...remaining, ...left.map(id => ({ id, reason: "not_dispatched" as const }))],
-      gone,
+      // Asked for, then left the queue without being sent: gone too.
+      gone: [...gone, ...forced.ids.filter(q => !delivered.includes(q) && !left.includes(q))],
       interrupted: wasBusy,
     }
   }

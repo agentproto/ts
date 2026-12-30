@@ -91,11 +91,14 @@ export interface QueueBatchTurn {
   envelopes: SessionMessage[]
   /** A string when every item is text, else content blocks in queue order. */
   content: string | unknown[]
-  /** At least one item is a plain prompt from no session. */
+  /** At least one item is a plain prompt from a person, not from a session or an automation. */
   human: boolean
   /** The provenance shared by every item, when there is one. */
   source: string | undefined
 }
+
+const isFromPerson = (p: QueuedPrompt): boolean =>
+  !p.envelope && (!p.source || p.source === "http:chat" || p.source === "telegram")
 
 export function buildQueueBatchTurn(
   items: readonly QueuedPrompt[],
@@ -111,7 +114,7 @@ export function buildQueueBatchTurn(
     ? parts.join("\n\n")
     : parts.flatMap(p => (typeof p === "string" ? [{ type: "text", text: p }] : (p as unknown[])))
   const source = items.every(p => p.source === items[0]?.source) ? items[0]?.source : undefined
-  return { items, envelopes, content, human: items.some(p => !p.envelope && !p.source), source }
+  return { items, envelopes, content, human: items.some(isFromPerson), source }
 }
 
 /** One record per item, in order: `session-message` for a typed message,

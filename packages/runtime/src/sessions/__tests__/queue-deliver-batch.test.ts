@@ -215,10 +215,56 @@ describe("deliverQueuedBatch", () => {
     const pending = reg.deliverQueuedBatch(id, ids.slice(1))
     await reg.cancelPromptTicket(id, ids[1]!)
 
-    expect(await pending).toMatchObject({ delivered: [] })
+    expect(await pending).toMatchObject({ delivered: [], gone: [ids[1]] })
     await settle()
     expect(reg.listQueuedPrompts(id)!.map(q => q.id)).toEqual(ids.slice(2))
     expect(fake.sends).toHaveLength(1)
+  })
+})
+
+describe("deliverQueuedBatch, edge cases", () => {
+  it("sends nothing else when every asked item leaves the queue during the interrupt", async () => {
+    const fake = fakeAgent()
+    const { reg, id } = spawn(fake)
+    void reg.sendPrompt(id, "long work")
+    await settle()
+    for (const text of ["a", "b", "not asked"]) await reg.enqueuePrompt(id, text, { queue: true })
+    const ids = reg.listQueuedPrompts(id)!.map(q => q.id)
+    const cancel = fake.agent.cancel.bind(fake.agent)
+    fake.agent.cancel = async () => {
+      reg.removeQueuedPrompt(id, ids[0]!)
+      reg.removeQueuedPrompt(id, ids[1]!)
+      await cancel()
+    }
+
+    const result = await reg.deliverQueuedBatch(id, ids.slice(0, 2))
+    await settle()
+
+    expect(result).toEqual({ delivered: [], remaining: [], gone: ids.slice(0, 2), interrupted: true })
+    expect(fake.sends).toHaveLength(1)
+    expect(reg.listQueuedPrompts(id)!.map(q => q.id)).toEqual([ids[2]])
+  })
+
+  it.each([
+    ["two sessions, nothing typed", ["agent:one", "cron"], false],
+    ["a person in chat beside a session", ["agent:one", "http:chat"], true],
+    ["a person on telegram beside a session", ["agent:one", "telegram"], true],
+  ])("counts %s as a person only when one wrote", async (_name, sources, human) => {
+    const events: Array<Record<string, unknown>> = []
+    const sessionEvents = { emit: (e: Record<string, unknown>) => void events.push(e) }
+    const reg = createSessionsRegistry({ persist: false, transcriptDir: dir, sessionEvents: sessionEvents as never })
+    const fake = fakeAgent()
+    const id = reg.spawnAgent({ workspaceSlug: "default", cwd: dir, agentSession: fake.agent, adapterSlug: "fake", label: "t" }).id
+    void reg.sendPrompt(id, "long work")
+    await settle()
+    for (const source of sources) await reg.enqueuePrompt(id, `from ${source}`, { queue: true, source })
+    reg.get(id)!.humanValidationUntil = Date.now() + 60_000
+
+    await reg.deliverQueuedBatch(id, reg.listQueuedPrompts(id)!.map(q => q.id))
+    const started = events.filter(e => e.type === "session:turn-start").at(-1)!
+
+    expect(started.unattributed ?? false).toBe(human)
+    expect(reg.get(id)!.humanValidationUntil === undefined).toBe(human)
   })
 })
 
