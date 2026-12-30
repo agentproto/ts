@@ -1,6 +1,7 @@
 import { z } from "zod"
+import { installedLaunchGuard } from "../mcp/client-pool.js"
 import { discoverMcps } from "../mcp/discovery.js"
-import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, removeImport, sessionsUsingMcpImport } from "../mcp/imports.js"
+import { loadImportedMcps, saveImportedMcps, withImportsLock, addImportWithSecrets, importPreview, removeImport, sessionsUsingMcpImport } from "../mcp/imports.js"
 import { loadImportedSkills, importSkill, removeImportedSkill, resyncImportedSkill, NAME_PATTERN, SKILL_FILE, type ImportedSkillEntry } from "../skill-imports.js"
 import { getMcpCredentialDeps } from "../mcp/credential-deps.js"
 import { bundleCapabilitiesSchema, createBundle, updateBundle, deleteBundle, readBundleRows, BundleValidationError, type Bundle } from "../bundles.js"
@@ -63,6 +64,8 @@ export function registerMcpSkillsTools(ctx: SessionToolsContext): void {
             isError: true,
           }
         }
+        // Before anything is saved, and outside the lock: the owner may take minutes.
+        await installedLaunchGuard()?.admitImport(importPreview(snapshot, input.alias))
         const added = await withImportsLock(async () => {
           const cfg = await loadImportedMcps()
           const out = await addImportWithSecrets(

@@ -36,13 +36,21 @@ with no daemon restart.
 - `agentproto mcp-bridge`, including `--surface approval-cards`.
 
 They do not present it from inside a session the daemon launched
-(`AGENTPROTO_SESSION_ID` is set), for a URL that names a caller session, or
+(`AGENTPROTO_SESSION_ID` is set), from any other process the daemon started
+(`AGENTPROTO_DAEMON_PID` names a process that is not this one), for a URL that
+names a caller session, or
 for a host that is not this machine. When the file cannot be read, the call
 goes out as an ordinary anonymous call, as before.
 
 In this version the daemon only observes: `GET /identity` reports, per
 reserved act, how many calls came with and without this proof. No call is
 refused.
+
+## Limits
+
+A program running as the same operating-system user and not confined can read
+the file, and a command can clear its environment, the two variables above
+included. Only a confinement that closes the home directory holds against it.
 
 ## See also
 

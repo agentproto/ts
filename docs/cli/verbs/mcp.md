@@ -61,6 +61,27 @@ The daemon starts the server with its own environment, so pass every variable th
 server needs with `--env`. `add` itself runs the server once, on this machine,
 with your shell's environment.
 
+## What the daemon starts
+
+A stdio server is a command the daemon runs on this machine. It starts one only
+when it has it on record, in `mcp-launch-approvals.json` in the agentproto home:
+
+- the first time, the stdio imports in place and the servers of your harness
+  configs under `$HOME` (workspace and project files excluded) are recorded
+  without asking, and their names are logged for you to review;
+- an import through the daemon (`mcp_import`, `POST /mcps/imports`) made with
+  your own tools or from a paired device is recorded;
+- anything else, including a server added with `agentproto mcp add` or one
+  whose command, args, cwd or env changed, asks the owner once, on an approval
+  card that shows the command, the args, the cwd and the env names.
+
+A yes given on a card is also bound to the content of the command file and of
+every file argument; a changed file asks again. It does not cover what those
+files load in turn, nor a native runtime found by name on the `PATH` (such as
+`node`), so that upgrading it asks nothing. If the record is deleted or cannot
+be read, every start asks again. A program of the same operating-system user
+that is not confined can write the record itself.
+
 ## `list` and `remove`
 
 `list` shows each import's command or URL and the names of its variables and

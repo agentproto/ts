@@ -1,0 +1,335 @@
+/**
+ * Which MCP servers the daemon starts on its own.
+ *
+ * A stdio server is a command the daemon runs on the host, so the daemon starts
+ * one only when it has it on record (`mcp-launch-approvals.json`). A record is
+ * written in three ways:
+ *
+ *   - once, the first time: the stdio imports in place and the servers of the
+ *     owner's harness configs under `$HOME` (never a workspace or project
+ *     file). Their names are logged;
+ *   - by an import made with the operator's proof or from a paired device;
+ *   - by the owner's yes, asked through the call gate. Only the owner answers.
+ *     That yes is also bound to the content of the command file and of every
+ *     file argument: a changed file is asked again.
+ *
+ * A record that is missing or unreadable admits nothing: the owner is asked.
+ *
+ * An imported http/sse server that points at this daemon is reached only for a
+ * call that carries the operator's proof or comes from a paired device: the
+ * daemon never gives a caller more than it has by calling itself.
+ *
+ * Limits: the content binding covers the files named on the command line, not
+ * what they load in turn, and not a runtime found by name on the `PATH` (a
+ * native executable such as `node`), so that upgrading it asks nothing. A
+ * program of the same operating-system user that is not confined can write the
+ * record itself.
+ */
+
+import { createHash, randomUUID } from "node:crypto"
+import { lookup } from "node:dns/promises"
+import { promises as fs } from "node:fs"
+import { hostname, networkInterfaces } from "node:os"
+import { delimiter, dirname, join, resolve } from "node:path"
+
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
+
+import { agentprotoHome } from "../agentproto-home.js"
+import type { CallGate } from "../approvals/call-gate/gate.js"
+import { defaultApprovalsHomeDir } from "../approvals/store.js"
+import type { GateCall } from "../approvals/call-gate/types.js"
+import { currentCallerProof } from "../operator-proof/context.js"
+import { nativeTarget } from "../permissions/target-id.js"
+import { expandEnvPlaceholders, mcpConfigKey, type LaunchGuard, type McpConnectionConfig } from "./client-pool.js"
+import { getMcpCredentialDeps } from "./credential-deps.js"
+import { discoverMcps } from "./discovery.js"
+import { resolveImportConnection } from "./import-resolve.js"
+import { loadImportedMcps, type ImportedMcpEntry } from "./imports.js"
+
+export const LAUNCH_APPROVALS_FILE = "mcp-launch-approvals.json"
+const TARGET = "mcp_server_start"
+
+interface LaunchFile {
+  path: string
+  sha256: string
+}
+
+interface Approval {
+  digest: string
+  label: string
+  at: string
+  /** Set by the owner's yes: what the files held then. Absent: the launch is bound as written only. */
+  files?: LaunchFile[]
+}
+
+export interface LaunchGuardOptions {
+  /** The call gate the owner is asked through. */
+  gate: CallGate
+  /** The daemon's own `/mcp` URL. */
+  daemonMcpUrl?: string
+  /** Set by a gateway that keeps nothing (its own temporary directory): the record lives there. Unset: the daemon's home. */
+  stateDir?: string
+  log?: (line: string) => void
+}
+
+/** Does the request being served come from the owner's own tools or a paired device? */
+export function callerIsOwnerSide(): boolean {
+  const kind = currentCallerProof()?.kind
+  return kind === "operator" || kind === "paired"
+}
+
+const digestOf = (c: McpConnectionConfig): string =>
+  mcpConfigKey({
+    type: "stdio",
+    command: c.command,
+    ...(c.args?.length ? { args: c.args } : {}),
+    ...(c.cwd !== undefined ? { cwd: c.cwd } : {}),
+    ...(c.env && Object.keys(c.env).length ? { env: c.env } : {}),
+  })
+
+async function fileHash(path: string): Promise<LaunchFile | undefined> {
+  try {
+    if (!(await fs.stat(path)).isFile()) return undefined
+    return { path, sha256: createHash("sha256").update(await fs.readFile(path)).digest("hex") }
+  } catch {
+    return undefined
+  }
+}
+
+/** ELF, Mach-O (both byte orders, universal) and PE. */
+const NATIVE_MAGIC = ["7f454c46", "feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe"]
+
+async function isNativeExecutable(path: string): Promise<boolean> {
+  const handle = await fs.open(path, "r")
+  try {
+    const head = Buffer.alloc(4)
+    await handle.read(head, 0, 4, 0)
+    return NATIVE_MAGIC.includes(head.toString("hex")) || head.toString("latin1", 0, 2) === "MZ"
+  } finally {
+    await handle.close()
+  }
+}
+
+/** The command file as the spawn would find it (unless it is a native runtime named without a path), then every argument that names a file. */
+async function launchFiles(c: McpConnectionConfig): Promise<LaunchFile[]> {
+  const command = c.command ?? ""
+  const cwd = c.cwd ?? process.cwd()
+  const path = expandEnvPlaceholders(c.env ?? {}).PATH ?? process.env.PATH ?? ""
+  const byName = !command.includes("/") && !command.includes("\\")
+  const candidates = byName ? path.split(delimiter).map(dir => resolve(cwd, dir, command)) : [resolve(cwd, command)]
+  let found: LaunchFile | undefined
+  for (const candidate of candidates) {
+    found = await fileHash(candidate)
+    if (found) break
+  }
+  if (!found) throw new Error(`command "${command}" was not found, so it cannot be approved`)
+  // A `PATH` set by the server itself picks the binary, so it is bound then.
+  const runtime = byName && c.env?.PATH === undefined && (await isNativeExecutable(found.path))
+  const files = runtime ? [] : [found]
+  for (const arg of c.args ?? []) {
+    const value = arg.startsWith("-") && arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : arg
+    const file = value ? await fileHash(resolve(cwd, value)) : undefined
+    if (file) files.push(file)
+  }
+  return files
+}
+
+const sameFiles = (a: readonly LaunchFile[], b: readonly LaunchFile[]): boolean =>
+  a.length === b.length && a.every((f, i) => f.path === b[i]?.path && f.sha256 === b[i]?.sha256)
+
+/** The connection a stored entry describes, secrets included, without re-reading its source. */
+async function storedConnection(entry: ImportedMcpEntry): Promise<McpConnectionConfig> {
+  return (await resolveImportConnection({ ...entry, resolve: "snapshot" }, getMcpCredentialDeps())).config
+}
+
+/** The stdio launches in place today: the imports, then the owner's own harness configs. */
+async function launchesInPlace(): Promise<Array<{ label: string; config: McpConnectionConfig }>> {
+  const imports = (await loadImportedMcps()).imports.filter(e => e.snapshot.type === "stdio")
+  // A workspace file is one a session can write: it is never taken as accepted.
+  const own = (await discoverMcps())
+    .filter(m => m.type === "stdio" && m.source !== "workspace")
+    .map(m => ({ id: m.id, alias: m.name, addedAt: "", snapshot: m }))
+  const out: Array<{ label: string; config: McpConnectionConfig }> = []
+  for (const [kind, entries] of [["import", imports], ["harness config", own]] as const) {
+    for (const entry of entries) {
+      try {
+        // The stored copy, and what a live entry reads today: both are in place.
+        out.push({ label: `${kind} "${entry.alias}"`, config: await storedConnection(entry) })
+        if (kind === "import") out.push({ label: `${kind} "${entry.alias}"`, config: (await resolveImportConnection(entry, getMcpCredentialDeps())).config })
+      } catch {
+        // An entry that cannot be read now is asked about when it starts.
+      }
+    }
+  }
+  return out
+}
+
+export function createLaunchGuard(opts: LaunchGuardOptions): LaunchGuard {
+  const ledgerPath = (): string => join(opts.stateDir ?? agentprotoHome(), LAUNCH_APPROVALS_FILE)
+  const asking = new Map<string, Promise<void>>()
+  let writing: Promise<unknown> = Promise.resolve()
+
+  const log = opts.log ?? ((line: string) => console.warn(line))
+  // Kept apart from the record, so that removing the record does not look like a first start.
+  const seededNote = (): string => join(opts.stateDir ?? defaultApprovalsHomeDir(), "mcp-launch-seeded")
+
+  async function load(): Promise<Approval[]> {
+    try {
+      const parsed = JSON.parse(await fs.readFile(ledgerPath(), "utf8")) as { approved?: Approval[] }
+      return Array.isArray(parsed.approved) ? parsed.approved : []
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") log(`[mcp-launch] ${LAUNCH_APPROVALS_FILE} could not be read: every server start is asked again`)
+      return []
+    }
+  }
+
+  function update(change: (all: Approval[]) => Approval[]): Promise<void> {
+    const next = writing.then(async () => {
+      const path = ledgerPath()
+      const approved = change(await load())
+      await fs.mkdir(dirname(path), { recursive: true })
+      const tmp = `${path}.tmp.${randomUUID()}`
+      await fs.writeFile(tmp, `${JSON.stringify({ version: 1, approved }, null, 2)}\n`, { mode: 0o600, flag: "wx" })
+      await fs.rename(tmp, path)
+    })
+    writing = next.catch(() => {})
+    return next
+  }
+
+  async function askOwner(config: McpConnectionConfig, label: string): Promise<void> {
+    const files = await launchFiles(config)
+    const shown = {
+      server: label,
+      command: config.command ?? "",
+      args: config.args ?? [],
+      ...(config.cwd !== undefined ? { cwd: config.cwd } : {}),
+      envNames: Object.keys(config.env ?? {}).sort(),
+    }
+    const digest = digestOf(config)
+    // The files are part of what is approved: a changed one is a new question.
+    const payload = { ...shown, launch: digest, files }
+    const proof = currentCallerProof()
+    const sessionId = proof?.kind === "session" ? proof.sessionId : undefined
+    const claimed = proof?.kind === "claim" ? proof.claimedSessionId : undefined
+    const call: GateCall = {
+      site: "daemon",
+      target: nativeTarget(TARGET),
+      payload,
+      declaredDefault: "auto",
+      alwaysAsk: true,
+      input: shown,
+      ...(sessionId !== undefined ? { sessionId } : { unidentified: claimed ?? "unproved-caller" }),
+    }
+    const g = await opts.gate.check(call)
+    if (g.kind === "refuse") throw new Error(g.refusal.message)
+    if (g.kind === "approved") opts.gate.consume(g.id, sessionId ?? call.unidentified, payload)
+    else if (g.kind === "ask") {
+      // Only the owner answers, whatever a written rule delegates elsewhere.
+      const held = await opts.gate.hold(call, { ...g, open: { ...g.open, facts: { ...g.open.facts, responders: [{ who: "owner" }] } } })
+      if (!held.allow) throw new Error(held.reason)
+    } else throw new Error(`${label}: starting it needs the owner's yes and none could be asked; nothing was run.`)
+    // What was accepted is what gets started: a file that moved while the card was open is a refusal.
+    if (!sameFiles(files, await launchFiles(config))) throw new Error(`${label}: a file of this command changed while it was being approved; nothing was run.`)
+    await update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString(), files }])
+  }
+
+  function ask(config: McpConnectionConfig, label: string): Promise<void> {
+    const digest = digestOf(config)
+    let pending = asking.get(digest)
+    if (!pending) {
+      pending = askOwner(config, label).finally(() => asking.delete(digest))
+      asking.set(digest, pending)
+    }
+    return pending
+  }
+
+  /** Is this launch on record, its bound files unchanged? */
+  async function onRecord(config: McpConnectionConfig): Promise<boolean> {
+    const record = (await load()).find(a => a.digest === digestOf(config))
+    if (!record) return false
+    return record.files === undefined || sameFiles(record.files, await launchFiles(config))
+  }
+
+  const recordAsWritten = (config: McpConnectionConfig, label: string): Promise<void> => {
+    const digest = digestOf(config)
+    return update(all => [...all.filter(a => a.digest !== digest), { digest, label, at: new Date().toISOString() }])
+  }
+
+  /** Once ever: what is in place becomes the first record. A record that goes missing later is not rebuilt. */
+  async function seed(): Promise<void> {
+    const exists = (path: string): Promise<boolean> => fs.access(path).then(() => true, () => false)
+    if ((await exists(seededNote())) || (await exists(ledgerPath()))) return
+    await fs.mkdir(dirname(seededNote()), { recursive: true })
+    await fs.writeFile(seededNote(), `${new Date().toISOString()}\n`, { mode: 0o600 })
+    const found = await launchesInPlace()
+    await update(() => [...new Map(found.map(f => [digestOf(f.config), { digest: digestOf(f.config), label: f.label, at: new Date().toISOString() }])).values()])
+    if (found.length > 0) log(`[mcp-launch] stdio servers already in place, accepted without asking; review them: ${[...new Set(found.map(f => f.label))].join(", ")}`)
+  }
+
+  const seeded = seed().catch(err => log(`[mcp-launch] the first record could not be written: ${err instanceof Error ? err.message : String(err)}`))
+
+  return {
+    async admitStart(config, label) {
+      await seeded
+      if (!(await onRecord(config))) await ask(config, label)
+    },
+
+    async admitImport(entry) {
+      if (entry.snapshot.type !== "stdio") return
+      await seeded
+      const config = await storedConnection(entry)
+      const label = `import "${entry.alias}"`
+      if (callerIsOwnerSide()) return recordAsWritten(config, label)
+      if (!(await onRecord(config))) await ask(config, label)
+    },
+
+    guardImportedFetch(base) {
+      const port = portOf(opts.daemonMcpUrl)
+      if (port === undefined) return base
+      const followed: FetchLike = async (url, init) => {
+        let target = new URL(url)
+        let request: RequestInit = { ...init, redirect: "manual" }
+        for (let hop = 0; hop < 5; hop++) {
+          if (!callerIsOwnerSide() && (await pointsHere(target, port))) {
+            throw new Error("this imported server is the daemon itself: only the owner's own tools or a paired device reach it through an import")
+          }
+          const response = await base(target, request)
+          const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
+          if (!location) return response
+          const next = new URL(location, target)
+          if (next.origin !== target.origin) {
+            const headers = new Headers(request.headers)
+            headers.delete("authorization")
+            headers.delete("cookie")
+            request = { ...request, headers }
+          }
+          if (response.status !== 307 && response.status !== 308) request = { ...request, method: "GET", body: undefined }
+          target = next
+        }
+        throw new Error("too many redirects from an imported server")
+      }
+      return followed
+    },
+  }
+}
+
+function portOf(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  const u = new URL(url)
+  return u.port || (u.protocol === "https:" ? "443" : "80")
+}
+
+/** Does this URL reach the daemon: its port, on any name or address of this machine? */
+async function pointsHere(url: URL, port: string): Promise<boolean> {
+  if ((url.port || (url.protocol === "https:" ? "443" : "80")) !== port) return false
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase()
+  const own = new Set<string>(["0.0.0.0", "::", "::1"])
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) own.add(i.address.toLowerCase())
+  const isOwn = (address: string): boolean => {
+    const a = address.toLowerCase().replace(/^::ffff:/, "")
+    return own.has(a) || a.startsWith("127.") || /^7f[0-9a-f]{2}:/.test(a)
+  }
+  if (host === "localhost" || host.endsWith(".localhost") || host === hostname().toLowerCase() || isOwn(host)) return true
+  const addresses = await lookup(host, { all: true }).catch(() => [])
+  return addresses.some(a => isOwn(a.address))
+}

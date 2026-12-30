@@ -54,7 +54,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js"
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/app-bridge"
-import { buildUiToolIndex } from "../mcp/client-pool.js"
+import { buildUiToolIndex, installedLaunchGuard } from "../mcp/client-pool.js"
 import { WebSocketServer } from "ws"
 import { ZodError } from "zod"
 
@@ -178,6 +178,7 @@ import {
   saveImportedMcps,
   withImportsLock,
   addImportWithSecrets,
+  importPreview,
   parseCallTimeoutInput,
   MIN_CALL_TIMEOUT_MS,
   MAX_CALL_TIMEOUT_MS,
@@ -4165,14 +4166,11 @@ export async function startHttpServer(
           const snapshot = discovered.find(d => d.id === body.sourceMcpId)
           if (!snapshot) {
             res.writeHead(404, { "content-type": "application/json" })
-            res.end(
-              JSON.stringify({
-                error: "discovered_mcp_not_found",
-                sourceMcpId: body.sourceMcpId,
-              })
-            )
+            res.end(JSON.stringify({ error: "discovered_mcp_not_found", sourceMcpId: body.sourceMcpId }))
             return
           }
+          const refused = await installedLaunchGuard()?.admitImport(importPreview(snapshot, body.alias)).then(() => undefined, (err: Error) => err.message)
+          if (refused !== undefined) return void res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "launch_not_approved", message: refused }))
           const added = await withImportsLock(async () => {
             const cfg = await loadImportedMcps()
             const out = await addImportWithSecrets(

@@ -20,6 +20,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
 import type { ClientCapabilities } from "@modelcontextprotocol/sdk/types.js"
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js"
 import type {
   CallToolResult,
   ReadResourceResult,
@@ -33,6 +34,7 @@ import {
 } from "@modelcontextprotocol/ext-apps/app-bridge"
 import { EXTENSION_ID } from "@modelcontextprotocol/ext-apps/server"
 import type { DiscoveredMcp } from "./discovery.js"
+import type { ImportedMcpEntry } from "./imports.js"
 import { createDaemonOAuthProvider, type McpOAuthConfig, type McpOAuthSecretIO } from "./oauth.js"
 import { registerChildPid, unregisterChildPid } from "@agentproto/harness"
 import { createContentKeyedSchemaValidator } from "./schema-validator-cache.js"
@@ -156,6 +158,32 @@ export async function safeClose(client: Client | null): Promise<void> {
   }
 }
 
+/** What the daemon checks before it starts or reaches a server (`launch-guard.ts`). A process without one (the CLI) checks nothing. */
+export interface LaunchGuard {
+  /** Before a stdio command is spawned: throws unless the daemon may start it. */
+  admitStart(config: McpConnectionConfig, label: string): Promise<void>
+  /** Before an import is written: throws unless the caller may set this command. */
+  admitImport(entry: ImportedMcpEntry): Promise<void>
+  /** The fetch of an imported http/sse server. */
+  guardImportedFetch(base: FetchLike): FetchLike
+}
+
+let launchGuard: LaunchGuard | undefined
+/** Configs that came from an import (`import-resolve.ts`). */
+const importedConfigs = new WeakSet<McpConnectionConfig>()
+
+export function installLaunchGuard(guard: LaunchGuard | undefined): void {
+  launchGuard = guard
+}
+
+export function installedLaunchGuard(): LaunchGuard | undefined {
+  return launchGuard
+}
+
+export function markImportedConfig(config: McpConnectionConfig): void {
+  importedConfigs.add(config)
+}
+
 /**
  * Open a transport for a server config. stdio spawns the command;
  * http/sse open over the network. Returns a connected `Client` on
@@ -185,6 +213,7 @@ export async function openMcpClient(
     // spawn time so live env changes work without a re-import, and
     // tokens like REPLICATE_API_TOKEN don't end up forwarded as the
     // literal string `${REPLICATE_API_TOKEN}`.
+    await launchGuard?.admitStart(config, opts.label)
     const expandedEnv = expandEnvPlaceholders(config.env ?? {})
     const transport = new StdioClientTransport({
       command: config.command,
@@ -222,11 +251,14 @@ export async function openMcpClient(
   const headers = opts.expandHeaders
     ? expandEnvPlaceholders(config.headers ?? {})
     : (config.headers ?? {})
+  const forward = opts.forwardCallHeaders ? callerForwardingFetch() : undefined
+  const guarded = importedConfigs.has(config) ? launchGuard?.guardImportedFetch(forward ?? fetch) : undefined
+  const ownFetch = guarded ?? forward
   if (config.type === "http") {
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new StreamableHTTPClientTransport(new URL(config.url), {
       requestInit: { headers },
-      ...(opts.forwardCallHeaders ? { fetch: callerForwardingFetch() } : {}),
+      ...(ownFetch ? { fetch: ownFetch } : {}),
       ...(config.oauth
         ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets) }
         : {}),
@@ -238,7 +270,7 @@ export async function openMcpClient(
     if (!config.url) throw new Error(`${opts.label} has no url`)
     const transport = new SSEClientTransport(new URL(config.url), {
       requestInit: { headers },
-      ...(opts.forwardCallHeaders ? { fetch: callerForwardingFetch() } : {}),
+      ...(ownFetch ? { fetch: ownFetch } : {}),
       ...(config.oauth
         ? { authProvider: createDaemonOAuthProvider(config.oauth, config.url, opts.oauthSecrets) }
         : {}),

@@ -14,6 +14,9 @@ import { createCallGate, type CallGate, type CallGateDeps, type LoadedRules } fr
 import type { SessionEventBus } from "../../sessions/event-bus.js"
 import { recoverRulesApply } from "../rules-change/apply.js"
 import { installCallGate } from "./installed.js"
+import { installLaunchGuard } from "../../mcp/client-pool.js"
+import { createLaunchGuard } from "../../mcp/launch-guard.js"
+import { DAEMON_PID_ENV } from "../../operator-proof/client.js"
 import { daemonMountNamesOf, installDaemonMounts, type MountEntry } from "./daemon-served.js"
 import { forgetRuledPermission } from "./ruled-permissions.js"
 import { createHarnessRequests, type HarnessRequestsEngine } from "../harness-requests/requests.js"
@@ -104,6 +107,9 @@ export function installDaemonCallGate(opts: DaemonCallGateOptions): CallGate {
   installNativeLines(daemonRulesReader(opts))
   // The server the daemon mounted for a session, read from the descriptor its launch, resume or restart wrote. Without the daemon's own URL nothing is recognised.
   const daemonMcpUrl = opts.daemonMcpUrl
+  // What the daemon starts on its own is asked through this gate, and what it starts is marked as not the operator's tool.
+  installLaunchGuard(createLaunchGuard({ gate, ...(opts.stateDir !== undefined ? { stateDir: opts.stateDir } : {}), ...(daemonMcpUrl !== undefined ? { daemonMcpUrl } : {}), ...(opts.log ? { log: opts.log } : {}) }))
+  process.env[DAEMON_PID_ENV] = String(process.pid)
   installDaemonMounts(daemonMcpUrl === undefined ? undefined : sessionId => daemonMountNamesOf(opts.registry.get(sessionId)?.mcpServers, daemonMcpUrl, sessionId))
   // A held `ask` opens its request when the engine can take it (a minimal engine, as in a test, keeps the wait it had).
   const requests = opts.engine !== undefined && isRequestsEngine(opts.engine) ? createHarnessRequests({ engine: opts.engine, log: opts.log ?? (line => console.warn(line)) }) : undefined

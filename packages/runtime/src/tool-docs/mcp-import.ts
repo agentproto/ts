@@ -52,7 +52,8 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
       ],
       returns: "The entry's `id` (for `mcp_imported_remove`) and `alias` (for `mcp_imported_tool_list` and `mcp_imported_call`).",
       pitfalls: [
-        "Ask the user first: importing lets the daemon run that server's command or reach its URL on your behalf. The tool itself does not ask.",
+        "Ask the user first: importing lets the daemon run that server's command or reach its URL on your behalf.",
+        "A stdio server the daemon has not accepted yet waits for the owner's yes (up to 10 minutes) before anything is saved; a session cannot answer it. The operator's own tools and paired devices are not asked.",
         "The id must come from a fresh `mcp_discovered_list`; an unknown id is refused.",
         "Re-importing without `allowTools` keeps the existing list; the pooled connection is dropped so the next read reconnects.",
         "`allowTools` accepts exact names or `*` patterns.",
@@ -81,6 +82,8 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
       ],
       returns: "`tools[].name`, to pass as `toolName`, and `inputSchema` with `full: true`.",
       pitfalls: [
+        "A stdio server whose command, args, cwd or env changed since it was accepted asks the owner again before it starts.",
+        "An imported server that is the daemon itself answers the operator and paired devices only.",
         "The first call connects to the server; a stdio server started by `npx` takes about 1 to 2 seconds, an http or sse one under 100 ms.",
         "Tools outside the import's `allowTools` are hidden.",
       ],

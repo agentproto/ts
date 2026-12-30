@@ -22,7 +22,7 @@
 import { SHARED_SLOT_NOTE_MARKER } from "@agentproto/auth"
 import { homedir } from "node:os"
 import { isAbsolute, resolve as resolvePath } from "node:path"
-import type { McpConnectionConfig } from "./client-pool.js"
+import { markImportedConfig, type McpConnectionConfig } from "./client-pool.js"
 import type { McpCredentialDeps } from "./credential-deps.js"
 import { discoverMcps, type DiscoveredMcp } from "./discovery.js"
 import {
@@ -209,6 +209,7 @@ export async function resolveImportConnection(
   }
 
   const config = connectionOf(base)
+  markImportedConfig(config)
   if (config.type === "stdio" && base.source === "workspace" && base.scope.startsWith("workspace:")
       && (config.cwd === undefined || !isAbsolute(config.cwd))) {
     const slug = base.scope.slice("workspace:".length)
