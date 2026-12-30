@@ -114,7 +114,7 @@ async function confirmHttp(gw: GatewayHandle, headers: Record<string, string>) {
 }
 
 describe("pairing confirmation", () => {
-  it.each([["host_exec_and_auth"]])("a list that refuses %s keeps both doors refused", async act => {
+  it.each([["host_exec_and_auth"], ["unclassified"]])("a list that refuses %s keeps both doors refused", async act => {
     const { gw, registry } = await start({ refuse: [act] })
     expect(JSON.parse(await (await confirmTool(gw, {})).text()).result).toMatchObject({ isError: true })
     expect((await confirmHttp(gw, { origin: gw.url })).status).toBe(403)

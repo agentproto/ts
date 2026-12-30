@@ -43,9 +43,9 @@ const READ_REUSE_MS = 1000
 const KNOWN: ReadonlySet<string> = new Set(REFUSABLE_ACT_IDS)
 const STATE_FILE = "anonymous-operator-state.json"
 
-/** Confirming a pairing used to belong to `host_exec_and_auth`: a list that names it keeps it refused. */
+/** Confirming a pairing used to belong to these acts: a list that names one of them keeps it refused. */
 function withPairing(refused: Set<ReservedAct>): Set<ReservedAct> {
-  if (refused.has("host_exec_and_auth")) refused.add("device_pairing")
+  if (refused.has("host_exec_and_auth") || refused.has("unclassified")) refused.add("device_pairing")
   return refused
 }
 
