@@ -368,6 +368,9 @@ query string, never inside the sealed hello — and it changes nothing about
 actual technical capability: a plain offer and a host-scoped offer are
 cryptographically identical in what they grant. Once paired, the accepting
 CLI can use `pair exec` to list or start sessions on the offering daemon.
+A host-scoped offer accepted with `devices add` serves both purposes: `pair exec`
+also resolves registered hosts, so no second offer is needed. `pair accept`
+remains for plain remote control.
 
 What `scope` actually gates is **registration**:
 [`agentproto devices add`](../verbs/devices.md#add) refuses to register a
@@ -382,8 +385,10 @@ granted (its `OfferEntry`, then the persisted `PairingRecord.scope`) is set
 from what *it* asked for when it minted the offer, never from anything a
 client's hello claims — the hello has no scope field at all.
 
-Revocation is unchanged: `pair revoke` / `devices revoke` on the offering
-daemon drops a pairing (host-scoped or not) exactly as it does today.
+Revocation is per side: `pair revoke` / `devices revoke` on the offering
+daemon drops a pairing (host-scoped or not) and cuts off access. `pair revoke`
+on the accepting machine only removes that machine's half (see
+[`pair revoke`](../verbs/pair.md#revoke--both-sides)).
 
 Setting up a host-scoped pairing (and sharing its local inference) from a
 locked-down machine with no admin rights and behind a corporate HTTPS proxy

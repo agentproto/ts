@@ -44,6 +44,8 @@ import {
   loadClientPairings,
   removeClientPairing,
   findClientPairing,
+  findHostPairing,
+  type ClientPairing,
 } from "../util/client-pairings.js"
 import { printQr } from "../util/qr.js"
 import { DEFAULT_PAIR_PAGE, encodeOfferWebUrl, resolvePairPageUrl } from "@agentproto/secrets/pairing"
@@ -86,12 +88,15 @@ Usage:
   decline Drop a pending pairing without saving it. Takes the short code or
           full fingerprint, never the client name.
   revoke  Daemon side: drop a pairing so the client can no longer reconnect.
+          On the accepting machine it removes only that machine's half and
+          prints what to run on the offering one.
           For about two weeks a tombstone still answers that client "revoked"
           (and keeps its rendezvous connections). --force keeps no tombstone,
           and deletes the tombstone of an already revoked pairing.
   purge   Daemon side, with --revoked: delete tombstones now, every one or the
           one named, closing their rendezvous connections.
-  exec    Client side: run sessions list or sessions start over the
+  exec    Client side: run sessions list or sessions start over a pairing from
+          \`pair accept\` or a host from \`devices add\`, on the
           E2E channel (e.g. \`agentproto pair exec my-laptop -- sessions list\`).
 `
 
@@ -565,6 +570,12 @@ async function runRevoke(args: readonly string[]): Promise<number> {
       `Removed client-side pairing ${removed.fingerprint} (${removed.name}).\n` +
         `Note: no daemon was reachable, so only THIS machine's record was dropped.\n`,
     )
+    if (await findHostPairing(removed.fingerprint)) {
+      process.stdout.write(
+        `This machine still has it as an added host. Start the daemon, then run ` +
+          `\`agentproto devices revoke ${removed.fingerprint}\`.\n`,
+      )
+    }
     return 0
   }
 
@@ -574,15 +585,56 @@ async function runRevoke(args: readonly string[]): Promise<number> {
       report.found.token,
     )
   } catch (err) {
-    process.stderr.write(
-      `agentproto pair revoke: ${err instanceof Error ? err.message : String(err)}\n`,
-    )
+    const message = err instanceof Error ? err.message : String(err)
+    // 404: the pairing isn't the local daemon's to revoke. This machine may
+    // still hold the client half of a pairing offered by another daemon.
+    if (message.startsWith("HTTP 404")) {
+      try {
+        const local = await removeLocalHalf(target, report.found)
+        if (local) {
+          process.stdout.write(otherSideNotice(local))
+          return 0
+        }
+      } catch (cleanupErr) {
+        process.stderr.write(
+          `agentproto pair revoke: ${cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr)}\n`,
+        )
+        return 1
+      }
+    }
+    process.stderr.write(`agentproto pair revoke: ${message}\n`)
     return 1
   }
   // Best-effort: also drop the client-side record if it lives here.
   await removeClientPairing(target).catch(() => {})
   process.stdout.write(`Revoked pairing "${target}"${force ? " (forced: no tombstone kept)" : ""}.\n`)
   return 0
+}
+
+/** Drop what this machine holds for a pairing another daemon offered: the
+ *  `pair accept` record and/or the `devices add` host entry. The host entry is
+ *  removed through the daemon, which owns `hosts.json`. */
+async function removeLocalHalf(
+  target: string,
+  daemon: { url: string; token?: string },
+): Promise<ClientPairing | undefined> {
+  const paired = await findClientPairing(target)
+  const host = await findHostPairing(paired?.fingerprint ?? target)
+  if (host) {
+    await httpDelete(`${daemon.url}/devices/${encodeURIComponent(host.fingerprint)}`, daemon.token)
+  }
+  if (paired) await removeClientPairing(paired.fingerprint)
+  return paired ?? host
+}
+
+function otherSideNotice(removed: ClientPairing): string {
+  const code = removed.code ? ` (confirmation code ${removed.code})` : ""
+  return (
+    `Removed this machine's pairing with ${removed.name} (daemon ${removed.fingerprint}).\n` +
+    `The other machine still lists this pairing. To revoke it on its side, run these there:\n` +
+    `  agentproto pair ls\n` +
+    `  agentproto pair revoke <name|fingerprint>   # the entry for this machine${code}\n`
+  )
 }
 
 // ── purge ────────────────────────────────────────────────────────
@@ -702,17 +754,19 @@ async function runExec(args: readonly string[]): Promise<number> {
     return 2
   }
 
-  const pairing = await findClientPairing(target)
+  const clientPairing = await findClientPairing(target)
+  const pairing = clientPairing ?? (await findHostPairing(target))
   if (!pairing) {
     process.stderr.write(
-      `agentproto pair exec: no client-side pairing "${target}". Run \`agentproto pair ls\`.\n`,
+      `agentproto pair exec: no client-side pairing or added host "${target}". ` +
+        `Run \`agentproto pair ls --client\` or \`agentproto devices list\`.\n`,
     )
     return 2
   }
 
   let channel: Awaited<ReturnType<typeof openPairChannel>>
   try {
-    channel = await openPairChannel(pairing)
+    channel = await openPairChannel(pairing, { persist: clientPairing !== undefined })
   } catch (err) {
     process.stderr.write(
       `agentproto pair exec: ${err instanceof Error ? err.message : String(err)}\n`,

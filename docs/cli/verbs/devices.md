@@ -83,7 +83,7 @@ routing. Matches by fingerprint or current name; exits 2 if nothing matches.
 agentproto devices revoke jeremy@laptop
 ```
 
-Same daemon-side effect as [`pair revoke`](./pair.md#revoke--daemon-side):
+Same daemon-side effect as [`pair revoke`](./pair.md#revoke--both-sides):
 drops the device's rendezvous connections so it can no longer reconnect. Use
 whichever verb reads more naturally — they call the same registry.
 
@@ -108,6 +108,10 @@ The **offering** daemon holds its half of that handshake **pending** until
 its operator runs [`pair confirm`](./pair.md#pending--confirm--decline--daemon-side)
 (`pair pending` lists the short code) — until then the registration drives
 nothing on that side.
+
+A `--host` offer accepted here serves both `devices` and
+[`pair exec`](./pair.md#exec--client-routing): no second offer or `pair accept`
+is needed. `pair accept` remains the way to set up plain remote control.
 
 The registered host then shows up in `devices list` with `role: host`,
 `kind: daemon`, `scope: host`.

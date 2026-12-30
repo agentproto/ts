@@ -107,7 +107,10 @@ short code, compare it with the code on the client's screen, then run
 - `--host` mints a **HOST-scoped** offer: the accepting side may register
   this daemon as a driveable device with
   [`agentproto devices add`](./devices.md#add). Either offer scope supports
-  remote session listing and startup with `pair accept` and `pair exec`. The underlying wire capability is
+  remote session listing and startup with `pair accept` and `pair exec`. A
+  `--host` offer accepted with `devices add` serves both `devices` and
+  `pair exec`, so one offer is enough; use `pair accept` for plain remote
+  control. The underlying wire capability is
   identical either way — `--host` is a consent/registration gate, not a new
   technical restriction. See
   [concepts/pairing.md](../concepts/pairing.md#offer-scope-reverse-pairing)
@@ -232,12 +235,29 @@ with `pair offer` / `pair accept`, then `pair revoke` the legacy entry (see
 Use `pair ls --client` on the accepting machine to show its client pairings
 and their confirmation codes, including when a local daemon is running.
 
-## `revoke` — daemon side
+## `revoke` — both sides
 
-Drop a pairing by fingerprint or name so its client can no longer reconnect.
-A live channel for it is closed. Also drops the local client-side record if it
-lives on this machine. With no daemon reachable, only the client-side record is
-removed (and a note says so).
+A pairing has two halves, one on each machine, and each is removed where it
+lives.
+
+**On the machine that offered** (the daemon side): drop a pairing by fingerprint
+or name so its client can no longer reconnect. A live channel for it is closed.
+This is the revoke that cuts off access.
+
+**On the machine that accepted** (the client side): `revoke` removes only that
+machine's half, the `pair accept` record and any `devices add` host entry, then
+exits `0` and says the other machine still lists the pairing. To finish, run on
+the machine that offered:
+
+```bash
+agentproto pair ls                          # find the entry for the accepting machine
+agentproto pair revoke <name|fingerprint>
+```
+
+The name there can differ from the name used on the accepting machine. With no
+daemon reachable, only the `pair accept` record is removed (and a note says so);
+a `devices add` host entry then needs `agentproto devices revoke` once the daemon
+is running.
 
 For 14 days after the revoke, the daemon keeps parking on the pairing's route
 tokens. A client that proves that day's **auth** token in its sealed hello
@@ -294,6 +314,11 @@ agentproto pair reconnect
 
 Run `sessions list` or `sessions start` against a paired daemon over the E2E
 channel. Other commands are rejected before connecting.
+
+The target is a pairing made with `pair accept`, or else a host registered with
+[`devices add`](./devices.md#add) (by fingerprint or name). Hosts are read from
+`hosts.json`; nothing is copied into `pair-credentials.json`, and `pair ls
+--client` doesn't list them (`devices list` does).
 
 ```bash
 agentproto pair exec my-laptop -- sessions list
