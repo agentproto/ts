@@ -6,7 +6,7 @@ import { OPENCODE_BUILTIN_VERSION, opencodeBuiltinAgents, readOpencodeConfigs, w
 
 type B = Record<string, unknown>
 const parse = (s: string | undefined) => JSON.parse(s ?? "{}")
-const PINNED = ["-y", "@opencode/cli@2.6.7", "--print-logs", "--log-level", "error", "acp"]
+const PINNED = ["-y", "@opencode/cli@2.7.0", "--print-logs", "--log-level", "error", "acp"]
 const known = (home = "/h"): OpencodeBuiltinAgents => opencodeBuiltinAgents(PINNED, { HOME: home })
 const agentsOf = (b: OpencodeBuiltinAgents) => ("agents" in b ? b.agents : {})
 const ask = (prior: string | undefined, keys: string[], files: Parameters<typeof withOpencodeAskLines>[2] = [], builtin = known()) => withOpencodeAskLines(prior, keys, files, builtin)
@@ -16,9 +16,9 @@ const f = (file: string, value: B, global?: true) => ({ file, value, ...(global 
 const MEASURED: Record<string, Array<[string, string, string]>> = {
   build: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["question", "*", "allow"]],
   compaction: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"]],
-  explore: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["*", "*", "deny"], ["shell", "*", "allow"], ["grep", "*", "allow"], ["glob", "*", "allow"], ["webfetch", "*", "allow"], ["websearch", "*", "allow"], ["read", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["subagent", "*", "deny"], ["external_directory", "*", "allow"]],
+  explore: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["*", "*", "deny"], ["shell", "*", "allow"], ["grep", "*", "allow"], ["glob", "*", "allow"], ["webfetch", "*", "allow"], ["websearch", "*", "allow"], ["read", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["execute", "*", "allow"], ["subagent", "*", "deny"], ["external_directory", "*", "allow"]],
   general: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["question", "*", "deny"]],
-  plan: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["question", "*", "allow"], ["edit", "*", "deny"], ["edit", "/h/.opencode/plan/*", "allow"]],
+  plan: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["question", "*", "allow"], ["edit", "*", "deny"], ["edit", "/h/.opencode/plan/*", "allow"], ["opencode_api", "*", "deny"]],
   summary: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["*", "*", "deny"]],
   title: [["*", "*", "allow"], ["read", "*.env", "ask"], ["read", "*.env.*", "ask"], ["read", "*.env.example", "allow"], ["*", "*", "deny"]],
 }
@@ -40,16 +40,16 @@ describe("the built-in agents of the pinned OpenCode, as measured", () => {
   })
 
   it("another version, no pinned version, or a HOME that is not an absolute path: the list is unknown", () => {
-    expect(opencodeBuiltinAgents(["-y", "@opencode/cli@2.7.0", "acp"], { HOME: "/h" })).toEqual({ unknown: "version", version: "2.7.0" })
+    expect(opencodeBuiltinAgents(["-y", "@opencode/cli@2.8.0", "acp"], { HOME: "/h" })).toEqual({ unknown: "version", version: "2.8.0" })
     expect(opencodeBuiltinAgents(["acp"], { HOME: "/h" })).toEqual({ unknown: "version" })
     expect(opencodeBuiltinAgents(PINNED, { HOME: "relative/home" })).toEqual({ unknown: "home" })
   })
 
   it("an unknown list: nothing is written, the value is returned byte for byte, and the limit says why", () => {
     const prior = '{"model":"x"}'
-    const { env, report } = ask(prior, ["edit"], [], { unknown: "version", version: "2.7.0" })
+    const { env, report } = ask(prior, ["edit"], [], { unknown: "version", version: "2.8.0" })
     expect(env).toBe(prior)
-    expect(report.limit).toEqual({ kind: "builtin-agents-unknown", reason: "version", version: "2.7.0" })
+    expect(report.limit).toEqual({ kind: "builtin-agents-unknown", reason: "version", version: "2.8.0" })
     expect(report.written).toEqual([])
   })
 })
@@ -86,7 +86,7 @@ describe("a built-in agent's refusal that held without our line holds with it", 
     expect(agent.explore!.permission).toMatchObject({ shell: "ask", webfetch: "ask", external_directory: "ask" })
     // `subagent` stays refused by the restored `*: deny`: no entry of its own
     expect(agent.explore!.permission.subagent).toBeUndefined()
-    expect(agent.plan!.permission).toEqual({ edit: { "*": "deny", "/h/.opencode/plan/*": "ask" } })
+    expect(agent.plan!.permission).toEqual({ edit: { "*": "deny", "/h/.opencode/plan/*": "ask" }, opencode_api: "deny" })
     expect(agent.build).toBeUndefined()
     expect(agent.compaction).toBeUndefined()
   })
