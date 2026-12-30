@@ -43,31 +43,30 @@ const AUTH_HEADER = /^\s*(authorization|x-api-key|cookie)\s*:\s*(?!.*\$\{)\S/i
 
 const isPlaceholder = (v: string): boolean => v.includes("${")
 
-/** Index of the first argument that holds a secret, or -1. */
-function secretArgIndex(args: readonly string[]): number {
+/** Indexes of the arguments that hold a secret. */
+function secretArgIndexes(args: readonly string[]): number[] {
+  const found = new Set<number>()
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
     const pair = /^-{0,2}([\w.-]+)=(.*)$/s.exec(a)
     const value = pair ? pair[2]! : a
-    if (SECRET_SHAPE.test(value) || URL_PASSWORD.test(a) || AUTH_HEADER.test(a)) return i
-    if (pair && SECRET_NAME.test(pair[1]!) && !NOT_THE_VALUE.test(pair[1]!) && value && !isPlaceholder(value)) return i
+    if (SECRET_SHAPE.test(value) || URL_PASSWORD.test(a) || AUTH_HEADER.test(a)) found.add(i)
+    else if (pair && SECRET_NAME.test(pair[1]!) && !NOT_THE_VALUE.test(pair[1]!) && value && !isPlaceholder(value)) found.add(i)
     if (!pair && a.startsWith("-") && SECRET_NAME.test(a) && !NOT_THE_VALUE.test(a)) {
       const next = args[i + 1]
-      if (next !== undefined && !next.startsWith("-") && !isPlaceholder(next)) return i + 1
+      if (next !== undefined && !next.startsWith("-") && !isPlaceholder(next)) found.add(i + 1)
     }
   }
-  return -1
+  return [...found]
 }
 
 function hideArgs(args: readonly string[]): string[] {
-  const out = [...args]
-  for (let i = secretArgIndex(out); i >= 0; i = secretArgIndex(out)) {
-    const eq = /^(-{0,2}[\w.-]+=)/.exec(out[i]!)
-    out[i] = eq ? `${eq[1]}${HIDDEN}` : HIDDEN
-    // `HIDDEN` itself must not be found again (e.g. after `--token`).
-    if (secretArgIndex(out) === i) return out.map((v, j) => (j >= i ? HIDDEN : v))
-  }
-  return out
+  const hidden = new Set(secretArgIndexes(args))
+  return args.map((a, i) => {
+    if (!hidden.has(i)) return a
+    const eq = /^(-{0,2}[\w.-]+=)/.exec(a)
+    return eq ? `${eq[1]}${HIDDEN}` : HIDDEN
+  })
 }
 
 const isSecretParam = (k: string): boolean => SECRET_NAME.test(k) || /^(key|sig|signature|auth)$/i.test(k)
@@ -207,6 +206,21 @@ export interface McpAddDeps {
   /** Path of the imports file, for messages. */
   file: string
   connect?: (entry: ImportedMcpEntry) => Promise<ServerProbe>
+  /** Overall bound on the start + tool listing. */
+  timeoutMs?: number
+}
+
+/** Above the MCP SDK's own 60 s per request: this one catches a transport that never opens (SSE). */
+const PROBE_TIMEOUT_MS = 150_000
+
+class ProbeTimeoutError extends Error {}
+
+function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ProbeTimeoutError(`no answer within ${Math.round(ms / 1000)} s`)), ms)
+  })
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
 }
 
 async function probeServer(entry: ImportedMcpEntry): Promise<ServerProbe> {
@@ -247,13 +261,22 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
   const taken = `'${name}' is already imported; run \`agentproto mcp remove ${name}\` first, or pick another name`
 
   if (command !== undefined) {
-    const i = secretArgIndex(args)
-    if (i >= 0 || URL_PASSWORD.test(command)) {
+    if (URL_PASSWORD.test(command) || SECRET_SHAPE.test(command)) {
+      throw new Error(
+        "the command itself holds a secret: it is stored in clear, so nothing was saved. Give the program to run after `--`.",
+      )
+    }
+    const i = secretArgIndexes(args)[0]
+    if (i !== undefined) {
       throw new Error(
         `server argument ${i + 1} looks like a secret: arguments are stored in clear, so nothing was saved. ` +
           "Pass it with --env KEY (the value is read from your environment and kept in the OS keychain), if the server reads it from a variable.",
       )
     }
+  } else if (input.url!.includes("${")) {
+    throw new Error(
+      "variables in a URL are not expanded, so nothing was saved. Give the full URL; send a secret with --header 'Name: value'.",
+    )
   } else if (urlHoldsSecret(new URL(input.url!))) {
     throw new Error(
       "the URL holds a secret: it is stored in clear, so nothing was saved. Send it with --header 'Name: value' (kept in the OS keychain).",
@@ -319,7 +342,7 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
 
   let probe: ServerProbe
   try {
-    probe = await (deps.connect ?? probeServer)(entry)
+    probe = await within(deps.timeoutMs ?? PROBE_TIMEOUT_MS, (deps.connect ?? probeServer)(entry))
   } catch (err) {
     const why = redact(err instanceof Error ? err.message : String(err), secrets)
     const oauth =
@@ -327,7 +350,8 @@ export async function mcpAdd(input: AddArgs, deps: McpAddDeps): Promise<McpAddRe
         ? `\nIf this server signs in with OAuth: agentproto mcp login ${name} --url ${input.url}`
         : ""
     // No `cause`: it would carry the unredacted text.
-    throw new Error(`'${name}' did not start, nothing was saved: ${why}${oauth}`)
+    const message = `'${name}' did not start, nothing was saved: ${why}${oauth}`
+    throw err instanceof ProbeTimeoutError ? new ProbeTimeoutError(message) : new Error(message)
   }
   const server = probe.server ? printable(redact(probe.server, secrets)) : "(no name)"
   deps.print(`Server answered: ${server}, ${probe.tools.length} tool(s)`)
@@ -386,18 +410,24 @@ export interface McpRemoveDeps extends Pick<McpAddDeps, "load" | "save" | "lock"
 }
 
 export async function mcpRemove(key: string, opts: { force: boolean }, deps: McpRemoveDeps): Promise<void> {
-  const removed = await deps.lock(async () => {
-    const config = await deps.load()
+  const find = (config: ImportedMcpsConfig): ImportedMcpEntry => {
     const byId = config.imports.filter(e => e.id === key)
     const found = byId.length ? byId : config.imports.filter(e => e.alias === key)
     if (found.length === 0) throw new Error(`no imported MCP named '${key}' (see \`agentproto mcp list\`)`)
     if (found.length > 1) throw new Error(`several imports are named '${key}', remove by id: ${found.map(e => e.id).join(", ")}`)
-    const entry = found[0]!
-    const sessions = opts.force ? [] : await deps.sessionsUsing(entry.id)
-    if (sessions.length) {
-      throw new Error(`'${key}' is mounted by running session(s) ${sessions.join(", ")}; pass --force to remove it anyway`)
-    }
-    await deps.save({ ...config, imports: config.imports.filter(e => e.id !== entry.id) })
+    return found[0]!
+  }
+  const { id } = find(await deps.load())
+  // Outside the lock: a slow daemon must not hold up the other writers.
+  const sessions = opts.force ? [] : await deps.sessionsUsing(id)
+  if (sessions.length) {
+    throw new Error(`'${key}' is mounted by running session(s) ${sessions.join(", ")}; pass --force to remove it anyway`)
+  }
+  const removed = await deps.lock(async () => {
+    const config = await deps.load()
+    const entry = find(config)
+    if (entry.id !== id) throw new Error(`'${key}' changed while it was being removed; run the command again`)
+    await deps.save({ ...config, imports: config.imports.filter(e => e.id !== id) })
     return entry
   })
   deps.print(`Removed '${removed.alias}' (${removed.id}).`)
@@ -480,6 +510,8 @@ export async function runMcpServers(verb: "add" | "list" | "remove", rest: reado
     }
     return 0
   } catch (err) {
+    // A transport still trying to open would keep the process alive.
+    if (err instanceof ProbeTimeoutError) setTimeout(() => process.exit(1), 500).unref()
     return fail(err instanceof Error ? err.message : String(err), 1)
   }
 }

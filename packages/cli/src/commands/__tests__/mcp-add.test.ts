@@ -192,6 +192,27 @@ describe("mcp add", () => {
     expect(await exists(file)).toBe(false)
   })
 
+  it("refuses a ${VAR} in a url: nothing would ever expand it", async () => {
+    await expect(add(["r", "--url", "https://example.com/mcp?token=${TOKEN}"])).rejects.toThrow(/not expanded.*--header/s)
+    expect(await exists(file)).toBe(false)
+  })
+
+  it("says the command itself holds a secret, without pointing at an argument", async () => {
+    const error = await add(["demo", "--", "postgres://bob:hunter22@db.local/x"]).then(() => "", (e: Error) => e.message)
+    expect(error).toMatch(/the command itself/)
+    expect(error).not.toContain("argument 0")
+    expect(error).not.toContain("hunter22")
+  })
+
+  it("gives up on a server that never answers, and saves nothing", async () => {
+    const args = parseAddArgs(["demo", "--", "srv"])
+    if ("error" in args) throw new Error(args.error)
+    await expect(mcpAdd(args, { ...deps(), connect: () => new Promise(() => {}), timeoutMs: 50 })).rejects.toThrow(
+      /did not start, nothing was saved: no answer within/,
+    )
+    expect(await exists(file)).toBe(false)
+  })
+
   it("warns about an npx package with no fixed version", async () => {
     const args = parseAddArgs(["demo", "--", "npx", "-y", "some-mcp-server"])
     if ("error" in args) throw new Error(args.error)
@@ -261,6 +282,31 @@ describe("mcp list / remove", () => {
     expect((await loadImportedMcps(file)).imports).toEqual([])
     expect(keychain.size).toBe(0)
   })
+
+  it("hides only the secret of a command imported another way", async () => {
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        imports: [{ id: "x", alias: "x", addedAt: "", snapshot: { id: "x", source: "workspace", scope: "manual", name: "x", type: "stdio", command: "srv", args: ["--token", SECRET, "--port", "3"] } }],
+      }),
+    )
+    await mcpList(deps())
+    expect(output.join("\n")).toContain("command: srv --token <hidden> --port 3")
+  })
+
+  it("does not hold the imports lock while it asks the daemon", async () => {
+    await add(["demo", "--", process.execPath, server])
+    await mcpRemove("demo", { force: false }, {
+      ...deps(),
+      // Would wait for the lock and fail if `remove` still held it.
+      sessionsUsing: async () => {
+        await withImportsLock(async () => {}, file)
+        return []
+      },
+    })
+    expect((await loadImportedMcps(file)).imports).toEqual([])
+  }, 15_000)
 
   it("refuses to remove an import a running session mounts, unless forced", async () => {
     await add(["demo", "--", process.execPath, server])
