@@ -118,6 +118,10 @@ describe("worktree_gc dry run → maintain report", () => {
       includeDetached: false,
       protectedPaths: [],
     })
+    // Every kept worktree reaches the client with its reason.
+    if (result.mode !== "plan") throw new Error("expected a plan")
+    expect(result.plan.filter(e => e.class === "hold" && !e.heldBecause)).toEqual([])
+    expect(result.plan.find(e => e.path === worktrees[2])?.heldBecause).toBe("recent-activity")
 
     // The real shape: `plan` IS the entry array.
     expect(result.mode).toBe("plan")

@@ -119,7 +119,7 @@ export function createPrEndGc(deps: PrEndGcDeps): PrEndGc {
           refuseRemoval,
         })
         for (const o of result.mode === "apply" ? result.outcomes : []) {
-          const why = "reason" in o ? o.reason : "holdReason" in o ? o.holdReason : "message" in o ? o.message : undefined
+          const why = "reason" in o ? o.reason : "heldBecause" in o ? o.heldBecause : "message" in o ? o.message : undefined
           log(`[pr-end-gc] ${repo}#${number}: ${o.result} ${o.path}${why ? ` (${why})` : ""}`)
         }
       } catch (err) {

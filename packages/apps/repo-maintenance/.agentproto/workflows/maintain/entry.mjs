@@ -544,7 +544,7 @@ function reviewedRemovalAction(outcome) {
     case "skipped-stale":
       return `not removed (skipped-stale): ${outcome.reason ?? "changed since the plan"}`
     case "held":
-      return `not removed: held${outcome.holdReason ? ` (${outcome.holdReason})` : ""}`
+      return `not removed: held${outcome.heldBecause ?? outcome.holdReason ? ` (${outcome.heldBecause ?? outcome.holdReason})` : ""}`
     case "aborted-vanished":
       return "not removed: the worktree was already gone"
     case "failed":
@@ -1587,7 +1587,7 @@ export function summarizeWorktreePlan(worktreeGcPlanResult) {
   for (const e of entries) {
     byClass[e.class] = (byClass[e.class] ?? 0) + 1
     if (e.class !== "hold") continue
-    const reason = e.holdReason ?? "not-merged-or-dirty"
+    const reason = e.holdReason ?? e.heldBecause ?? "not-merged-or-dirty"
     holdReasons[reason] = (holdReasons[reason] ?? 0) + 1
   }
   return { total: entries.length, byClass, holdReasons }

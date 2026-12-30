@@ -93,6 +93,8 @@ import {
   type WorktreeStatusEntry,
   type GcPlanEntry,
   type GcApplyOutcome,
+  type GcHeldBecause,
+  heldBecause,
   resolveRepoGcRules,
 } from "@agentproto/worktree"
 import {
@@ -726,18 +728,22 @@ function toGcPlanEntryView(entry: GcPlanEntry): WorktreeGcPlanEntryView {
       prunable: true,
       ...(entry.reclaimReason ? { reclaimReason: entry.reclaimReason } : {}),
       ...(entry.holdReason ? { holdReason: entry.holdReason } : {}),
+      ...(entry.heldBecause ? { heldBecause: entry.heldBecause } : {}),
       tree: "prunable",
       integration: { state: "prunable" },
       liveness: { state: "prunable", sessionCount: 0 },
     }
   }
-  if (entry.holdReason === "classify-failed") {
+  // Held by a guard before any axis was read (classify-failed, or a protected
+  // orphan or prunable directory).
+  if (entry.holdReason && !entry.tree) {
     return {
       path: entry.path,
       branch: entry.branch,
       head: entry.head,
       class: entry.class,
       holdReason: entry.holdReason,
+      ...(entry.heldBecause ? { heldBecause: entry.heldBecause } : {}),
       ...(entry.holdDetail ? { holdDetail: entry.holdDetail } : {}),
       tree: "unknown",
       integration: { state: "unknown" },
@@ -759,6 +765,8 @@ function toGcPlanEntryView(entry: GcPlanEntry): WorktreeGcPlanEntryView {
     class: entry.class,
     ...(entry.reclaimReason ? { reclaimReason: entry.reclaimReason } : {}),
     ...(entry.holdReason ? { holdReason: entry.holdReason } : {}),
+    ...(entry.holdDetail ? { holdDetail: entry.holdDetail } : {}),
+    ...(entry.heldBecause ? { heldBecause: entry.heldBecause } : {}),
     ...(entry.dirtyNoWork ? { dirtyNoWork: entry.dirtyNoWork } : {}),
     ...(entry.indexMtimeMs !== undefined ? { indexMtimeMs: entry.indexMtimeMs } : {}),
     tree: tree.state,
@@ -784,7 +792,13 @@ function toGcOutcomeView(outcome: GcApplyOutcome): WorktreeGcOutcomeView {
     case "salvaged":
       return { ...base, result: outcome.result, salvageDir: outcome.salvageDir }
     case "held":
-      return { ...base, result: outcome.result, ...(outcome.holdReason ? { holdReason: outcome.holdReason } : {}) }
+      return {
+        ...base,
+        result: outcome.result,
+        ...(outcome.holdReason ? { holdReason: outcome.holdReason } : {}),
+        ...(outcome.holdDetail ? { holdDetail: outcome.holdDetail } : {}),
+        heldBecause: outcome.heldBecause,
+      }
     case "aborted-reclassified":
       return {
         ...base,
@@ -792,6 +806,8 @@ function toGcOutcomeView(outcome: GcApplyOutcome): WorktreeGcOutcomeView {
         from: outcome.from,
         to: outcome.to,
         ...(outcome.holdReason ? { holdReason: outcome.holdReason } : {}),
+        ...(outcome.holdDetail ? { holdDetail: outcome.holdDetail } : {}),
+        ...(outcome.heldBecause ? { heldBecause: outcome.heldBecause } : {}),
       }
     case "failed":
       return { ...base, result: outcome.result, message: outcome.message }
@@ -812,6 +828,7 @@ function fromGcPlanEntryView(view: WorktreeGcPlanEntryView): GcPlanEntry {
     ...(view.reclaimReason ? { reclaimReason: view.reclaimReason } : {}),
     ...(view.holdReason ? { holdReason: view.holdReason as NonNullable<GcPlanEntry["holdReason"]> } : {}),
     ...(view.holdDetail ? { holdDetail: view.holdDetail } : {}),
+    ...(view.heldBecause ? { heldBecause: view.heldBecause as NonNullable<GcPlanEntry["heldBecause"]> } : {}),
     ...(view.indexMtimeMs !== undefined ? { indexMtimeMs: view.indexMtimeMs } : {}),
     ...(view.orphan ? { orphan: true } : {}),
     ...(view.prunable ? { prunable: true } : {}),
@@ -1779,9 +1796,28 @@ function gcPlanAction(entry: GcPlanEntry, salvageDirty: boolean): string {
     return "reclaim (rm, delete branch)"
   }
   if (entry.class === "salvage") return salvageDirty ? "salvage (archive)" : "salvage (skip: needs --salvage-dirty)"
-  if (entry.holdReason === "classify-failed") return `hold (classify failed: ${entry.holdDetail ?? "unknown error"})`
-  if (entry.holdReason === "canary-branch") return "hold (canary branch)"
-  return entry.holdReason === "recent-activity" ? "hold (recent activity)" : "hold (never touched)"
+  return `hold (${heldLabel(entry.heldBecause ?? heldBecause(entry), entry.holdDetail)})`
+}
+
+const HELD_LABELS: Record<GcHeldBecause, string> = {
+  "live-session-cwd": "live session",
+  "live-session": "live session",
+  "canary-branch": "canary branch",
+  locked: "locked on purpose",
+  "recent-activity": "recent activity",
+  "classify-failed": "classify failed",
+  "uncommitted-changes": "uncommitted changes",
+  "ignored-files": "ignored files that are not build output",
+  "open-pr": "open PR",
+  "commits-beyond-merged-pr": "commits beyond its merged PR",
+  "pr-closed-unmerged": "PR closed without merging",
+  "unmerged-commits": "unmerged commits",
+  "detached-head": "detached HEAD",
+  unknown: "merge state unknown",
+}
+
+function heldLabel(because: GcHeldBecause, detail?: string): string {
+  return HELD_LABELS[because] + (detail ? `: ${detail}` : "")
 }
 
 function formatGcPlanRow(entry: GcPlanEntry, salvageDirty: boolean): string {
@@ -1814,19 +1850,15 @@ function formatGcOutcomeRow(outcome: GcApplyOutcome): string {
       detail = `salvaged (${outcome.salvageDir})`
       break
     case "held":
-      detail =
-        outcome.holdReason === "canary-branch" ? "held (canary branch)" : outcome.holdReason === "recent-activity" ? "held (recent activity)" : "held"
+      detail = `held (${heldLabel(outcome.heldBecause, outcome.holdDetail)})`
       break
     case "skipped-dirty":
       detail = "skipped (needs --salvage-dirty)"
       break
     case "aborted-reclassified":
       detail =
-        outcome.holdReason === "canary-branch"
-          ? `aborted: reclassified ${outcome.from} → ${outcome.to} (canary branch) since the plan was made`
-          : outcome.holdReason === "recent-activity"
-            ? `aborted: reclassified ${outcome.from} → ${outcome.to} (recent activity) since the plan was made`
-            : `aborted: reclassified ${outcome.from} → ${outcome.to} since the plan was made`
+        `aborted: reclassified ${outcome.from} → ${outcome.to}` +
+        `${outcome.heldBecause ? ` (${heldLabel(outcome.heldBecause, outcome.holdDetail)})` : ""} since the plan was made`
       break
     case "aborted-vanished":
       detail = "aborted: worktree no longer exists"

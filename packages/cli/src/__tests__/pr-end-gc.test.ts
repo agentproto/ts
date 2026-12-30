@@ -168,7 +168,7 @@ describe("worktree removal when a PR ends", () => {
     await put(wt, "later.txt", "after the merge\n")
     git(wt, "add", ".")
     git(wt, "commit", "-q", "-m", "follow-up")
-    expect(await closePr(repo)).toEqual([`[pr-end-gc] acme/widgets#7: held ${wt}`])
+    expect(await closePr(repo)).toEqual([`[pr-end-gc] acme/widgets#7: held ${wt} (commits-beyond-merged-pr)`])
     expect(existsSync(join(wt, "later.txt"))).toBe(true)
   })
 
@@ -180,7 +180,7 @@ describe("worktree removal when a PR ends", () => {
     forgePrs.current = [
       { number: 7, state: "closed", merged: false, mergedAt: null, headRefName: "feat", headRefOid: git(wt, "rev-parse", "HEAD") },
     ]
-    expect(await closePr(repo, [], "CLOSED")).toEqual([`[pr-end-gc] acme/widgets#7: held ${wt}`])
+    expect(await closePr(repo, [], "CLOSED")).toEqual([`[pr-end-gc] acme/widgets#7: held ${wt} (pr-closed-unmerged)`])
     expect(existsSync(wt)).toBe(true)
   })
 
