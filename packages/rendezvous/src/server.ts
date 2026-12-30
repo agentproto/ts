@@ -92,7 +92,7 @@ export interface RendezvousStats {
   readonly active: number
   /** Total successful splices over the server's lifetime. */
   readonly totalSplices: number
-  /** Total connections refused (bad request, rate limit, token-in-use, park/idle timeout). */
+  /** Total connections refused (bad request, rate limit, token-in-use, park/idle timeout, parked-buffer overflow). */
   readonly refused: number
 }
 
@@ -407,8 +407,11 @@ export function createRendezvousServer(
   }
 
   async function close(): Promise<void> {
-    for (const parked of waiting.values()) {
+    for (const [token, parked] of [...waiting.entries()]) {
+      waiting.delete(token)
       clearTimeout(parked.parkTimer)
+      parked.stopBuffering()
+      dropParkedBuffer(parked)
       closeWs(parked.ws, 1001, "server_shutdown")
     }
     waiting.clear()

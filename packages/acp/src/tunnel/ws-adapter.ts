@@ -40,12 +40,16 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
   const frameHandlers = new Set<(frame: TunnelFrame) => void>()
   const closeHandlers = new Set<(reason?: string) => void>()
   /** Frames that arrived before anyone subscribed (a peer can talk the
-   *  instant the socket opens, before the caller finishes its setup). Replayed,
-   *  in order, to the first `onFrame` subscriber only. */
+   *  instant the socket opens, before the caller finishes its setup). Replayed
+   *  in a microtask, in order, to the first `onFrame` subscriber only. */
   const early: TunnelFrame[] = []
   let earlyBytes = 0
   let earlyOverflowed = false
   let everSubscribed = false
+  /** A replay microtask is pending: live frames wait behind the held ones. */
+  let replaying = false
+  const deferredLive: TunnelFrame[] = []
+  let closePending = false
   let isOpen = ws.readyState === READY_OPEN
   /** Why WE closed the socket, when we did: the close event itself only
    *  carries the code/reason the peer echoed back. */
@@ -54,14 +58,23 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
    *  first one still sees it. */
   let finalCloseReason: string | undefined
 
-  const markClosed = (reason: string): void => {
-    if (!isOpen) return
-    isOpen = false
-    finalCloseReason = reason
+  const notifyCloseNow = (reason: string): void => {
     const handlers = [...closeHandlers]
     frameHandlers.clear()
     closeHandlers.clear()
     for (const h of handlers) h(reason)
+  }
+
+  const markClosed = (reason: string): void => {
+    if (!isOpen) return
+    isOpen = false
+    finalCloseReason = reason
+    if (replaying) {
+      // Held frames, then live ones, then the close.
+      closePending = true
+      return
+    }
+    notifyCloseNow(reason)
   }
 
   // The `ws` library delivers Buffer (a Uint8Array); the browser delivers
@@ -88,8 +101,12 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
       earlyBytes = nextBytes
       return
     }
+    if (replaying) {
+      deferredLive.push(frame)
+      return
+    }
     if (frameHandlers.size === 0) return
-    for (const h of frameHandlers) h(frame)
+    for (const h of [...frameHandlers]) if (frameHandlers.has(h)) h(frame)
   }
 
   const onClose = (ev?: { code?: number; reason?: string }): void => {
@@ -142,19 +159,65 @@ export function wrapWebSocket(ws: WebSocketLike): FrameSink {
       frameHandlers.add(handler)
       if (!everSubscribed) {
         everSubscribed = true
-        const queued = early.splice(0)
-        earlyBytes = 0
-        for (const frame of queued) handler(frame)
+        if (early.length > 0) {
+          const queued = early.splice(0)
+          earlyBytes = 0
+          replaying = true
+          queueMicrotask(() => {
+            // Held frames go to the first subscriber only, and it gets
+            // nothing more once it unsubscribes.
+            while (queued.length > 0 && frameHandlers.has(handler)) {
+              handler(queued.shift()!)
+            }
+            queued.length = 0
+            // Live frames that arrived during the replay follow in order;
+            // a re-entrant send lands at the tail and cannot overtake.
+            while (deferredLive.length > 0) {
+              const frame = deferredLive.shift()!
+              for (const h of [...frameHandlers]) if (frameHandlers.has(h)) h(frame)
+            }
+            replaying = false
+            if (closePending) {
+              closePending = false
+              if (finalCloseReason !== undefined) notifyCloseNow(finalCloseReason)
+            }
+          })
+        }
       }
       return () => frameHandlers.delete(handler)
     },
     onClose(handler) {
-      if (finalCloseReason !== undefined) {
-        handler(finalCloseReason)
-        return () => {}
+      if (finalCloseReason === undefined) {
+        closeHandlers.add(handler)
+        return () => closeHandlers.delete(handler)
       }
-      closeHandlers.add(handler)
-      return () => closeHandlers.delete(handler)
+      if (replaying) {
+        closeHandlers.add(handler)
+        closePending = true
+        return () => closeHandlers.delete(handler)
+      }
+      // Registration never calls the handler synchronously: the close is
+      // delivered in a microtask, and cancels if unsubscribed before it runs.
+      let active = true
+      let wrapped: ((reason?: string) => void) | null = null
+      queueMicrotask(() => {
+        if (!active) return
+        const reason = finalCloseReason
+        if (reason === undefined) return
+        if (replaying) {
+          wrapped = (r?: string) => {
+            if (active) handler(r)
+          }
+          closeHandlers.add(wrapped)
+          closePending = true
+          return
+        }
+        handler(reason)
+      })
+      return () => {
+        active = false
+        if (wrapped) closeHandlers.delete(wrapped)
+      }
     },
   }
 }
