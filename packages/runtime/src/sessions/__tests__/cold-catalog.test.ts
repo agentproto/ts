@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  backfillSessionIndexesAndCatalog,
   CATALOG_ACTIVITY_REFRESH_MS,
   coldCatalogPath,
   noteSessionGone,
@@ -87,6 +88,31 @@ describe("readColdCatalog", () => {
     // What the listing learned is in the file: the next read needs no listing to agree.
     expect(lines().some(l => l.includes("sess_c"))).toBe(true)
     expect(lines().some(l => l.includes('"sess_b","gone":true'))).toBe(true)
+  })
+
+  it("takes the full entry the boot backfill writes for a session catalogued from its transcript", async () => {
+    mkdirSync(join(store, "sess_bare"), { recursive: true })
+    writeFileSync(join(store, "sess_bare", "events.jsonl"), JSON.stringify({ seq: 1, ts: "2026-05-01T10:00:00.000Z", kind: "user-prompt", text: "x" }) + "\n")
+    expect((await read()).map(e => [e.id, e.label])).toEqual([["sess_bare", undefined]])
+
+    const descriptor = { id: "sess_bare", kind: "agent-cli", status: "exited", workspaceSlug: "default", command: "", pid: null, startedAt: "2026-05-01T10:00:00.000Z", label: "from-backfill" }
+    expect((await backfillSessionIndexesAndCatalog(store, { descriptors: [descriptor as never] })).created).toBe(1)
+    expect((await read()).map(e => [e.id, e.label])).toEqual([["sess_bare", "from-backfill"]])
+  })
+
+  it("does not hide for good a directory that was empty when listed", async () => {
+    writeSidecar(entry("sess_a"))
+    await read()
+    mkdirSync(join(store, "sess_later"))
+    resetColdCatalogListing()
+    expect((await read()).map(e => e.id)).toEqual(["sess_a"])
+    expect(lines().some(l => l.includes("sess_later"))).toBe(false)
+
+    // Its sidecar arrives without going through this process (another tool, a
+    // restart in between): the next listing reads it.
+    writeSidecar(entry("sess_later", { label: "late" }))
+    resetColdCatalogListing()
+    expect((await read()).map(e => [e.id, e.label]).sort()).toEqual([["sess_a", undefined], ["sess_later", "late"]])
   })
 
   it("never loses a line to a torn one before it", async () => {

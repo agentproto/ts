@@ -233,7 +233,7 @@ import { setDefaultArtifactAllowedDirs } from "./sessions/artifacts.js"
 import { setUsageJournalFsync } from "./accounts/usage-journal.js"
 import { startUsageJournalBackfillInBackground } from "./accounts/usage-backfill.js"
 import { readLastAssistantTextSync } from "./lifecycle/outcome.js"
-import { backfillSessionIndexesAsync } from "./sessions/index-store.js"
+import { backfillSessionIndexesAndCatalog } from "./sessions/cold-catalog.js"
 import {
   DEFAULT_SESSION_RETENTION_BOOT_DELAY_MS,
   DEFAULT_SESSION_RETENTION_INTERVAL_MS,
@@ -6786,7 +6786,7 @@ export async function createGateway(
       // up. The live registry's descriptors enrich each recovered entry.
       // Async + batched so a large store never blocks the event loop.
       try {
-        return await backfillSessionIndexesAsync(sessions.transcriptBaseDir, {
+        return await backfillSessionIndexesAndCatalog(sessions.transcriptBaseDir, {
           descriptors: sessions.list({ includeArchived: true }),
         })
       } catch {

@@ -10,13 +10,14 @@
  *
  * Kept up to date by:
  *  - the registry's sidecar writes ({@link writeSessionIndexAndCatalog}), with
- *    a per-session throttle on the fields that change during a turn;
+ *    a per-session throttle on the fields that change during a turn, and the
+ *    boot backfill's ({@link backfillSessionIndexesAndCatalog});
  *  - {@link noteSessionGone} when a session is forgotten;
  *  - a reconcile against the directory listing, paid only when the store's
  *    directory itself changed (a session created or deleted by any process),
- *    which also catches a session that never got a sidecar. A directory that
- *    holds no session (forgotten, or empty) is recorded as dropped, so it is
- *    not read again.
+ *    which also catches a session that never got a sidecar. A forgotten
+ *    directory is recorded as dropped; an empty one is only remembered by
+ *    this process, so it is read again after a restart.
  *
  * Built once, from the full scan, when the file is missing. Rewritten without
  * its superseded lines once they outnumber the live ones.
@@ -31,11 +32,13 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 
 import {
+  backfillSessionIndexesAsync,
   deriveIndexFromTranscriptAsync,
   mapSessionIndexBatches,
   readAllSessionIndexesAsync,
   readSessionIndexAsync,
   writeSessionIndex,
+  type BackfillOptions,
   type SessionIndexEntry,
 } from "./index-store.js"
 
@@ -66,8 +69,10 @@ interface StoreState {
   pending: string[]
   /** The store directory's mtime when it was last listed. */
   listedMtimeMs?: number
+  /** Directories that held no session when listed, not to read again. */
+  empty: Set<string>
   /** Last line appended per session (bounded), and when. */
-  noted: Map<string, { line: string; steady: string; at: number }>
+  noted: Map<string, { entry: CatalogEntry; line: string; steady: string; at: number }>
 }
 
 const states = new Map<string, StoreState>()
@@ -75,7 +80,7 @@ const states = new Map<string, StoreState>()
 function stateOf(baseDir: string): StoreState {
   let state = states.get(baseDir)
   if (!state) {
-    state = { pending: [], noted: new Map() }
+    state = { pending: [], empty: new Set(), noted: new Map() }
     states.set(baseDir, state)
   }
   return state
@@ -84,7 +89,10 @@ function stateOf(baseDir: string): StoreState {
 /** Forget what was learned from listing the stores: the next read lists them
  *  again. Called when something deleted session directories. */
 export function resetColdCatalogListing(): void {
-  for (const state of states.values()) state.listedMtimeMs = undefined
+  for (const state of states.values()) {
+    state.listedMtimeMs = undefined
+    state.empty.clear()
+  }
 }
 
 export function coldCatalogPath(baseDir: string): string {
@@ -106,7 +114,11 @@ function steadyPart(entry: CatalogEntry): string {
  *  sidecars, which are already up to date. */
 function appendLine(baseDir: string, line: string): void {
   const state = stateOf(baseDir)
-  if (state.writing) state.pending.push(line)
+  // The writer appends it once the new file is in place.
+  if (state.writing) {
+    state.pending.push(line)
+    return
+  }
   let fd: number
   try {
     fd = openSync(coldCatalogPath(baseDir), constants.O_WRONLY | constants.O_APPEND)
@@ -140,7 +152,7 @@ export function noteSessionIndex(entry: SessionIndexEntry, baseDir: string, now:
   if (running && last && last.steady === steady && now - last.at < CATALOG_ACTIVITY_REFRESH_MS) return
   appendLine(baseDir, line)
   state.noted.delete(entry.id)
-  state.noted.set(entry.id, { line, steady, at: now })
+  state.noted.set(entry.id, { entry: compact, line, steady, at: now })
   if (state.noted.size > NOTED_CAP) state.noted.delete(state.noted.keys().next().value!)
 }
 
@@ -156,6 +168,15 @@ export function writeSessionIndexAndCatalog(entry: SessionIndexEntry, baseDir: s
   noteSessionIndex(entry, baseDir)
 }
 
+/** The boot backfill, with every sidecar it writes recorded in the catalog:
+ *  a session catalogued from its transcript alone gets its full entry. */
+export function backfillSessionIndexesAndCatalog(
+  baseDir: string,
+  opts?: Omit<BackfillOptions, "onWrite">,
+): Promise<{ scanned: number; created: number; skipped: number }> {
+  return backfillSessionIndexesAsync(baseDir, { ...opts, onWrite: entry => noteSessionIndex(entry, baseDir) })
+}
+
 function parseLine(line: string): { id: string; entry?: CatalogEntry } | undefined {
   if (line.length === 0) return undefined
   let parsed: unknown
@@ -164,12 +185,16 @@ function parseLine(line: string): { id: string; entry?: CatalogEntry } | undefin
   } catch {
     return undefined
   }
-  if (typeof parsed !== "object" || parsed === null) return undefined
-  const row = parsed as Record<string, unknown>
-  if (typeof row.id !== "string" || row.id.length === 0) return undefined
-  if (row.gone === true) return { id: row.id }
-  if (typeof row.startedAt !== "string") return undefined
-  return { id: row.id, entry: row as unknown as CatalogEntry }
+  if (!isLine(parsed)) return undefined
+  return "gone" in parsed ? { id: parsed.id } : { id: parsed.id, entry: parsed }
+}
+
+/** A catalog line: a drop, or an entry with the fields every reader relies on. */
+function isLine(value: unknown): value is CatalogEntry | { id: string; gone: true } {
+  if (typeof value !== "object" || value === null) return false
+  if (!("id" in value) || typeof value.id !== "string" || value.id.length === 0) return false
+  if ("gone" in value) return value.gone === true
+  return "startedAt" in value && typeof value.startedAt === "string"
 }
 
 /** Lines per write while a catalog file is rewritten. */
@@ -285,9 +310,9 @@ async function reconcile(
     return undefined
   }
   const present = new Set(names)
-  const unknown = names.filter(id => !rows.has(id))
+  const unknown = names.filter(id => !rows.has(id) && !state.empty.has(id))
   const found = await mapSessionIndexBatches(unknown, async id => {
-    if (await isForgotten(id)) return undefined
+    if (await isForgotten(id)) return "forgotten" as const
     return (await readSessionIndexAsync(id, baseDir)) ?? await deriveIndexFromTranscriptAsync(id, baseDir)
   })
   unknown.forEach((id, i) => {
@@ -295,13 +320,21 @@ async function reconcile(
     // read, and already in the file.
     const noted = state.noted.get(id)
     if (noted) {
-      rows.set(id, JSON.parse(noted.line) as CatalogEntry)
+      rows.set(id, noted.entry)
       return
     }
     const entry = found[i]
-    const compact = entry?.id === id ? catalogEntryOf(entry) : undefined
-    rows.set(id, compact ?? null)
-    appendLine(baseDir, JSON.stringify(compact ?? { id, gone: true }))
+    if (entry === "forgotten") {
+      rows.set(id, null)
+      appendLine(baseDir, JSON.stringify({ id, gone: true }))
+    } else if (entry?.id === id) {
+      const compact = catalogEntryOf(entry)
+      rows.set(id, compact)
+      appendLine(baseDir, JSON.stringify(compact))
+    } else {
+      // Nothing yet: its first sidecar write is noted, a later listing reads it.
+      state.empty.add(id)
+    }
   })
   for (const [id, entry] of rows) {
     if (entry && !present.has(id)) {
@@ -309,6 +342,7 @@ async function reconcile(
       noteSessionGone(id, baseDir)
     }
   }
+  for (const id of state.empty) if (!present.has(id)) state.empty.delete(id)
   state.listedMtimeMs = listed.mtimeMs
   return present
 }
