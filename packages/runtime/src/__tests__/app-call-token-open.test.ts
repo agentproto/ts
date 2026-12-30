@@ -24,6 +24,7 @@ import { createRuntimeEvents } from "../events.js"
 import { startHttpServer } from "../http/http-server.js"
 import { createSessionEventBus } from "../sessions/event-bus.js"
 import { createSessionsRegistry } from "../sessions/sessions.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 const APP = "@example/notes"
 const TARGET = "app:@example/notes/send"
@@ -58,6 +59,7 @@ beforeEach(() => {
     attestedOperatorOf: id => (id !== undefined ? operatorsOfSessions[id] : undefined),
     findApprovalForCall: () => undefined,
   }))
+  openAnswering()
 })
 afterEach(() => {
   installCallGate(undefined)

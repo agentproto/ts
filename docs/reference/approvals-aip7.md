@@ -30,8 +30,11 @@ error into an approval of kind `bureau.recipe-write`:
 
 The `web_click` channel (the fallback card in a composer dock, decided through
 `POST /approvals/:id/decision`) is enabled only when the operator sets
-`approvals.webOrigins` in the daemon config. The `ui_card` channel always
-works and needs no origin configuration.
+`approvals.webOrigins` in the daemon config, and answers only a paired device's
+call or one carrying the operator proof: with the default
+`defaults.identity.anonymousOperator`, a plain browser page is refused even with
+the daemon token. The `ui_card` channel always works and needs no origin
+configuration.
 
 ## The session an approval is asked for (`originSessionId`)
 

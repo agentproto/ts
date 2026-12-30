@@ -30,6 +30,7 @@ import { homedir, hostname, networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
 
 import type { WorktreeField } from "@agentproto/runtime"
+import { operatorCredentialHeaders } from "@agentproto/runtime/operator-credential"
 
 import { type DaemonConfig, buildAuthHeaders } from "../config.js"
 import { renestCatalog } from "./daemonCompat.js"
@@ -841,7 +842,8 @@ export class DaemonClient {
     id: string,
     input: RespondPermissionInput,
   ): Promise<{ ok: true; id: string; sessionId: string; decision: string; optionId?: string }> {
-    return this.postJson(`/permissions/${encodeURIComponent(id)}`, input)
+    // The daemon takes an answer from its owner only: this one carries the operator proof (loopback daemon only).
+    return this.postJson(`/permissions/${encodeURIComponent(id)}`, input, { asOperator: true })
   }
 
   // ── Tunnels ────────────────────────────────────────────────────────
@@ -1952,7 +1954,7 @@ export class DaemonClient {
     return this.request<T>("GET", path)
   }
 
-  private async postJson<T>(path: string, body: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
+  private async postJson<T>(path: string, body: unknown, opts: { timeoutMs?: number; asOperator?: boolean } = {}): Promise<T> {
     return this.request<T>("POST", path, body, opts)
   }
 
@@ -1983,6 +1985,7 @@ export class DaemonClient {
       headers: Record<string, string>
       body?: string | Uint8Array
       timeoutMs: number
+      asOperator?: boolean
     },
   ): Promise<Response> {
     const send = async (token: string | undefined): Promise<Response> =>
@@ -1991,6 +1994,8 @@ export class DaemonClient {
         headers: {
           ...init.headers,
           ...buildAuthHeaders(this.config.authHeaders, token),
+          // Signed per send: the proof is bound to this one request.
+          ...(init.asOperator ? operatorCredentialHeaders({ url: `${this.url}${path}`, method: init.method, body: init.body }) : {}),
         },
         body: init.body as BodyInit | undefined,
         signal: AbortSignal.timeout(init.timeoutMs),
@@ -2005,13 +2010,14 @@ export class DaemonClient {
     method: string,
     path: string,
     body?: unknown,
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; asOperator?: boolean } = {},
   ): Promise<T> {
     const res = await this.authedFetch(path, {
       method,
       headers: { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       timeoutMs: opts.timeoutMs ?? 30_000,
+      asOperator: opts.asOperator,
     })
     if (!res.ok) {
       throw new Error(`${method} ${path} failed: HTTP ${res.status} ${await describeError(res)}`)

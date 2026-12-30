@@ -1325,7 +1325,7 @@ export const CONFIG_KEYS: readonly ConfigKeyEntry[] = [
     writable: false,
     section: "daemon",
     label: "Approval web-click origins",
-    help: "Origins allowed to decide a pending approval via POST /approvals/:id/decision (web_click channel). Empty (default) turns the channel off entirely. A SEPARATE allowlist from daemon.allowedOrigins, which is not automatically trusted to decide approvals. Lockout: a bad value can lock the web decision UI out.",
+    help: "Origins allowed to decide a pending approval via POST /approvals/:id/decision (web_click channel). Empty (default) turns the channel off entirely. A SEPARATE allowlist from daemon.allowedOrigins, which is not automatically trusted to decide approvals. While defaults.identity.anonymousOperator closes approval_card_decision (its default), this route also takes only a paired device's call or one carrying the operator proof: a plain browser page is refused. Lockout: a bad value can lock the web decision UI out.",
     default: [],
   },
   {

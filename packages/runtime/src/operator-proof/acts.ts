@@ -21,5 +21,12 @@ export const RESERVED_ACT_IDS: readonly ReservedAct[] = [
   "local_read",
 ]
 
+/**
+ * The acts that answer in the owner's place. They are refused to a caller
+ * without proof even when the setting is absent; an explicit value replaces
+ * this list.
+ */
+export const DEFAULT_REFUSED_ACTS: readonly ReservedAct[] = ["approval_card_decision", "permission_answer"]
+
 /** The acts the setting `defaults.identity.anonymousOperator` can refuse: every act, `unclassified` and `local_read` included. */
 export const REFUSABLE_ACT_IDS: readonly ReservedAct[] = RESERVED_ACT_IDS

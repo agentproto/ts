@@ -28,6 +28,7 @@ import { isolationInputOf, isolatedIdsOf, serveEdge, type IsolationInput } from 
 const isolatedInput = (reg: Parameters<typeof isolationInputOf>[0], i: IsolationInput): IsolationInput => isolationInputOf(reg, i)
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 const RULES = "@acme/rules-desk"
 const OTHER = "@acme/other-desk"
@@ -48,6 +49,7 @@ beforeEach(async () => {
   prevHome = process.env.AGENTPROTO_HOME
   process.env.AGENTPROTO_HOME = join(dir, "home")
   ensureOperatorCredentialFile()
+  openAnswering()
 })
 afterEach(async () => {
   clearSessionCredentials()

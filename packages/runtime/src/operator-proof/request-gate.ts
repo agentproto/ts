@@ -112,6 +112,7 @@ export async function admitHttpAct(
   proof: () => CallerProof,
   tap: BodyTap,
   presented: boolean,
+  ownerOnly = false,
 ): Promise<boolean> {
   const refused = (await refusedActs()).has(act)
   if (!refused) {
@@ -124,7 +125,7 @@ export async function admitHttpAct(
     req.resume()
     return false
   }
-  const refusal = refuseIf(act, proof())
+  const refusal = refuseIf(act, proof(), ownerOnly)
   if (!refusal) {
     tap.release()
     return true

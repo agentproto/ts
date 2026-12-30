@@ -19,11 +19,13 @@ import { WRITE_ORIGIN_EXEMPTIONS, writeNeedsOriginCheck } from "../http/write-or
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import type { WorkflowRunner } from "../orchestration/workflow-runner.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 let home: string
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "http-write-origin-"))
   vi.stubEnv("AGENTPROTO_HOME", home)
+  openAnswering()
 })
 afterEach(() => {
   vi.unstubAllEnvs()

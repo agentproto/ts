@@ -2,16 +2,18 @@
  * `defaults.identity.anonymousOperator`: which acts (the reserved acts, `unclassified`
  * and `local_read`) a call without operator proof may no longer perform (AIP-46 rule 5).
  *
- * `"allow"` (the default, and what an absent key means) changes nothing.
- * `{ "refuse": [<acts>] }` refuses those acts to every caller that is not a
- * proven operator, a proven session or a verified scope (see `decision.ts`).
+ * An absent key means {@link DEFAULT_REFUSED_ACTS}: answering an approval or a
+ * permission request is closed unless the operator says otherwise.
+ * `"allow"` opens every act. `{ "refuse": [<acts>] }` replaces the default list
+ * and refuses those acts to every caller that is not a proven operator, a
+ * proven session or a verified scope (see `decision.ts`).
  *
  * Read from the config file at each call, a read being reused for one second
  * at most; a change made through `config_set` / `PATCH /config` applies to the
  * very next call (`noteAnonymousOperatorChange`).
  *
  * The file is read strictly (`loadConfig` turns a broken file into `{}`, which
- * would read as "open"): an absent file or key is "no setting"; a file that
+ * would read as "open"): an absent file or key is "no setting" (the default list); a file that
  * cannot be read or parsed, or a value that is not fully understood, never
  * opens anything. The acts understood apply, together with the last valid
  * value. The last valid non-empty value is also kept in the daemon's state
@@ -29,7 +31,7 @@ import { join } from "node:path"
 
 import { agentprotoHome } from "../agentproto-home.js"
 import { CONFIG_FILE_PATH } from "../config/config.js"
-import { REFUSABLE_ACT_IDS, type ReservedAct } from "./acts.js"
+import { DEFAULT_REFUSED_ACTS, REFUSABLE_ACT_IDS, type ReservedAct } from "./acts.js"
 
 export type AnonymousOperatorSetting = "allow" | { refuse: readonly ReservedAct[] }
 
@@ -48,7 +50,8 @@ export interface ParsedSetting {
 
 /** Pure: a raw config value -> the acts it refuses (the understood ones) and what was not understood. */
 export function parseAnonymousOperator(raw: unknown): ParsedSetting {
-  if (raw === undefined || raw === "allow") return { refused: new Set(), problems: [] }
+  if (raw === undefined) return { refused: new Set(DEFAULT_REFUSED_ACTS), problems: [] }
+  if (raw === "allow") return { refused: new Set(), problems: [] }
   if (typeof raw !== "object" || raw === null || !Array.isArray((raw as { refuse?: unknown }).refuse)) {
     return { refused: new Set(), problems: ["value is not \"allow\" and not { refuse: [...] }"] }
   }
@@ -129,10 +132,11 @@ const stateFile = (): string => join(agentprotoHome(), STATE_FILE)
 async function loadState(): Promise<ReadonlySet<ReservedAct>> {
   try {
     const list = (JSON.parse(await fs.readFile(stateFile(), "utf8")) as { refuse?: unknown }).refuse
-    return new Set(Array.isArray(list) ? list.filter((a): a is ReservedAct => typeof a === "string" && KNOWN.has(a)) : [])
+    if (Array.isArray(list)) return new Set(list.filter((a): a is ReservedAct => typeof a === "string" && KNOWN.has(a)))
   } catch {
-    return new Set()
+    // no last valid value on disk
   }
+  return new Set(DEFAULT_REFUSED_ACTS)
 }
 
 /** What the state file is known to hold (sorted acts joined), once this run wrote or confirmed it. */
@@ -186,7 +190,10 @@ function warn(text: string): void {
 
 async function resolve(): Promise<{ refused: ReadonlySet<ReservedAct>; problem?: string; valid?: ReadonlySet<ReservedAct> }> {
   const read = await reader()
-  if (read.state === "absent") return { refused: new Set(), valid: new Set() }
+  if (read.state === "absent") {
+    const refused = new Set(DEFAULT_REFUSED_ACTS)
+    return { refused, valid: refused }
+  }
   if (read.state === "ok") {
     const parsed = parseAnonymousOperator(read.value)
     if (parsed.problems.length === 0) return { refused: parsed.refused, valid: parsed.refused }

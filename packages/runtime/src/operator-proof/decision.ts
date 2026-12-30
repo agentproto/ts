@@ -3,12 +3,16 @@
  * caller, count as "would be refused" / get refused?
  *
  * A call is refused when its act is in `defaults.identity.anonymousOperator`
- * and the caller is none of: a proven operator, a proven session, a verified
- * scope, a session of an app that came through its own access (kind `app`: that
+ * (by default the two answering acts) and the caller is none of: a proven
+ * operator, a proven session, a verified scope, a session of an app that came through its own access (kind `app`: that
  * access has its own closed list of tools), or a claim from a live session that
  * could not be given a token (rule 8: those are never refused whatever the
  * count says). A session that ended, was killed or lost its token is not one of
  * those.
+ *
+ * An owner-only route (the HTTP routes that answer an approval or a permission
+ * request) has no authority check of its own, so there only a proven operator
+ * or a paired device passes: never a session, proven or claimed.
  */
 
 import { wouldBeRefused, type CallerProof } from "./caller.js"
@@ -39,13 +43,27 @@ export interface OperatorProofRequired {
   message: string
 }
 
+/** Why an answering act was refused, and where the owner can answer instead. */
+const WHERE_TO_ANSWER: Partial<Record<ReservedAct, string>> = {
+  approval_card_decision:
+    " Only the owner answers an approval. Answer it from its Telegram buttons, a paired device, " +
+    "or the approval cards in Claude Desktop (`agentproto install mcp --approvals`).",
+  permission_answer:
+    " Only the owner answers a permission request. Answer it from its Telegram buttons, a paired device, " +
+    "or `agentproto permissions approve|deny <id>` in a terminal on the machine that runs the daemon " +
+    "(a CLI pointed at a daemon on another machine is not proven). " +
+    "From VS Code: update the agentproto extension, or use that command. " +
+    "A supervising agent session answers its child with the `permissions_respond` tool.",
+}
+
 export function operatorProofRequired(act: ReservedAct): OperatorProofRequired {
   return {
     error: "operator_proof_required",
     act,
     message:
       `This daemon requires operator proof for "${act}". Use an up-to-date agentproto CLI or MCP bridge ` +
-      "(they present it automatically); `agentproto operator-credential status` says whether this machine has one.",
+      "(they present it automatically); `agentproto operator-credential status` says whether this machine has one." +
+      (WHERE_TO_ANSWER[act] ?? ""),
   }
 }
 
@@ -72,10 +90,13 @@ export async function refusalFor(act: ReservedAct, proof: CallerProof | undefine
   return refuseIf(act, proof)
 }
 
-/** Same, when the set of refused acts is already known. */
-export function refuseIf(act: ReservedAct, proof: CallerProof): OperatorProofRequired | undefined {
-  if (proof.kind === "session" || proof.kind === "scope" || proof.kind === "operator" || proof.kind === "paired" || proof.kind === "app") return undefined
-  if (!callVerdict(proof).refuse) return undefined
+/** Same, when the set of refused acts is already known. `ownerOnly`: see the module header. */
+export function refuseIf(act: ReservedAct, proof: CallerProof, ownerOnly = false): OperatorProofRequired | undefined {
+  if (proof.kind === "operator" || proof.kind === "paired") return undefined
+  if (!ownerOnly) {
+    if (proof.kind === "session" || proof.kind === "scope" || proof.kind === "app") return undefined
+    if (!callVerdict(proof).refuse) return undefined
+  }
   const c = refusals.get(act) ?? { total: 0, byProof: {} }
   c.total++
   c.byProof[proof.kind] = (c.byProof[proof.kind] ?? 0) + 1

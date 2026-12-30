@@ -29,6 +29,7 @@ import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
 import { mintAppLinkSessionToken, resetAppLinkSigningKeyCacheForTests } from "../apps/link-token.js"
 import { appLinkTunnelBypass, approvalPageAppOf, installApprovalPageApp } from "../apps/link-gate.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -79,6 +80,7 @@ beforeEach(async () => {
   keyPath = join(dir, "app_link_hmac")
   events = []
   errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  openAnswering()
 })
 
 afterEach(async () => {

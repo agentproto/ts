@@ -38,6 +38,7 @@ import { startHttpServer } from "../http/http-server.js"
 import { createRuntimeEvents } from "../events.js"
 import type { ConversationStore } from "../conversations/conversations.js"
 import type { HeartbeatRunner } from "../automation/heartbeat.js"
+import { openAnswering } from "./helpers/open-answering.js"
 
 const OPTIONS = [
   { optionId: "opt-once", name: "Allow once", kind: "allow_once" },
@@ -708,6 +709,7 @@ describe("pending-permissions inbox — REST routes", () => {
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "pending-perms-http-"))
     transcriptDir = join(tmp, "sessions")
+    openAnswering()
   })
   afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
 
@@ -970,6 +972,7 @@ describe("pending-permissions inbox: multi-field questions", () => {
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), "pending-questions-"))
     transcriptDir = join(tmp, "sessions")
+    openAnswering()
   })
   afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
 

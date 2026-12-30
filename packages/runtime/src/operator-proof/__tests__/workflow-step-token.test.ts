@@ -213,10 +213,10 @@ describe("a workflow step on an adapter that takes a token", () => {
     expect(await closedActRefused(g, run.id!, tokenOf(run.started[0]!))).toBe(false)
   })
 
-  it("refuses nothing with the default settings", async () => {
+  it("cannot be claimed without its token with the default settings: answering is closed", async () => {
     const g = await boot()
     const run = await runStep(g)
-    expect(await closedActRefused(g, run.id!)).toBe(false)
+    expect(await closedActRefused(g, run.id!)).toBe(true)
   })
 
   it("declares its limits before the adapter starts, and a call made during the start with its token stays inside them", async () => {
