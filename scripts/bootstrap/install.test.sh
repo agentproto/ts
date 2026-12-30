@@ -327,11 +327,11 @@ SYS_NODE=22.19.0 run_install "$SCEN" --no-doctor
 assert_exit 0 "--no-doctor: install succeeds"
 assert_not_in "$SCEN/agentproto.log" "doctor" "--no-doctor: the closing doctor is skipped"
 
-# --- 7. daemon: linux start, never healthy, claude on the daemon PATH --------------
+# --- 7. daemon: linux install, never healthy, claude on the daemon PATH --------------
 new_scenario "linux-daemon"
 SYS_NODE=22.19.0 run_install "$SCEN"
-assert_in "$SCEN/agentproto.log" "daemon start" "linux: agentproto daemon start"
-assert_not_in "$SCEN/agentproto.log" "daemon install" "linux: no daemon install"
+assert_in "$SCEN/agentproto.log" "daemon install" "linux: agentproto daemon install (creates the unit when none exists)"
+assert_not_in "$SCEN/agentproto.log" "daemon start" "linux: no daemon start on a fresh machine"
 assert_in "$SCEN/curl.log" "http://127.0.0.1:18790/health" "daemon: waits on /health"
 
 new_scenario "daemon-never-healthy"
