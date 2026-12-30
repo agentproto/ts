@@ -14,9 +14,10 @@
  * a flag, AGENTPROTO_DAEMON_PORT or AGENTPROTO_DAEMON_URL. A write is allowed
  * into a daemon serving another home only in that case.
  */
-import { realpathSync } from "node:fs"
+import { AsyncLocalStorage } from "node:async_hooks"
+import { readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { loadConfig } from "@agentproto/runtime/config"
 import { agentprotoHomeFor } from "@agentproto/runtime/agentproto-home"
 
@@ -26,6 +27,49 @@ export const DEFAULT_DAEMON_PORT = 18790
 /** A port the user named (flag or AGENTPROTO_DAEMON_PORT) that is not a valid port. The CLI prints its message without a stack. */
 export class InvalidDaemonTargetError extends Error {
   override readonly name = "InvalidDaemonTargetError"
+}
+
+/** Explicit daemon selection carried from a command dispatcher to the shared resolver. */
+export interface DaemonTargetOption {
+  /** A base URL (`http://host:port`) or `host:port`. */
+  flagUrl?: string
+  /** A port from an explicit option (`--daemon 18999`). */
+  flagPort?: string
+}
+
+const daemonTargetOptionStorage = new AsyncLocalStorage<DaemonTargetOption | undefined>()
+
+/** Run `fn` with an explicit CLI daemon option visible to every resolver call in it. */
+export function withDaemonTargetOption<T>(option: DaemonTargetOption | undefined, fn: () => Promise<T>): Promise<T> {
+  if (option === undefined) return fn()
+  return daemonTargetOptionStorage.run(option, fn)
+}
+
+/** The CLI option currently in force, if any. */
+export function currentDaemonTargetOption(): DaemonTargetOption | undefined {
+  return daemonTargetOptionStorage.getStore()
+}
+
+/** Parse the value of `--daemon <url|port>` into a resolver option. */
+export function daemonTargetOptionFromValue(raw: string): DaemonTargetOption {
+  const value = raw.trim()
+  if (value === "") throw new InvalidDaemonTargetError("--daemon needs a URL or port")
+  const port = parseDaemonPort(value)
+  if (port !== undefined) return { flagPort: String(port) }
+  if (/^\d+$/.test(value)) throw new InvalidDaemonTargetError(`invalid --daemon port "${value}" (must be 1–65535)`)
+  let candidate = value
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) candidate = `http://${candidate}`
+  let parsed: URL
+  try {
+    parsed = new URL(candidate)
+  } catch {
+    throw new InvalidDaemonTargetError(`invalid --daemon URL "${value}"`)
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new InvalidDaemonTargetError(`invalid --daemon URL "${value}" (must be http:// or https://)`)
+  }
+  if (parsed.hostname === "") throw new InvalidDaemonTargetError(`invalid --daemon URL "${value}"`)
+  return { flagUrl: stripTrailingSlash(candidate) }
 }
 
 export type DaemonPortSource = "flag" | "env" | "config" | "default"
@@ -46,6 +90,14 @@ export interface ResolvedDaemonTarget {
   port: number
   source: DaemonTargetSource
   explicit: boolean
+}
+
+/** Daemon selection input. `flagUrl` / `flagPort` are explicit CLI options. */
+export interface DaemonTargetInput {
+  flagPort?: string | number
+  flagUrl?: string
+  env?: NodeJS.ProcessEnv
+  configPort?: number
 }
 
 /** Parse a port from a number or string. Blank / non-integer / out-of-range → undefined. */
@@ -114,47 +166,72 @@ export function targetFromBaseUrl(baseUrl: string, explicit: boolean, source: Da
   }
 }
 
-export function resolveDaemonTargetSync(input: {
-  flagPort?: string | number
-  env?: NodeJS.ProcessEnv
-  configPort?: number
-}): ResolvedDaemonTarget {
-  const env = input.env ?? process.env
-  const explicitUrl = explicitDaemonBaseUrl(env)
-  if (explicitUrl !== undefined) {
-    const target = targetFromBaseUrl(explicitUrl, true, "url")
-    let parsedPort: number | undefined = parseDaemonPort(target.port)
-    try {
-      parsedPort = parseDaemonPort(new URL(target.mcpUrl).port) ?? parsedPort
-    } catch {
-      // malformed explicit URL: keep the default port; the HTTP layer reports it
-    }
-    return { ...target, ...(parsedPort !== undefined ? { port: parsedPort } : {}) }
-  }
-  const resolved = resolveDaemonPort(input)
-  const baseUrl = `http://127.0.0.1:${resolved.port}`
-  return {
-    baseUrl,
-    mcpUrl: `${baseUrl}/mcp`,
-    port: resolved.port,
-    source: resolved.source,
-    explicit: resolved.explicit,
+function targetFromPort(port: number, source: DaemonPortSource, explicit: boolean): ResolvedDaemonTarget {
+  const baseUrl = `http://127.0.0.1:${port}`
+  return { baseUrl, mcpUrl: `${baseUrl}/mcp`, port, source, explicit }
+}
+
+function portFromBaseUrl(baseUrl: string): number | undefined {
+  try {
+    const u = new URL(baseUrl)
+    return parseDaemonPort(u.port) ?? parseDaemonPort(u.protocol === "https:" ? "443" : "80")
+  } catch {
+    return undefined
   }
 }
 
-export async function resolveDaemonTarget(input: {
-  flagPort?: string | number
-  env?: NodeJS.ProcessEnv
-  configPort?: number
-} = {}): Promise<ResolvedDaemonTarget> {
+export function resolveDaemonTargetSync(input: DaemonTargetInput = {}): ResolvedDaemonTarget {
   const env = input.env ?? process.env
-  if (explicitDaemonBaseUrl(env) !== undefined) return resolveDaemonTargetSync({ ...input, env })
-  let configPort = input.configPort
+  const ambient = currentDaemonTargetOption()
+  const flagUrl = input.flagUrl ?? ambient?.flagUrl
+  const flagPort = input.flagPort ?? ambient?.flagPort
+
+  // An explicit CLI option wins over the environment, config and the default.
+  if (flagUrl !== undefined && flagUrl.trim() !== "") {
+    const target = targetFromBaseUrl(flagUrl.trim(), true, "url")
+    const port = portFromBaseUrl(target.baseUrl)
+    return { ...target, ...(port !== undefined ? { port } : {}) }
+  }
+  if (flagPort !== undefined && String(flagPort).trim() !== "") {
+    const port = parseDaemonPort(flagPort)
+    if (port === undefined) throw new InvalidDaemonTargetError(`invalid --daemon port "${String(flagPort)}" (must be 1–65535)`)
+    return targetFromPort(port, "flag", true)
+  }
+
+  const envUrl = explicitDaemonBaseUrl(env)
+  if (envUrl !== undefined) {
+    const target = targetFromBaseUrl(envUrl, true, "url")
+    const parsedPort = portFromBaseUrl(target.baseUrl) ?? parseDaemonPort(target.port)
+    return { ...target, ...(parsedPort !== undefined ? { port: parsedPort } : {}) }
+  }
+  const resolved = resolveDaemonPort({
+    env,
+    ...(typeof input.configPort === "number" ? { configPort: input.configPort } : {}),
+  })
+  return targetFromPort(resolved.port, resolved.source, resolved.explicit)
+}
+
+export async function resolveDaemonTarget(input: DaemonTargetInput = {}): Promise<ResolvedDaemonTarget> {
+  const ambient = currentDaemonTargetOption()
+  const merged: DaemonTargetInput = {
+    ...input,
+    ...(input.flagUrl === undefined && ambient?.flagUrl !== undefined ? { flagUrl: ambient.flagUrl } : {}),
+    ...(input.flagPort === undefined && ambient?.flagPort !== undefined ? { flagPort: ambient.flagPort } : {}),
+  }
+  const env = merged.env ?? process.env
+  const hasOption =
+    (merged.flagUrl !== undefined && merged.flagUrl.trim() !== "") ||
+    (merged.flagPort !== undefined && String(merged.flagPort).trim() !== "")
+  if (hasOption) return resolveDaemonTargetSync({ ...merged, env })
+  if (explicitDaemonBaseUrl(env) !== undefined || (env.AGENTPROTO_DAEMON_PORT ?? "").trim() !== "") {
+    return resolveDaemonTargetSync({ ...merged, env })
+  }
+  let configPort = merged.configPort
   if (configPort === undefined) {
     const cfg = await loadConfig().catch(() => null)
     configPort = typeof cfg?.daemon?.port === "number" ? cfg.daemon.port : undefined
   }
-  return resolveDaemonTargetSync({ ...input, env, configPort })
+  return resolveDaemonTargetSync({ ...merged, env, configPort })
 }
 
 /** The caller's own agentproto home (`$AGENTPROTO_HOME`, else `$HOME/.agentproto`). */
@@ -167,9 +244,13 @@ export function callerAgentprotoHome(env: NodeJS.ProcessEnv = process.env, homeD
   return agentprotoHomeFor(env, accountHome)
 }
 
-/** True when a target was named explicitly by the user: the same inputs `resolveDaemonTarget` reads (flag, AGENTPROTO_DAEMON_PORT, AGENTPROTO_DAEMON_URL). */
-export function daemonTargetExplicit(env: NodeJS.ProcessEnv = process.env, flagPort?: string | number): boolean {
-  if (flagPort !== undefined && flagPort !== "") return true
+/** True when a target was named explicitly by the user: the same inputs `resolveDaemonTarget` reads (flag URL/port, AGENTPROTO_DAEMON_PORT, AGENTPROTO_DAEMON_URL, or an active CLI option). */
+export function daemonTargetExplicit(env: NodeJS.ProcessEnv = process.env, flagPort?: string | number, flagUrl?: string): boolean {
+  if (flagUrl !== undefined && flagUrl.trim() !== "") return true
+  if (flagPort !== undefined && String(flagPort).trim() !== "") return true
+  const ambient = currentDaemonTargetOption()
+  if (ambient?.flagUrl !== undefined && ambient.flagUrl.trim() !== "") return true
+  if (ambient?.flagPort !== undefined && String(ambient.flagPort).trim() !== "") return true
   if (env.AGENTPROTO_DAEMON_URL !== undefined && env.AGENTPROTO_DAEMON_URL.trim() !== "") return true
   return env.AGENTPROTO_DAEMON_PORT !== undefined && env.AGENTPROTO_DAEMON_PORT.trim() !== ""
 }
@@ -188,17 +269,39 @@ export function sameDaemonHome(a: string, b: string): boolean {
   return norm(a) === norm(b)
 }
 
-/** Stable text for a refused write; names both homes and the explicit overrides. */
-export function foreignDaemonRefusal(verb: string, targetUrl: string, callerHome: string, daemonHome: string): string {
-  return (
-    `agentproto ${verb}: refusing to write to the daemon at ${targetUrl} — it serves another agentproto home.\n` +
-    `  daemon home: ${daemonHome}\n` +
-    `  this home:   ${callerHome}\n` +
-    `  Start a daemon for this home, or target that daemon explicitly with AGENTPROTO_DAEMON_PORT or AGENTPROTO_DAEMON_URL.\n`
-  )
+/** Extra identity fields shown in a refusal when `/health` named them. */
+export interface ForeignDaemonDetails {
+  instanceId?: string
+  workspace?: string
+  callerInstanceId?: string
+  expectedWorkspace?: string
 }
 
-export type WriteHomeCheck = { ok: true; daemonHome?: string } | { ok: false; message: string; daemonHome: string; callerHome: string }
+/** Stable text for a refused operation; names both homes and the explicit overrides. */
+export function foreignDaemonRefusal(
+  verb: string,
+  targetUrl: string,
+  callerHome: string,
+  daemonHome: string,
+  action: "write" | "use" = "write",
+  details: ForeignDaemonDetails = {},
+): string {
+  const lines = [
+    `agentproto ${verb}: refusing to ${action === "use" ? "use" : "write to"} the daemon at ${targetUrl} — it serves another agentproto home.`,
+    `  daemon home: ${daemonHome}`,
+    ...(details.instanceId !== undefined ? [`  daemon instance: ${details.instanceId}`] : []),
+    ...(details.workspace !== undefined ? [`  daemon workspace: ${details.workspace}`] : []),
+    `  this home:   ${callerHome}`,
+    ...(details.callerInstanceId !== undefined ? [`  this instance: ${details.callerInstanceId}`] : []),
+    ...(details.expectedWorkspace !== undefined ? [`  configured workspace: ${details.expectedWorkspace}`] : []),
+    `  Start a daemon for this home, or target that daemon explicitly with --daemon <url|port>, AGENTPROTO_DAEMON_PORT or AGENTPROTO_DAEMON_URL.`,
+  ]
+  return `${lines.join("\n")}\n`
+}
+
+export type WriteHomeCheck =
+  | { ok: true; daemonHome?: string; health?: DaemonHealthInfo }
+  | { ok: false; message: string; daemonHome: string; callerHome: string; health?: DaemonHealthInfo }
 
 export interface WriteHomeCheckOptions {
   env?: NodeJS.ProcessEnv
@@ -206,13 +309,34 @@ export interface WriteHomeCheckOptions {
   /** Overrides explicit detection when the caller knows a --port flag was given. */
   explicit?: boolean
   flagPort?: string | number
+  flagUrl?: string
   /** Injectable for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch
   timeoutMs?: number
 }
 
-/** Read the home a daemon serves from `<origin>/health`. Undefined when unknown/unreachable. */
-export async function fetchDaemonHealthHome(targetUrl: string, opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}): Promise<string | undefined> {
+export interface CheckDaemonIdentityOptions extends WriteHomeCheckOptions {
+  action?: "use" | "write"
+  /** Already-fetched `/health` body, to avoid a second request. */
+  health?: DaemonHealthInfo
+  /** Workspace the caller's config expects the daemon to serve. */
+  expectedWorkspace?: string
+}
+
+/** The identity fields a daemon's public `/health` answer carries. */
+export interface DaemonHealthInfo {
+  url: string
+  status?: string
+  home?: string
+  instanceId?: string
+  workspace?: string
+  version?: string | null
+  pid?: number
+  [key: string]: unknown
+}
+
+/** Read `<origin>/health` for a daemon target. Undefined when unreachable or not a JSON object. */
+export async function fetchDaemonHealthInfo(targetUrl: string, opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}): Promise<DaemonHealthInfo | undefined> {
   let origin: string
   try {
     const u = new URL(targetUrl)
@@ -224,36 +348,108 @@ export async function fetchDaemonHealthHome(targetUrl: string, opts: { fetchImpl
   try {
     const res = await doFetch(`${origin}/health`, { signal: AbortSignal.timeout(opts.timeoutMs ?? 1200) })
     if (!res.ok) return undefined
-    const body = (await res.json()) as { home?: unknown }
-    return typeof body.home === "string" && body.home.trim() !== "" ? body.home : undefined
+    const body = (await res.json()) as unknown
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return undefined
+    const record = body as Record<string, unknown>
+    return {
+      ...record,
+      url: origin,
+      ...(typeof record.status === "string" ? { status: record.status } : {}),
+      ...(typeof record.home === "string" && record.home.trim() !== "" ? { home: record.home } : {}),
+      ...(typeof record.instanceId === "string" && record.instanceId.trim() !== "" ? { instanceId: record.instanceId } : {}),
+      ...(typeof record.workspace === "string" ? { workspace: record.workspace } : {}),
+      ...(typeof record.version === "string" || record.version === null ? { version: record.version } : {}),
+      ...(typeof record.pid === "number" ? { pid: record.pid } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/** Read the home a daemon serves from `<origin>/health`. Undefined when unknown/unreachable. */
+export async function fetchDaemonHealthHome(targetUrl: string, opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}): Promise<string | undefined> {
+  return (await fetchDaemonHealthInfo(targetUrl, opts))?.home
+}
+
+function callerInstanceId(callerHome: string): string | undefined {
+  try {
+    const value = readFileSync(join(callerHome, "instance-id"), "utf8").trim()
+    return value !== "" ? value : undefined
   } catch {
     return undefined
   }
 }
 
 /**
- * Refuse a mutating daemon call when the answering daemon's `/health` names
- * another home, unless the target was explicitly given. An unreachable daemon
- * or an older one without `home` is allowed (the call itself reports it).
+ * Refuse an operation when the answering daemon serves another home/config.
+ * `/health.home` is authoritative when present; otherwise (or as well) the
+ * persisted `instance-id` of the caller's home and the configured workspace
+ * identify a mismatch (an old daemon without `home`, or a custom HOME falling
+ * back to the main daemon's port). An unreachable daemon is allowed (the call
+ * itself reports it). Explicit targets skip the check.
+ */
+export async function checkDaemonIdentity(
+  targetUrl: string,
+  opts: CheckDaemonIdentityOptions = {},
+  verb = "app",
+): Promise<WriteHomeCheck> {
+  const env = opts.env ?? process.env
+  const explicit = opts.explicit ?? daemonTargetExplicit(env, opts.flagPort, opts.flagUrl)
+  const health =
+    opts.health ??
+    (explicit
+      ? undefined
+      : await fetchDaemonHealthInfo(targetUrl, {
+          ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+          ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+        }))
+  if (explicit) return { ok: true }
+  if (health === undefined) return { ok: true }
+  const daemonHome = health.home
+  const daemonInstance = health.instanceId
+  const daemonWorkspace = health.workspace !== undefined && health.workspace.trim() !== "" ? health.workspace : undefined
+  if (daemonHome === undefined && daemonInstance === undefined && daemonWorkspace === undefined) return { ok: true }
+  const callerHome = opts.callerHome ?? callerAgentprotoHome(env)
+  const localInstance = callerInstanceId(callerHome)
+  const homeMismatch = daemonHome !== undefined && !sameDaemonHome(callerHome, daemonHome)
+  let instanceMismatch = false
+  if (daemonInstance !== undefined) {
+    if (localInstance !== undefined) instanceMismatch = daemonInstance !== localInstance
+    else if (daemonHome === undefined || !sameDaemonHome(callerHome, daemonHome)) instanceMismatch = true
+  }
+  const workspaceMismatch =
+    opts.expectedWorkspace !== undefined &&
+    daemonWorkspace !== undefined &&
+    !sameDaemonHome(opts.expectedWorkspace, daemonWorkspace)
+  if (!homeMismatch && !instanceMismatch && !workspaceMismatch) {
+    return { ok: true, ...(daemonHome !== undefined ? { daemonHome } : {}), health }
+  }
+  const message = foreignDaemonRefusal(
+    verb,
+    targetUrl,
+    callerHome,
+    daemonHome ?? "(not reported)",
+    opts.action ?? "write",
+    {
+      ...(daemonInstance !== undefined ? { instanceId: daemonInstance } : {}),
+      ...(daemonWorkspace !== undefined ? { workspace: daemonWorkspace } : {}),
+      ...(localInstance !== undefined ? { callerInstanceId: localInstance } : {}),
+      ...(opts.expectedWorkspace !== undefined ? { expectedWorkspace: opts.expectedWorkspace } : {}),
+    },
+  )
+  return { ok: false, message, daemonHome: daemonHome ?? "", callerHome, health }
+}
+
+/**
+ * Refuse a mutating daemon call when the answering daemon serves another
+ * home/config, unless the target was explicitly given.
  */
 export async function checkDaemonWriteHome(
   targetUrl: string,
   opts: WriteHomeCheckOptions = {},
   verb = "app",
 ): Promise<WriteHomeCheck> {
-  const env = opts.env ?? process.env
-  const explicit = opts.explicit ?? daemonTargetExplicit(env, opts.flagPort)
-  if (explicit) return { ok: true }
-  const daemonHome = await fetchDaemonHealthHome(targetUrl, { ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}), ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}) })
-  if (daemonHome === undefined) return { ok: true }
-  const callerHome = opts.callerHome ?? callerAgentprotoHome(env)
-  if (sameDaemonHome(callerHome, daemonHome)) return { ok: true, daemonHome }
-  return {
-    ok: false,
-    daemonHome,
-    callerHome,
-    message: foreignDaemonRefusal(verb, targetUrl, callerHome, daemonHome),
-  }
+  return checkDaemonIdentity(targetUrl, { ...opts, action: "write" }, verb)
 }
 
 /** The part of an MCP client the forwarding guard needs: listing tools with their annotations. */
