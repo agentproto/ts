@@ -92,7 +92,6 @@ export interface InboundHandlerDeps {
   isPublicRequest: (req: IncomingMessage) => boolean
 }
 
-
 /** Route, mapping a refused prompt to the 403 the request answers with. */
 async function routeInboundOrRefuse(
   deps: InboundHandlerDeps,
@@ -411,4 +410,5 @@ export async function handleProviderInbound(
   await routeInboundOrRefuse(deps, normalized.msg, mode, res)
   if (deps.endpointStore.get(slug) === endpoint) {
     deps.endpointStore.updateLastSeen(slug, Date.now())
-  }}
+  }
+}
