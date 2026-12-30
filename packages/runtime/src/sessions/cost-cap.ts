@@ -10,6 +10,11 @@
  * earlier conversations of the chain, and the old spend when a resumed adapter's
  * meter starts again from zero (seen as a total below `costResumedAtUsd`).
  *
+ * Limit: an adapter does not say whether the meter of a resumed conversation went
+ * on or started again. If it started again and its first reading is already above
+ * the old one, the two look the same and the old conversation's spend is missed,
+ * once. A conversation known to be new is always carried exactly.
+ *
  * After a cost-cap stop there are two ways on:
  *   - a plain restart asked for by a person or the parent grants the same amount
  *     again, counted from there (`costCapBaseUsd`);
@@ -54,7 +59,7 @@ export function costCapFields(row: CostCapFields): CostCapFields {
 /** Why `maxCostUsd` cannot be the new ceiling of `prev`'s chain, or undefined. */
 export function costCapRaiseProblem(prev: CappedRow, maxCostUsd: number | undefined): string | undefined {
   if (maxCostUsd === undefined) return undefined
-  if (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0) return "maxCostUsd must be a positive number of dollars"
+  if (typeof maxCostUsd !== "number" || !Number.isFinite(maxCostUsd) || maxCostUsd <= 0) return "maxCostUsd must be a positive number of dollars"
   const spent = chainCostUsd(prev)
   if (maxCostUsd > spent) return undefined
   return `maxCostUsd is the ceiling for everything this session has spent, ${usd(spent)} so far: give an amount above it`
@@ -74,11 +79,13 @@ export function mayRenewCostCap(callerId: string | undefined, prev: { parentSess
 }
 
 /** The cap when `prev`'s conversation is resumed. `renew`: grant the amount again
- *  after a cost-cap stop. `raisedTo`: the new ceiling given with the restart. */
-export function costCapOnResume(prev: CappedRow, renew: boolean, raisedTo?: number): CostCapFields {
+ *  after a cost-cap stop. `raisedTo`: the new ceiling given with the restart.
+ *  `blank`: the conversation could not be loaded and a new one starts. */
+export function costCapOnResume(prev: CappedRow, renew: boolean, raisedTo?: number, blank = false): CostCapFields {
   const next = nextCeiling(prev, renew, raisedTo)
   if (next.maxCostUsd === undefined) return {}
   const spent = chainCostUsd(prev)
+  if (blank) return { ...next, ...(spent > 0 ? { costCarriedUsd: spent } : {}) }
   return {
     ...next,
     ...(prev.costCarriedUsd !== undefined ? { costCarriedUsd: prev.costCarriedUsd } : {}),
@@ -90,10 +97,7 @@ export function costCapOnResume(prev: CappedRow, renew: boolean, raisedTo?: numb
  *  `requested`: the ceiling of the original spawn, for a row that predates the
  *  descriptor field. */
 export function costCapOnContinue(prev: CappedRow, requested: number | undefined, renew: boolean): CostCapFields {
-  const next = nextCeiling({ ...prev, maxCostUsd: prev.maxCostUsd ?? requested }, renew)
-  if (next.maxCostUsd === undefined) return {}
-  const spent = chainCostUsd(prev)
-  return { ...next, ...(spent > 0 ? { costCarriedUsd: spent } : {}) }
+  return costCapOnResume({ ...prev, maxCostUsd: prev.maxCostUsd ?? requested }, renew, undefined, true)
 }
 
 /** Same-id revival: set the cap in place and drop the spent end reason. */

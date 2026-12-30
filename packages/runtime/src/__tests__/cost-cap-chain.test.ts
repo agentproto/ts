@@ -42,7 +42,11 @@ function metered(sessionId: string, costs: number[], used = 10): AgentSessionLik
   }
 }
 
-const POLICY = resolveContextContinuityPolicy({ mode: "auto", continueFreshAtPct: 75, hardStopAtPct: 90 })
+const POLICY = resolveContextContinuityPolicy(undefined, undefined, undefined, {
+  mode: "auto",
+  continueFreshAtPct: 75,
+  hardStopAtPct: 90,
+})
 
 let tmp: string
 let reg: SessionsRegistry
@@ -115,6 +119,20 @@ describe("a fresh continuation", () => {
     expect(reg.get(c.id)).toMatchObject({ status: "killed", endedReason: "cost-cap-exceeded" })
   })
 
+  it.each([
+    ["asked for by the operator or the parent, grants the amount again", true, 31],
+    ["any other one keeps the cap spent", undefined, undefined],
+  ])("of a session stopped by its cap: %s", async (_name, renewCostCap, base) => {
+    spawn("sess_a", [31], { maxCostUsd: 30 })
+    await reg.sendPrompt("sess_a", "go")
+    const { descriptor } = await continueAgentSessionFresh({ registry: reg, resolveAgentAdapter: resolver }, reg.get("sess_a")!, {
+      baseDir: tmp,
+      ...(renewCostCap ? { renewCostCap } : {}),
+    })
+    expect(descriptor).toMatchObject({ maxCostUsd: 30, costCarriedUsd: 31 })
+    expect(descriptor.costCapBaseUsd).toBe(base)
+  })
+
   it("leaves an uncapped session uncapped", async () => {
     spawn("sess_a", [20])
     await reg.sendPrompt("sess_a", "go")
@@ -179,10 +197,34 @@ describe("raising the cap", () => {
     expect(reg.get(desc.id)?.endedReason).toBe("cost-cap-exceeded")
   })
 
+  it("counts the old spend exactly when the conversation cannot be loaded and starts blank", async () => {
+    spawn("sess_a", [12], { maxCostUsd: 30, costCarriedUsd: 20 })
+    await reg.sendPrompt("sess_a", "go")
+    let refused = false
+    const forgetful: AgentAdapterResolver = async () => ({
+      startSession: (async (o: { resumeSessionId?: string }) => {
+        if (o.resumeSessionId && !refused) {
+          refused = true
+          throw new Error("Resource not found")
+        }
+        return metered("acp_blank", [20])
+      }) as never,
+      commandPreview: "mock",
+    })
+    const { desc, resumeFallback } = await restartAgentSession(reg, forgetful, reg.get("sess_a")!, {
+      forceAgentResume: true,
+      overrides: { maxCostUsd: 50 },
+    })
+    expect(resumeFallback).toBe(true)
+    expect(desc.costCarriedUsd).toBe(32)
+    await reg.sendPrompt(desc.id, "one") // 32 + 20, above the old meter value of 12
+    expect(reg.get(desc.id)?.endedReason).toBe("cost-cap-exceeded")
+  })
+
   it("refuses an amount already spent, before starting anything", async () => {
     spawn("sess_a", [12], { maxCostUsd: 30, costCarriedUsd: 20 })
     await reg.sendPrompt("sess_a", "go")
-    for (const maxCostUsd of [32, 0, Number.NaN]) {
+    for (const maxCostUsd of [32, 0, Number.NaN, true as never, "60" as never]) {
       await expect(
         restartAgentSession(reg, resolver, reg.get("sess_a")!, { forceAgentResume: true, overrides: { maxCostUsd } }),
       ).rejects.toBeInstanceOf(RestartOverrideError)

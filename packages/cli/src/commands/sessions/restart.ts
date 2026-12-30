@@ -279,6 +279,14 @@ export async function runRestart(args: readonly string[]): Promise<number> {
     }
   }
 
+  const maxCostUsd = values["max-cost-usd"] === undefined ? undefined : Number(values["max-cost-usd"])
+  if (maxCostUsd !== undefined && !(Number.isFinite(maxCostUsd) && maxCostUsd > 0)) {
+    process.stderr.write(
+      `agentproto sessions restart: invalid --max-cost-usd "${values["max-cost-usd"]}", expected a positive USD amount, e.g. --max-cost-usd 60\n`,
+    )
+    return 2
+  }
+
   let autoCompactAtTokens: number | undefined
   try {
     autoCompactAtTokens = parseAutoCompactTokens(values["auto-compact-at-tokens"])
@@ -311,7 +319,7 @@ export async function runRestart(args: readonly string[]): Promise<number> {
           url: `${endpoint.url}/sessions/${encodeURIComponent(prev.id)}/restart`,
           body: {
             ...(values.model ? { model: values.model } : {}),
-            ...(values["max-cost-usd"] !== undefined ? { maxCostUsd: Number(values["max-cost-usd"]) } : {}),
+            ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
             ...(values["access-profile"] ? { access: { profileRef: values["access-profile"] } } : {}),
             ...(prev.contextContinuity || autoCompactAtTokens !== undefined
               ? { contextContinuity: {
