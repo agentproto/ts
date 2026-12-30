@@ -303,7 +303,7 @@ export const claudeCode: AgentCliHandle = defineHarness({
     // changing the pin above means proving it again before changing it here.
     nativeToolsOff: {
       via: "claude-options",
-      provenOn: { "@agentclientprotocol/claude-agent-acp": "0.119.2" },
+      provenOn: { "@agentclientprotocol/claude-agent-acp": "0.120.1" },
       binaryEnv: ["CLAUDE_CODE_EXECUTABLE"],
     },
     // AIP-72 section 9: the driver projects in-force memory into the
