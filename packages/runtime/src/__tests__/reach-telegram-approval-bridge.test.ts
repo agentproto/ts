@@ -69,6 +69,7 @@ function plain(html: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
+    .replace(/^│ /gm, "")
 }
 
 const CUT = /\[cut here: (\d+) more characters\. Full text on the approval page \("Voir"\)\.\]/
@@ -222,8 +223,8 @@ describe("createApprovalTelegramBridge", () => {
     const sends = tg.calls.filter(c => c.method === "sendMessage")
     expect(sends.length).toBeGreaterThan(1)
     // The whole request, nothing cut, nothing pointing at a page that does not exist.
-    const joined = plain(sends.map(c => String(c.body.text)).join("\n"))
-    expect(joined.split("long text").length - 1).toBe(600)
+    const joined = sends.map(c => plain(String(c.body.text))).join("")
+    expect(joined).toContain("long text ".repeat(600))
     expect(joined).not.toMatch(CUT)
     expect(joined).not.toContain("approval page")
     expect(joined).toContain("Requested by: an agent session")
@@ -693,9 +694,9 @@ describe("createApprovalTelegramBridge", () => {
       })
       expect(text).toContain('<a href="https://acme.test/safe">Safe</a>')
       expect(text.match(/<a href=/g)).toHaveLength(1)
-      expect(text).toContain("label: Email\nurl: mailto:review@example.test")
-      expect(text).toContain("label: Plain\nurl: http://acme.test/x")
-      expect(text).toContain("label: Not a url\nurl: nope")
+      expect(plain(text)).toContain("label: Email\nurl: mailto:review@example.test")
+      expect(plain(text)).toContain("label: Plain\nurl: http://acme.test/x")
+      expect(plain(text)).toContain("label: Not a url\nurl: nope")
     })
 
     it("counts omitted sections and links and shows the malformed entries that fit", async () => {
@@ -783,15 +784,15 @@ describe("createApprovalTelegramBridge", () => {
         [
           "<b>Approval needed: linkedin · linkedin_react</b>",
           "Kind: bureau.recipe-write",
-          "<b>recipe</b>: linkedin",
-          "<b>version</b>: 1.0.1",
-          "<b>tool</b>: linkedin_react",
-          "<b>preview</b>: React to post 42",
+          "│ <b>recipe</b>: linkedin",
+          "│ <b>version</b>: 1.0.1",
+          "│ <b>tool</b>: linkedin_react",
+          "│ <b>preview</b>: React to post 42",
           "",
-          "<b>counts:</b>",
-          "<b>likes</b>: 3",
+          "│ <b>counts:</b>",
+          "│ <b>likes</b>: 3",
           "",
-          "<b>skipped</b>: null",
+          "│ <b>skipped</b>: null",
           "",
           FOOTER_SESSION,
           "Expires: X",
@@ -825,7 +826,7 @@ describe("createApprovalTelegramBridge", () => {
   })
 
   describe("readable card", () => {
-    it("sends Telegram HTML: the approval's text is escaped and its Markdown is rendered, never shown raw", async () => {
+    it("escapes and decorates approval text in Telegram HTML", async () => {
       const bridge = makeBridge()
       bridge.start()
       request({
@@ -843,13 +844,14 @@ describe("createApprovalTelegramBridge", () => {
       const html = String(send.body.text)
       expect(html).toContain("Send &lt;b&gt;now&lt;/b&gt; &amp; wait")
       expect(html).toContain("<b>Cover &lt;letter&gt;</b>")
-      expect(html).toContain("<b>Letter</b>")
-      expect(html).toContain("<b>Merci</b> pour <code>cv.pdf</code>")
+      expect(html).toContain("<b># Letter</b>")
+      expect(html).toContain("<b>**Merci**</b> pour <code>`cv.pdf`</code>")
       expect(html).toContain('<a href="https://acme.test/o?a=1&amp;b=2">l\'offre</a>')
-      expect(html).toContain("Field | Value\nName | Jeremy")
-      expect(html).toContain("<pre>raw &lt;code&gt;</pre>")
+      expect(html).toContain("│ | Field | Value |\n│ |---|---|\n│ | Name | Jeremy |")
+      expect(html).toContain("<pre>```\n│ raw &lt;code&gt;\n│ ```</pre>")
       const text = plain(html)
-      expect(text).not.toMatch(/(^|\n)#|\*\*|`|\|-/)
+      expect(text).toContain("# Letter")
+      expect(text).toContain("l'offre (https://acme.test/o?a=1&b=2)")
       bridge.stop()
     })
 
@@ -919,7 +921,7 @@ describe("createApprovalTelegramBridge", () => {
       expect(second.method).toBe("sendMessage")
       expect(second.body.parse_mode).toBeUndefined()
       expect(String(second.body.text)).toContain("a < b")
-      expect(String(second.body.text)).toContain("Note\nbold")
+      expect(String(second.body.text)).toContain("│ Note\n│ **bold**")
       expect(buttons(second).map(b => b.text)).toEqual(["Approve", "Refuse"])
       expect(errors).toHaveLength(1)
       bridge.stop()
@@ -990,10 +992,10 @@ describe("createApprovalTelegramBridge", () => {
         "<b>Approval needed: linkedin · linkedin_react</b>
         Kind: bureau.recipe-write
 
-        <b>recipe</b>: linkedin
-        <b>tool</b>: react
-        <b>body</b>:
-        <b>n</b>: 3
+        │ <b>recipe</b>: linkedin
+        │ <b>tool</b>: react
+        │ <b>body</b>:
+        │ <b>n</b>: 3
 
         <i>[cut here: 5000 more characters. Full text on the approval page ("Voir").]</i>
 
@@ -1133,6 +1135,7 @@ describe("createApprovalTelegramBridge", () => {
       expect(tg.calls.map(c => c.method)).toEqual(["sendMessage"])
       const text = plain(String(tg.calls[0]!.body.text))
       expect(text).toMatch(/fileName: cv.pdf\n\s+sizeBytes: 11/)
+      expect(text).toContain("Files: cv.pdf (not sent here)")
       expect(text).not.toContain('[{"fileName"')
       expect(text).not.toContain("NOT attached")
       bridge.stop()

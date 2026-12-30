@@ -25,21 +25,31 @@ function plain(html: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
+    .replace(/^│ /gm, "")
 }
 
 describe("textToHtml", () => {
   it("keeps literal text on both fence lines and blank lines inside the block", () => {
     const text = ["``` opening <note>", "first", "", "", "last", "``` closing & note"].join("\n")
-    expect(textToHtml(text)).toBe("<pre> opening &lt;note&gt;\nfirst\n\n\nlast</pre>\n closing &amp; note")
+    expect(textToHtml(text)).toBe("<pre>``` opening &lt;note&gt;\nfirst\n\n\nlast\n``` closing &amp; note</pre>")
   })
 
   it("preserves a shorter fence inside a fenced block", () => {
-    expect(textToHtml("````\n``` literal\n````")).toBe("<pre>``` literal</pre>")
+    expect(textToHtml("````\n``` literal\n````")).toBe("<pre>````\n``` literal\n````</pre>")
   })
 
-  it("preserves unmatched heading markers and code while formatting matched bold", () => {
-    expect(textToHtml("# **Title** `**literal**` remaining** ##"))
-      .toBe("<b>Title <code>**literal**</code> remaining**</b>")
+  it("keeps literal line and inline markers in plain text", () => {
+    const text = "# Sample\n> text\n---\n| a | b |\n**bold** and `code`"
+    const html = textToHtml(text)
+    expect(html).toContain("<b>**bold**</b> and <code>`code`</code>")
+    expect(htmlToPlain(html)).toBe(text)
+  })
+
+  it("renders long lines of repeated characters", () => {
+    const input = `${" ".repeat(40_000)}sample\n${"[".repeat(40_000)}`
+    const start = performance.now()
+    expect(textToHtml(input)).toBe(input)
+    expect(performance.now() - start).toBeLessThan(400)
   })
 })
 
@@ -95,7 +105,7 @@ describe("a free-form preview, same shape as a real dunning request (invented da
           agency: "Northwind Studio",
           email: "hello@northwind.example",
           subject: "Spring catalogue",
-          body: "Hello,\\n\\nWe have a new catalogue for you.\\nIt ships next week.",
+          body: "Hello,\n\nWe have a new catalogue for you.\nIt ships next week.",
           capture: "shot.png",
         },
       ],
@@ -202,8 +212,8 @@ describe("a free-form preview, same shape as a real dunning request (invented da
     const { messages, hidden } = describeApprovalMessages(long as never)
     expect(hidden).toBe(0)
     expect(messages.length).toBeGreaterThan(1)
-    const joined = plain(messages.join("\n"))
-    expect(joined.split("long text").length - 1).toBe(600)
+    const joined = messages.map(plain).join("")
+    expect(joined).toContain("long text ".repeat(600))
     expect(joined).not.toContain("sess_invented_123")
   })
 })
@@ -244,23 +254,23 @@ describe("a device-grant request, as the daemon writes it", () => {
     expect(text).not.toMatch(/[{}]|"text"|"title"|"verified"/)
   })
 
-  it("renders the existing conventional fixture byte for byte", () => {
+  it("keeps preview text within the quoted part of the card", () => {
     const html = `<b>Approval needed: Let one browser act for the app @acme/notes</b>
 Kind: app_device_grant
 
-A page of the app @acme/notes asks that one browser may act for this app for 12 hours. Key fingerprint: abababababab.
+│ A page of the app @acme/notes asks that one browser may act for this app for 12 hours. Key fingerprint: abababababab.
 
-<b>App</b>
-@acme/notes
+│ <b>App</b>
+│ @acme/notes
 
-<b>Key fingerprint</b>
-abababababab
+│ <b>Key fingerprint</b>
+│ abababababab
 
-<b>Duration</b>
-12 hours
+│ <b>Duration</b>
+│ 12 hours
 
-<b>Name given by the page (not verified)</b>
-My laptop
+│ <b>Name given by the page (not verified)</b>
+│ My laptop
 
 Requested by a page of the app @acme/notes (key abababababab), not by the operator: refuse if you did not ask for it`
     expect(describeApproval(record as never)).toBe(html)
@@ -294,7 +304,7 @@ describe("every field of the preview", () => {
         null,
       ],
     }))
-    expect(html).toContain('<a href="https://example.test/receipt">Receipt</a>\namount: 25')
+    expect(html).toContain('<a href="https://example.test/receipt">Receipt</a> (https://example.test/receipt)\n│ amount: 25')
     expect(plain(html)).toContain("label: 17\nurl: https://example.test/order\namount: null\nlabel: Copy\nurl: http://example.test/copy\nnull")
     expect(html.match(/<a href=/g)).toHaveLength(1)
   })
@@ -318,7 +328,7 @@ describe("every field of the preview", () => {
     expect(hidden).toBe(0)
     expect(incomplete).toBeUndefined()
     expect(messages.length).toBeGreaterThan(1)
-    expect(messages.map(htmlToPlain).join("")).toContain(`https://example.test/${token}`)
+    expect(messages.map(plain).join("")).toContain(`https://example.test/${token}`)
     expect(messages.every(message => !message.includes("<field>") && htmlToPlain(message).length <= 3800)).toBe(true)
   })
 

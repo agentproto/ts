@@ -59,6 +59,7 @@ import {
   shortName,
   type AttachmentFile,
 } from "@agentproto/reach"
+import { visiblePreviewText } from "@agentproto/reach/preview"
 
 import { attachmentKind } from "./attachments.js"
 import {
@@ -67,6 +68,9 @@ import {
   pageRequiredNoticeHtml,
   escapeHtml,
   htmlToPlain,
+  isMailPreview,
+  MAX_BODY_CHARS,
+  splitCardMessages,
   type AttachmentLine,
   type FileNames,
 } from "./approval-card-text.js"
@@ -90,6 +94,11 @@ const WAIT_CALLBACK = /^(fu_[a-z0-9]{1,40}):(drop|snooze:[a-z0-9-]{1,16})$/
  *  label longer than this is shortened with a visible ellipsis, and each
  *  deferral gets its own row so three of them never share the width. */
 const MAX_WAIT_BUTTON_CHARS = 28
+const MAX_FORMATTING_ENTITIES = 100
+
+function withPreface(text: string, preface?: string): string {
+  return preface ? `${escapeHtml(visiblePreviewText(preface, false, true))}\n\n${text}` : text
+}
 
 function waitButtonLabel(label: string): string {
   const flat = label.replace(/\s+/g, " ").trim()
@@ -393,29 +402,38 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     ]
   }
 
-  /** Send one card message. A card is never lost to a markup error: when
-   *  Telegram refuses the HTML, it goes again as plain text. */
-  async function sendCardMessage(
+  /** Send one bounded part of the card. */
+  async function sendCardPart(
     text: string,
     keyboard: Array<Array<Record<string, unknown>>>,
   ): Promise<{ messageId: number; text: string; parseMode?: "HTML" }> {
     const replyMarkup = { inline_keyboard: keyboard }
-    try {
-      const result = await call("sendMessage", {
-        chat_id: chatId,
-        text,
-        parse_mode: "HTML",
-        link_preview_options: { is_disabled: true },
-        reply_markup: replyMarkup,
-      })
-      return { messageId: Number(result.message_id), text, parseMode: "HTML" }
-    } catch (err) {
-      if (!/parse|entit|tag/i.test(err instanceof Error ? err.message : "")) throw err
-      reportError(err)
-      const plain = htmlToPlain(text)
-      const result = await call("sendMessage", { chat_id: chatId, text: plain, reply_markup: replyMarkup })
-      return { messageId: Number(result.message_id), text: plain }
+    if ((text.match(/<(?!\/)[^>]+>/g) ?? []).length <= MAX_FORMATTING_ENTITIES) {
+      try {
+        const result = await call("sendMessage", {
+          chat_id: chatId,
+          text,
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_markup: replyMarkup,
+        })
+        return { messageId: Number(result.message_id), text, parseMode: "HTML" }
+      } catch (err) {
+        if (!/parse|entit|tag/i.test(err instanceof Error ? err.message : "")) throw err
+        reportError(err)
+      }
     }
+    const plain = htmlToPlain(text)
+    const result = await call("sendMessage", {
+      chat_id: chatId, text: plain, reply_markup: replyMarkup, link_preview_options: { is_disabled: true },
+    })
+    return { messageId: Number(result.message_id), text: plain }
+  }
+
+  async function sendCardMessage(text: string, keyboard: Array<Array<Record<string, unknown>>>) {
+    const parts = htmlToPlain(text).length <= MAX_BODY_CHARS ? [text] : splitCardMessages(text)
+    for (const part of parts.slice(0, -1)) await sendCardPart(part, [])
+    return sendCardPart(parts.at(-1)!, keyboard)
   }
 
   /** Send the decision message of one card, then track and persist it: a
@@ -476,7 +494,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     present: AnnounceOptions,
   ): Promise<ApprovalTelegramAnnounceResult> {
     const { messages, hidden, incomplete: lost } = describeApprovalMessages(record, attachments, files)
-    if (present.preface) messages[0] = `${escapeHtml(present.preface)}\n\n${messages[0]}`
+    messages[0] = withPreface(messages[0]!, present.preface)
     // One body message failing must not leave the request without a way to
     // find it: the failure is reported and the rest still goes out. But a
     // decision is only offered when the whole request reached the chat: a
@@ -523,9 +541,9 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     const readNames = readAttachmentNames(record.preview)
     const listed = opts.sendAttachments === true ? undefined : readNames
     const files: FileNames | undefined = listed?.claimed
-      ? { names: listed.names.map(shortName), more: Number(listed.problems.map(p => /^(\d+) more$/.exec(p.name)?.[1]).find(Boolean) ?? 0) }
+      ? { names: listed.names, more: Number(listed.problems.map(p => /^(\d+) more$/.exec(p.name)?.[1]).find(Boolean) ?? 0) }
       : undefined
-    const pageOnly = wantsFullPage(record.preview) || (listed?.claimed ?? false)
+    const pageOnly = wantsFullPage(record.preview) || (listed?.claimed === true && !isMailPreview(record.preview))
     const token = randomBytes(6).toString("hex")
     const attachments = opts.sendAttachments === true ? await sendAttachments(record) : []
     let truncated = false
@@ -537,7 +555,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
       await postCard(
         approvalId,
         token,
-        present.preface ? `${escapeHtml(present.preface)}\n\n${notice}` : notice,
+        withPreface(notice, present.preface),
         [],
         present.ordinal ?? 1,
       )
@@ -546,7 +564,7 @@ export function createApprovalTelegramBridge(opts: ApprovalTelegramBridgeOptions
     if (truncated && !pageUrl) {
       return announceByFullText(record, attachments, files, token, present)
     }
-    const text = present.preface ? `${escapeHtml(present.preface)}\n\n${body}` : body
+    const text = withPreface(body, present.preface)
     await postCard(
       approvalId,
       token,

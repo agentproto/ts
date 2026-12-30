@@ -22,6 +22,7 @@ import {
   visiblePreviewText,
   type ReadablePreview,
 } from "@agentproto/reach/preview"
+import { MAX_ATTACHMENTS } from "@agentproto/reach"
 
 import type { BridgeApprovalRecord } from "./host.js"
 
@@ -69,78 +70,63 @@ export function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
-/** Bold, inline code and https links of one already-escaped line. A link text
- *  never spans a tag, so the tags produced here are always properly nested. */
-function inlineHtml(escaped: string, heading = false): string {
-  return escaped
-    .split(/(`[^`\n]+`)/)
-    .map(part => {
-      if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return `<code>${part.slice(1, -1)}</code>`
-      return part
-        .replace(/\*\*([^*\n]+)\*\*/g, heading ? "$1" : "<b>$1</b>")
-        .replace(
-          /\[([^\]\n<>]+)\]\((https:\/\/[^\s)<>]+)\)/g,
-          (_, label: string, url: string) => `<a href="${url.replace(/"/g, "&quot;")}">${label}</a>`,
-        )
-    })
-    .join("")
+/** Render inline formatting while retaining the text of each token. */
+function inlineHtml(line: string, heading = false): string {
+  const tokens = /`[^`]+`|\*\*[^*]+\*\*|\[([^\[\]<>]+)\]\((https:\/\/[^\s)<>]+)\)/g
+  const parts: string[] = []
+  let offset = 0
+  for (const match of line.matchAll(tokens)) {
+    const [token, label, url] = match
+    parts.push(escapeHtml(line.slice(offset, match.index)))
+    if (label !== undefined && url !== undefined && canLink(url)) {
+      parts.push(linkHtml(label, url))
+    } else {
+      const escaped = escapeHtml(token)
+      if (token.startsWith("`")) parts.push(`<code>${escaped}</code>`)
+      else if (!heading && token.startsWith("**")) parts.push(`<b>${escaped}</b>`)
+      else parts.push(escaped)
+    }
+    offset = match.index + token.length
+  }
+  parts.push(escapeHtml(line.slice(offset)))
+  return parts.join("")
 }
 
-const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
-
-/** Markdown or plain text to Telegram HTML. Plain text comes out unchanged
- *  apart from the escaping. */
+/** Markdown or plain text to Telegram HTML. */
 export function textToHtml(text: string): string {
   const out: string[] = []
   let fence: { width: number; lines: string[] } | undefined
-  for (const line of visiblePreviewText(text.replace(/\r\n?/g, "\n")).split("\n")) {
-    const marker = /^\s*(`{3,})(.*)$/.exec(line)
+  for (const line of visiblePreviewText(text.replace(/\r\n?/g, "\n"), false, true).split("\n")) {
+    const marker = /^\s*(`{3,})/.exec(line)
     if (marker && (!fence || marker[1]!.length >= fence.width)) {
-      const suffix = marker[2]!
       if (fence) {
-        if (fence.lines.length > 0) out.push(`<pre>${fence.lines.join("\n")}</pre>`)
-        if (suffix.trim() !== "") out.push(escapeHtml(suffix))
+        fence.lines.push(escapeHtml(line))
+        out.push(`<pre>${fence.lines.join("\n")}</pre>`)
         fence = undefined
       } else {
-        fence = { width: marker[1]!.length, lines: suffix.trim() === "" ? [] : [escapeHtml(suffix)] }
+        fence = { width: marker[1]!.length, lines: [escapeHtml(line)] }
       }
-      continue
-    }
-    if (fence) {
+    } else if (fence) {
       fence.lines.push(escapeHtml(line))
-      continue
+    } else {
+      const heading = /^ {0,3}#{1,6}[ \t]/.test(line)
+      const html = inlineHtml(line, heading)
+      out.push(heading ? `<b>${html}</b>` : html)
     }
-    // A table separator or a horizontal rule: layout only.
-    if (TABLE_RULE.test(line)) continue
-    const heading = /^\s{0,3}#{1,6}\s+(.*)$/.exec(line)
-    if (heading) {
-      out.push(`<b>${inlineHtml(escapeHtml(heading[1]!.replace(/\s+#+\s*$/, "")), true)}</b>`)
-      continue
-    }
-    const row = /^\s*\|(.*)\|\s*$/.exec(line)
-    const body = row
-      ? row[1]!
-          .split("|")
-          .map(cell => cell.trim())
-          .join(" | ")
-      : line.replace(/^\s*>\s?/, "").replace(/^(\s*)\*\s+/, "$1- ")
-    out.push(inlineHtml(escapeHtml(body)))
   }
-  if (fence && fence.lines.length > 0) out.push(`<pre>${fence.lines.join("\n")}</pre>`)
-  return out
-    .join("\n")
-    .split(/(<pre>[\s\S]*?<\/pre>)/g)
-    .map((part, index) => index % 2 === 0 ? part.replace(/\n{3,}/g, "\n\n") : part)
-    .join("")
-    .replace(/^\n+|\n+$/g, "")
+  if (fence) out.push(`<pre>${fence.lines.join("\n")}</pre>`)
+  return out.join("\n")
+}
+
+const QUOTE_PREFIX = "│ "
+
+function quoteHtml(html: string): string {
+  return html.replace(/^(?=[^\n])/gm, QUOTE_PREFIX)
 }
 
 /** The card as plain text: what is sent when Telegram refuses the HTML. */
 export function htmlToPlain(html: string): string {
   return html
-    .replace(/<a href="([^"]*)">([^<]*)<\/a>/g, (_, url: string, label: string) =>
-      label === url ? url : `${label}: ${url}`,
-    )
     .replace(/<[^>]+>/g, "")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -174,7 +160,7 @@ export function cutText(text: string, max: number): Cut {
   else if (space >= floor) end = space
   const last = text.charCodeAt(end - 1)
   if (last >= 0xd800 && last <= 0xdbff) end--
-  const kept = text.slice(0, end).replace(/\s+$/, "")
+  const kept = text.slice(0, end).trimEnd()
   return { text: kept, hidden: text.length - kept.length }
 }
 
@@ -195,11 +181,11 @@ function notice(cut: Cut): string {
 }
 
 /** `text` as HTML, followed by the cut notice when it was cut. */
-function cutHtml(cut: Cut, inline = false): string {
-  const html = textToHtml(cut.text)
+function cutHtml(cut: Cut): string {
+  const html = quoteHtml(textToHtml(cut.text))
   const mark = notice(cut)
   if (!mark) return html
-  return html ? `${html}${inline ? " " : "\n"}${mark}` : mark
+  return html ? `${html}\n${mark}` : mark
 }
 
 /** Water-filling split of `budget` over the texts: a short text keeps its
@@ -250,7 +236,7 @@ function clipLabel(value: string, max: number): string {
   return value.length > max ? `${cutText(value, max).text}...` : value
 }
 
-const labelText = (key: string): string => visiblePreviewText(key, true) || '""'
+const labelText = (key: string): string => visiblePreviewText(key, true, true) || '""'
 
 /** One field, with any nested fields rendered by the same walker. */
 function fieldText(key: string, value: unknown, onLoss: () => void): string {
@@ -265,11 +251,12 @@ function remainingFields(item: Record<string, unknown>, used: ReadonlySet<string
 
 function linkHtml(label: string, url: string): string {
   const href = escapeHtml(url).replace(/"/g, "&quot;")
-  return `<a href="${href}">${escapeHtml(label)}</a>`
+  const link = `<a href="${href}">${escapeHtml(label)}</a>`
+  return label === url ? link : `${link} (${escapeHtml(url)})`
 }
 
 function canLink(url: unknown): url is string {
-  if (typeof url !== "string" || url.length > MAX_URL_CHARS || visiblePreviewText(url, true) !== url || /\s/u.test(url)) return false
+  if (typeof url !== "string" || url.length > MAX_URL_CHARS || visiblePreviewText(url, true, true) !== url || /\s/u.test(url)) return false
   try {
     return new URL(url).protocol === "https:"
   } catch {
@@ -301,7 +288,7 @@ function readConvention(preview: Record<string, unknown>, full = false, onLoss: 
       const body = item[bodyKey] as string
       fields.add(bodyKey)
       if (bodyKey === "body" && item.text === body) fields.add("text")
-      parts.push({ text: visiblePreviewText(body.replace(/\r\n?/g, "\n")) })
+      parts.push({ text: visiblePreviewText(body.replace(/\r\n?/g, "\n"), false, true) })
     }
     const rest = remainingFields(item, fields, onLoss)
     if (rest.length || (parts.length === 0 && fields.size === 0)) {
@@ -321,7 +308,7 @@ function readConvention(preview: Record<string, unknown>, full = false, onLoss: 
     const html = link
       ? [linkHtml(link.label, link.url), ...extras.map(escapeHtml)].join("\n")
       : escapeHtml(readableValue(item, onLoss).text)
-    const size = link ? link.label.length + link.url.length + extras.reduce((length, part) => length + part.length + 1, 0) : visibleLength(html)
+    const size = visibleLength(html) + QUOTE_PREFIX.length
     if (!full && (links.length >= MAX_LINKS || linkChars + size > MAX_LINKS_CHARS)) {
       moreLinks++
       continue
@@ -374,7 +361,40 @@ function attachmentsBlock(attachments: readonly AttachmentLine[]): string | unde
       ? `${escapeHtml(labelText(a.name))} (${escapeHtml(a.sent.size)}), sent above`
       : `${escapeHtml(labelText(a.name))}: <b>NOT attached</b>, ${escapeHtml(labelText(a.problem ?? "not sent"))}`,
   )
-  return `<b>Attachments</b>\n${lines.join("\n")}`
+  return `<b>Attachments</b>\n${quoteHtml(lines.join("\n"))}`
+}
+
+export function isMailPreview(preview: unknown): boolean {
+  return isRecord(preview) && preview.kind === "mail"
+}
+
+function cardAttachments(
+  preview: unknown,
+  attachments: readonly AttachmentLine[],
+  files: FileNames | undefined,
+  pointer: "page" | "chat",
+): { block?: string; shownNames: readonly string[]; lost: boolean } {
+  const mail = isMailPreview(preview)
+  let names = files
+  if (mail && isRecord(preview) && Array.isArray(preview.attachments)) {
+    const sent = new Set(attachments.filter(a => a.sent).map(a => a.name))
+    const unsent = new Set<string>()
+    for (const item of preview.attachments) {
+      const name = attachmentNameOf(item) ?? (isRecord(item)
+        ? [item.name, item.filename, item.fileName].find(value => typeof value === "string" && value.trim() !== "")
+        : undefined)
+      if (typeof name === "string" && name.trim() !== "" && !sent.has(name)) unsent.add(name)
+    }
+    names = { names: [...unsent].slice(0, MAX_ATTACHMENTS), more: Math.max(0, unsent.size - MAX_ATTACHMENTS) }
+  }
+  const transfers = attachmentsBlock(mail ? attachments.filter(a => a.sent) : attachments)
+  const listed = names ? filesBlock(names, mail ? "chat" : pointer) : undefined
+  return {
+    block: mail ? [transfers, listed].filter(Boolean).join("\n\n") || undefined : transfers ?? listed,
+    shownNames: [...attachments.map(a => a.name), ...(names?.names ?? [])],
+    lost: (!mail && attachments.some(a => !a.sent)) || (names?.more ?? 0) > 0 ||
+      names?.names.some(name => labelText(name).length > MAX_LABEL_CHARS) === true,
+  }
 }
 
 function headHtml(record: BridgeApprovalRecord): string {
@@ -409,7 +429,7 @@ function conventionHtml(
     extraParts.push(escapeHtml(field))
   }
   const moreExtras = conv.rest.length - extraParts.length
-  const extras = extraParts.length > 0 ? [extraParts.join(extraParts.some(part => part.includes("\n")) ? "\n" : " · ")] : []
+  const extras = extraParts.length > 0 ? [quoteHtml(extraParts.join(extraParts.some(part => part.includes("\n")) ? "\n" : " · "))] : []
   if (moreExtras > 0) extras.push(`<i>+${moreExtras} more details on the approval page ("Voir").</i>`)
 
   const shown = conv.sections.slice(0, COMPACT_MAX_SECTIONS)
@@ -420,14 +440,14 @@ function conventionHtml(
     if (summary) blocks.push(summary)
     let offset = 0
     for (const section of shown) {
-      const title = `<b>${escapeHtml(section.title)}</b>`
+      const title = quoteHtml(`<b>${escapeHtml(section.title)}</b>`)
       const parts = bodies.slice(offset, offset + section.parts.length).filter(Boolean)
       blocks.push([title, ...parts].join("\n"))
       offset += section.parts.length
     }
     if (moreSections > 0) blocks.push(`<i>${moreSections} more sections on the approval page ("Voir").</i>`)
     if (conv.links.length > 0 || conv.moreLinks > 0) {
-      const lines = [...conv.links]
+      const lines = conv.links.map(quoteHtml)
       if (conv.moreLinks > 0) lines.push(`<i>${conv.moreLinks} more links on the approval page ("Voir").</i>`)
       blocks.push(lines.join("\n"))
     }
@@ -443,7 +463,7 @@ function conventionHtml(
     .map((cut, i) => ({ text: cut.text, hidden: cut.hidden + capped[i]!.hidden }))
   if (summaryCut.hidden || moreExtras || moreSections || conv.moreLinks || cuts.some(cut => cut.hidden)) onLoss()
   return assemble(cuts.map((cut, i) => {
-    const html = parts[i]!.plain ? escapeHtml(cut.text) : textToHtml(cut.text)
+    const html = quoteHtml(parts[i]!.plain ? escapeHtml(cut.text) : textToHtml(cut.text))
     return [html, notice(cut)].filter(Boolean).join("\n")
   }))
 }
@@ -492,7 +512,7 @@ function plainPreviewHtml(
     for (const block of readable.blocks) {
       const lines: string[] = []
       if (block.title !== undefined && block.title !== "") {
-        lines.push(`<b>${escapeHtml(labelText(block.title))}</b>`)
+        lines.push(quoteHtml(`<b>${escapeHtml(labelText(block.title))}</b>`))
       }
       for (const field of block.fields) {
         const body = bodies[index]!
@@ -500,8 +520,8 @@ function plainPreviewHtml(
         const label =
           field.label !== undefined ? `<b>${escapeHtml(labelText(field.label))}</b>` : undefined
         if (label === undefined) lines.push(body)
-        else if (field.multiline) lines.push(`${label}:\n${body}`)
-        else lines.push(`${label}: ${body}`)
+        else if (field.multiline) lines.push(`${quoteHtml(`${label}:`)}\n${body}`)
+        else lines.push(`${quoteHtml(`${label}:`)} ${body}`)
       }
       if (lines.length > 0) blocks.push(lines.join("\n"))
     }
@@ -521,11 +541,11 @@ function plainPreviewHtml(
   return assemble(
     cuts.map((cut, i) => {
       const unit = units[i]!
-      const html = i === 0 && hasSummary ? textToHtml(cut.text) : escapeHtml(cut.text)
+      const content = i === 0 && hasSummary ? textToHtml(cut.text) : escapeHtml(cut.text)
+      const html = unit.label !== undefined && !unit.multiline ? content : quoteHtml(content)
       const mark = notice(cut)
       if (!mark) return html
-      const inline = unit.label !== undefined && !unit.multiline && !cut.text.includes("\n")
-      return html ? `${html}${inline ? " " : "\n"}${mark}` : mark
+      return html ? `${html}\n${mark}` : mark
     }),
   )
 }
@@ -583,6 +603,7 @@ function compactFreePreviewHtml(
       .slice(0, included)
       .map(u => u.line)
       .filter(line => line !== "")
+      .map(quoteHtml)
     const blocks = [headHtml(record)]
     if (summary) blocks.push(summary)
     if (lines.length > 0) blocks.push(lines.join("\n"))
@@ -615,7 +636,7 @@ function requesterLine(by: BridgeApprovalRecord["requestedBy"] | undefined): str
   if (by === undefined || by === null || typeof by !== "object") return "Requested by: unknown"
   // A session id is an internal handle; the reader gets who asked without it.
   if ("sessionId" in by) return "Requested by: an agent session"
-  if ("appDevice" in by) return `Requested by a page of the app ${escapeHtml(by.appDevice.appId)} (key ${escapeHtml(by.appDevice.deviceId.slice(0, 12))}), not by the operator: refuse if you did not ask for it`
+  if ("appDevice" in by) return `Requested by a page of the app ${escapeHtml(labelText(by.appDevice.appId))} (key ${escapeHtml(labelText(by.appDevice.deviceId.slice(0, 12)))}), not by the operator: refuse if you did not ask for it`
   if ("operator" in by) return "Requested by the operator"
   // A kind this card does not know: said as unknown, never as the operator.
   const unknown: never = by
@@ -643,7 +664,7 @@ export function humanExpiry(iso: string): string {
 function cardTailHtml(record: BridgeApprovalRecord): string {
   const by = record.requestedBy
   const footer = ["", requesterLine(by)]
-  if (record.expiresAt) footer.push(`Expires: ${escapeHtml(humanExpiry(record.expiresAt))}`)
+  if (record.expiresAt) footer.push(`Expires: ${escapeHtml(labelText(humanExpiry(record.expiresAt)))}`)
   return footer.join("\n")
 }
 
@@ -662,10 +683,10 @@ export function describeApproval(
   let lost = false
   const markLoss = () => { lost = true }
   const tail = cardTailHtml(record)
-  const block = attachmentsBlock(attachments) ?? (files ? filesBlock(files) : undefined)
-  const preview = withAttachmentDetails(withoutPresentation(record.preview), attachments.length ? attachments.map(a => a.name) : files?.names ?? [])
+  const { block, shownNames, lost: attachmentLoss } = cardAttachments(record.preview, attachments, files, "page")
+  const preview = withAttachmentDetails(withoutPresentation(record.preview), shownNames)
   const complete = (isRecord(preview) ? readConvention(preview, true, markLoss) : undefined) ?? readablePreview(preview, markLoss)
-  if (attachmentOrHeadLoss(record, attachments, files)) markLoss()
+  if (attachmentLoss || headLoss(record)) markLoss()
   // Evaluate the complete message, including the footer, before applying
   // the smaller limits of the page card.
   if (!lost) {
@@ -736,86 +757,40 @@ function fencedLines(html: string): string[] {
   return out
 }
 
-/** The last index at most `from` where `html` can be cut in two without
- *  breaking a tag or leaving one open: a line break inserted there leaves
- *  every tag closed. Undefined when no such boundary exists (one unbroken
- *  tag run, for example a giant link). */
-function safeCut(html: string, from: number): number | undefined {
-  let inside = false
-  let open = 0
-  let cut: number | undefined
-  for (let i = 0; i <= from; i++) {
-    const ch = html[i]!
-    if (inside) {
-      if (ch === ">") inside = false
-      continue
-    }
-    if (ch === "<") {
-      inside = true
-      open += html[i + 1] === "/" ? -1 : 1
-      continue
-    }
-    if (open === 0 && (ch === " " || ch === "\n")) cut = i
-  }
-  return cut
-}
-
-/** One over-long plain text (no tags) as pieces of at most `limit`
- *  characters, cut on line or word boundaries. `cutText` strips trailing
- *  whitespace, so a run of whitespace longer than the limit would return an
- *  empty piece and never advance: such a piece is consumed as a fixed
- *  slice instead, so the loop always makes progress. */
+/** Split a line into bounded slices without dropping its separators. */
 function cutPlain(text: string, limit: number): string[] {
-  const cap = Math.max(1, limit)
   const pieces: string[] = []
-  let rest = text
-  while (rest.length > cap) {
-    const cut = cutText(rest, cap)
-    if (cut.text.length === 0) {
-      pieces.push(rest.slice(0, cap))
-      rest = rest.slice(cap)
-      continue
+  for (let offset = 0; offset < text.length;) {
+    let end = offset + limit
+    if (end < text.length) {
+      const window = text.slice(offset, end)
+      const space = window.lastIndexOf(" ")
+      if (space >= Math.floor(limit * 0.8)) end = offset + space + 1
+      const last = text.charCodeAt(end - 1)
+      if (limit > 1 && last >= 0xd800 && last <= 0xdbff) end--
     }
-    pieces.push(cut.text)
-    rest = rest.slice(cut.text.length)
+    pieces.push(text.slice(offset, end))
+    offset = end
   }
-  if (rest.length > 0) pieces.push(rest)
   return pieces
 }
 
-/** One over-long line of inline HTML as pieces of at most `limit` visible
- *  characters, cut at word boundaries that leave every tag closed; a line
- *  with no such boundary is cut as plain text, losing only its formatting. */
-function cutInline(line: string, limit: number): string[] {
-  const pieces: string[] = []
-  let rest = line
-  while (visibleLength(rest) > limit) {
-    const at = safeCut(rest, limit)
-    if (at === undefined) return [...pieces, ...cutPlain(htmlToPlain(rest), limit).map(escapeHtml)]
-    pieces.push(rest.slice(0, at))
-    rest = rest.slice(at + 1)
-  }
-  return [...pieces, rest]
-}
-
-/** One line over the message limit as pieces that each fit: a fenced block
- *  becomes one `<pre>` per fenced line, so the tag is never broken. */
+/** Drop formatting when a single line or fenced block needs more than one message. */
 function splitLongLine(line: string, limit: number): string[] {
   if (visibleLength(line) <= limit) return [line]
-  if (line.startsWith("<pre>") && line.endsWith("</pre>")) {
-    const inner = htmlToPlain(line)
-    return inner.split("\n").flatMap(part =>
-      visibleLength(part) > limit
-        ? cutPlain(part, limit).map(piece => `<pre>${escapeHtml(piece)}</pre>`)
-        : [`<pre>${escapeHtml(part)}</pre>`],
-    )
-  }
-  return cutInline(line, limit)
+  const plain = htmlToPlain(line)
+  return plain.split("\n").flatMap(part => {
+    const quoted = part.startsWith(QUOTE_PREFIX) && limit > QUOTE_PREFIX.length
+    const prefix = quoted ? QUOTE_PREFIX : ""
+    const text = part.slice(prefix.length)
+    return text.length ? cutPlain(text, limit - prefix.length).map(piece => prefix + escapeHtml(piece)) : [prefix]
+  })
 }
 
 /** `html` as Telegram messages whose parsed text is at most `limit`
  *  characters, split on line boundaries so no tag is ever broken. */
 export function splitCardMessages(html: string, limit = MAX_BODY_CHARS): string[] {
+  limit = Math.max(1, limit)
   const messages: string[] = []
   let current: string[] = []
   let length = 0
@@ -828,9 +803,9 @@ export function splitCardMessages(html: string, limit = MAX_BODY_CHARS): string[
   for (const line of fencedLines(html)) {
     for (const piece of splitLongLine(line, limit)) {
       const len = visibleLength(piece)
-      if (length > 0 && length + 1 + len > limit) flush()
+      if (current.length > 0 && length + 1 + len > limit) flush()
+      length += (current.length > 0 ? 1 : 0) + len
       current.push(piece)
-      length += (length > 0 ? 1 : 0) + len
     }
   }
   flush()
@@ -858,14 +833,8 @@ function readableFullHtml(readable: ReadablePreview): string {
   return parts.join("\n\n")
 }
 
-function attachmentOrHeadLoss(
-  record: BridgeApprovalRecord,
-  attachments: readonly AttachmentLine[],
-  files: FileNames | undefined,
-): boolean {
-  return labelText(record.title).length > MAX_CARD_TITLE_CHARS || labelText(record.kind).length > MAX_KIND_CHARS ||
-    attachments.some(attachment => !attachment.sent) ||
-    files?.names.some(name => labelText(name).length > MAX_LABEL_CHARS) === true || (files?.more ?? 0) > 0
+function headLoss(record: BridgeApprovalRecord): boolean {
+  return labelText(record.title).length > MAX_CARD_TITLE_CHARS || labelText(record.kind).length > MAX_KIND_CHARS
 }
 
 /** The whole request as Telegram HTML for a setup with no approval page.
@@ -876,9 +845,9 @@ export function describeApprovalFull(
   files?: FileNames,
   onLoss: () => void = () => {},
 ): string {
-  const block = attachmentsBlock(attachments) ?? (files ? filesBlock(files, "chat") : undefined)
-  const preview = withAttachmentDetails(withoutPresentation(record.preview), attachments.length ? attachments.map(a => a.name) : files?.names ?? [])
-  if (attachmentOrHeadLoss(record, attachments, files)) onLoss()
+  const { block, shownNames, lost } = cardAttachments(record.preview, attachments, files, "chat")
+  const preview = withAttachmentDetails(withoutPresentation(record.preview), shownNames)
+  if (lost || headLoss(record)) onLoss()
   const complete = (isRecord(preview) ? readConvention(preview, true, onLoss) : undefined) ?? readablePreview(preview, onLoss)
   return fullPreviewHtml(record, complete, block)
 }
@@ -891,18 +860,18 @@ function fullPreviewHtml(
   const blocks: string[] = [headHtml(record)]
   if ("sections" in preview) {
     const conv = preview
-    if (conv.summary !== undefined) blocks.push(textToHtml(conv.summary))
+    if (conv.summary !== undefined) blocks.push(quoteHtml(textToHtml(conv.summary)))
     for (const section of conv.sections) {
-      blocks.push([
+      blocks.push(quoteHtml([
         `<b>${escapeHtml(section.title)}</b>`,
         ...section.parts.map(part => part.plain ? escapeHtml(part.text) : textToHtml(part.text)),
-      ].filter(Boolean).join("\n"))
+      ].filter(Boolean).join("\n")))
     }
-    if (conv.links.length > 0) blocks.push(conv.links.join("\n"))
-    blocks.push(...conv.rest.map(escapeHtml))
+    if (conv.links.length > 0) blocks.push(quoteHtml(conv.links.join("\n")))
+    blocks.push(...conv.rest.map(field => quoteHtml(escapeHtml(field))))
   } else {
     const readable = readableFullHtml(preview)
-    if (readable !== "") blocks.push(readable)
+    if (readable !== "") blocks.push(quoteHtml(readable))
   }
   if (block) blocks.push(block)
   return blocks.join("\n\n")
@@ -920,7 +889,7 @@ function fallbackDecisionCard(
     headHtml(record),
     `<i>[${hidden} more characters not shown: no approval page is configured (approvals.uiBaseUrl).]</i>`,
   ]
-  const block = attachmentsBlock(attachments) ?? (files ? filesBlock(files, "chat") : undefined)
+  const { block } = cardAttachments(record.preview, attachments, files, "chat")
   if (block) blocks.push(block)
   return `${blocks.join("\n\n")}\n${cardTailHtml(record)}`
 }

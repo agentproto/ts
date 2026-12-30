@@ -158,6 +158,21 @@ describe("readablePreview: a free-form preview read as text, never JSON", () => 
     expect(losses).toEqual([])
     expect(readablePreview(preview).blocks[0]!.title).toBe("Notebook")
   })
+
+  it("writes invisible characters visibly in complete previews", () => {
+    const text = "a\u034f\u2800\ufe0fb\u200d\t👩‍💻 ❤️ 1️⃣"
+    expect(readableValue(text, () => {}).text).toBe("a\\u034f\\u2800\\ufe0fb\\u200d\t👩‍💻 ❤️ 1️⃣")
+    expect(readableValue("\t", () => {}).text).toBe("\t")
+    expect(readableValue(text).text).toBe(text)
+  })
+
+  it("keeps literal line break sequences in complete previews", () => {
+    const path = "C:\\new\\notes"
+    const items = [{ path }]
+    expect(readablePreview(items, () => {}).blocks).toEqual([{ title: `path: ${path}`, fields: [] }])
+    expect(readableValue(path, () => {})).toEqual({ text: path, multiline: false })
+    expect(readableValue(path)).toEqual({ text: "C:\new\notes", multiline: true })
+  })
 })
 
 describe("preview convention predicates", () => {

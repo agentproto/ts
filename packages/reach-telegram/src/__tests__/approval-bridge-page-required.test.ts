@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest"
 
 import { createApprovalTelegramBridge } from "../approval-bridge.js"
+import { htmlToPlain } from "../approval-card-text.js"
 import type { BridgeApprovalEvents, BridgeApprovalRecord, BridgeApprovalsEngine } from "../host.js"
 
 function record(preview: unknown): BridgeApprovalRecord {
@@ -23,7 +24,7 @@ function record(preview: unknown): BridgeApprovalRecord {
   }
 }
 
-function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string; failWhenTextHas?: string } = {}) {
+function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string; failWhenTextHas?: string; rejectHtml?: boolean } = {}) {
   const engine: BridgeApprovalsEngine = {
     get: id => (id === rec.id ? rec : undefined),
     decideByChannel: async () => rec,
@@ -32,16 +33,25 @@ function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string; failWhenText
     getAdapterState: () => undefined,
     listAdapterStates: () => [],
   }
-  const sent: Array<{ text: string; keyboard: Array<Array<{ text: string }>> }> = []
+  const sent: Array<{ text: string; keyboard: Array<Array<{ text: string }>>; parseMode?: string }> = []
+  let htmlAttempts = 0
   const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body ?? "{}")) as {
       text?: string
+      parse_mode?: string
       reply_markup?: { inline_keyboard: Array<Array<{ text: string }>> }
     }
     if (opts.failWhenTextHas && body.text?.includes(opts.failWhenTextHas)) {
       return new Response(JSON.stringify({ ok: false, description: "boom" }), { status: 400 })
     }
-    sent.push({ text: body.text ?? "", keyboard: body.reply_markup?.inline_keyboard ?? [] })
+    if (body.parse_mode) {
+      htmlAttempts++
+      if (opts.rejectHtml) return new Response(JSON.stringify({ ok: false, description: "can't parse entities" }), { status: 400 })
+    }
+    if ((body.parse_mode ? htmlToPlain(body.text ?? "") : body.text ?? "").length > 4096) {
+      return new Response(JSON.stringify({ ok: false, description: "message is too long" }), { status: 400 })
+    }
+    sent.push({ text: body.text ?? "", keyboard: body.reply_markup?.inline_keyboard ?? [], parseMode: body.parse_mode })
     return new Response(JSON.stringify({ ok: true, result: { message_id: sent.length } }), { status: 200 })
   }) as typeof fetch
   const events: BridgeApprovalEvents = { onAny: () => () => {} }
@@ -58,7 +68,7 @@ function setup(rec: BridgeApprovalRecord, opts: { pageUrl?: string; failWhenText
     onError: e => errors.push(e),
     ...(opts.pageUrl ? { pageUrl: () => opts.pageUrl } : {}),
   })
-  return { bridge, sent, errors }
+  return { bridge, sent, errors, htmlAttempts: () => htmlAttempts }
 }
 
 const labels = (kb: Array<Array<{ text: string }>>) => kb.flat().map(b => b.text)
@@ -82,7 +92,7 @@ describe("complete convention cards", () => {
     expect(sent).toHaveLength(1)
     expect(labels(sent[0]!.keyboard)).toEqual(["Approve", "Refuse"])
     expect(sent[0]!.text).toContain(input.summary)
-    for (const { title, text } of input.sections) expect(sent[0]!.text).toContain(`<b>${title}</b>\n${text}\n`)
+    for (const { title, text } of input.sections) expect(sent[0]!.text).toContain(`<b>${title}</b>\n│ ${text}\n`)
     expect(sent[0]!.text).not.toContain("[cut here:")
   })
 
@@ -93,6 +103,65 @@ describe("complete convention cards", () => {
     expect(sent).toHaveLength(1)
     expect(labels(sent[0]!.keyboard)).toEqual(["Voir"])
     expect(sent[0]!.text).toContain('20 more sections on the approval page ("Voir").')
+  })
+
+  it("shows link addresses and counts them toward the card limit", async () => {
+    const label = "https://example.test/label"
+    const url = "https://example.test/receipt"
+    const short = record({ summary: `[${label}](${url})`, links: [{ label, url }] })
+    const setupShort = setup(short)
+    await setupShort.bridge.announce(short.id)
+    expect(htmlToPlain(setupShort.sent[0]!.text).split(`${label} (${url})`)).toHaveLength(3)
+    expect(decisionButtons(setupShort.sent)).toEqual(["Approve", "Refuse"])
+
+    const links = Array.from({ length: 3 }, (_, i) => ({ label: `Receipt ${i}`, url: url + "a".repeat(1900 - url.length) }))
+    const long = record({ links })
+    const setupLong = setup(long, { pageUrl: "https://example.test/p/1" })
+    await setupLong.bridge.announce(long.id)
+    expect(labels(setupLong.sent[0]!.keyboard)).toEqual(["Voir"])
+  })
+
+  it("names files in mail previews and applies the file name limit", async () => {
+    const rec = record({ kind: "mail", subject: "Hello", attachments: ["letter.pdf", { fileName: "copy.pdf", sizeBytes: 11 }] })
+    const mail = setup(rec)
+    await mail.bridge.announce(rec.id)
+    expect(decisionButtons(mail.sent)).toEqual(["Approve", "Refuse"])
+    expect(htmlToPlain(mail.sent[0]!.text)).toContain("Files: letter.pdf, copy.pdf (not sent here)")
+    const long = record({ kind: "mail", attachments: [{ fileName: "a".repeat(121) + ".pdf" }] })
+    const page = setup(long, { pageUrl: "https://example.test/p/1" })
+    await page.bridge.announce(long.id)
+    expect(labels(page.sent[0]!.keyboard)).toEqual(["Voir"])
+  })
+
+  it("renders the reminder preface", async () => {
+    const rec = record({ summary: "Ready" })
+    const { bridge, sent } = setup(rec)
+    await bridge.announce(rec.id, { preface: "Reminder \u2800\u202e" })
+    expect(htmlToPlain(sent[0]!.text)).toMatch(/^Reminder \\u2800\\u202e\n\n/)
+  })
+
+  it("delivers bounded plain parts after a formatting error", async () => {
+    const rec = record({ summary: "Entire request" })
+    const preface = "0123456789".repeat(450)
+    const { bridge, sent } = setup(rec, { rejectHtml: true })
+    await bridge.announce(rec.id, { preface })
+    expect(sent.length).toBeGreaterThan(1)
+    expect(sent.every(part => !part.parseMode && part.text.length <= 4096)).toBe(true)
+    expect(sent.map(item => item.text).join("").startsWith(preface)).toBe(true)
+    expect(decisionButtons(sent.slice(0, -1))).toEqual([])
+    expect(labels(sent.at(-1)!.keyboard)).toEqual(["Approve", "Refuse"])
+    expect(sent.at(-1)!.text).toContain("Entire request")
+  })
+
+  it("keeps text and buttons over the formatting entity limit", async () => {
+    const summary = Array.from({ length: 110 }, (_, i) => `**${i}**`).join(" ")
+    const rec = record({ summary })
+    const { bridge, sent, htmlAttempts } = setup(rec)
+    await bridge.announce(rec.id)
+    expect(htmlAttempts()).toBe(0)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.text).toContain(summary)
+    expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
   })
 })
 
@@ -169,7 +238,7 @@ describe("the full-text fallback (card cut, no page address)", () => {
     expect(await bridge.announce(rec.id)).toEqual({ posted: true })
     expect(sent).toHaveLength(1)
     expect(decisionButtons(sent)).toEqual(["Approve", "Refuse"])
-    expect(sent[0]!.text).toContain("Ready\ntext: Confirm\namount: 25")
+    expect(sent[0]!.text).toContain("Ready\n│ text: Confirm\n│ amount: 25")
     expect(sent[0]!.text).toContain("note: null")
   })
 
