@@ -435,7 +435,7 @@ describe("a run's launchers, each judged in turn", () => {
   it("a yes asked for one that is not the last still counts", async () => {
     installActionGate({ mode: "enforce", registry: { lookup: () => undefined, declare: () => {} }, bypassed: () => {}, decide: (q: { callerSessionId?: string }) => ({ verdict: q.callerSessionId === "sess_a" ? "ask" : "allow", mode: "enforce", wouldDeny: false }) } as unknown as ActionGate)
     const approvals = yes()
-    const out = await withRunLaunchers([{ sessionId: "sess_a" }, { sessionId: "sess_b" }], () => call("peek", { approvals: as(approvals), recheckBeforeRun: refuses }))
+    const out = await withRunLaunchers([{ sessionId: "sess_a" }, { sessionId: "sess_b" }] as never, () => call("peek", { approvals: as(approvals), recheckBeforeRun: refuses }))
     expect(approvals.request).toHaveBeenCalledOnce()
     expect(ran()).toBe(0)
     expect(codeOf(out)).toBe("access_withdrawn")
