@@ -36,6 +36,12 @@ Without `--model`, the agent takes this installation's default: the model role
 `models` in the repo's `agentproto.json`), else the `defaultModel` of the default
 harness presets when they name a single one. With neither, `create` exits `1` and
 asks for `--model`. The daemon's `create_agent` tool follows the same rule.
+Only the model id of `agent.default` is used: a `route` or `profile` written in
+its object form is not carried into the manifest.
+
+**When upgrading:** earlier versions stamped a Claude model on an agent created
+without one. If your default presets name different models, set
+`models.agent.default` once.
 
 Nothing is granted by default. A grant is an elevation: `create_tool` lets
 the agent add a tool the daemon runs for it. Each run of a created tool still

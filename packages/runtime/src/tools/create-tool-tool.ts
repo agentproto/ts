@@ -179,7 +179,8 @@ function howToGetTheGrant(verb: string, workspace: string): string {
   // An agent id resolves under the session's cwd, so the launch names it.
   const cwd = /^[\w/.@:~-]+$/.test(workspace) ? workspace : `'${workspace.replace(/'/g, `'\\''`)}'`
   return (
-    `\nTo allow it, the operator runs, in ${workspace}: \`agentproto agent create <name> --grant ${GRANT_VERB}\`, ` +
+    `\nTo allow it, the operator runs, in ${cwd}: \`agentproto agent create <name> --grant ${GRANT_VERB}\` ` +
+    `(add \`--model <id>\` if this installation sets no default model), ` +
     `then starts the session with that agent: \`agentproto sessions start <adapter> --agent <name> --cwd ${cwd}\`. ` +
     `Each call of a tool created this way still asks for a human approval.`
   )

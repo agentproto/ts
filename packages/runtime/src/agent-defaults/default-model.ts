@@ -9,6 +9,9 @@
  *      name one all name the same.
  *
  * With neither, the caller must name a model.
+ *
+ * Only the model id is taken: a manifest's `model` is a plain string, so the
+ * `route` / `profile` of an object-form `agent.default` do not reach the agent.
  */
 
 import { loadConfig } from "../config/config.js"
