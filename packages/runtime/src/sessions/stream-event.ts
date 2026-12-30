@@ -12,6 +12,8 @@ import type { SessionBackgroundTask } from "../automation/background-task-wake.j
 export interface AgentStreamEvent {
   kind: string
   text?: string
+  /** "notice": how loud the harness meant it — see @agentproto/acp's `StreamEvent`. */
+  severity?: "info" | "warning" | "error"
   /** Correlates a "tool-call" with its later "tool-result" (and an
    *  "agent-prompt" with the permission it's asking about) — see
    *  @agentproto/acp's `StreamEvent`. */

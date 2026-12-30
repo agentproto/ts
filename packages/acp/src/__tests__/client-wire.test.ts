@@ -98,13 +98,14 @@ describe("createAcpClient on the raw ACP v1 wire", () => {
     await chunk("All done.")
     await agent.update({ sessionUpdate: "notice", severity: "info", title: "Stop says: check the tests" })
     await agent.update({ sessionUpdate: "notice", severity: "warning", title: "Model fallback", description: "Retried." })
+    await agent.update({ sessionUpdate: "notice", severity: "error", title: "" })
     await agent.send({ id: prompt.id, result: { stopReason: "end_turn" } })
 
     const events = await turn
     expect(events.flatMap(e => (e.kind === "text-delta" ? [e.text] : []))).toEqual(["All done."])
     expect(events.filter(e => e.kind === "notice")).toEqual([
-      { kind: "notice", sessionId: SESSION_ID, text: "Stop says: check the tests" },
-      { kind: "notice", sessionId: SESSION_ID, text: "Model fallback: Retried." },
+      { kind: "notice", sessionId: SESSION_ID, text: "Stop says: check the tests", severity: "info" },
+      { kind: "notice", sessionId: SESSION_ID, text: "Model fallback: Retried.", severity: "warning" },
     ])
   })
 

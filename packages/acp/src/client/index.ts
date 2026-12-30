@@ -2160,12 +2160,11 @@ function translateSessionUpdate(
         sessionId,
         text: extractText(update.content),
       }
-    case "notice":
-      return {
-        kind: "notice",
-        sessionId,
-        text: [update.title, update.description].filter(Boolean).join(": "),
-      }
+    case "notice": {
+      const text = [update.title, update.description].filter(Boolean).join(": ")
+      const severity = update.severity === "warning" || update.severity === "error" ? update.severity : "info"
+      return text ? { kind: "notice", sessionId, text, severity } : null
+    }
     case "agent_thought_chunk":
       return {
         kind: "thought",

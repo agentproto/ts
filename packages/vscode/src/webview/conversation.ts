@@ -44,6 +44,7 @@ export type SegmentKind =
   | "plan"
   | "agent-question"
   | "mode-changed"
+  | "notice"
   | "error"
 
 interface SegmentBase {
@@ -125,6 +126,11 @@ export interface QuestionSegment extends SegmentBase {
   resolved?: { decision: "approve" | "deny" | "cancelled"; optionId?: string; optionLabel?: string }
 }
 
+export interface NoticeSegment extends SegmentBase {
+  kind: "notice"
+  text: string
+}
+
 export interface ModeChangedSegment extends SegmentBase {
   kind: "mode-changed"
   modeId: string
@@ -144,6 +150,7 @@ export type ConversationSegment =
   | PlanSegment
   | QuestionSegment
   | ModeChangedSegment
+  | NoticeSegment
   | ErrorSegment
 
 export interface ConversationTurn {
@@ -429,6 +436,17 @@ export function reduceConversation(
         })
         break
       }
+      case "notice": {
+        if (!rec.text) break
+        openAssistant(rec).segments.push({
+          kind: "notice",
+          id: `seg-${rec.seq}`,
+          seq: rec.seq,
+          ts: rec.ts,
+          text: rec.text,
+        })
+        break
+      }
       case "permission-resolved": {
         const seg = rec.toolCallId ? questionIndex.get(rec.toolCallId) : undefined
         if (seg && (rec.decision === "approve" || rec.decision === "deny" || rec.decision === "cancelled")) {
@@ -662,6 +680,13 @@ export interface PresentedQuestionSegment {
   resolved?: { decision: "approve" | "deny" | "cancelled"; optionId?: string; optionLabel?: string }
 }
 
+export interface PresentedNoticeSegment {
+  kind: "notice"
+  id: string
+  /** Plain text; the webview sets it as textContent. */
+  text: string
+}
+
 export interface PresentedModeChangedSegment {
   kind: "mode-changed"
   id: string
@@ -710,6 +735,7 @@ export type PresentedSegment =
   | PresentedPlanSegment
   | PresentedQuestionSegment
   | PresentedModeChangedSegment
+  | PresentedNoticeSegment
   | PresentedErrorSegment
   | PresentedActivitySegment
 
@@ -918,6 +944,8 @@ function presentSegment(seg: ConversationSegment, r: Renderers): PresentedSegmen
         ...presentPrompt(seg.prompt, r),
         ...(seg.resolved ? { resolved: seg.resolved } : {}),
       }
+    case "notice":
+      return { kind: "notice", id: seg.id, text: seg.text }
     case "mode-changed":
       return { kind: "mode-changed", id: seg.id, text: modeChangedLabel(seg) }
     case "error":

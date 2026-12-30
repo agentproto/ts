@@ -843,7 +843,12 @@ export function createTranscriptWriter(opts?: {
           // it as a system message (see transcript-export's "notice" case).
           if (!evt.text) break
           flushBuffers(sessionId, state)
-          writeRecord(sessionId, state, { kind: "notice", sessionId, text: evt.text })
+          writeRecord(sessionId, state, {
+            kind: "notice",
+            sessionId,
+            text: evt.text,
+            ...(evt.severity ? { severity: evt.severity } : {}),
+          })
           break
         case "error":
           flushBuffers(sessionId, state)

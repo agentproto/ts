@@ -177,6 +177,7 @@ export function fillChapter(chapter: BookChapter, turn: PresentedTurn): void {
       case "error":
       case "agent-question":
       case "mode-changed":
+      case "notice":
         chapter.notices.push(seg)
         break
       // A stray "user" segment inside an assistant turn shouldn't happen; ignore.

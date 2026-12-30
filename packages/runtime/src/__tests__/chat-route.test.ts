@@ -6,8 +6,8 @@
  * `@agentproto/transcript-fixtures` in `seq` order through
  * `createTranscriptToUiMapper` (the pure function the routes call) and asserts
  * the exact chunk sequence for every record — including the fixture's `notice`
- * (an unknown kind) producing an explicit `error` chunk AND a server-side
- * `console.error` (CONDITION 2), and `permission-resolved` producing the
+ * travelling as a `data-notice` data part, an unknown kind producing an explicit
+ * `error` chunk AND a server-side `console.error` (CONDITION 2), and `permission-resolved` producing the
  * custom `data-tool-call-approval` data part (CONDITION 4).
  */
 
@@ -116,14 +116,11 @@ describe("transcript → UIMessageChunk mapping against CANONICAL_SESSION_RECORD
     // seq13 tool-call-record → DELIBERATE skip
     expect(perRecord[12]).toEqual([])
 
-    // seq14 notice (unknown kind) → CONDITION 2: explicit error chunk + log
+    // seq14 notice → a data part, never an error bubble
     expect(perRecord[13]).toEqual([
-      { type: "error", errorText: "unhandled transcript record kind: notice" },
+      { type: "data-notice", data: { text: "Démonstration de fixture : notice système (kind inconnu côté client)." } },
     ])
-    expect(spy).toHaveBeenCalledTimes(1)
-    const logged = String(spy.mock.calls[0]?.[0] ?? "")
-    expect(logged).toContain("notice")
-    expect(logged).toContain(CANONICAL_SESSION_ID)
+    expect(spy).not.toHaveBeenCalled()
 
     // seq15 turn-end → finish, closing any open segment; reason turn-complete → stop
     expect(perRecord[14]).toEqual([{ type: "finish", finishReason: "stop" }])
@@ -145,9 +142,18 @@ describe("transcript → UIMessageChunk mapping against CANONICAL_SESSION_RECORD
       { type: "data-tool-call-approval", data: { toolCallId: "call_fixture_01", decision: "allow", optionId: "once" } },
       { type: "tool-input-available", toolCallId: "call_fixture_02", toolName: "git", input: { subcommand: "commit", args: ["-m", "chore: tidy"], create_pr: true } },
       { type: "tool-output-available", toolCallId: "call_fixture_02", output: { output: { commit: "abc1234", prUrl: "https://github.com/agentproto/ts/pull/123" } } },
-      { type: "error", errorText: "unhandled transcript record kind: notice" },
+      { type: "data-notice", data: { text: "Démonstration de fixture : notice système (kind inconnu côté client)." } },
       { type: "finish", finishReason: "stop" },
     ])
+  })
+
+  it("an unknown kind is an explicit error chunk and a server log", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {})
+    const map = createTranscriptToUiMapper(CANONICAL_SESSION_ID)
+    expect(map({ kind: "from-the-future", sessionId: CANONICAL_SESSION_ID } as never)).toEqual([
+      { type: "error", errorText: "unhandled transcript record kind: from-the-future" },
+    ])
+    expect(String(spy.mock.calls[0]?.[0] ?? "")).toContain("from-the-future")
   })
 
   it("usage_update / usage_snapshot are a deliberate no-op — NOT the unknown-kind error path", () => {

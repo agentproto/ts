@@ -3873,6 +3873,7 @@ export function buildHtml(
             }
             return;
           }
+          case 'notice':
           case 'mode-changed':
             node.className = 'seg mode-row';
             node.textContent = seg.text || '';

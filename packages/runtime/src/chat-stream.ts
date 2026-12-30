@@ -231,6 +231,17 @@ export function createTranscriptToUiMapper(
         return chunks
       }
 
+      case "notice": {
+        // A harness or daemon message, not reply text: a data part of its own.
+        const severity = (record as { severity?: string }).severity
+        return [
+          {
+            type: "data-notice",
+            data: { text: record.text ?? "", ...(severity ? { severity } : {}) },
+          } as UIMessageChunk,
+        ]
+      }
+
       case "turn-end": {
         const chunks = closeOpen()
         const finishReason = mapFinishReason(record.reason)
