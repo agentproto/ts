@@ -12,7 +12,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { RunLauncher } from "@agentproto/run"
-import { outsideProof, runWithProof } from "../operator-proof/context.js"
+import { outsideProof, runWithProof, underNewProofHandle } from "../operator-proof/context.js"
 
 /** A launcher as the context carries it: refusals brought up to date for this step, and whether the session is gone. */
 export type ContextLauncher = RunLauncher & { gone?: boolean }
@@ -29,7 +29,7 @@ export function currentRunLaunchers(): readonly ContextLauncher[] | undefined {
  * gate asks, so a refusal added while the step waits (an approval, a long call) is seen by the call that comes after.
  */
 export function withRunLaunchers<T>(launchers: readonly ContextLauncher[] | (() => readonly ContextLauncher[]) | undefined, fn: () => T): T {
-  if (launchers === undefined || (typeof launchers !== "function" && launchers.length === 0)) return fn()
+  if (launchers === undefined || (typeof launchers !== "function" && launchers.length === 0)) return underNewProofHandle(fn)
   const read = typeof launchers === "function" ? launchers : () => launchers
   return storage.run(read, () => runWithProof({ current: () => ({ kind: "anonymous" as const }) }, fn))
 }

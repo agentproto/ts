@@ -20,7 +20,7 @@ import { currentCallerProof, currentProofHandle } from "../operator-proof/contex
 import type { SessionDescriptor } from "../sessions/types.js"
 import { isInProcessDispatch } from "../tools/guarded-call/in-process-tools.js"
 import { buildPromptEnvelope, buildPromptSenderEnvelope } from "./prompt-sender.js"
-import type { SessionMessage, type SessionMessageFrom } from "./session-message.js"
+import { messageFrom, resolveRelation, type SessionMessage, type SessionMessageFrom } from "./session-message.js"
 
 /** `source` of a turn whose author could not be proven. */
 export const UNKNOWN_ORIGIN_SOURCE = "unknown"
@@ -30,8 +30,8 @@ export type HumanVia = "operator" | "paired" | "telegram"
 
 export type TurnOrigin =
   | { kind: "human"; via: HumanVia }
-  | { kind: "session"; sessionId: string; verified: boolean }
-  | { kind: "unknown" }
+  | { kind: "session"; sessionId: string; verified: boolean; job?: true }
+  | { kind: "unknown"; job?: true }
 
 /** The request that presented an owner-key link: its proof handle, and whether its call is still running. */
 const ownerLink = new AsyncLocalStorage<{ proof: object | undefined; live: boolean }>()
@@ -87,10 +87,10 @@ export function turnOrigin(proof: CallerProof, claimedId?: string): TurnOrigin {
  */
 export function requestTurnOrigin(claimedId?: string): TurnOrigin | undefined {
   const job = task.getStore()
-  if (job) return job.sessionId === undefined ? { kind: "unknown" } : { kind: "session", sessionId: job.sessionId, verified: true }
+  if (job) return job.sessionId === undefined ? { kind: "unknown", job: true } : { kind: "session", sessionId: job.sessionId, verified: true, job: true }
   const proof = currentCallerProof()
   if (proof) return turnOrigin(proof, claimedId)
-  return isInProcessDispatch() ? { kind: "unknown" } : undefined
+  return isInProcessDispatch() ? { kind: "unknown", job: true } : undefined
 }
 
 /** `source` of a turn of that origin: none for the human. */
@@ -144,7 +144,7 @@ export function promptAttribution(input: {
   }
   return {
     ...(source ? { source, origin: origin.kind === "session" ? "agent" : UNKNOWN_ORIGIN_SOURCE } : {}),
-    ...(envelope ? { promptEnvelope: envelope } : {}),
+    ...(envelope ? { promptEnvelope: origin.kind !== "human" && origin.job ? { ...envelope, fromJob: true } : envelope } : {}),
   }
 }
 
@@ -169,6 +169,19 @@ export function messageRequestSender(claimedId: string | undefined): {
 export function humanOrUnknownFrom(origin: TurnOrigin | undefined = requestTurnOrigin()): SessionMessageFrom {
   if (origin?.kind !== "human") return { relation: "unknown" }
   return { relation: "human", ...(origin.via === "operator" ? {} : { via: origin.via }) }
+}
+
+/**
+ * `from` of a typed message whose caller is no session on this connection. A
+ * job's creator is named; the access decision is the caller's, unchanged.
+ */
+export function noSessionFrom(registry: { get(id: string): SessionDescriptor | undefined }, recipient: SessionDescriptor): SessionMessageFrom {
+  const origin = requestTurnOrigin()
+  if (origin?.kind === "session" && origin.job) {
+    const creator = registry.get(origin.sessionId) ?? { id: origin.sessionId }
+    return messageFrom(creator, resolveRelation(creator, recipient) ?? "granted")
+  }
+  return { ...humanOrUnknownFrom(origin), label: "claude-code", anonymous: true }
 }
 
 /** `promptSource` of a spawn's opening prompt: the parent, else the request's own origin. */

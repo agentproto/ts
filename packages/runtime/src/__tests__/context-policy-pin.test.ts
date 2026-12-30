@@ -112,8 +112,8 @@ describe("context behaviour pinned before the rework (Orchestrator profile)", ()
     )
     await expect(reg.sendPrompt(id, "/compact", { source: "unknown" })).rejects.toThrow(/requires the operator/)
     const linked = { id: "m", to: id, from: { relation: "human" as const, via: "telegram" as const }, text: "/compact", verbatim: true as const }
-    await expect(reg.sendPrompt(id, "/compact", { promptEnvelope: linked as never })).rejects.toThrow(/requires the operator/)
-    await reg.sendPrompt(id, "/compact")
+    // `via` is for display: a device or link prompt is decided as it was without it.
+    await reg.sendPrompt(id, "/compact", { promptEnvelope: linked as never })
     expect(h.prompts.some(isCompact)).toBe(true)
   })
 

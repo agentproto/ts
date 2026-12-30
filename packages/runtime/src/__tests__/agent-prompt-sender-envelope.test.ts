@@ -238,6 +238,7 @@ describe("agent_prompt from another session: attested sender + inbox digest orde
       urgency: "fyi",
     })
     const asParent = await toolsAs(registry, parent.desc.id)
+    registry.get(child.desc.id)!.availableCommands = [{ name: "model" }]
     const res = await asParent.call("agent_prompt", {
       sessionId: child.desc.id,
       prompt: "/model fast",
