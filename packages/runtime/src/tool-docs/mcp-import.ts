@@ -39,7 +39,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
       effect: "read",
       examples: [
         { label: "List what other tools configured", args: {}, outcome: "Compact entries `{id, source, scope, name, type}` (plus `envNames` and `loaderEnv`, names only, when it sets variables) from supported local agent tools and editors." },
-        { label: "Full entries", args: { full: true, limit: 20 }, outcome: "Adds command, args, env, headers and url; may contain secrets, so avoid logging it." },
+        { label: "Full entries", args: { full: true, limit: 20 }, outcome: "Adds command, args, env, headers and url; secret values are redacted in the answer." },
       ],
       returns: "`mcps[].id`, to pass as `sourceMcpId` to `mcp_import`; `nextCursor` for more.",
       pitfalls: ["Read-only: it never changes the other tools' config. Ids contain the source scope and path, so copy them exactly."],
@@ -63,7 +63,7 @@ export const mcpImportToolDoc = defineToolFamilyDoc({
       effect: "read",
       examples: [
         { label: "List imports", args: {}, outcome: "Compact entries `{id, alias, addedAt, source, name, type}`." },
-        { label: "Full snapshot", args: { full: true }, outcome: "Includes the snapshot (command, args, env, headers)." },
+        { label: "Full snapshot", args: { full: true }, outcome: "Includes the snapshot (command, args, env, headers, url); secret values are redacted in the answer." },
       ],
       returns: "`imports[].alias` and `.id`.",
     },
