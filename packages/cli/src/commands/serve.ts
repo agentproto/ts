@@ -40,6 +40,7 @@ import { parseArgs } from "node:util"
 import { resolveEffortOption } from "./_effort-option.js"
 import { resolveDaemonPort } from "../daemon-target.js"
 import { buildRuntimeStartOptions } from "./serve/runtime-start-options.js"
+import { projectMcpTransports } from "./serve/mcp-transports.js"
 import { hostname, userInfo } from "node:os"
 import { resolve as resolvePath } from "node:path"
 import { promises as fs } from "node:fs"
@@ -765,9 +766,7 @@ export async function runServe(args: readonly string[]): Promise<number> {
         ...(adapter.handle.capabilities?.selfCommands?.length
           ? { selfCommands: [...adapter.handle.capabilities.selfCommands] }
           : {}),
-        ...(adapter.handle.capabilities?.mcpTransports !== undefined
-          ? { mcpTransports: [...adapter.handle.capabilities.mcpTransports] }
-          : {}),
+        ...projectMcpTransports(adapter.handle.capabilities),
       }
     } catch (err) {
       console.warn(

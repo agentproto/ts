@@ -244,6 +244,12 @@ describe("recordSpawnRequest dedupe", () => {
 })
 
 describe("MCP transport filtering on handoff", () => {
+  beforeEach(() => {
+    resetContinueFreshMemoForTests()
+    vi.mocked(spawnAgentSession).mockReset()
+    vi.mocked(spawnAgentSession).mockResolvedValue({ ok: true, descriptor: { id: "sess_new" } as SessionDescriptor } as never)
+  })
+
   it("drops native SSE servers for a target that does not support SSE and warns", async () => {
     const r = await carryNativeMcp({
       fromHarness: "claude-code",

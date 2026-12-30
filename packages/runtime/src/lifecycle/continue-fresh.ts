@@ -516,7 +516,7 @@ async function continueAgentSessionFreshOnce(
         cwd: prev.cwd,
         existing: prev.mcpServers,
         ...(opts.readNativeMcp ? { read: opts.readNativeMcp } : {}),
-        ...(supportedMcpTransports ? { supportedTransports } : {}),
+        ...(supportedMcpTransports ? { supportedTransports: supportedMcpTransports } : {}),
         ...(opts.strictMcp ? { strictMcp: true } : {}),
       })
     : { mounts: [] as Awaited<ReturnType<typeof carryNativeMcp>>["mounts"], warnings: [] as string[] }
@@ -528,7 +528,7 @@ async function continueAgentSessionFreshOnce(
   const carriedFiltered = filterMcpServersForTarget({
     servers: carriedMcpRaw ?? [],
     toHarness: adapter,
-    supportedTransports,
+    supportedTransports: supportedMcpTransports,
     strict: opts.strictMcp,
     source: "mounted",
   })
@@ -813,8 +813,8 @@ export async function validateHandoffSpawnEligibility(
         toHarness: opts.harness,
         cwd: prev.cwd,
         existing: prev.mcpServers,
-        ...(deps.readNativeMcp ? { readNativeMcp: deps.readNativeMcp } : {}),
-        ...(supportedMcpTransports ? { supportedTransports } : {}),
+        ...(deps.readNativeMcp ? { read: deps.readNativeMcp } : {}),
+        ...(supportedMcpTransports ? { supportedTransports: supportedMcpTransports } : {}),
         strictMcp: true,
       })
       if (carried.refused) return { ok: false, code: "mcp_transport_unsupported", message: carried.refused }
@@ -823,7 +823,7 @@ export async function validateHandoffSpawnEligibility(
     const carriedFiltered = filterMcpServersForTarget({
       servers: carriedMcpRaw ?? [],
       toHarness: opts.harness,
-      supportedTransports,
+      supportedTransports: supportedMcpTransports,
       strict: true,
       source: "mounted",
     })
