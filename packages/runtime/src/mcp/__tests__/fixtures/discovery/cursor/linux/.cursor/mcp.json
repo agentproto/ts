@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "fixture-cursor": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-cursor-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-cursor-linux"
+      }
+    },
+    "fixture-cursor-http": {
+      "url": "https://fixture.invalid/cursor?token=fixture-fake-url-cursor-linux",
+      "headers": {
+        "Authorization": "Bearer fixture-fake-header-cursor-linux"
+      }
+    }
+  }
+}

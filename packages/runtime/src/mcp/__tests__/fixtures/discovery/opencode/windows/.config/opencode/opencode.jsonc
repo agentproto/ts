@@ -1,0 +1,12 @@
+{
+  // jsonc comment and trailing comma fixture
+  "mcp": {
+    "servers": {
+      "fixture-opencode-jsonc": {
+        "type": "local",
+        "command": ["npx", "-y", "fixture-opencode-jsonc-mcp"],
+        "environment": { "FIXTURE_TOKEN": "fixture-fake-env-opencode-jsonc-windows" },
+      },
+    },
+  },
+}

@@ -1,0 +1,26 @@
+# fixture goose config
+GOOSE_MODEL: fixture-model
+extensions:
+  fixture-goose:
+    type: stdio
+    name: fixture-goose
+    enabled: true
+    cmd: npx
+    args:
+      - "-y"
+      - "fixture-goose-mcp"
+    envs:
+      FIXTURE_TOKEN: "fixture-fake-env-goose-linux"
+    env_keys:
+      - FIXTURE_ENV_KEY
+  fixture-goose-http:
+    type: streamable_http
+    name: fixture-goose-http
+    enabled: true
+    uri: "https://fixture.invalid/goose?token=fixture-fake-url-goose-linux"
+    headers:
+      Authorization: "Bearer fixture-fake-header-goose-linux"
+  fixture-builtin:
+    type: builtin
+    name: developer
+    enabled: true

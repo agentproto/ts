@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fixture-windsurf-cortex": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-windsurf-cortex-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-windsurf-cortex-linux"
+      }
+    }
+  }
+}

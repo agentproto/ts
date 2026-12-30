@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fixture-claude-desktop": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-claude-desktop-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-claude-desktop-windows"
+      }
+    }
+  }
+}

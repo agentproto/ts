@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fixture-vscode": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "fixture-vscode-mcp"
+      ],
+      "env": {
+        "FIXTURE_TOKEN": "fixture-fake-env-vscode-linux"
+      }
+    }
+  }
+}
