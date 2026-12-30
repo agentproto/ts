@@ -15935,6 +15935,7 @@
               "type": "string",
               "enum": [
                 "active",
+                "awaiting_login",
                 "paused",
                 "expired",
                 "orphaned",
@@ -15947,6 +15948,7 @@
                 "type": "string",
                 "enum": [
                   "active",
+                  "awaiting_login",
                   "paused",
                   "expired",
                   "orphaned",

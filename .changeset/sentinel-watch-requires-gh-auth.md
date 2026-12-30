@@ -1,5 +1,5 @@
 ---
-"@agentproto/sentinel": patch
+"@agentproto/sentinel": minor
 "@agentproto/runtime": patch
 ---
 
