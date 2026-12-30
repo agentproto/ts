@@ -261,6 +261,8 @@ The build fails (not the first live agent turn) if any of these fail:
 4. `gh --version` reports the `tools.gh` pin.
 5. `agentproto serve` answers `/health` on the provider's default port
    (18790).
+6. As the unprivileged `user` account, `npm config get prefix` is exactly
+   `/home/user/.npm-global` and that directory is writable by `user`.
 
 These build-time checks are **necessary but not sufficient**: E2B can report a
 build step `CACHED` against a stale layer, so the trusted proof is booting the

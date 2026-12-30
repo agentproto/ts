@@ -204,6 +204,23 @@ test("write mode generates all artifacts and is idempotent (second run = no diff
     assert.match(gen, new RegExp(`BAKED_TOOLS = \\{\\n  gh: "${esc(REPO_VERSIONS.tools.gh.version)}",`))
     // no bare post-FROM ARG re-declaration would shadow the pre-FROM defaults
     assert.doesNotMatch(df, /\nARG AGENTPROTO_CLI_VERSION\n/)
+    // user-level npm prefix: home-owned writable directory, ENV set only after
+    // the root-installed package smoke checks, and a final check as `user`.
+    assert.match(df, /^RUN mkdir -p \/home\/user\/\.npm-global \\$/m)
+    assert.match(df, /chown user:.* \/home\/user\/\.npm-global/)
+    assert.match(df, /^ENV NPM_CONFIG_PREFIX=\/home\/user\/\.npm-global$/m)
+    assert.match(df, /^ENV PATH=\/home\/user\/\.npm-global\/bin:\$\{PATH\}$/m)
+    assert.match(df, /^RUN su -s \/bin\/sh user -c 'test "\$\(npm config get prefix\)" = "\/home\/user\/\.npm-global"/m)
+    assert.match(df, /touch \/home\/user\/\.npm-global\/\.write-test/)
+    assert.match(df, /rm -f \/home\/user\/\.npm-global\/\.write-test/)
+    const prefixSetupAt = df.indexOf("RUN mkdir -p /home/user/.npm-global")
+    const prefixEnvAt = df.indexOf("ENV NPM_CONFIG_PREFIX=/home/user/.npm-global")
+    const adapterSmokeAt = df.indexOf("RUN npm ls -g --depth=0 @agentproto/adapter-claude-code")
+    const daemonSmokeAt = df.indexOf("RUN agentproto serve --port 18790")
+    const prefixCheckAt = df.indexOf("RUN su -s /bin/sh user -c")
+    assert.ok(prefixSetupAt > adapterSmokeAt)
+    assert.ok(prefixEnvAt > adapterSmokeAt)
+    assert.ok(prefixCheckAt > daemonSmokeAt)
 
     // SECOND run: byte-identical tree — no diff
     runSync(root)
