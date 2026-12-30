@@ -43,7 +43,7 @@ export function accessRegistryCopyPath(): string {
 const invalid = (reason: string): RegistryRead => ({ state: "invalid", reason, message: INVALID_MESSAGE })
 
 /** Why these owner and mode bits cannot be trusted, if they cannot. */
-function untrusted(stat: { uid: number; mode: number }, what: string): string | undefined {
+export function untrusted(stat: { uid: number; mode: number }, what: string): string | undefined {
   if (process.platform === "win32") return undefined
   if (stat.uid !== process.getuid?.()) return `${what} is not owned by the current user`
   if ((stat.mode & 0o022) !== 0) return `${what} is writable by group or others`
@@ -109,5 +109,34 @@ export async function readRegistryFile(path: string): Promise<RegistryRead> {
     }
   } catch (err) {
     return failed(err)
+  }
+}
+
+/**
+ * What a file says, trusted or not: for repair, to compare and to start above the
+ * revision a broken file names. Never read to decide anything.
+ */
+export async function peekRegistryFile(path: string): Promise<{ text: string; revision: number } | undefined> {
+  try {
+    if (!(await lstat(path)).isFile()) return undefined
+    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    try {
+      const stat = await file.stat()
+      if (!stat.isFile() || stat.size > MAX_REGISTRY_BYTES) return undefined
+      const text = await file.readFile("utf8")
+      let revision = 0
+      try {
+        const named = (JSON.parse(text) as { revision?: unknown } | null)?.revision
+        // An absurd number would leave no revision to go on with.
+        if (Number.isSafeInteger(named) && (named as number) > 0 && (named as number) < 1e12) revision = named as number
+      } catch {
+        // Not JSON: it names no revision.
+      }
+      return { text, revision }
+    } finally {
+      await file.close()
+    }
+  } catch {
+    return undefined
   }
 }

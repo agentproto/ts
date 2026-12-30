@@ -20,16 +20,21 @@ import {
   EMPTY_REGISTRY,
   MACHINE_SUBJECT,
   OWNER_ROLE,
+  accessDrift,
+  accessJournalPath,
+  accessRegistryDigest,
+  accessWasWritten,
   explain,
   inspectAccessRepair,
-  nextAccessRevision,
+  keepsAnOwner,
+  ownsHostForGood,
   planAccessChange,
-  readAccessJournal,
   readAccessRegistry,
   withAccessLock,
   type AccessRegistry,
   type AccessRepairState,
   type AccessWritten,
+  type LockedAccess,
   type Binding,
   type Identity,
   type Person,
@@ -61,8 +66,9 @@ Usage:
             Options: --until <timestamp>, --channel <ids> or --not-channel <ids>.
   remove    lifts one binding, any deny included.
   withdraw  takes a Telegram account out of the registry and out of apps.ownerOpening.telegramIds.
-  repair    when the registry is missing or unusable: restores the last copy if it is current,
-            else offers a new owner record. The broken file is kept.
+  repair    when the registry is missing or unusable: restores the last copy if the journal
+            vouches for it, else offers a new owner record. Files replaced are kept.
+            On a registry that reads but gives no owner this machine, gives it back.
 
 Every command but show and explain needs a real terminal outside any agent session and this machine's
 operator credential, shows the change, and waits for "yes" to be typed. No option answers for you.
@@ -83,15 +89,21 @@ const realDeps = (): AccessDeps => ({
   out: t => void process.stdout.write(t),
   err: t => void process.stderr.write(t),
   interactive: () => process.stdin.isTTY === true && process.stdout.isTTY === true,
-  ask: async question => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout })
-    try {
-      return await rl.question(question)
-    } finally {
-      rl.close()
-    }
-  },
+  ask: question => askLine(question, process.stdin, process.stdout),
 })
+
+/** One line typed at `input`; an input that ends instead (Ctrl-D) answers nothing. */
+export async function askLine(question: string, input: NodeJS.ReadableStream, output: NodeJS.WritableStream): Promise<string> {
+  const rl = createInterface({ input, output })
+  try {
+    return await new Promise<string>(resolve => {
+      rl.once("close", () => resolve(""))
+      rl.question(question).then(resolve, () => resolve(""))
+    })
+  } finally {
+    rl.close()
+  }
+}
 
 /** A wrong command line, or a change that names nothing: said, and nothing written. */
 class Refused extends Error {
@@ -128,7 +140,8 @@ const OPTIONS = {
 type Option = keyof typeof OPTIONS
 type Values = Partial<Record<Exclude<Option, "json">, string>> & { json?: boolean }
 
-function parse(args: readonly string[], allowed: readonly Option[]): { values: Values; positionals: string[] } {
+/** `words`: how many arguments that are not options the command takes. */
+function parse(args: readonly string[], allowed: readonly Option[], words = 0): { values: Values; positionals: string[] } {
   let parsed: { values: Values; positionals: string[] }
   try {
     parsed = parseArgs({ args: [...args], allowPositionals: true, options: OPTIONS }) as typeof parsed
@@ -137,6 +150,8 @@ function parse(args: readonly string[], allowed: readonly Option[]): { values: V
   }
   const extra = Object.keys(parsed.values).find(name => !allowed.includes(name as Option))
   if (extra !== undefined) throw new Refused(`--${extra} does not go with this command`, 2)
+  const word = parsed.positionals[words]
+  if (word !== undefined) throw new Refused(`unexpected argument "${word}"`, 2)
   return parsed
 }
 
@@ -148,7 +163,7 @@ function required(values: Values, name: Exclude<Option, "json">): string {
 
 function telegramId(values: Values): string {
   const value = required(values, "telegram-id")
-  if (!/^\d{1,20}$/.test(value)) throw new Refused("--telegram-id is the account's number, digits only", 2)
+  if (!/^[1-9]\d{0,19}$/.test(value)) throw new Refused("--telegram-id is the account's number: digits only, with no leading zero", 2)
   return value
 }
 
@@ -160,21 +175,31 @@ function bindingLine(b: Binding): string {
   return oneLine(`binding ${b.id}: ${b.effect ?? "allow"} ${what} to ${b.who} on ${b.on}${terms}`)
 }
 
-const identityLine = (p: Person, i: Identity): string => oneLine(`identity ${i.provider} ${i.subject} of ${p.id}: ${i.state}, ${i.origin}`)
-const personLine = (p: Person): string => oneLine(`person ${p.id} "${p.name}": ${p.state}`)
+/** A name or a subject, quoted so it cannot pass for the words around it, and cut short when long. */
+const quoted = (text: string): string => JSON.stringify(text.length > 80 ? `${text.slice(0, 80)}… (${text.length} characters)` : text)
 
-/** Every record a registry holds that this command writes, one line each. */
-function lines(registry: AccessRegistry): string[] {
-  return [
-    ...registry.persons.flatMap(p => [personLine(p), ...p.identities.map(i => identityLine(p, i))]),
-    ...registry.bindings.map(bindingLine),
-  ]
+const identityLine = (p: Person, i: Identity): string => oneLine(`identity ${i.provider} ${quoted(i.subject)} of ${p.id}: ${i.state}, ${i.origin}`)
+const personLine = (p: Person): string => oneLine(`person ${p.id} ${quoted(p.name)}: ${p.state}`)
+
+/** Every record a registry holds that this command writes: what tells it apart, and its line. */
+function records(registry: AccessRegistry): Map<string, string> {
+  return new Map([
+    ...registry.persons.flatMap(p => [
+      [JSON.stringify([p.id, p.name, p.state]), personLine(p)] as const,
+      ...p.identities.map(i => [JSON.stringify([p.id, i]), identityLine(p, i)] as const),
+    ]),
+    ...registry.bindings.map(b => [JSON.stringify(b), bindingLine(b)] as const),
+  ])
 }
 
+const lines = (registry: AccessRegistry): string[] => [...records(registry).values()]
+
 function difference(current: AccessRegistry, next: AccessRegistry): string {
-  const before = new Set(lines(current))
-  const after = new Set(lines(next))
-  return [...[...before].filter(l => !after.has(l)).map(l => `  - ${l}`), ...[...after].filter(l => !before.has(l)).map(l => `  + ${l}`)].join("\n")
+  const before = records(current)
+  const after = records(next)
+  const only = (of: Map<string, string>, other: Map<string, string>, sign: string): string[] =>
+    [...of].filter(([key]) => !other.has(key)).map(([, line]) => `  ${sign} ${line}`)
+  return [...only(before, after, "-"), ...only(after, before, "+")].join("\n")
 }
 
 const unusable = (read: Exclude<RegistryRead, { state: "ok" }>): string =>
@@ -205,14 +230,23 @@ async function confirm(deps: AccessDeps): Promise<void> {
   if ((await deps.ask('\nType "yes" to write this; anything else changes nothing: ')).trim() !== "yes") throw new Refused("nothing was changed.")
 }
 
+/** Its own confirmation, before going on from a registry the journal does not vouch for. */
+async function acceptDrift(deps: AccessDeps, registry: AccessRegistry, drift: string): Promise<void> {
+  const words = `accept revision ${registry.revision}`
+  deps.out(`Warning: ${oneLine(drift)}.\n`)
+  if ((await deps.ask(`Type "${words}" to go on from the file as it is: `)).trim() !== words) throw new Refused("nothing was changed.")
+}
+
 // ── the changes ────────────────────────────────────────────────────
 
 const newId = (kind: string): string => `${kind}_${randomBytes(6).toString("hex")}`
 const VIA = "machine"
 
-/** Who is at the machine, as far as the registry knows: `system` when nobody holds its identity. */
+const isMachine = (i: Identity): boolean => i.provider === "machine" && i.subject === MACHINE_SUBJECT
+
+/** Who is at the machine, as far as the registry knows: `system` when no active person holds its identity. */
 function operator(registry: AccessRegistry): Person | undefined {
-  return registry.persons.find(p => p.identities.some(i => i.provider === "machine" && i.subject === MACHINE_SUBJECT))
+  return registry.persons.find(p => p.state === "active" && p.identities.some(i => isMachine(i) && i.state === "active"))
 }
 
 const givenBy = (registry: AccessRegistry): string => {
@@ -252,8 +286,8 @@ function firstOwner(name: string, telegram: string | undefined, at: string): Reg
   })
 }
 
-/** Shows an ordinary change, asks, and writes it on the very revision shown. */
-async function change(deps: AccessDeps, act: string, apply: RegistryChange): Promise<number> {
+/** Shows an ordinary change, asks, and writes it on the very registry shown. */
+async function change(deps: AccessDeps, act: string, apply: RegistryChange, notes: (current: AccessRegistry) => string[] = () => []): Promise<number> {
   const current = await readRegistry()
   const next = planAccessChange(current, apply)
   const shown = difference(current, next)
@@ -261,9 +295,13 @@ async function change(deps: AccessDeps, act: string, apply: RegistryChange): Pro
     deps.out("Nothing to change.\n")
     return 0
   }
+  const drift = accessDrift(current)
+  if (drift !== undefined) await acceptDrift(deps, current, drift)
   deps.out(`Change to the access registry (revision ${current.revision}):\n${shown}\n`)
+  for (const note of notes(current)) deps.out(`${note}\n`)
   await confirm(deps)
-  said(deps, await withAccessLock(access => access.write(apply, { act, via: VIA }, current.revision)))
+  const on = { shown: accessRegistryDigest(current), acceptDrift: drift !== undefined }
+  said(deps, await withAccessLock(access => access.write(apply, { act, via: VIA }, on)))
   return 0
 }
 
@@ -327,6 +365,25 @@ function identityChange(verb: IdentityVerb, values: Values): RegistryChange {
   }
 }
 
+/** What the person is told before an identity is changed. */
+function identityNotes(verb: IdentityVerb, values: Values): (current: AccessRegistry) => string[] {
+  const { person: id = "", provider = "", subject = "" } = values
+  return current => {
+    if (verb === "add" || verb === "activate") {
+      const person = current.persons.find(p => p.id === id)!
+      const held = current.bindings.filter(b => b.who === `user://${id}`).map(b => `  ${bindingLine(b)}`)
+      return [
+        oneLine(`Nothing proves that the ${provider} account ${quoted(subject)} belongs to ${quoted(person.name)}. Active, it holds what that person holds`) +
+          (held.length === 0 ? " (nothing bound to them by name)." : ":"),
+        ...held,
+      ]
+    }
+    return provider === "telegram"
+      ? [`${OLD_LIST}, the list in use now, is not changed: \`agentproto access withdraw --telegram-id <digits>\` takes the account out of it.`]
+      : []
+  }
+}
+
 // ── withdraw ───────────────────────────────────────────────────────
 
 const holdsAccount = (registry: AccessRegistry, id: string): boolean =>
@@ -363,14 +420,14 @@ async function withdraw(deps: AccessDeps, id: string): Promise<number> {
   const read = await readAccessRegistry()
   const inRegistry = read.state === "ok" && holdsAccount(read.registry, id)
   // A registry that cannot be changed now, but was once written, may still bring the account back when repaired.
-  const pending = read.state !== "ok" && (read.state === "invalid" || readAccessJournal().entries.length > 0)
+  const pending = read.state === "invalid" || (read.state === "missing" && accessWasWritten() !== undefined)
   let config: AgentprotoConfig | undefined
   try {
     config = await loadConfigStrict()
   } catch {
-    deps.err("agentproto access: config.json cannot be read, so its lists cannot be checked.\n")
+    deps.err(`agentproto access: config.json cannot be read: whether ${OLD_LIST} names this account is not known.\n`)
   }
-  const inOldList = config === undefined || names(setting(config, OLD_LIST.split(".")), id)
+  const inOldList = config !== undefined && names(setting(config, OLD_LIST.split(".")), id)
 
   const others = config === undefined ? [] : OTHER_SETTINGS.filter(key => names(setting(config, key.split(".")), id))
   if (others.length > 0) deps.out(`These settings also name this account, and are NOT changed:\n${others.map(k => `  ${k}`).join("\n")}\n`)
@@ -379,38 +436,83 @@ async function withdraw(deps: AccessDeps, id: string): Promise<number> {
     return 1
   }
   if (!inRegistry && !inOldList) {
+    if (config === undefined) return pending ? unrepaired() : 1
     deps.out(`Neither the access registry nor ${OLD_LIST} names this account.\n`)
     return pending ? unrepaired() : 0
   }
 
+  // The registry may refuse (the account is the last owner's only way in): the old list is offered all the same.
+  let refusedBy: string | undefined
+  let drift: string | undefined
+  let preview = ""
+  if (inRegistry) {
+    try {
+      preview = difference(read.registry, planAccessChange(read.registry, withoutAccount(id)))
+      drift = accessDrift(read.registry)
+    } catch (err) {
+      if (!(err instanceof AccessWriteError)) throw err
+      const holder = read.registry.persons.find(p => p.identities.some(i => i.provider === "telegram" && i.subject === id))!
+      refusedBy =
+        `${err.message}. Add this machine's identity to that person first ` +
+        `(agentproto access identity add --person ${holder.id} --provider machine --subject ${MACHINE_SUBJECT})`
+      deps.err(`agentproto access: the access registry will NOT be changed: ${oneLine(refusedBy)}.\n`)
+      if (!inOldList) return 1
+    }
+  }
+  if (drift !== undefined) await acceptDrift(deps, (read as Extract<RegistryRead, { state: "ok" }>).registry, drift)
   deps.out("Withdrawing this Telegram account:\n")
-  if (inRegistry) deps.out(`${difference(read.registry, planAccessChange(read.registry, withoutAccount(id)))}\n`)
+  if (preview !== "") deps.out(`${preview}\n`)
   if (inOldList) deps.out(`  - ${id} in ${OLD_LIST} of config.json\n`)
   await confirm(deps)
 
-  const oldList = async (): Promise<boolean> => {
+  let registryFailure = refusedBy
+  let listFailure: string | undefined
+  let listDone = false
+  const clearList = async (): Promise<void> => {
+    listDone = true
     try {
       if (await removeFromOldList(id)) deps.out(`Removed from ${OLD_LIST}.\n`)
-      return true
     } catch (err) {
-      const where = inRegistry ? "The account is out of the access registry, but " : ""
-      deps.err(`agentproto access: ${where}${OLD_LIST} could not be written (${oneLine((err as Error).message)}). Run the same command again.\n`)
-      return false
+      listFailure = (err as Error).message
     }
   }
-  let written: boolean
+  const clearRegistry = async (access: LockedAccess): Promise<void> => {
+    if (inRegistry) {
+      if (refusedBy !== undefined) return
+      const on = { shown: accessRegistryDigest(read.registry), acceptDrift: drift !== undefined }
+      said(deps, await access.write(withoutAccount(id), { act: "withdraw", via: VIA }, on))
+      return
+    }
+    // It was not there when shown: look again under the lock.
+    const now = await access.read()
+    if (now.state === "ok" && holdsAccount(now.registry, id)) registryFailure = "it changed meanwhile and now holds the account"
+  }
   try {
     // The registry first, then the configuration under its own lock, inside the registry's.
-    written = await withAccessLock(async access => {
-      if (inRegistry) said(deps, await access.write(withoutAccount(id), { act: "withdraw", via: VIA }, read.registry.revision))
-      return oldList()
+    await withAccessLock(async access => {
+      try {
+        await clearRegistry(access)
+      } catch (err) {
+        registryFailure = (err as Error).message
+      }
+      await clearList()
     })
   } catch (err) {
     // An access directory that cannot even be locked holds no registry to order against.
-    if (!(err instanceof ConfigLockError && err.reason === "unavailable" && read.state !== "ok")) throw err
-    written = await oldList()
+    const nothingThere = err instanceof ConfigLockError && err.reason === "unavailable" && read.state !== "ok"
+    if (!nothingThere) registryFailure ??= (err as Error).message
+    if (!listDone) await clearList()
   }
-  if (!written) return 1
+
+  // The old list is cleared whatever the registry says; what is left is named.
+  if (listFailure !== undefined) {
+    const where = inRegistry && registryFailure === undefined ? "The account is out of the access registry, but " : ""
+    deps.err(`agentproto access: ${where}${OLD_LIST} could not be written (${oneLine(listFailure)}). Run the same command again.\n`)
+  }
+  if (registryFailure !== undefined) {
+    deps.err(`agentproto access: the access registry was not changed and may still hold the account (${oneLine(registryFailure)}).\n`)
+  }
+  if (listFailure !== undefined || registryFailure !== undefined) return 1
   return pending ? unrepaired() : 0
 }
 
@@ -418,19 +520,55 @@ async function withdraw(deps: AccessDeps, id: string): Promise<number> {
 
 function whyNotRestored(state: AccessRepairState): string {
   if (!state.copy) return "There is no usable copy of the registry."
-  if (state.journalRevision === undefined) return `The copy is at revision ${state.copy.revision}, and the journal cannot tell whether that is the last one.`
-  return `The copy is at revision ${state.copy.revision} and the journal's last act made revision ${state.journalRevision}.`
+  const { last } = state.journal
+  if (!last) return `The copy is at revision ${state.copy.revision}, and the journal cannot tell whether that is the last one.`
+  return `The copy is at revision ${state.copy.revision}, and it is not what the journal's last act (revision ${last.to}) wrote.`
+}
+
+/** A registry that reads, where no owner gets in from this machine: the machine is given back to one. */
+async function repairMachine(deps: AccessDeps, values: Values, registry: AccessRegistry): Promise<number> {
+  const machineOnly = { ...registry, persons: registry.persons.map(p => ({ ...p, identities: p.identities.filter(isMachine) })) }
+  if (keepsAnOwner(machineOnly, new Date())) throw new Refused("the access registry reads and an owner gets in from this machine: there is nothing to repair.")
+  const owner = registry.persons.find(p => p.state === "active" && ownsHostForGood(registry, p))
+  const account = values["telegram-id"] === undefined ? undefined : telegramId(values)
+  if (owner !== undefined && (account !== undefined || values.name !== undefined)) {
+    throw new Refused("an owner is on record: repair only gives them this machine, and takes no option here", 2)
+  }
+  const at = new Date().toISOString()
+  // `system` links identities of the first person on record only.
+  const added = firstOwner(values.name ?? "Owner", account, at)(EMPTY_REGISTRY)
+  const linkedBy = (p: Person): string => (p.id === registry.persons[0]?.id || registry.persons.length === 0 ? "system" : p.id)
+  const fresh = { ...added, persons: added.persons.map(p => ({ ...p, identities: p.identities.map(i => ({ ...i, linked_by: linkedBy(p) })) })) }
+  return change(deps, "repair-machine", current => {
+    const persons = current.persons.map(p => {
+      const identities = p.identities.filter(i => !isMachine(i))
+      return { ...p, identities: p.id === owner?.id ? [...identities, identityRecord("machine", MACHINE_SUBJECT, linkedBy(p), at)] : identities }
+    })
+    return owner !== undefined
+      ? { ...current, persons }
+      : { ...current, persons: [...persons, ...fresh.persons], bindings: [...current.bindings, ...fresh.bindings] }
+  })
 }
 
 async function repair(deps: AccessDeps, values: Values): Promise<number> {
   const state = await inspectAccessRepair()
-  if (state.read.state === "ok") throw new Refused("the access registry reads: there is nothing to repair.")
+  if (state.read.state === "ok") return repairMachine(deps, values, state.read.registry)
   deps.out(`The access registry is ${state.read.state}${state.read.state === "invalid" ? `: ${oneLine(state.read.reason)}` : "."}\n`)
+  if (state.journal.unreadable) {
+    throw new Refused(`${state.journal.unreadable} (${accessJournalPath()}): look at it, then correct it or move it away, and run repair again.`)
+  }
   const act = { via: VIA }
+  const kept = (done: AccessWritten): void => {
+    said(deps, done)
+    for (const path of done.kept ?? []) deps.out(`Kept: ${oneLine(path)}\n`)
+  }
   if (state.restorable && state.copy) {
-    deps.out(`Its copy at revision ${state.copy.revision} is current, and would be restored:\n${lines(state.copy).map(l => `  ${l}`).join("\n")}\n`)
+    deps.out(`Its copy at revision ${state.copy.revision} is what was last written, and would be restored:\n${lines(state.copy).map(l => `  ${l}`).join("\n")}\n`)
+    if (!keepsAnOwner(state.copy, new Date())) {
+      deps.out("Note: with these records NO OWNER CAN ENTER, as a deny stops them. Lift it afterwards with `agentproto access remove <binding id>`.\n")
+    }
     await confirm(deps)
-    said(deps, await withAccessLock(access => access.repair({ restore: true }, { ...act, act: "repair-restore" }), { replaceDirectory: true }))
+    kept(await withAccessLock(access => access.repair({ restore: true }, { ...act, act: "repair-restore" }, state.shown), { replaceDirectory: true }))
     return 0
   }
 
@@ -440,11 +578,11 @@ async function repair(deps: AccessDeps, values: Values): Promise<number> {
     for (const e of state.lost) deps.out(`  ${oneLine(`revision ${e.to}, ${e.at}: ${e.act} ${e.ids.join(" ")}`)}\n`)
   }
   const create = firstOwner(values.name ?? "Owner", values["telegram-id"] === undefined ? undefined : telegramId(values), new Date().toISOString())
-  const next = planAccessChange(EMPTY_REGISTRY, create, nextAccessRevision())
-  deps.out(`\nInstead, a new owner record can replace everything the registry held (the broken file is kept):\n${difference(EMPTY_REGISTRY, next)}\n`)
+  const next = planAccessChange(EMPTY_REGISTRY, create, state.nextRevision)
+  deps.out(`\nInstead, a new owner record can replace everything the registry held (the files it replaces are kept):\n${difference(EMPTY_REGISTRY, next)}\n`)
   if (values["telegram-id"] === undefined) deps.out("Add --telegram-id <digits> to give this record a Telegram account.\n")
   await confirm(deps)
-  said(deps, await withAccessLock(access => access.repair({ change: create }, { ...act, act: "repair-new-owner" }), { replaceDirectory: true }))
+  kept(await withAccessLock(access => access.repair({ change: create }, { ...act, act: "repair-new-owner" }, state.shown), { replaceDirectory: true }))
   return 0
 }
 
@@ -454,13 +592,15 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
   if (sub === "show") {
     const { values } = parse(rest, ["json"])
     const read = await readAccessRegistry()
+    const drift = read.state === "ok" ? accessDrift(read.registry) : undefined
     if (values.json) {
-      deps.out(`${plain(JSON.stringify(read, null, 2))}\n`)
+      deps.out(`${plain(JSON.stringify({ ...read, ...(drift === undefined ? {} : { drift }) }, null, 2))}\n`)
       return read.state === "ok" ? 0 : 1
     }
     if (read.state !== "ok") throw new Refused(unusable(read))
     const { registry, warnings } = read
     deps.out(`access registry, revision ${registry.revision}\n${lines(registry).map(l => `  ${l}`).join("\n")}\n`)
+    if (drift !== undefined) deps.out(`WARNING: ${oneLine(drift)}.\n`)
     if (warnings.length > 0) deps.out(`warnings:\n${warnings.map(w => `  ${oneLine(w)}`).join("\n")}\n`)
     return 0
   }
@@ -488,14 +628,14 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
   }
 
   if (sub === "init") {
-    const { values, positionals } = parse(rest, ["telegram-id", "name"])
-    if (positionals.length > 0) throw new Refused("init takes no argument", 2)
+    const { values } = parse(rest, ["telegram-id", "name"])
     const account = telegramId(values)
     requireOperator(deps)
     const read = await readAccessRegistry()
     if (read.state !== "missing") throw new Refused(read.state === "ok" ? "a registry already exists." : unusable(read))
     const create = firstOwner(values.name ?? "Owner", account, new Date().toISOString())
-    if (readAccessJournal().entries.length > 0) throw new Refused("a registry was written here before and is gone: run `agentproto access repair`.")
+    const written = accessWasWritten()
+    if (written !== undefined) throw new Refused(`${written}: run \`agentproto access repair\`.`)
     const next = planAccessChange(EMPTY_REGISTRY, create, 1)
     deps.out(`A new access registry:\n${difference(EMPTY_REGISTRY, next)}\n`)
     await confirm(deps)
@@ -503,25 +643,24 @@ async function run(deps: AccessDeps, sub: string, rest: readonly string[]): Prom
     return 0
   }
   if (sub === "bind" || sub === "deny") {
-    const { values, positionals } = parse(rest, ["who", "on", "role", "permissions", "until", "channel", "not-channel"])
-    if (positionals.length > 0) throw new Refused(`${sub} takes options only`, 2)
+    const { values } = parse(rest, ["who", "on", "role", "permissions", "until", "channel", "not-channel"])
     const apply = newBinding(sub === "bind" ? "allow" : "deny", values)
     requireOperator(deps)
     return change(deps, sub, apply)
   }
   if (sub === "remove") {
-    const [id, ...more] = parse(rest, []).positionals
-    if (id === undefined || more.length > 0) throw new Refused("give the id of one binding", 2)
+    const [id] = parse(rest, [], 1).positionals
+    if (id === undefined) throw new Refused("give the id of one binding", 2)
     requireOperator(deps)
     return change(deps, "remove", removeBinding(id))
   }
   if (sub === "identity") {
-    const { values, positionals } = parse(rest, ["person", "provider", "subject"])
+    const { values, positionals } = parse(rest, ["person", "provider", "subject"], 1)
     const verb = IDENTITY_VERBS.find(v => v === positionals[0])
-    if (verb === undefined || positionals.length > 1) throw new Refused(`identity takes one of: ${IDENTITY_VERBS.join(", ")}`, 2)
+    if (verb === undefined) throw new Refused(`identity takes one of: ${IDENTITY_VERBS.join(", ")}`, 2)
     const apply = identityChange(verb, values)
     requireOperator(deps)
-    return change(deps, `identity-${verb}`, apply)
+    return change(deps, `identity-${verb}`, apply, identityNotes(verb, values))
   }
   if (sub === "withdraw") {
     const account = telegramId(parse(rest, ["telegram-id"]).values)

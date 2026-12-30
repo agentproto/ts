@@ -74,7 +74,7 @@ function machineSubject(current: AccessRegistry, next: AccessRegistry): string |
 }
 
 /** Bound to `role://owner` directly on `host`, by an allow that neither ends nor depends on anything. */
-function ownsHostForGood(registry: AccessRegistry, person: Person): boolean {
+export function ownsHostForGood(registry: AccessRegistry, person: Person): boolean {
   return registry.bindings.some(
     b => b.who === `user://${person.id}` && b.role === OWNER_ROLE && b.on === "host" && (b.effect ?? "allow") === "allow" && !b.until && !b.when,
   )

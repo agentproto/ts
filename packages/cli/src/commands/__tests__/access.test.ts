@@ -1,13 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { PassThrough } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { accessJournalPath, accessRegistryPath, readAccessRegistry, type AccessRegistry } from "@agentproto/runtime/access"
+import { accessJournalPath, accessRegistryCopyPath, accessRegistryPath, readAccessRegistry, type AccessRegistry } from "@agentproto/runtime/access"
 import { withConfigLock } from "@agentproto/runtime/config"
 import { ensureOperatorCredentialFile } from "@agentproto/runtime/operator-credential"
 
-import { runAccess, type AccessDeps } from "../access.js"
+import { askLine, runAccess, type AccessDeps } from "../access.js"
 
 let previousHome: string | undefined
 let home: string
@@ -61,6 +62,9 @@ const init = async (): Promise<string> => {
 
 const oldList = (ids: string[], more: Record<string, unknown> = {}): void =>
   writeFileSync(configPath(), JSON.stringify({ version: 1, apps: { ownerOpening: { enabled: true, telegramIds: ids, telegramBotIds: ["999"] } }, ...more }))
+
+/** Answers both questions, the one on a file the journal did not write included. */
+const accepting = async (question: string): Promise<string> => /Type "(accept revision \d+)"/.exec(question)?.[1] ?? "yes"
 
 const WRITING = [
   "init --telegram-id 111",
@@ -138,7 +142,7 @@ describe("init, show and explain", () => {
     const shown = await run("show", { env: { AGENTPROTO_SESSION_ID: "sess_1" }, interactive: () => false })
     expect(shown.code).toBe(0)
     expect(shown.out).toContain(`person ${id} "Ada": active`)
-    expect(shown.out).toContain("identity telegram 111")
+    expect(shown.out).toContain(`identity telegram "111"`)
     expect(JSON.parse((await run("show --json")).out).registry.revision).toBe(1)
     const yes = await run("explain --identity telegram:111 --permission app.data.read --resource host/folders/a")
     expect(yes.out).toMatch(/^allow \(allowed\)\n {2}binding bnd_/)
@@ -190,7 +194,7 @@ describe("changing what is bound", () => {
     const deny = { ...held.bindings[0]!, id: "bnd_all", who: "public://all", effect: "deny" }
     writeFileSync(accessRegistryPath(), JSON.stringify({ ...held, bindings: [...held.bindings, deny] }))
     expect((await run("explain --identity machine:local --permission app.data.read --resource host")).out).toMatch(/^deny/)
-    expect((await run("remove bnd_all")).code).toBe(0)
+    expect((await run("remove bnd_all", { ask: accepting })).code).toBe(0)
     expect((await run("explain --identity machine:local --permission app.data.read --resource host")).out).toMatch(/^allow/)
   })
 
@@ -279,7 +283,7 @@ describe("repair", () => {
     const out = await run("repair")
     expect(out.code).toBe(0)
     expect(out.out).toMatch(/invalid: the registry is not JSON[\s\S]*would be restored/)
-    expect((await registry()).revision).toBe(2)
+    expect((await registry()).revision).toBe(1)
     expect(acts()).toEqual(["init", "repair-restore"])
   })
 
@@ -300,5 +304,226 @@ describe("repair", () => {
     expect((await run("repair")).code).toBe(0)
     expect((await registry()).persons[0]!.identities.map(i => i.subject)).toEqual(["local"])
     expect((await run("repair")).err).toMatch(/nothing to repair/)
+  })
+})
+
+/** Puts the registry's own content back under another layout or name, as an editor would. */
+const byHand = (edit: (r: AccessRegistry) => unknown): void => writeFileSync(accessRegistryPath(), JSON.stringify(edit(JSON.parse(bytes()))))
+const renamed = (): void => byHand(r => ({ ...r, persons: r.persons.map(p => ({ ...p, name: "Edited" })) }))
+/** Answers `yes`, after `meanwhile` has happened under the person's feet. */
+const after = (meanwhile: () => Promise<unknown> | unknown) => async (): Promise<string> => {
+  await meanwhile()
+  return "yes"
+}
+const deny = "deny --who public://all --on host/folders/a --role role://owner"
+
+describe("a registry the journal did not write", () => {
+  it("is warned about by show, and written only after its own confirmation", async () => {
+    await init()
+    renamed()
+    expect((await run("show")).out).toMatch(/WARNING: .*changed by hand/)
+    expect(JSON.parse((await run("show --json")).out).drift).toMatch(/changed by hand/)
+    const before = bytes()
+    const refused = await run(deny)
+    expect(refused).toMatchObject({ code: 1, asked: 1 })
+    expect(bytes()).toBe(before)
+    const out = await run(deny, { ask: accepting })
+    expect(out.code).toBe(0)
+    expect((await run("show")).out).not.toContain("WARNING")
+  })
+
+  it("asks the same of withdraw", async () => {
+    await init()
+    renamed()
+    expect((await run("withdraw --telegram-id 111")).code).toBe(1)
+    expect((await run("withdraw --telegram-id 111", { ask: accepting })).code).toBe(0)
+    expect((await registry()).persons[0]!.identities).toHaveLength(1)
+  })
+})
+
+describe("what is written is what was shown", () => {
+  it("for an ordinary change", async () => {
+    await init()
+    const out = await run(deny, { ask: after(renamed) })
+    expect(out.err).toMatch(/changed meanwhile/)
+    expect((await registry()).bindings).toHaveLength(1)
+  })
+
+  it("for withdraw, which still clears the old list", async () => {
+    await init()
+    oldList(["111"])
+    const out = await run("withdraw --telegram-id 111", { ask: after(renamed) })
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/changed meanwhile/)
+    expect(config().apps.ownerOpening.telegramIds).toEqual([])
+    expect((await registry()).persons[0]!.identities).toHaveLength(2)
+  })
+
+  it("for withdraw of an account that appears meanwhile", async () => {
+    const id = await init()
+    oldList(["222"])
+    const add = `identity add --person ${id} --provider telegram --subject 222`
+    const out = await run("withdraw --telegram-id 222", { ask: after(() => run(add)) })
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/now holds the account/)
+    expect(config().apps.ownerOpening.telegramIds).toEqual([])
+  })
+
+  it("for a repair that starts anew", async () => {
+    await init()
+    unlinkSync(accessJournalPath())
+    writeFileSync(accessRegistryPath(), "{")
+    const out = await run("repair", { ask: after(() => writeFileSync(accessRegistryCopyPath(), "{")) })
+    expect(out.err).toMatch(/changed meanwhile/)
+    expect(bytes()).toBe("{")
+  })
+
+  it("for repair", async () => {
+    await init()
+    writeFileSync(accessRegistryPath(), "{")
+    const out = await run("repair", { ask: after(() => writeFileSync(accessRegistryCopyPath(), "{")) })
+    expect(out.err).toMatch(/changed meanwhile/)
+    expect(bytes()).toBe("{")
+  })
+})
+
+describe("withdraw when the registry side fails", () => {
+  const unchanged = /was not changed and may still hold the account/
+
+  it("clears the old list when the journal cannot be written", async () => {
+    await init()
+    oldList(["111"])
+    chmodSync(accessJournalPath(), 0o622)
+    const out = await run("withdraw --telegram-id 111", { ask: accepting })
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(unchanged)
+    expect(config().apps.ownerOpening.telegramIds).toEqual([])
+  })
+
+  it("clears the old list when the registry's lock is held", async () => {
+    await init()
+    oldList(["111"])
+    const out = await withConfigLock(accessRegistryPath(), () => run("withdraw --telegram-id 111"))
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(unchanged)
+    expect(config().apps.ownerOpening.telegramIds).toEqual([])
+  }, 30_000)
+
+  it("offers the old list alone when the account is the last owner's only way in", async () => {
+    const id = await init()
+    await run(`identity remove --person ${id} --provider machine --subject local`)
+    oldList(["111"])
+    const out = await run("withdraw --telegram-id 111")
+    expect(out).toMatchObject({ code: 1, asked: 1 })
+    expect(out.err).toContain(`identity add --person ${id} --provider machine --subject local`)
+    expect(out.err).toMatch(unchanged)
+    expect(config().apps.ownerOpening.telegramIds).toEqual([])
+    expect((await registry()).persons[0]!.identities).toHaveLength(1)
+  })
+
+  it("says the old list is unknown when config.json cannot be read", async () => {
+    await init()
+    writeFileSync(configPath(), "{ not json")
+    const out = await run("withdraw --telegram-id 111")
+    expect(out.code).toBe(1)
+    expect(out.err).toMatch(/is not known/)
+    expect(out.out).not.toContain("- 111 in apps.ownerOpening.telegramIds")
+  })
+})
+
+describe("repair", () => {
+  it("restores records that keep every owner out, and says so", async () => {
+    await init()
+    byHand(r => {
+      const all = { ...r.bindings[0]!, who: "public://all", effect: "deny" }
+      return { ...r, bindings: [...r.bindings, { ...all, id: "bnd_one" }, { ...all, id: "bnd_two" }] }
+    })
+    await run("remove bnd_one", { ask: accepting })
+    unlinkSync(accessRegistryPath())
+    const out = await run("repair")
+    expect(out.code).toBe(0)
+    expect(out.out).toContain("NO OWNER CAN ENTER")
+    expect((await registry()).bindings).toHaveLength(2)
+  })
+
+  it("gives this machine back to an owner of a registry that reads", async () => {
+    const id = await init()
+    await run(`identity remove --person ${id} --provider machine --subject local`)
+    expect((await run("repair --name Eve")).err).toMatch(/takes no option/)
+    const out = await run("repair")
+    expect(out.code).toBe(0)
+    expect(out.out).toMatch(new RegExp(`\\+ identity machine "local" of ${id}`))
+    expect((await registry()).persons).toHaveLength(1)
+    expect(acts().at(-1)).toBe("repair-machine")
+    expect((await run("repair")).err).toMatch(/nothing to repair/)
+  })
+
+  it("adds an owner for this machine when none is left on record", async () => {
+    await init()
+    byHand(r => ({ ...r, bindings: [] }))
+    const out = await run("repair", { ask: accepting })
+    expect(out.err).toBe("")
+    const { persons, bindings } = await registry()
+    expect(persons.map(p => p.identities.map(i => i.provider))).toEqual([["telegram"], ["machine"]])
+    expect(bindings).toMatchObject([{ who: `user://${persons[1]!.id}`, role: "role://owner", on: "host" }])
+    expect(persons[1]!.identities[0]!.linked_by).toBe(persons[1]!.id)
+  })
+
+  it("says what it kept, and will not go on over a journal it cannot read", async () => {
+    await init()
+    writeFileSync(accessRegistryPath(), "{")
+    chmodSync(accessJournalPath(), 0o622)
+    const refused = await run("repair")
+    expect(refused).toMatchObject({ code: 1, asked: 0 })
+    expect(refused.err).toMatch(/writable by group or others/)
+    chmodSync(accessJournalPath(), 0o600)
+    unlinkSync(accessJournalPath())
+    const out = await run("repair")
+    expect(out.out.match(/^Kept: /gm)).toHaveLength(2)
+  })
+})
+
+describe("what the person is told and may type", () => {
+  it("that nothing proves an account added, and what it will hold", async () => {
+    const id = await init()
+    let before = ""
+    let out = ""
+    await run(`identity add --person ${id} --provider telegram --subject 222`, { out: t => void (out += t), ask: after(() => (before = out)) })
+    expect(before).toMatch(/Nothing proves that the telegram account "222" belongs to "Ada"[\s\S]*allow role:\/\/owner/)
+  })
+
+  it("that the old list is untouched when a Telegram identity is suspended or removed", async () => {
+    const id = await init()
+    for (const verb of ["suspend", "remove"]) {
+      const out = await run(`identity ${verb} --person ${id} --provider telegram --subject 111`)
+      expect(out.out).toMatch(/is not changed: `agentproto access withdraw/)
+    }
+  })
+
+  it("cuts a long name short", async () => {
+    await run(`init --telegram-id 111 --name ${"n".repeat(500)}`)
+    expect((await run("show")).out).toContain(`"${"n".repeat(80)}… (500 characters)"`)
+  })
+
+  it("names the person at the machine only while their identity is active", async () => {
+    const id = await init()
+    await run(`identity suspend --person ${id} --provider machine --subject local`)
+    await run(deny)
+    expect((await registry()).bindings.at(-1)?.given_by).toBe("system")
+  })
+
+  it.each(["show extra", "repair extra", "withdraw --telegram-id 111 extra", "explain extra", "init --telegram-id 111 extra"])("no extra argument: %s", async args => {
+    expect(await run(args)).toMatchObject({ code: 2, asked: 0 })
+  })
+
+  it.each(["0111", "0", "-1"])("no Telegram number like %s", async id => {
+    expect((await run(`init --telegram-id=${id}`)).code).toBe(2)
+  })
+
+  it("nothing at all, when the input ends at the prompt", async () => {
+    const input = new PassThrough()
+    const asked = askLine("? ", input, new PassThrough())
+    input.end()
+    expect(await asked).toBe("")
   })
 })

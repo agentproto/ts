@@ -28,14 +28,23 @@ account from `apps.ownerOpening.telegramIds` in `config.json`, the list in use n
 | `access/registry.json` | the registry, mode `0600`, in a `0700` directory |
 | `access/registry.copy.json` | the last revision written, read by `repair` only |
 | `access/registry.broken-*.json` | a broken registry `repair` put aside; never deleted |
+| `access/registry.copy-replaced-*.json` | the copy set aside when `repair` wrote new records over it |
 | `logs/access-audit.jsonl` | the journal, mode `0600`, append-only |
 
 Each change is one revision. It is made under the registry's lock, checked by the same
 strict reader that reads it back, journalled, then written atomically. The journal line
-(time, act, ids of the persons and bindings touched, revision before and after, entry)
-is written **before** the registry: if the journal cannot be written, nothing changes.
+(time, act, ids of the persons and bindings touched, revision before and after, digest
+of the registry text, entry) is written **before** the registry: if the journal cannot be written, nothing changes.
 An act cut short after its line leaves a line for a revision that was never written.
 The journal holds no name and no account.
+
+A registry whose revision or digest is not the one on the journal's last line (an act cut
+short, a file edited or put back by hand, a lost journal) is still read. `show` warns, and
+a command that writes it first asks you to type `accept revision <n>`.
+
+A journal that is there but cannot be trusted (a link, a pipe, writable by group or
+others, another user's, over 16 MiB) is not read as an empty one: nothing is written and
+nothing is restored until you correct it or move it away.
 
 ## The operator's proof
 
@@ -70,7 +79,8 @@ No option answers for you.
 
 Creates the first person, owner of `host`, with two identities: this machine
 (`machine`, `local`) and the Telegram account given. It is for the first time only:
-refused if a registry exists, or was written here before and is gone (use `repair`).
+refused if a registry exists, or was written here before and is gone, which a journal line
+or a copy shows (use `repair`).
 
 ## `show`, `explain`
 
@@ -95,7 +105,10 @@ agentproto access deny --who public://all --on host/folders/invoices \
 ## `identity`
 
 Adds, removes, suspends or activates one identity of a person. An added identity is
-recorded as `linked` and is active at once: you, at the machine, confirmed it.
+recorded as `linked` and is active at once: you, at the machine, confirmed it. Nothing
+proves that the account belongs to that person, and the command says so, with what it will
+hold, before asking. Suspending or removing a Telegram identity does not touch
+`apps.ownerOpening.telegramIds`: use `withdraw` for that.
 
 ## `withdraw`
 
@@ -103,10 +116,13 @@ Takes a Telegram account out of the registry, then out of
 `apps.ownerOpening.telegramIds`, so that code still using that list refuses it too. An
 emptied list stays in `config.json` and lets nobody in.
 
-If the second write fails, the command says so and exits non-zero: run it again. If the
-registry is missing after having been written, or cannot be read, the old list is still
-cleared and the command exits non-zero until the registry is repaired and it is run
-again.
+The old list is cleared even when the registry cannot be changed (journal, lock, or an
+account that is the last owner's only way in): the command says what remains and exits
+non-zero. In the last case add the machine identity to that person first, then run it
+again. If the second write fails, it says so too: run it again. If the registry is missing
+after having been written, or cannot be read, the command exits non-zero until the registry
+is repaired and it is run again. An unreadable `config.json` is reported: what the old list
+holds is then unknown.
 
 It only prints, and does not change, the other settings that name the account:
 `approvals.humanTelegramIds`, `approvals.permissionTelegramUserIds` and
@@ -115,15 +131,27 @@ It only prints, and does not change, the other settings that name the account:
 ## `repair`
 
 For a registry that is missing or cannot be used (unreadable, invalid, or writable by
-others). The broken file is put aside, and:
+others). The broken file is renamed aside before anything is made trustworthy again, and:
 
-- if the copy reads **and** is at the revision of the last journal line, it is restored;
+- if the copy reads **and** its digest is the one on the last journal line, it is restored
+  as it is. If a deny in it keeps every owner out, the command says so: lift it with
+  `remove`;
 - otherwise the command says which acts restoring it would undo (a withdrawn account
   would come back), and offers a new owner record with this machine's identity (and the
-  account given with `--telegram-id`), which replaces everything the registry held.
+  account given with `--telegram-id`), which replaces everything the registry held. The
+  old copy is kept aside, and the new revision is above every one seen.
+
+On a registry that reads but where no active owner of `host` gets in from this machine,
+`repair` gives the machine identity to an owner on record, or adds a new owner if there is
+none.
 
 ## Limits
 
+- To settle before a second person can exist on a host: an added identity is active at
+  once, without proof from its holder; denying or disabling a person does not cascade to
+  what they gave others; the journal records every act as coming through `machine`.
+- Only bindings on apps are refused for surviving their target; this is not checked for
+  folders or other resources.
 - The daemon's file tools (`file_write`, `file_delete`, …) are **not yet closed** to the
   registry: where the workspace contains the agentproto home, an agent can write these
   files through them.
