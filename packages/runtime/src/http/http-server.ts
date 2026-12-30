@@ -6072,8 +6072,7 @@ async function handleSessions(
       }
       const gate = checkSuccessorDeclaration({
         callerSessionId: resolveCallerSessionIdFor?.(req),
-        from: succeedsFrom,
-        registry,
+        from: succeedsFrom, registry,
       })
       if (!gate.ok) {
         json(403, { error: "succeeds_forbidden", message: gate.message })
